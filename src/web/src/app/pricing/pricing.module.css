@@ -193,7 +193,6 @@
   margin-top: 24px;
 }
 
-
 .studioPlan {
   display: flex;
   min-height: 448px;
@@ -369,8 +368,7 @@
   line-height: 1;
 }
 
-.billing,
-.houseBilling {
+.billing {
   margin: 8px 0 0;
   color: var(--muted-foreground);
   font-size: 12px;
@@ -497,8 +495,7 @@
   margin-top: 24px;
 }
 
-.housePlan .cadence,
-.houseBilling {
+.housePlan .cadence {
   color: var(--house-muted);
 }
 
@@ -876,7 +873,6 @@
   outline-offset: 4px;
 }
 
-
 @media (max-width: 1100px) {
   .plans {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1064,10 +1060,6 @@
     grid-template-columns: 1fr;
     margin-top: 32px;
   }
-
-  .backLink {
-    font-size: 13px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1086,8 +1078,7 @@
   .ticketStub,
   .ghostButton,
   .studioButton,
-  .houseButton,
-  .backLink {
+  .houseButton {
     transition: none;
   }
 }

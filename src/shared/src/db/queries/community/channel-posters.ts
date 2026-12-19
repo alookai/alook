@@ -25,17 +25,26 @@ export function channelPermissionOverrideSql(
   )`;
 }
 
-export async function listChannelPosters(
+export async function listChannelRelationMembers(
   db: Database,
-  channelId: string,
-  serverId: string,
-  limit = MAX_CHANNEL_POSTERS_LIMIT,
+  input: {
+    channelId: string;
+    serverId: string;
+    relations: readonly string[];
+    aliasName: string;
+    limit?: number;
+  },
 ) {
-  const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
-  const ownerMember = alias(communityServerMember, "poster_bot_owner_member");
+  const safeLimit = Math.max(1, Math.min(input.limit ?? MAX_CHANNEL_POSTERS_LIMIT, MAX_CHANNEL_POSTERS_LIMIT));
+  const ownerMember = alias(communityServerMember, input.aliasName);
+  const relationFilter =
+    input.relations.length === 1
+      ? eq(communityChannelMember.relation, input.relations[0]!)
+      : inArray(communityChannelMember.relation, [...input.relations]);
   return db
     .select({
       userId: communityChannelMember.userId,
+      relation: communityChannelMember.relation,
       addedBy: communityChannelMember.addedBy,
       addedAt: communityChannelMember.addedAt,
       name: user.name,
@@ -59,9 +68,9 @@ export async function listChannelPosters(
     )
     .where(
       and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.relation, "poster"),
-        eq(communityServerMember.serverId, serverId),
+        eq(communityChannelMember.channelId, input.channelId),
+        relationFilter,
+        eq(communityServerMember.serverId, input.serverId),
         eq(communityServerMember.userId, communityChannelMember.userId),
         eq(user.id, communityChannelMember.userId),
         isNull(user.deletedAt),
@@ -69,6 +78,22 @@ export async function listChannelPosters(
     )
     .orderBy(asc(user.name), asc(communityChannelMember.userId))
     .limit(safeLimit);
+}
+
+export async function listChannelPosters(
+  db: Database,
+  channelId: string,
+  serverId: string,
+  limit = MAX_CHANNEL_POSTERS_LIMIT,
+) {
+  const rows = await listChannelRelationMembers(db, {
+    channelId,
+    serverId,
+    relations: ["poster"],
+    aliasName: "poster_bot_owner_member",
+    limit,
+  });
+  return rows.map(({ relation: _relation, ...rest }) => rest);
 }
 
 /**

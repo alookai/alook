@@ -3,6 +3,12 @@ import { promisifyRequest } from "idb-keyval"
 import { channelFenceKey, isPersistedChannelFences } from "@/lib/persisted-account-identity"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import { isHtmlPreviewHeightCacheKey } from "@/lib/persisted-account-store"
+import {
+  attachmentChannelIdFromUrl,
+  createEpochScopedLruCache,
+  deleteIdbPrefixCacheChannels,
+  pruneIdbPrefixCache,
+} from "./preview-cache-utils"
 export { isHtmlPreviewHeightCacheKey }
 
 const CACHE_PREFIX = "alook:html-preview-height:"
@@ -19,27 +25,14 @@ type StoredHtmlPreviewHeight = {
   savedAt: number
 }
 
-const memoryCaches = new WeakMap<QueryClient, { epoch: number; entries: Map<string, number> }>()
-let memoryCacheEpoch = 0
+const memoryCache = createEpochScopedLruCache<number>(MAX_MEMORY_ENTRIES)
 
 function clampHtmlPreviewHeight(value: number): number {
   return Math.max(MIN_HTML_PREVIEW_HEIGHT, Math.min(MAX_HTML_PREVIEW_HEIGHT, Math.ceil(value)))
 }
 
-function channelFor(url: string): string | undefined {
-  if (url.length > 4096) return undefined
-  try {
-    const parsed = new URL(url, "https://alook.invalid")
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined
-    const match = /^\/api\/community\/channels\/([^/]+)\/attachments\/[^/]+$/.exec(parsed.pathname)
-    return match ? decodeURIComponent(match[1]!) : undefined
-  } catch {
-    return undefined
-  }
-}
-
 function keyFor(accountId: string, url: string, attachmentId: string) {
-  const channel = channelFor(url) ?? ""
+  const channel = attachmentChannelIdFromUrl(url) ?? ""
   return `${PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(channel)}:${encodeURIComponent(attachmentId)}`
 }
 
@@ -54,35 +47,16 @@ function channelFromKey(key: string): string | undefined {
 }
 
 export function invalidateHtmlPreviewHeightMemoryCache(): void {
-  memoryCacheEpoch += 1
-}
-
-function getMemoryMap(queryClient: QueryClient): Map<string, number> {
-  const existing = memoryCaches.get(queryClient)
-  if (existing && existing.epoch === memoryCacheEpoch) return existing.entries
-  const entries = new Map<string, number>()
-  memoryCaches.set(queryClient, { epoch: memoryCacheEpoch, entries })
-  return entries
+  memoryCache.invalidate()
 }
 
 export function readHtmlPreviewMemoryHeight(queryClient: QueryClient, attachmentId: string): number | undefined {
-  const map = getMemoryMap(queryClient)
-  const height = map.get(attachmentId)
-  if (height === undefined) return undefined
-  map.delete(attachmentId)
-  map.set(attachmentId, height)
-  return height
+  return memoryCache.read(queryClient, attachmentId)
 }
 
 export function writeHtmlPreviewMemoryHeight(queryClient: QueryClient, attachmentId: string, height: number): number {
   const clamped = clampHtmlPreviewHeight(height)
-  const map = getMemoryMap(queryClient)
-  map.delete(attachmentId)
-  map.set(attachmentId, clamped)
-  if (map.size > MAX_MEMORY_ENTRIES) {
-    const oldest = map.keys().next().value
-    if (oldest !== undefined) map.delete(oldest)
-  }
+  memoryCache.write(queryClient, attachmentId, clamped)
   return clamped
 }
 
@@ -133,30 +107,13 @@ export async function saveHtmlPreviewHeight(
   const row: StoredHtmlPreviewHeight = {
     version: 1,
     height: clamped,
-    channelId: channelFor(url),
+    channelId: attachmentChannelIdFromUrl(url),
     savedAt: Date.now(),
   }
   try {
     return await cacheTransaction("readwrite", async (store) => {
       store.put(row, key)
-      const entries = await new Promise<Array<{ key: IDBValidKey; time: number }>>((resolve, reject) => {
-        const result: Array<{ key: IDBValidKey; time: number }> = []
-        const request = store.openCursor(IDBKeyRange.bound(CACHE_PREFIX, `${CACHE_PREFIX}\uffff`))
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const cursor = request.result
-          if (!cursor) { resolve(result); return }
-          if (isHtmlPreviewHeightCacheKey(cursor.key)) {
-            const value = cursor.value as Partial<StoredHtmlPreviewHeight> | null
-            result.push({ key: cursor.key, time: typeof value?.savedAt === "number" ? value.savedAt : 0 })
-          }
-          cursor.continue()
-        }
-      })
-      if (entries.length > MAX_IDB_ENTRIES) {
-        entries.sort((a, b) => a.time - b.time || (a.key === key ? 1 : b.key === key ? -1 : 0))
-        for (const entry of entries.slice(0, entries.length - MAX_IDB_ENTRIES)) store.delete(entry.key)
-      }
+      await pruneIdbPrefixCache(store, CACHE_PREFIX, isHtmlPreviewHeightCacheKey, MAX_IDB_ENTRIES, key)
       return true
     })
   } catch {
@@ -243,20 +200,13 @@ export async function clearHtmlPreviewHeightChannels(
   channelIds: readonly string[],
 ): Promise<void> {
   invalidateHtmlPreviewHeightMemoryCache()
-  const channels = new Set(channelIds)
-  await new Promise<void>((resolve, reject) => {
-    const request = store.openKeyCursor(IDBKeyRange.bound(CACHE_PREFIX, `${CACHE_PREFIX}\uffff`))
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) { resolve(); return }
-      if (isHtmlPreviewHeightCacheKey(cursor.key, accountId)) {
-        const channel = channelFromKey(cursor.key)
-        if (channel && channels.has(channel)) store.delete(cursor.primaryKey)
-      }
-      cursor.continue()
-    }
-  })
+  await deleteIdbPrefixCacheChannels(
+    store,
+    CACHE_PREFIX,
+    (key) => isHtmlPreviewHeightCacheKey(key, accountId),
+    channelFromKey,
+    channelIds,
+  )
 }
 
 export function htmlPreviewHeightSizeBytes(value: unknown): number {

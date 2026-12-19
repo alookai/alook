@@ -2032,6 +2032,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/channels/channel-message-surface.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-conversation-surfaces--text-channel",
+        "region": "Shared text and thread channel conversation surface shell wrapping the message list, composer, and overlay layers."
+      },
+      {
+        "story": "web-business-conversation-surfaces--thread",
+        "region": "Shared child-channel conversation surface shell mounted by ThreadChannelSurface."
+      }
+    ],
+    "reason": "Mounted directly by TextChannelSurface and ThreadChannelSurface in the authored conversation surface stories; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/channels/channel-read-only.tsx": {
     "kind": "composition",
     "examples": [
@@ -2847,6 +2861,20 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/media/message-block-sheet-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Shared fullscreen side-sheet chrome, resize handle, and highlighted code scroll area mounted by CodeBlockSheet and TableBlockSheet."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--code",
+        "region": "Shared HighlightedCodeScrollArea rendered inside CodePreview."
+      }
+    ],
+    "reason": "Mounted directly by CodeBlockSheet, TableBlockSheet, and CodePreview in the authored embedded-block and code-preview stories; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
   },
   "src/web/src/components/community/messages/media/message-image-attachment.tsx": {
     "kind": "composition",

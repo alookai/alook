@@ -1,144 +1,79 @@
 "use client"
 
-import { useCallback, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useQueryClient } from "@tanstack/react-query"
-import { formatHandle, type NotifLevel } from "@alook/shared"
+import { formatHandle } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toastApiError } from "@/lib/api/client"
-import { tid } from "@/lib/community/testids"
-import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import { isAbortError } from "@/lib/errors"
-import { useRenameChannel } from "@/hooks/community/mutations"
+import { useRenameChannel, useToggleReactionApi } from "@/hooks/community/mutations"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
-import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
-import { useToggleReactionApi } from "@/hooks/community/mutations"
-import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
-import { CommunityPanel } from "@/components/community/shell/community-panel"
-import { Composer } from "@/components/community/messages/composer/composer"
-import { MessageChannelController } from "@/components/community/messages/list/message-channel-controller"
-import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
-import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
-import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
+import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
-import { ConversationSurface } from "./conversation-surface"
-import { buildMessageListProps } from "./build-message-list-props"
-import {
-  ChannelReadOnlyBanner,
-  ChannelReadOnlyWriterNotice,
-} from "./channel-read-only"
-import type { MessageHeaderTitleState } from "./message-header"
-import {
-  formatQuoteSourceRef,
-  type BlockQuotePayload,
-  type ComposerQuoteInput,
-} from "@/lib/community/messages/message-selection-quote"
-import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
-import type { OpenProfile } from "@/components/community/social/profile-types"
-import type { RightPanel } from "@/components/community/shell/panel-types"
-import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
+import { formatQuoteSourceRef, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
-import { useConversationActivity } from "@/contexts/view-activity"
 import {
   useClaimThreadOpenerReadHandoff,
   type ThreadOpenerReadHandoff,
 } from "@/hooks/community/thread-opener-read-handoff"
+import {
+  ChannelMessageSurfaceShell,
+  useChannelRightPanel,
+  useChannelSurfaceFeed,
+  type SharedChannelSurfaceProps,
+} from "./channel-message-surface"
 
 const ignoreNestedThread = () => {}
 
-export function ThreadChannelSurface({
-  channelId,
-  serverId,
-  serverParam,
-  channelName,
-  channelTitleState = "ready",
-  onRetryTitle,
-  retryingTitle,
-  viewer,
-  canManagePins,
-  anchorMessageId = null,
-  anchorSeq = null,
-  silentAnchorRestore = false,
-  parentChannelId,
-  parentMessageId,
-  parentIsForum,
-  threadOpenerHandoff,
-  canRenameThread,
-  onNavigateParent,
-  isPrivate,
-  isReadOnly = false,
-  canPost = true,
-  canManagePosters = false,
-  canShowLeaveChannel,
-  onLeaveChannel,
-  notificationLevel,
-  inheritedNotificationLevel,
-  defaultNotificationHint,
-  onSetNotificationLevel,
-  composerMembers,
-  composerMentionCandidates,
-  channelRefCandidates,
-  channelRefCandidateSource,
-  onChannelRefIntent,
-  memberPanelProps,
-  manageMembersDialog,
-  uiHandlers,
-  onOpenChild,
-  onOpenProfile,
-  resolveUserName,
-  embedded = false,
-}: {
-  channelId: string
+export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
   serverId: string | null
   serverParam: string | null
-  channelName: string
-  channelTitleState?: MessageHeaderTitleState
   onRetryTitle?: () => void
   retryingTitle?: boolean
-  viewer: { id: string; name: string; discriminator?: string; avatar: string }
-  canManagePins: boolean
-  anchorMessageId?: string | null
-  anchorSeq?: number | null
-  silentAnchorRestore?: boolean
   parentChannelId: string | null
   parentMessageId: string | null
   parentIsForum: boolean
   threadOpenerHandoff?: ThreadOpenerReadHandoff | null
   canRenameThread: boolean
   onNavigateParent: () => void
-  isPrivate?: boolean
-  isReadOnly?: boolean
-  canPost?: boolean
-  canManagePosters?: boolean
-  canShowLeaveChannel?: boolean
-  onLeaveChannel?: () => Promise<void>
-  notificationLevel: ChannelNotifLevel
-  inheritedNotificationLevel?: NotifLevel
-  defaultNotificationHint?: string
-  onSetNotificationLevel: (level: ChannelNotifLevel) => void
-  composerMembers: ComponentProps<typeof Composer>["members"]
-  composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
-  channelRefCandidates: ComponentProps<typeof Composer>["channelRefCandidates"]
-  channelRefCandidateSource?: ComponentProps<typeof Composer>["channelRefCandidateSource"]
-  onChannelRefIntent?: ComponentProps<typeof Composer>["onChannelRefIntent"]
-  memberPanelProps: ChannelMemberPanelProps
-  manageMembersDialog: ReactNode
-  uiHandlers: {
-    cancelPendingNavigation?: () => void
-    navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
-    navigatePath?: (path: string) => void
-    previewImage?: (image: ImagePreview) => void
-    previewAttachment?: (attachment: FileAttachment) => void
-  }
   onOpenChild: (childId: string) => void
-  onOpenProfile: OpenProfile
-  resolveUserName: (userId: string) => string
-  embedded?: boolean
 }) {
+  const {
+    channelId,
+    serverId,
+    serverParam,
+    channelName,
+    channelTitleState = "ready",
+    onRetryTitle,
+    retryingTitle,
+    viewer,
+    anchorMessageId = null,
+    anchorSeq = null,
+    parentChannelId,
+    parentMessageId,
+    parentIsForum,
+    threadOpenerHandoff,
+    canRenameThread,
+    onNavigateParent,
+    isPrivate,
+    isReadOnly = false,
+    canPost = true,
+    canShowLeaveChannel,
+    onLeaveChannel,
+    notificationLevel,
+    inheritedNotificationLevel,
+    defaultNotificationHint,
+    onSetNotificationLevel,
+    composerMembers,
+    uiHandlers,
+    onOpenChild,
+    onOpenProfile,
+    resolveUserName,
+  } = props
   const router = useCommunityRouter()
   const queryClient = useQueryClient()
   const routeFrame = useContext(CommunityRouteContext)
@@ -146,66 +81,32 @@ export function ThreadChannelSurface({
   const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
   const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
   const openInTab = useOptionalDesktopTabActions()?.openInTab
-  const [panelState, setPanelState] = useState<{ channelId: string; panel: RightPanel }>({ channelId, panel: null })
-  const rightPanel = panelState.channelId === channelId ? panelState.panel : null
-  const setRightPanel = useCallback((panel: RightPanel) => {
-    setPanelState({ channelId, panel })
-  }, [channelId])
-  const togglePanel = useCallback((panel: Exclude<RightPanel, null>) => {
-    setPanelState((current) => ({
-      channelId,
-      panel: current.channelId === channelId && current.panel === panel ? null : panel,
-    }))
-  }, [channelId])
+  const { rightPanel, setRightPanel, togglePanel, openPinned } = useChannelRightPanel(channelId)
   const renameChannel = useRenameChannel()
   const renameView = useCommunityViewSource(JSON.stringify(["thread-rename", serverId, channelId]))
-  const mentionInsertion = useAuthorMentionInsertion({
-    members: composerMembers,
-    viewerUserId: viewer.id,
-  })
   const toggleReactionApi = useToggleReactionApi()
   const toggleOpenerReaction = useCallback((emoji: string) => {
     if (!parentChannelId || !parentMessageId) return
-    if (serverId) {
-      toggleReactionApi({
-        serverId,
-        channelId: parentChannelId,
-        messageId: parentMessageId,
-        emoji,
-        userId: viewer.id,
-      })
-    } else {
-      toggleReactionApi({
-        dmId: parentChannelId,
-        messageId: parentMessageId,
-        emoji,
-        userId: viewer.id,
-      })
-    }
+    toggleReactionApi(
+      serverId
+        ? { serverId, channelId: parentChannelId, messageId: parentMessageId, emoji, userId: viewer.id }
+        : { dmId: parentChannelId, messageId: parentMessageId, emoji, userId: viewer.id },
+    )
   }, [parentChannelId, parentMessageId, serverId, toggleReactionApi, viewer.id])
   useClaimThreadOpenerReadHandoff(threadOpenerHandoff)
-  const feed = useChannelMessageFeed({
+  const surfaceFeed = useChannelSurfaceFeed({
     channelId,
     serverId,
     viewerUserId: viewer.id,
     anchorMessageId,
     anchorSeq,
-    threadsEnabled: rightPanel === "threads",
+    rightPanel,
+    composerMembers,
+    canPost,
   })
-  useReportSkeletonVisibility(feed.messages.length === 0 && !feed.initialLoadError && Boolean(feed.isLoading))
-  const displayName = channelName
-  const routeActive = useConversationActivity()
+  const { mentionInsertion, inputActive } = surfaceFeed
   const canWrite = canPost
-  const inputActive = routeActive && feed.navigationBlocked === false && canWrite
-  const orderedComposerMembers = useMemo(
-    () => orderMembersByRecentSpeakers(composerMembers, feed.messages),
-    [composerMembers, feed.messages],
-  )
 
-  const openPinned = useCallback(() => setRightPanel("pinned"), [setRightPanel])
-  const insertQuote = useCallback((quote: ComposerQuoteInput) => {
-    mentionInsertion.composerRef.current?.insertQuote(quote)
-  }, [mentionInsertion.composerRef])
   const quoteOpenerBlock = useCallback((messageId: string, block: BlockQuotePayload, seq?: number) => {
     const registry = getCommunityDbRegistry(queryClient)
     const sourceRef = serverId
@@ -231,22 +132,23 @@ export function ThreadChannelSurface({
       ...(parentChannelId ? { sourceChannelId: parentChannelId } : {}),
     })
   }, [mentionInsertion.composerRef, parentChannelId, queryClient, serverId])
+
   const rename = !parentIsForum && canRenameThread
-      ? async (name: string) => {
-          const assert = renameView.capture()
-          try {
+    ? async (name: string) => {
+        const assert = renameView.capture()
+        try {
+          assert()
+          await renameChannel.mutateAsync({ serverId, channelId, name })
+          assert()
+        } catch (error) {
+          if (!isAbortError(error)) {
             assert()
-            await renameChannel.mutateAsync({ serverId, channelId, name })
-            assert()
-          } catch (error) {
-            if (!isAbortError(error)) {
-              assert()
-              toastApiError(error, "Failed to rename")
-            }
-            throw error
+            toastApiError(error, "Failed to rename")
           }
+          throw error
         }
-      : undefined
+      }
+    : undefined
 
   const opener = parentMessageId && !parentIsForum ? (
     <ThreadOpener
@@ -278,168 +180,49 @@ export function ThreadChannelSurface({
     />
   ) : undefined
 
+  const header = (
+    <ChannelHeader
+      channel={channelName}
+      titleState={channelTitleState}
+      onRetryTitle={onRetryTitle}
+      retryingTitle={retryingTitle}
+      kind="thread"
+      rightPanel={rightPanel}
+      onToggle={togglePanel}
+      noServerDefaultNotif={serverId === null && parentChannelId === null}
+      defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
+      notifLevel={notificationLevel}
+      inheritedNotifLevel={inheritedNotificationLevel}
+      defaultNotifHint={defaultNotificationHint}
+      onSetNotifLevel={onSetNotificationLevel}
+      mobileBack={focusedDesktop ? undefined : onNavigateParent}
+      mobileBackDisplay="always"
+      tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
+      onRename={parentChannelId ? rename : undefined}
+      isPrivate={isPrivate}
+      isReadOnly={isReadOnly}
+      showLeave={canShowLeaveChannel}
+      onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
+    />
+  )
+
   return (
-    <MessageChannelController
-      channelId={channelId}
-      serverId={serverId}
-      serverParam={serverParam}
-      channelName={displayName}
+    <ChannelMessageSurfaceShell
+      {...props}
+      {...surfaceFeed}
+      subtype="thread"
       forumParentChannelId={parentChannelId ?? undefined}
-      viewer={viewer}
-      anchorMessageId={anchorMessageId}
-      anchorSeq={anchorSeq}
-      silentAnchorRestore={silentAnchorRestore}
-      feed={feed}
-      uiHandlers={uiHandlers}
+      rightPanel={rightPanel}
+      setRightPanel={setRightPanel}
+      openPinned={openPinned}
       onOpenThread={ignoreNestedThread}
-      onOpenPinned={openPinned}
-      onInsertQuote={insertQuote}
-      resolveUserName={resolveUserName}
-    >
-      {(controller) => (
-        <MessagePaneNavigationProvider channelId={channelId} jumpToSeq={controller.jumpToSeq}>
-        <ConversationSurface
-          channelId={channelId}
-          subtype="thread"
-          embedded={embedded}
-          loadingPending={controller.feed.isLoading}
-          loadingPendingLabel="Loading thread"
-          header={(
-            <ChannelHeader
-              channel={displayName}
-              titleState={channelTitleState}
-              onRetryTitle={onRetryTitle}
-              retryingTitle={retryingTitle}
-              kind="thread"
-              rightPanel={rightPanel}
-              onToggle={togglePanel}
-              noServerDefaultNotif={serverId === null && parentChannelId === null}
-              defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
-              notifLevel={notificationLevel}
-              inheritedNotifLevel={inheritedNotificationLevel}
-              defaultNotifHint={defaultNotificationHint}
-              onSetNotifLevel={onSetNotificationLevel}
-              mobileBack={focusedDesktop ? undefined : onNavigateParent}
-              mobileBackDisplay="always"
-              tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
-              onRename={parentChannelId ? rename : undefined}
-              isPrivate={isPrivate}
-              isReadOnly={isReadOnly}
-              showLeave={canShowLeaveChannel}
-              onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
-            />
-          )}
-          messageListProps={{
-            ...buildMessageListProps(controller.feed),
-            onOpenContextId: controller.openContextId,
-            onOpenContextSeq: controller.openContextSeq,
-            channel: displayName,
-            kind: "thread",
-            pinnedIds: controller.pinnedIds,
-            onOpenThread: ignoreNestedThread,
-            ...controller.threadActions,
-            onReply: canWrite ? controller.threadActions.onReply : undefined,
-            onCreateThread: undefined,
-            onQuote: inputActive ? controller.threadActions.onQuote : undefined,
-            onQuoteBlock: inputActive ? controller.threadActions.onQuoteBlock : undefined,
-            onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
-            onPin: canManagePins ? controller.threadActions.onPin : undefined,
-            canModerateDelete: canManagePins && !isPrivate && Boolean(serverId),
-            onOpenProfile,
-            resolveUserName,
-            resolveAuthorMentionText: mentionInsertion.resolveAuthorMentionText,
-            onInsertMentionText: canWrite ? mentionInsertion.insertMentionText : undefined,
-            scrollToMessageId: controller.scrollTargetId,
-            hero: opener,
-            viewerUserId: viewer.id,
-            onScrollTargetConsumed: controller.consumeScrollTarget,
-            onUserTakeover: controller.onUserTakeover ?? controller.feed.onUserTakeover,
-            localSubmitVersion: controller.localSubmitVersion,
-            typingScope: controller.typingScope,
-            typingUsers: controller.typingUsers,
-            composerAccessoryEnd: canWrite && isReadOnly ? (
-              <ChannelReadOnlyWriterNotice
-                inline
-                canManagePosters={canManagePosters}
-                onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
-              />
-            ) : undefined,
-          }}
-          footerProps={{
-            "data-onboarding-target": "channel-composer",
-            "data-testid": tid.channelComposerShell,
-            inert: canWrite ? !inputActive : undefined,
-          }}
-          inputActive={inputActive}
-          footer={canWrite ? (
-            <Composer
-                ref={mentionInsertion.composerRef}
-                channel={displayName}
-                context="thread"
-                members={orderedComposerMembers}
-                mentionCandidates={composerMentionCandidates}
-                channelRefCandidates={channelRefCandidates}
-                channelRefCandidateSource={channelRefCandidateSource}
-                onChannelRefIntent={onChannelRefIntent}
-                onJumpToQuote={controller.jumpToQuote}
-                sendContract="accepted"
-                enableMemes
-                onAcceptSend={controller.acceptMessage}
-                onTyping={controller.handleTyping}
-                replyingTo={controller.replyTo ?? undefined}
-                onCancelReply={() => controller.setReplyTo(null)}
-                autoFocus={breakpoint === "desktop"}
-                deferEditorMount={breakpoint === "mobile"}
-                draftKey={`${serverId ?? "dm"}/${channelId}`}
-              />
-          ) : (
-            <ChannelReadOnlyBanner />
-          )}
-          sidePanel={(
-            <CommunityPanel
-              open={rightPanel !== null}
-              onOpenChange={(open) => { if (!open) setRightPanel(null) }}
-              kind={rightPanel}
-              {...memberPanelProps}
-              pinned={controller.feed.pinned}
-              pinnedLoading={controller.feed.pinnedLoading}
-              pinnedKnown={controller.feed.pinnedKnown}
-              pinnedError={controller.feed.pinnedError}
-              onRetryPinned={controller.feed.retryPinned}
-              threads={controller.feed.threads}
-              threadsLoading={controller.feed.threadsLoading}
-              threadsKnown={controller.feed.threadsKnown}
-              threadsError={controller.feed.threadsError}
-              onRetryThreads={controller.feed.retryThreads}
-              onOpenThread={onOpenChild}
-              onJumpToMessage={controller.jumpToSeq}
-              onOpenProfile={onOpenProfile}
-            />
-          )}
-          dialogs={(
-            <>
-              {manageMembersDialog}
-              <MessageContextSheet
-                open={controller.contextTarget !== null}
-                onOpenChange={(open) => { if (!open) controller.setContextTarget(null) }}
-                channelId={controller.contextTarget?.channelId ?? channelId}
-                serverId={(controller.contextTarget?.serverId ?? serverId) ?? undefined}
-                type={(controller.contextTarget?.serverId ?? serverId) ? "channel" : "dm"}
-                channelLabel={controller.contextTarget?.label}
-                targetSeq={controller.contextTarget?.seq ?? null}
-                targetMessageId={controller.contextTarget?.messageId}
-                pinnedIds={controller.pinnedIds}
-                onOpenProfile={onOpenProfile}
-                resolveUserName={resolveUserName}
-                onReply={canWrite ? controller.onSheetReply : undefined}
-                canManagePins={canManagePins}
-                onOpenPinned={openPinned}
-              />
-            </>
-          )}
-        />
-        </MessagePaneNavigationProvider>
-      )}
-    </MessageChannelController>
+      onOpenPanelThread={onOpenChild}
+      header={header}
+      hero={opener}
+      autoFocusComposer={breakpoint === "desktop"}
+      deferEditorMount={breakpoint === "mobile"}
+      draftKey={`${serverId ?? "dm"}/${channelId}`}
+      passContextSheetType
+    />
   )
 }

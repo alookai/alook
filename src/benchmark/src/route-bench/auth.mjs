@@ -159,6 +159,23 @@ export function collectSecretRedactionValues({ sessionSeed, betterAuthSecret, ac
   return [...values]
 }
 
+export function parseCookiesForContext(cookie, baseUrl) {
+  if (!cookie) return []
+  const isHttps = new URL(baseUrl).protocol === 'https:'
+  return cookie.split(';').map(part => {
+    const idx = part.indexOf('=')
+    if (idx < 1) throw new Error('Invalid static-session cookie')
+    const name = part.slice(0, idx).trim()
+    const value = part.slice(idx + 1).trim()
+    return {
+      name,
+      value,
+      url: baseUrl,
+      ...(isHttps || name.startsWith('__Secure-') ? { secure: true } : {}),
+    }
+  })
+}
+
 export function assertNoSecretLeak(text, secretValues, label = 'output') {
   if (typeof text !== 'string') {
     throw new Error(`Expected string content for secret scan (${label})`)
@@ -174,5 +191,14 @@ export function assertNoSecretLeak(text, secretValues, label = 'output') {
     if (typeof secret === 'string' && secret.length >= 6 && text.includes(secret)) {
       throw new Error(`Secret leak detected in ${label}: redacted credential/token value appeared in serialized output`)
     }
+  }
+}
+
+export async function writeRedactedArtifacts(outDir, secretValues, files, writeFileFn) {
+  for (const [name, content] of files) {
+    assertNoSecretLeak(content, secretValues, name)
+  }
+  for (const [name, content] of files) {
+    await writeFileFn(`${outDir}/${name}`, content)
   }
 }

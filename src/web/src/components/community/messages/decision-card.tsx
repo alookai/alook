@@ -377,11 +377,120 @@ export function DecisionCard({
   const optionRowClass =
     "flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
 
+  const renderOptionLabel = (option: DecisionCardNormalizedQuestion["options"][number]) => (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex flex-wrap items-center gap-2 text-sm font-medium leading-snug text-foreground">
+        <span className="wrap-anywhere">{option.label}</span>
+        {option.recommended && (
+          <Badge variant="secondary" className="text-[11px] font-medium">
+            Recommended
+          </Badge>
+        )}
+      </span>
+      {option.description && (
+        <span className="wrap-anywhere text-xs font-normal leading-relaxed text-muted-foreground">
+          {option.description}
+        </span>
+      )}
+    </span>
+  )
+
+  const renderOtherRow = (
+    question: DecisionCardNormalizedQuestion,
+    entry: QuestionDraft,
+    control: React.ReactNode,
+    selectedControl: React.ReactNode,
+  ) => (
+    entry.otherSelected ? (
+      <div
+        data-slot="field-label"
+        data-selected="true"
+        data-testid={tid.decisionCardOtherToggle(question.id)}
+        className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-2 focus-within:ring-ring/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+      >
+        {selectedControl}
+        <input
+          type="text"
+          value={entry.otherText}
+          disabled={disabled}
+          maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
+          placeholder="Write your answer..."
+          aria-label={`Other answer for ${question.header ?? question.question}`}
+          data-slot="decision-answer"
+          data-testid={tid.decisionCardOtherInput(question.id)}
+          enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
+          onChange={(event) => updateOtherText(question.id, event.target.value)}
+          onKeyDown={(event) => handleOtherKeyDown(question, entry, event)}
+          className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-medium leading-snug text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          autoFocus
+        />
+      </div>
+    ) : (
+      <FieldLabel
+        data-testid={tid.decisionCardOtherToggle(question.id)}
+        className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+      >
+        {control}
+        <span className="text-sm font-medium leading-snug text-foreground">Other</span>
+      </FieldLabel>
+    )
+  )
+
   const renderQuestionBlock = (question: DecisionCardNormalizedQuestion, qIndex: number) => {
     const entry = draft[question.id] ?? { selectedOptionIds: [], otherSelected: false, otherText: "" }
     const singleValue = entry.otherSelected
       ? OTHER_RADIO_VALUE
       : (entry.selectedOptionIds[0] ?? "")
+
+    const optionItems = (
+      <>
+        {question.options.map((option) => {
+          const selected = question.multiSelect
+            ? entry.selectedOptionIds.includes(option.id)
+            : singleValue === option.id
+          return (
+            <FieldLabel
+              key={option.id}
+              data-selected={selected || undefined}
+              data-testid={tid.decisionCardOption(question.id, option.id)}
+              className={optionRowClass}
+            >
+              {question.multiSelect ? (
+                <Checkbox
+                  checked={selected}
+                  disabled={disabled}
+                  onCheckedChange={() => toggleMultiOption(question, option.id)}
+                  className="mt-0.5"
+                />
+              ) : (
+                <RadioGroupItem value={option.id} disabled={disabled} className="mt-0.5" />
+              )}
+              {renderOptionLabel(option)}
+            </FieldLabel>
+          )
+        })}
+
+        {question.allowOther && renderOtherRow(
+          question,
+          entry,
+          question.multiSelect ? (
+            <Checkbox checked={false} disabled={disabled} onCheckedChange={() => toggleMultiOther(question)} />
+          ) : (
+            <RadioGroupItem value={OTHER_RADIO_VALUE} disabled={disabled} />
+          ),
+          question.multiSelect ? (
+            <Checkbox
+              aria-label="Other"
+              checked={entry.otherSelected}
+              disabled={disabled}
+              onCheckedChange={() => toggleMultiOther(question)}
+            />
+          ) : (
+            <RadioGroupItem aria-label="Other" value={OTHER_RADIO_VALUE} disabled={disabled} />
+          ),
+        )}
+      </>
+    )
 
     return (
       <div className="flex flex-col gap-2">
@@ -405,89 +514,8 @@ export function DecisionCard({
         </div>
 
         {question.multiSelect ? (
-          <div
-            role="group"
-            aria-label={question.header ?? question.question}
-            className="grid w-full gap-1"
-          >
-            {question.options.map((option) => {
-              const selected = entry.selectedOptionIds.includes(option.id)
-              return (
-                <FieldLabel
-                  key={option.id}
-                  data-selected={selected || undefined}
-                  data-testid={tid.decisionCardOption(question.id, option.id)}
-                  className={optionRowClass}
-                >
-                  <Checkbox
-                    checked={selected}
-                    disabled={disabled}
-                    onCheckedChange={() => toggleMultiOption(question, option.id)}
-                    className="mt-0.5"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex flex-wrap items-center gap-2 text-sm font-medium leading-snug text-foreground">
-                      <span className="wrap-anywhere">{option.label}</span>
-                      {option.recommended && (
-                        <Badge variant="secondary" className="text-[11px] font-medium">
-                          Recommended
-                        </Badge>
-                      )}
-                    </span>
-                    {option.description && (
-                      <span className="wrap-anywhere text-xs font-normal leading-relaxed text-muted-foreground">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-                </FieldLabel>
-              )
-            })}
-
-            {question.allowOther && (
-              entry.otherSelected ? (
-                <div
-                  data-slot="field-label"
-                  data-selected="true"
-                  data-testid={tid.decisionCardOtherToggle(question.id)}
-                  className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-2 focus-within:ring-ring/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
-                >
-                  <Checkbox
-                    aria-label="Other"
-                    checked={entry.otherSelected}
-                    disabled={disabled}
-                    onCheckedChange={() => toggleMultiOther(question)}
-                  />
-                  <input
-                    type="text"
-                    value={entry.otherText}
-                    disabled={disabled}
-                    maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
-                    placeholder="Write your answer..."
-                    aria-label={`Other answer for ${question.header ?? question.question}`}
-                    data-slot="decision-answer"
-                    data-testid={tid.decisionCardOtherInput(question.id)}
-                    enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
-                    onChange={(event) => updateOtherText(question.id, event.target.value)}
-                    onKeyDown={(event) => handleOtherKeyDown(question, entry, event)}
-                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-medium leading-snug text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed"
-                    autoFocus
-                  />
-                </div>
-              ) : (
-                <FieldLabel
-                  data-testid={tid.decisionCardOtherToggle(question.id)}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
-                >
-                  <Checkbox
-                    checked={false}
-                    disabled={disabled}
-                    onCheckedChange={() => toggleMultiOther(question)}
-                  />
-                  <span className="text-sm font-medium leading-snug text-foreground">Other</span>
-                </FieldLabel>
-              )
-            )}
+          <div role="group" aria-label={question.header ?? question.question} className="grid w-full gap-1">
+            {optionItems}
           </div>
         ) : (
           <RadioGroup
@@ -496,81 +524,7 @@ export function DecisionCard({
             aria-label={question.header ?? question.question}
             className="gap-1"
           >
-            {question.options.map((option) => {
-              const selected = singleValue === option.id
-              return (
-                <FieldLabel
-                  key={option.id}
-                  data-selected={selected || undefined}
-                  data-testid={tid.decisionCardOption(question.id, option.id)}
-                  className={optionRowClass}
-                >
-                  <RadioGroupItem
-                    value={option.id}
-                    disabled={disabled}
-                    className="mt-0.5"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex flex-wrap items-center gap-2 text-sm font-medium leading-snug text-foreground">
-                      <span className="wrap-anywhere">{option.label}</span>
-                      {option.recommended && (
-                        <Badge variant="secondary" className="text-[11px] font-medium">
-                          Recommended
-                        </Badge>
-                      )}
-                    </span>
-                    {option.description && (
-                      <span className="wrap-anywhere text-xs font-normal leading-relaxed text-muted-foreground">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-                </FieldLabel>
-              )
-            })}
-
-            {question.allowOther && (
-              entry.otherSelected ? (
-                <div
-                  data-slot="field-label"
-                  data-selected="true"
-                  data-testid={tid.decisionCardOtherToggle(question.id)}
-                  className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-2 focus-within:ring-ring/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
-                >
-                  <RadioGroupItem
-                    aria-label="Other"
-                    value={OTHER_RADIO_VALUE}
-                    disabled={disabled}
-                  />
-                  <input
-                    type="text"
-                    value={entry.otherText}
-                    disabled={disabled}
-                    maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
-                    placeholder="Write your answer..."
-                    aria-label={`Other answer for ${question.header ?? question.question}`}
-                    data-slot="decision-answer"
-                    data-testid={tid.decisionCardOtherInput(question.id)}
-                    enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
-                    onChange={(event) => updateOtherText(question.id, event.target.value)}
-                    onKeyDown={(event) => handleOtherKeyDown(question, entry, event)}
-                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-medium leading-snug text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed"
-                    autoFocus
-                  />
-                </div>
-              ) : (
-                <FieldLabel
-                  data-testid={tid.decisionCardOtherToggle(question.id)}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
-                >
-                  <RadioGroupItem
-                    value={OTHER_RADIO_VALUE}
-                    disabled={disabled}
-                  />
-                  <span className="text-sm font-medium leading-snug text-foreground">Other</span>
-                </FieldLabel>
-              )
-            )}
+            {optionItems}
           </RadioGroup>
         )}
       </div>
@@ -627,8 +581,44 @@ export function DecisionCard({
     )
   )
 
+  const wrapCardFrame = (body: React.ReactNode, isCollapsed: boolean) => {
+    const gapClass = isCollapsed ? "gap-1.5" : header || footer ? "gap-3" : "gap-3.5"
+    const cardGapClass = isCollapsed ? "gap-1.5" : header || footer ? "gap-3" : "gap-4"
+    if (embedded) {
+      return (
+        <div
+          role="region"
+          aria-label={card.summary ?? "Decision card"}
+          data-testid={tid.decisionCard}
+          data-collapsed={isCollapsed ? "true" : undefined}
+          data-message-controls=""
+          className={cn("flex min-w-0 flex-col", gapClass, className)}
+        >
+          {body}
+        </div>
+      )
+    }
+    return (
+      <Card
+        size="sm"
+        surface="sticker"
+        role="region"
+        aria-label={card.summary ?? "Decision card"}
+        data-testid={tid.decisionCard}
+        data-collapsed={isCollapsed ? "true" : undefined}
+        data-message-controls=""
+        data-swipe-ignore=""
+        className={cn("my-2 w-full max-w-lg min-w-0", className)}
+      >
+        <CardContent className={cn("flex flex-col", cardGapClass)}>
+          {body}
+        </CardContent>
+      </Card>
+    )
+  }
+
   if (collapsed) {
-    const collapsedBody = (
+    return wrapCardFrame(
       <>
         {header && (
           <div className="border-b border-border/60 pb-3">
@@ -655,38 +645,8 @@ export function DecisionCard({
           </span>
         </button>
         {respondersRow}
-      </>
-    )
-    if (embedded) {
-      return (
-        <div
-          role="region"
-          aria-label={card.summary ?? "Decision card"}
-          data-testid={tid.decisionCard}
-          data-collapsed="true"
-          data-message-controls=""
-          className={cn("flex min-w-0 flex-col gap-1.5", className)}
-        >
-          {collapsedBody}
-        </div>
-      )
-    }
-    return (
-      <Card
-        size="sm"
-        surface="sticker"
-        role="region"
-        aria-label={card.summary ?? "Decision card"}
-        data-testid={tid.decisionCard}
-        data-collapsed="true"
-        data-message-controls=""
-        data-swipe-ignore=""
-        className={cn("my-2 w-full max-w-lg min-w-0", className)}
-      >
-        <CardContent className="flex flex-col gap-1.5">
-          {collapsedBody}
-        </CardContent>
-      </Card>
+      </>,
+      true,
     )
   }
 
@@ -831,34 +791,5 @@ export function DecisionCard({
     </>
   )
 
-  if (embedded) {
-    return (
-      <div
-        role="region"
-        aria-label={card.summary ?? "Decision card"}
-        data-testid={tid.decisionCard}
-        data-message-controls=""
-        className={cn("flex min-w-0 flex-col", header || footer ? "gap-3" : "gap-3.5", className)}
-      >
-        {expandedBody}
-      </div>
-    )
-  }
-
-  return (
-    <Card
-      size="sm"
-      surface="sticker"
-      role="region"
-      aria-label={card.summary ?? "Decision card"}
-      data-testid={tid.decisionCard}
-      data-message-controls=""
-      data-swipe-ignore=""
-      className={cn("my-2 w-full max-w-lg min-w-0", className)}
-    >
-      <CardContent className={cn("flex flex-col", header || footer ? "gap-3" : "gap-4")}>
-        {expandedBody}
-      </CardContent>
-    </Card>
-  )
+  return wrapCardFrame(expandedBody, false)
 }

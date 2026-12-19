@@ -101,6 +101,46 @@ export async function listThreadParticipants(
   return opts?.limit !== undefined ? baseQuery.limit(opts.limit) : baseQuery;
 }
 
+export function buildRankedThreadParticipantsQuery(
+  db: Database,
+  channelIds: string[],
+  limitPerChannel: number,
+) {
+  const ranked = db
+    .select({
+      channelId: communityChannelMember.channelId,
+      userId: communityChannelMember.userId,
+      addedAt: communityChannelMember.addedAt,
+      userName: user.name,
+      userImage: user.image,
+      userAvatarVersion: user.avatarVersion,
+      discriminator: user.discriminator,
+      participantCount: sql<number>`count(*) over (partition by ${communityChannelMember.channelId})`.as("participant_count"),
+      rank: sql<number>`row_number() over (partition by ${communityChannelMember.channelId} order by ${communityChannelMember.addedAt}, ${communityChannelMember.userId})`.as("participant_rank"),
+    })
+    .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
+    .where(and(
+      inArray(communityChannelMember.channelId, channelIds),
+      eq(communityChannelMember.relation, "notify"),
+    ))
+    .as("ranked_participants");
+  return db
+    .select({
+      channelId: ranked.channelId,
+      userId: ranked.userId,
+      addedAt: ranked.addedAt,
+      userName: ranked.userName,
+      userImage: ranked.userImage,
+      userAvatarVersion: ranked.userAvatarVersion,
+      discriminator: ranked.discriminator,
+      participantCount: ranked.participantCount,
+    })
+    .from(ranked)
+    .where(lte(ranked.rank, limitPerChannel))
+    .orderBy(asc(ranked.channelId), asc(ranked.addedAt), asc(ranked.userId));
+}
+
 export async function listParticipantsForChannels(
   db: Database,
   channelIds: string[],
@@ -113,41 +153,7 @@ export async function listParticipantsForChannels(
   // an id repeated across chunk boundaries cannot duplicate participant rows.
   const channelIdChunks = chunk([...new Set(channelIds)], D1_MAX_IN_PARAMS);
   if (limitPerChannel !== undefined) {
-    const batches = await Promise.all(channelIdChunks.map((ids) => {
-      const ranked = db
-        .select({
-          channelId: communityChannelMember.channelId,
-          userId: communityChannelMember.userId,
-          addedAt: communityChannelMember.addedAt,
-          userName: user.name,
-          userImage: user.image,
-          userAvatarVersion: user.avatarVersion,
-          discriminator: user.discriminator,
-          participantCount: sql<number>`count(*) over (partition by ${communityChannelMember.channelId})`.as("participant_count"),
-          rank: sql<number>`row_number() over (partition by ${communityChannelMember.channelId} order by ${communityChannelMember.addedAt}, ${communityChannelMember.userId})`.as("participant_rank"),
-        })
-        .from(communityChannelMember)
-        .innerJoin(user, eq(user.id, communityChannelMember.userId))
-        .where(and(
-          inArray(communityChannelMember.channelId, ids),
-          eq(communityChannelMember.relation, "notify")
-        ))
-        .as("ranked_participants");
-      return db
-        .select({
-          channelId: ranked.channelId,
-          userId: ranked.userId,
-          addedAt: ranked.addedAt,
-          userName: ranked.userName,
-          userImage: ranked.userImage,
-          userAvatarVersion: ranked.userAvatarVersion,
-          discriminator: ranked.discriminator,
-          participantCount: ranked.participantCount,
-        })
-        .from(ranked)
-        .where(lte(ranked.rank, limitPerChannel))
-        .orderBy(asc(ranked.channelId), asc(ranked.addedAt), asc(ranked.userId));
-    }));
+    const batches = await Promise.all(channelIdChunks.map((ids) => buildRankedThreadParticipantsQuery(db, ids, limitPerChannel)));
     return batches.flat().sort((a, b) =>
       compareAsciiSqliteBinary(a.channelId, b.channelId) ||
       compareAsciiSqliteBinary(a.addedAt, b.addedAt) ||
@@ -322,35 +328,27 @@ export function listForumThreadsByCreatedAt(
  * under one of the visible forums, keep it even outside the rolling window or
  * top-N and let it displace that forum's final ordinary row.
  */
-export async function listParticipatingForumThreads(
+export function buildParticipatingSidebarThreadQueries(
   db: Database,
   params: {
-    parentChannelIds: string[];
+    parentChannelIds: readonly string[];
     userId: string;
     activeAfter: string;
     limitPerParent: number;
     retainId?: string;
-  }
+    includePolicyColumns?: boolean;
+  },
 ) {
-  const parentChannelIds = [...new Set(params.parentChannelIds)];
-  if (parentChannelIds.length === 0 || params.limitPerParent < 1) {
-    return {
-      canonical: [],
-      retained: null,
-      retainedDisposition: params.retainId ? "genuine-negative" as const : null,
-    };
-  }
-
   const activityAt = sql<string>`coalesce(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`;
-  const select = {
+  const channelWithActivity = {
     ...CHANNEL_COLUMNS,
     activityAt: activityAt.as("activity_at"),
   } as const;
 
-  const canonicalQueries = chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => {
+  const canonicalQueries = chunk([...params.parentChannelIds], D1_MAX_IN_PARAMS).map((parentIds) => {
     const ranked = db
       .select({
-        ...select,
+        ...channelWithActivity,
         rank: sql<number>`row_number() over (partition by ${communityChannel.parentChannelId} order by ${activityAt} desc, ${communityChannel.id} desc)`.as("sidebar_rank"),
       })
       .from(communityChannel)
@@ -388,6 +386,13 @@ export async function listParticipatingForumThreads(
         creatorId: ranked.creatorId,
         messageCount: ranked.messageCount,
         archived: ranked.archived,
+        ...(params.includePolicyColumns
+          ? {
+              postingPolicy: ranked.postingPolicy,
+              botDefaultPermission: ranked.botDefaultPermission,
+              defaultNotificationLevel: ranked.defaultNotificationLevel,
+            }
+          : {}),
         parentMessageId: ranked.parentMessageId,
         lastMessageAt: ranked.lastMessageAt,
         createdAt: ranked.createdAt,
@@ -401,8 +406,8 @@ export async function listParticipatingForumThreads(
   const retainedQuery = params.retainId
     ? db
         .select({
-          ...select,
-          archivedTagMessageId: communityMessageTag.messageId,
+          ...channelWithActivity,
+          archivedTagMessageId: sql<string | null>`${communityMessageTag.messageId}`.as("archived_tag_message_id"),
         })
         .from(communityChannel)
         .innerJoin(
@@ -422,7 +427,7 @@ export async function listParticipatingForumThreads(
         )
         .where(and(
           eq(communityChannel.id, params.retainId),
-          inArray(communityChannel.parentChannelId, jsonTextSet(db, parentChannelIds)),
+          inArray(communityChannel.parentChannelId, jsonTextSet(db, params.parentChannelIds)),
           sql`${communityChannel.type} = 'thread'`,
           sql`${communityChannel.archived} = 0`,
           isNotNull(communityChannel.parentMessageId),
@@ -430,41 +435,79 @@ export async function listParticipatingForumThreads(
         .limit(1)
     : null;
 
-  const statements = retainedQuery ? [...canonicalQueries, retainedQuery] : canonicalQueries;
-  const results = await runBatchDynamic(db, statements);
-  const rows = (
-    results.slice(0, canonicalQueries.length) as Array<Awaited<(typeof canonicalQueries)[number]>>
-  ).flat();
-  let retained: (typeof rows)[number] | null = null;
-  let retainedDisposition: ForumSidebarRetainedDisposition | null = params.retainId
-    ? "genuine-negative"
-    : null;
+  return { canonicalQueries, retainedQuery };
+}
 
-  if (retainedQuery) {
-    const retainedRows = results[canonicalQueries.length] as Array<
-      (typeof rows)[number] & { archivedTagMessageId: string | null }
-    >;
-    const retainedCandidate = retainedRows[0] ?? null;
-    if (retainedCandidate?.parentMessageId) {
-      if (retainedCandidate.archivedTagMessageId) {
+export function foldParticipatingSidebarThreadResults<
+  TRow extends { id: string; parentChannelId: string | null; parentMessageId: string | null; activityAt: string },
+>(
+  canonicalBatches: readonly TRow[][],
+  retainedRows: ReadonlyArray<TRow & { archivedTagMessageId: string | null }> | null,
+  hasRetainId: boolean,
+): {
+  canonical: TRow[];
+  retained: TRow | null;
+  retainedDisposition: ForumSidebarRetainedDisposition | null;
+} {
+  let retained: TRow | null = null;
+  let retainedDisposition: ForumSidebarRetainedDisposition | null = hasRetainId ? "genuine-negative" : null;
+  if (retainedRows) {
+    const candidate = retainedRows[0] ?? null;
+    if (candidate?.parentMessageId) {
+      if (candidate.archivedTagMessageId) {
         retainedDisposition = "opener-archived";
       } else {
-        const { archivedTagMessageId: _archivedTagMessageId, ...cleanRetained } = retainedCandidate;
-        retained = cleanRetained;
+        const { archivedTagMessageId: _archivedTagMessageId, ...cleanRetained } = candidate;
+        retained = cleanRetained as unknown as TRow;
         retainedDisposition = "eligible";
       }
     }
   }
+  const canonical = canonicalBatches
+    .flat()
+    .sort(
+      (a, b) =>
+        compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "")
+        || compareAsciiSqliteBinary(b.activityAt, a.activityAt)
+        || compareAsciiSqliteBinary(b.id, a.id),
+    );
+  return { canonical, retained, retainedDisposition };
+}
 
-  return {
-    canonical: rows.sort((a, b) =>
-      compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "") ||
-      compareAsciiSqliteBinary(b.activityAt, a.activityAt) ||
-      compareAsciiSqliteBinary(b.id, a.id)
-    ),
-    retained,
-    retainedDisposition,
-  };
+export async function listParticipatingForumThreads(
+  db: Database,
+  params: {
+    parentChannelIds: string[];
+    userId: string;
+    activeAfter: string;
+    limitPerParent: number;
+    retainId?: string;
+  }
+) {
+  const parentChannelIds = [...new Set(params.parentChannelIds)];
+  if (parentChannelIds.length === 0 || params.limitPerParent < 1) {
+    return {
+      canonical: [],
+      retained: null,
+      retainedDisposition: params.retainId ? "genuine-negative" as const : null,
+    };
+  }
+
+  const { canonicalQueries, retainedQuery } = buildParticipatingSidebarThreadQueries(db, {
+    ...params,
+    parentChannelIds,
+  });
+  const statements = retainedQuery ? [...canonicalQueries, retainedQuery] : canonicalQueries;
+  const results = await runBatchDynamic(db, statements);
+  return foldParticipatingSidebarThreadResults(
+    results.slice(0, canonicalQueries.length) as Array<Awaited<(typeof canonicalQueries)[number]>>,
+    retainedQuery
+      ? (results[canonicalQueries.length] as Array<
+          Awaited<(typeof canonicalQueries)[number]>[number] & { archivedTagMessageId: string | null }
+        >)
+      : null,
+    Boolean(params.retainId),
+  );
 }
 
 export async function countUnarchivedForumPosts(db: Database, serverId: string, parentChannelIds: string[]) {

@@ -5,6 +5,7 @@ import source3 from "../../channels/conversation-surface.tsx?raw"
 import source4 from "../../channels/dm/dm-view.tsx?raw"
 import source5 from "../../channels/text-channel-surface.tsx?raw"
 import source6 from "../../channels/thread-channel-surface.tsx?raw"
+import source7 from "../../channels/channel-message-surface.tsx?raw"
 import { describe, expect, it } from "vitest"
 import * as facade from "./message-list"
 
@@ -16,6 +17,7 @@ const sources: Record<string, string> = {
   "src/components/community/channels/dm/dm-view.tsx": source4,
   "src/components/community/channels/text-channel-surface.tsx": source5,
   "src/components/community/channels/thread-channel-surface.tsx": source6,
+  "src/components/community/channels/channel-message-surface.tsx": source7,
 }
 const source = (path: string) => {
   if (!(path in sources)) throw new Error("unregistered contract source: " + path)
@@ -32,14 +34,24 @@ describe("MessageList facade boundaries", () => {
     expect(surfaceSource).toMatch(/messages\/list\/message-list["']/)
     expect(surfaceSource).not.toMatch(/message-list-(types|controller|view|row)/)
 
-    const consumers = [
+    const conversationConsumers = [
       "src/components/community/channels/dm/dm-view.tsx",
+      "src/components/community/channels/channel-message-surface.tsx",
+    ]
+    for (const path of conversationConsumers) {
+      const text = source(path)
+      expect(text).toMatch(/conversation-surface["']/)
+      expect(text).not.toMatch(/message-list-(types|controller|view|row)/)
+    }
+
+    const shellConsumers = [
       "src/components/community/channels/thread-channel-surface.tsx",
       "src/components/community/channels/text-channel-surface.tsx",
     ]
-    for (const path of consumers) {
+    for (const path of shellConsumers) {
       const text = source(path)
-      expect(text).toMatch(/conversation-surface["']/)
+      expect(text).toMatch(/channel-message-surface["']/)
+      expect(text).toContain("<ChannelMessageSurfaceShell")
       expect(text).not.toMatch(/message-list-(types|controller|view|row)/)
     }
   })

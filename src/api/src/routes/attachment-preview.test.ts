@@ -1,6 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeExecutionCtx } from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   r2Get: vi.fn(),
@@ -14,32 +15,23 @@ vi.mock("../services/db", () => ({
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("../services/session-auth", async () => {
-  const actual = await vi.importActual<typeof import("../services/session-auth")>("../services/session-auth")
-  return {
-    ...actual,
-    resolveHumanSession: (...args: unknown[]) => mocks.resolveHumanSession(...args),
-  }
-})
+vi.mock("../services/session-auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/session-auth")>()),
+  resolveHumanSession: mocks.resolveHumanSession,
+}))
 
-vi.mock("../services/bot-auth", async () => {
-  const actual = await vi.importActual<typeof import("../services/bot-auth")>("../services/bot-auth")
-  return {
-    ...actual,
-    resolveBotActor: (...args: unknown[]) => mocks.resolveBotActor(...args),
-  }
-})
+vi.mock("../services/bot-auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/bot-auth")>()),
+  resolveBotActor: mocks.resolveBotActor,
+}))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     queries: {
       ...actual.queries,
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getReadableAttachmentById: (...args: unknown[]) => mocks.getReadableAttachmentById(...args),
-      },
+      communityAttachment: { ...actual.queries.communityAttachment, getReadableAttachmentById: mocks.getReadableAttachmentById },
     },
   }
 })
@@ -48,40 +40,40 @@ import worker from "../index"
 import { app } from "../app"
 import { signHtmlPreviewToken } from "../services/html-preview-token"
 
-function makeEnv(over: Partial<ApiEnv> = {}): ApiEnv {
-  return {
+const SECRET = "preview-test-secret-at-least-16-chars"
+const PREVIEW_SHIM_URL = "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1"
+const PREVIEW_TOKEN_URL = "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token"
+const IFRAME_SAME_ORIGIN = { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin" } as const
+const IFRAME_CROSS_SITE = { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" } as const
+const CONTRACT_HEADER = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+
+const makeEnv = (over: Partial<ApiEnv> = {}): ApiEnv =>
+  ({
     DB: {} as D1Database,
     COMMUNITY_MEDIA: { get: mocks.r2Get } as unknown as R2Bucket,
-    BETTER_AUTH_SECRET: "preview-test-secret-at-least-16-chars",
+    BETTER_AUTH_SECRET: SECRET,
     ALOOK_HTML_PREVIEW_ORIGIN: "https://preview.alook.page",
     ...over,
-  } as ApiEnv
-}
+  }) as ApiEnv
 
-function makeCtx(): ExecutionContext {
-  return {
-    waitUntil: vi.fn(),
-    passThroughOnException: vi.fn(),
-  } as unknown as ExecutionContext
-}
+const fetchIsolated = (url: string, init?: RequestInit, env = makeEnv()) =>
+  worker.fetch!(new Request(url, init) as never, env, makeExecutionCtx().ctx)
 
-function htmlRow(over: Record<string, unknown> = {}) {
-  return {
-    id: "att_1",
-    messageId: "msg_1",
-    channelId: "c1",
-    r2Key: "community/att_1.html",
-    filename: "report.html",
-    contentType: "text/html",
-    size: 512,
-    thumbnailR2Key: null,
-    width: null,
-    height: null,
-    ...over,
-  }
-}
+const htmlRow = (over: Record<string, unknown> = {}) => ({
+  id: "att_1",
+  messageId: "msg_1",
+  channelId: "c1",
+  r2Key: "community/att_1.html",
+  filename: "report.html",
+  contentType: "text/html",
+  size: 512,
+  thumbnailR2Key: null,
+  width: null,
+  height: null,
+  ...over,
+})
 
-function r2Body(text: string) {
+const r2Body = (text: string) => {
   const bytes = new TextEncoder().encode(text)
   return {
     body: new ReadableStream({
@@ -92,12 +84,6 @@ function r2Body(text: string) {
     }),
   }
 }
-
-const IFRAME_PREVIEW_HEADERS = {
-  "Sec-Fetch-Dest": "iframe",
-  "Sec-Fetch-Mode": "navigate",
-  "Sec-Fetch-Site": "same-origin",
-} as const
 
 describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   beforeEach(() => {
@@ -113,14 +99,8 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body><p>Hello isolated</p></body></html>"))
 
     const shimRes = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
-      {
-        headers: {
-          Cookie: "__Secure-better-auth.session_token=live",
-          ...IFRAME_PREVIEW_HEADERS,
-          "Sec-Fetch-User": "?1",
-        },
-      },
+      PREVIEW_SHIM_URL,
+      { headers: { Cookie: "__Secure-better-auth.session_token=live", ...IFRAME_SAME_ORIGIN, "Sec-Fetch-User": "?1" } },
       makeEnv(),
     )
 
@@ -140,18 +120,9 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     const location = shimRes.headers.get("location") ?? ""
     expect(location).toMatch(/^https:\/\/preview\.alook\.page\/_att\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\?v=1$/)
 
-    const isolatedRes = await worker.fetch!(
-      new Request(location, {
-        headers: {
-          Cookie: "__Secure-better-auth.session_token=should-be-ignored",
-          "Sec-Fetch-Dest": "iframe",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "cross-site",
-        },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
+    const isolatedRes = await fetchIsolated(location, {
+      headers: { Cookie: "__Secure-better-auth.session_token=should-be-ignored", ...IFRAME_CROSS_SITE },
+    })
     expect(isolatedRes.status).toBe(200)
     expect(isolatedRes.headers.get("content-type")).toBe("text/html; charset=utf-8")
     expect(isolatedRes.headers.get("content-disposition")).toContain("inline")
@@ -171,18 +142,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(body).toContain('const PARENT_ORIGIN = "https://alook.ai"')
 
     mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body><p>Hello head</p></body></html>"))
-    const headRes = await worker.fetch!(
-      new Request(location, {
-        method: "HEAD",
-        headers: {
-          "Sec-Fetch-Dest": "iframe",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "cross-site",
-        },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
+    const headRes = await fetchIsolated(location, { method: "HEAD", headers: IFRAME_CROSS_SITE })
     expect(headRes.status).toBe(200)
     expect(headRes.headers.get("cache-control")).toBe("private, no-store")
     expect(headRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
@@ -193,12 +153,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   it("enforces private, no-store on unauthenticated 401 responses", async () => {
     mocks.resolveHumanSession.mockResolvedValueOnce({ kind: "none" })
 
-    const res = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
-      {},
-      makeEnv(),
-    )
-
+    const res = await app.request("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html", {}, makeEnv())
     expect(res.status).toBe(401)
     expect(res.headers.get("cache-control")).toBe("private, no-store")
     expect(res.headers.get("x-alook-community-contract")).toBeNull()
@@ -217,18 +172,15 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" },
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" },
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin" },
-      { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
+      IFRAME_CROSS_SITE,
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-site" },
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" },
     ]
     for (const method of ["GET", "HEAD"] as const) {
       for (const headers of blockedHeaderSets) {
         const res = await app.request(
-          "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
-          {
-            method,
-            headers: { Cookie: "__Secure-better-auth.session_token=live", ...headers },
-          },
+          PREVIEW_SHIM_URL,
+          { method, headers: { Cookie: "__Secure-better-auth.session_token=live", ...headers } },
           makeEnv(),
         )
         expect(res.status).toBe(403)
@@ -237,11 +189,8 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
         expect(res.headers.get("vary")).toContain("Sec-Fetch-Dest")
         expect(res.headers.get("vary")).toContain("Sec-Fetch-Mode")
         expect(res.headers.get("vary")).toContain("Sec-Fetch-Site")
-        if (method === "HEAD") {
-          expect(await res.text()).toBe("")
-        } else {
-          expect(res.headers.get("content-type")).toContain("application/json")
-        }
+        if (method === "HEAD") expect(await res.text()).toBe("")
+        else expect(res.headers.get("content-type")).toContain("application/json")
       }
     }
     expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
@@ -255,7 +204,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=1",
       "https://alook.ai/c/preview/channels/c1/attachments/%E0%A4%A?preview=html",
     ]) {
-      const res = await app.request(url, { headers: IFRAME_PREVIEW_HEADERS }, makeEnv())
+      const res = await app.request(url, { headers: IFRAME_SAME_ORIGIN }, makeEnv())
       expect(res.status).toBe(404)
       expect(res.headers.get("cache-control")).toBe("private, no-store")
       expect(res.headers.get("x-alook-community-contract")).toBeNull()
@@ -266,53 +215,26 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   })
 
   it("rejects bot and isBot callers with 403 on both /c/preview/* and POST preview-token without touching DB or R2", async () => {
-    mocks.resolveBotActor.mockResolvedValueOnce({
-      kind: "ok",
-      actor: { botUserId: "bot1", ownerUserId: "u1", machineId: "m1", isActive: true },
-    })
-    const shimBotRes = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
-      { headers: { Authorization: "Bearer crk_bot", ...IFRAME_PREVIEW_HEADERS } },
-      makeEnv(),
-    )
+    const botActor = { kind: "ok", actor: { botUserId: "bot1", ownerUserId: "u1", machineId: "m1", isActive: true } }
+    const isBotSession = { kind: "ok", user: { id: "bot_u1", email: "bot-1@bots.alook.local", isBot: true } }
+
+    mocks.resolveBotActor.mockResolvedValueOnce(botActor)
+    const shimBotRes = await app.request(PREVIEW_SHIM_URL, { headers: { Authorization: "Bearer crk_bot", ...IFRAME_SAME_ORIGIN } }, makeEnv())
     expect(shimBotRes.status).toBe(403)
     expect(shimBotRes.headers.get("cache-control")).toBe("private, no-store")
 
-    mocks.resolveHumanSession.mockResolvedValueOnce({
-      kind: "ok",
-      user: { id: "bot_u1", email: "bot-1@bots.alook.local", isBot: true },
-    })
-    const shimIsBotRes = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
-      { headers: { Cookie: "__Secure-better-auth.session_token=bot", ...IFRAME_PREVIEW_HEADERS } },
-      makeEnv(),
-    )
+    mocks.resolveHumanSession.mockResolvedValueOnce(isBotSession)
+    const shimIsBotRes = await app.request(PREVIEW_SHIM_URL, { headers: { Cookie: "__Secure-better-auth.session_token=bot", ...IFRAME_SAME_ORIGIN } }, makeEnv())
     expect(shimIsBotRes.status).toBe(403)
 
-    mocks.resolveBotActor.mockResolvedValueOnce({
-      kind: "ok",
-      actor: { botUserId: "bot1", ownerUserId: "u1", machineId: "m1", isActive: true },
-    })
-    const tokenBotRes = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token",
-      { method: "POST", headers: { Authorization: "Bearer crk_bot" } },
-      makeEnv(),
-    )
+    mocks.resolveBotActor.mockResolvedValueOnce(botActor)
+    const tokenBotRes = await app.request(PREVIEW_TOKEN_URL, { method: "POST", headers: { Authorization: "Bearer crk_bot" } }, makeEnv())
     expect(tokenBotRes.status).toBe(403)
 
-    mocks.resolveHumanSession.mockResolvedValueOnce({
-      kind: "ok",
-      user: { id: "bot_u1", email: "bot-1@bots.alook.local", isBot: true },
-    })
+    mocks.resolveHumanSession.mockResolvedValueOnce(isBotSession)
     const tokenIsBotRes = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token",
-      {
-        method: "POST",
-        headers: {
-          Cookie: "__Secure-better-auth.session_token=bot",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
+      PREVIEW_TOKEN_URL,
+      { method: "POST", headers: { Cookie: "__Secure-better-auth.session_token=bot", ...CONTRACT_HEADER } },
       makeEnv(),
     )
     expect(tokenIsBotRes.status).toBe(403)
@@ -324,14 +246,8 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   it("mints scoped HMAC preview tokens via POST preview-token and enforces Fetch Metadata, legacy WebKit fallback, expiry, tamper, staging frame-ancestors, and live revocation on preview.alook.page", async () => {
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     const mintRes = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token?v=0.1.102",
-      {
-        method: "POST",
-        headers: {
-          Cookie: "__Secure-better-auth.session_token=live",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
+      `${PREVIEW_TOKEN_URL}?v=0.1.102`,
+      { method: "POST", headers: { Cookie: "__Secure-better-auth.session_token=live", ...CONTRACT_HEADER } },
       makeEnv(),
     )
     expect(mintRes.status).toBe(200)
@@ -342,18 +258,13 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(Date.parse(minted.expiresAt)).toBeGreaterThan(Date.now())
 
     // Modern non-iframe & partial Fetch Metadata blocked on preview.alook.page
-    const blockedPreviewHeaders: Record<string, string>[] = [
+    for (const headers of [
       { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
       { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" },
       { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" },
       { "Sec-Fetch-Dest": "iframe" },
-    ]
-    for (const headers of blockedPreviewHeaders) {
-      const blocked = await worker.fetch!(
-        new Request(minted.previewUrl, { headers }),
-        makeEnv(),
-        makeCtx(),
-      )
+    ] as Record<string, string>[]) {
+      const blocked = await fetchIsolated(minted.previewUrl, { headers })
       expect(blocked.status).toBe(403)
       expect(blocked.headers.get("cache-control")).toBe("private, no-store")
       expect(blocked.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
@@ -362,25 +273,14 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     // Legacy WebKit (< macOS 13.4 / < iOS 16.4) with ALL Sec-Fetch-* absent is allowed on isolated preview host
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Legacy WebKit OK</body></html>"))
-    const legacyWebKit = await worker.fetch!(
-      new Request(minted.previewUrl),
-      makeEnv(),
-      makeCtx(),
-    )
+    const legacyWebKit = await fetchIsolated(minted.previewUrl)
     expect(legacyWebKit.status).toBe(200)
     expect(legacyWebKit.headers.get("content-security-policy")).toContain("frame-ancestors https://alook.ai")
     expect(await legacyWebKit.text()).toContain("Legacy WebKit OK")
 
     // Tampered token returns 403
     const tamperedUrl = minted.previewUrl.replace(/(\.[A-Za-z0-9_-]+)\?/, "$1x?")
-    const tamperedRes = await worker.fetch!(
-      new Request(tamperedUrl, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
-    expect(tamperedRes.status).toBe(403)
+    expect((await fetchIsolated(tamperedUrl, { headers: IFRAME_CROSS_SITE })).status).toBe(403)
 
     // Non-canonical trailing-bit malleability on the 43rd base64url signature char is rejected
     const base64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -390,28 +290,12 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     const lastIdx = base64UrlAlphabet.indexOf(sigPart[42]!)
     const malleableSig = `${sigPart.slice(0, 42)}${base64UrlAlphabet[lastIdx ^ 1]!}`
     expect(Buffer.from(malleableSig, "base64url").equals(Buffer.from(sigPart, "base64url"))).toBe(true)
-    const malleableRes = await worker.fetch!(
-      new Request(`https://preview.alook.page/_att/${encodedPart}.${malleableSig}`, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
-    expect(malleableRes.status).toBe(403)
+    expect((await fetchIsolated(`https://preview.alook.page/_att/${encodedPart}.${malleableSig}`, { headers: IFRAME_CROSS_SITE })).status).toBe(403)
 
     // Non-loopback HTTP request to /_att/* fails closed with 403 no-store without echoing token in Location
-    const httpPreviewRes = await worker.fetch!(
-      new Request(minted.previewUrl, {
-        headers: {
-          "x-forwarded-proto": "http",
-          "Sec-Fetch-Dest": "iframe",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "cross-site",
-        },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
+    const httpPreviewRes = await fetchIsolated(minted.previewUrl, {
+      headers: { "x-forwarded-proto": "http", ...IFRAME_CROSS_SITE },
+    })
     expect(httpPreviewRes.status).toBe(403)
     expect(httpPreviewRes.headers.get("location")).toBeNull()
     expect(httpPreviewRes.headers.get("cache-control")).toBe("no-store")
@@ -419,31 +303,18 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(httpPreviewRes.headers.get("x-content-type-options")).toBe("nosniff")
 
     // Expired token returns 403
-    const expired = signHtmlPreviewToken(makeEnv().BETTER_AUTH_SECRET!, {
+    const expired = signHtmlPreviewToken(SECRET, {
       attachmentId: "att_1",
       channelId: "c1",
       userId: "u1",
       nowMs: Date.now() - 20 * 60_000,
       ttlSec: 60,
     })
-    const expiredRes = await worker.fetch!(
-      new Request(`https://preview.alook.page/_att/${expired.token}`, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
-    expect(expiredRes.status).toBe(403)
+    expect((await fetchIsolated(`https://preview.alook.page/_att/${expired.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(403)
 
     // Revoked member / deleted attachment returns 404 immediately even with a valid token
     mocks.getReadableAttachmentById.mockResolvedValueOnce(null)
-    const revokedRes = await worker.fetch!(
-      new Request(minted.previewUrl, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
+    const revokedRes = await fetchIsolated(minted.previewUrl, { headers: IFRAME_CROSS_SITE })
     expect(revokedRes.status).toBe(404)
     expect(revokedRes.headers.get("cache-control")).toBe("private, no-store")
 
@@ -451,17 +322,11 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     const stagingEnv = makeEnv({ ALOOK_HTML_PREVIEW_ORIGIN: "https://staging-preview.alook.page" })
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Staging OK</body></html>"))
-    const stagingToken = signHtmlPreviewToken(stagingEnv.BETTER_AUTH_SECRET!, {
-      attachmentId: "att_1",
-      channelId: "c1",
-      userId: "u1",
-    })
-    const stagingRes = await worker.fetch!(
-      new Request(`https://staging-preview.alook.page/_att/${stagingToken.token}`, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
+    const stagingToken = signHtmlPreviewToken(SECRET, { attachmentId: "att_1", channelId: "c1", userId: "u1" })
+    const stagingRes = await fetchIsolated(
+      `https://staging-preview.alook.page/_att/${stagingToken.token}`,
+      { headers: IFRAME_CROSS_SITE },
       stagingEnv,
-      makeCtx(),
     )
     expect(stagingRes.status).toBe(200)
     expect(stagingRes.headers.get("content-security-policy")).toContain("frame-ancestors https://staging.alook.ai")
@@ -469,58 +334,30 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   })
 
   it("returns 404/415/422/502 with private, no-store for unreadable, non-HTML, oversized, invalid, or missing-R2 attachments", async () => {
+    const shimUrl = "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html"
+
     mocks.getReadableAttachmentById.mockResolvedValueOnce(null)
-    const missing = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
-      { headers: IFRAME_PREVIEW_HEADERS },
-      makeEnv(),
-    )
+    const missing = await app.request(shimUrl, { headers: IFRAME_SAME_ORIGIN }, makeEnv())
     expect(missing.status).toBe(404)
     expect(missing.headers.get("cache-control")).toBe("private, no-store")
 
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow({ filename: "a.png", contentType: "image/png" }))
-    const nonHtml = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
-      { headers: IFRAME_PREVIEW_HEADERS },
-      makeEnv(),
-    )
+    const nonHtml = await app.request(shimUrl, { headers: IFRAME_SAME_ORIGIN }, makeEnv())
     expect(nonHtml.status).toBe(415)
     expect(nonHtml.headers.get("cache-control")).toBe("private, no-store")
 
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow({ size: 2 * 1024 * 1024 + 1 }))
-    const oversized = await app.request(
-      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
-      { headers: IFRAME_PREVIEW_HEADERS },
-      makeEnv(),
-    )
+    const oversized = await app.request(shimUrl, { headers: IFRAME_SAME_ORIGIN }, makeEnv())
     expect(oversized.status).toBe(422)
     expect(oversized.headers.get("cache-control")).toBe("private, no-store")
 
-    const validToken = signHtmlPreviewToken(makeEnv().BETTER_AUTH_SECRET!, {
-      attachmentId: "att_1",
-      channelId: "c1",
-      userId: "u1",
-    })
+    const validToken = signHtmlPreviewToken(SECRET, { attachmentId: "att_1", channelId: "c1", userId: "u1" })
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(r2Body("<style>body{height:100vh}</style>"))
-    const viewportUnits = await worker.fetch!(
-      new Request(`https://preview.alook.page/_att/${validToken.token}`, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
-    expect(viewportUnits.status).toBe(422)
+    expect((await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(422)
 
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(null)
-    const missingR2 = await worker.fetch!(
-      new Request(`https://preview.alook.page/_att/${validToken.token}`, {
-        headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" },
-      }),
-      makeEnv(),
-      makeCtx(),
-    )
-    expect(missingR2.status).toBe(502)
+    expect((await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(502)
   })
 })

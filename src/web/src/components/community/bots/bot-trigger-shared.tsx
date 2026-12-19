@@ -784,3 +784,193 @@ export function TriggerProposalFilterDetails({
     </>
   )
 }
+
+type ImCredentialFields = {
+  botToken: string
+  signingSecret: string
+  feishuAppId: string
+  feishuAppSecret: string
+  feishuVerificationToken: string
+  feishuEncryptKey: string
+}
+
+export function ImProviderCredentialFields({
+  provider,
+  mode,
+  isEdit,
+  disabled,
+  idPrefix,
+  hasOutboundCredentials = false,
+  hasSigningSecret = false,
+  testIds,
+  values,
+  onChange,
+}: {
+  provider: "telegram" | "feishu" | "lark" | "slack"
+  mode: "sheet" | "card"
+  isEdit: boolean
+  disabled: boolean
+  idPrefix: string
+  hasOutboundCredentials?: boolean
+  hasSigningSecret?: boolean
+  testIds: Record<keyof ImCredentialFields, string>
+  values: ImCredentialFields
+  onChange: (field: keyof ImCredentialFields, value: string) => void
+}) {
+  const [setupStepsOpen, setSetupStepsOpen] = useState(false)
+  const [feishuSecurityOpen, setFeishuSecurityOpen] = useState(false)
+  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  const compact = mode === "card"
+  const renderStepsDisclosure = (toggleLabel: string, stepsLabel: string, intro?: string) => (
+    <div className={intro ? (compact ? "space-y-1.5" : "space-y-2") : "flex flex-col gap-1.5"}>
+      {intro ? <p className="text-xs leading-5 text-muted-foreground">{intro}</p> : null}
+      <div className="flex flex-col gap-1.5">
+        <DisclosureToggle
+          open={setupStepsOpen}
+          onToggle={() => setSetupStepsOpen((open) => !open)}
+          label={toggleLabel}
+          compact={compact}
+        />
+        {setupStepsOpen ? <SetupStepsList label={stepsLabel} steps={meta.setupSteps} boxed={compact} /> : null}
+      </div>
+    </div>
+  )
+
+  if (provider === "telegram") {
+    return (
+      <>
+        <MonoInputField
+          id={`${idPrefix}-tg-token`}
+          label={compact ? (isEdit ? "New Bot Token" : "Bot Token") : hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
+          testId={testIds.botToken}
+          value={values.botToken}
+          onChange={(value) => onChange("botToken", value)}
+          placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current token" : "123456789:AA..."}
+          required={!isEdit}
+          disabled={disabled}
+          compact={compact}
+        />
+        {renderStepsDisclosure("How to get a Telegram Bot Token", "Telegram")}
+      </>
+    )
+  }
+
+  if (isFeishuFamilyProvider(provider)) {
+    return (
+      <>
+        <MonoInputField
+          id={`${idPrefix}-feishu-appid`}
+          label={compact && isEdit ? "App ID (optional)" : "App ID"}
+          testId={testIds.feishuAppId}
+          type="text"
+          autoComplete="off"
+          value={values.feishuAppId}
+          onChange={(value) => onChange("feishuAppId", value)}
+          placeholder="cli_a1b2c3d4e5f6"
+          required={!isEdit}
+          disabled={disabled}
+          compact={compact}
+        />
+        <MonoInputField
+          id={`${idPrefix}-feishu-secret`}
+          label={compact ? (isEdit ? "New App Secret (optional)" : "App Secret") : hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
+          testId={testIds.feishuAppSecret}
+          value={values.feishuAppSecret}
+          onChange={(value) => onChange("feishuAppSecret", value)}
+          placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current secret" : meta.secretPlaceholder}
+          required={!isEdit}
+          disabled={disabled}
+          compact={compact}
+        />
+        <div className={compact ? "flex flex-col gap-1.5" : "flex flex-col gap-2"}>
+          <DisclosureToggle
+            open={feishuSecurityOpen}
+            onToggle={() => setFeishuSecurityOpen((open) => !open)}
+            label="Event verification & encryption (optional)"
+            compact={compact}
+          />
+          {feishuSecurityOpen ? (
+            <div className={compact ? "space-y-2.5 pt-1" : "space-y-3 pt-1"}>
+              <MonoInputField
+                id={`${idPrefix}-feishu-verify`}
+                label="Verification Token"
+                testId={testIds.feishuVerificationToken}
+                value={values.feishuVerificationToken}
+                onChange={(value) => onChange("feishuVerificationToken", value)}
+                placeholder="Optional Verification Token"
+                disabled={disabled}
+                compact
+              />
+              <MonoInputField
+                id={`${idPrefix}-feishu-encrypt`}
+                label="Encrypt Key"
+                testId={testIds.feishuEncryptKey}
+                value={values.feishuEncryptKey}
+                onChange={(value) => onChange("feishuEncryptKey", value)}
+                placeholder="Optional Encrypt Key"
+                disabled={disabled}
+                compact
+              />
+            </div>
+          ) : null}
+        </div>
+        {!isEdit
+          ? renderStepsDisclosure(
+              `How to get a ${meta.label} App ID & Secret`,
+              meta.label,
+              compact
+                ? `Next: Alook creates an Event Callback URL for ${meta.label} Open Platform.`
+                : `Next: Alook creates an Event Callback URL for you to paste into ${meta.label} Open Platform.`,
+            )
+          : !compact
+            ? <SetupStepsList label={meta.label} steps={meta.setupSteps} />
+            : null}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <MonoInputField
+        id={`${idPrefix}-slack-signing`}
+        label={compact ? (isEdit ? "New Signing Secret (optional)" : "Signing Secret") : hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
+        testId={testIds.signingSecret}
+        value={values.signingSecret}
+        onChange={(value) => onChange("signingSecret", value)}
+        maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
+        placeholder={!compact && hasSigningSecret ? "Leave blank to keep current secret" : meta.secretPlaceholder}
+        required={!isEdit}
+        disabled={disabled}
+        compact={compact}
+      />
+      <MonoInputField
+        id={`${idPrefix}-slack-token`}
+        label={
+          compact
+            ? (isEdit ? "New Bot Token (xoxb-..., optional)" : "Bot User OAuth Token (xoxb-...)")
+            : hasOutboundCredentials
+              ? "Replace Bot User OAuth Token (optional)"
+              : "Bot User OAuth Token (xoxb-...)"
+        }
+        testId={testIds.botToken}
+        value={values.botToken}
+        onChange={(value) => onChange("botToken", value)}
+        placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current token" : "xoxb-..."}
+        required={!isEdit}
+        disabled={disabled}
+        compact={compact}
+      />
+      {!isEdit
+        ? renderStepsDisclosure(
+            "How to get a Slack Signing Secret & Bot Token",
+            "Slack",
+            compact
+              ? "Next: Alook creates an Event Request URL for Slack Event Subscriptions."
+              : "Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.",
+          )
+        : !compact
+          ? <SetupStepsList label="Slack" steps={meta.setupSteps} />
+          : null}
+    </>
+  )
+}

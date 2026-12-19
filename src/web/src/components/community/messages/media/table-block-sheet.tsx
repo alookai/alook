@@ -6,29 +6,15 @@ import {
   isValidElement,
   useMemo,
   useRef,
-  useState,
-  type CSSProperties,
   type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react"
 import { extractTableDataFromElement, tableDataToMarkdown } from "streamdown"
-import { Check, Copy, WrapText, XIcon } from "@/components/icons/lucide"
-import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-  SheetResizeHandle,
-  useDesktopPaneSheetEmbedded,
-  useSheetResize,
-} from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
 import { useTableScrollHints } from "@/hooks/community/use-message-block-actions"
-import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { tid } from "@/lib/community/testids"
-import { cn } from "@/lib/utils"
+import { MessageBlockSheetShell } from "./message-block-sheet-shell"
 
 const DEFAULT_TABLE_SHEET_WIDTH = 780
 const MIN_TABLE_SHEET_WIDTH = 360
@@ -39,29 +25,29 @@ type TableElementLike = ReactElement<{
   "data-streamdown"?: string
 }>
 
+const STREAMDOWN_TAG_MAP: Record<string, string> = {
+  "table-header": "thead",
+  "table-body": "tbody",
+  "table-row": "tr",
+  "table-header-cell": "th",
+  "table-cell": "td",
+}
+
 function resolveTableTag(node: ReactNode): string | null {
   if (!isValidElement<TableElementLike["props"]>(node)) return null
   if (typeof node.type === "string") return node.type.toLowerCase()
   const hastTag = node.props.node?.tagName
   if (typeof hastTag === "string") return hastTag.toLowerCase()
   const streamdownSlot = node.props["data-streamdown"]
-  if (streamdownSlot === "table-header") return "thead"
-  if (streamdownSlot === "table-body") return "tbody"
-  if (streamdownSlot === "table-row") return "tr"
-  if (streamdownSlot === "table-header-cell") return "th"
-  if (streamdownSlot === "table-cell") return "td"
-  return null
+  return streamdownSlot ? (STREAMDOWN_TAG_MAP[streamdownSlot] ?? null) : null
 }
 
 function countRowCells(row: TableElementLike): number {
   let count = 0
   for (const child of Children.toArray(row.props.children)) {
     const tag = resolveTableTag(child)
-    if (tag === "th" || tag === "td") {
-      count += 1
-    } else if (isValidElement<{ children?: ReactNode }>(child)) {
-      count += countRowCells(child as TableElementLike)
-    }
+    if (tag === "th" || tag === "td") count += 1
+    else if (isValidElement<{ children?: ReactNode }>(child)) count += countRowCells(child as TableElementLike)
   }
   return count
 }
@@ -70,12 +56,8 @@ function collectSectionRows(node: ReactNode): TableElementLike[] {
   const rows: TableElementLike[] = []
   for (const child of Children.toArray(node)) {
     if (!isValidElement<TableElementLike["props"]>(child)) continue
-    const tag = resolveTableTag(child)
-    if (tag === "tr") {
-      rows.push(child)
-    } else if (child.props.children !== undefined) {
-      rows.push(...collectSectionRows(child.props.children))
-    }
+    if (resolveTableTag(child) === "tr") rows.push(child)
+    else if (child.props.children !== undefined) rows.push(...collectSectionRows(child.props.children))
   }
   return rows
 }
@@ -89,34 +71,24 @@ export function measureTableDimensions(children: ReactNode): { rows: number; col
   for (const child of Children.toArray(children)) {
     if (!isValidElement<TableElementLike["props"]>(child)) continue
     const tag = resolveTableTag(child)
-    if (tag === "tbody") {
-      hasBody = true
+    if (tag === "tbody" || tag === "thead" || tag === "tfoot") {
       const rows = collectSectionRows(child.props.children)
-      bodyRows += rows.length
-      for (const row of rows) {
-        cols = Math.max(cols, countRowCells(row))
+      if (tag === "tbody") {
+        hasBody = true
+        bodyRows += rows.length
       }
-    } else if (tag === "thead" || tag === "tfoot") {
-      const rows = collectSectionRows(child.props.children)
-      for (const row of rows) {
-        cols = Math.max(cols, countRowCells(row))
-      }
+      for (const row of rows) cols = Math.max(cols, countRowCells(row))
     } else if (tag === "tr") {
       fallbackRows += 1
       cols = Math.max(cols, countRowCells(child))
     } else if (child.props.children !== undefined) {
       const nested = measureTableDimensions(child.props.children)
-      if (nested.rows > 0) {
-        fallbackRows += nested.rows
-      }
+      if (nested.rows > 0) fallbackRows += nested.rows
       cols = Math.max(cols, nested.cols)
     }
   }
 
-  return {
-    rows: hasBody ? bodyRows : fallbackRows,
-    cols,
-  }
+  return { rows: hasBody ? bodyRows : fallbackRows, cols }
 }
 
 export function formatTableDimensions(rows: number, cols: number): string {
@@ -158,11 +130,7 @@ export function TableBlockSheetBody({
         className="min-h-0 flex-1 bg-background"
         contentClassName="min-h-full w-max min-w-full pb-6"
       >
-        <table
-          ref={tableRef}
-          data-streamdown="table"
-          className="w-max min-w-full"
-        >
+        <table ref={tableRef} data-streamdown="table" className="w-max min-w-full">
           {children}
         </table>
       </ScrollArea>
@@ -175,7 +143,7 @@ export function TableBlockSheetBody({
   )
 }
 
-function TableBlockSheetSurface({
+export function TableBlockSheet({
   open,
   onOpenChange,
   children,
@@ -184,166 +152,55 @@ function TableBlockSheetSurface({
   onOpenChange: (open: boolean) => void
   children: ReactNode
 }) {
-  const hosted = useDesktopPaneSheetEmbedded()
-  const resize = useSheetResize({
-    defaultWidth: DEFAULT_TABLE_SHEET_WIDTH,
-    minWidth: MIN_TABLE_SHEET_WIDTH,
-  })
-  const [wrap, setWrap] = useState(false)
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const dimensions = useMemo(() => measureTableDimensions(children), [children])
   const description = formatTableDimensions(dimensions.rows, dimensions.cols)
   const pinFirstColumn = dimensions.cols >= 3
-  const source = useCommunityViewSource(`table-sheet:${dimensions.rows}x${dimensions.cols}`)
 
-  async function copyContent(): Promise<void> {
-    const original = source.capture()
-    original()
+  async function copyTable(): Promise<boolean> {
     const table = tableRef.current
-    if (!table || typeof navigator === "undefined" || !navigator.clipboard) {
-      setCopyState("failed")
-      return
+    if (!table || typeof navigator === "undefined" || !navigator.clipboard) return false
+    const markdown = tableDataToMarkdown(extractTableDataFromElement(table))
+    if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
+      const item = new ClipboardItem({
+        "text/html": new Blob([table.outerHTML], { type: "text/html" }),
+        "text/plain": new Blob([markdown], { type: "text/plain" }),
+      })
+      await navigator.clipboard.write([item])
+    } else if (typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(markdown)
+    } else {
+      throw new Error("Clipboard API unavailable")
     }
-    const data = extractTableDataFromElement(table)
-    const markdown = tableDataToMarkdown(data)
-    try {
-      if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
-        const item = new ClipboardItem({
-          "text/html": new Blob([table.outerHTML], { type: "text/html" }),
-          "text/plain": new Blob([markdown], { type: "text/plain" }),
-        })
-        await navigator.clipboard.write([item])
-      } else if (typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(markdown)
-      } else {
-        throw new Error("Clipboard API unavailable")
-      }
-      original()
-      setCopyState("copied")
-    } catch {
-      try { original() } catch { return }
-      setCopyState("failed")
-    }
-    if (copyTimer.current) clearTimeout(copyTimer.current)
-    copyTimer.current = setTimeout(() => {
-      try { original(); setCopyState("idle") } catch {}
-    }, 2_000)
+    return true
   }
 
   return (
-    <SheetContent
-      side="right"
-      showOverlay
-      showCloseButton={false}
-      data-message-block-fullscreen="table"
-      data-streamdown="table-fullscreen"
-      style={{
-        "--table-sheet-width": `${resize.width}px`,
-        "--table-sheet-max-width": "85vw",
-        maxWidth: "none",
-      } as CSSProperties}
-      className={cn(
-        "data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:overflow-hidden",
-        "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-[clamp(22.5rem,var(--table-sheet-width),min(var(--table-sheet-max-width),calc(var(--app-safe-width)-1rem)))] data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
-      )}
+    <MessageBlockSheetShell
+      open={open}
+      onOpenChange={onOpenChange}
+      defaultWidth={DEFAULT_TABLE_SHEET_WIDTH}
+      minWidth={MIN_TABLE_SHEET_WIDTH}
+      fullscreenKind="table"
+      streamdownAttr="table-fullscreen"
+      title="Table"
+      description={description}
+      toolbarLabel="Table preview actions"
+      wrapTestId={tid.tablePreviewWrap}
+      wrapEnabledLabel="Disable cell wrap"
+      wrapDisabledLabel="Wrap cells"
+      copyTestId={tid.tablePreviewCopy}
+      copyIdleLabel="Copy table"
+      closeLabel="Close table preview"
+      sourceKey={`table-sheet:${dimensions.rows}x${dimensions.cols}`}
+      defaultWrap={false}
+      onCopy={copyTable}
     >
-      <SheetResizeHandle {...resize} />
-
-      <header
-        data-slot="sheet-header"
-        className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 sm:px-5"
-      >
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <SheetTitle className="truncate text-sm font-semibold tracking-tight text-foreground">
-            Table
-          </SheetTitle>
-          {description && (
-            <>
-              <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/50">·</span>
-              <SheetDescription className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {description}
-              </SheetDescription>
-            </>
-          )}
-        </div>
-
-        <div
-          role="toolbar"
-          aria-label="Table preview actions"
-          className="flex shrink-0 items-center gap-0.5"
-        >
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={tid.tablePreviewWrap}
-            tooltip={wrap ? "Disable cell wrap" : "Wrap cells"}
-            aria-label={wrap ? "Disable cell wrap" : "Wrap cells"}
-            aria-pressed={wrap}
-            onClick={() => setWrap((value) => !value)}
-            className={cn(
-              "size-10 rounded-lg sm:size-8",
-              wrap
-                ? "bg-foreground/8 text-foreground dark:bg-white/10"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <WrapText className="size-4" />
-          </IconButton>
-
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={tid.tablePreviewCopy}
-            tooltip={copyState === "copied" ? "Copied" : copyState === "failed" ? "Retry copy" : "Copy table"}
-            aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : "Copy table"}
-            onClick={() => void copyContent()}
-            className={cn(
-              "size-10 rounded-lg sm:size-8",
-              copyState === "copied" ? "text-approval-pass" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {copyState === "copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
-          </IconButton>
-
-          {hosted ? null : <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Close table preview"
-            aria-label="Close table preview"
-            onClick={() => onOpenChange(false)}
-            className="size-10 rounded-lg text-muted-foreground hover:text-foreground sm:size-8"
-          >
-            <XIcon className="size-4" />
-          </IconButton>}
-        </div>
-      </header>
-
-      {open && (
-        <TableBlockSheetBody
-          wrap={wrap}
-          pinFirstColumn={pinFirstColumn}
-          tableRef={tableRef}
-        >
+      {(wrap) => open && (
+        <TableBlockSheetBody wrap={wrap} pinFirstColumn={pinFirstColumn} tableRef={tableRef}>
           {children}
         </TableBlockSheetBody>
       )}
-    </SheetContent>
-  )
-}
-
-export function TableBlockSheet(props: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  children: ReactNode
-}) {
-  return (
-    <Sheet open={props.open} onOpenChange={props.onOpenChange} modal>
-      <TableBlockSheetSurface {...props} />
-    </Sheet>
+    </MessageBlockSheetShell>
   )
 }

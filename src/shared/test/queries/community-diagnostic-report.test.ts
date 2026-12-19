@@ -710,4 +710,35 @@ describe("diagnostic report query contract", () => {
     ).rejects.toThrow(RangeError);
     expect(chain.update).not.toHaveBeenCalled();
   });
+
+  it("fails closed to 0 rows when reportId is an empty string on machine CAS mutations", async () => {
+    const { db, sqlite } = realSnapshotDb();
+    try {
+      await db.insert(communityDiagnosticReport).values(pendingRow).run();
+
+      await expect(
+        q.failPendingDiagnosticReport(db, {
+          reportId: "",
+          machineId: MACHINE_ID,
+          failureCode: "machine_offline",
+          nowMs: NOW_MS,
+        }),
+      ).resolves.toBeNull();
+
+      await expect(
+        q.finalizeDiagnosticReportUpload(db, {
+          reportId: "",
+          machineId: MACHINE_ID,
+          r2Key: `bug-reports/${OWNER_ID}/${REPORT_ID}.ndjson.gz`,
+          sha256: "a".repeat(64),
+          sizeBytes: 1234,
+          nowMs: NOW_MS,
+        }),
+      ).resolves.toBeNull();
+
+      expect(await db.select().from(communityDiagnosticReport)).toEqual([pendingRow]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

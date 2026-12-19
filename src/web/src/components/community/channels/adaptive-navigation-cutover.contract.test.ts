@@ -7,6 +7,7 @@ import contractText5b from "./sidebar/forum-sidebar-thread-row.tsx?raw"
 import contractText6 from "./dm/dm-view.tsx?raw"
 import contractText7 from "./server-conversation-route.tsx?raw"
 import contractText8 from "./thread-channel-surface.tsx?raw"
+import contractText9 from "./channel-message-surface.tsx?raw"
 import { existsSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
@@ -20,6 +21,7 @@ const contractSources: Record<string, string> = {
   "./dm-view.tsx": contractText6,
   "./server-conversation-route.tsx": contractText7,
   "./thread-channel-surface.tsx": contractText8,
+  "./channel-message-surface.tsx": contractText9,
 }
 const readSource = (path: string) => {
   if (!(path in contractSources)) throw new Error("unregistered contract source: " + path)
@@ -64,8 +66,11 @@ describe("adaptive navigation cutover contracts", () => {
   it("autofocuses DM and thread composers only after desktop is known", () => {
     const dmPage = readSource("./dm-view.tsx")
     const threadSurface = readSource("./thread-channel-surface.tsx")
+    const channelSurfaceShell = readSource("./channel-message-surface.tsx")
 
     expect(dmPage).toContain('autoFocus={bp === "desktop" && !embedded}')
-    expect(threadSurface).toContain('autoFocus={breakpoint === "desktop"}')
+    expect(threadSurface).toContain("<ChannelMessageSurfaceShell")
+    expect(threadSurface).toContain('autoFocusComposer={breakpoint === "desktop"}')
+    expect(channelSurfaceShell).toContain("autoFocus={autoFocusComposer}")
   })
 })

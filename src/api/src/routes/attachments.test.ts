@@ -1,57 +1,42 @@
-import { createHmac } from "node:crypto"
 import { WORK_THREAD_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeHumanSession, makeRunnerKeyAuth, makeSignedSessionCookie } from "./route-test-helpers"
 
-const mockR2Get = vi.fn()
-const mockR2Head = vi.fn()
-const mockGetReadableAttachmentById = vi.fn()
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
+const m = vi.hoisted(() => ({
+  r2Get: vi.fn(),
+  r2Head: vi.fn(),
+  getReadableAttachmentById: vi.fn(),
+  getSessionWithUserByToken: vi.fn(),
+  findActiveAgentRunnerKeyByBearer: vi.fn(),
+  findActiveCredentialByBearer: vi.fn(),
+  getWorkThreadByChannelId: vi.fn(),
+  getUserInternal: vi.fn(),
+  getBotBinding: vi.fn(),
+}))
 
 vi.mock("../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     withD1Retry: (op: () => unknown) => op(),
     queries: {
       ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args),
-      },
+      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
+      communityAttachment: { ...actual.queries.communityAttachment, getReadableAttachmentById: m.getReadableAttachmentById },
       communityMachine: {
         ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
+        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
+        findActiveCredentialByBearer: m.findActiveCredentialByBearer,
       },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-      },
+      communityWorkThread: { ...actual.queries.communityWorkThread, getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+      user: { ...actual.queries.user, getUserInternal: m.getUserInternal },
+      communityBot: { ...actual.queries.communityBot, getBotBinding: m.getBotBinding },
     },
   }
 })
@@ -60,22 +45,18 @@ import { app } from "../app"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../services/attachment-media"
 
 const SECRET = "attachments-route-test-secret"
-
-function humanCookie(token = "human_tok"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeEnv(): ApiEnv {
-  return {
+const humanCookie = (token = "human_tok") => makeSignedSessionCookie(SECRET, token)
+const makeEnv = (): ApiEnv =>
+  ({
     DB: {} as D1Database,
-    COMMUNITY_MEDIA: {
-      get: (...args: unknown[]) => mockR2Get(...args),
-      head: (...args: unknown[]) => mockR2Head(...args),
-    } as unknown as R2Bucket,
+    COMMUNITY_MEDIA: { get: m.r2Get, head: m.r2Head } as unknown as R2Bucket,
     BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
-}
+  }) as ApiEnv
+
+const reqAttachment = (path: string, init: RequestInit = {}) =>
+  app.request(`https://alook.ai/api/community/channels/${path}`, init, makeEnv())
+const humanGet = (path: string, extraHeaders?: Record<string, string>, init?: Omit<RequestInit, "headers">) =>
+  reqAttachment(path, { ...init, headers: { Cookie: humanCookie(), ...extraHeaders } })
 
 function persistedRow(over: Record<string, unknown> = {}) {
   return {
@@ -108,59 +89,31 @@ function r2Object(over: Record<string, unknown> = {}, bytes: Uint8Array = new Ui
 describe("GET attachment download and thumbnail routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "u1",
-      email: "u@test.local",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "o_1",
-      machineId: "m_1",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_1", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    m.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "u1", email: "u@test.local" }))
+    m.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "o_1", machineId: "m_1", agentId: "bot_1" }))
+    m.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    m.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
   it("routes POST /api/community/channels/:id/attachments to the upload handler (requires contract header for human callers)", async () => {
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments",
-      {
-        method: "POST",
-        headers: { Cookie: humanCookie() },
-      },
-      makeEnv(),
-    )
+    const res = await humanGet("c1/attachments", undefined, { method: "POST" })
     expect(res.status).toBe(400)
   })
 
   it("returns enumeration-safe 404 when unreadable or missing", async () => {
-    mockGetReadableAttachmentById.mockResolvedValue(null)
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Authorization: "Bearer crk_abc" } },
-      makeEnv(),
-    )
+    m.getReadableAttachmentById.mockResolvedValue(null)
+    const res = await reqAttachment("c1/attachments/att_1", { headers: { Authorization: "Bearer crk_abc" } })
     expect(res.status).toBe(404)
     expect(res.headers.get("Cache-Control")).toBe("private, no-store")
     await expect(res.json()).resolves.toEqual({ error: "attachment not found" })
-    expect(mockR2Get).not.toHaveBeenCalled()
+    expect(m.r2Get).not.toHaveBeenCalled()
   })
 
   it("serves human inline image with immutable cache, ETag, and strips Cookie from Vary", async () => {
-    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
-    mockR2Get.mockResolvedValue(r2Object())
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow())
+    m.r2Get.mockResolvedValue(r2Object())
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const res = await humanGet("c1/attachments/att_1")
     expect(res.status).toBe(200)
     expect(res.headers.get("Content-Type")).toBe("image/png")
     expect(res.headers.get("Content-Disposition")).toBe("inline")
@@ -174,18 +127,14 @@ describe("GET attachment download and thumbnail routes", () => {
   })
 
   it("returns 304 Not Modified on matching If-None-Match using Headers onlyIf", async () => {
-    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
-    mockR2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow())
+    m.r2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
       expect(options?.onlyIf).toBeInstanceOf(Headers)
       expect((options?.onlyIf as Headers).get("if-none-match")).toBe('"etag-v1"')
       return { httpEtag: '"etag-v1"', size: 10, httpMetadata: {} }
     })
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie(), "If-None-Match": '"etag-v1"' } },
-      makeEnv(),
-    )
+    const res = await humanGet("c1/attachments/att_1", { "If-None-Match": '"etag-v1"' })
     expect(res.status).toBe(304)
     expect(res.headers.get("ETag")).toBe('"etag-v1"')
     expect(res.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
@@ -195,18 +144,14 @@ describe("GET attachment download and thumbnail routes", () => {
 
   it("serves bot raw download with RFC 5987 X-Alook-Filename and ignores Range", async () => {
     const bytes = Uint8Array.from({ length: 10 }, (_, idx) => idx)
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "€€.mp4", contentType: "video/mp4" }),
-    )
-    mockR2Get.mockResolvedValue(r2Object({}, bytes))
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "€€.mp4", contentType: "video/mp4" }))
+    m.r2Get.mockResolvedValue(r2Object({}, bytes))
 
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Authorization: "Bearer crk_abc", Range: "bytes=2-4" } },
-      makeEnv(),
-    )
+    const res = await reqAttachment("c1/attachments/att_1", {
+      headers: { Authorization: "Bearer crk_abc", Range: "bytes=2-4" },
+    })
     expect(res.status).toBe(200)
-    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
+    expect(m.r2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
     expect(decodeURIComponent(res.headers.get("X-Alook-Filename")!)).toBe("€€.mp4")
     expect(res.headers.get("Content-Range")).toBeNull()
     expect(res.headers.get("Cache-Control")).toBeNull()
@@ -215,83 +160,56 @@ describe("GET attachment download and thumbnail routes", () => {
 
   it("serves human audio/video 206 byte ranges with 4 MiB cap, HEAD fallback, and 416 errors", async () => {
     const bytes = Uint8Array.from({ length: 10 }, (_, idx) => idx)
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "clip.mp4", contentType: "video/mp4", size: 10 }),
-    )
-    mockR2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "clip.mp4", contentType: "video/mp4", size: 10 }))
+    m.r2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
       const range = options?.range as { offset: number; length: number }
       return r2Object({}, bytes.slice(range.offset, range.offset + range.length))
     })
 
-    const res206 = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie(), Range: "bytes=2-5" } },
-      makeEnv(),
-    )
+    const res206 = await humanGet("c1/attachments/att_1", { Range: "bytes=2-5" })
     expect(res206.status).toBe(206)
     expect(res206.headers.get("Content-Range")).toBe("bytes 2-5/10")
     expect(res206.headers.get("Content-Length")).toBe("4")
     expect(res206.headers.get("Accept-Ranges")).toBe("bytes")
     expect(new Uint8Array(await res206.arrayBuffer())).toEqual(bytes.slice(2, 6))
 
-    const res416 = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie(), Range: "bytes=99-" } },
-      makeEnv(),
-    )
+    const res416 = await humanGet("c1/attachments/att_1", { Range: "bytes=99-" })
     expect(res416.status).toBe(416)
     expect(res416.headers.get("Cache-Control")).toBe("private, no-store")
     expect(res416.headers.get("Content-Range")).toBe("bytes */10")
 
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: null }),
-    )
-    mockR2Head.mockResolvedValueOnce({ size: 10 })
-    mockR2Get.mockResolvedValueOnce(r2Object({}, bytes.slice(4, 7)))
-    const resHead = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie(), Range: "bytes=4-6" } },
-      makeEnv(),
-    )
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: null }))
+    m.r2Head.mockResolvedValueOnce({ size: 10 })
+    m.r2Get.mockResolvedValueOnce(r2Object({}, bytes.slice(4, 7)))
+    const resHead = await humanGet("c1/attachments/att_1", { Range: "bytes=4-6" })
     expect(resHead.status).toBe(206)
-    expect(mockR2Head).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
+    expect(m.r2Head).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
     expect(resHead.headers.get("Content-Range")).toBe("bytes 4-6/10")
   })
 
   it("rejects legacy ?preview=html on /api/community/channels/:id/attachments/:attachmentId with 404 and never serves HTML on alook.ai", async () => {
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&v=1",
-      {
-        headers: {
-          Cookie: humanCookie(),
-          "Sec-Fetch-Dest": "iframe",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "same-origin",
-        },
-      },
-      makeEnv(),
-    )
+    const res = await humanGet("c1/attachments/att_1?preview=html&v=1", {
+      "Sec-Fetch-Dest": "iframe",
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Site": "same-origin",
+    })
     expect(res.status).toBe(404)
     expect(res.headers.get("Cache-Control")).toBe("private, no-store")
     expect(res.headers.get("Content-Type")).not.toContain("text/html")
-    expect(mockGetReadableAttachmentById).not.toHaveBeenCalled()
-    expect(mockR2Get).not.toHaveBeenCalled()
+    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
+    expect(m.r2Get).not.toHaveBeenCalled()
   })
 
   it("streams attachments over 8 MiB and cancels locked reader on request abort", async () => {
     const largeSize = 9 * 1024 * 1024
     const cancel = vi.fn()
     const arrayBuffer = vi.fn(async () => new ArrayBuffer(0))
-    mockGetReadableAttachmentById.mockResolvedValue(
-      persistedRow({ filename: "movie.mp4", contentType: "video/mp4", size: largeSize }),
-    )
-    mockR2Get.mockResolvedValueOnce(
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "movie.mp4", contentType: "video/mp4", size: largeSize }))
+    m.r2Get.mockResolvedValueOnce(
       r2Object({
         size: largeSize,
         body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array([1, 2, 3]))
-          },
+          start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])) },
           cancel,
         }),
         arrayBuffer,
@@ -299,11 +217,7 @@ describe("GET attachment download and thumbnail routes", () => {
     )
 
     const ac = new AbortController()
-    const res = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { headers: { Cookie: humanCookie() }, signal: ac.signal },
-      makeEnv(),
-    )
+    const res = await humanGet("c1/attachments/att_1", undefined, { signal: ac.signal })
     expect(res.status).toBe(200)
     expect(arrayBuffer).not.toHaveBeenCalled()
     const reader = res.body!.getReader()
@@ -315,14 +229,10 @@ describe("GET attachment download and thumbnail routes", () => {
 
   it("serves thumbnail bytes, 304 Not Modified, 404 when absent, 502 on missing R2, and 499 on abort", async () => {
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff])
-    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
-    mockR2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"thumb-v1"' }, jpeg))
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow())
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"thumb-v1"' }, jpeg))
 
-    const ok = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const ok = await humanGet("c1/attachments/att_1/thumbnail")
     expect(ok.status).toBe(200)
     expect(ok.headers.get("Content-Type")).toBe("image/jpeg")
     expect(ok.headers.get("Content-Disposition")).toBe("inline")
@@ -332,41 +242,24 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(ok.headers.get("Vary")).toContain("Authorization")
     expect(new Uint8Array(await ok.arrayBuffer())).toEqual(jpeg)
 
-    mockR2Get.mockResolvedValueOnce({ httpEtag: '"thumb-v1"', size: 3, httpMetadata: {} })
-    const notMod = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { headers: { Cookie: humanCookie(), "If-None-Match": '"thumb-v1"' } },
-      makeEnv(),
-    )
+    m.r2Get.mockResolvedValueOnce({ httpEtag: '"thumb-v1"', size: 3, httpMetadata: {} })
+    const notMod = await humanGet("c1/attachments/att_1/thumbnail", { "If-None-Match": '"thumb-v1"' })
     expect(notMod.status).toBe(304)
     expect(notMod.headers.get("ETag")).toBe('"thumb-v1"')
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow({ thumbnailR2Key: null }))
-    const noThumb = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow({ thumbnailR2Key: null }))
+    const noThumb = await humanGet("c1/attachments/att_1/thumbnail")
     expect(noThumb.status).toBe(404)
     expect(noThumb.headers.get("Cache-Control")).toBe("private, no-store")
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow())
-    mockR2Get.mockResolvedValueOnce(null)
-    const missingR2 = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
-    expect(missingR2.status).toBe(502)
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    m.r2Get.mockResolvedValueOnce(null)
+    expect((await humanGet("c1/attachments/att_1/thumbnail")).status).toBe(502)
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow())
     const preAborted = new AbortController()
     preAborted.abort()
-    const aborted = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { headers: { Cookie: humanCookie() }, signal: preAborted.signal },
-      makeEnv(),
-    )
+    const aborted = await humanGet("c1/attachments/att_1/thumbnail", undefined, { signal: preAborted.signal })
     expect(aborted.status).toBe(499)
     expect(aborted.headers.get("Cache-Control")).toBe("private, no-store")
   })
@@ -374,19 +267,12 @@ describe("GET attachment download and thumbnail routes", () => {
   it("cancels unconsumed R2 body streams on HEAD requests for download and thumbnail without buffering", async () => {
     const downloadCancel = vi.fn(async () => undefined)
     const downloadArrayBuffer = vi.fn(async () => new ArrayBuffer(0))
-    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
-    mockR2Get.mockResolvedValueOnce(
-      r2Object({
-        body: new ReadableStream({ cancel: downloadCancel }),
-        arrayBuffer: downloadArrayBuffer,
-      }),
+    m.getReadableAttachmentById.mockResolvedValue(persistedRow())
+    m.r2Get.mockResolvedValueOnce(
+      r2Object({ body: new ReadableStream({ cancel: downloadCancel }), arrayBuffer: downloadArrayBuffer }),
     )
 
-    const headDownload = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1",
-      { method: "HEAD", headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const headDownload = await humanGet("c1/attachments/att_1", undefined, { method: "HEAD" })
     expect(headDownload.status).toBe(200)
     expect(headDownload.headers.get("Content-Type")).toBe("image/png")
     expect(headDownload.headers.get("Content-Length")).toBe("10")
@@ -396,19 +282,11 @@ describe("GET attachment download and thumbnail routes", () => {
 
     const thumbCancel = vi.fn(async () => undefined)
     const thumbArrayBuffer = vi.fn(async () => new ArrayBuffer(0))
-    mockR2Get.mockResolvedValueOnce(
-      r2Object({
-        httpEtag: '"thumb-head"',
-        body: new ReadableStream({ cancel: thumbCancel }),
-        arrayBuffer: thumbArrayBuffer,
-      }),
+    m.r2Get.mockResolvedValueOnce(
+      r2Object({ httpEtag: '"thumb-head"', body: new ReadableStream({ cancel: thumbCancel }), arrayBuffer: thumbArrayBuffer }),
     )
 
-    const headThumb = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
-      { method: "HEAD", headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const headThumb = await humanGet("c1/attachments/att_1/thumbnail", undefined, { method: "HEAD" })
     expect(headThumb.status).toBe(200)
     expect(headThumb.headers.get("Content-Type")).toBe("image/jpeg")
     expect(headThumb.headers.get("ETag")).toBe('"thumb-head"')
@@ -417,74 +295,29 @@ describe("GET attachment download and thumbnail routes", () => {
   })
 
   it("allows work-thread machine actors on attachment downloads scoped to their thread and blocks thumbnails", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({
-      userId: "u1",
-      machineId: "m_1",
-    })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt_dl_1",
-      ownerUserId: "u1",
-      machineId: "m_1",
-    })
+    m.findActiveCredentialByBearer.mockResolvedValue({ userId: "u1", machineId: "m_1" })
+    m.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_dl_1", ownerUserId: "u1", machineId: "m_1" })
     const payload = new TextEncoder().encode("work-thread-secret")
-    mockGetReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({
-        id: "att_wt_1",
-        filename: "report.txt",
-        contentType: "text/plain",
-        size: payload.byteLength,
-      }),
+    const wtHeaders = { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_dl_1" }
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ id: "att_wt_1", filename: "report.txt", contentType: "text/plain", size: payload.byteLength }),
     )
-    mockR2Get.mockResolvedValueOnce(r2Object({}, payload))
+    m.r2Get.mockResolvedValueOnce(r2Object({}, payload))
 
-    const ok = await app.request(
-      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_dl_1",
-        },
-      },
-      makeEnv(),
-    )
+    const ok = await reqAttachment("wt_dl_1/attachments/att_wt_1", { headers: wtHeaders })
     expect(ok.status).toBe(200)
     expect(ok.headers.get("X-Alook-Filename")).toBe("report.txt")
     expect(await ok.text()).toBe("work-thread-secret")
-    expect(mockGetReadableAttachmentById).toHaveBeenCalledWith(
-      expect.anything(),
-      "att_wt_1",
-      "u1",
-    )
+    expect(m.getReadableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_wt_1", "u1")
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(null)
-    const unreadable = await app.request(
-      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_other",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_dl_1",
-        },
-      },
-      makeEnv(),
-    )
-    expect(unreadable.status).toBe(404)
-
-    const thumbBlocked = await app.request(
-      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1/thumbnail",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_dl_1",
-        },
-      },
-      makeEnv(),
-    )
-    expect(thumbBlocked.status).toBe(403)
+    m.getReadableAttachmentById.mockResolvedValueOnce(null)
+    expect((await reqAttachment("wt_dl_1/attachments/att_other", { headers: wtHeaders })).status).toBe(404)
+    expect((await reqAttachment("wt_dl_1/attachments/att_wt_1/thumbnail", { headers: wtHeaders })).status).toBe(403)
   })
 
   it("returns private immutable cache + ETag + 304 and stored thumbnail Content-Type for displayMode=sticker", async () => {
     const stickerBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
-    mockGetReadableAttachmentById.mockResolvedValueOnce(
+    const stickerRow = () =>
       persistedRow({
         id: "att_sticker",
         filename: "wave.gif",
@@ -492,62 +325,30 @@ describe("GET attachment download and thumbnail routes", () => {
         displayMode: "sticker",
         size: stickerBytes.byteLength,
         thumbnailR2Key: "meme-thumbnails/u1/k1",
-      }),
-    )
-    mockR2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"sticker-etag"' }, stickerBytes))
+      })
+    m.getReadableAttachmentById.mockResolvedValueOnce(stickerRow())
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"sticker-etag"' }, stickerBytes))
 
-    const okRes = await app.request(
-      "https://alook.ai/api/community/channels/memes/attachments/att_sticker",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const okRes = await humanGet("memes/attachments/att_sticker")
     expect(okRes.status).toBe(200)
     expect(okRes.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
     expect(okRes.headers.get("Cache-Control")).not.toContain("public")
     expect(okRes.headers.get("ETag")).toBe('"sticker-etag"')
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({
-        id: "att_sticker",
-        filename: "wave.gif",
-        contentType: "image/gif",
-        displayMode: "sticker",
-        thumbnailR2Key: "meme-thumbnails/u1/k1",
-      }),
-    )
-    mockR2Get.mockResolvedValueOnce({
-      size: 6,
-      httpEtag: '"sticker-etag"',
-      httpMetadata: { contentType: "image/webp" },
-    })
+    m.getReadableAttachmentById.mockResolvedValueOnce(stickerRow())
+    m.r2Get.mockResolvedValueOnce({ size: 6, httpEtag: '"sticker-etag"', httpMetadata: { contentType: "image/webp" } })
 
-    const notModifiedThumb = await app.request(
-      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
-      { headers: { Cookie: humanCookie(), "If-None-Match": '"sticker-etag"' } },
-      makeEnv(),
-    )
+    const notModifiedThumb = await humanGet("memes/attachments/att_sticker/thumbnail", { "If-None-Match": '"sticker-etag"' })
     expect(notModifiedThumb.status).toBe(304)
     expect(notModifiedThumb.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
     expect(notModifiedThumb.headers.get("ETag")).toBe('"sticker-etag"')
 
-    mockGetReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({
-        id: "att_sticker",
-        filename: "wave.gif",
-        contentType: "image/gif",
-        displayMode: "sticker",
-        thumbnailR2Key: "meme-thumbnails/u1/k1",
-      }),
-    )
-    mockR2Get.mockResolvedValueOnce(
+    m.getReadableAttachmentById.mockResolvedValueOnce(stickerRow())
+    m.r2Get.mockResolvedValueOnce(
       r2Object({ httpEtag: '"thumb-etag"', httpMetadata: { contentType: "image/webp" } }, stickerBytes),
     )
 
-    const thumbRes = await app.request(
-      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const thumbRes = await humanGet("memes/attachments/att_sticker/thumbnail")
     expect(thumbRes.status).toBe(200)
     expect(thumbRes.headers.get("Content-Type")).toBe("image/webp")
     expect(thumbRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
@@ -555,24 +356,12 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(thumbRes.headers.get("ETag")).toBe('"thumb-etag"')
 
     // Disallowed thumbnail httpMetadata contentType (e.g. text/html or image/svg+xml) falls back to image/jpeg + sandbox CSP
-    mockGetReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({
-        id: "att_sticker",
-        filename: "wave.gif",
-        contentType: "image/gif",
-        displayMode: "sticker",
-        thumbnailR2Key: "meme-thumbnails/u1/k1",
-      }),
-    )
-    mockR2Get.mockResolvedValueOnce(
+    m.getReadableAttachmentById.mockResolvedValueOnce(stickerRow())
+    m.r2Get.mockResolvedValueOnce(
       r2Object({ httpEtag: '"thumb-bad"', httpMetadata: { contentType: "image/svg+xml" } }, stickerBytes),
     )
 
-    const sanitizedThumb = await app.request(
-      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
-      { headers: { Cookie: humanCookie() } },
-      makeEnv(),
-    )
+    const sanitizedThumb = await humanGet("memes/attachments/att_sticker/thumbnail")
     expect(sanitizedThumb.status).toBe(200)
     expect(sanitizedThumb.headers.get("Content-Type")).toBe("image/jpeg")
     expect(sanitizedThumb.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")

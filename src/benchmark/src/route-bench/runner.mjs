@@ -5,11 +5,11 @@ import { resolve } from 'node:path'
 import { prepareRunDirectory } from '../run-directory.mjs'
 import { DEFAULT_LOADTEST_BASE_URL, assertAllowedLoadtestTarget } from '../loadtest/auth.mjs'
 import {
-  assertNoSecretLeak,
   buildRouteBenchAccounts,
   collectSecretRedactionValues,
   resolveRouteBenchAuthConfig,
   verifyRouteBenchSession,
+  writeRedactedArtifacts,
 } from './auth.mjs'
 import { validateRouteBenchRunOptions } from './cli-args.mjs'
 import { buildScaleTopology } from './topology.mjs'
@@ -189,20 +189,18 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
       expectedSamples,
     })
 
-    const metadataJson = `${JSON.stringify(metadata, null, 2)}\n`
-    const samplesJsonl = samples.map(item => JSON.stringify(item)).join('\n') + (samples.length ? '\n' : '')
-    const reportJson = `${JSON.stringify(report, null, 2)}\n`
     summaryMd = routeBenchMarkdown(report)
-
-    assertNoSecretLeak(metadataJson, secretValues, 'metadata.json')
-    assertNoSecretLeak(samplesJsonl, secretValues, 'samples.jsonl')
-    assertNoSecretLeak(reportJson, secretValues, 'report.json')
-    assertNoSecretLeak(summaryMd, secretValues, 'summary.md')
-
-    await writeFile(`${outDir}/metadata.json`, metadataJson)
-    await writeFile(`${outDir}/samples.jsonl`, samplesJsonl)
-    await writeFile(`${outDir}/report.json`, reportJson)
-    await writeFile(`${outDir}/summary.md`, summaryMd)
+    await writeRedactedArtifacts(
+      outDir,
+      secretValues,
+      [
+        ['metadata.json', `${JSON.stringify(metadata, null, 2)}\n`],
+        ['samples.jsonl', samples.map(item => JSON.stringify(item)).join('\n') + (samples.length ? '\n' : '')],
+        ['report.json', `${JSON.stringify(report, null, 2)}\n`],
+        ['summary.md', summaryMd],
+      ],
+      writeFile,
+    )
   }
 
   if (runError) {

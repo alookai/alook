@@ -32,6 +32,33 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
+async function connectMachineWs(doName: string, credSecret: string) {
+  const wsDoId = runtimeEnv.WS_DO.idFromName("community-machine:" + doName)
+  const upgradeRes = await runtimeEnv.WS_DO.get(wsDoId).fetch(
+    new Request("https://worker.test/", {
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${credSecret}` },
+    }),
+  )
+  expect(upgradeRes.status).toBe(101)
+  const client = upgradeRes.webSocket!
+  const frames: unknown[] = []
+  client.accept()
+  client.addEventListener("message", (event) => {
+    try {
+      frames.push(JSON.parse(String(event.data)))
+    } catch {
+      frames.push(event.data)
+    }
+  })
+  return {
+    client,
+    frames,
+    close() {
+      try { client.close(1000, "done") } catch {}
+    },
+  }
+}
+
 async function seedHouseholdAndMessage(opts: {
   channelType?: "text" | "forum"
   botIsChannelMember?: boolean
@@ -48,28 +75,29 @@ async function seedHouseholdAndMessage(opts: {
 
   const db = createDb(runtimeEnv.DB)
 
-  await db.insert(schema.user).values({
-    id: ownerId,
-    name: `Owner${suffix}`,
-    discriminator: "0001",
-    email: `${ownerId}@test.local`,
-    emailVerified: true,
-    isBot: false,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  })
-
-  await db.insert(schema.user).values({
-    id: botId,
-    name: `Bot${suffix}`,
-    discriminator: "0002",
-    email: `${botId}@test.local`,
-    emailVerified: true,
-    isBot: true,
-    ownerUserId: ownerId,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  })
+  await db.insert(schema.user).values([
+    {
+      id: ownerId,
+      name: `Owner${suffix}`,
+      discriminator: "0001",
+      email: `${ownerId}@test.local`,
+      emailVerified: true,
+      isBot: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: botId,
+      name: `Bot${suffix}`,
+      discriminator: "0002",
+      email: `${botId}@test.local`,
+      emailVerified: true,
+      isBot: true,
+      ownerUserId: ownerId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ])
 
   await db.insert(communityMachine).values({
     id: machineId,
@@ -109,28 +137,16 @@ async function seedHouseholdAndMessage(opts: {
     createdAt: nowIso,
   })
 
-  await db.insert(communityServerMember).values({
-    serverId,
-    userId: ownerId,
-    role: "owner",
-    joinedAt: nowIso,
-  })
+  await db.insert(communityServerMember).values([
+    { serverId, userId: ownerId, role: "owner", joinedAt: nowIso },
+    ...(opts.botIsChannelMember !== false ? [{ serverId, userId: botId, role: "member", joinedAt: nowIso }] : []),
+  ])
 
-  if (opts.botIsChannelMember !== false) {
-    await db.insert(communityServerMember).values({
-      serverId,
-      userId: botId,
-      role: "member",
-      joinedAt: nowIso,
-    })
-  }
-
-  const channelType = opts.channelType ?? "text"
   await db.insert(communityChannel).values({
     id: channelId,
     serverId,
     name: "general",
-    type: channelType,
+    type: opts.channelType ?? "text",
     isPrivate: false,
     position: 0,
     createdAt: nowIso,
@@ -145,29 +161,7 @@ async function seedHouseholdAndMessage(opts: {
     createdAt: nowIso,
   })
 
-  let machineClient: WebSocket | null = null
-  const receivedFrames: unknown[] = []
-  if (opts.machineConnected) {
-    const wsDoId = runtimeEnv.WS_DO.idFromName("community-machine:" + doName)
-    const upgradeRes = await runtimeEnv.WS_DO.get(wsDoId).fetch(
-      new Request("https://worker.test/", {
-        headers: {
-          Upgrade: "websocket",
-          Authorization: `Bearer ${credSecret}`,
-        },
-      }),
-    )
-    expect(upgradeRes.status).toBe(101)
-    machineClient = upgradeRes.webSocket!
-    machineClient.accept()
-    machineClient.addEventListener("message", (event) => {
-      try {
-        receivedFrames.push(JSON.parse(String(event.data)))
-      } catch {
-        receivedFrames.push(event.data)
-      }
-    })
-  }
+  const connected = opts.machineConnected ? await connectMachineWs(doName, credSecret) : null
 
   return {
     db,
@@ -179,12 +173,20 @@ async function seedHouseholdAndMessage(opts: {
     messageId,
     doName,
     credSecret,
-    machineClient,
-    receivedFrames,
+    machineClient: connected?.client ?? null,
+    receivedFrames: connected?.frames ?? [],
     close() {
-      try { machineClient?.close(1000, "done") } catch {}
+      connected?.close()
     },
   }
+}
+
+type HouseholdFixture = Awaited<ReturnType<typeof seedHouseholdAndMessage>>
+
+function ownerScheduleStub(ownerId: string) {
+  return runtimeEnv.OWNER_SCHEDULE_DO.get(
+    runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${ownerId}`),
+  )
 }
 
 async function syncAlarm(ownerId: string, change?: { eventId: string; reason: "created" | "updated" | "deleted" | "run_updated" }) {
@@ -197,36 +199,54 @@ async function syncAlarm(ownerId: string, change?: { eventId: string; reason: "c
   return (await res.json()) as { nextAlarmMs: number | null }
 }
 
+async function resyncBots(fx: HouseholdFixture) {
+  return worker.fetch(new Request(`https://worker.test/owner-schedule/${fx.ownerId}/resync-bots`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ownerUserId: fx.ownerId, botIds: [fx.botId] }),
+  }))
+}
+
+async function createDueEvent(
+  fx: HouseholdFixture,
+  overrides: Partial<Parameters<typeof queries.communitySchedule.createScheduleEvent>[1]> & { title: string },
+) {
+  const startAtMs = overrides.startAtMs ?? Date.now() - 1000
+  const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
+    ownerUserId: fx.ownerId,
+    createdByUserId: fx.botId,
+    startAtMs,
+    timeZone: "UTC",
+    recurrence: null,
+    sourceMessageId: fx.messageId,
+    sourceChannelId: fx.channelId,
+    ...overrides,
+  })
+  expect(created.ok).toBe(true)
+  return { created, startAtMs }
+}
+
+const waitFrames = (ms = 30) => new Promise((r) => setTimeout(r, ms))
+
 describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)", () => {
   it("dispatches recurring event via agent:event with --ack guidance, advances D1, and supports --ack completion", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: true, channelType: "text" })
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
+      const { created, startAtMs } = await createDueEvent(fx, {
         title: "Hourly standup",
         description: "Post status summary",
-        startAtMs,
         durationMinutes: 30,
-        timeZone: "UTC",
         recurrence: { freq: "hourly", interval: 1 },
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
       })
-      expect(created.ok).toBe(true)
       if (!created.ok) return
 
       const synced = await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
       expect(synced.nextAlarmMs).toBe(startAtMs)
 
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-
+      const stub = ownerScheduleStub(fx.ownerId)
       const ran = await runDurableObjectAlarm(stub)
       expect(ran).toBe(true)
-      await new Promise((r) => setTimeout(r, 30))
+      await waitFrames()
 
       expect(fx.receivedFrames).toHaveLength(1)
       const frame = fx.receivedFrames[0] as { type: string; agentId: string; launchId: string; prompt: string }
@@ -246,7 +266,7 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
 
       const ranAgain = await runDurableObjectAlarm(stub)
       expect(ranAgain).toBe(true)
-      await new Promise((r) => setTimeout(r, 20))
+      await waitFrames(20)
       expect(fx.receivedFrames).toHaveLength(1)
 
       const acked = await queries.communitySchedule.updateScheduleEvent(fx.db, fx.ownerId, created.event.id, {
@@ -266,35 +286,19 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
   it("deletes DO storage via deleteAll() after the last one-time event fires", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: true, channelType: "text" })
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
-        title: "One-off check",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
-      })
-      expect(created.ok).toBe(true)
+      const { created } = await createDueEvent(fx, { title: "One-off check" })
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-
+      const stub = ownerScheduleStub(fx.ownerId)
       await runDurableObjectAlarm(stub)
-      await new Promise((r) => setTimeout(r, 30))
+      await waitFrames()
       expect(fx.receivedFrames).toHaveLength(1)
 
-      const storedOwner = await runInDurableObject(stub, async (_instance, state) => {
-        return {
-          ownerUserId: await state.storage.get("ownerUserId"),
-          alarm: await state.storage.getAlarm(),
-        }
-      })
+      const storedOwner = await runInDurableObject(stub, async (_instance, state) => ({
+        ownerUserId: await state.storage.get("ownerUserId"),
+        alarm: await state.storage.getAlarm(),
+      }))
       expect(storedOwner).toEqual({ ownerUserId: undefined, alarm: null })
     } finally {
       fx.close()
@@ -303,59 +307,30 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
 
   it("keeps offline triggers pending in D1 and flushes them on /resync-bots once the daemon reconnects", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: false, channelType: "text" })
-    let reconnectClient: WebSocket | null = null
+    let reconnected: Awaited<ReturnType<typeof connectMachineWs>> | null = null
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
-        title: "Offline reminder",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
-      })
-      expect(created.ok).toBe(true)
+      const { created } = await createDueEvent(fx, { title: "Offline reminder" })
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
 
       const afterOffline = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(afterOffline?.latestRun?.status).toBe("pending")
       expect(afterOffline?.latestRun?.lastError).toBe("machine_offline")
 
-      const frames: unknown[] = []
-      const wsDoId = runtimeEnv.WS_DO.idFromName("community-machine:" + fx.doName)
-      const upgradeRes = await runtimeEnv.WS_DO.get(wsDoId).fetch(
-        new Request("https://worker.test/", {
-          headers: { Upgrade: "websocket", Authorization: `Bearer ${fx.credSecret}` },
-        }),
-      )
-      expect(upgradeRes.status).toBe(101)
-      reconnectClient = upgradeRes.webSocket!
-      reconnectClient.accept()
-      reconnectClient.addEventListener("message", (event) => frames.push(JSON.parse(String(event.data))))
-
-      const resyncRes = await worker.fetch(new Request(`https://worker.test/owner-schedule/${fx.ownerId}/resync-bots`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ownerUserId: fx.ownerId, botIds: [fx.botId] }),
-      }))
+      reconnected = await connectMachineWs(fx.doName, fx.credSecret)
+      const resyncRes = await resyncBots(fx)
       expect(resyncRes.status).toBe(200)
       expect(await resyncRes.json()).toEqual({ attempted: 1, dispatched: 1, blocked: 0 })
 
-      await new Promise((r) => setTimeout(r, 30))
-      expect(frames).toHaveLength(1)
+      await waitFrames()
+      expect(reconnected.frames).toHaveLength(1)
 
       const afterResync = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(afterResync?.latestRun?.status).toBe("dispatched")
     } finally {
-      try { reconnectClient?.close(1000, "done") } catch {}
+      reconnected?.close()
       fx.close()
     }
   })
@@ -363,25 +338,11 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
   it("marks run blocked_access when the bot no longer has access to the bound message", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: true, botIsChannelMember: false })
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
-        title: "No access task",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
-      })
-      expect(created.ok).toBe(true)
+      const { created } = await createDueEvent(fx, { title: "No access task" })
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
 
       const fetched = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(fetched?.latestRun?.status).toBe("blocked_access")
@@ -395,26 +356,12 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
   it("formats forum opener bound messages to reply inside /server/forum/#seq without --reply", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: true, channelType: "forum" })
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
-        title: "Forum post check-in",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
-      })
-      expect(created.ok).toBe(true)
+      const { created } = await createDueEvent(fx, { title: "Forum post check-in" })
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
-      await new Promise((r) => setTimeout(r, 30))
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
+      await waitFrames()
 
       expect(fx.receivedFrames).toHaveLength(1)
       const frame = fx.receivedFrames[0] as { prompt: string }
@@ -452,26 +399,16 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
         createdAt: nowIso,
       })
 
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
+      const { created } = await createDueEvent(fx, {
         title: "Thread check-in",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
         sourceMessageId: threadMsgId,
         sourceChannelId: threadId,
       })
-      expect(created.ok).toBe(true)
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
-      await new Promise((r) => setTimeout(r, 30))
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
+      await waitFrames()
 
       expect(fx.receivedFrames).toHaveLength(1)
       const frame = fx.receivedFrames[0] as { prompt: string }
@@ -484,28 +421,17 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
 
   it("refreshes pending run snapshot on metadata-only edit before /resync-bots dispatches", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: false, channelType: "text" })
-    let reconnectClient: WebSocket | null = null
+    let reconnected: Awaited<ReturnType<typeof connectMachineWs>> | null = null
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
+      const { created } = await createDueEvent(fx, {
         title: "Original title",
         description: "Original body",
-        startAtMs,
-        timeZone: "UTC",
         recurrence: { freq: "hourly", interval: 1 },
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
       })
-      expect(created.ok).toBe(true)
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
 
       const beforeEdit = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(beforeEdit?.latestRun?.status).toBe("pending")
@@ -518,52 +444,29 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
       if (!edited.ok) return
       expect(edited.event.nextRunAtMs).toBe(beforeEdit?.event.nextRunAtMs)
 
-      const frames: unknown[] = []
-      const wsDoId = runtimeEnv.WS_DO.idFromName("community-machine:" + fx.doName)
-      const upgradeRes = await runtimeEnv.WS_DO.get(wsDoId).fetch(
-        new Request("https://worker.test/", {
-          headers: { Upgrade: "websocket", Authorization: `Bearer ${fx.credSecret}` },
-        }),
-      )
-      reconnectClient = upgradeRes.webSocket!
-      reconnectClient.accept()
-      reconnectClient.addEventListener("message", (event) => frames.push(JSON.parse(String(event.data))))
-
-      const resyncRes = await worker.fetch(new Request(`https://worker.test/owner-schedule/${fx.ownerId}/resync-bots`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ownerUserId: fx.ownerId, botIds: [fx.botId] }),
-      }))
+      reconnected = await connectMachineWs(fx.doName, fx.credSecret)
+      const resyncRes = await resyncBots(fx)
       expect(await resyncRes.json()).toEqual({ attempted: 1, dispatched: 1, blocked: 0 })
-      await new Promise((r) => setTimeout(r, 30))
+      await waitFrames()
 
-      expect(frames).toHaveLength(1)
-      const frame = frames[0] as { prompt: string }
+      expect(reconnected.frames).toHaveLength(1)
+      const frame = reconnected.frames[0] as { prompt: string }
       expect(frame.prompt).toContain("Updated title")
       expect(frame.prompt).toContain("Updated body")
     } finally {
-      try { reconnectClient?.close(1000, "done") } catch {}
+      reconnected?.close()
       fx.close()
     }
   })
 
   it("backfills and dispatches an orphaned pending schedule run missing from bot private inbox on /resync-bots", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: false, channelType: "text" })
-    let reconnectClient: WebSocket | null = null
+    let reconnected: Awaited<ReturnType<typeof connectMachineWs>> | null = null
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
+      const { created } = await createDueEvent(fx, {
         title: "Orphan recovery check",
         description: "Verify missing inbox backfill",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
       })
-      expect(created.ok).toBe(true)
       if (!created.ok) return
 
       const claimed = await queries.communitySchedule.claimDueEventOccurrence(fx.db, created.event, Date.now())
@@ -576,32 +479,17 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
       await queries.communityBotPrivateInbox.deletePrivateInboxEventsForSource(fx.db, "schedule", created.event.id)
       expect(await queries.communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(fx.db, fx.botId, 10)).toEqual([])
 
-      const frames: unknown[] = []
-      const wsDoId = runtimeEnv.WS_DO.idFromName("community-machine:" + fx.doName)
-      const upgradeRes = await runtimeEnv.WS_DO.get(wsDoId).fetch(
-        new Request("https://worker.test/", {
-          headers: { Upgrade: "websocket", Authorization: `Bearer ${fx.credSecret}` },
-        }),
-      )
-      expect(upgradeRes.status).toBe(101)
-      reconnectClient = upgradeRes.webSocket!
-      reconnectClient.accept()
-      reconnectClient.addEventListener("message", (event) => frames.push(JSON.parse(String(event.data))))
-
-      const resyncRes = await worker.fetch(new Request(`https://worker.test/owner-schedule/${fx.ownerId}/resync-bots`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ownerUserId: fx.ownerId, botIds: [fx.botId] }),
-      }))
+      reconnected = await connectMachineWs(fx.doName, fx.credSecret)
+      const resyncRes = await resyncBots(fx)
       expect(resyncRes.status).toBe(200)
       expect(await resyncRes.json()).toEqual({ attempted: 1, dispatched: 1, blocked: 0 })
-      await new Promise((r) => setTimeout(r, 30))
+      await waitFrames()
 
-      expect(frames).toHaveLength(1)
+      expect(reconnected.frames).toHaveLength(1)
       const afterResync = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(afterResync?.latestRun?.status).toBe("dispatched")
     } finally {
-      try { reconnectClient?.close(1000, "done") } catch {}
+      reconnected?.close()
       fx.close()
     }
   })
@@ -609,26 +497,14 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
   it("writes wake_trigger activity log rows for dispatched schedule and resynced webhook wakes", async () => {
     const fx = await seedHouseholdAndMessage({ machineConnected: true, channelType: "text" })
     try {
-      const startAtMs = Date.now() - 1000
-      const created = await queries.communitySchedule.createScheduleEvent(fx.db, {
-        ownerUserId: fx.ownerId,
-        createdByUserId: fx.botId,
+      const { created } = await createDueEvent(fx, {
         title: "Morning digest",
         description: "Summarize open PRs",
-        startAtMs,
-        timeZone: "UTC",
-        recurrence: null,
-        sourceMessageId: fx.messageId,
-        sourceChannelId: fx.channelId,
       })
-      expect(created.ok).toBe(true)
       if (!created.ok) return
 
       await syncAlarm(fx.ownerId, { eventId: created.event.id, reason: "created" })
-      const stub = runtimeEnv.OWNER_SCHEDULE_DO.get(
-        runtimeEnv.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${fx.ownerId}`),
-      )
-      await runDurableObjectAlarm(stub)
+      await runDurableObjectAlarm(ownerScheduleStub(fx.ownerId))
 
       const createdWebhook = await queries.communityBotWebhook.createBotWebhook(fx.db, {
         ownerUserId: fx.ownerId,
@@ -656,11 +532,7 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
         nowMs: Date.now(),
       })
 
-      const resyncRes = await worker.fetch(new Request(`https://worker.test/owner-schedule/${fx.ownerId}/resync-bots`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ownerUserId: fx.ownerId, botIds: [fx.botId] }),
-      }))
+      const resyncRes = await resyncBots(fx)
       expect(resyncRes.status).toBe(200)
       expect(await resyncRes.json()).toEqual({ attempted: 1, dispatched: 1, blocked: 0 })
 

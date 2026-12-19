@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
@@ -14,7 +14,6 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch, runBatchDynamic } from "../../batch";
-import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import {
@@ -45,7 +44,11 @@ import {
   type SummarizedReaction,
 } from "./reaction";
 import { buildUserServerSummariesByIdsQuery } from "./server";
-import type { ForumSidebarRetainedDisposition } from "./thread";
+import {
+  buildParticipatingSidebarThreadQueries,
+  foldParticipatingSidebarThreadResults,
+  type ForumSidebarRetainedDisposition,
+} from "./thread";
 import { THREAD_PIN_MAX_PER_PARENT } from "./thread-pin";
 import {
   buildResourceProfilesQuery,
@@ -244,12 +247,6 @@ export async function batchListSidebarThreadsForParents(
     };
   }
 
-  const activityAt = sql<string>`coalesce(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`;
-  const channelWithActivity = {
-    ...CHANNEL_COLUMNS,
-    activityAt: activityAt.as("activity_at"),
-  } as const;
-
   const pinnedQuery = db
     .select({
       ...CHANNEL_COLUMNS,
@@ -279,95 +276,14 @@ export async function batchListSidebarThreadsForParents(
     )
     .orderBy(desc(communityChannelPin.pinnedAt));
 
-  const canonicalQueries = chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => {
-    const ranked = db
-      .select({
-        ...channelWithActivity,
-        rank: sql<number>`row_number() over (partition by ${communityChannel.parentChannelId} order by ${activityAt} desc, ${communityChannel.id} desc)`.as("sidebar_rank"),
-      })
-      .from(communityChannel)
-      .crossJoin(communityChannelMember)
-      .leftJoin(
-        communityMessageTag,
-        and(
-          eq(communityMessageTag.messageId, communityChannel.parentMessageId),
-          eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
-        ),
-      )
-      .where(
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, params.userId),
-          eq(communityChannelMember.relation, "notify"),
-          inArray(communityChannel.parentChannelId, parentIds),
-          sql`${communityChannel.type} = 'thread'`,
-          sql`${communityChannel.archived} = 0`,
-          isNotNull(communityChannel.parentMessageId),
-          gt(activityAt, params.activeAfter),
-          isNull(communityMessageTag.messageId),
-        ),
-      )
-      .as("ranked_sidebar_threads");
-
-    return db
-      .select({
-        id: ranked.id,
-        serverId: ranked.serverId,
-        categoryId: ranked.categoryId,
-        name: ranked.name,
-        type: ranked.type,
-        topic: ranked.topic,
-        position: ranked.position,
-        parentChannelId: ranked.parentChannelId,
-        creatorId: ranked.creatorId,
-        messageCount: ranked.messageCount,
-        archived: ranked.archived,
-        postingPolicy: ranked.postingPolicy,
-        botDefaultPermission: ranked.botDefaultPermission,
-        defaultNotificationLevel: ranked.defaultNotificationLevel,
-        parentMessageId: ranked.parentMessageId,
-        lastMessageAt: ranked.lastMessageAt,
-        createdAt: ranked.createdAt,
-        activityAt: ranked.activityAt,
-      })
-      .from(ranked)
-      .where(lte(ranked.rank, params.limitPerParent))
-      .orderBy(asc(ranked.parentChannelId), desc(ranked.activityAt), desc(ranked.id));
+  const { canonicalQueries, retainedQuery } = buildParticipatingSidebarThreadQueries(db, {
+    parentChannelIds,
+    userId: params.userId,
+    activeAfter: params.activeAfter,
+    limitPerParent: params.limitPerParent,
+    retainId: params.retainId,
+    includePolicyColumns: true,
   });
-
-  const retainedQuery = params.retainId
-    ? db
-        .select({
-          ...channelWithActivity,
-          archivedTagMessageId: sql<string | null>`${communityMessageTag.messageId}`.as("archived_tag_message_id"),
-        })
-        .from(communityChannel)
-        .innerJoin(
-          communityChannelMember,
-          and(
-            eq(communityChannelMember.channelId, communityChannel.id),
-            eq(communityChannelMember.userId, params.userId),
-            eq(communityChannelMember.relation, "notify"),
-          ),
-        )
-        .leftJoin(
-          communityMessageTag,
-          and(
-            eq(communityMessageTag.messageId, communityChannel.parentMessageId),
-            eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
-          ),
-        )
-        .where(
-          and(
-            eq(communityChannel.id, params.retainId),
-            inArray(communityChannel.parentChannelId, jsonTextSet(db, parentChannelIds)),
-            sql`${communityChannel.type} = 'thread'`,
-            sql`${communityChannel.archived} = 0`,
-            isNotNull(communityChannel.parentMessageId),
-          ),
-        )
-        .limit(1)
-    : null;
 
   const statements: BatchItem<"sqlite">[] = [
     pinnedQuery,
@@ -401,36 +317,15 @@ export async function batchListSidebarThreadsForParents(
         .slice(0, THREAD_PIN_MAX_PER_PARENT),
     );
 
-  const canonical = (
-    results.slice(1, 1 + canonicalQueries.length) as BatchedSidebarThreadRow[][]
-  )
-    .flat()
-    .sort(
-      (a, b) =>
-        compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "")
-        || compareAsciiSqliteBinary(b.activityAt, a.activityAt)
-        || compareAsciiSqliteBinary(b.id, a.id),
-    );
-
-  let retained: BatchedSidebarThreadRow | null = null;
-  let retainedDisposition: ForumSidebarRetainedDisposition | null = params.retainId
-    ? "genuine-negative"
-    : null;
-  if (retainedQuery) {
-    const retainedRows = results[1 + canonicalQueries.length] as Array<
-      BatchedSidebarThreadRow & { archivedTagMessageId: string | null }
-    >;
-    const candidate = retainedRows[0] ?? null;
-    if (candidate?.parentMessageId) {
-      if (candidate.archivedTagMessageId) {
-        retainedDisposition = "opener-archived";
-      } else {
-        const { archivedTagMessageId: _archivedTagMessageId, ...cleanRetained } = candidate;
-        retained = cleanRetained;
-        retainedDisposition = "eligible";
-      }
-    }
-  }
+  const { canonical, retained, retainedDisposition } = foldParticipatingSidebarThreadResults(
+    results.slice(1, 1 + canonicalQueries.length) as BatchedSidebarThreadRow[][],
+    retainedQuery
+      ? (results[1 + canonicalQueries.length] as Array<
+          BatchedSidebarThreadRow & { archivedTagMessageId: string | null }
+        >)
+      : null,
+    Boolean(params.retainId),
+  );
 
   return { pinnedRows, canonical, retained, retainedDisposition };
 }

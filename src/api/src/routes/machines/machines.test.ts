@@ -1,109 +1,92 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_ACTOR_HEADER,
-  COMMUNITY_CONTRACT_HEADER,
   fingerprintRuntimeModelCatalog,
   SELF_UPDATE_MIN_DAEMON_VERSION,
   WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ApiEnv } from "../../types"
+import {
+  createRouteRequester,
+  makeApiEnv,
+  makeExecutionCtx,
+  makeHumanSession,
+  makeRunnerKeyAuth,
+} from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockListMachinesForUser = vi.fn()
-const mockResolveMachinesMaxForUser = vi.fn()
-const mockListMachineBackendQuotasForUser = vi.fn()
-const mockCreatePairingToken = vi.fn()
-const mockCreateReconnectPairingToken = vi.fn()
-const mockGetMachineByIdForUser = vi.fn()
-const mockGetMachineForOwner = vi.fn()
-const mockListBotsBoundToMachine = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockListBotServerMemberships = vi.fn()
-const mockListBotChannelFollowTargets = vi.fn()
-const mockSoftDeleteBot = vi.fn()
-const mockRevokeCredentialsForMachine = vi.fn()
-const mockRevokeRunnerKeysForMachine = vi.fn()
-const mockDeleteMachineForUser = vi.fn()
-const mockListBotsForMachine = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockResolveChannelContentRecipientUserIds = vi.fn()
+const m = vi.hoisted(() => ({
+  getSessionWithUserByToken: vi.fn(),
+  findActiveAgentRunnerKeyByBearer: vi.fn(),
+  findActiveCredentialByBearer: vi.fn(),
+  getWorkThreadByChannelId: vi.fn(),
+  getUserInternal: vi.fn(),
+  getBotBinding: vi.fn(),
+  listMachinesForUser: vi.fn(),
+  resolveMachinesMaxForUser: vi.fn(),
+  listMachineBackendQuotasForUser: vi.fn(),
+  createPairingToken: vi.fn(),
+  createReconnectPairingToken: vi.fn(),
+  getMachineByIdForUser: vi.fn(),
+  getMachineForOwner: vi.fn(),
+  listBotsBoundToMachine: vi.fn(),
+  getBotOwnedBy: vi.fn(),
+  listBotServerMemberships: vi.fn(),
+  listBotChannelFollowTargets: vi.fn(),
+  softDeleteBot: vi.fn(),
+  revokeCredentialsForMachine: vi.fn(),
+  revokeRunnerKeysForMachine: vi.fn(),
+  deleteMachineForUser: vi.fn(),
+  listBotsForMachine: vi.fn(),
+  listMemberUserIds: vi.fn(),
+  resolveChannelContentRecipientUserIds: vi.fn(),
+}))
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     withD1Retry: (op: () => unknown) => op(),
     queries: {
       ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      productPlan: {
-        ...actual.queries.productPlan,
-        resolveMachinesMaxForUser: (...args: unknown[]) => mockResolveMachinesMaxForUser(...args),
-      },
+      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
+      user: { ...actual.queries.user, getUserInternal: m.getUserInternal },
+      productPlan: { ...actual.queries.productPlan, resolveMachinesMaxForUser: m.resolveMachinesMaxForUser },
       communityMachine: {
         ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-        listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args),
-        listMachineBackendQuotasForUser: (...args: unknown[]) =>
-          mockListMachineBackendQuotasForUser(...args),
-        createPairingToken: (...args: unknown[]) => mockCreatePairingToken(...args),
-        createReconnectPairingToken: (...args: unknown[]) =>
-          mockCreateReconnectPairingToken(...args),
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-        revokeCredentialsForMachine: (...args: unknown[]) =>
-          mockRevokeCredentialsForMachine(...args),
-        revokeRunnerKeysForMachine: (...args: unknown[]) =>
-          mockRevokeRunnerKeysForMachine(...args),
-        deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args),
+        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
+        findActiveCredentialByBearer: m.findActiveCredentialByBearer,
+        listMachinesForUser: m.listMachinesForUser,
+        listMachineBackendQuotasForUser: m.listMachineBackendQuotasForUser,
+        createPairingToken: m.createPairingToken,
+        createReconnectPairingToken: m.createReconnectPairingToken,
+        getMachineByIdForUser: m.getMachineByIdForUser,
+        revokeCredentialsForMachine: m.revokeCredentialsForMachine,
+        revokeRunnerKeysForMachine: m.revokeRunnerKeysForMachine,
+        deleteMachineForUser: m.deleteMachineForUser,
       },
       communityBot: {
         ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args),
-        listBotsBoundToMachine: (...args: unknown[]) => mockListBotsBoundToMachine(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args),
-        listBotChannelFollowTargets: (...args: unknown[]) =>
-          mockListBotChannelFollowTargets(...args),
-        softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args),
-        listBotsForMachine: (...args: unknown[]) => mockListBotsForMachine(...args),
+        getBotBinding: m.getBotBinding,
+        getMachineForOwner: m.getMachineForOwner,
+        listBotsBoundToMachine: m.listBotsBoundToMachine,
+        getBotOwnedBy: m.getBotOwnedBy,
+        listBotServerMemberships: m.listBotServerMemberships,
+        listBotChannelFollowTargets: m.listBotChannelFollowTargets,
+        softDeleteBot: m.softDeleteBot,
+        listBotsForMachine: m.listBotsForMachine,
       },
-      communityMember: {
-        ...actual.queries.communityMember,
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
+      communityMember: { ...actual.queries.communityMember, listMemberUserIds: m.listMemberUserIds },
       communityMembersResolver: {
         ...actual.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: (...args: unknown[]) =>
-          mockResolveChannelContentRecipientUserIds(...args),
+        resolveChannelContentRecipientUserIds: m.resolveChannelContentRecipientUserIds,
       },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
+      communityWorkThread: { ...actual.queries.communityWorkThread, getWorkThreadByChannelId: m.getWorkThreadByChannelId },
     },
   }
 })
@@ -111,63 +94,40 @@ vi.mock("@alook/shared/db", async () => {
 import { app } from "../../app"
 
 const SECRET = "machines-routes-secret"
+const makeEnv = (overrides?: { wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>; mediaDelete?: ReturnType<typeof vi.fn> }) =>
+  makeApiEnv(SECRET, {
+    wsFetch: overrides?.wsFetch ?? (async () => Response.json({ sent: 1, unsupported: 0 })),
+    ...(overrides?.mediaDelete
+      ? { overrides: { COMMUNITY_MEDIA: { delete: overrides.mediaDelete } as unknown as R2Bucket } }
+      : {}),
+  })
+const req = createRouteRequester(app, SECRET, { token: "tok_m", makeEnv })
 
-function makeCookie(token = "tok_m"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-const HUMAN_HEADERS = {
-  Cookie: makeCookie(),
-  [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-}
-
-function makeEnv(overrides: {
-  wsFetch?: ReturnType<typeof vi.fn>
-  mediaDelete?: ReturnType<typeof vi.fn>
-} = {}): ApiEnv {
-  return {
-    DB: {} as D1Database,
-    COMMUNITY_MEDIA: {
-      delete: overrides.mediaDelete ?? vi.fn(async () => undefined),
-    } as unknown as R2Bucket,
-    WS_DO_WORKER: {
-      fetch:
-        overrides.wsFetch
-        ?? vi.fn(async () => Response.json({ sent: 1, unsupported: 0 })),
-    } as unknown as Fetcher,
-    BETTER_AUTH_SECRET: SECRET,
-  } as ApiEnv
+const sampleBotRow = {
+  id: "bot_1",
+  name: "Helper",
+  discriminator: "0001",
+  runtime: "claude",
+  modelName: null,
+  reasoningEffort: null,
+  runtimeConfigRevision: 1,
 }
 
 describe("community/machines routes (10 routes, 11 handlers)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "u_owner",
-      email: "owner@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
-      userId: "u_owner",
-      machineId: "m_source",
-      agentId: "bot_1",
-      botUser: { isBot: true, deletedAt: null },
-      binding: { machineId: "m_source", isActive: true },
-    })
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_source", isActive: true })
-    mockListMemberUserIds.mockResolvedValue(["u_owner"])
-    mockResolveChannelContentRecipientUserIds.mockResolvedValue(["u_owner"])
+    m.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "u_owner", email: "owner@example.test" }))
+    m.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "u_owner", machineId: "m_source", agentId: "bot_1" }))
+    m.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    m.getBotBinding.mockResolvedValue({ machineId: "m_source", isActive: true })
+    m.listMemberUserIds.mockResolvedValue(["u_owner"])
+    m.resolveChannelContentRecipientUserIds.mockResolvedValue(["u_owner"])
   })
 
   it("handles GET /machines for bot and human views, POST /pair, GET /:id, and GET /:id/models", async () => {
     const env = makeEnv()
 
-    mockListMachinesForUser.mockResolvedValue([
+    m.listMachinesForUser.mockResolvedValue([
       {
         id: "m_1",
         displayName: "Workstation",
@@ -176,76 +136,39 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         availableRuntimes: [{ id: "codex-cli", status: "healthy" }],
       },
     ])
-    mockResolveMachinesMaxForUser.mockResolvedValue({
-      plan: { id: "pro", displayName: "Pro" },
-      isFounder: false,
-      value: 5,
-    })
-    mockListMachineBackendQuotasForUser.mockResolvedValue(new Map())
+    m.resolveMachinesMaxForUser.mockResolvedValue({ plan: { id: "pro", displayName: "Pro" }, isFounder: false, value: 5 })
+    m.listMachineBackendQuotasForUser.mockResolvedValue(new Map())
 
-    const botList = await app.request(
-      "https://alook.ai/api/community/machines",
-      { headers: { Authorization: "Bearer crk_bot" } },
-      env,
-    )
+    const botList = await req.raw("GET", "/api/community/machines", { headers: { Authorization: "Bearer crk_bot" }, env })
     expect(botList.status).toBe(200)
     await expect(botList.json()).resolves.toEqual({
-      machines: [
-        {
-          id: "m_1",
-          name: "Workstation",
-          status: "online",
-          daemonVersion: SELF_UPDATE_MIN_DAEMON_VERSION,
-        },
-      ],
+      machines: [{ id: "m_1", name: "Workstation", status: "online", daemonVersion: SELF_UPDATE_MIN_DAEMON_VERSION }],
       requesterMachineId: "m_source",
     })
 
-    const humanList = await app.request(
-      "https://alook.ai/api/community/machines?view=list",
-      { headers: HUMAN_HEADERS },
-      env,
-    )
+    const humanList = await req.human("GET", "/api/community/machines?view=list", { env })
     expect(humanList.status).toBe(200)
     await expect(humanList.json()).resolves.toMatchObject({ complete: true, machines: [{ id: "m_1" }] })
 
-    const humanObs = await app.request(
-      "https://alook.ai/api/community/machines?view=observations",
-      { headers: HUMAN_HEADERS },
-      env,
-    )
+    const humanObs = await req.human("GET", "/api/community/machines?view=observations", { env })
     expect(humanObs.status).toBe(200)
     await expect(humanObs.json()).resolves.toMatchObject({
       machineCapacity: { limit: 5, ownedCount: 1, onlineCount: 1 },
       quotas: [{ machineId: "m_1" }],
     })
 
-    mockCreatePairingToken.mockResolvedValueOnce({
-      tokenId: "cmt_pair",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-    })
-    const pairOk = await app.request(
-      "https://alook.ai/api/community/machines/pair",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
+    m.createPairingToken.mockResolvedValueOnce({ tokenId: "cmt_pair", expiresAt: "2099-01-01T00:00:00.000Z" })
+    const pairOk = await req.human("POST", "/api/community/machines/pair", { env })
     expect(pairOk.status).toBe(200)
-    await expect(pairOk.json()).resolves.toEqual({
-      tokenId: "cmt_pair",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-    })
+    await expect(pairOk.json()).resolves.toEqual({ tokenId: "cmt_pair", expiresAt: "2099-01-01T00:00:00.000Z" })
 
-    const pairBotDenied = await app.request(
-      "https://alook.ai/api/community/machines/pair",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },
-      },
+    const pairBotDenied = await req.human("POST", "/api/community/machines/pair", {
+      headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },
       env,
-    )
+    })
     expect(pairBotDenied.status).toBe(403)
 
-    mockGetMachineForOwner.mockResolvedValue({
+    m.getMachineForOwner.mockResolvedValue({
       id: "m_1",
       status: "online",
       availableRuntimes: [
@@ -259,24 +182,13 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         },
       ],
     })
-    const getOne = await app.request(
-      "https://alook.ai/api/community/machines/m_1",
-      { headers: HUMAN_HEADERS },
-      env,
-    )
+    const getOne = await req.human("GET", "/api/community/machines/m_1", { env })
     expect(getOne.status).toBe(200)
     await expect(getOne.json()).resolves.toMatchObject({ machineId: "m_1", status: "online" })
 
-    const getModels = await app.request(
-      "https://alook.ai/api/community/machines/m_1/models?backend=codex-cli&model=provider%2Fmodel",
-      { headers: HUMAN_HEADERS },
-      env,
-    )
+    const getModels = await req.human("GET", "/api/community/machines/m_1/models?backend=codex-cli&model=provider%2Fmodel", { env })
     expect(getModels.status).toBe(200)
-    await expect(getModels.json()).resolves.toMatchObject({
-      inCatalog: true,
-      model: { id: "provider/model" },
-    })
+    await expect(getModels.json()).resolves.toMatchObject({ inCatalog: true, model: { id: "provider/model" } })
   })
 
   it("handles DELETE /machines/:id cascade, fail-closed 500 without ExecutionContext, and 409 MACHINE_HAS_BOTS", async () => {
@@ -284,74 +196,47 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({ sent: 1, unsupported: 0 }),
     )
-    const waitUntil = vi.fn()
+    const exec = makeExecutionCtx()
     const env = makeEnv({ mediaDelete, wsFetch })
-    const execCtx = { waitUntil } as unknown as ExecutionContext
 
-    mockGetMachineByIdForUser.mockResolvedValue({ id: "m_1", userId: "u_owner" })
-    mockListBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
-    const hasBots = await app.request(
-      "https://alook.ai/api/community/machines/m_1",
-      { method: "DELETE", headers: HUMAN_HEADERS },
-      env,
-    )
+    m.getMachineByIdForUser.mockResolvedValue({ id: "m_1", userId: "u_owner" })
+    m.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
+    const hasBots = await req.human("DELETE", "/api/community/machines/m_1", { env })
     expect(hasBots.status).toBe(409)
     await expect(hasBots.json()).resolves.toEqual({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: {
-        code: "idempotency_conflict",
-        message: "MACHINE_HAS_BOTS",
-        retryable: false,
-      },
+      error: { code: "idempotency_conflict", message: "MACHINE_HAS_BOTS", retryable: false },
     })
 
-    mockListBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
-    const noCtxFailClosed = await app.request(
-      "https://alook.ai/api/community/machines/m_1",
-      {
-        method: "DELETE",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ cascade: true }),
-      },
-      env,
-    )
+    m.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
+    const noCtxFailClosed = await req.human("DELETE", "/api/community/machines/m_1", { body: { cascade: true }, env })
     expect(noCtxFailClosed.status).toBe(500)
-    expect(mockSoftDeleteBot).not.toHaveBeenCalled()
+    expect(m.softDeleteBot).not.toHaveBeenCalled()
 
-    mockListBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
-    mockGetBotOwnedBy.mockResolvedValueOnce({
-      id: "b1",
-      avatarObjectKey: "bot-avatar/b1/objects/obj1",
-    })
-    mockListBotServerMemberships.mockResolvedValueOnce(["s1"])
-    mockListBotChannelFollowTargets.mockResolvedValueOnce([{ channelId: "ch1", serverId: "s1" }])
-    mockSoftDeleteBot.mockResolvedValueOnce(true)
-    mockRevokeCredentialsForMachine.mockResolvedValueOnce({ doNames: ["do_1"] })
-    mockRevokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)
-    mockDeleteMachineForUser.mockResolvedValueOnce({ id: "m_1" })
+    m.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
+    m.getBotOwnedBy.mockResolvedValueOnce({ id: "b1", avatarObjectKey: "bot-avatar/b1/objects/obj1" })
+    m.listBotServerMemberships.mockResolvedValueOnce(["s1"])
+    m.listBotChannelFollowTargets.mockResolvedValueOnce([{ channelId: "ch1", serverId: "s1" }])
+    m.softDeleteBot.mockResolvedValueOnce(true)
+    m.revokeCredentialsForMachine.mockResolvedValueOnce({ doNames: ["do_1"] })
+    m.revokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)
+    m.deleteMachineForUser.mockResolvedValueOnce({ id: "m_1" })
 
-    const cascadeOk = await app.fetch(
-      new Request("https://alook.ai/api/community/machines/m_1", {
-        method: "DELETE",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ cascade: true }),
-      }),
+    const waitUntilSpy = vi.spyOn(exec.ctx, "waitUntil")
+    const cascadeOk = await req.human("DELETE", "/api/community/machines/m_1", {
+      body: { cascade: true },
       env,
-      execCtx,
-    )
+      execCtx: exec.ctx,
+    })
     expect(cascadeOk.status).toBe(204)
-    expect(waitUntil).toHaveBeenCalled()
-    await Promise.all(waitUntil.mock.calls.map(([p]) => p))
+    expect(waitUntilSpy).toHaveBeenCalled()
+    await exec.flush()
     expect(mediaDelete).toHaveBeenCalledWith(["bot-avatar/b1/objects/obj1", "bot-avatar/b1"])
     const broadcastBodies = wsFetch.mock.calls
       .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
       .filter(Boolean)
     expect(broadcastBodies).toContainEqual(
-      expect.objectContaining({
-        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-        bots: [],
-        removedBotIds: ["b1"],
-      }),
+      expect.objectContaining({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: ["b1"] }),
     )
   })
 
@@ -363,8 +248,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
       models: [{ id: "provider/model", supportedReasoningEfforts: [{ value: "high" }] }],
     }
     const fingerprint = await fingerprintRuntimeModelCatalog(catalog)
-    const wsFetch = vi.fn(async (input: string) => {
-      if (input.includes("/discover-models?wait=1&cache=1")) {
+    const wsFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/discover-models?wait=1&cache=1")) {
         return Response.json({
           sent: 0,
           unsupported: 0,
@@ -373,122 +259,55 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
           catalogFingerprint: fingerprint,
         })
       }
-      if (input.includes("/discover-models")) {
-        return Response.json({ sent: 1, unsupported: 0 })
-      }
       return Response.json({ sent: 1, unsupported: 0 })
     })
     const env = makeEnv({ wsFetch })
 
-    mockGetMachineByIdForUser.mockResolvedValue({
+    m.getMachineByIdForUser.mockResolvedValue({
       id: "m_1",
       status: "online",
       daemonVersion: SELF_UPDATE_MIN_DAEMON_VERSION,
       availableRuntimes: [{ id: "codex", status: "healthy", reasoning: catalog }],
     })
 
-    const asyncDiscover = await app.request(
-      "https://alook.ai/api/community/machines/m_1/discover-models",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ runtimeId: "codex", requestId: "req_1" }),
-      },
+    expect((await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "codex", requestId: "req_1" },
       env,
-    )
-    expect(asyncDiscover.status).toBe(202)
+    })).status).toBe(202)
 
-    const cachedBotDiscover = await app.request(
-      "https://alook.ai/api/community/machines/m_1/discover-models?wait=1",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer crk_bot", "Content-Type": "application/json" },
-        body: JSON.stringify({ runtimeId: "codex", requestId: "req_2" }),
-      },
+    const cachedBotDiscover = await req.raw("POST", "/api/community/machines/m_1/discover-models?wait=1", {
+      headers: { Authorization: "Bearer crk_bot" },
+      body: { runtimeId: "codex", requestId: "req_2" },
       env,
-    )
+    })
     expect(cachedBotDiscover.status).toBe(200)
-    await expect(cachedBotDiscover.json()).resolves.toMatchObject({
-      source: "cached_report",
-      requestId: "req_2",
-    })
+    await expect(cachedBotDiscover.json()).resolves.toMatchObject({ source: "cached_report", requestId: "req_2" })
 
-    const oversized = await app.request(
-      "https://alook.ai/api/community/machines/m_1/discover-models",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ runtimeId: "codex", requestId: "req_3", extra: "x".repeat(4096) }),
-      },
+    expect((await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "codex", requestId: "req_3", extra: "x".repeat(4096) },
       env,
-    )
-    expect(oversized.status).toBe(400)
+    })).status).toBe(400)
 
-    mockCreateReconnectPairingToken.mockResolvedValueOnce({
-      tokenId: "cmt_reconn",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-    })
-    const reconnect = await app.request(
-      "https://alook.ai/api/community/machines/m_1/reconnect",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
-    expect(reconnect.status).toBe(200)
+    m.createReconnectPairingToken.mockResolvedValueOnce({ tokenId: "cmt_reconn", expiresAt: "2099-01-01T00:00:00.000Z" })
+    expect((await req.human("POST", "/api/community/machines/m_1/reconnect", { env })).status).toBe(200)
 
-    const refresh = await app.request(
-      "https://alook.ai/api/community/machines/m_1/refresh",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
+    const refresh = await req.human("POST", "/api/community/machines/m_1/refresh", { env })
     expect(refresh.status).toBe(200)
     await expect(refresh.json()).resolves.toEqual({ dispatched: true })
 
-    mockListBotsForMachine.mockResolvedValueOnce([
-      {
-        id: "bot_1",
-        name: "Helper",
-        discriminator: "0001",
-        runtime: "claude",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-      },
-    ])
-    const resetAgents = await app.request(
-      "https://alook.ai/api/community/machines/m_1/reset-agents",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
+    m.listBotsForMachine.mockResolvedValueOnce([sampleBotRow])
+    const resetAgents = await req.human("POST", "/api/community/machines/m_1/reset-agents", { env })
     expect(resetAgents.status).toBe(200)
     await expect(resetAgents.json()).resolves.toEqual({ dispatched: 1 })
 
-    const stop = await app.request(
-      "https://alook.ai/api/community/machines/m_1/stop",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
-    expect(stop.status).toBe(200)
+    expect((await req.human("POST", "/api/community/machines/m_1/stop", { env })).status).toBe(200)
 
-    const update = await app.request(
-      "https://alook.ai/api/community/machines/m_1/update",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
+    const update = await req.human("POST", "/api/community/machines/m_1/update", { env })
     expect(update.status).toBe(200)
     await expect(update.json()).resolves.toEqual({ dispatched: true })
 
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
-      id: "m_1",
-      status: "online",
-      daemonVersion: "0.0.1",
-      availableRuntimes: [],
-    })
-    const tooOld = await app.request(
-      "https://alook.ai/api/community/machines/m_1/update",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
-    expect(tooOld.status).toBe(409)
+    m.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_1", status: "online", daemonVersion: "0.0.1", availableRuntimes: [] })
+    expect((await req.human("POST", "/api/community/machines/m_1/update", { env })).status).toBe(409)
   })
 
   it("bounds concurrent DO force-close and cascade fanout fetches and validates batch reset counts", async () => {
@@ -501,8 +320,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
 
     const doNames = ["do_1", "do_2", "do_3", "do_4", "do_5", "do_6"]
     const forceCloseBodies: unknown[] = []
-    const wsFetch = vi.fn(async (input: string, init?: RequestInit) => {
-      if (input.includes("/force-close")) {
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/force-close")) {
         forceCloseBodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : null)
         activeForceClose++
         maxActiveForceClose = Math.max(maxActiveForceClose, activeForceClose)
@@ -511,102 +331,67 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         forceCloseDone++
         return Response.json({ ok: true })
       }
-      if (input.includes("/forward-batch-reset")) {
-        return Response.json({ sent: -3 })
-      }
-      if (forceCloseDone < doNames.length) {
-        broadcastStartedBeforeForceCloseDone = true
-      }
+      if (url.includes("/forward-batch-reset")) return Response.json({ sent: -3 })
+      if (forceCloseDone < doNames.length) broadcastStartedBeforeForceCloseDone = true
       activeBroadcast++
       maxActiveBroadcast = Math.max(maxActiveBroadcast, activeBroadcast)
       await new Promise((resolve) => setTimeout(resolve, 10))
       activeBroadcast--
       return Response.json({ ok: true })
     })
-    const waitUntil = vi.fn()
-    const execCtx = { waitUntil } as unknown as ExecutionContext
+    const exec = makeExecutionCtx()
     const env = makeEnv({ wsFetch })
 
-    mockGetMachineByIdForUser.mockResolvedValue({
+    m.getMachineByIdForUser.mockResolvedValue({
       id: "m_1",
       userId: "u_owner",
       status: "online",
       daemonVersion: SELF_UPDATE_MIN_DAEMON_VERSION,
       availableRuntimes: [],
     })
-    mockListBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "b1", avatarObjectKey: null })
-    mockListBotServerMemberships.mockResolvedValueOnce(["s1", "s2", "s3", "s4"])
-    mockListBotChannelFollowTargets.mockResolvedValueOnce([
+    m.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])
+    m.getBotOwnedBy.mockResolvedValueOnce({ id: "b1", avatarObjectKey: null })
+    m.listBotServerMemberships.mockResolvedValueOnce(["s1", "s2", "s3", "s4"])
+    m.listBotChannelFollowTargets.mockResolvedValueOnce([
       { channelId: "ch1", serverId: "s1" },
       { channelId: "ch2", serverId: "s2" },
     ])
-    mockSoftDeleteBot.mockResolvedValueOnce(true)
-    mockRevokeCredentialsForMachine.mockResolvedValueOnce({ doNames })
-    mockRevokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)
-    mockDeleteMachineForUser.mockResolvedValueOnce({ id: "m_1" })
+    m.softDeleteBot.mockResolvedValueOnce(true)
+    m.revokeCredentialsForMachine.mockResolvedValueOnce({ doNames })
+    m.revokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)
+    m.deleteMachineForUser.mockResolvedValueOnce({ id: "m_1" })
 
-    const delRes = await app.fetch(
-      new Request("https://alook.ai/api/community/machines/m_1", {
-        method: "DELETE",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ cascade: true }),
-      }),
+    const delRes = await req.human("DELETE", "/api/community/machines/m_1", {
+      body: { cascade: true },
       env,
-      execCtx,
-    )
+      execCtx: exec.ctx,
+    })
     expect(delRes.status).toBe(204)
-    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
+    await exec.flush()
     expect(maxActiveForceClose).toBeLessThanOrEqual(4)
     expect(maxActiveBroadcast).toBeLessThanOrEqual(2)
     expect(broadcastStartedBeforeForceCloseDone).toBe(false)
-    expect(forceCloseBodies).toEqual(
-      doNames.map(() => ({ reason: "machine_deleted", deletedBotIds: ["b1"] })),
-    )
+    expect(forceCloseBodies).toEqual(doNames.map(() => ({ reason: "machine_deleted", deletedBotIds: ["b1"] })))
 
-    mockListBotsForMachine.mockResolvedValueOnce([
-      {
-        id: "bot_1",
-        name: "Helper",
-        discriminator: "0001",
-        runtime: "claude",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-      },
-    ])
-    const malformedReset = await app.request(
-      "https://alook.ai/api/community/machines/m_1/reset-agents",
-      { method: "POST", headers: HUMAN_HEADERS },
-      env,
-    )
+    m.listBotsForMachine.mockResolvedValueOnce([sampleBotRow])
+    const malformedReset = await req.human("POST", "/api/community/machines/m_1/reset-agents", { env })
     expect(malformedReset.status).toBe(409)
     await expect(malformedReset.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: {
-        code: "idempotency_conflict",
-        message: "machine is offline — bring its daemon online before resetting",
-      },
+      error: { code: "idempotency_conflict", message: "machine is offline — bring its daemon online before resetting" },
     })
   })
 
   it("allows work_thread_machine actors on platform machine read/model/discover routes and blocks control mutations", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({
-      userId: "u_owner",
-      machineId: "m_1",
-    })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt_mach_1",
-      ownerUserId: "u_owner",
-      machineId: "m_1",
-    })
+    m.findActiveCredentialByBearer.mockResolvedValue({ userId: "u_owner", machineId: "m_1" })
+    m.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_mach_1", ownerUserId: "u_owner", machineId: "m_1" })
     const runtime = {
       id: "claude",
       name: "Claude Code",
       available: true,
       models: [{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" }],
     }
-    mockListMachinesForUser.mockResolvedValueOnce([
+    m.listMachinesForUser.mockResolvedValueOnce([
       {
         id: "m_1",
         hostname: "devbox.local",
@@ -622,65 +407,25 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         updatedAt: "2026-01-01T00:00:00.000Z",
       },
     ])
-    mockGetMachineForOwner.mockResolvedValue({
-      id: "m_1",
-      status: "online",
-      availableRuntimes: [runtime],
-    })
+    m.getMachineForOwner.mockResolvedValue({ id: "m_1", status: "online", availableRuntimes: [runtime] })
 
-    const wtHeaders = {
-      Authorization: "Bearer cmk_valid",
-      [WORK_THREAD_HEADER]: "wt_mach_1",
-    }
+    const wtHeaders = { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_mach_1" }
 
-    const listRes = await app.request(
-      "https://alook.ai/api/community/machines",
-      { headers: wtHeaders },
-      makeEnv(),
-    )
+    const listRes = await req.raw("GET", "/api/community/machines", { headers: wtHeaders })
     expect(listRes.status).toBe(200)
     await expect(listRes.json()).resolves.toEqual({
-      machines: [
-        {
-          id: "m_1",
-          name: "Dev Box",
-          status: "online",
-          daemonVersion: "0.1.94",
-        },
-      ],
+      machines: [{ id: "m_1", name: "Dev Box", status: "online", daemonVersion: "0.1.94" }],
       requesterMachineId: "m_1",
     })
 
-    const detailRes = await app.request(
-      "https://alook.ai/api/community/machines/m_1",
-      { headers: wtHeaders },
-      makeEnv(),
-    )
+    const detailRes = await req.raw("GET", "/api/community/machines/m_1", { headers: wtHeaders })
     expect(detailRes.status).toBe(200)
-    await expect(detailRes.json()).resolves.toMatchObject({
-      machineId: "m_1",
-      status: "online",
-    })
+    await expect(detailRes.json()).resolves.toMatchObject({ machineId: "m_1", status: "online" })
 
-    const modelsRes = await app.request(
-      "https://alook.ai/api/community/machines/m_1/models?backend=claude",
-      { headers: wtHeaders },
-      makeEnv(),
-    )
+    const modelsRes = await req.raw("GET", "/api/community/machines/m_1/models?backend=claude", { headers: wtHeaders })
     expect(modelsRes.status).toBe(200)
-    await expect(modelsRes.json()).resolves.toMatchObject({
-      machineId: "m_1",
-      backendId: "claude",
-    })
+    await expect(modelsRes.json()).resolves.toMatchObject({ machineId: "m_1", backendId: "claude" })
 
-    const stopBlocked = await app.request(
-      "https://alook.ai/api/community/machines/m_1/stop",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, ...wtHeaders },
-      },
-      makeEnv(),
-    )
-    expect(stopBlocked.status).toBe(403)
+    expect((await req.human("POST", "/api/community/machines/m_1/stop", { headers: wtHeaders })).status).toBe(403)
   })
 })

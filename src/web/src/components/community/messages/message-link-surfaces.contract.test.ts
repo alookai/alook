@@ -6,6 +6,7 @@ import source4 from "./message-context-sheet.tsx?raw"
 import source5 from "./list/message-list-row.tsx?raw"
 import source6 from "./message-row.tsx?raw"
 import source7 from "./message.tsx?raw"
+import source8 from "../channels/channel-message-surface.tsx?raw"
 import { describe, expect, it } from "vitest"
 
 const sources: Record<string, string> = {
@@ -17,6 +18,7 @@ const sources: Record<string, string> = {
   "src/components/community/messages/list/message-list-row.tsx": source5,
   "src/components/community/messages/message-row.tsx": source6,
   "src/components/community/messages/message.tsx": source7,
+  "src/components/community/channels/channel-message-surface.tsx": source8,
 }
 const source = (path: string) => {
   if (!(path in sources)) throw new Error("unregistered contract source: " + path)
@@ -26,9 +28,14 @@ const source = (path: string) => {
 describe("Community ordinary-link action surface contract", () => {
   it("routes DM, channel, and thread timeline messages through one Message boundary", () => {
     for (const path of [
-      "src/components/community/channels/dm/dm-view.tsx",
       "src/components/community/channels/text-channel-surface.tsx",
       "src/components/community/channels/thread-channel-surface.tsx",
+    ]) {
+      expect(source(path), path).toContain("<ChannelMessageSurfaceShell")
+    }
+    for (const path of [
+      "src/components/community/channels/dm/dm-view.tsx",
+      "src/components/community/channels/channel-message-surface.tsx",
     ]) {
       expect(source(path), path).toContain("<ConversationSurface")
     }
@@ -52,6 +59,7 @@ describe("Community ordinary-link action surface contract", () => {
       "src/components/community/channels/dm/dm-view.tsx",
       "src/components/community/channels/text-channel-surface.tsx",
       "src/components/community/channels/thread-channel-surface.tsx",
+      "src/components/community/channels/channel-message-surface.tsx",
       "src/components/community/channels/conversation-surface.tsx",
       "src/components/community/messages/message-context-sheet.tsx",
       "src/components/community/messages/list/message-list-row.tsx",

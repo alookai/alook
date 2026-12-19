@@ -733,3 +733,26 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
   expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
   view.unmount()
 })
+
+it("passes embedded=true to MessageList when secondary is omitted", () => {
+  mockedUseChannelMessageFeed.mockReturnValue(feed())
+  const view = render(React.createElement(TextChannelSurface, {
+    channelId: "channel_1",
+    serverId: "server_1",
+    serverParam: "server_1",
+    channelName: "general",
+    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
+    embedded: true,
+    composerMembers: [],
+    memberPanelProps: { members: [] },
+    uiHandlers: {},
+    onOpenThread: vi.fn(),
+    onOpenProfile: vi.fn(),
+    resolveUserName: (id: string) => id,
+  }))
+  expect(mockedMessageList.mock.calls.at(-1)?.[0]).toMatchObject({
+    embedded: true,
+    secondary: false,
+  })
+  view.unmount()
+})

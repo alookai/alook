@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, type RefObject } from "react"
+import { useCallback, useMemo, type ReactNode, type RefObject } from "react"
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual"
 import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
@@ -206,6 +206,40 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
     )
   }, [flatItems, props.filtering, revealingProjectId])
 
+  const threadRowHandlers = {
+    onSelect: props.onSelectThread,
+    onRename: props.onRenameThread,
+    onTogglePin: props.onTogglePinThread,
+    onToggleArchive: props.onToggleArchiveThread,
+    onDelete: props.onDeleteThread,
+  }
+
+  const renderProjectTreeItem = (
+    projectId: string,
+    flatIndex: number,
+    isFirstInProject: boolean,
+    isLastInProject: boolean,
+    content: ReactNode,
+  ) => {
+    const revealRank =
+      revealingProjectId === projectId && revealingHeaderIndex >= 0
+        ? flatIndex - revealingHeaderIndex - 1
+        : -1
+    return (
+      <div
+        className={cn(
+          "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:left-[14.5px] before:w-px before:bg-border/60",
+          isFirstInProject ? "before:top-1" : "before:top-0",
+          isLastInProject ? "before:bottom-1" : "before:bottom-0",
+          revealRank >= 0 && "alook-work-row-reveal",
+        )}
+        style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
+      >
+        {content}
+      </div>
+    )
+  }
+
   const renderItem = (item: WorkSidebarFlatItem, flatIndex: number) => {
     switch (item.kind) {
       case "working-header":
@@ -220,11 +254,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               contextLabel={props.resolveContextLabel(item.thread)}
               variant="working"
               section="working"
-              onSelect={props.onSelectThread}
-              onRename={props.onRenameThread}
-              onTogglePin={props.onTogglePinThread}
-              onToggleArchive={props.onToggleArchiveThread}
-              onDelete={props.onDeleteThread}
+              {...threadRowHandlers}
             />
           </div>
         )
@@ -243,11 +273,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               contextLabel={props.resolveContextLabel(item.thread)}
               variant="pinned"
               section="pinned"
-              onSelect={props.onSelectThread}
-              onRename={props.onRenameThread}
-              onTogglePin={props.onTogglePinThread}
-              onToggleArchive={props.onToggleArchiveThread}
-              onDelete={props.onDeleteThread}
+              {...threadRowHandlers}
             />
           </div>
         )
@@ -287,86 +313,46 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             />
           </div>
         )
-      case "project-draft": {
-        const revealRank =
-          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
-            ? flatIndex - revealingHeaderIndex - 1
-            : -1
-        return (
-          <div
-            className={cn(
-              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:left-[14.5px] before:w-px before:bg-border/60",
-              item.isFirstInProject ? "before:top-1" : "before:top-0",
-              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
-              revealRank >= 0 && "alook-work-row-reveal",
-            )}
-            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
-          >
-            <DraftThreadRow
-              section="project"
-              projectId={item.projectId}
-              onSelect={props.onSelectThread}
-            />
-          </div>
+      case "project-draft":
+        return renderProjectTreeItem(
+          item.projectId,
+          flatIndex,
+          item.isFirstInProject,
+          item.isLastInProject,
+          <DraftThreadRow section="project" projectId={item.projectId} onSelect={props.onSelectThread} />,
         )
-      }
-      case "project-thread": {
-        const revealRank =
-          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
-            ? flatIndex - revealingHeaderIndex - 1
-            : -1
-        return (
-          <div
-            className={cn(
-              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:left-[14.5px] before:w-px before:bg-border/60",
-              item.isFirstInProject ? "before:top-1" : "before:top-0",
-              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
-              revealRank >= 0 && "alook-work-row-reveal",
-            )}
-            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
-          >
-            <ThreadRow
-              thread={item.thread}
-              active={item.thread.channelId === props.activeChannelId}
-              secondaryActive={primaryActiveSection !== "canonical"}
-              unread={item.isUnread}
-              section="project"
-              onSelect={props.onSelectThread}
-              onRename={props.onRenameThread}
-              onTogglePin={props.onTogglePinThread}
-              onToggleArchive={props.onToggleArchiveThread}
-              onDelete={props.onDeleteThread}
-            />
-          </div>
+      case "project-thread":
+        return renderProjectTreeItem(
+          item.projectId,
+          flatIndex,
+          item.isFirstInProject,
+          item.isLastInProject,
+          <ThreadRow
+            thread={item.thread}
+            active={item.thread.channelId === props.activeChannelId}
+            secondaryActive={primaryActiveSection !== "canonical"}
+            unread={item.isUnread}
+            section="project"
+            {...threadRowHandlers}
+          />,
         )
-      }
-      case "project-cap-toggle": {
-        const revealRank =
-          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
-            ? flatIndex - revealingHeaderIndex - 1
-            : -1
-        return (
-          <div
+      case "project-cap-toggle":
+        return renderProjectTreeItem(
+          item.projectId,
+          flatIndex,
+          false,
+          item.isLastInProject,
+          <button
+            type="button"
+            onClick={() => props.onToggleCap(item.projectId)}
             className={cn(
-              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:top-0 before:left-[14.5px] before:w-px before:bg-border/60",
-              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
-              revealRank >= 0 && "alook-work-row-reveal",
+              "flex h-7 min-h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
             )}
-            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
           >
-            <button
-              type="button"
-              onClick={() => props.onToggleCap(item.projectId)}
-              className={cn(
-                "flex h-7 min-h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
-              )}
-            >
-              {item.mode === "more" ? `Show ${item.hiddenCount} more` : "Show less"}
-            </button>
-          </div>
+            {item.mode === "more" ? `Show ${item.hiddenCount} more` : "Show less"}
+          </button>,
         )
-      }
       case "scratch-header":
         return (
           <ScratchSectionHeaderRow
@@ -393,10 +379,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
       case "scratch-draft":
         return (
           <div className="pb-0.5">
-            <DraftThreadRow
-              section="scratch"
-              onSelect={props.onSelectThread}
-            />
+            <DraftThreadRow section="scratch" onSelect={props.onSelectThread} />
           </div>
         )
       case "scratch-thread":
@@ -410,11 +393,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               machine={item.thread.machineId ? props.machineMap.get(item.thread.machineId) : undefined}
               showMachine={props.multiMachine}
               section="scratch"
-              onSelect={props.onSelectThread}
-              onRename={props.onRenameThread}
-              onTogglePin={props.onTogglePinThread}
-              onToggleArchive={props.onToggleArchiveThread}
-              onDelete={props.onDeleteThread}
+              {...threadRowHandlers}
             />
           </div>
         )
@@ -453,11 +432,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               secondaryActive={false}
               contextLabel={props.resolveContextLabel(item.thread)}
               section="archived"
-              onSelect={props.onSelectThread}
-              onRename={props.onRenameThread}
-              onTogglePin={props.onTogglePinThread}
-              onToggleArchive={props.onToggleArchiveThread}
-              onDelete={props.onDeleteThread}
+              {...threadRowHandlers}
             />
           </div>
         )

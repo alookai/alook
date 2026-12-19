@@ -2,6 +2,7 @@ import { chromium } from 'playwright'
 import { api } from '../client.mjs'
 import { COMMUNITY_CONTRACT_VERSION } from '../community-contract.mjs'
 import { round2, sanitizeAttributionText } from './attribution-sanitize.mjs'
+import { parseCookiesForContext } from './auth.mjs'
 import {
   attachNetworkTracker,
   extractInpMs,
@@ -24,23 +25,6 @@ export {
   extractInpMs,
   extractLoafSummary,
   filterEntriesSince,
-}
-
-function parseCookiesForContext(cookie, baseUrl) {
-  if (!cookie) return []
-  const isHttps = new URL(baseUrl).protocol === 'https:'
-  return cookie.split(';').map(part => {
-    const idx = part.indexOf('=')
-    if (idx < 1) throw new Error('Invalid static-session cookie')
-    const name = part.slice(0, idx).trim()
-    const value = part.slice(idx + 1).trim()
-    return {
-      name,
-      value,
-      url: baseUrl,
-      ...(isHttps || name.startsWith('__Secure-') ? { secure: true } : {}),
-    }
-  })
 }
 
 async function samplePageResources(cdp, page, { includeDomBreakdown = false } = {}) {

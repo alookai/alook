@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import {
@@ -48,6 +48,20 @@ function assertSafeEpoch(value: number): void {
   }
 }
 
+async function selectOneReport(db: Database, where: SQL | undefined): Promise<DiagnosticReportRow | null> {
+  const rows = await db.select().from(communityDiagnosticReport).where(where).limit(1);
+  return rows[0] ?? null;
+}
+
+function pendingMachineWhere(machineId: string, nowMs: number, reportId?: string) {
+  return and(
+    ...(reportId !== undefined ? [eq(communityDiagnosticReport.id, reportId)] : []),
+    eq(communityDiagnosticReport.machineId, machineId),
+    eq(communityDiagnosticReport.status, "pending"),
+    gt(communityDiagnosticReport.deadlineAt, nowMs),
+  );
+}
+
 /**
  * Atomically snapshots owner, live bot, and binding into a pending report.
  * Constants are bound by Drizzle; machine_id comes only from the joined live
@@ -56,7 +70,7 @@ function assertSafeEpoch(value: number): void {
 async function tryInsertPendingDiagnosticReport(
   db: Database,
   input: CreateDiagnosticReportInput,
-  reportId: string
+  reportId: string,
 ): Promise<DiagnosticReportRow | null> {
   const fromMs = input.nowMs - DIAGNOSTIC_REPORT_COLLECTION_WINDOW_MS;
   const deadlineAt = input.nowMs + DIAGNOSTIC_REPORT_DEADLINE_WINDOW_MS;
@@ -91,8 +105,8 @@ async function tryInsertPendingDiagnosticReport(
         sql`+${user.ownerUserId} = ${input.ownerUserId}`,
         eq(user.isBot, true),
         isNull(user.deletedAt),
-        isNull(diagnosticOwner.deletedAt)
-      )
+        isNull(diagnosticOwner.deletedAt),
+      ),
     );
 
   const rows = await db
@@ -104,72 +118,37 @@ async function tryInsertPendingDiagnosticReport(
   return rows[0] ?? null;
 }
 
-async function firstReport(
-  query: PromiseLike<DiagnosticReportRow[]>
-): Promise<DiagnosticReportRow | null> {
-  const rows = await query;
-  return rows[0] ?? null;
-}
-
 async function classifyCreateConflict(
   db: Database,
-  input: CreateDiagnosticReportInput
+  input: CreateDiagnosticReportInput,
 ): Promise<ConflictClassification> {
-  const sameNonce = await firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
-          eq(communityDiagnosticReport.clientNonce, input.clientNonce)
-        )
-      )
-      .limit(1)
+  const nonceWhere = and(
+    eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
+    eq(communityDiagnosticReport.clientNonce, input.clientNonce),
   );
+  const sameNonce = await selectOneReport(db, nonceWhere);
   if (sameNonce) {
-    if (sameNonce.status === "pending" && sameNonce.deadlineAt <= input.nowMs) {
-      const timedOut = await timeoutPendingDiagnosticReport(db, {
-        reportId: sameNonce.id,
-        ownerUserId: input.ownerUserId,
-        nowMs: input.nowMs,
-      });
-      if (timedOut) return { kind: "same_nonce", report: timedOut };
-
-      // A concurrent terminal writer may have beaten the timeout CAS. Preserve
-      // the nonce's authoritative identity instead of creating a replacement.
-      const winner = await firstReport(
-        db
-          .select()
-          .from(communityDiagnosticReport)
-          .where(
-            and(
-              eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
-              eq(communityDiagnosticReport.clientNonce, input.clientNonce)
-            )
-          )
-          .limit(1)
-      );
-      if (winner) return { kind: "same_nonce", report: winner };
-    } else {
+    if (sameNonce.status !== "pending" || sameNonce.deadlineAt > input.nowMs) {
       return { kind: "same_nonce", report: sameNonce };
     }
+    const timedOut = await timeoutPendingDiagnosticReport(db, {
+      reportId: sameNonce.id,
+      ownerUserId: input.ownerUserId,
+      nowMs: input.nowMs,
+    });
+    const resolved = timedOut ?? (await selectOneReport(db, nonceWhere));
+    if (resolved) return { kind: "same_nonce", report: resolved };
   }
 
-  const existingPending = await firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
-          eq(communityDiagnosticReport.agentId, input.agentId),
-          // SQL literal so Cloudflare D1 (no STAT4) matches partial unique index
-          // `uq_community_diagnostic_report_owner_agent_pending`.
-          sql`${communityDiagnosticReport.status} = 'pending'`
-        )
-      )
-      .limit(1)
+  const existingPending = await selectOneReport(
+    db,
+    and(
+      eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
+      eq(communityDiagnosticReport.agentId, input.agentId),
+      // SQL literal so Cloudflare D1 (no STAT4) matches partial unique index
+      // `uq_community_diagnostic_report_owner_agent_pending`.
+      sql`${communityDiagnosticReport.status} = 'pending'`,
+    ),
   );
   if (existingPending) {
     if (existingPending.deadlineAt > input.nowMs) {
@@ -181,42 +160,29 @@ async function classifyCreateConflict(
       nowMs: input.nowMs,
     });
     if (!timedOut) {
-      const winner = await firstReport(
-        db
-          .select()
-          .from(communityDiagnosticReport)
-          .where(
-            and(
-              eq(communityDiagnosticReport.id, existingPending.id),
-              eq(communityDiagnosticReport.ownerUserId, input.ownerUserId)
-            )
-          )
-          .limit(1)
-      );
+      const winner = await getDiagnosticReportForOwner(db, {
+        reportId: existingPending.id,
+        ownerUserId: input.ownerUserId,
+      });
       if (winner?.status === "pending") {
         return { kind: "existing_pending", report: winner };
       }
     }
   }
 
-  const rateLimited = await firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
-          eq(communityDiagnosticReport.rateBucket, Math.floor(input.nowMs / 60_000))
-        )
-      )
-      .limit(1)
+  const rateLimited = await selectOneReport(
+    db,
+    and(
+      eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
+      eq(communityDiagnosticReport.rateBucket, Math.floor(input.nowMs / 60_000)),
+    ),
   );
   return rateLimited ? { kind: "rate_limited", report: rateLimited } : null;
 }
 
 export async function createOrGetPendingDiagnosticReport(
   db: Database,
-  input: CreateDiagnosticReportInput
+  input: CreateDiagnosticReportInput,
 ): Promise<CreateDiagnosticReportResult> {
   assertSafeEpoch(input.nowMs);
   if (input.nowMs < DIAGNOSTIC_REPORT_COLLECTION_WINDOW_MS) {
@@ -227,82 +193,51 @@ export async function createOrGetPendingDiagnosticReport(
   }
 
   const reportId = `dbr_${nanoid()}`;
-  const inserted = await tryInsertPendingDiagnosticReport(db, input, reportId);
-  if (inserted) return { kind: "created", report: inserted };
-
-  const conflict = await classifyCreateConflict(db, input);
-  if (conflict) return conflict;
-
-  // A pending conflict winner may terminalize between the failed insert and
-  // classification. Retry exactly once; a second zero-row result fails closed
-  // because the live bot/binding snapshot may also have disappeared.
-  const retried = await tryInsertPendingDiagnosticReport(db, input, reportId);
-  if (retried) return { kind: "created", report: retried };
-  const retryConflict = await classifyCreateConflict(db, input);
-  if (retryConflict) return retryConflict;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const inserted = await tryInsertPendingDiagnosticReport(db, input, reportId);
+    if (inserted) return { kind: "created", report: inserted };
+    const conflict = await classifyCreateConflict(db, input);
+    if (conflict) return conflict;
+  }
   throw new DiagnosticReportTargetUnavailableError();
 }
 
-export async function getDiagnosticReportForOwner(
+export function getDiagnosticReportForOwner(
   db: Database,
-  input: { reportId: string; ownerUserId: string }
+  input: { reportId: string; ownerUserId: string },
 ): Promise<DiagnosticReportRow | null> {
-  return firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.id, input.reportId),
-          eq(communityDiagnosticReport.ownerUserId, input.ownerUserId)
-        )
-      )
-      .limit(1)
+  return selectOneReport(
+    db,
+    and(
+      eq(communityDiagnosticReport.id, input.reportId),
+      eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
+    ),
   );
 }
 
-export async function getPendingDiagnosticReportForMachine(
+export function getPendingDiagnosticReportForMachine(
   db: Database,
-  input: { reportId: string; machineId: string; nowMs: number }
+  input: { reportId: string; machineId: string; nowMs: number },
 ): Promise<DiagnosticReportRow | null> {
   assertSafeEpoch(input.nowMs);
-  return firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.id, input.reportId),
-          eq(communityDiagnosticReport.machineId, input.machineId),
-          eq(communityDiagnosticReport.status, "pending"),
-          gt(communityDiagnosticReport.deadlineAt, input.nowMs)
-        )
-      )
-      .limit(1)
-  );
+  return selectOneReport(db, pendingMachineWhere(input.machineId, input.nowMs, input.reportId));
 }
 
 export async function listPendingDiagnosticReportsForMachine(
   db: Database,
-  input: { machineId: string; nowMs: number }
+  input: { machineId: string; nowMs: number },
 ): Promise<DiagnosticReportRow[]> {
   assertSafeEpoch(input.nowMs);
   return db
     .select()
     .from(communityDiagnosticReport)
-    .where(
-      and(
-        eq(communityDiagnosticReport.machineId, input.machineId),
-        eq(communityDiagnosticReport.status, "pending"),
-        gt(communityDiagnosticReport.deadlineAt, input.nowMs)
-      )
-    )
+    .where(pendingMachineWhere(input.machineId, input.nowMs))
     .orderBy(asc(communityDiagnosticReport.deadlineAt));
 }
 
 export async function getNextPendingDiagnosticDeadlineForMachine(
   db: Database,
-  input: { machineId: string }
+  input: { machineId: string },
 ): Promise<number | null> {
   const rows = await db
     .select({ deadlineAt: communityDiagnosticReport.deadlineAt })
@@ -310,35 +245,30 @@ export async function getNextPendingDiagnosticDeadlineForMachine(
     .where(
       and(
         eq(communityDiagnosticReport.machineId, input.machineId),
-        eq(communityDiagnosticReport.status, "pending")
-      )
+        eq(communityDiagnosticReport.status, "pending"),
+      ),
     )
     .orderBy(asc(communityDiagnosticReport.deadlineAt))
     .limit(1);
   return rows[0]?.deadlineAt ?? null;
 }
 
-export async function getDiagnosticReportForMachine(
+export function getDiagnosticReportForMachine(
   db: Database,
-  input: { reportId: string; machineId: string }
+  input: { reportId: string; machineId: string },
 ): Promise<DiagnosticReportRow | null> {
-  return firstReport(
-    db
-      .select()
-      .from(communityDiagnosticReport)
-      .where(
-        and(
-          eq(communityDiagnosticReport.id, input.reportId),
-          eq(communityDiagnosticReport.machineId, input.machineId)
-        )
-      )
-      .limit(1)
+  return selectOneReport(
+    db,
+    and(
+      eq(communityDiagnosticReport.id, input.reportId),
+      eq(communityDiagnosticReport.machineId, input.machineId),
+    ),
   );
 }
 
 export async function timeoutPendingDiagnosticReport(
   db: Database,
-  input: { reportId: string; ownerUserId: string; nowMs: number }
+  input: { reportId: string; ownerUserId: string; nowMs: number },
 ): Promise<DiagnosticReportRow | null> {
   assertSafeEpoch(input.nowMs);
   const rows = await db
@@ -349,8 +279,8 @@ export async function timeoutPendingDiagnosticReport(
         eq(communityDiagnosticReport.id, input.reportId),
         eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
         eq(communityDiagnosticReport.status, "pending"),
-        lte(communityDiagnosticReport.deadlineAt, input.nowMs)
-      )
+        lte(communityDiagnosticReport.deadlineAt, input.nowMs),
+      ),
     )
     .returning();
   return rows[0] ?? null;
@@ -358,7 +288,7 @@ export async function timeoutPendingDiagnosticReport(
 
 export async function timeoutPendingDiagnosticReportsForMachine(
   db: Database,
-  input: { machineId: string; nowMs: number }
+  input: { machineId: string; nowMs: number },
 ): Promise<DiagnosticReportRow[]> {
   assertSafeEpoch(input.nowMs);
   return db
@@ -368,8 +298,8 @@ export async function timeoutPendingDiagnosticReportsForMachine(
       and(
         eq(communityDiagnosticReport.machineId, input.machineId),
         eq(communityDiagnosticReport.status, "pending"),
-        lte(communityDiagnosticReport.deadlineAt, input.nowMs)
-      )
+        lte(communityDiagnosticReport.deadlineAt, input.nowMs),
+      ),
     )
     .returning();
 }
@@ -381,24 +311,13 @@ export async function failPendingDiagnosticReport(
     machineId: string;
     failureCode: DiagnosticReportFailureCode;
     nowMs: number;
-  }
+  },
 ): Promise<DiagnosticReportRow | null> {
   assertSafeEpoch(input.nowMs);
   const rows = await db
     .update(communityDiagnosticReport)
-    .set({
-      status: "failed",
-      failureCode: input.failureCode,
-      completedAt: input.nowMs,
-    })
-    .where(
-      and(
-        eq(communityDiagnosticReport.id, input.reportId),
-        eq(communityDiagnosticReport.machineId, input.machineId),
-        eq(communityDiagnosticReport.status, "pending"),
-        gt(communityDiagnosticReport.deadlineAt, input.nowMs)
-      )
-    )
+    .set({ status: "failed", failureCode: input.failureCode, completedAt: input.nowMs })
+    .where(pendingMachineWhere(input.machineId, input.nowMs, input.reportId))
     .returning();
   return rows[0] ?? null;
 }
@@ -412,7 +331,7 @@ export async function finalizeDiagnosticReportUpload(
     sha256: string;
     sizeBytes: number;
     nowMs: number;
-  }
+  },
 ): Promise<DiagnosticReportRow | null> {
   assertSafeEpoch(input.nowMs);
   if (!Number.isSafeInteger(input.nowMs + OBJECT_RETENTION_MS)) {
@@ -430,14 +349,7 @@ export async function finalizeDiagnosticReportUpload(
       uploadedAt: input.nowMs,
       objectExpiresAt: input.nowMs + OBJECT_RETENTION_MS,
     })
-    .where(
-      and(
-        eq(communityDiagnosticReport.id, input.reportId),
-        eq(communityDiagnosticReport.machineId, input.machineId),
-        eq(communityDiagnosticReport.status, "pending"),
-        gt(communityDiagnosticReport.deadlineAt, input.nowMs)
-      )
-    )
+    .where(pendingMachineWhere(input.machineId, input.nowMs, input.reportId))
     .returning();
   return rows[0] ?? null;
 }

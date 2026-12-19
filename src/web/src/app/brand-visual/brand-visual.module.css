@@ -363,10 +363,6 @@
   color: var(--tn-paper-raised);
 }
 
-.tagBeige {
-  background: var(--tn-plastic);
-}
-
 .stickerFloat {
   position: absolute;
   z-index: 2;
@@ -422,42 +418,6 @@
 
 .faqItem {
   border-bottom: 1px solid var(--tn-line);
-}
-
-.faqQ {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 0;
-  border: 0;
-  background: transparent;
-  color: var(--tn-text);
-  font: inherit;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
-}
-
-.faqQ span:last-child {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border: 1px solid var(--tn-line);
-  border-radius: 50%;
-  background: var(--tn-paper-raised);
-  transition: transform 160ms ease-out;
-}
-
-.faqItem[data-open="true"] .faqQ span:last-child {
-  transform: rotate(45deg);
-}
-
-.faqA {
-  margin: 0;
-  padding: 0 0 16px;
-  color: var(--tn-muted);
 }
 
 .closing2 {
@@ -524,12 +484,6 @@
   background-color: var(--tn-paper);
 }
 
-.sidebarHead {
-  padding: 16px 16px 8px;
-  font-size: 16px;
-  font-weight: 750;
-}
-
 .group {
   padding: 12px 16px 4px;
   color: var(--tn-muted);
@@ -592,19 +546,6 @@
   flex-direction: column;
 }
 
-.channelHead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--tn-line);
-  font-weight: 750;
-}
-
-.channelHead .row {
-  margin-left: auto;
-}
-
 .messages {
   display: grid;
   flex: 1;
@@ -618,34 +559,9 @@
   gap: 12px;
 }
 
-.msgMeta {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 750;
-}
-
-.msgMeta small {
-  color: var(--tn-muted);
-  font-family: var(--font-dm-mono), monospace;
-  font-size: 11px;
-  font-weight: 400;
-}
-
 .msgBody {
   margin: 2px 0 0;
   font-size: 14px;
-}
-
-.botPill {
-  padding: 0 8px;
-  border: 1px solid var(--tn-line);
-  border-radius: 999px;
-  background: var(--tn-blue);
-  color: var(--tn-paper-raised);
-  font-size: 11px;
-  font-weight: 700;
 }
 
 .reactions {
@@ -713,20 +629,6 @@
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
-}
-
-.postTitle {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 750;
-}
-
-.postFoot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--tn-muted);
-  font-size: 12px;
 }
 
 @media (max-width: 860px) {
@@ -802,7 +704,6 @@
   border: 1px solid var(--tn-line);
   border-radius: 20px;
 }
-
 
 .realShell {
   overflow: hidden;
@@ -1071,7 +972,6 @@
   background: var(--tn-paper-raised);
 }
 
-
 /* Wide layout: members beside toast, states as one row of three */
 
 .membersHost {
@@ -1116,7 +1016,6 @@
   justify-self: start;
 }
 
-
 .specForum { grid-area: forum; }
 
 .forumHost {
@@ -1126,7 +1025,6 @@
   overflow: hidden;
   background: var(--tn-paper-raised);
 }
-
 
 /* On phones the mode switch sits at the bottom so it never covers captions */
 @media (max-width: 640px) {

@@ -1,18 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
-import { isMobile } from "@alook/shared"
 import {
   hasNativeBackOwner,
   requestNativeBack,
   subscribeNativeBackOwners,
 } from "@/components/ui/native-back-layer"
+import { useAndroidTauriBackListener } from "@/hooks/use-blocking-native-back"
 
 export const NATIVE_MOBILE_BACK_EVENT = "alook:native-back"
 
-type NativeBackListener = { unregister: () => Promise<void> }
-type TauriBackWindow = Window & {
-  __TAURI__?: {
-    app?: { onBackButtonPress?: (callback: () => void) => Promise<NativeBackListener> }
-  }
+const dispatchNativeMobileBack = () => {
+  window.dispatchEvent(new Event(NATIVE_MOBILE_BACK_EVENT, { cancelable: true }))
 }
 
 const subscribeNativeBackLayer = (callback: () => void) => (
@@ -42,43 +39,7 @@ export function useNativeMobileBack({
   useLayoutEffect(() => {
     actions.current = { dismissShellOverlay, parentPath, replacePath }
   }, [dismissShellOverlay, parentPath, replacePath])
-  useEffect(() => {
-    if (!shouldIntercept) return
-    if (!isMobile() || !/android/i.test(navigator.userAgent)) return
-    const app = (window as TauriBackWindow).__TAURI__?.app
-    if (!app?.onBackButtonPress) return
-    const register = app.onBackButtonPress.bind(app)
-    const report = (error: unknown) => { console.error("Native Back listener failed", error) }
-    const subscribe = () => {
-      let active = true
-      let listener: NativeBackListener | undefined
-      void register(() => {
-        if (active) window.dispatchEvent(new Event(NATIVE_MOBILE_BACK_EVENT, { cancelable: true }))
-      }).then((registered) => {
-        if (active) listener = registered
-        else void registered.unregister().catch(report)
-      }).catch(report)
-      return () => {
-        if (!active) return
-        active = false
-        if (listener) void listener.unregister().catch(report)
-      }
-    }
-    let stop = subscribe()
-    const hide = () => { stop() }
-    const show = (event: PageTransitionEvent) => {
-      if (!event.persisted) return
-      stop()
-      stop = subscribe()
-    }
-    window.addEventListener("pagehide", hide)
-    window.addEventListener("pageshow", show)
-    return () => {
-      window.removeEventListener("pagehide", hide)
-      window.removeEventListener("pageshow", show)
-      stop()
-    }
-  }, [shouldIntercept])
+  useAndroidTauriBackListener(shouldIntercept, dispatchNativeMobileBack)
   useEffect(() => {
     const start = (event: CompositionEvent) => { composing.current = event.target }
     const end = () => { composing.current = null }

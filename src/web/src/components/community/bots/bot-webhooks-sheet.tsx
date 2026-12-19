@@ -52,6 +52,7 @@ import {
   DisclosureToggle,
   ExternalSecretSaveForm,
   ImPairingCodeWell,
+  ImProviderCredentialFields,
   MonoInputField,
   SetupStepsList,
   TRIGGER_CONTROL_CLASS,
@@ -512,8 +513,6 @@ function TriggerForm({
   const [filterDraft, setFilterDraft] = useAtom(
     useCreateAtom(initialFilterDraft),
   )
-  const [setupStepsOpen, setSetupStepsOpen] = useAtom(useCreateAtom(false))
-  const [feishuSecurityOpen, setFeishuSecurityOpen] = useAtom(useCreateAtom(false))
   const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(
     useCreateAtom(Boolean(initialAllowedSendersText.trim())),
   )
@@ -752,156 +751,34 @@ function TriggerForm({
         />
       </div>
 
-      {provider === "telegram" ? (
-        <div className="space-y-3">
-          <MonoInputField
-            id="bot-im-telegram-token"
-            label={webhook?.hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
-            testId={tid.botImBotTokenInput}
-            value={botToken}
-            onChange={setBotToken}
-            placeholder={
-              webhook?.hasOutboundCredentials ? "Leave blank to keep current token" : "123456789:AA..."
-            }
-            required={!webhook}
+      {provider === "telegram" || isFeishuFamilyProvider(provider) || provider === "slack" ? (
+        <div className={provider === "telegram" ? "space-y-3" : "space-y-4"}>
+          <ImProviderCredentialFields
+            provider={provider}
+            mode="sheet"
+            isEdit={Boolean(webhook)}
             disabled={pending}
+            idPrefix="bot-im"
+            hasOutboundCredentials={webhook?.hasOutboundCredentials}
+            hasSigningSecret={webhook?.hasSigningSecret}
+            testIds={{
+              botToken: tid.botImBotTokenInput,
+              signingSecret: tid.botWebhookExternalSecretInput,
+              feishuAppId: tid.botImFeishuAppIdInput,
+              feishuAppSecret: tid.botImFeishuAppSecretInput,
+              feishuVerificationToken: tid.botImFeishuVerificationTokenInput,
+              feishuEncryptKey: tid.botImFeishuEncryptKeyInput,
+            }}
+            values={{ botToken, signingSecret: externalSecret, feishuAppId, feishuAppSecret, feishuVerificationToken, feishuEncryptKey }}
+            onChange={(field, value) => ({
+              botToken: setBotToken,
+              signingSecret: setExternalSecret,
+              feishuAppId: setFeishuAppId,
+              feishuAppSecret: setFeishuAppSecret,
+              feishuVerificationToken: setFeishuVerificationToken,
+              feishuEncryptKey: setFeishuEncryptKey,
+            }[field](value))}
           />
-          <div className="flex flex-col gap-1.5">
-            <DisclosureToggle
-              open={setupStepsOpen}
-              onToggle={() => setSetupStepsOpen((open) => !open)}
-              label="How to get a Telegram Bot Token"
-            />
-            {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} /> : null}
-          </div>
-        </div>
-      ) : isFeishuFamily ? (
-        <div className="space-y-4">
-          <MonoInputField
-            id="bot-im-feishu-appid"
-            label="App ID"
-            testId={tid.botImFeishuAppIdInput}
-            type="text"
-            autoComplete="off"
-            value={feishuAppId}
-            onChange={setFeishuAppId}
-            placeholder="cli_a1b2c3d4e5f6"
-            required={!webhook}
-            disabled={pending}
-          />
-          <MonoInputField
-            id="bot-im-feishu-secret"
-            label={webhook?.hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
-            testId={tid.botImFeishuAppSecretInput}
-            value={feishuAppSecret}
-            onChange={setFeishuAppSecret}
-            placeholder={
-              webhook?.hasOutboundCredentials
-                ? "Leave blank to keep current secret"
-                : meta.secretPlaceholder
-            }
-            required={!webhook}
-            disabled={pending}
-          />
-          <div className="flex flex-col gap-2">
-            <DisclosureToggle
-              open={feishuSecurityOpen}
-              onToggle={() => setFeishuSecurityOpen((open) => !open)}
-              label="Event verification & encryption (optional)"
-            />
-            {feishuSecurityOpen ? (
-              <div className="space-y-3 pt-1">
-                <MonoInputField
-                  id="bot-im-feishu-verify"
-                  label="Verification Token"
-                  testId={tid.botImFeishuVerificationTokenInput}
-                  value={feishuVerificationToken}
-                  onChange={setFeishuVerificationToken}
-                  placeholder="Optional Verification Token"
-                  disabled={pending}
-                  compact
-                />
-                <MonoInputField
-                  id="bot-im-feishu-encrypt"
-                  label="Encrypt Key"
-                  testId={tid.botImFeishuEncryptKeyInput}
-                  value={feishuEncryptKey}
-                  onChange={setFeishuEncryptKey}
-                  placeholder="Optional Encrypt Key"
-                  disabled={pending}
-                  compact
-                />
-              </div>
-            ) : null}
-          </div>
-          {!webhook ? (
-            <div className="space-y-2">
-              <p className="text-xs leading-5 text-muted-foreground">
-                Next: Alook creates an Event Callback URL for you to paste into {meta.label} Open Platform.
-              </p>
-              <div className="flex flex-col gap-1.5">
-                <DisclosureToggle
-                  open={setupStepsOpen}
-                  onToggle={() => setSetupStepsOpen((open) => !open)}
-                  label={`How to get a ${meta.label} App ID & Secret`}
-                />
-                {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} /> : null}
-              </div>
-            </div>
-          ) : (
-            <SetupStepsList label={meta.label} steps={meta.setupSteps} />
-          )}
-        </div>
-      ) : provider === "slack" ? (
-        <div className="space-y-4">
-          <MonoInputField
-            id="bot-im-slack-signing"
-            label={webhook?.hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
-            testId={tid.botWebhookExternalSecretInput}
-            value={externalSecret}
-            onChange={setExternalSecret}
-            maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-            placeholder={
-              webhook?.hasSigningSecret
-                ? "Leave blank to keep current secret"
-                : meta.secretPlaceholder
-            }
-            required={!webhook}
-            disabled={pending}
-          />
-          <MonoInputField
-            id="bot-im-slack-token"
-            label={
-              webhook?.hasOutboundCredentials
-                ? "Replace Bot User OAuth Token (optional)"
-                : "Bot User OAuth Token (xoxb-...)"
-            }
-            testId={tid.botImBotTokenInput}
-            value={botToken}
-            onChange={setBotToken}
-            placeholder={
-              webhook?.hasOutboundCredentials ? "Leave blank to keep current token" : "xoxb-..."
-            }
-            required={!webhook}
-            disabled={pending}
-          />
-          {!webhook ? (
-            <div className="space-y-2">
-              <p className="text-xs leading-5 text-muted-foreground">
-                Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.
-              </p>
-              <div className="flex flex-col gap-1.5">
-                <DisclosureToggle
-                  open={setupStepsOpen}
-                  onToggle={() => setSetupStepsOpen((open) => !open)}
-                  label="How to get a Slack Signing Secret & Bot Token"
-                />
-                {setupStepsOpen ? <SetupStepsList label="Slack" steps={meta.setupSteps} /> : null}
-              </div>
-            </div>
-          ) : (
-            <SetupStepsList label="Slack" steps={meta.setupSteps} />
-          )}
         </div>
       ) : provider === "wechat" ? null : meta.secretMode === "optional" ? (
         <div className="space-y-2">
