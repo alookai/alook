@@ -10964,6 +10964,7 @@
         "ToolOutputPanel",
         "ToolPageFrame",
         "ToolPresetMenu",
+        "ToolSecretBanner",
         "ToolShareButton",
         "ToolStep",
         "ToolSteps",

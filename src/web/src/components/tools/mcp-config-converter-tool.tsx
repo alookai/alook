@@ -2,14 +2,14 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowRight, Check, Plus, Shield, TriangleAlertIcon } from "@/components/icons/lucide"
+import { ArrowRight, Check, Plus, Shield } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { MCP_CONFIG_EXAMPLES, MCP_OUTPUT_TABS, MCP_SERVER_PRESETS, auditMcpConfig, buildMcpConverterEmbedCode, parseMcpConfig, sanitizeMcpConfigSecrets, serializeMcpConfig, type McpCliScope, type McpOutputId } from "@/lib/tools/mcp-config-converter"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildMcpConverterEmbedCode()
 const MODES = [{ id: "convert", label: "Convert & Sync" }, { id: "audit", label: "Audit & Sanitize" }] as const
@@ -100,14 +100,7 @@ export function McpConfigWorkbench() {
                     </label>
                   </div>
                 ) : null}
-                {audit.secretCount > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid="mcp-secret-banner">
-                    <span className="inline-flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />{pluralize(audit.secretCount, "hardcoded secret")} found in input</span>
-                    <Button type="button" size="sm" variant="destructive" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={handleSanitize} data-testid="mcp-sanitize-btn"><Shield className="size-3.5" aria-hidden="true" />Replace with {"${ENV_VAR}"}</Button>
-                  </div>
-                ) : sanitizedState === "sanitized" ? (
-                  <div className="flex items-center gap-1.5 border-b border-primary/25 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />Hardcoded secrets replaced with {"${ENV_VAR}"} placeholders.</div>
-                ) : null}
+                <ToolSecretBanner secretCount={audit.secretCount} actionLabel="Replace with ${ENV_VAR}" onAction={handleSanitize} actionTestId="mcp-sanitize-btn" bannerTestId="mcp-secret-banner" done={sanitizedState === "sanitized"} doneText="Hardcoded secrets replaced with ${ENV_VAR} placeholders." />
               </>
             )}
             bridge={<><span>Synced MCP across Claude Code &amp; Codex? Let both agents collaborate in one Alook room.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Connect local agents free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}

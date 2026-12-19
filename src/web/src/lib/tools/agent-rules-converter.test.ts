@@ -120,6 +120,40 @@ describe("agent-rules-converter", () => {
     expect(clean.score).toBe(100)
   })
 
+  it("R1 regressions: fenced @imports, YAML escaping + inline/multiline globs idempotency, H1-scoped H2 merge, and FAQ #6 copy", () => {
+    // R1 P1-1: autoFixAgentRules preserves @file inside fenced code blocks while rewriting bare outside imports
+    const fencedImportDoc = ["# AGENTS.md", "", "@docs/outside.md", "", "```md", "@AGENTS.md", "```", "", "Run `pnpm test`."].join("\n")
+    const fixedFenced = autoFixAgentRules(fencedImportDoc, "agents-md")
+    expect(fixedFenced).toContain("- Reference `docs/outside.md` when working in that area.")
+    expect(fixedFenced).toContain("```md\n@AGENTS.md\n```")
+
+    // R1 P1-2: YAML scalar unescaping + inline & multiline YAML array globs + 2-pass idempotency
+    const escapedMdc = ["---", 'description: "Use \\"strict\\" TypeScript"', 'globs: ["src/**/*.ts", "apps/**/*.tsx"]', "alwaysApply: false", "---", "", "# Rules", "Run `pnpm test`."].join("\n")
+    expect(parseFrontmatter(escapedMdc).description).toBe('Use "strict" TypeScript')
+    const escapedPass1 = autoFixAgentRules(escapedMdc, "cursor-mdc")
+    const escapedPass2 = autoFixAgentRules(escapedPass1, "cursor-mdc")
+    expect(escapedPass1).toContain('description: "Use \\"strict\\" TypeScript"')
+    expect(escapedPass1).toContain('globs: ["src/**/*.ts", "apps/**/*.tsx"]')
+    expect(escapedPass2).toBe(escapedPass1)
+
+    const multilineGlobsMdc = ["---", 'description: "Backend rules"', "globs:", '  - "src/api/**/*.ts"', '  - "src/lib/**/*.ts"', "alwaysApply: false", "---", "", "# API", "Run `pnpm test`."].join("\n")
+    const multiPass1 = autoFixAgentRules(multilineGlobsMdc, "cursor-mdc")
+    const multiPass2 = autoFixAgentRules(multiPass1, "cursor-mdc")
+    expect(multiPass1).toContain('globs: ["src/api/**/*.ts", "src/lib/**/*.ts"]')
+    expect(multiPass2).toBe(multiPass1)
+    expect(lintAgentRules(multilineGlobsMdc, "cursor-mdc", "cursor-mdc").checks.find((c) => c.id === "mdc-frontmatter")?.status).toBe("pass")
+
+    // R1 P2-3: H2 deduplication resets across distinct # H1 sections
+    const multiH1Doc = ["# Frontend", "## Testing", "Run `pnpm --filter web test`.", "", "# Backend", "## Testing", "Run `pnpm --filter api test`."].join("\n")
+    expect(lintAgentRules(multiH1Doc, "agents-md", "agents-md").checks.find((c) => c.id === "conflicts")?.status).toBe("pass")
+    const fixedMultiH1 = autoFixAgentRules(multiH1Doc, "agents-md")
+    expect(fixedMultiH1.match(/^## Testing$/gm)).toHaveLength(2)
+    expect(fixedMultiH1.indexOf("# Backend")).toBeLessThan(fixedMultiH1.indexOf("pnpm --filter api test"))
+
+    // R1 P2-4: FAQ #6 accurately distinguishes 6 source formats -> 5 target formats + @AGENTS.md kit
+    expect(AGENT_RULES_FAQS[5].answer).toContain("six rule formats to five target formats")
+  })
+
   it("enforces zero single-tilde (~) approximation characters in linter messages and guide copy", () => {
     const allCopy = [
       ...AGENT_RULES_FORMAT_ROWS.flatMap((r) => [r.format, r.path, r.details]),

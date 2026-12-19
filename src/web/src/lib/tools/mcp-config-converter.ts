@@ -190,9 +190,9 @@ function parseJsonServerEntry(name: string, rawEntry: Record<string, unknown>, f
   return { name, transport, command: typeof rawEntry.command === "string" ? rawEntry.command : undefined, args: toStrArr(rawEntry.args), url, env: toStrMap(rawEntry.env), headers: toStrMap(rawEntry.headers) }
 }
 
-function parseClaudeCli(raw: string): McpParseResult {
+function parseClaudeCli(lines: readonly string[]): McpParseResult {
   const servers: McpServerEntry[] = []
-  for (const rawLine of normalizeShellLines(raw)) {
+  for (const rawLine of lines) {
     const clean = rawLine.startsWith("$ ") ? rawLine.slice(2).trim() : rawLine
     const tokens = tokenizeShell(clean)
     if (!Array.isArray(tokens)) return { detectedFormat: "cli", servers: [], error: tokens.error }
@@ -241,22 +241,19 @@ function parseClaudeCli(raw: string): McpParseResult {
     }
     const remoteCandidate = positional[1]
     const isRemote = explicitTransport === "http" || explicitTransport === "sse" || (!dashArgs && Boolean(remoteCandidate && /^https?:\/\//i.test(remoteCandidate)))
-    if (isRemote) servers.push({ name, transport: explicitTransport === "sse" || remoteCandidate?.includes("/sse") ? "sse" : "http", url: remoteCandidate, ...(Object.keys(headers).length ? { headers } : {}) })
+    if (isRemote) servers.push({ name, transport: explicitTransport ?? (remoteCandidate?.includes("/sse") ? "sse" : "http"), url: remoteCandidate, ...(Object.keys(headers).length ? { headers } : {}) })
     else { const argv = dashArgs ?? positional.slice(1); servers.push({ name, transport: "stdio", command: argv[0], args: argv.slice(1), ...(Object.keys(env).length ? { env } : {}) }) }
   }
   return { detectedFormat: "cli", servers, rawRootKey: "cli" }
 }
 
-const isClaudeCliSnippet = (trimmed: string) =>
-  normalizeShellLines(trimmed).some((line) => {
-    const clean = line.startsWith("$ ") ? line.slice(2).trim() : line
-    return /^claude\s+mcp\s+add(?:-json)?(?:\s|$)/.test(clean)
-  })
-
 export function parseMcpConfig(raw: string): McpParseResult {
   const trimmed = raw.trim()
   if (!trimmed) return { detectedFormat: "unknown", servers: [] }
-  if (!trimmed.startsWith("{") && isClaudeCliSnippet(trimmed)) return parseClaudeCli(trimmed)
+  if (!trimmed.startsWith("{")) {
+    const cliLines = normalizeShellLines(trimmed)
+    if (cliLines.some((line) => /^claude\s+mcp\s+add(?:-json)?(?:\s|$)/.test(line.startsWith("$ ") ? line.slice(2).trim() : line))) return parseClaudeCli(cliLines)
+  }
   if (/^\[mcp_servers\./m.test(trimmed) || (!trimmed.startsWith("{") && trimmed.includes("[mcp_servers"))) return parseCodexToml(trimmed)
   let parsed: unknown
   try { parsed = JSON.parse(trimmed) }

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowRight, Check, Shield, TriangleAlertIcon } from "@/components/icons/lucide"
+import { ArrowRight, Check, Shield } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -11,12 +11,14 @@ import { Label } from "@/components/ui/label"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { AGENT_RULES_EXAMPLES, AGENT_RULES_SOURCE_FORMATS, AGENT_RULES_TARGET_TABS, DEFAULT_MDC_OPTIONS, autoFixAgentRules, buildAgentRulesEmbedCode, convertAgentRules, detectAgentRulesFormat, lintAgentRules, parseFrontmatter, type AgentRulesClaudeMode, type AgentRulesMdcOptions, type AgentRulesSourceFormat, type AgentRulesTargetId } from "@/lib/tools/agent-rules-converter"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildAgentRulesEmbedCode()
 const MODES = [{ id: "convert", label: "Convert & Sync" }, { id: "lint", label: "Lint & Auto-Fix" }] as const
 const BUNDLE_VIEWS = [{ id: "all", label: "All 3 files" }, { id: "agents-md", label: "AGENTS.md" }, { id: "claude-md", label: "CLAUDE.md" }, { id: "cursor-bridge", label: "agents-bridge.mdc" }] as const
 const SOURCE_LABEL = (id: AgentRulesSourceFormat) => AGENT_RULES_SOURCE_FORMATS.find((f) => f.id === id)?.label ?? id
+
+const fmHead = (s: string) => { const n = s.replace(/\r\n/g, "\n"); const end = n.startsWith("---\n") ? n.indexOf("\n---", 3) : -1; return end > 0 ? n.slice(0, end + 4) : "" }
 
 export function AgentRulesConverterWorkbench() {
   const [mode, setMode] = useState<"convert" | "lint">("convert")
@@ -72,7 +74,7 @@ export function AgentRulesConverterWorkbench() {
           accept=".md,.mdc,.cursorrules,.windsurfrules,.txt,text/markdown,text/plain" uploadAriaLabel="Upload agent rules file" uploadLabel="Upload"
           inputId="rules-source-input" inputLabel="CLAUDE.md, AGENTS.md, .cursorrules, .cursor/rules/*.mdc, Copilot, or .windsurfrules"
           placeholder="# Paste your existing .cursorrules, CLAUDE.md, or AGENTS.md here..."
-          value={sourceText} onChange={(next) => { setSourceText(next); setActiveExampleId(null); if (!next.trim()) setUploadedFilename(undefined) }}
+          value={sourceText} onChange={(next) => { setSourceText(next); setActiveExampleId(null); if (!next.trim()) { setUploadedFilename(undefined); setMdcOptions(DEFAULT_MDC_OPTIONS) } else if (fmHead(next) !== fmHead(sourceText)) syncMdcFromText(next) }}
           onFileLoaded={(text, name) => { setSourceText(text); setUploadedFilename(name); setSourceOverride("auto"); setActiveExampleId(null); syncMdcFromText(text) }}
           onClear={() => { setSourceText(""); setUploadedFilename(undefined); setActiveExampleId(null) }}
           footer={
@@ -111,14 +113,7 @@ export function AgentRulesConverterWorkbench() {
                     ))}
                   </div>
                 ) : null}
-                {lint.secretCount > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid="rules-secret-banner">
-                    <span className="inline-flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />{pluralize(lint.secretCount, "hardcoded secret")} found in input</span>
-                    <Button type="button" size="sm" variant="destructive" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={handleAutoFix} data-testid="rules-autofix-btn"><Shield className="size-3.5" aria-hidden="true" />Scrub to {"${ENV_VAR}"}</Button>
-                  </div>
-                ) : fixedState === "fixed" ? (
-                  <div className="flex items-center gap-1.5 border-b border-primary/25 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />Issues auto-fixed locally.</div>
-                ) : null}
+                <ToolSecretBanner secretCount={lint.secretCount} actionLabel="Scrub to ${ENV_VAR}" onAction={handleAutoFix} actionTestId="rules-autofix-btn" bannerTestId="rules-secret-banner" done={fixedState === "fixed"} doneText="Issues auto-fixed locally." />
               </>
             }
             bridge={<><span>Running Claude Code, Codex, and Cursor on the same repo? Coordinate them live in one Alook room.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Connect local agents free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}

@@ -1,5 +1,5 @@
 import { SECRET_RULES, detectSecretLabels } from "./session-redactor"
-import { clampScore, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
+import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
 import { buildToolEmbedCode } from "./tools-catalog"
 
 export type AgentRulesSourceFormat = "claude-md" | "agents-md" | "cursorrules" | "cursor-mdc" | "copilot" | "windsurf"
@@ -27,18 +27,33 @@ export const AGENT_RULES_TARGET_TABS: readonly { id: AgentRulesTargetId; label: 
   { id: "copilot", label: "GitHub Copilot", shortLabel: "Copilot", filename: "copilot-instructions.md", repoPath: ".github/copilot-instructions.md" },
 ] as const
 
-export const DEFAULT_MDC_OPTIONS: AgentRulesMdcOptions = {
-  slug: "project-rules",
-  description: "Repository architecture, verification commands, and safety boundaries",
-  globs: "**/*.{ts,tsx}",
-  alwaysApply: true,
+export const DEFAULT_MDC_OPTIONS: AgentRulesMdcOptions = { slug: "project-rules", description: "Repository architecture, verification commands, and safety boundaries", globs: "**/*.{ts,tsx}", alwaysApply: true }
+
+type ParsedFrontmatter = { hasFrontmatter: boolean; description?: string; globs?: string; globsList?: string[]; globsRaw?: string; alwaysApplyRaw?: string; body: string }
+
+function unquoteYaml(raw: string): string {
+  const t = raw.trim()
+  if (t.startsWith('"') && t.endsWith('"')) { try { return String(JSON.parse(t)) } catch { return t.slice(1, -1) } }
+  return t.startsWith("'") && t.endsWith("'") ? t.slice(1, -1).replaceAll("''", "'") : t
 }
 
-type ParsedFrontmatter = { hasFrontmatter: boolean; description?: string; globs?: string; globsRaw?: string; alwaysApplyRaw?: string; body: string }
-
-const stripYamlQuotes = (v: string) => {
-  const t = v.trim()
-  return (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")) ? t.slice(1, -1) : t
+function parseInlineYamlList(raw: string): string[] | null {
+  const t = raw.trim()
+  if (!t.startsWith("[") || !t.endsWith("]")) return null
+  const inner = t.slice(1, -1).trim()
+  if (!inner) return []
+  const items: string[] = []
+  let start = 0, quote: "'" | '"' | null = null
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (quote === '"') { if (ch === "\\") i += 1; else if (ch === '"') quote = null; continue }
+    if (quote === "'") { if (ch === "'" && inner[i + 1] === "'") i += 1; else if (ch === "'") quote = null; continue }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === ",") { items.push(unquoteYaml(inner.slice(start, i))); start = i + 1 }
+  }
+  if (quote) return null
+  items.push(unquoteYaml(inner.slice(start)))
+  return items.filter(Boolean)
 }
 
 export function parseFrontmatter(raw: string): ParsedFrontmatter {
@@ -47,24 +62,38 @@ export function parseFrontmatter(raw: string): ParsedFrontmatter {
   const lines = normalized.split("\n")
   const endIdx = lines.findIndex((l, idx) => idx > 0 && l.trim() === "---")
   if (endIdx < 0) return { hasFrontmatter: false, body: normalized }
-  let description: string | undefined, globs: string | undefined, globsRaw: string | undefined, alwaysApplyRaw: string | undefined
+  let description: string | undefined, globs: string | undefined, globsList: string[] | undefined, globsRaw: string | undefined, alwaysApplyRaw: string | undefined
+  const setList = (list: string[]) => { globsList = list; globs = `[${list.map(yamlStr).join(", ")}]` }
   for (let i = 1; i < endIdx; i += 1) {
     const colon = lines[i].indexOf(":")
     if (colon < 1) continue
-    const key = lines[i].slice(0, colon).trim()
-    const rawVal = lines[i].slice(colon + 1).trim()
-    if (key === "description") description = stripYamlQuotes(rawVal)
-    else if (key === "globs") { globsRaw = rawVal; globs = stripYamlQuotes(rawVal) }
+    const key = lines[i].slice(0, colon).trim(), rawVal = lines[i].slice(colon + 1).trim()
+    if (key === "description") description = unquoteYaml(rawVal)
     else if (key === "alwaysApply") alwaysApplyRaw = rawVal
+    else if (key === "globs") {
+      globsRaw = rawVal
+      if (!rawVal) {
+        const list: string[] = []
+        while (i + 1 < endIdx && /^\s*-\s+/.test(lines[i + 1])) { const item = unquoteYaml(lines[++i].replace(/^\s*-\s+/, "")); if (item) list.push(item) }
+        if (list.length) setList(list)
+      } else { const inline = parseInlineYamlList(rawVal); if (inline) setList(inline); else globs = unquoteYaml(rawVal) }
+    }
   }
-  return { hasFrontmatter: true, description, globs, globsRaw, alwaysApplyRaw, body: lines.slice(endIdx + 1).join("\n").replace(/^\n+/, "") }
+  return { hasFrontmatter: true, description, globs, globsList, globsRaw, alwaysApplyRaw, body: lines.slice(endIdx + 1).join("\n").replace(/^\n+/, "") }
 }
 
 const CLAUDE_IMPORT_LINE_RE = /^@((?:\.{1,2}\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]+)$/
 const CLAUDE_SLASH_RE = /(?:^|[\s`(])(\/(?:compact|clear|init|review|permissions|memory|mcp))\b/g
-const FORBID_RE = /\b(?:never|do not|don't|forbid|forbidden|avoid|prohibit|must not|disallowed|ban)\b/i
-const CONCRETE_CMD_RE = /(?:```[\s\S]*?```|`[^`]*(?:pnpm|npm|yarn|bun|pytest|vitest|jest|cargo|go test|go vet|ruff|mypy|tsc|eslint|oxlint|make)[^`]*`|\b(?:pnpm|npm run|yarn|bun run|uv run|poetry run|pytest|cargo test|go test)\b)/i
-const FILLER_PHRASES = ["write clean code", "follow best practices", "write bug-free code", "write high quality code", "be helpful and accurate", "think step by step"] as const
+
+function rewriteClaudeImports(body: string): string {
+  let inFence = false
+  return body.split("\n").map((line) => {
+    if (line.trim().startsWith("```")) { inFence = !inFence; return line }
+    if (inFence) return line
+    const imp = line.trim().match(CLAUDE_IMPORT_LINE_RE)
+    return imp ? `- Reference \`${imp[1]}\` when working in that area.` : line
+  }).join("\n")
+}
 
 function extractClaudeSyntax(body: string) {
   const imports = new Set<string>(), slashCommands = new Set<string>()
@@ -79,14 +108,12 @@ function extractClaudeSyntax(body: string) {
   return { imports: [...imports], slashCommands: [...slashCommands] }
 }
 
+const HINT_FORMATS: readonly (readonly [string, AgentRulesSourceFormat])[] = [[".mdc", "cursor-mdc"], [".cursorrules", "cursorrules"], [".windsurfrules", "windsurf"], ["copilot-instructions", "copilot"], ["claude.md", "claude-md"], ["agents.md", "agents-md"]]
+
 export function detectAgentRulesFormat(raw: string, filenameHint?: string): AgentRulesSourceFormat {
   const hint = (filenameHint ?? "").toLowerCase()
-  if (hint.endsWith(".mdc")) return "cursor-mdc"
-  if (hint.endsWith(".cursorrules")) return "cursorrules"
-  if (hint.endsWith(".windsurfrules")) return "windsurf"
-  if (hint.includes("copilot-instructions")) return "copilot"
-  if (hint.includes("claude.md")) return "claude-md"
-  if (hint.includes("agents.md")) return "agents-md"
+  const byHint = HINT_FORMATS.find(([needle]) => hint.includes(needle))
+  if (byHint) return byHint[1]
   const fm = parseFrontmatter(raw)
   if (fm.hasFrontmatter && (fm.globsRaw !== undefined || fm.alwaysApplyRaw !== undefined || fm.description !== undefined)) return "cursor-mdc"
   const lower = raw.toLowerCase()
@@ -100,22 +127,18 @@ export function detectAgentRulesFormat(raw: string, filenameHint?: string): Agen
 export const sanitizeMdcSlug = (rawSlug: string) => rawSlug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "project-rules"
 const yamlStr = (val: string) => JSON.stringify(val.replace(/\r?\n/g, " ").trim())
 
-function buildMdcFrontmatter(opts: AgentRulesMdcOptions): string {
+function buildMdcFrontmatter(opts: AgentRulesMdcOptions & { globsList?: readonly string[] }): string {
   const lines = ["---", `description: ${yamlStr(opts.description.trim() || DEFAULT_MDC_OPTIONS.description)}`]
-  if (opts.globs.trim()) lines.push(`globs: ${yamlStr(opts.globs)}`)
+  const list = opts.globsList ?? (opts.globs.trim() ? parseInlineYamlList(opts.globs) ?? undefined : undefined)
+  if (list?.length) lines.push(`globs: [${list.map(yamlStr).join(", ")}]`)
+  else if (opts.globs.trim()) lines.push(`globs: ${yamlStr(opts.globs)}`)
   return [...lines, `alwaysApply: ${opts.alwaysApply ? "true" : "false"}`, "---"].join("\n")
 }
 
 function normalizeBodyForTarget(body: string, target: Exclude<AgentRulesTargetId, "bundle">): string {
   const trimmed = body.trim()
   if (!trimmed) return ""
-  let inFence = false
-  const joined = trimmed.split("\n").map((line) => {
-    if (line.trim().startsWith("```")) { inFence = !inFence; return line }
-    if (inFence || target === "claude-md") return line
-    const imp = line.trim().match(CLAUDE_IMPORT_LINE_RE)
-    return imp ? `- Reference \`${imp[1]}\` when working in that area.` : line
-  }).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  const joined = (target === "claude-md" ? trimmed : rewriteClaudeImports(trimmed)).replace(/\n{3,}/g, "\n\n").trim()
   if (target === "agents-md") return joined.replace(/^#\s+(?:CLAUDE\.md|\.cursorrules|Windsurf Rules)\b/i, "# AGENTS.md") + "\n"
   if (target === "claude-md") return joined.replace(/^#\s+(?:AGENTS\.md|\.cursorrules|Windsurf Rules)\b/i, "# CLAUDE.md") + "\n"
   if (target === "copilot") return (/^#\s+/m.test(joined) ? joined.replace(/^#\s+(?:AGENTS\.md|CLAUDE\.md|\.cursorrules)\b/i, "# Repository instructions") : `# Repository instructions\n\n${joined}`) + "\n"
@@ -160,16 +183,9 @@ export function convertAgentRules(
 }
 
 const ENV_VAR_BY_LABEL: Readonly<Record<string, string>> = {
-  "PEM private key": "PRIVATE_KEY",
-  "Anthropic API key": "ANTHROPIC_API_KEY",
-  "Stripe secret key": "STRIPE_SECRET_KEY",
-  "API secret key (sk-...)": "API_KEY",
-  "GitHub personal access token": "GITHUB_TOKEN",
-  "GitHub fine-grained token": "GITHUB_TOKEN",
-  "AWS access key ID": "AWS_ACCESS_KEY_ID",
-  "Slack token": "SLACK_BOT_TOKEN",
-  "Google API key": "GOOGLE_API_KEY",
-  "Service API token": "SERVICE_API_TOKEN",
+  "PEM private key": "PRIVATE_KEY", "Anthropic API key": "ANTHROPIC_API_KEY", "Stripe secret key": "STRIPE_SECRET_KEY", "API secret key (sk-...)": "API_KEY",
+  "GitHub personal access token": "GITHUB_TOKEN", "GitHub fine-grained token": "GITHUB_TOKEN", "AWS access key ID": "AWS_ACCESS_KEY_ID", "Slack token": "SLACK_BOT_TOKEN",
+  "Google API key": "GOOGLE_API_KEY", "Service API token": "SERVICE_API_TOKEN",
 }
 
 function scrubRuleSecretsToEnv(raw: string): string {
@@ -192,7 +208,7 @@ function findMdcIssues(fm: ParsedFrontmatter, requireFrontmatter: boolean): stri
   if (!fm.hasFrontmatter) return requireFrontmatter ? ["missing YAML frontmatter block (---)"] : []
   const issues: string[] = []
   if (!fm.description?.trim()) issues.push("missing non-empty description")
-  if (fm.globsRaw?.trim()) {
+  if (!fm.globsList && fm.globsRaw?.trim()) {
     const t = fm.globsRaw.trim()
     if (t.startsWith("*") && !t.startsWith('"') && !t.startsWith("'")) issues.push("unquoted globs starting with * (invalid YAML alias)")
     if ((t.match(/\[/g) ?? []).length !== (t.match(/\]/g) ?? []).length) issues.push("unmatched bracket in globs")
@@ -208,6 +224,7 @@ function findDuplicateH2s(body: string): string[] {
   let inFence = false
   for (const line of body.split("\n")) {
     if (line.trim().startsWith("```")) { inFence = !inFence; continue }
+    if (!inFence && line.startsWith("# ")) { seen.clear(); continue }
     if (!inFence && line.startsWith("## ")) {
       const title = line.slice(3).trim()
       const norm = title.toLowerCase()
@@ -256,16 +273,14 @@ export function lintAgentRules(raw: string, sourceFormat?: AgentRulesSourceForma
   else record(0, { id: "mdc-frontmatter", status: "pass", title: "Cursor .mdc frontmatter validity", detail: fm.hasFrontmatter ? "Valid YAML frontmatter with description, globs, and boolean alwaysApply." : "Cursor .mdc output tab automatically generates valid YAML frontmatter." })
 
   const lower = fm.body.toLowerCase()
-  const hasCmds = CONCRETE_CMD_RE.test(fm.body)
-  const fillerHits = FILLER_PHRASES.filter((p) => lower.includes(p))
+  const hasCmds = RULE_CONCRETE_CMD_RE.test(fm.body)
+  const fillerHits = RULE_FILLER_PHRASES.filter((p) => lower.includes(p))
   if (!hasCmds || fillerHits.length) {
     const parts = [!hasCmds && "no concrete build/test/lint commands found", fillerHits.length > 0 && `vague filler (${fillerHits.slice(0, 2).map((p) => `"${p}"`).join(", ")})`].filter(Boolean)
     record(!hasCmds ? 15 : 8, { id: "commands", status: "warning", title: "Executable verification commands", detail: `Rules need sharper commands: ${parts.join("; ")}.`, fix: "Include literal runnable build, test, and lint commands instead of generic slogans." })
   } else record(0, { id: "commands", status: "pass", title: "Executable verification commands", detail: "Contains concrete build, test, or lint commands without vague filler phrases." })
 
-  const activePm = fm.body.split("\n").filter((l) => !FORBID_RE.test(l)).join("\n").toLowerCase()
-  const jsPms = [/\bpnpm\s+(?:install|add|run|exec|test|build|lint|dev|typecheck|--filter)\b/.test(activePm) && "pnpm", /\byarn\s+(?:install|add|run|test|build|lint|dev)\b/.test(activePm) && "yarn", /\bbun\s+(?:install|add|run|test|build|lint|dev)\b/.test(activePm) && "bun", /\bnpm\s+(?:ci|install|run|test|exec)\b/.test(activePm) && "npm"].filter((x): x is string => Boolean(x))
-  const pyPms = [/\buv\s+(?:sync|run|add|pip)\b/.test(activePm) && "uv", /\bpoetry\s+(?:install|run|add)\b/.test(activePm) && "poetry", /\bpip\s+install\b/.test(activePm) && "pip"].filter((x): x is string => Boolean(x))
+  const { js: jsPms, py: pyPms } = detectPackageManagers(fm.body)
   const dupH2s = findDuplicateH2s(fm.body)
   if (dupH2s.length) canAutoFix = true
   const conflictParts = [jsPms.length > 1 && `conflicting JS package managers (${jsPms.join(" + ")})`, pyPms.length > 1 && `conflicting Python managers (${pyPms.join(" + ")})`, dupH2s.length > 0 && `duplicate H2 section(s) (${dupH2s.join(", ")})`].filter(Boolean)
@@ -280,44 +295,33 @@ export function lintAgentRules(raw: string, sourceFormat?: AgentRulesSourceForma
 }
 
 function mergeDuplicateH2Sections(body: string): string {
-  const sections: { key: string | null; lines: string[] }[] = [{ key: null, lines: [] }]
-  const byKey = new Map<string, { key: string | null; lines: string[] }>()
-  let cur = sections[0]
-  let inFence = false
+  const sections: string[][] = [[]]
+  const byKey = new Map<string, string[]>()
+  let cur = sections[0], inFence = false
   for (const line of body.split("\n")) {
-    if (line.trim().startsWith("```")) { inFence = !inFence; cur.lines.push(line); continue }
+    if (line.trim().startsWith("```")) { inFence = !inFence; cur.push(line); continue }
     if (!inFence && line.startsWith("## ")) {
       const norm = line.slice(3).trim().toLowerCase()
       const existing = norm ? byKey.get(norm) : undefined
       if (existing) { cur = existing; continue }
-      const next = { key: norm || null, lines: [line] }
-      sections.push(next)
-      if (norm) byKey.set(norm, next)
-      cur = next
-      continue
+      cur = [line]; sections.push(cur); if (norm) byKey.set(norm, cur); continue
     }
-    if (!inFence && line.startsWith("# ") && cur.key !== null) {
-      const next = { key: null, lines: [line] }
-      sections.push(next)
-      cur = next
-      continue
-    }
-    cur.lines.push(line)
+    if (!inFence && line.startsWith("# ")) { byKey.clear(); cur = [line]; sections.push(cur); continue }
+    cur.push(line)
   }
-  return sections.map((s) => s.lines.join("\n").trimEnd()).filter(Boolean).join("\n\n").replace(/\n{3,}/g, "\n\n")
+  return sections.map((s) => s.join("\n").trimEnd()).filter(Boolean).join("\n\n").replace(/\n{3,}/g, "\n\n")
 }
 
 export function autoFixAgentRules(raw: string, sourceFormat?: AgentRulesSourceFormat, mdcOptions: AgentRulesMdcOptions = DEFAULT_MDC_OPTIONS): string {
   const detected = sourceFormat ?? detectAgentRulesFormat(raw)
   const fm = parseFrontmatter(scrubRuleSecretsToEnv(raw))
-  let body = mergeDuplicateH2Sections(fm.body).trim()
-  if (detected !== "claude-md") {
-    body = body.split("\n").map((line) => { const imp = line.trim().match(CLAUDE_IMPORT_LINE_RE); return imp ? `- Reference \`${imp[1]}\` when working in that area.` : line }).join("\n")
-  }
+  const merged = mergeDuplicateH2Sections(fm.body).trim()
+  const body = detected === "claude-md" ? merged : rewriteClaudeImports(merged)
   if (detected === "cursor-mdc") {
-    const rawGlobs = (fm.globs ?? "").trim()
-    const unbalanced = (rawGlobs.match(/\[/g) ?? []).length !== (rawGlobs.match(/\]/g) ?? []).length
-    const fixedFm = buildMdcFrontmatter({ slug: mdcOptions.slug, description: fm.description?.trim() || mdcOptions.description, globs: unbalanced ? rawGlobs.replace(/[[\]]/g, "").trim() : rawGlobs, alwaysApply: fm.alwaysApplyRaw === "false" ? false : true })
+    const cleanGlob = (g: string) => ((g.match(/\[/g) ?? []).length !== (g.match(/\]/g) ?? []).length ? g.replace(/[[\]]/g, "").trim() : g.trim())
+    const globsList = fm.globsList?.map(cleanGlob).filter(Boolean)
+    const rawGlobs = cleanGlob(fm.globs ?? "")
+    const fixedFm = buildMdcFrontmatter({ slug: mdcOptions.slug, description: fm.description?.trim() || mdcOptions.description, globs: globsList ? "" : rawGlobs, globsList, alwaysApply: fm.alwaysApplyRaw === "false" ? false : true })
     return `${fixedFm}\n\n${body}\n`
   }
   return `${body}\n`

@@ -64,6 +64,14 @@ describe("AgentRulesConverterPage", () => {
     fireEvent.change(screen.getByLabelText("globs"), { target: { value: "apps/web/**/*.tsx" } })
     expect(screen.getByTestId("rules-output-preview").textContent).toContain('globs: "apps/web/**/*.tsx"')
 
+    // R1 P2-2: pasting a .mdc file syncs description/globs/alwaysApply into Cursor .mdc output
+    const pastedMdc = "---\ndescription: \"Pasted API contract\"\nglobs: [\"services/**/*.ts\", \"shared/**/*.ts\"]\nalwaysApply: false\n---\n\n# API\nRun `pnpm test`.\n"
+    fireEvent.change(screen.getByLabelText(/CLAUDE\.md, AGENTS\.md/i), { target: { value: pastedMdc } })
+    const pastedPreview = screen.getByTestId("rules-output-preview").textContent ?? ""
+    expect(pastedPreview).toContain('description: "Pasted API contract"')
+    expect(pastedPreview).toContain('globs: ["services/**/*.ts", "shared/**/*.ts"]')
+    expect(pastedPreview).toContain("alwaysApply: false")
+
     // Switch to CLAUDE.md -> pointer mode toggle
     fireEvent.click(screen.getByRole("tab", { name: "CLAUDE.md" }))
     expect(screen.getByTestId("rules-claude-controls")).toBeInTheDocument()

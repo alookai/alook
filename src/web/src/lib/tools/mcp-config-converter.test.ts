@@ -274,6 +274,11 @@ describe("mcp-config-converter", () => {
     const withTrailingComment = parseMcpConfig("claude mcp add github -- npx -y @modelcontextprotocol/server-github # repo tools")
     expect(withTrailingComment.servers[0].args).toEqual(["-y", "@modelcontextprotocol/server-github"])
     expect(serializeMcpConfig([{ name: "empty-remote", transport: "http" }], "cli")).toContain('# Missing remote url for "empty-remote"')
+
+    // R1 P2-1: explicit --transport http is not overridden by /sse substring in URL
+    const explicitHttpSseUrl = parseMcpConfig("claude mcp add --transport http myapi https://api.example.com/sse-bridge")
+    expect(explicitHttpSseUrl.error).toBeUndefined()
+    expect(explicitHttpSseUrl.servers[0]).toMatchObject({ name: "myapi", transport: "http", url: "https://api.example.com/sse-bridge" })
   })
 
   it("exports CLI commands with --scope local|project|user, add-json mode, and Windows cmd /c wrapping", () => {
