@@ -845,3 +845,42 @@ export const BotAuditEventAckFrameSchema = z.strictObject({
   eventId: z.string().min(1).max(128),
 });
 export type BotAuditEventAckFrame = z.infer<typeof BotAuditEventAckFrameSchema>;
+
+const PUBLIC_ATTRIBUTION_LANDING_PATH_RE =
+  /^\/(?:c\/invite|download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|tools(?:\/[^/]+)?|compare(?:\/[^/]+)?|agents(?:\/[^/]+)?|tutorials(?:\/[^/]+)?|usecases(?:\/[^/]+)?|blog(?:\/.*)?)?$/;
+const ATTRIBUTION_REFERRER_HOST_RE = /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const ATTRIBUTION_UTM_RE = /^[\p{L}\p{N} _~.+-]{1,128}$/u;
+
+const AttributionUtmFieldSchema = z.string().regex(ATTRIBUTION_UTM_RE).nullable().optional();
+
+export const RecordUserAttributionSchema = z.object({
+  entrySource: z.enum(["web_landing", "invite", "desktop", "web_direct"]),
+  clientType: z.enum(["web", "desktop"]),
+  signupMethod: z.enum(["email", "google", "github", "apple", "unknown"]).optional(),
+  firstLandingPage: z
+    .string()
+    .min(1)
+    .max(256)
+    .refine(
+      (value) =>
+        !value.includes("?")
+        && !value.includes("#")
+        && !value.includes("..")
+        && PUBLIC_ATTRIBUTION_LANDING_PATH_RE.test(value),
+      "invalid landing page",
+    )
+    .nullable()
+    .optional(),
+  firstReferrerHost: z
+    .string()
+    .regex(ATTRIBUTION_REFERRER_HOST_RE)
+    .refine((host) => host !== "alook.ai" && !host.endsWith(".alook.ai"), "same-origin referrer")
+    .nullable()
+    .optional(),
+  utmSource: AttributionUtmFieldSchema,
+  utmMedium: AttributionUtmFieldSchema,
+  utmCampaign: AttributionUtmFieldSchema,
+  utmContent: AttributionUtmFieldSchema,
+  utmTerm: AttributionUtmFieldSchema,
+  firstTouchAt: z.iso.datetime().nullable().optional(),
+});

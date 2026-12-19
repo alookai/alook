@@ -7,6 +7,7 @@ import { queries } from "@alook/shared/db"
 import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
+import { API_APP_VERSION } from "../services/app-version"
 import { getAuth, isAppReviewEmail, runWithAuthExecutionContext } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
@@ -393,6 +394,7 @@ export const authRoutes = new Hono<AppEnv>()
     }
 
     let verifiedHeaders: Headers
+    let verifiedUserId: string | undefined
     try {
       const verified = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
         getAuth(c.env).api.verifyOneTimeToken({
@@ -401,6 +403,7 @@ export const authRoutes = new Hono<AppEnv>()
         }),
       )
       verifiedHeaders = verified.headers
+      verifiedUserId = (verified as { response?: { user?: { id?: string } } }).response?.user?.id
     } catch {
       try {
         await queries.nativeOauth.failExchange(db, claimed.id)
@@ -423,6 +426,20 @@ export const authRoutes = new Hono<AppEnv>()
     }
     if (!consumed) {
       return nativeOauthJson({ error: "invalid_handoff" }, { status: 409 })
+    }
+
+    if (consumed.authKind === "signup" && verifiedUserId) {
+      try {
+        await queries.productAnalytics?.enrichUserAttribution?.(db, {
+          userId: verifiedUserId,
+          entrySource: "desktop",
+          clientType: "desktop",
+          signupMethod: consumed.provider,
+          appVersion: API_APP_VERSION,
+        })
+      } catch {
+        // Fail-open: desktop OAuth handoff must not fail on attribution write.
+      }
     }
 
     const responseHeaders = new Headers()

@@ -6,6 +6,7 @@ import { nanoid } from "nanoid"
 import { z } from "zod"
 import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { API_APP_VERSION } from "./app-version"
 import {
   generateAppleClientSecret,
   resolveAppleAuthConfig,
@@ -603,11 +604,22 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               await scheduleAuthBackgroundTask(contactSync, deps)
             }
             const path = ctx?.request?.url ? new URL(ctx.request.url).pathname : ""
-            let method = "unknown"
-            if (path.includes("email-otp")) method = "email"
+            let method: "email" | "google" | "github" | "apple" | "unknown" = "unknown"
+            if (path.includes("email-otp") || path.includes("/sign-up/email")) method = "email"
             else if (path.includes("github")) method = "github"
             else if (path.includes("google")) method = "google"
             else if (path.includes("apple")) method = "apple"
+            if (!(user as { isBot?: boolean }).isBot) {
+              try {
+                await queries.productAnalytics?.recordSignupBaseline?.(primaryDbImpl(env.DB), {
+                  userId: user.id,
+                  signupMethod: method,
+                  appVersion: API_APP_VERSION,
+                })
+              } catch {
+                // Fail-open: analytics ledger must never block account creation.
+              }
+            }
             const emailDomain = user.email ? extractNormalizedEmailDomain(user.email) ?? undefined : undefined
             const secCtx = ctx?.request
               ? await extractRequestSecurityContext(ctx.request, isProd)

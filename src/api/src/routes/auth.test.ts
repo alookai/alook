@@ -9,6 +9,7 @@ const mockClaimExchange = vi.fn()
 const mockFailExchange = vi.fn()
 const mockFinishExchange = vi.fn()
 const mockGetAttemptStatus = vi.fn()
+const mockEnrichUserAttribution = vi.fn()
 
 vi.mock("../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -41,6 +42,10 @@ vi.mock("@alook/shared/db", async () => {
         failExchange: (...args: unknown[]) => mockFailExchange(...args),
         finishExchange: (...args: unknown[]) => mockFinishExchange(...args),
         getAttemptStatus: (...args: unknown[]) => mockGetAttemptStatus(...args),
+      },
+      productAnalytics: {
+        ...actual.queries.productAnalytics,
+        enrichUserAttribution: (...args: unknown[]) => mockEnrichUserAttribution(...args),
       },
     },
   }
@@ -220,6 +225,49 @@ describe("auth, native OAuth, and ws/token routes", () => {
     await expect(exchangeRes.json()).resolves.toEqual({ redirectPath: "/c/me" })
     expect(exchangeRes.headers.getSetCookie().some((c) => c.startsWith("better-auth.session_token="))).toBe(true)
     expect(exchangeRes.headers.getSetCookie().some((c) => c.startsWith("is_sign_in=github"))).toBe(true)
+    expect(mockEnrichUserAttribution).not.toHaveBeenCalled()
+
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "google", isNewUser: true })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signup",
+      provider: "google",
+      redirectPath: "/c/me",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: {
+        verifyOneTimeToken: vi.fn(async () => ({
+          headers: exchangeHeaders,
+          response: { user: { id: "u_desktop_1" } },
+        })),
+      },
+    })
+    const signupExchangeRes = await app.request(
+      "https://alook.ai/api/auth/native/exchange",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          attemptId: validAttemptId,
+          state: validState,
+          verifier: validVerifier,
+          code: "y".repeat(32),
+        }),
+      },
+      testEnv,
+    )
+    expect(signupExchangeRes.status).toBe(200)
+    expect(mockEnrichUserAttribution).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_desktop_1",
+        entrySource: "desktop",
+        clientType: "desktop",
+        signupMethod: "google",
+      }),
+    )
   })
 
   it("issues ws/token for authenticated sessions and preserves Set-Cookie headers", async () => {

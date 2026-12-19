@@ -1,6 +1,7 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DESKTOP_ONBOARDING_SETUP_PROMPT, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
+import { API_APP_VERSION } from "./app-version"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { emitBotDmSystemEvents } from "./bot-dm-system-event"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
@@ -135,6 +136,7 @@ export async function createCommunityMessage(
     explicitMentionedUserIds?: readonly string[]
     preserveReadState?: boolean
     skipAuthorWatermark?: boolean
+    skipFunnelActivation?: boolean
   },
 ): Promise<ApiCreateMessageResult> {
   const { db } = deps
@@ -496,8 +498,16 @@ export async function createCommunityMessage(
 
   const qualifiesForFirstAgentReply =
     authorKind === "bot" && (source === "cli" || source === "daemon-http")
+  const qualifiesForFirstHumanMessage =
+    authorKind === "human"
+    && !params.skipFunnelActivation
+    && (type ?? "default") === "default"
+    && source === "web"
+    && content.trim() !== DESKTOP_ONBOARDING_SETUP_PROMPT
   const messageId =
-    qualifiesForFirstAgentReply || extraStatementsForMessage ? generateApiId() : undefined
+    qualifiesForFirstAgentReply || qualifiesForFirstHumanMessage || extraStatementsForMessage
+      ? generateApiId()
+      : undefined
   const messageStatements = messageId ? (extraStatementsForMessage?.(messageId) ?? []) : []
   const conversationType =
     target.kind === "dm" || target.kind === "group_dm"
@@ -505,8 +515,10 @@ export async function createCommunityMessage(
       : target.kind === "thread" || target.kind === "forum"
         ? "thread"
         : "channel"
-  const funnelStatements =
-    qualifiesForFirstAgentReply && messageId
+  const humanConversationType =
+    target.kind === "work_thread" ? "workbench" : conversationType
+  const funnelStatements = [
+    ...(qualifiesForFirstAgentReply && messageId
       ? [
           queries.communityFunnelAnalytics.recordFirstAgentReplyPersistedStatement(db, {
             botUserId: authorId,
@@ -514,7 +526,20 @@ export async function createCommunityMessage(
             conversationType,
           }),
         ]
-      : []
+      : []),
+    ...(qualifiesForFirstHumanMessage && messageId && queries.productAnalytics?.recordProductFunnelEventStatement
+      ? [
+          queries.productAnalytics.recordProductFunnelEventStatement(db, {
+            eventName: "first_human_message",
+            userId: authorId,
+            appVersion: API_APP_VERSION,
+            conversationType: humanConversationType,
+            sourceId: messageId,
+            dedupeKey: `first_human_message:${authorId}`,
+          }),
+        ]
+      : []),
+  ]
   const isPreservedQuestionReply = Boolean(
     preserveReadState
       && authorKind === "human"

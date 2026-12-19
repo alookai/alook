@@ -4,6 +4,7 @@ import type { ApiBetterAuthEnv } from "./better-auth"
 const mockProbeAvailableDiscriminator = vi.fn()
 const mockGetUserByEmailInternal = vi.fn()
 const mockGetUserInternal = vi.fn()
+const mockRecordSignupBaseline = vi.fn()
 
 vi.mock("@alook/shared/db", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
@@ -19,6 +20,11 @@ vi.mock("@alook/shared/db", async () => {
           mockGetUserByEmailInternal(...args),
         getUserInternal: (...args: unknown[]) =>
           mockGetUserInternal(...args),
+      },
+      productAnalytics: {
+        ...actual.queries.productAnalytics,
+        recordSignupBaseline: (...args: unknown[]) =>
+          mockRecordSignupBaseline(...args),
       },
     },
   }
@@ -227,6 +233,13 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     await databaseHooks.user.create.after({ id: "u_fresh_1", email: "fresh@gmail.com", name: "Fresh" }, signupCtx)
     await databaseHooks.session.create.after({ userId: "u_fresh_1" }, signupCtx)
     expect(signupCtx.setCookie.mock.calls.map(([name, value]) => [name, value])).toEqual([["is_new_signup", "google"]])
+    expect(mockRecordSignupBaseline).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_fresh_1",
+        signupMethod: "google",
+      }),
+    )
 
     const loginCtx = makeCtx("https://alook.ai/api/auth/sign-in/email-otp")
     await databaseHooks.session.create.after({ userId: "u_existing_1" }, loginCtx)

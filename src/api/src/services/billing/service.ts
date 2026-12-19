@@ -8,6 +8,7 @@ import {
   API_GA4_CONSENT_STATUS_METADATA,
   API_GA4_SESSION_ID_METADATA,
 } from "../analytics-consent"
+import { API_APP_VERSION } from "../app-version"
 import { getOffers, requireOffer } from "./catalog"
 import { ApiBillingError, assertStripeMode, billingOrigin, stripeId } from "./client"
 import { currentSubscription, reconcileBilling } from "./reconcile"
@@ -98,7 +99,7 @@ export async function createCheckout(
   analyticsSkipReason?: CheckoutAttempt["analyticsSkipReason"],
 ) {
   const effective = await requireBillingOwner(db, userId, founderAcknowledged)
-  await requireOffer(db, stripe, env, priceId)
+  const offer = await requireOffer(db, stripe, env, priceId)
   for (let retry = 0; retry < 5; retry++) {
     let row = await queries.billing.ensureBilling(db, userId, founderAcknowledged)
     if (!row) throw new ApiBillingError("BILLING_FOUNDER_PROTECTED", 403)
@@ -221,6 +222,20 @@ export async function createCheckout(
         { idempotencyKey: `alook:checkout:${attempt.id}` },
       )
       assertStripeMode(env, session)
+      try {
+        await queries.productAnalytics?.recordProductFunnelEventStatement?.(db, {
+          eventName: "begin_checkout",
+          userId,
+          appVersion: API_APP_VERSION,
+          planId: offer.plan.id,
+          currency: offer.currency,
+          valueMinor: offer.unitAmount,
+          sourceId: session.id,
+          dedupeKey: `begin_checkout:${session.id}`,
+        })
+      } catch {
+        // Fail-open: checkout redirect must never fail on funnel recording.
+      }
     }
     if (!session.url || session.status !== "open") {
       throw new ApiBillingError("BILLING_CHECKOUT_UNRESOLVED", 503)

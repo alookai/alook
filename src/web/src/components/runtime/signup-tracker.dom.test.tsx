@@ -188,27 +188,65 @@ describe("SignupTracker account-owned initiation", () => {
   })
 
   it("attributes sign_up to web_landing, invite, and desktop (Tauri) entry sources accurately", () => {
-    sessionStorage.setItem("alook:auth-entry-source", JSON.stringify(["web_landing", Date.now() + 60_000]))
-    document.cookie = "is_new_signup=google; path=/"
-    mount("/c/me", true)
-    expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "google", entrySource: "web_landing" }, expect.any(Function))
-    expect(sessionStorage.getItem("alook:auth-entry-source")).toBeNull()
-
-    const originalPath = window.location.pathname
-    window.history.replaceState(null, "", "/c/invite/abc123?autojoin=1")
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+    vi.stubGlobal("fetch", fetchMock)
     try {
-      document.cookie = "is_new_signup=email; path=/"
-      render(<SignupTracker skipOnboarding />)
-      expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "email", entrySource: "invite" })
-      expect(mocks.armFirstHumanMessageActivation).toHaveBeenLastCalledWith({ accountId: null, entrySource: "invite" })
-    } finally {
-      window.history.replaceState(null, "", originalPath)
-    }
+      localStorage.setItem("alook:first-touch-v1", JSON.stringify({
+        firstLandingPage: "/blog/openclaw",
+        firstReferrerHost: "google.com",
+        utmSource: "google",
+        utmMedium: "organic",
+        utmCampaign: null,
+        utmContent: null,
+        utmTerm: null,
+        firstTouchAt: new Date().toISOString(),
+      }))
+      sessionStorage.setItem("alook:auth-entry-source", JSON.stringify(["web_landing", Date.now() + 60_000]))
+      document.cookie = "is_new_signup=google; path=/"
+      mount("/c/me", true)
+      expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "google", entrySource: "web_landing" }, expect.any(Function))
+      expect(sessionStorage.getItem("alook:auth-entry-source")).toBeNull()
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/analytics/attribution",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining('"firstLandingPage":"/blog/openclaw"'),
+        }),
+      )
 
-    mocks.tauri = true
-    document.cookie = "is_new_signup=github; path=/"
-    mount("/c/me", true)
-    expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "github", entrySource: "desktop" }, expect.any(Function))
+      const originalPath = window.location.pathname
+      window.history.replaceState(null, "", "/c/invite/abc123?autojoin=1")
+      try {
+        document.cookie = "is_new_signup=email; path=/"
+        render(<SignupTracker skipOnboarding />)
+        expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "email", entrySource: "invite" })
+        expect(mocks.armFirstHumanMessageActivation).toHaveBeenLastCalledWith({ accountId: null, entrySource: "invite" })
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          "/api/community/analytics/attribution",
+          expect.objectContaining({
+            method: "POST",
+            body: expect.stringContaining('"entrySource":"invite"'),
+          }),
+        )
+      } finally {
+        window.history.replaceState(null, "", originalPath)
+      }
+
+      mocks.tauri = true
+      document.cookie = "is_new_signup=github; path=/"
+      mount("/c/me", true)
+      expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "github", entrySource: "desktop" }, expect.any(Function))
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/analytics/attribution",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining('"clientType":"desktop"'),
+        }),
+      )
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.clear()
+    }
   })
 })
 

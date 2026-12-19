@@ -1,4 +1,5 @@
 import { isTauri } from "@alook/shared/mode"
+import { clearFirstTouchAttribution, recordFirstTouchAttribution } from "./first-touch-attribution"
 import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "./product-analytics-contract"
 
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
@@ -32,6 +33,7 @@ export function publicAnalyticsReferrer(referrer: string, origin: string): strin
 
 export function clearLandingAttribution(): void {
   if (typeof window === "undefined") return
+  clearFirstTouchAttribution()
   try {
     window.sessionStorage?.removeItem(LANDING_ATTRIBUTION_KEY)
   } catch {}
@@ -80,7 +82,17 @@ export function updateGooglePageFields(href: string): void {
   try {
     const location = new URL(href, window.location.origin)
     if (location.origin !== window.location.origin) return
-    if (!isPublicAnalyticsPath(location.pathname)) {
+    const isPublicPath = isPublicAnalyticsPath(location.pathname)
+    recordFirstTouchAttribution({
+      pathname: location.pathname,
+      isPublicPath,
+      searchParams: location.searchParams,
+      referrer: document.referrer,
+      origin: window.location.origin,
+      consentDenied: readAnalyticsConsent() === "denied",
+      isNative: isTauri(),
+    })
+    if (!isPublicPath) {
       if (document.getElementById(adsScriptId)) applyGoogleConsent("denied")
       return
     }

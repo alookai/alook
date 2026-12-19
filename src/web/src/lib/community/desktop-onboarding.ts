@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { DESKTOP_ONBOARDING_SETUP_PROMPT } from "@alook/shared/constants/community"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { normalizeRuntimes } from "./bots/machines"
 import { compactRuntimeLabel } from "./bots/runtime-label"
@@ -14,8 +15,7 @@ export const DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC = [5, 10, 20, 30] as con
 
 export type DesktopOnboardingConnectStage = "initial" | "calm" | "patient" | "skip-ready"
 
-export const DESKTOP_ONBOARDING_SETUP_PROMPT =
-  "I'm new to Alook. Briefly explain what Alook can do for me and what we can set up together right here, then ask one quick question to get started."
+export { DESKTOP_ONBOARDING_SETUP_PROMPT }
 
 export type DesktopOnboardingAgent = {
   id: string
