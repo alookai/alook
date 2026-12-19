@@ -15,6 +15,7 @@ import { CommunityNavigationLink } from "../community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import { InboxReplyComposer } from "./inbox-reply-composer"
+import { ComposerStaticShell } from "../../messages/composer/composer-static-shell"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
 import {
@@ -253,6 +254,7 @@ function UnreadDeckCard({
     </Badge>
   )
   const pending = read?.status === "pending"
+  const resolvedReplyPlaceholder = replyPlaceholder ?? `Reply in /${name}…`
   const mark = (seq: number) => {
     if (!pending) void onMarkChannelRead?.(channelId, seq).catch(() => undefined)
   }
@@ -355,7 +357,7 @@ function UnreadDeckCard({
               viewerUserId={viewerUserId}
               channelType={channelType}
               context={mentionContext}
-              placeholder={replyPlaceholder ?? `Reply in /${name}…`}
+              placeholder={resolvedReplyPlaceholder}
               inputTestId={tid.inboxReplyInput(channelId)}
               sendTestId={tid.inboxReplySend(channelId)}
               attachTestId={tid.inboxReplyAttach(channelId)}
@@ -366,10 +368,7 @@ function UnreadDeckCard({
               onSend={(content, nonce, options) => onReply(content, nonce, options)}
             />
           ) : (
-            <div
-              aria-hidden="true"
-              className="h-12 rounded-(--community-composer-top-radius) bg-muted ring-1 ring-border/40"
-            />
+            <ComposerStaticShell placeholder={resolvedReplyPlaceholder} showAttach />
           )}
         </div>
       )}

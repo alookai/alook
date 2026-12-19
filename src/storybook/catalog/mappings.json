@@ -2550,6 +2550,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/composer/composer-static-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--inbox-unreads-desktop",
+        "region": "Inert zero-TipTap static composer shell on non-active Inbox deck cards matching the live InboxReplyComposer and InboxInlineReply footers."
+      },
+      {
+        "story": "web-business-shell-details--workbench-unreads-desktop",
+        "region": "Inert zero-TipTap static composer shell on non-active Workbench and DM Inbox deck cards."
+      }
+    ],
+    "reason": "Rendered inside InboxPopover deck cards for non-active and preview-only cards so swiping never flashes a blank gray placeholder bar."
+  },
   "src/web/src/components/community/messages/composer/composer-suggestion-popups.tsx": {
     "kind": "composition",
     "examples": [

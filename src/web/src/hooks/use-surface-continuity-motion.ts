@@ -290,7 +290,9 @@ const COMPOSER_MORPH_CLIP_STYLE = {
   display: "flex",
   flexDirection: "column",
   justifyContent: "flex-end",
-  flex: "1 1 auto",
+  flex: "1 1 0%",
+  height: "100%",
+  maxHeight: "100%",
   minHeight: "0",
 } as const
 const COMPOSER_MORPH_CLIP_RESET = {
@@ -300,16 +302,48 @@ const COMPOSER_MORPH_CLIP_RESET = {
   flexDirection: "",
   justifyContent: "",
   flex: "",
+  height: "",
+  maxHeight: "",
   minHeight: "",
 } as const
 
+function resetComposerMorphStyles(
+  slot: HTMLDivElement | null,
+  base: HTMLDivElement | null,
+  clip: HTMLDivElement | null,
+  settledMinHeight = "",
+) {
+  if (slot) {
+    slot.style.height = ""
+    slot.style.minHeight = settledMinHeight
+    slot.style.contain = ""
+    slot.removeAttribute("data-composer-morphing")
+  }
+  if (base) Object.assign(base.style, COMPOSER_MORPH_BASE_RESET)
+  if (clip) Object.assign(clip.style, COMPOSER_MORPH_CLIP_RESET)
+}
+
+function stopComposerMorph(
+  activeAnimationRef: RefObject<TrackedAnimation | null>,
+  slot: HTMLDivElement | null,
+  base: HTMLDivElement | null,
+  clip: HTMLDivElement | null,
+  settledMinHeight = "",
+) {
+  detachAndCancel(activeAnimationRef)
+  resetComposerMorphStyles(slot, base, clip, settledMinHeight)
+}
+
 /**
  * Bottom-anchored height morph for the unified ChatComposer canvas.
- * Observes the inner content wrapper via ResizeObserver (zero feedback loop),
- * accounts for themed outer borders via `offsetHeight - clientHeight`, locks the
- * outer slot to `max(from, to)` with `contain: layout` so above-composer chrome
- * never collides during shrink, and clips only the inner `clipRef` wrapper so
- * `community-composer-base` rings, shadows, and pseudo-element stamps stay unclipped.
+ * Text typing/wrapping/pasting (when `morphKey` does not change) syncs
+ * immediately (0ms) via ResizeObserver with zero WAAPI lag. Structural tray
+ * changes (reply bar or pending attachments changing `morphKey`) start a
+ * pre-paint bottom-anchored WAAPI morph synchronously inside
+ * `useIsomorphicLayoutEffect`, locking the outer slot to `max(from, to)` with
+ * `contain: layout` and strictly clamping only inner `clipRef` to 100% height
+ * so content never overflows `baseRef` while outer rings/shadows/stamps stay
+ * unclipped.
  */
 export function useComposerHeightMotion({
   slotRef,
@@ -317,21 +351,25 @@ export function useComposerHeightMotion({
   clipRef,
   contentRef,
   scopeKey,
+  morphKey,
   enabled = true,
-  growDurationMs = 220,
-  shrinkDurationMs = 190,
+  growDurationMs = 135,
+  shrinkDurationMs = 115,
 }: {
   slotRef: RefObject<HTMLDivElement | null>
   baseRef: RefObject<HTMLDivElement | null>
   clipRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
   scopeKey?: string
+  morphKey?: string
   enabled?: boolean
   growDurationMs?: number
   shrinkDurationMs?: number
 }) {
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
   const prevSizeRef = useRef<{ width: number; height: number } | null>(null)
+  const prevMorphKeyRef = useRef<string | undefined>(morphKey)
+  const morphReadyRef = useRef(false)
 
   useIsomorphicLayoutEffect(() => {
     const slot = slotRef.current
@@ -339,25 +377,20 @@ export function useComposerHeightMotion({
     const clip = clipRef.current
     const content = contentRef.current
 
-    const resetStyles = (settledMinHeight = "") => {
-      if (slot) {
-        slot.style.height = ""
-        slot.style.minHeight = settledMinHeight
-        slot.style.contain = ""
-        slot.removeAttribute("data-composer-morphing")
-      }
-      if (base) Object.assign(base.style, COMPOSER_MORPH_BASE_RESET)
-      if (clip) Object.assign(clip.style, COMPOSER_MORPH_CLIP_RESET)
-    }
-    const stopActive = (settledMinHeight = "") => {
-      detachAndCancel(activeAnimationRef)
-      resetStyles(settledMinHeight)
+    prevSizeRef.current = null
+    morphReadyRef.current = false
+    stopComposerMorph(activeAnimationRef, slot, base, clip)
+
+    if (!enabled || !slot || !base || !clip || !content || typeof ResizeObserver === "undefined") {
+      return
     }
 
-    prevSizeRef.current = null
-    if (!enabled || !slot || !base || !clip || !content || typeof ResizeObserver === "undefined") {
-      stopActive()
-      return
+    const initialWidth = content.offsetWidth
+    const initialHeight = content.offsetHeight
+    if (initialWidth > 0 && initialHeight > 0) {
+      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
+      prevSizeRef.current = { width: initialWidth, height: initialHeight }
+      slot.style.minHeight = `${initialHeight + borderY}px`
     }
 
     const observer = new ResizeObserver((entries) => {
@@ -368,63 +401,96 @@ export function useComposerHeightMotion({
       const nextWidth = box ? box.inlineSize : entry.contentRect.width
       if (nextHeight <= 0 || nextWidth <= 0) {
         prevSizeRef.current = null
-        stopActive()
+        stopComposerMorph(activeAnimationRef, slot, base, clip)
         return
       }
       const prev = prevSizeRef.current
       prevSizeRef.current = { width: nextWidth, height: nextHeight }
+      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
+      const toHeight = nextHeight + borderY
 
       if (!prev) {
-        const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
-        slot.style.minHeight = `${nextHeight + borderY}px`
+        slot.style.minHeight = `${toHeight}px`
         return
       }
       if (Math.abs(nextWidth - prev.width) > 1) {
-        stopActive()
+        stopComposerMorph(activeAnimationRef, slot, base, clip)
         return
       }
-      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
-      const toHeight = nextHeight + borderY
       if (Math.abs(nextHeight - prev.height) < 2) {
         if (!activeAnimationRef.current) slot.style.minHeight = `${toHeight}px`
         return
       }
-      if (isReducedMotion() || typeof base.animate !== "function") {
-        stopActive(`${toHeight}px`)
-        return
-      }
-
-      const fromHeight = activeAnimationRef.current ? base.offsetHeight : prev.height + borderY
-      if (Math.abs(toHeight - fromHeight) < 2) {
-        stopActive(`${toHeight}px`)
-        return
-      }
-
-      stopActive()
-
-      const isShrink = toHeight < fromHeight
-      const lockedHeight = `${Math.max(fromHeight, toHeight)}px`
-      slot.style.height = lockedHeight
-      slot.style.minHeight = lockedHeight
-      slot.style.contain = "layout"
-      slot.setAttribute("data-composer-morphing", "true")
-      Object.assign(base.style, COMPOSER_MORPH_BASE_STYLE)
-      Object.assign(clip.style, COMPOSER_MORPH_CLIP_STYLE)
-
-      const animation = base.animate(
-        [{ height: `${fromHeight}px` }, { height: `${toHeight}px` }],
-        {
-          duration: isShrink ? shrinkDurationMs : growDurationMs,
-          easing: COMPOSER_MORPH_EASE,
-        },
-      )
-      trackAnimation(activeAnimationRef, animation, base, undefined, () => resetStyles(`${toHeight}px`))
+      stopComposerMorph(activeAnimationRef, slot, base, clip, `${toHeight}px`)
     })
 
     observer.observe(content)
     return () => {
       observer.disconnect()
-      stopActive()
+      stopComposerMorph(activeAnimationRef, slot, base, clip)
     }
-  }, [baseRef, clipRef, contentRef, enabled, growDurationMs, scopeKey, shrinkDurationMs, slotRef])
+  }, [baseRef, clipRef, contentRef, enabled, scopeKey, slotRef])
+
+  useIsomorphicLayoutEffect(() => {
+    const prevMorphKey = prevMorphKeyRef.current
+    prevMorphKeyRef.current = morphKey
+
+    if (!morphReadyRef.current) {
+      morphReadyRef.current = true
+      return
+    }
+    if (!enabled || prevMorphKey === morphKey) return
+
+    const slot = slotRef.current
+    const base = baseRef.current
+    const clip = clipRef.current
+    const content = contentRef.current
+    if (!slot || !base || !clip || !content) return
+
+    const nextWidth = content.offsetWidth
+    const nextHeight = content.offsetHeight
+    if (nextHeight <= 0 || nextWidth <= 0) {
+      prevSizeRef.current = null
+      stopComposerMorph(activeAnimationRef, slot, base, clip)
+      return
+    }
+
+    const prev = prevSizeRef.current
+    prevSizeRef.current = { width: nextWidth, height: nextHeight }
+    const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
+    const toHeight = nextHeight + borderY
+
+    if (!prev || Math.abs(nextWidth - prev.width) > 1) {
+      stopComposerMorph(activeAnimationRef, slot, base, clip, `${toHeight}px`)
+      return
+    }
+
+    const fromHeight = activeAnimationRef.current ? base.offsetHeight : prev.height + borderY
+    if (Math.abs(toHeight - fromHeight) < 2 || isReducedMotion() || typeof base.animate !== "function") {
+      stopComposerMorph(activeAnimationRef, slot, base, clip, `${toHeight}px`)
+      return
+    }
+
+    stopComposerMorph(activeAnimationRef, slot, base, clip)
+
+    const isShrink = toHeight < fromHeight
+    const lockedHeight = `${Math.max(fromHeight, toHeight)}px`
+    slot.style.height = lockedHeight
+    slot.style.minHeight = lockedHeight
+    slot.style.contain = "layout"
+    slot.setAttribute("data-composer-morphing", "true")
+    Object.assign(base.style, COMPOSER_MORPH_BASE_STYLE)
+    Object.assign(clip.style, COMPOSER_MORPH_CLIP_STYLE)
+
+    const animation = base.animate(
+      [{ height: `${fromHeight}px` }, { height: `${toHeight}px` }],
+      {
+        duration: isShrink ? shrinkDurationMs : growDurationMs,
+        easing: COMPOSER_MORPH_EASE,
+      },
+    )
+    trackAnimation(activeAnimationRef, animation, base, undefined, () => {
+      resetComposerMorphStyles(slot, base, clip, `${toHeight}px`)
+    })
+  }, [baseRef, clipRef, contentRef, enabled, growDurationMs, morphKey, scopeKey, shrinkDurationMs, slotRef])
 }
