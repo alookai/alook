@@ -122,6 +122,22 @@ it("retains the existing allowed authentication dimensions in the actual event d
   expect(JSON.stringify(document.dataLayer)).not.toContain("private@example.test")
 })
 
+it("allowlists only desktop and web client_type values in the actual event document", () => {
+  const document = documentSender()
+  document.sendProductEvent({ event: "login_page_view", params: { client_type: "desktop" } })
+  document.sendProductEvent({ event: "sign_up", params: { method: "email", client_type: "web" } })
+  document.sendProductEvent({ event: "runtime_connected", params: { client_type: "desktop" } })
+  document.sendProductEvent({ event: "first_human_message", params: { conversation_type: "dm", client_type: "private@example.test" } })
+  document.sendProductEvent({ event: "sign_in_success", params: { method: "google", client_type: "mobile" } })
+  expect(Array.from(document.dataLayer[0])[2]).toMatchObject({ client_type: "desktop" })
+  expect(Array.from(document.dataLayer[1])[2]).toMatchObject({ method: "email", client_type: "web" })
+  expect(Array.from(document.dataLayer[2])[2]).toMatchObject({ surface: "community", connection_type: "local_daemon", client_type: "desktop" })
+  expect(Array.from(document.dataLayer[3])[2]).not.toHaveProperty("client_type")
+  expect(Array.from(document.dataLayer[4])[2]).not.toHaveProperty("client_type")
+  expect(JSON.stringify(document.dataLayer)).not.toContain("private@example.test")
+  expect(JSON.stringify(document.dataLayer)).not.toContain("mobile")
+})
+
 it("strictly allowlists desktop_download_clicked, web_desktop_prompt_action, and first_human_message in the actual document", () => {
   const document = documentSender()
   for (const surface of DESKTOP_DOWNLOAD_SURFACES) {

@@ -66,7 +66,7 @@ describe("frontend product analytics", () => {
     await captureProductAnalytics({ event: "sign_up", method: "email" })
     expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
     const { send } = loadFrame()
-    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", params: { method: "email" } })
+    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", params: { client_type: "web", method: "email" } })
     expect(window.dataLayer).toEqual([])
   })
 
@@ -85,7 +85,7 @@ describe("frontend product analytics", () => {
     const { send } = loadFrame()
     if (state === "allowed") {
       expect(sendAds).toHaveBeenCalledExactlyOnceWith(GOOGLE_ADS_SIGNUP_DESTINATION)
-      expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", params: { method: "email" } })
+      expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", params: { client_type: "web", method: "email" } })
     } else {
       expect(sendAds).not.toHaveBeenCalled()
       expect(send).not.toHaveBeenCalled()
@@ -102,8 +102,8 @@ describe("frontend product analytics", () => {
     expect(document.getElementById("alook-product-events")).not.toBeNull()
     const { send } = loadFrame()
     expect(send.mock.calls.map(([event]) => event)).toEqual([
-      { event: "runtime_connected", params: { surface: "community", connection_type: "local_daemon" } },
-      { event: "first_agent_reply_persisted", params: { surface: "community", conversation_type: "thread" } },
+      { event: "runtime_connected", params: { client_type: "web", surface: "community", connection_type: "local_daemon" } },
+      { event: "first_agent_reply_persisted", params: { client_type: "web", surface: "community", conversation_type: "thread" } },
     ])
     expect(window.dataLayer).toEqual([])
     expect(document.cookie).toBe(identity)
@@ -112,7 +112,7 @@ describe("frontend product analytics", () => {
   it("sends the safe authentication reason through the existing analytics document", async () => {
     await captureProductAnalytics({ event: "sign_in_failed", method: "google", failureStage: "social_start", error: { code: "INVALID_ORIGIN", status: 403, message: "private@example.test token=secret" } })
     const { send } = loadFrame()
-    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_failed", params: { method: "google", failure_stage: "social_start", error_code: "INVALID_ORIGIN", error_reason: "Invalid origin", http_status: "403" } })
+    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_failed", params: { client_type: "web", method: "google", failure_stage: "social_start", error_code: "INVALID_ORIGIN", error_reason: "Invalid origin", http_status: "403" } })
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -121,8 +121,8 @@ describe("frontend product analytics", () => {
     const { send } = loadFrame()
     await captureProductAnalytics({ event: "sign_in_failed", method: "", failureStage: "provider_callback", error: { code: "private@example.test" } })
     expect(send.mock.calls).toEqual([
-      [{ event: "sign_in_failed", params: { method: "google", failure_stage: "provider_callback", error_code: "ACCESS_DENIED", error_reason: "Access denied" } }],
-      [{ event: "sign_in_failed", params: { failure_stage: "provider_callback", error_code: "UNKNOWN_ERROR", error_reason: "No recognized error detail returned" } }],
+      [{ event: "sign_in_failed", params: { client_type: "web", method: "google", failure_stage: "provider_callback", error_code: "ACCESS_DENIED", error_reason: "Access denied" } }],
+      [{ event: "sign_in_failed", params: { client_type: "web", failure_stage: "provider_callback", error_code: "UNKNOWN_ERROR", error_reason: "No recognized error detail returned" } }],
     ])
     expect(JSON.stringify(send.mock.calls)).not.toContain("private@example.test")
     expect(fetch).not.toHaveBeenCalled()
@@ -133,13 +133,13 @@ describe("frontend product analytics", () => {
     const { frame, send } = loadFrame()
     expect(frame.getAttribute("src")).toBe("/analytics-events.html")
     expect(frame.referrerPolicy).toBe("no-referrer")
-    expect(send).toHaveBeenCalledWith({ event: "login_page_view", params: {} })
+    expect(send).toHaveBeenCalledWith({ event: "login_page_view", params: { client_type: "web" } })
     expect(fetch).not.toHaveBeenCalled()
   })
   it("reuses the existing public Google tag without loading another document", async () => {
     window.history.replaceState(null, "", "/")
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
-    expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
+    expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
     expect(document.getElementById("alook-product-events")).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -154,7 +154,7 @@ describe("frontend product analytics", () => {
     const cta = takeLandingSignInCta()!
     void captureProductAnalytics({ event: "landing_cta_clicked", ...cta })
     const { send } = loadFrame()
-    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "landing_cta_clicked", params: { cta_name: "get_started", source_path: "/blog/introducing-alook" } })
+    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "landing_cta_clicked", params: { client_type: "web", cta_name: "get_started", source_path: "/blog/introducing-alook" } })
     expect(takeLandingSignInCta()).toBeNull()
     expect(sessionStorage.length).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
@@ -182,8 +182,8 @@ describe("frontend product analytics", () => {
     trackLandingCtaClicked({ cta_name: "get_started" }, "https://example.com/sign-in")
     expect(sessionStorage.length).toBe(0)
     expect(window.dataLayer?.map(command => Array.from(command))).toEqual([
-      ["event", "landing_cta_clicked", { cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
-      ["event", "landing_cta_clicked", { cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
+      ["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
+      ["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
     ])
   })
 
@@ -202,7 +202,7 @@ describe("frontend product analytics", () => {
       window.history.replaceState(null, "", "/")
       storage.mockImplementationOnce(() => { throw new Error("Storage unavailable") })
       trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
-      expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
+      expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
     } finally {
       storage.mockRestore()
       clock.mockRestore()
@@ -230,7 +230,7 @@ describe("frontend product analytics", () => {
     await captureProductAnalytics({ event: "invitation_link_visit", token: "private-token" })
     await captureProductAnalytics({ event: "sign_up", method: "private-email@example.test" })
     expect(JSON.stringify(send.mock.calls)).not.toContain("private-")
-    expect(send.mock.calls.map(([event]) => event.params)).toEqual([{}, {}, {}])
+    expect(send.mock.calls.map(([event]) => event.params)).toEqual([{ client_type: "web" }, { client_type: "web" }, { client_type: "web" }])
   })
   it("does not load or send in unconfirmed native and explicitly denied browsers", async () => {
     vi.stubGlobal("__TAURI__", {}); await captureProductAnalytics({ event: "login_page_view" })
@@ -273,7 +273,7 @@ it.each(addedEvents)("sends only the finite %s name, without private or unrelate
   await captureProductAnalytics({ event, method: "email", serverId: "private-id", token: "private-token" } as ProductAnalyticsInput)
   const { send } = loadFrame()
   expect(send).toHaveBeenCalledOnce()
-  expect(send).toHaveBeenCalledWith({ event, params: {} })
+  expect(send).toHaveBeenCalledWith({ event, params: { client_type: "web" } })
 })
 
 it.each(addedEvents)("does not send or attach %s for unconfirmed native or explicit denial", async event => {
@@ -308,7 +308,7 @@ it.each([
 ] as const)("retains the existing $event dimensions", async input => {
   await captureProductAnalytics(input)
   const { send } = loadFrame()
-  expect(send).toHaveBeenCalledWith({ event: input.event, params: { method: input.method, ...("failureStage" in input ? { failure_stage: input.failureStage, error_code: "PROVIDER_NOT_FOUND", error_reason: "Provider not found", http_status: "404" } : {}) } })
+  expect(send).toHaveBeenCalledWith({ event: input.event, params: { client_type: "web", method: input.method, ...("failureStage" in input ? { failure_stage: input.failureStage, error_code: "PROVIDER_NOT_FOUND", error_reason: "Provider not found", http_status: "404" } : {}) } })
 })
 
 it("does not send a detached event frame after consent is granted again", async () => {
@@ -343,12 +343,12 @@ it.each(ONBOARDING_ANALYTICS_STAGES)("sends safe completed and skipped %s stage 
   }
   const { send } = loadFrame()
   expect(send.mock.calls).toEqual([
-    [{ event: "community_onboarding_stage_completed", params: { stage } }],
-    [{ event: "community_onboarding_skipped", params: { stage } }],
+    [{ event: "community_onboarding_stage_completed", params: { client_type: "web", stage } }],
+    [{ event: "community_onboarding_skipped", params: { client_type: "web", stage } }],
   ])
   window.history.replaceState(null, "", "/")
   await captureProductAnalytics({ event: "community_onboarding_stage_completed", stage })
-  expect(Array.from(window.dataLayer![0])).toEqual(["event", "community_onboarding_stage_completed", { stage, send_to: "G-STBCL8F4ZY" }])
+  expect(Array.from(window.dataLayer![0])).toEqual(["event", "community_onboarding_stage_completed", { client_type: "web", stage, send_to: "G-STBCL8F4ZY" }])
 })
 
 it.each([undefined, "complete", "identity", "bot", "dm", "server", "private@example.test"])("drops unsupported or missing %s stage before either transport", async stage => {
@@ -379,8 +379,8 @@ it("carries real billing helpers through the private document with ecommerce fie
   expect(document.getElementById("alook-product-events")).not.toBeNull()
   const { send } = loadFrame()
   expect(send.mock.calls.map(([input]) => input)).toEqual([
-    { event: "pricing_cta_click", params: { plan_id: "studio", cta_id: "billing_studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet" } },
-    { event: "begin_checkout", params: { currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet" } },
+    { event: "pricing_cta_click", params: { client_type: "web", plan_id: "studio", cta_id: "billing_studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet" } },
+    { event: "begin_checkout", params: { client_type: "web", currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet" } },
   ])
   expect(window.dataLayer).toEqual([])
 })
@@ -503,6 +503,7 @@ describe("Desktop product analytics", () => {
     } else {
       const { events } = loadEventDocument(frame)
       expect(events).toEqual([["event", event.event, expect.objectContaining({
+        client_type: "desktop",
         send_to: "G-STBCL8F4ZY",
         ...(!invited && { surface: "community", conversation_type: "dm" }),
       })]])
@@ -575,7 +576,7 @@ describe("Desktop product analytics", () => {
     expect(scripts).toEqual([{ async: true, src: "https://www.googletagmanager.com/gtag/js?id=G-STBCL8F4ZY" }])
     expect(events).toEqual([
       ...(platform === "web" ? [["event", "page_view", expect.objectContaining({ page_location: "https://alook.ai/?utm_source=fixture" })]] : []),
-      ["event", "sign_up", expect.objectContaining({ method: "email", send_to: "G-STBCL8F4ZY" })],
+      ["event", "sign_up", expect.objectContaining({ client_type: platform === "web" ? "web" : "desktop", method: "email", send_to: "G-STBCL8F4ZY" })],
     ])
     expect(sessionStorage.getItem(key)).toBeNull()
     expect(window.dataLayer).toEqual([])
@@ -586,7 +587,7 @@ describe("Desktop product analytics", () => {
     setNative("windows")
     expect(loadEventDocument(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID) as HTMLIFrameElement)).toEqual({ events: [], scripts: [] })
     expect(loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement).events)
-      .toEqual([["event", "sign_up", expect.objectContaining({ method: "email" })]])
+      .toEqual([["event", "sign_up", expect.objectContaining({ client_type: "web", method: "email" })]])
   })
 
   it("discards native landing attribution even without signup and sends first_human_message once", () => {
@@ -600,7 +601,7 @@ describe("Desktop product analytics", () => {
     captureFirstHumanMessage("owner", "dm")
     const { events } = loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement)
     expect(events.map(([, event, params]) => [event, params])).toEqual([
-      ["first_human_message", expect.objectContaining({ conversation_type: "workbench", entry_source: "desktop" })],
+      ["first_human_message", expect.objectContaining({ client_type: "desktop", conversation_type: "workbench", entry_source: "desktop" })],
     ])
     localStorage.clear()
   })
@@ -634,10 +635,10 @@ describe("Desktop product analytics", () => {
     await captureProductAnalytics({ event: "desktop_download_clicked", surface: "bad" as never, platform: "macos", delivery: "direct_installer" })
     const { send } = loadFrame()
     expect(send.mock.calls).toEqual([
-      [{ event: "login_page_view", params: { entry_source: "invite" } }],
-      [{ event: "sign_up", params: { method: "google", entry_source: "web_landing" } }],
-      [{ event: "desktop_download_clicked", params: { surface: "web_prompt", platform: "macos", delivery: "direct_installer" } }],
-      [{ event: "web_desktop_prompt_action", params: { action: "shown", variant: "desktop_download", platform: "macos" } }],
+      [{ event: "login_page_view", params: { client_type: "web", entry_source: "invite" } }],
+      [{ event: "sign_up", params: { client_type: "web", method: "google", entry_source: "web_landing" } }],
+      [{ event: "desktop_download_clicked", params: { client_type: "web", surface: "web_prompt", platform: "macos", delivery: "direct_installer" } }],
+      [{ event: "web_desktop_prompt_action", params: { client_type: "web", action: "shown", variant: "desktop_download", platform: "macos" } }],
     ])
   })
 
@@ -660,7 +661,7 @@ describe("Desktop product analytics", () => {
     captureFirstHumanMessage("acct-1", "dm")
     const { send } = loadFrame()
     expect(send.mock.calls).toEqual([
-      [{ event: "first_human_message", params: { conversation_type: "workbench", entry_source: "invite" } }],
+      [{ event: "first_human_message", params: { client_type: "web", conversation_type: "workbench", entry_source: "invite" } }],
     ])
 
     // Returning sign-in clears unbound markers so they cannot leak across users
@@ -669,5 +670,30 @@ describe("Desktop product analytics", () => {
     captureFirstHumanMessage("acct-3", "thread")
     expect(send).toHaveBeenCalledOnce()
     localStorage.clear()
+  })
+
+  it.each([
+    ["web", null, "web"],
+    ["macos", "desktop", "desktop"],
+    ["windows", "desktop", "desktop"],
+    ["linux", "desktop", "desktop"],
+  ] as const)("tags key product analytics events on %s (%s) with client_type=%s through the real event document", async (platform, formFactor, expectedClientType) => {
+    localStorage.clear()
+    if (formFactor) setNative(platform, formFactor)
+    await captureProductAnalytics({ event: "login_page_view", entrySource: formFactor ? "desktop" : "web_direct" })
+    await captureProductAnalytics({ event: "sign_up", method: "email", entrySource: formFactor ? "desktop" : "web_landing" })
+    await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: formFactor ? "desktop" : "web_direct" })
+    await captureProductAnalytics({ event: "first_human_message", conversationType: "dm", entrySource: formFactor ? "desktop" : "invite" })
+    await captureProductAnalytics({ event: "runtime_connected" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "web_prompt", platform: "macos", delivery: "direct_installer" })
+    const { events } = loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement)
+    expect(events.map(([, name, params]) => [name, (params as Record<string, unknown>).client_type])).toEqual([
+      ["login_page_view", expectedClientType],
+      ["sign_up", expectedClientType],
+      ["sign_in_success", expectedClientType],
+      ["first_human_message", expectedClientType],
+      ["runtime_connected", expectedClientType],
+      ["desktop_download_clicked", expectedClientType],
+    ])
   })
 })
