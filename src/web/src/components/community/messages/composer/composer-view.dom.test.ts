@@ -1294,7 +1294,7 @@ describe("ComposerView", () => {
     expect(forumAttach).toHaveClass("px-2", "pt-2", "pb-1")
   })
 
-  it("wires height morph clipping to the inner clip wrapper (never community-composer-base), honors motionScopeKey, and disables motion for forum thread bodies", () => {
+  it("snaps text-only height changes in 0ms, morphs only structural reply/attachment changes via inner clipRef, honors motionScopeKey, and disables motion for forum thread bodies", () => {
     const observers = new Map<ResizeObserverCallback, Set<Element>>()
     const OriginalResizeObserver = globalThis.ResizeObserver
     const originalAnimate = HTMLElement.prototype.animate
@@ -1327,34 +1327,84 @@ describe("ComposerView", () => {
         if (targets.has(target)) cb([entry], {} as ResizeObserver)
       }
     }
+    const setHeight = (base: HTMLElement, content: HTMLElement, height: number) => {
+      Object.defineProperty(base, "offsetHeight", { configurable: true, get: () => height })
+      Object.defineProperty(base, "clientHeight", { configurable: true, get: () => height })
+      Object.defineProperty(content, "offsetWidth", { configurable: true, get: () => 600 })
+      Object.defineProperty(content, "offsetHeight", { configurable: true, get: () => height })
+    }
 
     try {
       const view = render(createElement(ComposerView, baseProps({ motionScopeKey: "channel-1" })))
+      const slot = view.container.querySelector<HTMLElement>('[data-slot="composer-height-slot"]')!
       const composerBase = view.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
       const content = view.container.querySelector<HTMLElement>('[data-slot="composer-content"]')!
       const clip = content.parentElement!
-      Object.defineProperty(composerBase, "offsetHeight", { configurable: true, get: () => 48 })
-      Object.defineProperty(composerBase, "clientHeight", { configurable: true, get: () => 48 })
+      setHeight(composerBase, content, 48)
       expect(isObserving(content)).toBe(true)
 
+      // Text-only multiline resize (no reply/attachment tray change) updates in 0ms with zero WAAPI calls
       emitSize(content, 48)
+      setHeight(composerBase, content, 120)
       emitSize(content, 120)
+      expect(animate).not.toHaveBeenCalled()
+      expect(slot.style.minHeight).toBe("120px")
+      expect(clip.style.overflow).toBe("")
+
+      // Opening reply bar changes structural trayMorphKey -> synchronous pre-paint 135ms morph with strict clipRef
+      setHeight(composerBase, content, 148)
+      view.rerender(createElement(ComposerView, baseProps({
+        motionScopeKey: "channel-1",
+        replyingTo: { authorName: "Gus", text: "Check clip bounds" },
+      })))
       expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate.mock.calls[0]).toEqual([
+        [{ height: "120px" }, { height: "148px" }],
+        { duration: 135, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      ])
       expect(composerBase.style.overflow).toBe("")
       expect(composerBase.style.position).toBe("")
       expect(clip.style.overflow).toBe("hidden")
+      expect(clip.style.flex).toBe("1 1 0%")
+      expect(clip.style.height).toBe("100%")
+      expect(clip.style.maxHeight).toBe("100%")
 
-      // Switching motionScopeKey resets observer without animating the first measurement of the new channel
+      // Adding a failed pending file changes trayMorphKey (count + failed count)
+      const failedFile = {
+        draftId: "f-1",
+        file: new File(["x"], "broken.png", { type: "image/png" }),
+        thumbnailUrl: null,
+        thumbnailBlob: null,
+        preparationFailed: true,
+      }
+      Object.defineProperty(content, "offsetHeight", { configurable: true, get: () => 204 })
+      view.rerender(createElement(ComposerView, baseProps({
+        motionScopeKey: "channel-1",
+        replyingTo: { authorName: "Gus", text: "Check clip bounds" },
+        pendingFiles: [failedFile],
+      })))
+      expect(animate).toHaveBeenCalledTimes(2)
+      expect(animate.mock.calls[1]).toEqual([
+        [{ height: "148px" }, { height: "204px" }],
+        { duration: 135, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      ])
+
+      // Switching motionScopeKey resets observer without animating even if reply/files clear at the same time
+      setHeight(composerBase, content, 48)
       view.rerender(createElement(ComposerView, baseProps({ motionScopeKey: "channel-2" })))
       expect(clip.style.overflow).toBe("")
       emitSize(content, 48)
-      expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate).toHaveBeenCalledTimes(2)
 
       // Forum thread body disables height motion completely
-      view.rerender(createElement(ComposerView, baseProps({ motionScopeKey: "channel-2", isForumThreadBody: true })))
+      view.rerender(createElement(ComposerView, baseProps({
+        motionScopeKey: "channel-2",
+        isForumThreadBody: true,
+        replyingTo: { authorName: "Gus", text: "Ignored in forum body" },
+      })))
       expect(isObserving(content)).toBe(false)
       emitSize(content, 120)
-      expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate).toHaveBeenCalledTimes(2)
       view.unmount()
     } finally {
       matchMediaSpy.mockRestore()

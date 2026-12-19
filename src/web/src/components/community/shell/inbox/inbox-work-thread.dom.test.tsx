@@ -137,6 +137,20 @@ describe("InboxPopover Workbench integration", () => {
     // Navigate to Card 1 (completed unread Workbench card) and send follow-up reply -> routes to onSendWorkTurn
     fireEvent.click(screen.getByTestId(tid.inboxDeckNext))
     const doneInput = await screen.findByTestId(tid.inboxReplyInput("wt-done"))
+
+    // Previous active Workbench card (wt-wait) now renders the inert static inline-reply shell (no + attach icon, no buttons, no live composer wrapper)
+    const inactiveWorkFooter = screen.getByTestId(tid.inboxUnreadCard("wt-wait")).querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
+    const inactiveWorkShell = inactiveWorkFooter.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+    expect(inactiveWorkShell).not.toBeNull()
+    expect(inactiveWorkShell).toHaveAttribute("aria-hidden", "true")
+    expect(inactiveWorkShell).toHaveClass("rounded-(--community-composer-top-radius)", "bg-muted", "shadow-(--e1)", "ring-1", "ring-border/40")
+    expect(inactiveWorkFooter.querySelector('[data-slot="inbox-reply-composer"]')).toBeNull()
+    expect(inactiveWorkFooter.querySelectorAll("button")).toHaveLength(0)
+    expect(screen.queryByTestId(tid.inboxReplyInput("wt-wait"))).toBeNull()
+    expect(inactiveWorkShell).toHaveTextContent("Type your answer…")
+    expect(inactiveWorkShell.querySelector("svg.lucide-circle-plus, svg.lucide-plus-circle")).toBeNull()
+    expect(inactiveWorkShell.querySelector(".community-composer-send-glyph")).not.toBeNull()
+
     fireEvent.change(doneInput, { target: { value: "Run the contract test too" } })
     fireEvent.click(screen.getByTestId(tid.inboxReplySend("wt-done")))
     await waitFor(() => {
@@ -151,6 +165,16 @@ describe("InboxPopover Workbench integration", () => {
     // Mark read on completed Workbench card passes lastUnreadSeq
     fireEvent.click(screen.getByTestId(tid.inboxMarkChannelRead("wt-done")))
     expect(onMarkChannelRead).toHaveBeenCalledWith("wt-done", 7)
+
+    // Advance to Card 2 (DM) so completed Workbench card (wt-done) now renders its follow-up static shell
+    fireEvent.click(screen.getByTestId(tid.inboxDeckNext))
+    await screen.findByTestId(tid.inboxReplyInput("dm-1"))
+    const inactiveDoneFooter = screen.getByTestId(tid.inboxUnreadCard("wt-done")).querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
+    const inactiveDoneShell = inactiveDoneFooter.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+    expect(inactiveDoneShell).toHaveAttribute("aria-hidden", "true")
+    expect(inactiveDoneShell).toHaveTextContent("Follow up in Workbench…")
+    expect(inactiveDoneShell.querySelector("svg.lucide-circle-plus, svg.lucide-plus-circle")).toBeNull()
+    expect(inactiveDoneFooter.querySelectorAll("button")).toHaveLength(0)
   })
 
   it("hydrates pendingInput on demand from GET /api/work/threads/:id/live only when a waiting_input card is active", async () => {

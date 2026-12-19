@@ -1483,13 +1483,31 @@ describe("InboxPopover inline reply in Unreads", () => {
       }))
 
       // Deck order: dm_1 (0) -> ch_text (1) -> ch_thread (2) -> ch_forum (3)
-      // Only the active card mounts a live TipTap InboxReplyComposer; rear cards render inert placeholders.
+      // Only the active card mounts a live TipTap InboxReplyComposer; rear cards render the inert ComposerStaticShell.
       expect(renderer.getByTestId(tid.inboxReplyInput("dm_1"))).toBeInTheDocument()
       expect(renderer.getByTestId(tid.inboxReplyAttach("dm_1"))).toBeInTheDocument()
       expect(renderer.container.querySelectorAll('[data-slot="inbox-reply-composer"]')).toHaveLength(1)
       expect(renderer.queryByTestId(tid.inboxReplyInput("ch_text"))).toBeNull()
 
+      const rearChannelCard = renderer.getByTestId(tid.inboxUnreadCard("ch_text"))
+      const rearFooter = rearChannelCard.querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
+      const rearShell = rearFooter.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
+      expect(rearShell).not.toBeNull()
+      expect(rearShell).toHaveAttribute("aria-hidden", "true")
+      expect(rearShell).toHaveClass("rounded-(--community-composer-top-radius)", "bg-muted", "shadow-(--e1)", "ring-1", "ring-border/40")
+      expect(rearFooter.querySelector('[data-slot="inbox-reply-composer"]')).toBeNull()
+      expect(rearFooter.querySelectorAll("button")).toHaveLength(0)
+      expect(rearFooter.querySelectorAll("[data-testid]")).toHaveLength(0)
+      expect(rearShell.querySelector('[data-slot="composer-placeholder"]')).toHaveAttribute("data-placeholder", "Reply in /general…")
+      expect(rearShell.querySelector("svg.lucide-circle-plus, svg.lucide-plus-circle")).not.toBeNull()
+      expect(rearShell.querySelector(".community-composer-send-glyph")).not.toBeNull()
+
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      // Previous active DM card now renders the inert static shell with its DM placeholder
+      const previousDmFooter = renderer.getByTestId(tid.inboxUnreadCard("dm_1")).querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
+      expect(previousDmFooter.querySelector('[data-slot="inbox-reply-composer"]')).toBeNull()
+      expect(previousDmFooter.querySelectorAll("button")).toHaveLength(0)
+      expect(previousDmFooter.querySelector('[data-slot="composer-placeholder"]')).toHaveAttribute("data-placeholder", "Reply to Deleted user…")
       const composerWrap = renderer.getByTestId(tid.inboxReplyInput("ch_text"))
       const editable = await waitFor(() => {
         const el = composerWrap.querySelector<HTMLElement>('[contenteditable="true"]')

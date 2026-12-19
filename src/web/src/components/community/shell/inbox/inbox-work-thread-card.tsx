@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { InboxWorkPendingInputSkeleton } from "./inbox-work-pending-input-skeleton"
 import { InboxInlineReply } from "./inbox-inline-reply"
+import { ComposerStaticShell } from "../../messages/composer/composer-static-shell"
 import {
   INBOX_IDENTITY_ACTION_CLASS_NAME,
   INBOX_IDENTITY_STICKER_STYLE,
@@ -266,6 +267,9 @@ export function InboxWorkThreadCard({
   )
   const showFollowUpComposer = Boolean(!workThread.needsInput && onSendWorkTurn)
   const showFooter = showNeedsInputFreeText || showFollowUpComposer
+  const footerPlaceholder = showNeedsInputFreeText && activePendingForReply && onRespondWorkInput
+    ? freeTextPlaceholder(activePendingForReply.kind)
+    : "Follow up in Workbench…"
 
   return (
     <article
@@ -426,7 +430,7 @@ export function InboxWorkThreadCard({
             showNeedsInputFreeText && activePendingForReply && onRespondWorkInput ? (
               <InboxInlineReply
                 key={`needs-input:${activePendingForReply.requestId}`}
-                placeholder={freeTextPlaceholder(activePendingForReply.kind)}
+                placeholder={footerPlaceholder}
                 inputLabel={`Respond to ${title}`}
                 inputTestId={tid.inboxReplyInput(workThread.channelId)}
                 sendTestId={tid.inboxReplySend(workThread.channelId)}
@@ -443,7 +447,7 @@ export function InboxWorkThreadCard({
             ) : onSendWorkTurn ? (
               <InboxInlineReply
                 key={`follow-up:${workThread.channelId}`}
-                placeholder="Follow up in Workbench…"
+                placeholder={footerPlaceholder}
                 inputLabel={`Send follow-up in ${title}`}
                 inputTestId={tid.inboxReplyInput(workThread.channelId)}
                 sendTestId={tid.inboxReplySend(workThread.channelId)}
@@ -454,10 +458,7 @@ export function InboxWorkThreadCard({
               />
             ) : null
           ) : (
-            <div
-              aria-hidden="true"
-              className="h-12 rounded-(--community-composer-top-radius) bg-muted ring-1 ring-border/40"
-            />
+            <ComposerStaticShell variant="inline" placeholder={footerPlaceholder} />
           )}
         </div>
       )}

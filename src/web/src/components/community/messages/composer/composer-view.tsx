@@ -300,12 +300,15 @@ export function ComposerView({
   const composerBaseRef = useRef<HTMLDivElement>(null)
   const contentClipRef = useRef<HTMLDivElement>(null)
   const contentMeasureRef = useRef<HTMLDivElement>(null)
+  const failedPendingFileCount = pendingFiles.reduce((count, file) => count + (file.preparationFailed ? 1 : 0), 0)
+  const trayMorphKey = `${replyingTo ? 1 : 0}:${pendingFiles.length}:${failedPendingFileCount}`
   useComposerHeightMotion({
     slotRef: heightSlotRef,
     baseRef: composerBaseRef,
     clipRef: contentClipRef,
     contentRef: contentMeasureRef,
     scopeKey: motionScopeKey,
+    morphKey: trayMorphKey,
     enabled: !isForumThreadBody,
   })
   const showMemesSlot = showSend && Boolean(onSelectMeme) && memesTriggerVisible

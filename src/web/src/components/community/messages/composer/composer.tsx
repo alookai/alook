@@ -2,12 +2,12 @@
 
 import { createElement, forwardRef, memo, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
-import { PlusCircle, Sticker } from "@/components/icons/lucide"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"
+import { ComposerStaticShell } from "./composer-static-shell"
 import { ComposerView, ComposerSkeleton } from "./composer-view"
 import { useComposerController } from "./use-composer-controller"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
@@ -70,49 +70,15 @@ const deferredComposerShell = forwardRef<
       }
       onPointerDown={() => onActivate(true)}
     >
-      <div
-        data-slot="community-composer-base"
-        className={`pointer-events-auto relative ${
-          isForumThreadBody
-            ? "bg-transparent ring-0"
-            : "bg-muted shadow-(--e1) ring-1 ring-border/40"
-        } rounded-(--community-composer-top-radius)`}
-      >
-        <div
-          data-alook="composer"
-          className={`chat-composer relative py-3 ${isForumThreadBody ? "px-2" : enableMemes && !hideAttach ? "pl-12 pr-25 sm:pr-24" : "px-12"}`}
-          data-testid={inputTestId ?? tid.composerInput}
-        >
-          <div className="relative">
-            <div className={`${isForumThreadBody ? "max-h-60" : "max-h-48"} min-h-6 text-base chat-input-line-height outline-none`} />
-            {resolvedPlaceholder && (
-              <div
-                aria-hidden="true"
-                data-slot="composer-placeholder"
-                data-placeholder={resolvedPlaceholder}
-                data-visible="true"
-                className="chat-placeholder-overlay text-base select-none"
-              />
-            )}
-          </div>
-        </div>
-        {!hideAttach && (
-          <span
-            aria-hidden="true"
-            className="absolute left-2 bottom-2 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground"
-          >
-            <PlusCircle className="size-5" />
-          </span>
-        )}
-        {enableMemes && !hideAttach && !isForumThreadBody && (
-          <span
-            aria-hidden="true"
-            className="absolute right-15.5 bottom-2 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground sm:right-14"
-          >
-            <Sticker className="size-5" />
-          </span>
-        )}
-      </div>
+      <ComposerStaticShell
+        variant={isForumThreadBody ? "forumThreadBody" : "chat"}
+        placeholder={resolvedPlaceholder}
+        showAttach={!hideAttach}
+        showMemes={enableMemes}
+        showSend={!isForumThreadBody}
+        inert={false}
+        inputTestId={inputTestId ?? tid.composerInput}
+      />
     </div>
   )
 })

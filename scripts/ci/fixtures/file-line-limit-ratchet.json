@@ -10,7 +10,7 @@
     "src/web/eslint.config.mjs": 1489,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1523,
     "src/web/src/components/community/settings/server-settings.tsx": 1006,
-    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1794,
+    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1793,
     "src/web/src/components/home/landing-shell-motion.tsx": 1863,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1546,
     "src/web/src/hooks/use-user-ws.ts": 1130,
