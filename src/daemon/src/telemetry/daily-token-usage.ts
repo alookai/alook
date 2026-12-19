@@ -1,5 +1,5 @@
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
 import {
@@ -384,6 +384,41 @@ function validateTokenUsageDelta(delta: TokenUsageDelta, checkCacheSplit: boolea
   }
 }
 
+function parseUsageFile(source: string): UsageFile {
+  const parsed = JSON.parse(source) as unknown;
+  if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) {
+    throw new Error("invalid daily token usage file version");
+  }
+  const bots = (parsed as { bots?: unknown }).bots;
+  if (!bots || typeof bots !== "object" || Array.isArray(bots)) {
+    throw new Error("invalid daily token usage bots map");
+  }
+  const valid: Record<string, DailyUsageSnapshot[]> = {};
+  for (const [botId, value] of Object.entries(bots)) {
+    if (
+      !Array.isArray(value)
+      || !value.every(isSnapshot)
+      || value.some((snapshot) => snapshot.botId !== botId)
+    ) {
+      throw new Error(`invalid daily token usage snapshots for bot ${botId}`);
+    }
+    if (value.length > 0) {
+      valid[botId] = value;
+    }
+  }
+  const sources = (parsed as { sources?: UsageFile["sources"] }).sources;
+  if (sources !== undefined) {
+    if (!sources || typeof sources !== "object" || Array.isArray(sources)) throw new Error("Invalid usage sources");
+    for (const entries of Object.values(sources)) {
+      if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("Invalid usage source map");
+      for (const [sourceKey, cursor] of Object.entries(entries)) {
+        if (!sourceKey || sourceKey.length > 256 || !cursor || !Array.isArray(cursor.ranges) || !cursor.ranges.every((range) => Array.isArray(range) && range.length === 2 && range.every((index) => Number.isSafeInteger(index) && index >= 0) && range[0] <= range[1]) || typeof cursor.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(cursor.day)) throw new Error("Invalid usage source cursor");
+      }
+    }
+  }
+  return { version: 1, bots: valid, ...(sources ? { sources } : {}) };
+}
+
 export class DailyTokenUsageStore {
   private tail: Promise<void> = Promise.resolve();
   private loaded = false;
@@ -391,6 +426,8 @@ export class DailyTokenUsageStore {
   private pendingBatch: QueuedUsageWrite[] | null = null;
   private data: UsageFile = { version: 1, bots: {} };
   private readonly filePath: string;
+  private readonly legacyFilePath?: string;
+  private readonly includeLegacyBot?: (botId: string) => boolean;
   private readonly resolveTimeZone: () => string;
 
   constructor(
@@ -398,10 +435,21 @@ export class DailyTokenUsageStore {
     private readonly now: () => Date = () => new Date(),
     timeZone: string | (() => string) = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
     fileName = "daily-token-usage.json",
+    options?: {
+      legacyDir?: string;
+      includeLegacyBot?: (botId: string) => boolean;
+    },
   ) {
     this.resolveTimeZone = typeof timeZone === "string" ? () => timeZone : timeZone;
     void this.timeZone;
     this.filePath = join(workingDirectoryBase, ".telemetry", fileName);
+    if (options?.legacyDir) {
+      const legacyPath = join(options.legacyDir, ".telemetry", fileName);
+      if (resolve(legacyPath) !== resolve(this.filePath)) {
+        this.legacyFilePath = legacyPath;
+        this.includeLegacyBot = options.includeLegacyBot;
+      }
+    }
   }
 
   get timeZone(): string {
@@ -706,44 +754,38 @@ export class DailyTokenUsageStore {
       ) {
         throw error;
       }
-      this.data = { version: 1, bots: {} };
-      this.loaded = true;
+      await this.seedFromLegacy();
       return;
     }
 
-    const parsed = JSON.parse(source) as unknown;
-    if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) {
-      throw new Error("invalid daily token usage file version");
-    }
-    const bots = (parsed as { bots?: unknown }).bots;
-    if (!bots || typeof bots !== "object" || Array.isArray(bots)) {
-      throw new Error("invalid daily token usage bots map");
-    }
-    const valid: Record<string, DailyUsageSnapshot[]> = {};
-    for (const [botId, value] of Object.entries(bots)) {
-      if (
-        !Array.isArray(value)
-        || !value.every(isSnapshot)
-        || value.some((snapshot) => snapshot.botId !== botId)
-      ) {
-        throw new Error(`invalid daily token usage snapshots for bot ${botId}`);
-      }
-      if (value.length > 0) {
-        valid[botId] = value;
-      }
-    }
-    const sources = (parsed as { sources?: UsageFile["sources"] }).sources;
-    if (sources !== undefined) {
-      if (!sources || typeof sources !== "object" || Array.isArray(sources)) throw new Error("Invalid usage sources");
-      for (const entries of Object.values(sources)) {
-        if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("Invalid usage source map");
-        for (const [source, cursor] of Object.entries(entries)) {
-          if (!source || source.length > 256 || !cursor || !Array.isArray(cursor.ranges) || !cursor.ranges.every((range) => Array.isArray(range) && range.length === 2 && range.every((index) => Number.isSafeInteger(index) && index >= 0) && range[0] <= range[1]) || typeof cursor.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(cursor.day)) throw new Error("Invalid usage source cursor");
-        }
-      }
-    }
-    this.data = { version: 1, bots: valid, ...(sources ? { sources } : {}) };
+    this.data = parseUsageFile(source);
     this.loaded = true;
+  }
+
+  private async seedFromLegacy(): Promise<void> {
+    this.data = { version: 1, bots: {} };
+    this.loaded = true;
+    if (!this.legacyFilePath) return;
+
+    let parsed: UsageFile;
+    try {
+      parsed = parseUsageFile(await readFile(this.legacyFilePath, "utf8"));
+    } catch {
+      return;
+    }
+
+    const filter = this.includeLegacyBot;
+    const bots = Object.fromEntries(
+      Object.entries(parsed.bots).filter(([botId]) => !filter || filter(botId)),
+    );
+    const filteredSources = parsed.sources
+      ? Object.fromEntries(Object.entries(parsed.sources).filter(([botId]) => !filter || filter(botId)))
+      : undefined;
+    const sources = filteredSources && Object.keys(filteredSources).length > 0 ? filteredSources : undefined;
+    this.data = { version: 1, bots, ...(sources ? { sources } : {}) };
+    if (Object.keys(bots).length > 0) {
+      await this.persist().catch(() => {});
+    }
   }
 
   private prune(at: Date, timeZone: string): boolean {

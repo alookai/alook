@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostAgentActivity } from "@alook/shared";
@@ -679,5 +679,127 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       state: "idle",
       clones: [],
     }));
+  });
+});
+
+describe("daemon-telemetry per-machine isolation and legacy migration", () => {
+  it("inherits only owned bots and work-thread history on upgrade, rejects traversal keys, and isolates 0-bot siblings", async () => {
+    const base = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-legacy-"));
+    dirs.push(base);
+    const machineA = join(base, "daemons", "machine-a");
+    const machineB = join(base, "daemons", "machine-b");
+    const machineCorrupt = join(base, "daemons", "machine-corrupt");
+    mkdirSync(join(base, "daemons", "escape"), { recursive: true });
+    mkdirSync(join(machineA, "vouchers", "bot-a"), { recursive: true });
+    mkdirSync(join(machineA, "work_threads"), { recursive: true });
+    mkdirSync(machineB, { recursive: true });
+    mkdirSync(machineCorrupt, { recursive: true });
+
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const legacyTelemetryDir = join(base, ".telemetry");
+    mkdirSync(legacyTelemetryDir, { recursive: true });
+    const legacyBotFile = join(legacyTelemetryDir, "daily-token-usage.json");
+    const legacyWtFile = join(legacyTelemetryDir, "work-thread-daily-token-usage.json");
+    writeFileSync(legacyBotFile, JSON.stringify({
+      version: 1,
+      bots: {
+        "bot-a": [{ botId: "bot-a", day: today, metrics: { input: 120, output: 30, cache: 5 } }],
+        "bot-b": [{ botId: "bot-b", day: today, metrics: { input: 999, output: 88, cache: 7 } }],
+        "../escape": [{ botId: "../escape", day: today, metrics: { input: 777, output: 66, cache: 5 } }],
+      },
+      sources: {
+        "bot-a": { "src-a": { ranges: [[0, 0]], day: today } },
+        "bot-b": { "src-b": { ranges: [[0, 0]], day: today } },
+        "../escape": { "src-esc": { ranges: [[0, 0]], day: today } },
+      },
+    }), "utf8");
+    writeFileSync(legacyWtFile, JSON.stringify({
+      version: 1,
+      bots: {
+        work_threads: [{ botId: "work_threads", day: today, metrics: { input: 500, output: 100, cache: 20 } }],
+      },
+    }), "utf8");
+    const legacyBotBefore = readFileSync(legacyBotFile, "utf8");
+    const legacyWtBefore = readFileSync(legacyWtFile, "utf8");
+
+    const build = (telemetryDir: string, reportMachineTelemetry = vi.fn(() => true)) => {
+      const telemetry = createDaemonTelemetry({
+        opts: { runtimeReport: [], providerQuotaReader: async () => null },
+        workingDirectoryBase: base,
+        telemetryDir,
+        legacyTelemetryDir: base,
+        log: createLogger({ header: "test-telemetry-migration" }),
+        isStopping: () => false,
+        getManager: () => ({
+          agentActivity: () => "idle",
+          agentBackendId: () => "claude",
+          agentCurrentModel: () => "claude-opus-4-6",
+          modelReportFor: () => undefined,
+          liveAgentActivities: () => [],
+        } as never),
+        getChannel: () => ({
+          status: "open",
+          reportMachineTelemetry,
+          reportAgentActivity: vi.fn(async () => {}),
+        } as never),
+        getRouter: () => null,
+      });
+      return { telemetry, reportMachineTelemetry };
+    };
+
+    const a = build(machineA);
+    expect(a.telemetry.workThreadDailyUsage.hasAnyUsage()).toBe(true);
+    const activitiesA = await a.telemetry.resyncActivities();
+    expect(activitiesA.map((x) => x.agentId)).toEqual(["bot-a"]);
+    expect(activitiesA[0]?.dailyUsage).toEqual([
+      expect.objectContaining({ botId: "bot-a", day: today, metrics: { input: 120, output: 30, cache: 5 } }),
+    ]);
+    a.telemetry.reportWorkThreadUsage();
+    await vi.waitFor(() => expect(a.reportMachineTelemetry).toHaveBeenCalledTimes(1));
+    expect(a.reportMachineTelemetry).toHaveBeenCalledWith(expect.objectContaining({
+      workThreadUsage: [expect.objectContaining({ day: today, metrics: { input: 500, output: 100, cache: 20 } })],
+    }));
+    expect(existsSync(join(machineA, ".telemetry", "daily-token-usage.json"))).toBe(true);
+    expect(existsSync(join(machineA, ".telemetry", "work-thread-daily-token-usage.json"))).toBe(true);
+    expect(readFileSync(legacyBotFile, "utf8")).toBe(legacyBotBefore);
+    expect(readFileSync(legacyWtFile, "utf8")).toBe(legacyWtBefore);
+
+    const b = build(machineB);
+    expect(b.telemetry.workThreadDailyUsage.hasAnyUsage()).toBe(false);
+    expect(await b.telemetry.resyncActivities()).toEqual([]);
+    b.telemetry.reportWorkThreadUsage();
+    await b.telemetry.sealAndDrain();
+    expect(b.reportMachineTelemetry).not.toHaveBeenCalled();
+    expect(existsSync(join(machineB, ".telemetry"))).toBe(false);
+
+    writeFileSync(legacyBotFile, "{corrupt", "utf8");
+    writeFileSync(legacyWtFile, "{corrupt", "utf8");
+
+    const aRestarted = build(machineA);
+    expect((await aRestarted.telemetry.resyncActivities()).map((x) => x.agentId)).toEqual(["bot-a"]);
+    expect((await aRestarted.telemetry.workThreadDailyUsage.snapshots())[0]?.metrics).toEqual({
+      input: 500,
+      output: 100,
+      cache: 20,
+    });
+
+    mkdirSync(join(machineCorrupt, "work_threads"), { recursive: true });
+    const corrupt = build(machineCorrupt);
+    expect(await corrupt.telemetry.resyncActivities()).toEqual([]);
+    corrupt.telemetry.reportWorkThreadUsage();
+    await corrupt.telemetry.sealAndDrain();
+    expect(corrupt.reportMachineTelemetry).not.toHaveBeenCalled();
+    await corrupt.telemetry.dailyTokenUsage.record("bot-fresh", { input: 10, output: 4, cache: 1 });
+    expect((await corrupt.telemetry.dailyTokenUsage.snapshots("bot-fresh"))[0]?.metrics).toEqual({
+      input: 10,
+      output: 4,
+      cache: 1,
+    });
   });
 });

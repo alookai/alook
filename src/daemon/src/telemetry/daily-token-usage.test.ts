@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -764,5 +765,57 @@ describe("DailyTokenUsageStore active runtime tracking", () => {
       metrics: { input: 10, output: 1, cache: 0 },
     }]);
     expect((await store.snapshots("bot-fifo"))[0]?.metrics).toEqual({ input: 30, output: 3, cache: 0 });
+  });
+
+  it("seeds only matching bots and source cursors from legacyDir, insulates on disk immediately, and handles empty or corrupt legacy files", async () => {
+    const base = mkdtempSync(join(tmpdir(), "alook-daily-usage-legacy-"));
+    roots.push(base);
+    const machineA = join(base, "daemons", "machine-a");
+    const machineB = join(base, "daemons", "machine-b");
+    const machineCorrupt = join(base, "daemons", "machine-corrupt");
+    const now = new Date("2026-12-19T12:00:00Z");
+
+    const legacy = new DailyTokenUsageStore(base, () => now, "UTC");
+    await legacy.record("bot-a", delta(100, 20, 5), { source: "src-a", index: 0, occurredAt: now.toISOString() });
+    await legacy.record("bot-b", delta(400, 80, 10), { source: "src-b", index: 0, occurredAt: now.toISOString() });
+    const legacyFile = join(base, ".telemetry", "daily-token-usage.json");
+    const legacyBefore = readFileSync(legacyFile, "utf8");
+
+    const storeA = new DailyTokenUsageStore(machineA, () => now, "UTC", undefined, {
+      legacyDir: base,
+      includeLegacyBot: (botId) => botId === "bot-a",
+    });
+    expect(await storeA.trackedBotIds()).toEqual(["bot-a"]);
+    expect((await storeA.snapshots("bot-a"))[0]?.metrics).toEqual({ input: 100, output: 20, cache: 5 });
+    expect(await storeA.snapshots("bot-b")).toEqual([]);
+    expect(readFileSync(legacyFile, "utf8")).toBe(legacyBefore);
+
+    const machineAFile = join(machineA, ".telemetry", "daily-token-usage.json");
+    expect(existsSync(machineAFile)).toBe(true);
+    await storeA.record("bot-a", delta(100, 20, 5), { source: "src-a", index: 0, occurredAt: now.toISOString() });
+    expect((await storeA.snapshots("bot-a"))[0]?.metrics).toEqual({ input: 100, output: 20, cache: 5 });
+
+    const storeB = new DailyTokenUsageStore(machineB, () => now, "UTC", undefined, {
+      legacyDir: base,
+      includeLegacyBot: () => false,
+    });
+    expect(await storeB.trackedBotIds()).toEqual([]);
+    expect(existsSync(join(machineB, ".telemetry"))).toBe(false);
+
+    writeFileSync(legacyFile, "{corrupt-legacy", "utf8");
+
+    const restartedA = new DailyTokenUsageStore(machineA, () => now, "UTC", undefined, {
+      legacyDir: base,
+      includeLegacyBot: (botId) => botId === "bot-a",
+    });
+    expect((await restartedA.snapshots("bot-a"))[0]?.metrics).toEqual({ input: 100, output: 20, cache: 5 });
+
+    const storeCorrupt = new DailyTokenUsageStore(machineCorrupt, () => now, "UTC", undefined, {
+      legacyDir: base,
+      includeLegacyBot: () => true,
+    });
+    expect(await storeCorrupt.trackedBotIds()).toEqual([]);
+    await storeCorrupt.record("bot-c", delta(7, 3, 1));
+    expect((await storeCorrupt.snapshots("bot-c"))[0]?.metrics).toEqual({ input: 7, output: 3, cache: 1 });
   });
 });

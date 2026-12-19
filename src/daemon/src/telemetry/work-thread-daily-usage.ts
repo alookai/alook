@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { TokenUsageDelta, TokenUsageIdentity } from "@alook/agent-driver";
 import type { WorkThreadDailyUsageSnapshot } from "@alook/shared";
 import {
@@ -24,15 +24,39 @@ export function fingerprintWorkThreadUsageWindow(window: WorkThreadUsageWindow):
 export class WorkThreadDailyUsageStore {
   private readonly store: DailyTokenUsageStore;
   private readonly filePath: string;
+  private readonly legacyFilePath?: string;
+  private readonly includeLegacy?: () => boolean;
   private hasRecorded = false;
 
   constructor(
     workingDirectoryBase: string,
     now: () => Date = () => new Date(),
     timeZone: string | (() => string) = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    options?: {
+      legacyDir?: string;
+      includeLegacy?: () => boolean;
+    },
   ) {
     this.filePath = join(workingDirectoryBase, ".telemetry", WORK_THREAD_USAGE_FILE);
-    this.store = new DailyTokenUsageStore(workingDirectoryBase, now, timeZone, WORK_THREAD_USAGE_FILE);
+    if (options?.legacyDir) {
+      const legacyPath = join(options.legacyDir, ".telemetry", WORK_THREAD_USAGE_FILE);
+      if (resolve(legacyPath) !== resolve(this.filePath)) {
+        this.legacyFilePath = legacyPath;
+        this.includeLegacy = options.includeLegacy;
+      }
+    }
+    this.store = new DailyTokenUsageStore(
+      workingDirectoryBase,
+      now,
+      timeZone,
+      WORK_THREAD_USAGE_FILE,
+      options?.legacyDir
+        ? {
+          legacyDir: options.legacyDir,
+          includeLegacyBot: options.includeLegacy ? () => options.includeLegacy!() : undefined,
+        }
+        : undefined,
+    );
   }
 
   get timeZone(): string {
@@ -40,7 +64,13 @@ export class WorkThreadDailyUsageStore {
   }
 
   hasAnyUsage(): boolean {
-    return this.hasRecorded || existsSync(this.filePath);
+    return this.hasRecorded
+      || existsSync(this.filePath)
+      || (
+        this.legacyFilePath !== undefined
+        && (this.includeLegacy?.() ?? true)
+        && existsSync(this.legacyFilePath)
+      );
   }
 
   record(
