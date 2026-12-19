@@ -82,8 +82,15 @@ describe("AgentRulesConverterPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Lint & Auto-Fix" }))
     expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(6)
 
-    // 390px code wrapping & 6 visible FAQs + 3 JSON-LD schemas
+    // 390px code wrapping, canonical official spec URLs, & 6 visible FAQs + 3 JSON-LD schemas
     for (const faq of AGENT_RULES_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
+    const externalHrefs = Array.from(container.querySelectorAll("a[href^='https://']")).map((a) => a.getAttribute("href"))
+    expect(externalHrefs).toContain("https://agents.md/")
+    expect(externalHrefs).toContain("https://code.claude.com/docs/en/memory")
+    expect(externalHrefs).toContain("https://cursor.com/docs/context/rules")
+    expect(externalHrefs).toContain("https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot")
+    expect(externalHrefs).not.toContain("https://docs.cursor.com/context/rules")
+    expect(externalHrefs).not.toContain("https://docs.anthropic.com/en/docs/claude-code/memory")
     const mdcCode = Array.from(container.querySelectorAll("code")).find((n) => n.textContent === ".cursor/rules/*.mdc")
     expect(mdcCode?.closest("div")).toHaveClass("wrap-anywhere", "[&_code]:wrap-anywhere")
 
