@@ -310,6 +310,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log.warn("local clones soft-delete startup sweep failed");
   }
 
+  const memoryTurnTracker = createMemoryTurnTracker({
+    workdirFor,
+    pii: localPiiStore,
+    emitBotAuditEvent,
+    isStopping: () => stopping,
+    log,
+  });
+
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
     ownerUserId: opts.ownerUserId,
@@ -321,6 +329,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localSelfUploadCache,
     inboxAckBeacons,
     timeline,
+    memoryTurnTracker,
     workdirFor,
     log,
     hasBot: botSync.hasBot,
@@ -390,13 +399,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getFollowWatchdog: () => followSync.getWatchdog(),
   });
   prepareUnreadDeliveryRef = prepareUnreadDelivery;
-
-  const memoryTurnTracker = createMemoryTurnTracker({
-    workdirFor,
-    pii: localPiiStore,
-    emitBotAuditEvent,
-    log,
-  });
 
   const manager = new AgentProcessManager(createDaemonManagerOptions({
     opts,

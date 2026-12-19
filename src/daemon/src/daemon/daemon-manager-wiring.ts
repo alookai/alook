@@ -255,6 +255,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
+      deps.memoryTurnTracker?.clearAgent(agentId);
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,

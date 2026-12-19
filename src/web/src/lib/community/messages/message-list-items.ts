@@ -136,9 +136,10 @@ function flushMutedEventRun(
   items: FlatItem[],
   run: MutedEventFlatItem[],
   expandedPrivateEventGroups?: ReadonlySet<string>,
+  disablePrivateEventFolding = false,
 ) {
   if (run.length === 0) return
-  if (run.length < PRIVATE_EVENT_FOLD_THRESHOLD) {
+  if (disablePrivateEventFolding || run.length < PRIVATE_EVENT_FOLD_THRESHOLD) {
     items.push(...run)
     run.length = 0
     return
@@ -146,7 +147,10 @@ function flushMutedEventRun(
   const first = run[0]!
   const groupId = first.kind === "private_event" ? first.event.id : `sys:${first.m.id}`
   const hiddenCount = run.length - PRIVATE_EVENT_VISIBLE_TAIL
-  const expanded = Boolean(expandedPrivateEventGroups?.has(groupId))
+  const expanded = Boolean(
+    expandedPrivateEventGroups?.has(groupId)
+    || run.some((item) => item.kind === "message" && expandedPrivateEventGroups?.has(`sys:${item.m.id}`)),
+  )
   items.push({
     kind: "private_event_fold",
     key: `private-event-fold:${groupId}`,
@@ -254,6 +258,7 @@ export function flattenMessageItems(
   hasMoreNewer = false,
   expandedBotErrorGroups?: ReadonlySet<string>,
   unfoldableMessageIds?: ReadonlySet<string>,
+  disablePrivateEventFolding = false,
 ): FlatItem[] {
   const scopedEvents = selectWindowPrivateEvents(messages, privateEvents, hasMoreOlder, hasMoreNewer)
   const items: FlatItem[] = []
@@ -489,7 +494,7 @@ export function flattenMessageItems(
     const showDateDivider = !!(curDate && curDate !== prevDate)
     const joinsRun = mutedEventRun.length > 0 && !showDateDivider
     if (!joinsRun) {
-      flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+      flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
     }
     if (showDateDivider) {
       items.push({
@@ -550,7 +555,7 @@ export function flattenMessageItems(
     }
 
     if (m.deletedAt && m.thread) {
-      flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+      flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
       flushBotErrorRun(m.id === newDividerBefore)
       emitMessage(m, { forceUngrouped: true })
       prevChat = null
@@ -573,7 +578,7 @@ export function flattenMessageItems(
       const isNewDivider = m.id === newDividerBefore
       const joinsRun = mutedEventRun.length > 0 && !showDateDivider && !isNewDivider
       if (!joinsRun) {
-        flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+        flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
       }
       if (showDateDivider || isNewDivider) {
         items.push({
@@ -606,7 +611,7 @@ export function flattenMessageItems(
       continue
     }
 
-    flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+    flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
 
     if (isFoldableBotErrorMessage(m, unfoldableMessageIds)) {
       const joinsErrorRun = botErrorRun.length > 0
@@ -629,7 +634,7 @@ export function flattenMessageItems(
     pushPrivateEvent(scopedEvents[eventIndex]!)
     eventIndex += 1
   }
-  flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+  flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
 
   if ((messages.length > 0 || scopedEvents.length > 0) && showNewerLoading) {
     items.push({ kind: "trailing", key: "rail:trailing" })

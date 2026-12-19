@@ -783,9 +783,6 @@ export const AuditLogErrorPayloadSchema = z.object({
 });
 export type AuditLogErrorPayload = z.infer<typeof AuditLogErrorPayloadSchema>;
 
-export const AuditLogMemoryUpdatedPayloadSchema = BotMemoryUpdatePayloadSchema;
-export type AuditLogMemoryUpdatedPayload = z.infer<typeof AuditLogMemoryUpdatedPayloadSchema>;
-
 export const BotAuditEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cli_invocation"), payload: AuditLogCliInvocationPayloadSchema }),
   z.object({ kind: z.literal("tool_call"), payload: AuditLogToolCallPayloadSchema }),
@@ -797,7 +794,7 @@ export const BotAuditEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("nap"), payload: AuditLogNapPayloadSchema }),
   z.object({ kind: z.literal("model_changed"), payload: AuditLogModelChangedPayloadSchema }),
   z.object({ kind: z.literal("provider_changed"), payload: AuditLogProviderChangedPayloadSchema }),
-  z.object({ kind: z.literal("memory_updated"), payload: AuditLogMemoryUpdatedPayloadSchema }),
+  z.object({ kind: z.literal("memory_updated"), payload: BotMemoryUpdatePayloadSchema }),
   z.object({ kind: z.literal("error"), payload: AuditLogErrorPayloadSchema }),
 ]);
 export type BotAuditEvent = z.infer<typeof BotAuditEventSchema>;
@@ -813,7 +810,6 @@ export const BotAuditEventKindSchema = z.enum([
   "nap",
   "model_changed",
   "provider_changed",
-  "memory_updated",
   "error",
 ]);
 export type BotAuditEventKind = z.infer<typeof BotAuditEventKindSchema>;

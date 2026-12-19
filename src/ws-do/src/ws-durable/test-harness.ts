@@ -136,6 +136,8 @@ export const mockCreateMessage = vi.fn<(db: unknown, data: any) => Promise<{ id:
     content: data.content ?? "",
     createdAt: "2026-09-09T06:00:00.000Z",
   }))
+export const mockGetMessageByAuthorAndNonce = vi.fn<(db: unknown, authorId: string, nonce: string) => Promise<{ id: string; seq: number } | null>>()
+  .mockResolvedValue(null)
 export const mockGetResourceProfiles = vi.fn<(db: unknown, userIds: readonly string[]) => Promise<Array<{ id: string; name: string; discriminator: string; avatar: string | null; avatarVersion: number }>>>()
   .mockResolvedValue([])
 export const mockGetDMPeer = vi.fn()
@@ -376,6 +378,7 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityMessage: {
         createMessage: (...a: [unknown, any]) => mockCreateMessage(...a),
+        getMessageByAuthorAndNonce: (...a: [unknown, string, string]) => mockGetMessageByAuthorAndNonce(...a),
       },
       communityBot: {
         listBotsForMachine: (...a: [unknown, string]) => mockListBotsForMachine(...a),
@@ -489,6 +492,7 @@ export function resetHarness() {
     mockClearBotActivityPresetsOnDisconnect.mockResolvedValue([])
     mockListRunningWorkThreadsForOwner.mockReset().mockResolvedValue([])
     mockGetUserInternal.mockResolvedValue(null)
+    mockGetMessageByAuthorAndNonce.mockReset().mockResolvedValue(null)
     // Non-thread default so typing uses the shared resolver path; the
     // thread-typing test overrides this.
     mockGetChannelType.mockResolvedValue("text")

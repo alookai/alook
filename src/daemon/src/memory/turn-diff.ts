@@ -23,7 +23,8 @@ const MEMORY_FILE_NAME = "memory.md";
 const EXPERIENCES_DIR_NAME = "experiences";
 const MAX_MEMORY_READ_BYTES = 64 * 1024;
 const MAX_EXPERIENCE_HASH_BYTES = 256 * 1024;
-const MAX_LCS_CELLS = 250_000;
+const MAX_EXPERIENCE_SCAN_FILES = 4096;
+const DEFAULT_MAX_LCS_CELLS = 250_000;
 const SECTION_HEADING_RE = /^##\s+(.+?)\s*$/;
 
 export interface BotMemorySnapshot {
@@ -39,9 +40,10 @@ function sha256(value: string | Buffer): string {
 function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buffer; size: number } | null {
   let fd: number | null = null;
   try {
-    const stat = fs.lstatSync(filePath);
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+    fd = fs.openSync(filePath, flags);
+    const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const target = Math.min(stat.size, maxBytes);
     const buf = Buffer.alloc(target);
     let offset = 0;
@@ -65,26 +67,24 @@ function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buff
 }
 
 export function snapshotBotMemory(workdir: string): BotMemorySnapshot {
-  const memoryFile = readRegularFileBounded(path.join(workdir, MEMORY_FILE_NAME), MAX_MEMORY_READ_BYTES);
+  const rawMemory = readRegularFileBounded(path.join(workdir, MEMORY_FILE_NAME), MAX_MEMORY_READ_BYTES);
+  const memoryFile = rawMemory && !rawMemory.buf.includes(0) ? rawMemory : null;
   const memoryHash = memoryFile ? sha256(memoryFile.buf) : null;
   const memoryText = memoryFile ? memoryFile.buf.toString("utf8") : "";
 
   const experiences = new Map<string, string>();
   const expDir = path.join(workdir, EXPERIENCES_DIR_NAME);
   try {
-    const dirStat = fs.lstatSync(expDir);
-    if (dirStat.isDirectory()) {
+    if (fs.lstatSync(expDir).isDirectory()) {
       const entries = fs.readdirSync(expDir)
         .filter((name) => name.endsWith(".md"))
         .sort()
-        .slice(0, BOT_MEMORY_MAX_EXPERIENCES);
+        .slice(0, MAX_EXPERIENCE_SCAN_FILES);
       for (const name of entries) {
         const relPath = `${EXPERIENCES_DIR_NAME}/${name}`;
         if (relPath.length > BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH) continue;
         const expFile = readRegularFileBounded(path.join(expDir, name), MAX_EXPERIENCE_HASH_BYTES);
-        if (!expFile) continue;
-        const hash = sha256(`${expFile.size}:${sha256(expFile.buf)}`);
-        experiences.set(relPath, hash);
+        if (expFile) experiences.set(relPath, sha256(`${expFile.size}:${sha256(expFile.buf)}`));
       }
     }
   } catch {
@@ -116,85 +116,83 @@ function parseSections(text: string): Map<string, string[]> {
   return sections;
 }
 
-function diffLines(before: readonly string[], after: readonly string[]): BotMemoryLineChange[] {
-  const n = before.length;
-  const m = after.length;
-  if (n === 0) return after.map((text) => ({ op: "added", text }));
-  if (m === 0) return before.map((text) => ({ op: "removed", text }));
+function unmatchedLines(
+  source: readonly string[],
+  against: readonly string[],
+  op: BotMemoryLineChange["op"],
+): BotMemoryLineChange[] {
+  const counts = new Map<string, number>();
+  for (const line of against) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const out: BotMemoryLineChange[] = [];
+  for (const line of source) {
+    const remaining = counts.get(line) ?? 0;
+    if (remaining > 0) counts.set(line, remaining - 1);
+    else out.push({ op, text: line });
+  }
+  return out;
+}
 
-  if (n * m <= MAX_LCS_CELLS) {
-    const dp = new Uint32Array((n + 1) * (m + 1));
-    const cols = m + 1;
-    for (let i = n - 1; i >= 0; i -= 1) {
-      const rowOffset = i * cols;
-      const nextRowOffset = (i + 1) * cols;
-      for (let j = m - 1; j >= 0; j -= 1) {
-        dp[rowOffset + j] = before[i] === after[j]
-          ? dp[nextRowOffset + j + 1]! + 1
-          : Math.max(dp[nextRowOffset + j]!, dp[rowOffset + j + 1]!);
-      }
+function diffLines(
+  before: readonly string[],
+  after: readonly string[],
+  maxLcsCells = DEFAULT_MAX_LCS_CELLS,
+): BotMemoryLineChange[] {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  const left = before.slice(start, endBefore);
+  const right = after.slice(start, endAfter);
+  const n = left.length;
+  const m = right.length;
+  if (n === 0) return right.map((text) => ({ op: "added", text }));
+  if (m === 0) return left.map((text) => ({ op: "removed", text }));
+  if (n * m > maxLcsCells) {
+    return [...unmatchedLines(left, right, "removed"), ...unmatchedLines(right, left, "added")];
+  }
+
+  const cols = m + 1;
+  const dp = new Uint32Array((n + 1) * cols);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i * cols + j] = left[i] === right[j]
+        ? dp[(i + 1) * cols + j + 1]! + 1
+        : Math.max(dp[(i + 1) * cols + j]!, dp[i * cols + j + 1]!);
     }
-    const changes: BotMemoryLineChange[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-      if (before[i] === after[j]) {
-        i += 1;
-        j += 1;
-      } else if (dp[(i + 1) * cols + j]! >= dp[i * cols + j + 1]!) {
-        changes.push({ op: "removed", text: before[i]! });
-        i += 1;
-      } else {
-        changes.push({ op: "added", text: after[j]! });
-        j += 1;
-      }
-    }
-    while (i < n) {
-      changes.push({ op: "removed", text: before[i]! });
+  }
+  const changes: BotMemoryLineChange[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (left[i] === right[j]) {
       i += 1;
-    }
-    while (j < m) {
-      changes.push({ op: "added", text: after[j]! });
       j += 1;
+    } else if (dp[(i + 1) * cols + j]! >= dp[i * cols + j + 1]!) {
+      changes.push({ op: "removed", text: left[i++]! });
+    } else {
+      changes.push({ op: "added", text: right[j++]! });
     }
-    return changes;
   }
-
-  // Linear fallback for unusually large sections.
-  const afterCounts = new Map<string, number>();
-  for (const line of after) afterCounts.set(line, (afterCounts.get(line) ?? 0) + 1);
-  const removed: BotMemoryLineChange[] = [];
-  for (const line of before) {
-    const count = afterCounts.get(line) ?? 0;
-    if (count > 0) afterCounts.set(line, count - 1);
-    else removed.push({ op: "removed", text: line });
-  }
-  const beforeCounts = new Map<string, number>();
-  for (const line of before) beforeCounts.set(line, (beforeCounts.get(line) ?? 0) + 1);
-  const added: BotMemoryLineChange[] = [];
-  for (const line of after) {
-    const count = beforeCounts.get(line) ?? 0;
-    if (count > 0) beforeCounts.set(line, count - 1);
-    else added.push({ op: "added", text: line });
-  }
-  return [...removed, ...added];
+  while (i < n) changes.push({ op: "removed", text: left[i++]! });
+  while (j < m) changes.push({ op: "added", text: right[j++]! });
+  return changes;
 }
 
 function truncateLine(text: string): string {
-  if (text.length <= BOT_MEMORY_LINE_MAX_LENGTH) return text;
-  return `${text.slice(0, BOT_MEMORY_LINE_MAX_LENGTH - 1).trimEnd()}…`;
+  return text.length <= BOT_MEMORY_LINE_MAX_LENGTH
+    ? text
+    : `${text.slice(0, BOT_MEMORY_LINE_MAX_LENGTH - 1).trimEnd()}…`;
 }
 
 function diffMemorySnapshots(
   before: BotMemorySnapshot,
   after: BotMemorySnapshot,
-): {
-  memoryChanged: boolean;
-  addedLines: number;
-  removedLines: number;
-  sections: BotMemorySectionChange[];
-  experiences: BotMemoryExperienceChange[];
-} | null {
+  maxLcsCells?: number,
+) {
   const sections: BotMemorySectionChange[] = [];
   let addedLines = 0;
   let removedLines = 0;
@@ -202,13 +200,9 @@ function diffMemorySnapshots(
   if (before.memoryHash !== after.memoryHash) {
     const beforeSections = parseSections(before.memoryText);
     const afterSections = parseSections(after.memoryText);
-    const sectionOrder: string[] = [];
-    for (const key of afterSections.keys()) sectionOrder.push(key);
-    for (const key of beforeSections.keys()) {
-      if (!afterSections.has(key)) sectionOrder.push(key);
-    }
+    const sectionOrder = [...new Set([...afterSections.keys(), ...beforeSections.keys()])];
     for (const section of sectionOrder) {
-      const changes = diffLines(beforeSections.get(section) ?? [], afterSections.get(section) ?? []);
+      const changes = diffLines(beforeSections.get(section) ?? [], afterSections.get(section) ?? [], maxLcsCells);
       if (changes.length === 0) continue;
       for (const change of changes) {
         if (change.op === "added") addedLines += 1;
@@ -219,28 +213,27 @@ function diffMemorySnapshots(
   }
 
   const experiences: BotMemoryExperienceChange[] = [];
-  const allExpPaths = new Set([...before.experiences.keys(), ...after.experiences.keys()]);
-  for (const expPath of [...allExpPaths].sort()) {
+  for (const expPath of [...new Set([...before.experiences.keys(), ...after.experiences.keys()])].sort()) {
     const prevHash = before.experiences.get(expPath);
     const nextHash = after.experiences.get(expPath);
-    if (prevHash === undefined && nextHash !== undefined) {
-      experiences.push({ path: expPath, op: "added" });
-    } else if (prevHash !== undefined && nextHash === undefined) {
-      experiences.push({ path: expPath, op: "deleted" });
-    } else if (prevHash !== nextHash) {
-      experiences.push({ path: expPath, op: "modified" });
-    }
+    if (prevHash === nextHash) continue;
+    const scrubbedPath = scrubAuditSecrets(expPath).trim().slice(0, BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH);
+    if (!scrubbedPath) continue;
+    experiences.push({
+      path: scrubbedPath,
+      op: prevHash === undefined ? "added" : nextHash === undefined ? "deleted" : "modified",
+    });
   }
 
   const memoryChanged = addedLines > 0 || removedLines > 0;
   if (!memoryChanged && experiences.length === 0) return null;
-
   return {
     memoryChanged,
     addedLines,
     removedLines,
     sections,
     experiences: experiences.slice(0, BOT_MEMORY_MAX_EXPERIENCES),
+    experiencesTruncated: experiences.length > BOT_MEMORY_MAX_EXPERIENCES,
   };
 }
 
@@ -248,11 +241,22 @@ function fitPayloadToByteBudget(base: {
   memoryChanged: boolean;
   addedLines: number;
   removedLines: number;
+  piiFiltered: boolean;
+  initialTruncated: boolean;
   sections: BotMemorySectionChange[];
   experiences: BotMemoryExperienceChange[];
 }): BotMemoryUpdatePayload {
   const experiences = base.experiences.length > 0 ? base.experiences : undefined;
-  let truncated = false;
+  const shell: BotMemoryUpdatePayload = {
+    memoryChanged: base.memoryChanged,
+    addedLines: base.addedLines,
+    removedLines: base.removedLines,
+    ...(base.piiFiltered ? { piiFiltered: true } : {}),
+    ...(experiences ? { experiences } : {}),
+  };
+  const reserveBytes = Buffer.byteLength(JSON.stringify({ ...shell, truncated: true, sections: [] }), "utf8");
+  let usedBytes = reserveBytes;
+  let truncated = base.initialTruncated;
   const boundedSections: BotMemorySectionChange[] = [];
 
   for (const section of base.sections) {
@@ -261,7 +265,10 @@ function fitPayloadToByteBudget(base: {
       break;
     }
     const heading = scrubAuditSecrets(section.section).trim().slice(0, BOT_MEMORY_SECTION_MAX_LENGTH) || "Memory";
+    const sectionHeaderBytes = Buffer.byteLength(JSON.stringify({ section: heading, changes: [] }), "utf8") + 1;
     const keptChanges: BotMemoryLineChange[] = [];
+    let sectionBytes = sectionHeaderBytes;
+
     for (const change of section.changes) {
       if (keptChanges.length >= BOT_MEMORY_MAX_LINES_PER_SECTION) {
         truncated = true;
@@ -269,34 +276,26 @@ function fitPayloadToByteBudget(base: {
       }
       const cleaned = truncateLine(scrubAuditSecrets(change.text));
       if (!cleaned) continue;
-      keptChanges.push({ op: change.op, text: cleaned });
-      const candidate: BotMemoryUpdatePayload = {
-        memoryChanged: base.memoryChanged,
-        addedLines: base.addedLines,
-        removedLines: base.removedLines,
-        ...(truncated ? { truncated: true } : {}),
-        sections: [...boundedSections, { section: heading, changes: keptChanges }],
-        ...(experiences ? { experiences } : {}),
-      };
-      if (Buffer.byteLength(JSON.stringify({ ...candidate, truncated: true }), "utf8") > BOT_MEMORY_UPDATE_MAX_BYTES) {
-        keptChanges.pop();
+      const item: BotMemoryLineChange = { op: change.op, text: cleaned };
+      const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8") + (keptChanges.length > 0 ? 1 : 0);
+      if (usedBytes + sectionBytes + itemBytes > BOT_MEMORY_UPDATE_MAX_BYTES) {
         truncated = true;
         break;
       }
+      keptChanges.push(item);
+      sectionBytes += itemBytes;
     }
     if (keptChanges.length > 0) {
       boundedSections.push({ section: heading, changes: keptChanges });
+      usedBytes += sectionBytes;
     }
     if (truncated) break;
   }
 
   return {
-    memoryChanged: base.memoryChanged,
-    addedLines: base.addedLines,
-    removedLines: base.removedLines,
+    ...shell,
     ...(truncated ? { truncated: true } : {}),
     ...(boundedSections.length > 0 ? { sections: boundedSections } : {}),
-    ...(experiences ? { experiences } : {}),
   };
 }
 
@@ -305,65 +304,63 @@ export async function buildBotMemoryUpdatePayload(args: {
   before: BotMemorySnapshot;
   after: BotMemorySnapshot;
   pii?: PiiProxy;
+  maxLcsCells?: number;
 }): Promise<BotMemoryUpdatePayload | null> {
-  const diff = diffMemorySnapshots(args.before, args.after);
+  const diff = diffMemorySnapshots(args.before, args.after, args.maxLcsCells);
   if (!diff) return null;
 
-  const shouldCheckPii = Boolean(args.pii && args.pii.hasEnabledFilters?.(args.botId) !== false);
+  let shouldCheckPii = false;
+  if (args.pii) {
+    try {
+      shouldCheckPii = args.pii.hasEnabledFilters?.(args.botId) !== false;
+    } catch {
+      return {
+        memoryChanged: diff.memoryChanged,
+        addedLines: diff.addedLines,
+        removedLines: diff.removedLines,
+        piiFiltered: true,
+      };
+    }
+  }
 
-  // Filter experience filenames fail-closed if PII rules are active.
   let safeExperiences = diff.experiences;
-  let experiencePiiFiltered = false;
+  let safeSections = diff.sections;
+  let piiFiltered = false;
+
   if (shouldCheckPii && safeExperiences.length > 0) {
     try {
       const joinedNames = safeExperiences.map((entry) => entry.path).join("\n");
       const nameCheck = await args.pii!.filterWithResult(args.botId, joinedNames);
       if (nameCheck.triggeredFilters.length > 0) {
+        piiFiltered = true;
         const kept: BotMemoryExperienceChange[] = [];
         for (const entry of safeExperiences) {
           const single = await args.pii!.filterWithResult(args.botId, entry.path);
           if (single.triggeredFilters.length === 0) kept.push(entry);
-          else experiencePiiFiltered = true;
         }
-        safeExperiences = kept;
+        // Fail closed when a cross-entry/multi-line rule triggered on joinedNames
+        // without matching any single filename individually.
+        safeExperiences = kept.length < safeExperiences.length ? kept : [];
       }
     } catch {
       safeExperiences = [];
-      experiencePiiFiltered = true;
+      piiFiltered = true;
     }
   }
 
-  if (!diff.memoryChanged && experiencePiiFiltered) {
-    return {
-      memoryChanged: false,
-      addedLines: 0,
-      removedLines: 0,
-      piiFiltered: true,
-      ...(safeExperiences.length > 0 ? { experiences: safeExperiences } : {}),
-    };
-  }
-
-  // Whole-event fail-closed PII check on memory.md changed lines.
-  if (diff.memoryChanged && diff.sections.length > 0 && shouldCheckPii) {
-    const joinedDiffText = diff.sections
+  if (shouldCheckPii && diff.memoryChanged && safeSections.length > 0) {
+    const joinedDiffText = safeSections
       .flatMap((section) => [section.section, ...section.changes.map((c) => c.text)])
       .join("\n");
-    let blocked = false;
     try {
       const result = await args.pii!.filterWithResult(args.botId, joinedDiffText);
-      blocked = result.triggeredFilters.length > 0;
+      if (result.triggeredFilters.length > 0) {
+        safeSections = [];
+        piiFiltered = true;
+      }
     } catch {
-      // Fail-closed: evaluator error hides memory.md concrete lines.
-      blocked = true;
-    }
-    if (blocked) {
-      return {
-        memoryChanged: true,
-        addedLines: diff.addedLines,
-        removedLines: diff.removedLines,
-        piiFiltered: true,
-        ...(safeExperiences.length > 0 ? { experiences: safeExperiences } : {}),
-      };
+      safeSections = [];
+      piiFiltered = true;
     }
   }
 
@@ -371,7 +368,9 @@ export async function buildBotMemoryUpdatePayload(args: {
     memoryChanged: diff.memoryChanged,
     addedLines: diff.addedLines,
     removedLines: diff.removedLines,
-    sections: diff.sections,
+    piiFiltered,
+    initialTruncated: diff.experiencesTruncated,
+    sections: safeSections,
     experiences: safeExperiences,
   });
 }
@@ -386,6 +385,7 @@ export function createMemoryTurnTracker(deps: {
   workdirFor: (agentId: string) => string;
   pii?: PiiProxy;
   emitBotAuditEvent: EmitBotAuditEventFn;
+  isStopping?: () => boolean;
   log?: Logger;
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
@@ -412,7 +412,7 @@ export function createMemoryTurnTracker(deps: {
           after,
           pii: deps.pii,
         });
-        if (!payload) return;
+        if (!payload || deps.isStopping?.()) return;
         deps.emitBotAuditEvent(
           agentId,
           { kind: "memory_updated", payload },

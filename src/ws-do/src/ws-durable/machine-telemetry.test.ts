@@ -14,6 +14,7 @@ import {
   mockGetBotBinding,
   mockGetBotBindingWithOwner,
   mockGetFriendUserIds,
+  mockGetMessageByAuthorAndNonce,
   mockGetProfile,
   mockGetResourceProfiles,
   mockInsertBotActivityEventAndPrune,
@@ -1307,9 +1308,8 @@ describe("WebSocketDurableObject", () => {
       extra: Record<string, unknown> = {},
     ) => sendAudit(durable, ws, { kind: "memory_updated", payload }, extra)
 
-    it("emits a standard chat DM message with bot_memory_updated embed + UNREAD_BUMP to owner only and sends ack", async () => {
+    it("single-writes a chat DM message with clientNonce + UNREAD_BUMP to owner only (0 audit dual-write) and sends ack", async () => {
       const { durable, env, ws } = setup()
-      mockInsertBotActivityEventAndPrune.mockResolvedValue({ id: "audit_mem_1", createdAt: "2026-12-19T08:30:00.000Z" })
       mockGetResourceProfiles.mockResolvedValue([{
         id: "bot_1",
         name: "HelperBot",
@@ -1328,9 +1328,10 @@ describe("WebSocketDurableObject", () => {
           sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
           experiences: [{ path: "experiences/ci.md", op: "modified" }],
         },
-        { eventId: "ev_mem_1", sessionId: "sess_1", launchId: "launch_1" },
+        { eventId: "ev_mem_1", occurredAt: "2026-12-19T08:30:00.000Z" },
       )
 
+      expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
       expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "owner_1", userId2: "bot_1" })
       expect(mockCreateMessage).toHaveBeenCalledWith(
         expect.anything(),
@@ -1339,15 +1340,15 @@ describe("WebSocketDurableObject", () => {
           authorKind: "bot",
           channelId: "dm_alert_1",
           content: "Updated memory (3 lines, 1 experience)",
+          clientNonce: "srv:bot-memory:ev_mem_1",
           skipAuthorWatermark: true,
         }),
       )
-      const insertedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)
-      expect(insertedEmbeds).toEqual([{
+      expect(JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)).toEqual([{
         kind: "bot_memory_updated",
         version: 1,
         botId: "bot_1",
-        eventId: "audit_mem_1",
+        eventId: "ev_mem_1",
         occurredAt: "2026-12-19T08:30:00.000Z",
         memoryChanged: true,
         addedLines: 2,
@@ -1357,41 +1358,34 @@ describe("WebSocketDurableObject", () => {
       }])
 
       const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1", "user:owner_1"])
-      expect(targetedDoNames).not.toContain("user:bot_1")
-
+      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1"])
       const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
-      expect(payloads.map((p) => p.type)).toEqual([
-        "community:bot.audit_event",
-        "community:message.create",
-        "community:unread.bump",
-      ])
-      expect(payloads[1]?.message?.type).toBe("chat")
+      expect(payloads.map((p) => p.type)).toEqual(["community:message.create", "community:unread.bump"])
+      expect(payloads[0]?.message?.type).toBe("chat")
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_1" }))
     })
 
-    it("isolates DM write failures so audit persistence and bot_audit_event_ack still succeed, and skips DM on duplicate eventId", async () => {
-      const { durable, ws } = setup()
-      mockInsertBotActivityEventAndPrune.mockResolvedValueOnce({ id: "audit_mem_fail", createdAt: "2026-12-19T08:31:00.000Z" })
+    it("acks duplicate clientNonce replays without re-broadcasting and withholds ack on transient D1 write errors", async () => {
+      const { durable, env, ws } = setup()
       mockCreateMessage.mockRejectedValueOnce(new Error("D1 write timeout"))
-
       await sendMemoryAudit(
         durable,
         ws,
         { memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true },
         { eventId: "ev_mem_fail" },
       )
-      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_fail" }))
+      expect(ws.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_fail" }))
 
-      mockCreateMessage.mockClear()
-      mockInsertBotActivityEventAndPrune.mockResolvedValueOnce(null)
+      mockCreateMessage.mockRejectedValueOnce(new Error("UNIQUE constraint failed: community_message.author_id, community_message.client_nonce"))
+      mockGetMessageByAuthorAndNonce.mockResolvedValueOnce({ id: "msg_existing", seq: 9 })
       await sendMemoryAudit(
         durable,
         ws,
         { memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true },
         { eventId: "ev_mem_dup" },
       )
-      expect(mockCreateMessage).not.toHaveBeenCalled()
+      expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledWith(expect.anything(), "bot_1", "srv:bot-memory:ev_mem_dup")
+      expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_dup" }))
     })
   })

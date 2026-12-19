@@ -415,6 +415,23 @@ export class WsControlChannel implements HostControlChannel {
       this.scheduleAuditRetry();
       return;
     }
+    if (frame.event.kind === "memory_updated" && frame.eventId) {
+      let memoryPendingCount = 0;
+      let oldestMemoryKey: string | null = null;
+      for (const [key, existing] of this.pendingBotAuditEvents) {
+        if (existing.event.kind === "memory_updated") {
+          if (oldestMemoryKey === null) oldestMemoryKey = key;
+          memoryPendingCount += 1;
+        }
+      }
+      if (memoryPendingCount >= 32 && oldestMemoryKey !== null) {
+        this.pendingBotAuditEvents.delete(oldestMemoryKey);
+      }
+      this.pendingBotAuditEvents.set(frame.eventId, frame);
+      this.sendFrame(frame);
+      this.scheduleAuditRetry();
+      return;
+    }
     this.sendFrame(frame);
   }
 
@@ -624,17 +641,19 @@ export class WsControlChannel implements HostControlChannel {
       this.attempt = 0;
       const pending = this.pendingBotAuditEvents.get(auditAck.data.eventId);
       if (!pending) return;
-      let durableCleared = this.opts.onBotAuditEventAck === undefined;
-      try {
-        durableCleared = this.opts.onBotAuditEventAck?.({
-          agentId: pending.agentId,
-          eventId: auditAck.data.eventId,
-        }) ?? true;
-      } catch (err) {
-        this.log.warn("bot audit ack local clear threw", {
-          eventId: auditAck.data.eventId,
-          err: describeErr(err),
-        });
+      let durableCleared = pending.event.kind === "memory_updated" || this.opts.onBotAuditEventAck === undefined;
+      if (pending.event.kind !== "memory_updated") {
+        try {
+          durableCleared = this.opts.onBotAuditEventAck?.({
+            agentId: pending.agentId,
+            eventId: auditAck.data.eventId,
+          }) ?? true;
+        } catch (err) {
+          this.log.warn("bot audit ack local clear threw", {
+            eventId: auditAck.data.eventId,
+            err: describeErr(err),
+          });
+        }
       }
       if (durableCleared) this.pendingBotAuditEvents.delete(auditAck.data.eventId);
       else this.log.warn("bot audit ack local clear deferred", { eventId: auditAck.data.eventId });

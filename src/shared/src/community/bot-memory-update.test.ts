@@ -8,6 +8,7 @@ import {
   formatBotMemoryUpdateCounts,
   formatBotMemoryUpdateFallbackContent,
 } from "./bot-memory-update";
+import { messagePreviewText } from "../lib/message-preview";
 
 describe("bot-memory-update shared contract", () => {
   it("builds a valid bot_memory_updated embed without title for legacy client fallback", () => {
@@ -48,6 +49,21 @@ describe("bot-memory-update shared contract", () => {
     expect(embed.sections).toBeUndefined();
     expect(embed.piiFiltered).toBe(true);
     expect(formatBotMemoryUpdateFallbackContent(embed)).toBe(
+      "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+    );
+    expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: false, addedLines: 0, removedLines: 0, piiFiltered: true })).toBe(
+      "Updated memory (hidden by privacy filter)",
+    );
+    expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: true, addedLines: 0, removedLines: 0 })).toBe(
+      "Updated memory (memory.md)",
+    );
+    expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: false, addedLines: 0, removedLines: 0 })).toBe(
+      "Updated memory",
+    );
+    expect(messagePreviewText({ content: "", embeds: [embed] })).toBe(
+      "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+    );
+    expect(messagePreviewText({ content: "", botMemoryUpdate: embed })).toBe(
       "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
     );
   });

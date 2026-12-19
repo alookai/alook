@@ -26,6 +26,7 @@ import {
   MAX_INLINE_UNREAD_MESSAGES,
 } from "../manager/unread-delivery.js";
 import { appendMemoryCommit } from "../memory/commit.js";
+import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import type { PiiStore } from "../pii/store.js";
 import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
@@ -50,6 +51,7 @@ export interface DaemonLocalServicesDeps {
   localSelfUploadCache: LocalSelfUploadCache;
   inboxAckBeacons: InboxAckBeaconStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
+  memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
   log: Logger;
   hasBot: (agentId: string) => boolean;
@@ -91,6 +93,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
           ...(entry.reset
             ? {
                 resetSession: async () => {
+                  await deps.memoryTurnTracker?.finishTurn(agentId, manager.auditContext(agentId));
                   await resetSession();
                   if (deps.getManager()?.snapshot().agents[agentId]?.status === "idle") {
                     deps.getRouter()?.markLocallyStopped(agentId);

@@ -8,9 +8,10 @@ import { WebhookProviderIcon } from "@/components/community/bots/webhook-provide
 import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
 import { MentionPill } from "@/components/community/messages/markdown/inline-marks"
 import { formatMessageTime } from "@/lib/community/format-time"
+import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
-import { BOT_WEBHOOK_PROVIDERS, extractChannelRefsFromText, formatBotMemoryUpdateCounts, type BotMemoryUpdatePayload, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDERS, extractChannelRefsFromText, type BotMemoryUpdatePayload, type BotWebhookProvider } from "@alook/shared"
 
 function renderSystemSummaryWithRefs(summary: string): ReactNode {
   const refs = extractChannelRefsFromText(summary)
@@ -119,35 +120,36 @@ function stripLeadingMarkdownBullet(text: string): string {
   return text.replace(/^(?:[-*•]\s+)/, "").trim()
 }
 
-function renderInlineEditorialText(text: string): ReactNode {
+const EXPERIENCE_OP_LABELS = { added: "added", modified: "updated", deleted: "removed" } as const
+const INLINE_EDITORIAL_TOKEN_RE = /(\*\*(?!\s)(?:[^*]|\*(?!\*))+?\*\*|`[^`]+`)/g
+
+function renderInlineEditorialText(text: string, muted = false): ReactNode {
   const parts: ReactNode[] = []
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g
+  INLINE_EDITORIAL_TOKEN_RE.lastIndex = 0
   let lastIndex = 0
   let match: RegExpExecArray | null
   let key = 0
-  while ((match = tokenRe.exec(text)) !== null) {
+  while ((match = INLINE_EDITORIAL_TOKEN_RE.exec(text)) !== null) {
     if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index))
     const token = match[0]
     if (token.startsWith("**") && token.endsWith("**")) {
-      parts.push(<strong key={key++} className="font-medium text-foreground">{token.slice(2, -2)}</strong>)
+      parts.push(
+        <strong key={key++} className={muted ? "font-medium" : "font-medium text-foreground"}>
+          {token.slice(2, -2)}
+        </strong>,
+      )
     } else if (token.startsWith("`") && token.endsWith("`")) {
-      parts.push(<code key={key++} className="rounded bg-muted/70 px-1 py-0.5 font-mono text-xs">{token.slice(1, -1)}</code>)
+      parts.push(
+        <code key={key++} className="rounded bg-muted/70 px-1 py-0.5 font-mono text-xs">
+          {token.slice(1, -1)}
+        </code>,
+      )
     }
     lastIndex = match.index + token.length
   }
   if (lastIndex === 0) return text
   if (lastIndex < text.length) parts.push(text.slice(lastIndex))
   return parts
-}
-
-function displayExperienceName(expPath: string): string {
-  return expPath.replace(/^experiences\//, "")
-}
-
-function experienceOpLabel(op: "added" | "modified" | "deleted"): string {
-  if (op === "added") return "added"
-  if (op === "deleted") return "removed"
-  return "updated"
 }
 
 function formatLineCountDetail(addedLines: number, removedLines: number): string {
@@ -159,13 +161,10 @@ function formatLineCountDetail(addedLines: number, removedLines: number): string
   return `${total} ${total === 1 ? "line" : "lines"} changed`
 }
 
-export function MemoryUpdateEditorialBody({
-  update,
-}: {
-  update: BotMemoryUpdatePayload
-}) {
+function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload }) {
   const hasSections = !update.piiFiltered && Boolean(update.sections?.length)
   const hasExperiences = Boolean(update.experiences?.length)
+  const isEmpty = !update.piiFiltered && !hasSections && !hasExperiences
 
   return (
     <div
@@ -188,7 +187,7 @@ export function MemoryUpdateEditorialBody({
         <div className="space-y-2.5">
           {update.sections!.map((section, sectionIndex) => (
             <div key={`${section.section}:${sectionIndex}`} className="space-y-1">
-              <div className="text-xs font-medium tracking-wide text-muted-foreground/75">
+              <div className="wrap-anywhere text-xs font-medium tracking-wide text-muted-foreground/75">
                 {section.section}
               </div>
               <ul className="space-y-1">
@@ -214,11 +213,11 @@ export function MemoryUpdateEditorialBody({
                       <span
                         className={
                           isRemoved
-                            ? "min-w-0 wrap-break-word text-muted-foreground/65 line-through decoration-muted-foreground/35"
-                            : "min-w-0 wrap-break-word text-foreground/90"
+                            ? "min-w-0 flex-1 wrap-anywhere text-muted-foreground/65 line-through decoration-muted-foreground/35 [&_code]:wrap-anywhere"
+                            : "min-w-0 flex-1 wrap-anywhere text-foreground/90 [&_code]:wrap-anywhere"
                         }
                       >
-                        {isRemoved ? display : renderInlineEditorialText(display)}
+                        {renderInlineEditorialText(display, isRemoved)}
                       </span>
                     </li>
                   )
@@ -226,12 +225,17 @@ export function MemoryUpdateEditorialBody({
               </ul>
             </div>
           ))}
-          {update.truncated ? (
-            <p className="text-xs text-muted-foreground/65">
-              Earlier lines shown; remaining changes were truncated.
-            </p>
-          ) : null}
         </div>
+      ) : null}
+
+      {update.truncated ? (
+        <p className="text-xs text-muted-foreground/65">
+          Earlier lines shown; remaining changes were truncated.
+        </p>
+      ) : isEmpty ? (
+        <p className="text-xs text-muted-foreground/65">
+          Memory updated.
+        </p>
       ) : null}
 
       {hasExperiences ? (
@@ -247,9 +251,9 @@ export function MemoryUpdateEditorialBody({
               >
                 <FileText className="size-3 shrink-0 text-muted-foreground/55" aria-hidden />
                 <span className="min-w-0 truncate font-mono text-foreground/80" title={exp.path}>
-                  {displayExperienceName(exp.path)}
+                  {exp.path.replace(/^experiences\//, "")}
                 </span>
-                <span className="shrink-0 text-muted-foreground/65">{experienceOpLabel(exp.op)}</span>
+                <span className="shrink-0 text-muted-foreground/65">{EXPERIENCE_OP_LABELS[exp.op]}</span>
               </li>
             ))}
           </ul>
@@ -262,52 +266,52 @@ export function MemoryUpdateEditorialBody({
 export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   event,
   avatarSize = 40,
-  defaultExpanded = false,
+  hideActorName = false,
   onOpenProfile,
 }: {
   event: PrivateEventItem
   avatarSize?: number
-  defaultExpanded?: boolean
+  hideActorName?: boolean
   onOpenProfile?: (name: string, e: React.MouseEvent, discriminator?: string) => void
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded)
-  const source = event.source.trim()
+  const [expanded, setExpanded] = useState(false)
+  const canonicalIdentity = useCanonicalCommunityIdentity(event.actorId)
+  const source = (canonicalIdentity?.name?.trim() || event.source.trim())
   const summary = event.summary.trim()
   const dmPeer = event.dmPeer
   const memoryUpdate = event.memoryUpdate
-  const showSource = Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
+  const showSource = !hideActorName && Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
   const timeLabel = useMemo(
     () => (event.createdAt ? formatMessageTime(event.createdAt) : ""),
     [event.createdAt],
   )
-  const memoryHint = useMemo(
-    () => (memoryUpdate ? formatBotMemoryUpdateCounts(memoryUpdate) : ""),
-    [memoryUpdate],
-  )
 
-  if (memoryUpdate) {
-    return (
-      <div
-        data-private-system-event="memory"
-        data-memory-update-expanded={expanded ? "true" : "false"}
-        className="flex min-w-0 select-text items-start gap-2 text-xs text-muted-foreground"
-      >
-        {avatarSize > 0 ? (
-          <span
-            aria-hidden
-            className={gutterClassName(avatarSize)}
-            style={gutterStyle(avatarSize)}
-          />
-        ) : null}
+  return (
+    <div
+      data-private-system-event={memoryUpdate ? "memory" : event.eventKind}
+      data-memory-update-expanded={memoryUpdate && expanded ? "true" : undefined}
+      className={
+        memoryUpdate
+          ? "flex min-w-0 select-text items-start gap-2 text-xs text-muted-foreground"
+          : "flex h-5 min-w-0 cursor-default select-text items-center gap-2 text-xs text-muted-foreground"
+      }
+    >
+      {avatarSize > 0 ? (
+        <span
+          aria-hidden
+          className={gutterClassName(avatarSize)}
+          style={gutterStyle(avatarSize)}
+        />
+      ) : null}
+      {memoryUpdate ? (
         <div className="min-w-0 flex-1">
           <button
             type="button"
             data-slot="memory-update-trigger"
             aria-expanded={expanded}
-            title={memoryHint || undefined}
             onClick={() => setExpanded((prev) => !prev)}
-            className="group/mem -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group/mem relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
           >
             <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
             {showSource ? (
@@ -318,11 +322,16 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
             <span className="min-w-0 truncate">{summary}</span>
             <ChevronRight
               aria-hidden
-              className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+              className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
             />
             {timeLabel ? (
               <time
-                className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-0 transition-opacity duration-150 group-hover/mem:opacity-100 group-focus-visible/mem:opacity-100"
+                dateTime={event.createdAt}
+                className={
+                  expanded
+                    ? "shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-100 transition-opacity duration-150 motion-reduce:transition-none"
+                    : "shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/mem:opacity-100 group-focus-visible/mem:opacity-100"
+                }
                 suppressHydrationWarning
               >
                 {timeLabel}
@@ -331,72 +340,58 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
           </button>
           {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} /> : null}
         </div>
-      </div>
-    )
-  }
-
-  return (
-    <div
-      data-private-system-event={event.eventKind}
-      className="flex h-5 min-w-0 cursor-default select-text items-center gap-2 text-xs text-muted-foreground"
-    >
-      {avatarSize > 0 ? (
-        <span
-          aria-hidden
-          className={gutterClassName(avatarSize)}
-          style={gutterStyle(avatarSize)}
-        />
-      ) : null}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} systemIcon={event.systemIcon} />
-        {showSource ? (
-          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
-        ) : null}
-        {dmPeer ? (
-          <span
-            className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-muted-foreground"
-            title={event.summaryTitle ?? summary}
-          >
-            <span className="shrink-0">{dmPeer.direction}</span>
-            <span className="inline-flex shrink-0 items-center">
-              <MentionPill
-                label={dmPeer.fullHandle}
-                canonicalText={dmPeer.fullHandle}
-                onClick={
-                  onOpenProfile
-                    ? (e) => onOpenProfile(dmPeer.name, e, dmPeer.discriminator)
-                    : undefined
-                }
-              >
-                @{dmPeer.name}
-              </MentionPill>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} systemIcon={event.systemIcon} />
+          {showSource ? (
+            <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
+          ) : null}
+          {dmPeer ? (
+            <span
+              className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-muted-foreground"
+              title={event.summaryTitle ?? summary}
+            >
+              <span className="shrink-0">{dmPeer.direction}</span>
+              <span className="inline-flex shrink-0 items-center">
+                <MentionPill
+                  label={dmPeer.fullHandle}
+                  canonicalText={dmPeer.fullHandle}
+                  onClick={
+                    onOpenProfile
+                      ? (e) => onOpenProfile(dmPeer.name, e, dmPeer.discriminator)
+                      : undefined
+                  }
+                >
+                  @{dmPeer.name}
+                </MentionPill>
+              </span>
+              {summary ? (
+                <span className="min-w-0 flex-1 truncate">{summary}</span>
+              ) : null}
             </span>
-            {summary ? (
-              <span className="min-w-0 flex-1 truncate">{summary}</span>
-            ) : null}
-          </span>
-        ) : (
-          <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
-            {event.eventKind === "system" ? renderSystemSummaryWithRefs(summary) : summary}
-          </span>
-        )}
-        {repeatCount ? (
-          <span
-            data-private-event-repeat-count={repeatCount}
-            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-          >
-            ×{repeatCount}
-          </span>
-        ) : null}
-        {timeLabel ? (
-          <time
-            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-            suppressHydrationWarning
-          >
-            {timeLabel}
-          </time>
-        ) : null}
-      </div>
+          ) : (
+            <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
+              {event.eventKind === "system" ? renderSystemSummaryWithRefs(summary) : summary}
+            </span>
+          )}
+          {repeatCount ? (
+            <span
+              data-private-event-repeat-count={repeatCount}
+              className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+            >
+              ×{repeatCount}
+            </span>
+          ) : null}
+          {timeLabel ? (
+            <time
+              className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+              suppressHydrationWarning
+            >
+              {timeLabel}
+            </time>
+          ) : null}
+        </div>
+      )}
     </div>
   )
 })

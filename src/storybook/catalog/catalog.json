@@ -5243,8 +5243,7 @@
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
-        "StandaloneMessageRow",
-        "SystemMessageRow"
+        "StandaloneMessageRow"
       ],
       "kind": "direct",
       "examples": [

@@ -166,13 +166,28 @@ export function useMessageListController({
   const [expandedPrivateEventState, setExpandedPrivateEventState] = useState<{
     scopeKey: string
     groups: ReadonlySet<string>
-  }>(() => ({ scopeKey, groups: readRememberedGroups(rememberedPrivateEventGroups, scopeKey) }))
-  const expandedPrivateEventGroups = useMemo(
+    autoExpandedKey: string | null
+  }>(() => ({ scopeKey, groups: readRememberedGroups(rememberedPrivateEventGroups, scopeKey), autoExpandedKey: null }))
+  const baseExpandedPrivateEventGroups = useMemo(
     () => (expandedPrivateEventState.scopeKey === scopeKey
       ? expandedPrivateEventState.groups
       : readRememberedGroups(rememberedPrivateEventGroups, scopeKey)),
     [expandedPrivateEventState, scopeKey],
   )
+  const targetRevealId = scrollToMessageId ?? initialPositionMessageId ?? null
+  const targetRevealMatchesMutedMsg = Boolean(
+    targetRevealId && messages.some((message) => message.id === targetRevealId && Boolean(message.botMemoryUpdate || message.type === "system")),
+  )
+  const targetRevealMutedKey = targetRevealMatchesMutedMsg ? `${scopeKey}:${targetRevealId}` : null
+  let expandedPrivateEventGroups = baseExpandedPrivateEventGroups
+  if (targetRevealMutedKey && targetRevealId && expandedPrivateEventState.autoExpandedKey !== targetRevealMutedKey) {
+    const groupKey = `sys:${targetRevealId}`
+    const next = new Set(baseExpandedPrivateEventGroups)
+    next.add(groupKey)
+    setRememberedGroup(rememberedPrivateEventGroups, scopeKey, groupKey, true)
+    expandedPrivateEventGroups = next
+    setExpandedPrivateEventState({ scopeKey, groups: next, autoExpandedKey: targetRevealMutedKey })
+  }
   const togglePrivateEventGroup = useCallback((groupId: string) => {
     setExpandedPrivateEventState((prev) => {
       const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(rememberedPrivateEventGroups, scopeKey)
@@ -181,7 +196,18 @@ export function useMessageListController({
       if (willExpand) next.add(groupId)
       else next.delete(groupId)
       setRememberedGroup(rememberedPrivateEventGroups, scopeKey, groupId, willExpand)
-      return { scopeKey, groups: next }
+      return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
+    })
+  }, [scopeKey])
+  const expandPrivateEventGroup = useCallback((messageId: string) => {
+    const groupKey = `sys:${messageId}`
+    setExpandedPrivateEventState((prev) => {
+      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(rememberedPrivateEventGroups, scopeKey)
+      if (base.has(groupKey)) return prev.scopeKey === scopeKey ? prev : { scopeKey, groups: base, autoExpandedKey: null }
+      const next = new Set(base)
+      next.add(groupKey)
+      setRememberedGroup(rememberedPrivateEventGroups, scopeKey, groupKey, true)
+      return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
     })
   }, [scopeKey])
 
@@ -200,7 +226,6 @@ export function useMessageListController({
       : readRememberedGroups(rememberedBotErrorGroups, scopeKey)),
     [expandedBotErrorState, scopeKey],
   )
-  const targetRevealId = scrollToMessageId ?? initialPositionMessageId ?? null
   const targetRevealMatchesBotError = Boolean(
     targetRevealId && messages.some((message) => message.id === targetRevealId && Boolean(message.botError)),
   )
@@ -398,11 +423,13 @@ export function useMessageListController({
   const handleScrollTargetPositioned = useCallback((id: string) => {
     if (messagesRef.current.some((message) => message.id === id && Boolean(message.botError))) {
       expandBotErrorGroup(id)
+    } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
+      expandPrivateEventGroup(id)
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     onScrollTargetConsumed?.(id)
-  }, [expandBotErrorGroup, messagesRef, onScrollTargetConsumed, setJumpRevision, setJumped])
+  }, [expandBotErrorGroup, expandPrivateEventGroup, messagesRef, onScrollTargetConsumed, setJumpRevision, setJumped])
   const scrollResult = useConversationScroll({
     items,
     messageRows: messages,

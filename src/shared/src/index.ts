@@ -188,7 +188,6 @@ export {
   AuditLogProviderChangedPayloadSchema,
   AuditLogSessionResetPayloadSchema,
   AuditLogNapPayloadSchema,
-  AuditLogMemoryUpdatedPayloadSchema,
   AuditLogErrorPayloadSchema,
   HostBotAuditEventFrameSchema,
   BotAuditEventAckFrameSchema,

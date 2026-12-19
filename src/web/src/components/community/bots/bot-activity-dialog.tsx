@@ -42,7 +42,6 @@ export function filterBotActivityEvents(
     || event.kind === "nap"
     || event.kind === "model_changed"
     || event.kind === "provider_changed"
-    || event.kind === "memory_updated"
   )
 }
 

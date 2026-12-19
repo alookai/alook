@@ -613,6 +613,21 @@ export async function handleAuditFrame(
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
+      if (frame.event.kind === "memory_updated") {
+        const outcome = await deliverBotMemoryUpdateDmMessage(context, db, {
+          ownerUserId: binding.ownerUserId,
+          botId: frame.agentId,
+          botName: binding.name,
+          botDiscriminator: binding.discriminator,
+          eventId: frame.eventId ?? null,
+          payload: frame.event.payload,
+          occurredAt: frame.occurredAt ?? null,
+        })
+        if (outcome !== "failed" && frame.eventId) {
+          ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
+        }
+        return
+      }
       const createdAt = isIdleReset
         ? new Date(Date.parse(frame.occurredAt!)).toISOString()
         : new Date().toISOString()
@@ -650,16 +665,6 @@ export async function handleAuditFrame(
         }).catch(() => { })
         if (frame.event.kind === "tool_call" || frame.event.kind === "cli_invocation") {
           await recordBotHealthyActivity(context, frame.agentId)
-        } else if (frame.event.kind === "memory_updated") {
-          await deliverBotMemoryUpdateDmMessage(context, db, {
-            ownerUserId: binding.ownerUserId,
-            botId: frame.agentId,
-            botName: binding.name,
-            botDiscriminator: binding.discriminator,
-            eventId: inserted.id,
-            payload: frame.event.payload,
-            occurredAt: inserted.createdAt,
-          })
         } else if (frame.event.kind === "error") {
           await deliverBotErrorDmAlert(context, db, {
             ownerUserId: binding.ownerUserId,

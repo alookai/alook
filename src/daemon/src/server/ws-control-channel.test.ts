@@ -569,6 +569,40 @@ describe("WsControlChannel — bot audit event reports", () => {
       vi.useRealTimers();
     }
   });
+
+  it("retains and replays unacked memory_updated events across reconnects without calling idle-reset onBotAuditEventAck", async () => {
+    const onBotAuditEventAck = vi.fn(() => true);
+    const { ch, sockets } = makeChannel({ auditAckRetryMs: 60_000, onBotAuditEventAck });
+    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
+    ch.connect();
+    sockets[0].emit("open");
+
+    await ch.reportBotAuditEvent({
+      type: "bot_audit_event",
+      eventId: "mem_replay_1",
+      occurredAt: "2026-12-19T08:30:00.000Z",
+      agentId: "bot_1",
+      event: { kind: "memory_updated", payload: { memoryChanged: true, addedLines: 1, removedLines: 0 } },
+    });
+    expect(sockets[0].frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(1);
+
+    // Drop connection before ack, reconnect -> server receives replayed frame on resync.
+    sockets[0].emit("close");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    sockets[1].emit("open");
+    expect(sockets[1].frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(1);
+
+    // Server acks -> cleared cleanly without invoking idle-reset receipt callback.
+    sockets[1].emit("message", JSON.stringify({ type: "bot_audit_event_ack", eventId: "mem_replay_1" }));
+    expect(onBotAuditEventAck).not.toHaveBeenCalled();
+
+    sockets[1].emit("close");
+    await new Promise((r) => setTimeout(r, 15));
+    sockets[2].emit("open");
+    expect(sockets[2].frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(0);
+    ch.close();
+  });
 });
 
 describe("WsControlChannel — HTTP 401s are non-terminal", () => {

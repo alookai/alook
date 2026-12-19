@@ -1,8 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, BotMemoryUpdatePayloadSchema, formatBotMemoryUpdateFallbackContent, formatCanonicalMessageRef, type BotWebhookProvider } from "@alook/shared"
-import { MemoryUpdateEditorialBody } from "@/components/community/messages/muted-system-event"
+import { BOT_WEBHOOK_PROVIDER_META, formatCanonicalMessageRef, type BotWebhookProvider } from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -63,7 +62,6 @@ function kindMeta(kind: AuditKind): { label: string; tone: string } {
   if (kind === "nap") return { label: "nap", tone: "text-foreground/70" }
   if (kind === "model_changed") return { label: "model", tone: "text-foreground/70" }
   if (kind === "provider_changed") return { label: "AI agent", tone: "text-foreground/70" }
-  if (kind === "memory_updated") return { label: "memory", tone: "text-foreground/70" }
   if (kind === "error") return { label: "err", tone: "text-destructive" }
   return { label: "think", tone: "text-muted-foreground/70" }
 }
@@ -131,34 +129,6 @@ function RowBody({ event }: { event: AuditEvent }) {
       >
         {from} <span className="text-muted-foreground/60">→</span> {to}
       </TruncatedAuditLog>
-    )
-  }
-  if (event.kind === "memory_updated") {
-    const parsed = BotMemoryUpdatePayloadSchema.safeParse(event.payload)
-    const summary = parsed.success ? formatBotMemoryUpdateFallbackContent(parsed.data) : "Updated memory"
-    if (!parsed.success) {
-      return <TruncatedAuditLog fullText={summary} data-testid="bot-activity-event-memory_updated">{summary}</TruncatedAuditLog>
-    }
-    return (
-      <Dialog>
-        <DialogTrigger
-          render={(
-            <button
-              type="button"
-              data-testid="bot-activity-event-memory_updated"
-              className="block max-w-full cursor-pointer truncate text-left font-mono text-xs text-foreground/90 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {summary}
-            </button>
-          )}
-        />
-        <DialogContent className="max-w-lg">
-          <DialogTitle>Memory update</DialogTitle>
-          <ScrollArea className="max-h-[60dvh] pr-2">
-            <MemoryUpdateEditorialBody update={parsed.data} />
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
     )
   }
   if (event.kind === "error") {

@@ -847,5 +847,24 @@ describe("stabilizeFirstRowGrouping", () => {
     ], undefined)
     expect(folded.find((item) => item.kind === "private_event_fold")).toMatchObject({ groupId: "sys:m1", count: 2, expanded: false })
     expect(folded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["m3", "m4"])
+
+    // Expanding by any folded member id (jumpTo / scrollToMessageId) reveals all rows.
+    const revealedByMember = flattenMessageItems([
+      msg({ id: "m1", authorId: "bot-1", createdAt: "2026-01-01T10:01:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m2", authorId: "bot-1", createdAt: "2026-01-01T10:02:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m3", authorId: "bot-1", createdAt: "2026-01-01T10:03:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m4", authorId: "bot-1", createdAt: "2026-01-01T10:04:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+    ], undefined, false, false, true, undefined, new Set(["sys:m2"]))
+    expect(revealedByMember.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["m1", "m2", "m3", "m4"])
+
+    // Inbox disables private-event folding so >=4 consecutive unread memory updates are never dropped.
+    const unfoldedForInbox = flattenMessageItems([
+      msg({ id: "m1", authorId: "bot-1", createdAt: "2026-01-01T10:01:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m2", authorId: "bot-1", createdAt: "2026-01-01T10:02:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m3", authorId: "bot-1", createdAt: "2026-01-01T10:03:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+      msg({ id: "m4", authorId: "bot-1", createdAt: "2026-01-01T10:04:00.000Z", content: "Updated memory (1 line)", botMemoryUpdate: memoryEmbed }),
+    ], undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, true)
+    expect(unfoldedForInbox.some((item) => item.kind === "private_event_fold")).toBe(false)
+    expect(unfoldedForInbox.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["m1", "m2", "m3", "m4"])
   })
 })

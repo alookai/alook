@@ -232,4 +232,113 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     });
     expect(JSON.stringify(payload)).not.toContain("13800138000");
   });
+
+  it("scrubs secrets from experiences/*.md filenames and closes all 3 PII fail-open gaps", async () => {
+    const dir = makeWorkdir();
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Base\n", "utf8");
+    const before = snapshotBotMemory(dir);
+
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Base\n- Safe line\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "key-sk-ant-secret1234567890.md"), "body\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "alpha.md"), "body\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "beta.md"), "body\n", "utf8");
+    const after = snapshotBotMemory(dir);
+
+    // P0-1: secret token in experience filename is scrubbed even without PII filters.
+    const scrubbed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    expect(JSON.stringify(scrubbed)).not.toContain("sk-ant-secret");
+    expect(scrubbed?.experiences?.some((e) => e.path.includes("[redacted-token]"))).toBe(true);
+
+    // P0-2a: hasEnabledFilters throwing fails closed with piiFiltered: true and drops all content.
+    const brokenConfigPii: PiiProxy = {
+      hasEnabledFilters: () => { throw new Error("PII_CONFIG_UNAVAILABLE"); },
+      filterWithResult: vi.fn(),
+      local: vi.fn(),
+    };
+    const closed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: brokenConfigPii });
+    expect(closed).toEqual({ memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true });
+
+    // P0-2b: clean memory.md + PII-triggered experience filename preserves piiFiltered: true.
+    const expOnlyPii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("alpha.md") ? [{ id: "exp", name: "Exp" }] : [],
+      }),
+      local: vi.fn(),
+    };
+    const mixed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: expOnlyPii });
+    expect(mixed?.piiFiltered).toBe(true);
+    expect(mixed?.sections).toHaveLength(1);
+    expect(mixed?.experiences?.map((e) => e.path)).not.toContain("experiences/alpha.md");
+
+    // P0-2c: cross-entry multi-line rule triggering only on joinedNames fails closed and hides all filenames.
+    const crossEntryPii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("alpha.md") && text.includes("beta.md")
+          ? [{ id: "cross", name: "CrossEntry" }]
+          : [],
+      }),
+      local: vi.fn(),
+    };
+    const crossResult = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: crossEntryPii });
+    expect(crossResult?.piiFiltered).toBe(true);
+    expect(crossResult?.experiences).toBeUndefined();
+  });
+
+  it("avoids false deletions in >=65 experience dirs, ignores binary NUL memory.md, supports linear diff fallback, and respects isStopping", async () => {
+    const dir = makeWorkdir();
+    const expDir = path.join(dir, "experiences");
+    fs.mkdirSync(expDir, { recursive: true });
+    for (let i = 1; i <= 65; i += 1) {
+      fs.writeFileSync(path.join(expDir, `item-${String(i).padStart(3, "0")}.md`), `v1-${i}\n`, "utf8");
+    }
+    const before = snapshotBotMemory(dir);
+    fs.writeFileSync(path.join(expDir, "item-000-new.md"), "brand new\n", "utf8");
+    // Binary NUL memory.md must be ignored cleanly rather than emitting corrupt diff.
+    fs.writeFileSync(path.join(dir, "memory.md"), Buffer.from([0x23, 0x23, 0x20, 0x00, 0xff]));
+    const after = snapshotBotMemory(dir);
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    expect(payload).toEqual({
+      memoryChanged: false,
+      addedLines: 0,
+      removedLines: 0,
+      experiences: [{ path: "experiences/item-000-new.md", op: "added" }],
+    });
+
+    // Linear fallback diff when LCS cell budget is exceeded.
+    const b2 = { memoryHash: "h1", memoryText: "## Rules\n- a\n- b\n- c\n", experiences: new Map() };
+    const a2 = { memoryHash: "h2", memoryText: "## Rules\n- a\n- d\n- c\n", experiences: new Map() };
+    const fallback = await buildBotMemoryUpdatePayload({ botId: "bot_1", before: b2, after: a2, maxLcsCells: 0 });
+    expect(fallback?.sections).toEqual([
+      { section: "Rules", changes: [{ op: "removed", text: "- b" }, { op: "added", text: "- d" }] },
+    ]);
+
+    // Post-await isStopping guard suppresses emit during shutdown.
+    let stopping = false;
+    const emitBotAuditEvent = vi.fn();
+    const dir2 = makeWorkdir();
+    fs.writeFileSync(path.join(dir2, "memory.md"), "## Rules\n- v1\n", "utf8");
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir2,
+      emitBotAuditEvent,
+      isStopping: () => stopping,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          stopping = true;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir2, "memory.md"), "## Rules\n- v2\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+  });
 });

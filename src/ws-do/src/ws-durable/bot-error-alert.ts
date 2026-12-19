@@ -224,7 +224,7 @@ export async function deliverBotErrorDmAlert(
     if (!admitted) return false
 
     const fallbackContent = formatBotErrorFallbackContent(embed)
-    return await deliverBotOwnerDmEmbedMessage(context, db, {
+    return (await deliverBotOwnerDmEmbedMessage(context, db, {
       ownerUserId: input.ownerUserId,
       botId: input.botId,
       botName: input.botName,
@@ -247,7 +247,7 @@ export async function deliverBotErrorDmAlert(
           getBotAlertPresenceMap(context.ctx).set(input.botId, "present")
         })
       },
-    })
+    })) === "delivered"
   } catch (err) {
     context.log.warn("bot_error_dm_alert_failed", {
       botId: input.botId,
@@ -266,16 +266,19 @@ interface DeliverBotOwnerDmEmbedInput {
   botDiscriminator: string
   fallbackContent: string
   embed: unknown
+  clientNonce?: string
   routePrefix: string
   notifyUser?: (userId: string, payload: unknown) => Promise<void>
   afterCreate?: () => Promise<void>
 }
 
+export type BotOwnerDmDeliveryOutcome = "delivered" | "duplicate" | "skipped" | "failed"
+
 async function deliverBotOwnerDmEmbedMessage(
   context: WsDurableContext,
   db: Database,
   input: DeliverBotOwnerDmEmbedInput,
-): Promise<boolean> {
+): Promise<BotOwnerDmDeliveryOutcome> {
   const dm = await withD1Retry(
     () => queries.communityDm.createOrGetDM(db, {
       userId1: input.ownerUserId,
@@ -283,18 +286,31 @@ async function deliverBotOwnerDmEmbedMessage(
     }),
     { route: `${input.routePrefix}-channel` },
   )
-  const created = await withD1Retry(
-    () => queries.communityMessage.createMessage(db, {
-      authorId: input.botId,
-      authorKind: "bot",
-      channelId: dm.id,
-      content: input.fallbackContent,
-      embeds: JSON.stringify([input.embed]),
-      skipAuthorWatermark: true,
-    }),
-    { route: `${input.routePrefix}-message` },
-  )
-  if (!created) return false
+  let created: Awaited<ReturnType<typeof queries.communityMessage.createMessage>>
+  try {
+    created = await withD1Retry(
+      () => queries.communityMessage.createMessage(db, {
+        authorId: input.botId,
+        authorKind: "bot",
+        channelId: dm.id,
+        content: input.fallbackContent,
+        embeds: JSON.stringify([input.embed]),
+        ...(input.clientNonce ? { clientNonce: input.clientNonce } : {}),
+        skipAuthorWatermark: true,
+      }),
+      { route: `${input.routePrefix}-message` },
+    )
+  } catch (err) {
+    if (input.clientNonce) {
+      const existing = await withD1Retry(
+        () => queries.communityMessage.getMessageByAuthorAndNonce(db, input.botId, input.clientNonce!),
+        { route: `${input.routePrefix}-nonce` },
+      ).catch(() => null)
+      if (existing) return "duplicate"
+    }
+    throw err
+  }
+  if (!created) return "failed"
   if (input.afterCreate) {
     await input.afterCreate()
   }
@@ -333,7 +349,7 @@ async function deliverBotOwnerDmEmbedMessage(
       type: "chat",
       content: created.content,
       replyToId: null,
-      clientNonce: null,
+      clientNonce: input.clientNonce ?? null,
       attachments: [],
       embeds: [input.embed],
     },
@@ -347,7 +363,7 @@ async function deliverBotOwnerDmEmbedMessage(
     isMention: false,
   }).catch(() => { })
 
-  return true
+  return "delivered"
 }
 
 interface DeliverBotMemoryUpdateDmInput {
@@ -357,7 +373,7 @@ interface DeliverBotMemoryUpdateDmInput {
   botDiscriminator: string
   eventId: string | null
   payload: BotMemoryUpdatePayload
-  occurredAt: string
+  occurredAt: string | null
   notifyUser?: (userId: string, payload: unknown) => Promise<void>
 }
 
@@ -365,15 +381,18 @@ export async function deliverBotMemoryUpdateDmMessage(
   context: WsDurableContext,
   db: Database,
   input: DeliverBotMemoryUpdateDmInput,
-): Promise<boolean> {
+): Promise<BotOwnerDmDeliveryOutcome> {
   try {
     if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId) {
-      return false
+      return "skipped"
     }
+    const parsedTime = input.occurredAt ? Date.parse(input.occurredAt) : NaN
+    const occurredAt = Number.isFinite(parsedTime) ? new Date(parsedTime).toISOString() : new Date().toISOString()
+    const trimmedEventId = input.eventId?.trim() || null
     const embed = buildBotMemoryUpdateEmbed({
       botId: input.botId,
-      eventId: input.eventId,
-      occurredAt: input.occurredAt,
+      eventId: trimmedEventId,
+      occurredAt,
       ...input.payload,
     })
     return await deliverBotOwnerDmEmbedMessage(context, db, {
@@ -383,6 +402,7 @@ export async function deliverBotMemoryUpdateDmMessage(
       botDiscriminator: input.botDiscriminator,
       fallbackContent: formatBotMemoryUpdateFallbackContent(embed),
       embed,
+      ...(trimmedEventId ? { clientNonce: `srv:bot-memory:${trimmedEventId}` } : {}),
       routePrefix: "ws-do:bot-memory-dm",
       notifyUser: input.notifyUser,
     })
@@ -392,6 +412,6 @@ export async function deliverBotMemoryUpdateDmMessage(
       ownerUserId: input.ownerUserId,
       err: err instanceof Error ? err : new Error(String(err)),
     })
-    return false
+    return "failed"
   }
 }

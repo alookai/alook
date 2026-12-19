@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { extractTypedEmbedFromEmbeds } from "./bot-error-card";
 
 export const BOT_MEMORY_UPDATE_EMBED_KIND = "bot_memory_updated" as const;
 export const BOT_MEMORY_UPDATE_EMBED_VERSION = 1 as const;
@@ -38,8 +39,11 @@ const BotMemoryUpdateFieldsShape = {
   experiences: z.array(BotMemoryExperienceChangeSchema).max(BOT_MEMORY_MAX_EXPERIENCES).optional(),
 };
 
+const fitsMemoryByteBudget = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength <= BOT_MEMORY_UPDATE_MAX_BYTES;
+
 export const BotMemoryUpdatePayloadSchema = z.strictObject(BotMemoryUpdateFieldsShape).refine(
-  (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= BOT_MEMORY_UPDATE_MAX_BYTES,
+  fitsMemoryByteBudget,
   { message: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
 );
 export type BotMemoryUpdatePayload = z.infer<typeof BotMemoryUpdatePayloadSchema>;
@@ -53,7 +57,11 @@ export const BotMemoryUpdateEmbedSchema = z.strictObject({
   eventId: z.string().min(1).nullable(),
   occurredAt: z.string().min(1),
   ...BotMemoryUpdateFieldsShape,
-});
+}).refine(
+  ({ kind: _k, version: _v, botId: _b, eventId: _e, occurredAt: _o, ...payload }) =>
+    fitsMemoryByteBudget(payload),
+  { message: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
+);
 export type BotMemoryUpdateEmbed = z.infer<typeof BotMemoryUpdateEmbedSchema>;
 
 export interface BuildBotMemoryUpdateEmbedInput extends BotMemoryUpdatePayload {
@@ -66,14 +74,13 @@ export function buildBotMemoryUpdateEmbed(
   input: BuildBotMemoryUpdateEmbedInput,
 ): BotMemoryUpdateEmbed {
   const { botId, eventId, occurredAt, ...payload } = input;
-  const validatedPayload = BotMemoryUpdatePayloadSchema.parse(payload);
   return BotMemoryUpdateEmbedSchema.parse({
     kind: BOT_MEMORY_UPDATE_EMBED_KIND,
     version: BOT_MEMORY_UPDATE_EMBED_VERSION,
     botId: botId.trim(),
-    eventId: eventId?.trim() ? eventId.trim() : null,
+    eventId: eventId?.trim() || null,
     occurredAt,
-    ...validatedPayload,
+    ...payload,
   });
 }
 
@@ -83,11 +90,7 @@ export function formatBotMemoryUpdateCounts(
   const parts: string[] = [];
   if (embed.memoryChanged) {
     const totalLines = embed.addedLines + embed.removedLines;
-    if (totalLines > 0) {
-      parts.push(`${totalLines} ${totalLines === 1 ? "line" : "lines"}`);
-    } else {
-      parts.push("memory.md");
-    }
+    parts.push(totalLines > 0 ? `${totalLines} ${totalLines === 1 ? "line" : "lines"}` : "memory.md");
   }
   const expCount = embed.experiences?.length ?? 0;
   if (expCount > 0) {
@@ -109,26 +112,5 @@ export function formatBotMemoryUpdateFallbackContent(
 export function extractBotMemoryUpdateFromEmbeds(
   embeds: readonly unknown[] | undefined,
 ): { card: BotMemoryUpdateEmbed | undefined; otherEmbeds: unknown[] } {
-  if (!embeds || embeds.length === 0) {
-    return { card: undefined, otherEmbeds: [] };
-  }
-  let card: BotMemoryUpdateEmbed | undefined;
-  const otherEmbeds: unknown[] = [];
-  for (const item of embeds) {
-    if (
-      !card
-      && item
-      && typeof item === "object"
-      && !Array.isArray(item)
-      && (item as { kind?: unknown }).kind === BOT_MEMORY_UPDATE_EMBED_KIND
-    ) {
-      const parsed = BotMemoryUpdateEmbedSchema.safeParse(item);
-      if (parsed.success) {
-        card = parsed.data;
-        continue;
-      }
-    }
-    otherEmbeds.push(item);
-  }
-  return { card, otherEmbeds };
+  return extractTypedEmbedFromEmbeds(embeds, BOT_MEMORY_UPDATE_EMBED_KIND, BotMemoryUpdateEmbedSchema);
 }

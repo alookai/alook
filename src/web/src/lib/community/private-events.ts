@@ -24,6 +24,7 @@ type PrivateEventDmPeer = {
 export type PrivateEventItem = {
   id: string
   eventKind: PrivateEventKind
+  actorId?: string
   source: string
   summary: string
   summaryTitle?: string
@@ -183,7 +184,7 @@ function classifySystemEventIcon(
 const BOT_DM_LOG_RE = /^(?:Received|Sent) DM (from|to) @([^:\n]+#\d{4,})(?::\s*(.*))?$/i
 
 export function mutedSystemEventFromMessage(
-  m: Pick<Msg, "id" | "content" | "authorName" | "createdAt" | "systemKind" | "botMemoryUpdate">,
+  m: Pick<Msg, "id" | "content" | "authorId" | "authorName" | "createdAt" | "systemKind" | "botMemoryUpdate">,
 ): PrivateEventItem {
   if (m.botMemoryUpdate) {
     const rawActor = cleanText(m.authorName, 60)
@@ -194,6 +195,7 @@ export function mutedSystemEventFromMessage(
     return {
       id: m.id,
       eventKind: "system",
+      ...(m.authorId ? { actorId: m.authorId } : {}),
       source,
       summary,
       systemIcon: "memory",

@@ -335,8 +335,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 26,
-  fingerprint: "0748996bdaf9aa25a76c72d72f21ea057de4f5cdabac02793aff2e2aa46ea910",
+  version: 25,
+  fingerprint: "91f1f4e811f93aee3ccdcb31223e90ca10cdadbc79c9dd0a770920b29e8e80f1",
 } as const
 
 function assertCommunityWsContractLock(

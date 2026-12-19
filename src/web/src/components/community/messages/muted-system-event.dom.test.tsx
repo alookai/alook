@@ -341,93 +341,119 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     }
   })
 
-  it("renders clickable bot_memory_updated system messages with Editorial Rail inline expand and PII-hidden state", () => {
+  it("renders clickable bot_memory_updated system messages with Editorial Rail inline expand, mobile time reveal, wrap-anywhere, and PII-hidden state", () => {
     const queryClient = new QueryClient()
-    const normalMsg: Msg = {
-      id: "mem-sys-1",
+    const makeMemMsg = (id: string, update: NonNullable<Msg["botMemoryUpdate"]>): Msg => ({
+      id,
       seq: 1,
       type: "chat",
       authorId: "bot-elwira",
       authorName: "Elwira",
-      content: "Updated memory (2 lines, 1 experience)",
+      content: "Updated memory",
       createdAt: "2026-12-19T08:30:00.000Z",
-      botMemoryUpdate: {
-        kind: "bot_memory_updated",
-        version: 1,
-        botId: "bot-elwira",
-        eventId: "ev-mem-1",
-        occurredAt: "2026-12-19T08:30:00.000Z",
-        memoryChanged: true,
-        addedLines: 1,
-        removedLines: 1,
-        sections: [
-          {
-            section: "Red Lines",
-            changes: [
-              { op: "removed", text: "- Old rule" },
-              { op: "added", text: "- **UI review first**: show screenshots before tests." },
-            ],
-          },
-        ],
-        experiences: [{ path: "experiences/validation-and-ci-gates.md", op: "modified" }],
-      },
-    }
+      botMemoryUpdate: update,
+    })
 
-    const { container } = render(
+    const normalMsg = makeMemMsg("mem-sys-1", {
+      kind: "bot_memory_updated",
+      version: 1,
+      botId: "bot-elwira",
+      eventId: "ev-mem-1",
+      occurredAt: "2026-12-19T08:30:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 1,
+      sections: [{
+        section: "Red Lines",
+        changes: [
+          { op: "removed", text: "- **Old *rule***: legacy behavior" },
+          { op: "added", text: "- **UI review first**: check `/Users/gus/very/long/path/without/spaces.ts` before tests." },
+        ],
+      }],
+      experiences: [{ path: "experiences/validation-and-ci-gates.md", op: "modified" }],
+    })
+
+    const { container, unmount } = render(
       <CommunityTestProvider client={queryClient}>
         <Message m={{ ...normalMsg, grouped: false }} />
       </CommunityTestProvider>,
     )
 
+    const row = container.querySelector('[data-private-system-event="memory"]')
     const trigger = container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement | null
+    const timeEl = container.querySelector("time")
     expect(trigger).not.toBeNull()
     expect(trigger?.getAttribute("aria-expanded")).toBe("false")
+    expect(trigger?.getAttribute("title")).toBeNull()
+    expect(row?.getAttribute("data-memory-update-expanded")).toBeNull()
+    expect(timeEl?.getAttribute("dateTime")).toBe("2026-12-19T08:30:00.000Z")
+    expect(timeEl?.className).toContain("opacity-0")
+    expect(timeEl?.className).toContain("motion-reduce:transition-none")
     expect(trigger?.textContent).toContain("Elwira")
     expect(trigger?.textContent).toContain("Updated memory")
     expect(container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
 
     fireEvent.click(trigger!)
     expect(trigger?.getAttribute("aria-expanded")).toBe("true")
+    expect(row?.getAttribute("data-memory-update-expanded")).toBe("true")
+    expect(container.querySelector("time")?.className).toContain("opacity-100")
     const rail = container.querySelector('[data-slot="memory-update-editorial-rail"]')
-    expect(rail).not.toBeNull()
     expect(rail?.textContent).toContain("Red Lines")
+    expect(rail?.textContent).toContain("Old *rule*")
+    expect(rail?.textContent).not.toContain("**Old")
     expect(rail?.textContent).toContain("UI review first")
     expect(rail?.textContent).not.toContain("**UI review first**")
     expect(rail?.textContent).toContain("validation-and-ci-gates.md")
     expect(rail?.textContent).toContain("updated")
+    const addedLineText = rail?.querySelector('li[data-memory-change-op="added"] span:last-child')
+    expect(addedLineText?.className).toContain("wrap-anywhere")
+    expect(addedLineText?.className).toContain("[&_code]:wrap-anywhere")
+    unmount()
 
-    const piiMsg: Msg = {
-      id: "mem-sys-2",
-      seq: 2,
-      type: "chat",
-      authorId: "bot-elwira",
-      authorName: "Elwira",
-      content: "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
-      createdAt: "2026-12-19T08:35:00.000Z",
-      botMemoryUpdate: {
-        kind: "bot_memory_updated",
-        version: 1,
-        botId: "bot-elwira",
-        eventId: "ev-mem-2",
-        occurredAt: "2026-12-19T08:35:00.000Z",
-        memoryChanged: true,
-        addedLines: 2,
-        removedLines: 0,
-        piiFiltered: true,
-        experiences: [{ path: "experiences/owner-preferences.md", op: "added" }],
-      },
-    }
-
+    // PII-hidden + Inbox hideAuthorName + truncated without sections fallback.
+    const piiMsg = makeMemMsg("mem-sys-2", {
+      kind: "bot_memory_updated",
+      version: 1,
+      botId: "bot-elwira",
+      eventId: "ev-mem-2",
+      occurredAt: "2026-12-19T08:35:00.000Z",
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/owner-preferences.md", op: "added" }],
+    })
     const piiRender = render(
       <CommunityTestProvider client={queryClient}>
-        <Message m={{ ...piiMsg, grouped: false }} />
+        <Message m={{ ...piiMsg, grouped: false }} hideAuthorName />
       </CommunityTestProvider>,
     )
     const piiTrigger = piiRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+    expect(piiTrigger.textContent).not.toContain("Elwira")
     fireEvent.click(piiTrigger)
     const piiBox = piiRender.container.querySelector('[data-slot="memory-update-pii-hidden"]')
     expect(piiBox?.textContent).toContain("Details hidden by privacy filter")
     expect(piiBox?.textContent).toContain("memory.md · 2 added")
     expect(piiRender.container.textContent).toContain("owner-preferences.md")
+    piiRender.unmount()
+
+    const truncatedOnly = makeMemMsg("mem-sys-3", {
+      kind: "bot_memory_updated",
+      version: 1,
+      botId: "bot-elwira",
+      eventId: "ev-mem-3",
+      occurredAt: "2026-12-19T08:40:00.000Z",
+      memoryChanged: true,
+      addedLines: 10,
+      removedLines: 0,
+      truncated: true,
+    })
+    const truncRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...truncatedOnly, grouped: false }} />
+      </CommunityTestProvider>,
+    )
+    fireEvent.click(truncRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement)
+    expect(truncRender.container.textContent).toContain("Earlier lines shown; remaining changes were truncated.")
   })
 })

@@ -1,1 +1,1 @@
-export const BUSINESS_SCHEMA_VERSION = 26 as const
+export const BUSINESS_SCHEMA_VERSION = 25 as const

@@ -907,26 +907,6 @@ function DeletedMessageRow({
   )
 }
 
-function SystemMessageRow({
-  m,
-  hideAvatar,
-  avatarSize,
-  readOnly,
-  onOpenProfile,
-}: Pick<MessageProps, "m" | "hideAvatar" | "avatarSize" | "readOnly" | "onOpenProfile">) {
-  const authorProfile = useCanonicalCommunityIdentity(m.authorId)
-  const resolvedMessage = !m.authorName && authorProfile?.name
-    ? { ...m, authorName: authorProfile.name }
-    : m
-  return (
-    <MutedSystemEventRow
-      event={mutedSystemEventFromMessage(resolvedMessage)}
-      avatarSize={hideAvatar ? 0 : avatarSize}
-      onOpenProfile={readOnly ? undefined : onOpenProfile}
-    />
-  )
-}
-
 function MessageImpl(props: MessageProps) {
   const overlayHost = useMessageOverlayHost()
 
@@ -944,12 +924,11 @@ function MessageImpl(props: MessageProps) {
 
   if (props.m.type === "system" || props.m.botMemoryUpdate) {
     return (
-      <SystemMessageRow
-        m={props.m}
-        hideAvatar={props.hideAvatar}
-        avatarSize={props.avatarSize}
-        readOnly={props.readOnly}
-        onOpenProfile={props.onOpenProfile}
+      <MutedSystemEventRow
+        event={mutedSystemEventFromMessage(props.m)}
+        avatarSize={props.hideAvatar ? 0 : props.avatarSize}
+        hideActorName={props.hideAuthorName}
+        onOpenProfile={props.readOnly ? undefined : props.onOpenProfile}
       />
     )
   }
