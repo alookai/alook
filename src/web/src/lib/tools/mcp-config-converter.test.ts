@@ -13,7 +13,7 @@ import { MAX_TEXT_TOOL_UPLOAD_BYTES, readBoundedLocalFile } from "./tool-browser
 describe("mcp-config-converter", () => {
   it("parses all 5 formats and round-trips Codex TOML accurately", () => {
     expect(MCP_SERVER_PRESETS).toHaveLength(12)
-    expect(MCP_CONFIG_EXAMPLES).toHaveLength(5)
+    expect(MCP_CONFIG_EXAMPLES).toHaveLength(6)
 
     const claude = parseMcpConfig(MCP_CONFIG_EXAMPLES[0].content)
     expect(claude.detectedFormat).toBe("claude-code")
@@ -199,5 +199,110 @@ describe("mcp-config-converter", () => {
     expect(await readBoundedLocalFile(unreadable, MAX_TEXT_TOOL_UPLOAD_BYTES)).toEqual({
       error: 'Could not read "folder". Drop a single text file rather than a folder.',
     })
+  })
+
+  it("reverse-parses claude mcp add and add-json commands with quotes, env, headers, multiline continuations, and prototype-key guards", () => {
+    const cliExample = parseMcpConfig(MCP_CONFIG_EXAMPLES[5].content)
+    expect(cliExample.error).toBeUndefined()
+    expect(cliExample.detectedFormat).toBe("cli")
+    expect(cliExample.servers).toEqual([
+      {
+        name: "github",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-github"],
+        env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+      },
+      {
+        name: "linear",
+        transport: "http",
+        url: "https://mcp.linear.app/mcp",
+        headers: { Authorization: "Bearer ${LINEAR_API_KEY}" },
+      },
+      {
+        name: "sentry",
+        transport: "http",
+        url: "https://mcp.sentry.dev/mcp",
+      },
+    ])
+
+    // Round-trip CLI -> Codex TOML / Cursor / OpenCode / VS Code
+    expect(serializeMcpConfig(cliExample.servers, "codex")).toContain("[mcp_servers.github.env]")
+    expect(serializeMcpConfig(cliExample.servers, "opencode")).toContain('"url": "https://mcp.linear.app/mcp"')
+    expect(serializeMcpConfig(cliExample.servers, "vscode")).toContain('"servers"')
+
+    // Multiline continuation, SSE, quoted values with spaces & colons, leading `$ `, and prototype pollution guards
+    const complexCli = [
+      "# Team MCP commands",
+      '$ claude mcp add --scope user --transport sse \\',
+      '  "analytics" "https://mcp.example.test/sse" \\',
+      '  -H "Authorization: Bearer tok:123" --header="X-Org: core team"',
+      'claude mcp add __proto__ -e constructor=bad -e API_KEY="val with = sign" -- npx -y safe-pkg',
+      'claude mcp add safe -e __proto__=bad -e API_KEY="a=b" -- npx -y @scope/pkg "arg with space"',
+      `claude mcp add-json --scope project custom '{"type":"stdio","command":"uvx","args":["mcp-server-fetch"],"env":{"__proto__":"no","MODE":"fast"}}'`,
+    ].join("\n")
+    const parsed = parseMcpConfig(complexCli)
+    expect(parsed.error).toBeUndefined()
+    expect(parsed.detectedFormat).toBe("cli")
+    expect(parsed.servers.map((s) => s.name)).toEqual(["analytics", "safe", "custom"])
+    expect(parsed.servers[0]).toEqual({
+      name: "analytics",
+      transport: "sse",
+      url: "https://mcp.example.test/sse",
+      headers: { Authorization: "Bearer tok:123", "X-Org": "core team" },
+    })
+    expect(parsed.servers[1]).toEqual({
+      name: "safe",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@scope/pkg", "arg with space"],
+      env: { API_KEY: "a=b" },
+    })
+    expect(parsed.servers[2]).toEqual({
+      name: "custom",
+      transport: "stdio",
+      command: "uvx",
+      args: ["mcp-server-fetch"],
+      env: { MODE: "fast" },
+    })
+    expect(Object.prototype.hasOwnProperty.call(parsed.servers[1].env, "__proto__")).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(parsed.servers[2].env, "__proto__")).toBe(false)
+
+    // Unclosed quote, malformed add-json errors, trailing inline comment, and missing remote url guard
+    expect(parseMcpConfig('claude mcp add broken -- "unterminated').error).toMatch(/Unclosed quote/i)
+    expect(parseMcpConfig(`claude mcp add-json broken '{bad'`).error).toMatch(/Invalid JSON payload/i)
+    const withTrailingComment = parseMcpConfig("claude mcp add github -- npx -y @modelcontextprotocol/server-github # repo tools")
+    expect(withTrailingComment.servers[0].args).toEqual(["-y", "@modelcontextprotocol/server-github"])
+    expect(serializeMcpConfig([{ name: "empty-remote", transport: "http" }], "cli")).toContain('# Missing remote url for "empty-remote"')
+
+    // R1 P2-1: explicit --transport http is not overridden by /sse substring in URL
+    const explicitHttpSseUrl = parseMcpConfig("claude mcp add --transport http myapi https://api.example.com/sse-bridge")
+    expect(explicitHttpSseUrl.error).toBeUndefined()
+    expect(explicitHttpSseUrl.servers[0]).toMatchObject({ name: "myapi", transport: "http", url: "https://api.example.com/sse-bridge" })
+  })
+
+  it("exports CLI commands with --scope local|project|user, add-json mode, and Windows cmd /c wrapping", () => {
+    const servers = parseMcpConfig(MCP_CONFIG_EXAMPLES[0].content).servers
+    const projectCli = serializeMcpConfig(servers, "cli", { scope: "project" })
+    expect(projectCli).toContain("claude mcp add --scope project 'github'")
+    expect(projectCli).toContain("claude mcp add --scope project --transport http 'linear'")
+
+    const userWinCli = serializeMcpConfig(servers, "cli", { scope: "user", windowsCmd: true })
+    expect(userWinCli).toContain("claude mcp add --scope user 'github'")
+    expect(userWinCli).toContain("-- 'cmd' '/c' 'npx' '-y' '@modelcontextprotocol/server-github'")
+    expect(userWinCli).toContain("claude mcp add --scope user --transport http 'linear'")
+
+    const addJsonWin = serializeMcpConfig(servers, "cli", { scope: "project", mode: "add-json", windowsCmd: true })
+    expect(addJsonWin).toContain("claude mcp add-json --scope project 'github'")
+    expect(addJsonWin).toContain('"command":"cmd","args":["/c","npx","-y","@modelcontextprotocol/server-github"]')
+    expect(addJsonWin).toContain("claude mcp add-json --scope project 'linear'")
+
+    // Round-trip add-json back into parseMcpConfig
+    const reparsed = parseMcpConfig(addJsonWin)
+    expect(reparsed.error).toBeUndefined()
+    expect(reparsed.detectedFormat).toBe("cli")
+    expect(reparsed.servers.map((s) => s.name)).toEqual(["github", "playwright", "linear"])
+    expect(reparsed.servers[0].command).toBe("cmd")
+    expect(reparsed.servers[0].args?.slice(0, 2)).toEqual(["/c", "npx"])
   })
 })

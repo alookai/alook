@@ -4,9 +4,11 @@ import { buildToolEmbedCode } from "./tools-catalog"
 
 type McpFormatId = "claude-code" | "codex" | "cursor" | "opencode" | "vscode"
 export type McpOutputId = McpFormatId | "cli"
+export type McpCliScope = "local" | "project" | "user"
+export type McpCliOptions = { scope?: McpCliScope; mode?: "add" | "add-json"; windowsCmd?: boolean }
 type McpTransport = "stdio" | "http" | "sse"
 export type McpServerEntry = { name: string; transport: McpTransport; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string> }
-export type McpParseResult = { detectedFormat: McpFormatId | "unknown"; servers: McpServerEntry[]; error?: string; rawRootKey?: string }
+export type McpParseResult = { detectedFormat: McpOutputId | "unknown"; servers: McpServerEntry[]; error?: string; rawRootKey?: string }
 export type McpAuditReport = { score: number; grade: AuditGrade; summary: string; secretCount: number; checks: AuditCheck[] }
 
 export const MCP_OUTPUT_TABS: readonly { id: McpOutputId; label: string; filename: string; repoPath: string; mime: string }[] = [
@@ -137,14 +139,126 @@ function parseCodexToml(raw: string): McpParseResult {
   return { detectedFormat: "codex", servers: [...servers.values()], rawRootKey: "mcp_servers" }
 }
 
+function normalizeShellLines(raw: string): string[] {
+  const out: string[] = []
+  let buf = ""
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const t = rawLine.trim()
+    if (!buf && (!t || t.startsWith("#"))) continue
+    const cont = t.endsWith("\\") && !t.endsWith("\\\\")
+    buf = `${buf ? `${buf} ` : ""}${cont ? t.slice(0, -1).trimEnd() : t}`
+    if (!cont) { out.push(buf); buf = "" }
+  }
+  return buf ? [...out, buf] : out
+}
+
+function tokenizeShell(line: string): string[] | { error: string } {
+  const tokens: string[] = []
+  let cur = "", inTok = false, quote: "'" | '"' | null = null
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (quote === "'") { if (ch === "'") quote = null; else cur += ch; continue }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < line.length && ['"', "\\", "$", "`"].includes(line[i + 1])) { cur += line[++i] }
+      else if (ch === '"') quote = null
+      else cur += ch
+      continue
+    }
+    if (ch === "'" || ch === '"') { quote = ch; inTok = true }
+    else if (ch === "#" && !inTok) break
+    else if (ch === "\\" && i + 1 < line.length) { cur += line[++i]; inTok = true }
+    else if (ch === " " || ch === "\t") { if (inTok) { tokens.push(cur); cur = ""; inTok = false } }
+    else { cur += ch; inTok = true }
+  }
+  if (quote) return { error: "Unclosed quote in claude mcp add command." }
+  if (inTok) tokens.push(cur)
+  return tokens
+}
+
+function parseJsonServerEntry(name: string, rawEntry: Record<string, unknown>, format: McpFormatId): McpServerEntry {
+  if (format === "opencode") {
+    if (rawEntry.type === "remote" || typeof rawEntry.url === "string") {
+      const url = typeof rawEntry.url === "string" ? rawEntry.url : undefined
+      return { name, transport: url?.includes("/sse") ? "sse" : "http", url, headers: toStrMap(rawEntry.headers) }
+    }
+    const cmd = toStrArr(rawEntry.command) ?? []
+    return { name, transport: "stdio", command: cmd[0], args: cmd.slice(1), env: toStrMap(rawEntry.environment ?? rawEntry.env) }
+  }
+  const t = typeof rawEntry.type === "string" ? rawEntry.type.toLowerCase() : ""
+  const url = typeof rawEntry.url === "string" ? rawEntry.url : undefined
+  const transport: McpTransport = t === "sse" ? "sse" : t === "http" || t === "streamable-http" || (!rawEntry.command && url) ? "http" : "stdio"
+  return { name, transport, command: typeof rawEntry.command === "string" ? rawEntry.command : undefined, args: toStrArr(rawEntry.args), url, env: toStrMap(rawEntry.env), headers: toStrMap(rawEntry.headers) }
+}
+
+function parseClaudeCli(lines: readonly string[]): McpParseResult {
+  const servers: McpServerEntry[] = []
+  for (const rawLine of lines) {
+    const clean = rawLine.startsWith("$ ") ? rawLine.slice(2).trim() : rawLine
+    const tokens = tokenizeShell(clean)
+    if (!Array.isArray(tokens)) return { detectedFormat: "cli", servers: [], error: tokens.error }
+    if (!tokens.length) continue
+    if (tokens[0] !== "claude" || tokens[1] !== "mcp" || (tokens[2] !== "add" && tokens[2] !== "add-json")) {
+      return { detectedFormat: "cli", servers: [], error: `Expected "claude mcp add" or "claude mcp add-json", got "${tokens.slice(0, 3).join(" ")}".` }
+    }
+    const isAddJson = tokens[2] === "add-json"
+    let explicitTransport: McpTransport | null = null
+    const env = safeRecord<string>(), headers = safeRecord<string>(), positional: string[] = []
+    let dashArgs: string[] | null = null
+    for (let i = 3; i < tokens.length; i += 1) {
+      const tok = tokens[i]
+      if (!isAddJson && tok === "--") { dashArgs = tokens.slice(i + 1); break }
+      const flagVal = (p: string) => (tok.startsWith(`${p}=`) ? tok.slice(p.length + 1) : null)
+      const nextVal = () => (i + 1 < tokens.length ? tokens[++i] : "")
+      if (tok === "--scope" || tok === "-s") { nextVal(); continue }
+      if (flagVal("--scope") !== null) continue
+      if (tok === "--transport" || tok === "-t" || flagVal("--transport") !== null) {
+        const tv = (flagVal("--transport") ?? nextVal()).toLowerCase()
+        explicitTransport = tv === "sse" ? "sse" : tv === "http" || tv === "streamable-http" ? "http" : "stdio"
+        continue
+      }
+      if (tok === "-e" || tok === "--env" || flagVal("--env") !== null) {
+        const pair = flagVal("--env") ?? nextVal(), eq = pair.indexOf("="), k = eq > 0 ? pair.slice(0, eq).trim() : ""
+        if (k && isSafeKey(k)) env[k] = pair.slice(eq + 1)
+        continue
+      }
+      if (tok === "-H" || tok === "--header" || flagVal("--header") !== null) {
+        const pair = flagVal("--header") ?? nextVal(), colon = pair.indexOf(":"), k = colon > 0 ? pair.slice(0, colon).trim() : ""
+        if (k && isSafeKey(k)) headers[k] = pair.slice(colon + 1).trim()
+        continue
+      }
+      positional.push(tok)
+    }
+    const name = positional[0] ?? ""
+    if (!name) return { detectedFormat: "cli", servers: [], error: `Missing server name in "${clean.slice(0, 52)}".` }
+    if (!isSafeKey(name)) continue
+    if (isAddJson) {
+      if (!positional[1]) return { detectedFormat: "cli", servers: [], error: `Missing JSON payload for "${name}" in claude mcp add-json.` }
+      let parsed: unknown
+      try { parsed = JSON.parse(positional[1]) } catch { return { detectedFormat: "cli", servers: [], error: `Invalid JSON payload in claude mcp add-json for "${name}".` } }
+      if (!isRecord(parsed)) return { detectedFormat: "cli", servers: [], error: `JSON payload for "${name}" must be an object.` }
+      servers.push(parseJsonServerEntry(name, parsed, "claude-code"))
+      continue
+    }
+    const remoteCandidate = positional[1]
+    const isRemote = explicitTransport === "http" || explicitTransport === "sse" || (!dashArgs && Boolean(remoteCandidate && /^https?:\/\//i.test(remoteCandidate)))
+    if (isRemote) servers.push({ name, transport: explicitTransport ?? (remoteCandidate?.includes("/sse") ? "sse" : "http"), url: remoteCandidate, ...(Object.keys(headers).length ? { headers } : {}) })
+    else { const argv = dashArgs ?? positional.slice(1); servers.push({ name, transport: "stdio", command: argv[0], args: argv.slice(1), ...(Object.keys(env).length ? { env } : {}) }) }
+  }
+  return { detectedFormat: "cli", servers, rawRootKey: "cli" }
+}
+
 export function parseMcpConfig(raw: string): McpParseResult {
   const trimmed = raw.trim()
   if (!trimmed) return { detectedFormat: "unknown", servers: [] }
+  if (!trimmed.startsWith("{")) {
+    const cliLines = normalizeShellLines(trimmed)
+    if (cliLines.some((line) => /^claude\s+mcp\s+add(?:-json)?(?:\s|$)/.test(line.startsWith("$ ") ? line.slice(2).trim() : line))) return parseClaudeCli(cliLines)
+  }
   if (/^\[mcp_servers\./m.test(trimmed) || (!trimmed.startsWith("{") && trimmed.includes("[mcp_servers"))) return parseCodexToml(trimmed)
   let parsed: unknown
   try { parsed = JSON.parse(trimmed) }
   catch (err) { return { detectedFormat: "unknown", servers: [], error: err instanceof Error ? `JSON syntax error: ${err.message}` : "Invalid JSON syntax." } }
-  if (!isRecord(parsed)) return { detectedFormat: "unknown", servers: [], error: "Top-level config must be a JSON object or Codex TOML." }
+  if (!isRecord(parsed)) return { detectedFormat: "unknown", servers: [], error: "Top-level config must be a JSON object, Codex TOML, or claude mcp add CLI." }
 
   let format: McpFormatId = "claude-code"
   let map: Record<string, unknown> | null = null
@@ -154,25 +268,12 @@ export function parseMcpConfig(raw: string): McpParseResult {
     format = Object.values(map).some((v) => isRecord(v) && typeof v.type === "string") ? "claude-code" : "cursor"
   } else if (isRecord(parsed.servers)) { map = parsed.servers; rawRootKey = "servers"; format = "vscode" }
   else if (isRecord(parsed.mcp)) { map = parsed.mcp; rawRootKey = "mcp"; format = "opencode" }
-  else return { detectedFormat: "unknown", servers: [], error: 'Missing root key ("mcpServers", "servers", "mcp", or TOML [mcp_servers.*]).' }
+  else return { detectedFormat: "unknown", servers: [], error: 'Missing root key ("mcpServers", "servers", "mcp", TOML [mcp_servers.*], or claude mcp add).' }
 
   const servers: McpServerEntry[] = []
   for (const [name, rawEntry] of Object.entries(map)) {
     if (!isSafeKey(name) || !isRecord(rawEntry)) continue
-    if (format === "opencode") {
-      if (rawEntry.type === "remote" || typeof rawEntry.url === "string") {
-        const url = typeof rawEntry.url === "string" ? rawEntry.url : undefined
-        servers.push({ name, transport: url?.includes("/sse") ? "sse" : "http", url, headers: toStrMap(rawEntry.headers) })
-      } else {
-        const cmd = toStrArr(rawEntry.command) ?? []
-        servers.push({ name, transport: "stdio", command: cmd[0], args: cmd.slice(1), env: toStrMap(rawEntry.environment ?? rawEntry.env) })
-      }
-    } else {
-      const t = typeof rawEntry.type === "string" ? rawEntry.type.toLowerCase() : ""
-      const url = typeof rawEntry.url === "string" ? rawEntry.url : undefined
-      const transport: McpTransport = t === "sse" ? "sse" : t === "http" || t === "streamable-http" || (!rawEntry.command && url) ? "http" : "stdio"
-      servers.push({ name, transport, command: typeof rawEntry.command === "string" ? rawEntry.command : undefined, args: toStrArr(rawEntry.args), url, env: toStrMap(rawEntry.env), headers: toStrMap(rawEntry.headers) })
-    }
+    servers.push(parseJsonServerEntry(name, rawEntry, format))
   }
   return { detectedFormat: format, servers, rawRootKey }
 }
@@ -182,7 +283,7 @@ const shellQuote = (v: string) => `'${v.replaceAll("'", "'\\''")}'`
 const VALID_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const STRICT_ENV_VAR_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/
 
-export function serializeMcpConfig(servers: readonly McpServerEntry[], target: McpOutputId): string {
+export function serializeMcpConfig(servers: readonly McpServerEntry[], target: McpOutputId, cliOptions?: McpCliOptions): string {
   if (target === "codex") {
     if (!servers.length) return "# Add an MCP server or load an example to generate ~/.codex/config.toml\n"
     return servers.map((s) => {
@@ -199,10 +300,24 @@ export function serializeMcpConfig(servers: readonly McpServerEntry[], target: M
   }
   if (target === "cli") {
     if (!servers.length) return "# No MCP servers to generate CLI commands for.\n"
+    const scope = cliOptions?.scope ?? "local"
+    const scopeFlag = scope === "local" ? "" : ` --scope ${scope}`
+    const isAddJson = cliOptions?.mode === "add-json"
+    const windowsCmd = Boolean(cliOptions?.windowsCmd)
     return servers.map((s) => {
-      if (s.transport !== "stdio" && s.url) {
+      const baseCmd = s.command ?? "npx"
+      const baseArgs = s.args ?? []
+      const stdioArgv = windowsCmd && baseCmd === "npx" ? ["cmd", "/c", "npx", ...baseArgs] : [baseCmd, ...baseArgs]
+      if (isAddJson) {
+        const payload = s.transport === "stdio"
+          ? { type: "stdio", command: stdioArgv[0], args: stdioArgv.slice(1), ...(s.env && Object.keys(s.env).length ? { env: s.env } : {}) }
+          : { type: s.transport, url: s.url ?? "", ...(s.headers && Object.keys(s.headers).length ? { headers: s.headers } : {}) }
+        return `claude mcp add-json${scopeFlag} ${shellQuote(s.name)} ${shellQuote(JSON.stringify(payload))}`
+      }
+      if (s.transport !== "stdio") {
+        if (!s.url) return `# Missing remote url for ${JSON.stringify(s.name)}`
         const headers = Object.entries(s.headers ?? {}).map(([k, v]) => `-H ${shellQuote(`${k}: ${v}`)}`).join(" ")
-        return `claude mcp add --transport ${s.transport} ${shellQuote(s.name)} ${shellQuote(s.url)}${headers ? ` ${headers}` : ""}`
+        return `claude mcp add${scopeFlag} --transport ${s.transport} ${shellQuote(s.name)} ${shellQuote(s.url)}${headers ? ` ${headers}` : ""}`
       }
       const envFlags: string[] = []
       const warnings: string[] = []
@@ -210,8 +325,7 @@ export function serializeMcpConfig(servers: readonly McpServerEntry[], target: M
         if (!VALID_ENV_KEY_RE.test(k)) { warnings.push(`# Skipped invalid env var name for ${JSON.stringify(s.name)}`); continue }
         envFlags.push(`-e ${k}=${STRICT_ENV_VAR_RE.test(v) ? `"${v}"` : shellQuote(v)}`)
       }
-      const cmd = [s.command ?? "npx", ...(s.args ?? [])].map(shellQuote).join(" ")
-      const line = `claude mcp add ${shellQuote(s.name)}${envFlags.length ? ` ${envFlags.join(" ")}` : ""} -- ${cmd}`
+      const line = `claude mcp add${scopeFlag} ${shellQuote(s.name)}${envFlags.length ? ` ${envFlags.join(" ")}` : ""} -- ${stdioArgv.map(shellQuote).join(" ")}`
       return warnings.length ? `${warnings.join("\n")}\n${line}` : line
     }).join("\n") + "\n"
   }
@@ -303,7 +417,7 @@ export function sanitizeMcpConfigSecrets(raw: string): { sanitized: string; repl
 }
 
 export function auditMcpConfig(raw: string): McpAuditReport {
-  if (!raw.trim()) return { score: 0, grade: "F", summary: "Paste an MCP JSON or Codex TOML config to run diagnostics.", secretCount: 0, checks: [] }
+  if (!raw.trim()) return { score: 0, grade: "F", summary: "Paste an MCP JSON, Codex TOML, or claude mcp add CLI snippet to run diagnostics.", secretCount: 0, checks: [] }
   const parsed = parseMcpConfig(raw)
   if (parsed.error) {
     return { score: 15, grade: "F", summary: "Config could not be parsed cleanly.", secretCount: 0, checks: [{ id: "syntax", status: "error", title: "Config syntax & root structure", detail: parsed.error, fix: "Fix trailing commas, quotes, or brackets, and wrap entries under mcpServers, servers, mcp, or [mcp_servers.*]." }] }
@@ -356,6 +470,17 @@ export const MCP_CONFIG_EXAMPLES = [
   { id: "vscode-servers", label: "VS Code workspace (.vscode/mcp.json)", description: 'Uses VS Code\'s "servers" root key with Context7 and Playwright', content: serializeMcpConfig([MCP_SERVER_PRESETS[5], MCP_SERVER_PRESETS[2]], "vscode") },
   { id: "opencode-json", label: "OpenCode config (opencode.json)", description: "Local command array, environment map, and remote Notion MCP", content: serializeMcpConfig([MCP_SERVER_PRESETS[0], MCP_SERVER_PRESETS[10]], "opencode") },
   { id: "risky-hardcoded", label: "Risky config (hardcoded keys + Windows npx)", description: "Leaked GitHub token, Stripe key, and bare npx for testing Audit & Sanitize", content: serializeMcpConfig([{ ...MCP_SERVER_PRESETS[0], env: { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz123456" } }, { ...MCP_SERVER_PRESETS[11], args: ["-y", "@stripe/mcp"], env: { STRIPE_SECRET_KEY: "sk_live_9876543210abcdef123456" } }], "claude-code") },
+  {
+    id: "claude-cli",
+    label: "Claude Code CLI snippet (claude mcp add)",
+    description: "Reverse-parse claude mcp add & add-json commands into Codex TOML, Cursor, or OpenCode",
+    content: [
+      'claude mcp add --scope project github -e GITHUB_PERSONAL_ACCESS_TOKEN="${GITHUB_PERSONAL_ACCESS_TOKEN}" -- npx -y @modelcontextprotocol/server-github',
+      'claude mcp add --transport http linear https://mcp.linear.app/mcp -H "Authorization: Bearer ${LINEAR_API_KEY}"',
+      `claude mcp add-json sentry '{"type":"http","url":"https://mcp.sentry.dev/mcp"}'`,
+      "",
+    ].join("\n"),
+  },
 ] as const
 
 export const buildMcpConverterEmbedCode = () => buildToolEmbedCode("mcp-config-converter", "Alook MCP Config Converter &amp; Validator")

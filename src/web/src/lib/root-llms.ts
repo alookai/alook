@@ -84,6 +84,7 @@ export function buildRootLlmsTxt(
     `- [Security & Self-Hosting](${siteUrl}/security): Local execution, local PII filtering before messages leave the machine, room access controls, and Apache 2.0 self-hosting`,
     `- [Changelog](${siteUrl}/changelog): Recent Alook releases across web, desktop, mobile, and the local agent connector`,
     `- [Free Developer Tools](${siteUrl}/tools): 100% browser-local developer utilities for Claude Code, Codex, Cursor, and multi-agent teams (zero uploads, zero login)`,
+    `- [Agent Rules Converter & Linter](${siteUrl}/tools/agent-rules-converter): Convert and validate CLAUDE.md, AGENTS.md, .cursorrules, Cursor .mdc, and Copilot rules locally, or export an @AGENTS.md single-source bundle.`,
     `- [AGENTS.md & CLAUDE.md Generator](${siteUrl}/tools/agents-md-generator): Generate clean instruction files from 8 stack presets, export multi-tool bundles, or audit an existing file locally in seconds.`,
     `- [AI Agent Cost Calculator](${siteUrl}/tools/ai-agent-cost-calculator): Estimate monthly and annual AI coding agent costs for Claude Code, Codex, Cursor, and direct API teams, and compare cloud seat markup vs zero-markup Alook plans.`,
     `- [Claude Code Guardrails & Hooks Builder](${siteUrl}/tools/claude-code-guardrails-builder): Build and validate Claude Code settings.json permissions, PreToolUse hooks, and subagent roles locally, and simulate bash commands against deny, ask, and allow.`,

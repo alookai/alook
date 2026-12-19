@@ -1549,6 +1549,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/app/tools/agent-rules-converter/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentRulesConverterPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agent-rules-converter",
+          "region": "Agent rules converter and portability linter page with live converter, @AGENTS.md kit, SSR guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts AgentRulesConverterPage directly; format auto-detection, 6-format bidirectional conversion, @AGENTS.md 3-file kit, 6-check Auto-Fix linter, and ?embed=1 mode are covered by DOM and unit tests."
+    },
+    {
       "source": "src/web/src/app/tools/agents-md-generator/page.tsx",
       "application": "Web",
       "candidates": [
@@ -10770,6 +10785,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/tools/agent-rules-converter-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentRulesConverterWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agent-rules-converter",
+          "region": "Interactive Agent Rules Converter and 6-check Portability Linter workbench inside AgentRulesConverterPage"
+        }
+      ],
+      "reason": "Mounted directly by AgentRulesConverterPage; Cursor .mdc frontmatter controls, CLAUDE.md pointer toggle, 3-file single-source kit, secret scrubbing, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
       "source": "src/web/src/components/tools/agents-md-generator-tool.tsx",
       "application": "Web",
       "candidates": [
@@ -10934,6 +10964,7 @@
         "ToolOutputPanel",
         "ToolPageFrame",
         "ToolPresetMenu",
+        "ToolSecretBanner",
         "ToolShareButton",
         "ToolStep",
         "ToolSteps",
@@ -14658,6 +14689,12 @@
       "id": "web-pages-public-pages--tools-hub",
       "title": "Web/Pages/Public pages",
       "name": "Tools Hub",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--agent-rules-converter",
+      "title": "Web/Pages/Public pages",
+      "name": "Agent Rules Converter",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

@@ -43,6 +43,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		{ url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.7 },
 		{ url: `${SITE_URL}/changelog`, lastModified: LATEST_CHANGELOG_DATE, changeFrequency: "weekly", priority: 0.7 },
 		{ url: `${SITE_URL}/tools`, changeFrequency: "weekly", priority: 0.8 },
+		{ url: `${SITE_URL}/tools/agent-rules-converter`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/tools/agents-md-generator`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/tools/ai-agent-cost-calculator`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/tools/claude-code-guardrails-builder`, changeFrequency: "weekly", priority: 0.8 },

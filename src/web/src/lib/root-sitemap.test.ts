@@ -49,6 +49,7 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/security");
     expect(urls).toContain("https://alook.ai/changelog");
     expect(urls).toContain("https://alook.ai/tools");
+    expect(urls).toContain("https://alook.ai/tools/agent-rules-converter");
     expect(urls).toContain("https://alook.ai/tools/agents-md-generator");
     expect(urls).toContain("https://alook.ai/tools/ai-agent-cost-calculator");
     expect(urls).toContain("https://alook.ai/tools/claude-code-guardrails-builder");

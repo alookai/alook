@@ -1,12 +1,8 @@
 import { DEFAULT_GENERATOR_CONFIG, generateAgentsMd } from "./agents-md-generator"
 import { detectSecretLabels } from "./session-redactor"
-import { clampScore, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
+import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, RULE_FORBID_RE, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
 
 export type AuditReport = { score: number; grade: AuditGrade; lineCount: number; estimatedTokens: number; summary: string; checks: readonly AuditCheck[] }
-
-const FORBID_RE = /\b(?:never|do not|don't|forbid|forbidden|avoid|prohibit|must not|disallowed|ban)\b/i
-const FILLER_PHRASES = ["write clean code", "follow best practices", "write bug-free code", "write high quality code", "be helpful and accurate", "think step by step"] as const
-const CONCRETE_CMD_RE = /(?:```[\s\S]*?```|`[^`]*(?:pnpm|npm|yarn|bun|pytest|vitest|jest|cargo|go test|go vet|ruff|mypy|tsc|eslint|oxlint|make)[^`]*`|\b(?:pnpm|npm run|yarn|bun run|uv run|poetry run|pytest|cargo test|go test)\b)/i
 
 export function auditAgentsMd(markdown: string): AuditReport {
   const trimmed = markdown.trim()
@@ -32,7 +28,7 @@ export function auditAgentsMd(markdown: string): AuditReport {
   const critical = new Set<string>()
   const risky = new Set<string>()
   for (const line of lines) {
-    if (FORBID_RE.test(line)) continue
+    if (RULE_FORBID_RE.test(line)) continue
     if (/(?:curl|wget)\s+[^|\n]+\|\s*(?:ba)?sh\b/i.test(line)) critical.add("pipe-to-shell (curl/wget | sh)")
     if (/rm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(?:\s|$|\*)/i.test(line)) critical.add("rm -rf /")
     if (/--no-verify\b/i.test(line)) risky.add("--no-verify")
@@ -42,9 +38,7 @@ export function auditAgentsMd(markdown: string): AuditReport {
   else if (risky.size > 0) record(12, { id: "dangerous-shell", title: "Dangerous shell patterns", status: "warning", detail: `Found risky git/hook bypass pattern(s): ${[...risky].join(", ")}.`, fix: "Avoid --no-verify and prefer --force-with-lease, or forbid them explicitly." })
   else record(0, { id: "dangerous-shell", title: "Dangerous shell patterns", status: "pass", detail: "No unguarded destructive shell patterns or hook bypasses found." })
 
-  const activePm = lines.filter((line) => !FORBID_RE.test(line)).join("\n").toLowerCase()
-  const jsPms = [/\bpnpm\s+(?:install|add|run|exec|test|build|lint|dev|typecheck|--filter)\b/.test(activePm) && "pnpm", /\byarn\s+(?:install|add|run|test|build|lint|dev)\b/.test(activePm) && "yarn", /\bbun\s+(?:install|add|run|test|build|lint|dev)\b/.test(activePm) && "bun", /\bnpm\s+(?:ci|install|run|test|exec)\b/.test(activePm) && "npm"].filter((x): x is string => Boolean(x))
-  const pyPms = [/\buv\s+(?:sync|run|add|pip)\b/.test(activePm) && "uv", /\bpoetry\s+(?:install|run|add)\b/.test(activePm) && "poetry", /\bpip\s+install\b/.test(activePm) && "pip"].filter((x): x is string => Boolean(x))
+  const { js: jsPms, py: pyPms } = detectPackageManagers(trimmed)
   if (jsPms.length > 1 || pyPms.length > 1) {
     const conflicts = [...(jsPms.length > 1 ? [jsPms.join(" + ")] : []), ...(pyPms.length > 1 ? [pyPms.join(" + ")] : [])]
     record(10, { id: "pm-consistency", title: "Package manager consistency", status: "warning", detail: `Conflicting package manager commands found (${conflicts.join("; ")}).`, fix: "Standardize on one package manager across every command block." })
@@ -52,8 +46,8 @@ export function auditAgentsMd(markdown: string): AuditReport {
     record(0, { id: "pm-consistency", title: "Package manager consistency", status: "pass", detail: jsPms.length || pyPms.length ? `Consistent package manager usage (${[...jsPms, ...pyPms].join(", ")}).` : "No conflicting package manager commands detected." })
   }
 
-  const hasCommands = CONCRETE_CMD_RE.test(trimmed)
-  const fillerHits = FILLER_PHRASES.filter((p) => lower.includes(p))
+  const hasCommands = RULE_CONCRETE_CMD_RE.test(trimmed)
+  const fillerHits = RULE_FILLER_PHRASES.filter((p) => lower.includes(p))
   if (!hasCommands || fillerHits.length > 0) {
     const parts = [!hasCommands && "no concrete build/test/lint commands found", fillerHits.length > 0 && `vague filler (${fillerHits.slice(0, 2).map((p) => `"${p}"`).join(", ")})`].filter(Boolean)
     record(!hasCommands ? 15 : 8, { id: "concrete-commands", title: "Concrete executable commands", status: "warning", detail: `Needs sharper operational guidance: ${parts.join("; ")}.`, fix: "Replace generic advice with copy-pasteable build, test, and lint commands." })

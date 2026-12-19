@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { AlertCircle, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
+import { AlertCircle, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, Shield, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
 import technostalgia from "@/components/brand/technostalgia"
 import landing from "@/components/home/landing-page.module.css"
 import { Badge } from "@/components/ui/badge"
@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { MAX_TEXT_TOOL_UPLOAD_BYTES, downloadTextFile, readBoundedLocalFile } from "@/lib/tools/tool-browser-actions"
-import { TOOL_CONTAINER_CLASS, type AuditCheck, type AuditStatus } from "@/lib/tools/tool-shared"
+import { TOOL_CONTAINER_CLASS, pluralize, type AuditCheck, type AuditStatus } from "@/lib/tools/tool-shared"
 
 export const TOOL_SURFACE_CLASS = "border border-border bg-background"
 export const TOOL_CHIP_CLASS = "h-auto min-h-9 rounded-lg px-2.5 py-1.5 text-xs data-[selected=true]:border-primary/50 data-[selected=true]:bg-primary/10 data-[selected=true]:font-semibold"
@@ -235,6 +235,18 @@ export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: 
       </div>
     </details>
   )
+}
+
+export function ToolSecretBanner({ secretCount, actionLabel, onAction, actionTestId, bannerTestId, done, doneText }: { secretCount: number; actionLabel: string; onAction: () => void; actionTestId: string; bannerTestId: string; done: boolean; doneText: string }) {
+  if (secretCount > 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid={bannerTestId}>
+        <span className="inline-flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />{pluralize(secretCount, "hardcoded secret")} found in input</span>
+        <Button type="button" size="sm" variant="destructive" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={onAction} data-testid={actionTestId}><Shield className="size-3.5" aria-hidden="true" />{actionLabel}</Button>
+      </div>
+    )
+  }
+  return done ? <div className="flex items-center gap-1.5 border-b border-primary/25 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />{doneText}</div> : null
 }
 
 type OutputPanelProps = {

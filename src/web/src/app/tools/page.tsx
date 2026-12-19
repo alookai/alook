@@ -19,7 +19,7 @@ const PAGE_DESCRIPTION = "100% in-browser developer utilities for Claude Code, C
 export const metadata = buildPublicPageMetadata({ title: PAGE_TITLE, description: PAGE_DESCRIPTION, path: "/tools" })
 
 const HUB_GROUPS: ReadonlyArray<{ num: string; title: string; slugs: readonly string[] }> = [
-  { num: "01", title: "Repo & Safety Specs", slugs: ["agents-md-generator", "skill-md-generator", "claude-code-guardrails-builder"] },
+  { num: "01", title: "Repo & Safety Specs", slugs: ["agents-md-generator", "agent-rules-converter", "skill-md-generator", "claude-code-guardrails-builder"] },
   { num: "02", title: "Configs & MCP", slugs: ["mcp-config-converter", "codex-config-generator", "opencode-config-generator"] },
   { num: "03", title: "Transcripts, Context & Cost", slugs: ["claude-code-session-viewer", "claude-context-window-calculator", "ai-agent-cost-calculator"] },
 ]
@@ -64,7 +64,7 @@ export default function ToolsHubPage() {
                 return (
                   <div key={group.num} className="flex flex-col gap-3">
                     <h2 className="m-0 font-mono text-xs font-semibold text-muted-foreground">{group.num} · {group.title}</h2>
-                    <div className="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-3">
+                    <div className={`grid grid-cols-1 gap-x-6 gap-y-2 ${items.length === 4 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
                       {items.map((tool) => (
                         <Link key={tool.slug} href={tool.href} className="group flex flex-col justify-between gap-2.5 border-t border-border py-4 transition-colors hover:border-foreground/50">
                           <div className="flex flex-col gap-1.5">

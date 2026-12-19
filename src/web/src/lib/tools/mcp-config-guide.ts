@@ -4,6 +4,7 @@ export const MCP_FORMAT_ROWS = [
   { tool: "Cursor", path: ".cursor/mcp.json", shape: 'Root key "mcpServers" with stdio command/args/env or remote url/headers.' },
   { tool: "OpenCode", path: "opencode.json", shape: 'Root key "mcp" using type "local" (command array + environment) or "remote" (url + headers).' },
   { tool: "VS Code", path: ".vscode/mcp.json", shape: 'Root key "servers" (not "mcpServers") with explicit type, command, args, env, or url.' },
+  { tool: "Claude Code CLI", path: "claude mcp add / add-json", shape: 'Supports --scope local|project|user, --transport http|sse, -e env vars, -H headers, and JSON payloads. Paste CLI snippets left to convert to any config file.' },
 ] as const
 
 export const MCP_PITFALLS = [
@@ -24,7 +25,7 @@ export const MCP_CONVERTER_FAQS = [
   { question: "How do I convert Claude Code .mcp.json to Codex config.toml?", answer: "Paste your .mcp.json file into the left input box (or drop the file directly), then select the Codex TOML output tab on the right. The converter automatically generates valid [mcp_servers.<name>] and [mcp_servers.<name>.env] TOML sections ready for ~/.codex/config.toml." },
   { question: "Why does my VS Code .vscode/mcp.json not work in Claude Code or Cursor?", answer: 'VS Code expects a top-level "servers" key, whereas Claude Code and Cursor read "mcpServers" and OpenCode reads "mcp". Paste your VS Code file here and copy the Claude Code, Cursor, or OpenCode tab to fix the schema instantly.' },
   { question: "Does this converter upload my MCP config or environment tokens?", answer: "No. Parsing JSON and Codex TOML, converting formats, auditing syntax, and replacing secrets with ${ENV_VAR} placeholders all run 100% locally in your browser with zero uploads and zero login." },
-  { question: "Can I generate claude mcp add CLI commands from an existing config?", answer: "Yes. Open the CLI commands tab on the right to get ready-to-run claude mcp add commands (including -e environment flags and --transport http/sse flags) for every server in your config." },
+  { question: "Can I generate claude mcp add CLI commands from an existing config?", answer: "Yes—in both directions. Open the CLI tab on the right to generate ready-to-run claude mcp add or claude mcp add-json commands with --scope local|project|user, -e env flags, -H headers, and optional Windows cmd /c wrapping. You can also paste any claude mcp add or claude mcp add-json command into the left box to convert it into .mcp.json, Codex config.toml, Cursor, OpenCode, or VS Code." },
   { question: "How does the 1-click secret sanitizer work?", answer: "Switch to Audit & Sanitize to scan env blocks, HTTP headers, and connection URLs for hardcoded API keys, GitHub/Slack/Stripe tokens, and database passwords. Clicking Replace secrets rewrites every literal credential into a clean ${ENV_VAR} placeholder." },
   { question: "How does Alook fit after syncing MCP across Claude Code and Codex?", answer: "Once Claude Code and Codex share the same MCP tools locally, Alook lets both agents and your human teammates collaborate in one invite-only room. Your code, files, and CLI credentials stay on your own computer with local PII filters and zero token markup across Free ($0), Studio ($20/mo), and House ($40/mo) plans." },
 ] as const

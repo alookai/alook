@@ -27,7 +27,8 @@ afterEach(() => {
 })
 
 describe("McpConfigConverterPage", () => {
-  it("exports canonical SEO metadata for /tools/mcp-config-converter", () => {
+  it("exports canonical SEO metadata with locked Title for /tools/mcp-config-converter", () => {
+    expect(metadata.title).toEqual({ absolute: "MCP Config Converter: Claude Code, Codex & Cursor — Alook" })
     expect(metadata.alternates?.canonical).toBe("https://alook.ai/tools/mcp-config-converter")
     expect(String(metadata.description).length).toBeLessThanOrEqual(155)
   })
@@ -62,7 +63,25 @@ describe("McpConfigConverterPage", () => {
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain('"type": "local"')
 
     fireEvent.click(screen.getByRole("tab", { name: "CLI" }))
+    expect(screen.getByTestId("mcp-cli-controls")).toBeInTheDocument()
     expect(screen.getByTestId("mcp-output-preview").textContent).toContain("claude mcp add")
+    fireEvent.click(screen.getByTestId("mcp-cli-scope-project"))
+    expect(screen.getByTestId("mcp-output-path")).toHaveTextContent("claude mcp add --scope project")
+    expect(screen.getByTestId("mcp-output-preview").textContent).toContain("--scope project")
+    fireEvent.click(screen.getByTestId("mcp-cli-mode-add-json"))
+    expect(screen.getByTestId("mcp-output-path")).toHaveTextContent("claude mcp add-json --scope project")
+    expect(screen.getByTestId("mcp-output-preview").textContent).toContain("claude mcp add-json")
+    fireEvent.click(screen.getByTestId("mcp-cli-windows-toggle"))
+    expect(screen.getByTestId("mcp-output-preview").textContent).toContain('"command":"cmd"')
+
+    // Reverse-parse Claude Code CLI snippet example -> Codex TOML
+    fireEvent.click(screen.getByTestId("mcp-examples-trigger"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Claude Code CLI snippet/i }))
+    expect(screen.getByTestId("mcp-detected-format")).toHaveTextContent("Detected: cli")
+    fireEvent.click(screen.getByRole("tab", { name: "Codex TOML" }))
+    expect(screen.getByTestId("mcp-output-preview").textContent).toContain("[mcp_servers.linear]")
+    expect(screen.queryByTestId("mcp-cli-controls")).toBeNull()
+    fireEvent.click(screen.getByRole("tab", { name: "CLI" }))
 
     fireEvent.click(screen.getByTestId("mcp-presets-trigger"))
     const presetItems = await screen.findAllByRole("menuitem")

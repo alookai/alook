@@ -47,7 +47,7 @@ describe("ToolsHubPage", () => {
     expect(container.textContent).toContain("Studio ($20/mo)")
     expect(container.textContent).toContain("House ($40/mo)")
 
-    expect(LIVE_TOOLS).toHaveLength(9)
+    expect(LIVE_TOOLS).toHaveLength(10)
     expect(container.querySelector(".line-clamp-2")).toBeNull()
     for (const tool of LIVE_TOOLS) {
       const link = container.querySelector(`a[href="${tool.href}"]`)

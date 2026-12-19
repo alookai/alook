@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import ChangelogPage from "@/app/changelog/page"
 import ToolsHubPage from "@/app/tools/page"
+import AgentRulesConverterPage from "@/app/tools/agent-rules-converter/page"
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
 import AiAgentCostCalculatorPage from "@/app/tools/ai-agent-cost-calculator/page"
 import ClaudeCodeGuardrailsBuilderPage from "@/app/tools/claude-code-guardrails-builder/page"
@@ -32,6 +33,7 @@ export const Contact: Story = { render: () => <ContactPage /> }
 export const Security: Story = { render: () => <SecurityPage /> }
 export const Changelog: Story = { render: () => <ChangelogPage /> }
 export const ToolsHub: Story = { render: () => <ToolsHubPage /> }
+export const AgentRulesConverter: Story = { render: () => <AgentRulesConverterPage /> }
 export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }
 export const AiAgentCostCalculator: Story = { render: () => <AiAgentCostCalculatorPage /> }
 export const ClaudeCodeGuardrailsBuilder: Story = { render: () => <ClaudeCodeGuardrailsBuilderPage /> }
