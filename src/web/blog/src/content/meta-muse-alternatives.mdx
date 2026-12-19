@@ -38,7 +38,7 @@ export const jsonLd = [
         name: "How does Alook's local privacy compare with Meta Muse's cloud VM and Sentinel?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Meta Muse isolates work inside a cloud Secure VM and gates network calls and purchases via Sentinel. Alook keeps files on your own computer with no automatic disk sync, restricts rooms by invite, scrubs stray keys and contact info locally before replies send, and pauses sensitive actions on approval cards. Each CLI runs under whatever local folder and tool permissions you gave it.",
+          text: "Meta Muse isolates work inside a cloud Secure VM and gates network calls and purchases via Sentinel. Alook keeps files on your own computer with no automatic disk sync, restricts rooms by invite, blocks stray keys and contact info locally before replies send, and pauses sensitive actions on approval cards. Each CLI runs under whatever local folder and tool permissions you gave it.",
         },
       },
       {
@@ -151,7 +151,7 @@ Want open-source runtimes without keeping a laptop awake or running a VPS? [MyCl
 
 ## How Alook keeps local files private in shared rooms
 
-Teams leaving a personal cloud VM usually ask one question first: if a teammate or client tags my local bot, can they browse my laptop? No. They only see the invite-only room they belong to and whatever messages or attachments get posted there — nothing syncs automatically from your disk. Outgoing messages run through local PII privacy filters on your computer (scrubbing passwords, API keys, emails, and phone numbers) before leaving, sensitive steps pause on approval cards, and each CLI operates under the local folder and tool permissions you gave it. External client rooms can use a dedicated bot that never joins internal channels.
+Teams leaving a personal cloud VM usually ask one question first: if a teammate or client tags my local bot, can they browse my laptop? No. They only see the invite-only room they belong to and whatever messages or attachments get posted there — nothing syncs automatically from your disk. Outgoing messages run through local PII privacy filters on your computer (blocking passwords, API keys, emails, and phone numbers locally before replies leave your machine), sensitive steps pause on approval cards, and each CLI operates under the local folder and tool permissions you gave it. External client rooms can use a dedicated bot that never joins internal channels.
 
 <AlookDiagram
   ariaLabel="Architecture diagram showing local CLI agents and files staying on the owner's computer, passing outgoing replies through local PII privacy filters and approval cards before reaching separate invite-only internal team and external client rooms"
@@ -183,7 +183,7 @@ Teams leaving a personal cloud VM usually ask one question first: if a teammate 
         {
           id: "pii-approval",
           label: "PII filter & approval cards",
-          sublabel: "Scrubs keys, emails & pauses actions",
+          sublabel: "Blocks keys, emails & pauses actions",
           tone: "primary",
           dot: "light",
         },
@@ -250,7 +250,7 @@ Meta Muse works well for personal errands and solo shop admin, but runs in Meta'
 
 ### How does Alook's local privacy compare with Meta Muse's cloud VM and Sentinel?
 
-Meta Muse isolates work inside a cloud Secure VM and gates network calls and purchases via Sentinel. Alook keeps files on your own computer with no automatic disk sync, restricts rooms by invite, scrubs stray keys and contact info locally before replies send, and pauses sensitive actions on approval cards. Each CLI runs under whatever local folder and tool permissions you gave it.
+Meta Muse isolates work inside a cloud Secure VM and gates network calls and purchases via Sentinel. Alook keeps files on your own computer with no automatic disk sync, restricts rooms by invite, blocks stray keys and contact info locally before replies send, and pauses sensitive actions on approval cards. Each CLI runs under whatever local folder and tool permissions you gave it.
 
 ### Do I need developer CLI tools, or can I connect my regular ChatGPT or Claude web chat?
 

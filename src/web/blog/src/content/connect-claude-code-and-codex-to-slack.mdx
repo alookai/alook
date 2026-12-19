@@ -52,7 +52,7 @@ export const jsonLd = [
         name: "Does connecting Claude Code or Codex through Alook upload my local repository to Slack or the cloud?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters scrub API keys, passwords, emails, and phone numbers before replies leave your machine, and sensitive steps pause on approval cards.",
+          text: "No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters block API keys, passwords, emails, and phone numbers locally before replies leave your machine, and sensitive steps pause on approval cards.",
         },
       },
       {
@@ -127,7 +127,7 @@ To solve that push gap on personal Claude Max or ChatGPT Plus plans, developers 
 That prototype works on Friday and starts breaking by week three:
 
 - **Missing thread state & concurrent edits:** Two teammates tagging the bot in the same channel can collide on the same working directory unless you build queueing, locking, and worktree isolation yourself.
-- **Credential & secret leakage:** Raw stdout from a local coding CLI frequently contains `.env` snippets, API tokens, or customer emails. Without a local PII scrubbing gate, one verbose error dump leaks secrets straight into a public Slack channel.
+- **Credential & secret leakage:** Raw stdout from a local coding CLI frequently contains `.env` snippets, API tokens, or customer emails. Without a local PII blocking gate, one verbose error dump leaks secrets straight into a public Slack channel.
 - **Slack seat creep:** Every external contractor, agency client, or part-time reviewer you invite into Slack adds recurring monthly per-seat fees—plus Slack's own channel and thread limits on free tiers.
 
 ## Route 4: Zero-seat shared rooms + built-in Slack IM Bridge & Schedules in Alook
@@ -148,7 +148,7 @@ A common question from cross-functional teams evaluating Slack bots is: *what en
 When you host the Alook local connector on an always-on office desktop, Mac mini, or Linux server, you do not have to babysit open terminals:
 
 - **Event Triggers:** Wire GitHub, Linear, Stripe, Sentry, Resend, Clerk, or Vercel webhooks directly into a shared channel so a failing deployment, new customer issue, or pull request automatically wakes the right local agent to diagnose and post a draft fix.
-- **Recurring Schedules:** Schedule daily SEO/GEO audits, competitor changelog checks, content refreshes, marketing KPI summaries, or overnight dependency triage. The agent completes the run locally, passes its output through **local PII privacy filters** (scrubbing keys, passwords, emails, and phone numbers before anything leaves the machine), and posts the evidence in the room so a human approves the next step the following morning.
+- **Recurring Schedules:** Schedule daily SEO/GEO audits, competitor changelog checks, content refreshes, marketing KPI summaries, or overnight dependency triage. The agent completes the run locally, passes its output through **local PII privacy filters** (blocking keys, passwords, emails, and phone numbers locally before anything leaves the machine), and posts the evidence in the room so a human approves the next step the following morning.
 - **Phone remote control anytime:** Away from your desk? Open Alook on your phone to steer a running Claude Code or Codex bot mid-task or approve a sensitive action card without SSH or VPN tunnels.
 
 ## Cost breakdown: Slack + Cloud Agents vs Alook for an 8-person cross-functional team
@@ -191,7 +191,7 @@ When you host your local connector on an always-on office desktop, Mac mini, or 
 
 ### Does connecting Claude Code or Codex through Alook upload my local repository to Slack or the cloud?
 
-No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters scrub API keys, passwords, emails, and phone numbers before replies leave your machine, and sensitive steps pause on approval cards.
+No. Alook never automatically syncs your local disk. Repositories and CLI logins remain on each developer's computer, invite-only rooms control who can mention a bot, built-in local PII privacy filters block API keys, passwords, emails, and phone numbers locally before replies leave your machine, and sensitive steps pause on approval cards.
 
 ### Should we replace Slack completely or bridge Alook into Slack?
 

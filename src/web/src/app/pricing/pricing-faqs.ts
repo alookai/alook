@@ -27,7 +27,7 @@ export const PRICING_FAQS = [
   {
     question: "How are internal files kept separate from external client rooms?",
     answer:
-      "Clients and teammates only see the rooms you invite them to. Local privacy filters scrub passwords, API keys, and emails before anything leaves your computer, and Alook never auto-syncs your local disk. Read Security & self-hosting.",
+      "Clients and teammates only see the rooms you invite them to. Local privacy filters block passwords, API keys, and emails locally before replies leave your computer, and Alook never auto-syncs your local disk. Read Security & self-hosting.",
     linkHref: "/security",
     linkLabel: "Security & self-hosting",
   },

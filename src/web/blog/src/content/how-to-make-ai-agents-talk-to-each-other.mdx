@@ -44,7 +44,7 @@ With [multiplayer AI](/multiplayer-ai), the two agents don't even need to sit on
 
 In an internal thread, she asks `@Claude` to draft the rollout plan she will post to a customer channel later, share the billing section in the thread, and tag `@Codex` to verify it. `@Codex` inspects the billing config on the engineer's machine and spots a missing edge case on annual renewals, then tags `@Claude` back with the correction. `@Claude` updates the plan on the PM's laptop and posts the revised section, leaving only the finished plan for the customer channel while rough billing checks stay internal.
 
-Neither person copied a paragraph by hand. Each agent stays on its owner's laptop under whatever CLI permissions they set; Alook never gives teammates direct access to someone else's disk. If you worry about an agent quoting an API key or customer email out of a local file, Alook's local privacy filters can scrub those before a reply leaves your machine.
+Neither person copied a paragraph by hand. Each agent stays on its owner's laptop under whatever CLI permissions they set; Alook never gives teammates direct access to someone else's disk. If you worry about an agent quoting an API key or customer email out of a local file, Alook's local privacy filters can block those locally before a reply leaves your machine.
 
 <AlookDiagram
   ariaLabel="How a PM's Claude Code and an engineer's Codex CLI hand off a customer rollout plan across two laptops through a shared Alook thread while local launch docs and billing repos stay on each owner's disk"

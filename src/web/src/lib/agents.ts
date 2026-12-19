@@ -67,7 +67,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       { label: "Memory & continuity", value: "Remembers long conversations across days and picks up where the team left off" },
       { label: "Mid-task control", value: "Redirect or stop a task mid-run from desktop or phone" },
       { label: "Model controls", value: "Pick models and thinking depth per bot" },
-      { label: "Safety boundaries", value: "Choose which tools the bot can run, scrub passwords locally, and gate sensitive actions with approval cards" },
+      { label: "Safety boundaries", value: "Choose which tools the bot can run, block sensitive text and secrets locally before replies send, and gate sensitive actions with approval cards" },
       { label: "Billing", value: "Uses your existing Claude plan directly with no extra markup from Alook" },
     ],
     valueCards: [
