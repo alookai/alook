@@ -1,35 +1,12 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { LOCAL_CLONES_REF, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
 import {
-  LOCAL_CLONES_REF,
-  type Cursor,
-  type Message,
-  type Page,
-  type ServerMember,
-} from "../server/contract.js";
-import {
-  CLONE_HANDLE_RE,
-  appendJsonlRecord,
-  collectUnreadFromIndex,
-  compactJsonlFile,
-  cursorKey,
-  extractMentionTargets,
-  formatLocalChannelRef,
-  isEntryRelevantToMember,
-  loadJsonlIndex,
-  loadPersistedClones,
-  lowerBoundSeq,
-  normalizeHandle,
-  pushThreadIndexEntry,
-  readEntriesFromFile,
-  recordMessageReferencedHandles,
-  sanitizeAgentId,
-  savePersistedClones,
-  selectHistorySlice,
-  toWireMessage,
-  type MsgIndexEntry,
-  type StoredLocalMessage,
+  CLONE_HANDLE_RE, appendJsonlRecord, collectUnreadFromIndex, compactJsonlFile, cursorKey, extractMentionTargets,
+  formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex, loadPersistedClones, lowerBoundSeq, normalizeHandle,
+  pushThreadIndexEntry, readEntriesFromFile, recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones,
+  selectHistorySlice, toWireMessage, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
   CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
@@ -42,10 +19,8 @@ export { extractMentionTargets, normalizeHandle };
 
 export type LocalCloneStatus = "idle" | "working";
 
-export interface LocalCloneOverride {
-  backendId: string;
-  model?: string;
-}
+export interface LocalCloneOverride { backendId: string; model?: string }
+export interface LocalClonesErrorOptions { hint?: string; details?: Record<string, unknown> }
 
 export interface LocalCloneRecord {
   handle: string;
@@ -70,20 +45,10 @@ export interface LocalClonesStoreOptions {
   onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
 }
 
-export interface LocalClonesErrorOptions {
-  hint?: string;
-  details?: Record<string, unknown>;
-}
-
 export class LocalClonesError extends Error {
   readonly hint?: string;
   readonly details?: Record<string, unknown>;
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    options?: LocalClonesErrorOptions,
-  ) {
+  constructor(readonly status: number, readonly code: string, message: string, options?: LocalClonesErrorOptions) {
     super(message);
     this.name = "LocalClonesError";
     if (options?.hint !== undefined) this.hint = options.hint;
