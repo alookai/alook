@@ -103,7 +103,7 @@ export function loadRouter(options?: { raw?: boolean }): RouterHandler {
   return {
     fetch(request, env, ctx) {
       const isMutation = request.method === "POST" || request.method === "PUT" || request.method === "PATCH"
-      const contentType = request.headers.get("Content-Type")
+      const contentType = Object.fromEntries(request.headers)["content-type"]
       if (isMutation && (!contentType || contentType === "text/plain;charset=UTF-8")) {
         const headers = new Headers(request.headers)
         headers.set("Content-Type", "application/json")
