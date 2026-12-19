@@ -22,7 +22,7 @@ export function DmSidebarBotTasksFolder({
   className,
 }: {
   botId: string
-  tasks: readonly (BotCloneSummary & { runtime?: string | null })[]
+  tasks: readonly BotCloneSummary[]
   expanded: boolean
   defaultShowAll?: boolean
   showModelIcon?: boolean
@@ -57,7 +57,7 @@ export function DmSidebarBotTasksFolder({
         {visibleTasks.map((task) => {
           const working = task.status === "working"
           const modelProvider = showModelIcon
-            ? resolveKnownRuntimeLogoProvider(task.runtime ?? fallbackModelProvider)
+            ? resolveKnownRuntimeLogoProvider(fallbackModelProvider)
             : null
           const modelTitle = task.model?.trim() || fallbackModelLabel || undefined
           return (

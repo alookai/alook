@@ -194,8 +194,6 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
         name: "Alli",
         avatar: null,
         isWorking: true,
-        statusEmoji: RUNNING_PRESETS[0].emoji,
-        statusText: RUNNING_PRESETS[0].text,
         tasks: [
           makeTask({ id: "task-1", purpose: "Build ServerRail active sessions counter" }),
           makeTask({ id: "task-2", purpose: "Audit dark mode popover rim contrast" }),
@@ -1296,10 +1294,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(unknownGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')).toBeNull()
 
     // Isolated sibling collapse toggle (non-nested button with mobile 44x44 ::after inset) does NOT trigger onOpenBot
+    // Main overlay button exposes the concrete model tooltip cleanly (reachable over pointer-events-none icon)
     const botRowBtn = getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed"))
     const botToggleBtn = getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-observed"))
+    expect(botRowBtn).toHaveAttribute("title", "Gemini Neon (High)")
     expect(botRowBtn.contains(botToggleBtn)).toBe(false)
     expect(botToggleBtn.className).toContain("max-sm:after:-inset-1.5")
+    expect(agyBotIcon?.parentElement?.className).toContain("pointer-events-none")
     fireEvent.click(botToggleBtn)
     expect(onOpenBot).not.toHaveBeenCalled()
     expect(botToggleBtn).toHaveAttribute("aria-expanded", "false")
@@ -1328,6 +1329,10 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     const projectCount = popover.querySelector('[data-slot="active-sessions-project-count"]')
     expect(projectCount?.className).toContain("w-7")
     expect(projectCount?.className).toContain("sm:w-6")
+
+    // Clicking the overlay button (including pointer pass-through from the icon region) navigates to Bot DM
+    fireEvent.click(botRowBtn)
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-observed")
     unmount()
 
     const dmRender = render(

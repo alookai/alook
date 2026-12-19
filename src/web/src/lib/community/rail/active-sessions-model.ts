@@ -40,8 +40,6 @@ export type ActiveSessionsSnapshot = {
     name: string
     avatar: string | null
     isWorking: boolean
-    statusEmoji: string | null
-    statusText: string
     modelProvider?: string | null
     modelLabel?: string | null
     tasks: BotCloneSummary[]
@@ -140,8 +138,6 @@ export function buildActiveSessionsSnapshot(input: {
       name: profile?.name?.trim() || "Bot",
       avatar: profile?.avatar ?? null,
       isWorking,
-      statusEmoji: null,
-      statusText: "Working",
       ...resolveModelMeta(activeModel, botRuntime),
       tasks,
     })

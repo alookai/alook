@@ -81,8 +81,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Alli",
       avatar: "avatar:beam:Alli",
       isWorking: true,
-      statusEmoji: null,
-      statusText: "Working",
       modelProvider: "claude",
       modelLabel: "claude-opus-4-6",
       tasks: [
@@ -116,8 +114,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Claudette",
       avatar: "avatar:beam:Claudette",
       isWorking: true,
-      statusEmoji: null,
-      statusText: "Working",
       modelProvider: "codex-cli",
       modelLabel: "gpt-5.4",
       tasks: [
@@ -136,8 +132,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Cecilia",
       avatar: "avatar:beam:Cecilia",
       isWorking: true,
-      statusEmoji: null,
-      statusText: "Working",
       modelProvider: "agy",
       modelLabel: "Gemini Neon (High)",
       tasks: [],
@@ -147,8 +141,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Maia",
       avatar: "avatar:beam:Maia",
       isWorking: false,
-      statusEmoji: null,
-      statusText: "Working",
       modelProvider: "claude",
       modelLabel: "claude-sonnet-4-6",
       tasks: [

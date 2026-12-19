@@ -83,6 +83,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           type="button"
                           data-testid={tid.serverRailActiveSessionsBotRow(group.botId)}
                           aria-label={`Open ${group.name}`}
+                          title={group.modelLabel ?? undefined}
                           onClick={() => openBot(group.botId)}
                           className="absolute inset-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                         />
