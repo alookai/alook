@@ -49,7 +49,7 @@ describe("ws-do router", () => {
   describe("POST /rate-limit/check", () => {
     it("returns the exact invalid-json response", async () => {
       const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: "not-json",
       }), env as any)
 
@@ -60,7 +60,7 @@ describe("ws-do router", () => {
 
     it("requires a non-empty name", async () => {
       const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: "user-1", windowMs: 1_000, max: 2 }),
       }), env as any)
 
@@ -71,7 +71,7 @@ describe("ws-do router", () => {
 
     it("requires a non-empty key", async () => {
       const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: "message", key: "", windowMs: 1_000, max: 2 }),
       }), env as any)
 
@@ -90,7 +90,7 @@ describe("ws-do router", () => {
         { name: "message", key: "user-1", windowMs: 1_000 },
       ]) {
         const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
-          method: "POST",
+          method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }), env as any)
 
@@ -272,7 +272,7 @@ it("leaves unrelated paths and non-POST requests for the router", async () => {
 })
 
 it("rejects a null automation policy before selecting a Durable Object", async () => {
-  const req = new Request("http://localhost/rate-limit/automation", { method: "POST", body: "null" })
+  const req = new Request("http://localhost/rate-limit/automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: "null" })
   const response = await handleRateLimit(req, {} as Env, new URL(req.url))
   expect(response?.status).toBe(400)
   expect(await response?.text()).toBe("name required")

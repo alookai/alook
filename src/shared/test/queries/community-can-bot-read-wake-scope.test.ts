@@ -1,4 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  communityChannel,
+  communityChannelMember,
+  communityFriendship,
+} from "../../src/db/community-schema";
+import { user } from "../../src/db/schema";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 const mockResolveChannelAccessContext = vi.fn();
 vi.mock("../../src/db/queries/community/channel", () => ({
@@ -98,13 +105,45 @@ describe("canBotReadWakeScope — notification-set narrowing (thread)", () => {
 describe("canBotReadWakeScope — DM scope", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  // A DM is a type=dm channel now: `resolveChannelAccessContext` resolves
-  // access via a relation='access' member row and returns a ctx whose
-  // `channel.type === "dm"`, which short-circuits to true. A non-member gets a
-  // null ctx.
-  it("DM + bot is a participant → true", async () => {
-    mockResolveChannelAccessContext.mockResolvedValue(ctx({ type: "dm", isChannelMember: true }));
-    expect(await canBotReadWakeScope(fakeDb, "bot", { channelId: "dm_1" })).toBe(true);
+  it("DM + bot is an unblocked participant → true; blocked in either direction or deleted → false", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "human", name: "Human", email: "human@example.test" },
+        { id: "blocker", name: "Blocker", email: "blocker@example.test" },
+        { id: "blocked_peer", name: "Blocked", email: "blocked@example.test" },
+        { id: "bot", name: "Bot", email: "bot@example.test", isBot: true, ownerUserId: "human" },
+        { id: "deleted_bot", name: "DeletedBot", email: "delbot@example.test", isBot: true, ownerUserId: "human", deletedAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "dm_1", type: "dm" },
+        { id: "dm_blocked_by_peer", type: "dm" },
+        { id: "dm_blocked_by_bot", type: "dm" },
+        { id: "dm_deleted_bot", type: "dm" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "m1", channelId: "dm_1", userId: "bot", relation: "access" },
+        { id: "m2", channelId: "dm_1", userId: "human", relation: "access" },
+        { id: "m3", channelId: "dm_blocked_by_peer", userId: "bot", relation: "access" },
+        { id: "m4", channelId: "dm_blocked_by_peer", userId: "blocker", relation: "access" },
+        { id: "m5", channelId: "dm_blocked_by_bot", userId: "bot", relation: "access" },
+        { id: "m6", channelId: "dm_blocked_by_bot", userId: "blocked_peer", relation: "access" },
+        { id: "m7", channelId: "dm_deleted_bot", userId: "deleted_bot", relation: "access" },
+        { id: "m8", channelId: "dm_deleted_bot", userId: "human", relation: "access" },
+      ]).run();
+      await db.insert(communityFriendship).values([
+        { id: "f1", requesterId: "blocker", addresseeId: "bot", status: "blocked" },
+        { id: "f2", requesterId: "bot", addresseeId: "blocked_peer", status: "blocked" },
+      ]).run();
+
+      mockResolveChannelAccessContext.mockResolvedValue(ctx({ type: "dm", isChannelMember: true }));
+      expect(await canBotReadWakeScope(db, "bot", { channelId: "dm_1" })).toBe(true);
+      expect(await canBotReadWakeScope(db, "bot", { channelId: "dm_blocked_by_peer" })).toBe(false);
+      expect(await canBotReadWakeScope(db, "bot", { channelId: "dm_blocked_by_bot" })).toBe(false);
+      expect(await canBotReadWakeScope(db, "deleted_bot", { channelId: "dm_deleted_bot" })).toBe(false);
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("DM + bot is NOT a participant (ctx null) → false", async () => {

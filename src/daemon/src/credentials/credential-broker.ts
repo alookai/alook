@@ -66,7 +66,11 @@ function randomVoucher(prefix: string): string {
 }
 
 function sanitizeIdSegment(id: string): string {
-  return id.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+  const sanitized = id.replace(/[^A-Za-z0-9._-]/g, "_");
+  if (!sanitized || /^\.+$/.test(sanitized)) {
+    throw new Error("CredentialBroker: invalid identifier segment");
+  }
+  return sanitized;
 }
 
 export function stripTrailingSlashes(value: string): string {

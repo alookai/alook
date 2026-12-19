@@ -108,7 +108,12 @@ async function sendAttempt(
         },
         body: serializedBody ?? serializeMessageDeliveryBatch(batch),
       },
-      { logPrefix: "message_delivery", log, label: batch.messageId },
+      {
+        logPrefix: "message_delivery",
+        log,
+        label: batch.messageId,
+        internalToken: env.ALOOK_INTERNAL_TOKEN,
+      },
     )
   } catch (error) {
     throw new RetryableMessageDeliveryError("message delivery: transport failed", { cause: error })

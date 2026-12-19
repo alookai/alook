@@ -1,4 +1,4 @@
-import { toAlookAddress } from "@alook/shared"
+import { guardInternalWorkerHttpRequest, toAlookAddress } from "@alook/shared"
 
 export { ImapPollerDO } from "./imap-poller-do"
 
@@ -7,6 +7,9 @@ export default {
     const url = new URL(request.url)
     if (url.pathname === "/health" && request.method === "GET") {
       return Response.json({ status: "ok" })
+    }
+    if (request.headers.has("Origin")) {
+      return new Response("Forbidden", { status: 403 })
     }
     if (request.method !== "POST") {
       return Response.json({ error: "method not allowed" }, { status: 405 })
@@ -18,6 +21,11 @@ export default {
   },
 
   async handleSendOtp(request: Request, env: Env): Promise<Response> {
+    const blocked = await guardInternalWorkerHttpRequest(request, {
+      internalToken: env.ALOOK_INTERNAL_TOKEN,
+      requireJson: true,
+    })
+    if (blocked) return blocked
     let raw: unknown
     try {
       raw = await request.json()

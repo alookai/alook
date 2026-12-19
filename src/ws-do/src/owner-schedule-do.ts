@@ -239,6 +239,16 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     return Response.json({ error: "not found" }, { status: 404 })
   }
 
+  private async hasOwnerMismatch(
+    request: Request,
+    bodyOwnerUserId: string | undefined,
+  ): Promise<boolean> {
+    const expectedOwnerUserId =
+      request.headers.get("X-Alook-Schedule-Owner")?.trim()
+      || (await this.ctx.storage.get<string>(OWNER_USER_ID_KEY))
+    return Boolean(expectedOwnerUserId && bodyOwnerUserId !== expectedOwnerUserId)
+  }
+
   private async handleSyncAlarm(request: Request): Promise<Response> {
     let body: {
       ownerUserId?: string
@@ -252,6 +262,9 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     }
     if (!body.ownerUserId) {
       return Response.json({ error: "missing ownerUserId" }, { status: 400 })
+    }
+    if (await this.hasOwnerMismatch(request, body.ownerUserId)) {
+      return Response.json({ error: "owner mismatch" }, { status: 403 })
     }
 
     const nextAlarmMs = await this.syncAlarmFromD1(body.ownerUserId, Date.now())
@@ -269,6 +282,9 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       return Response.json({ error: "invalid json" }, { status: 400 })
     }
     const ownerUserId = body.ownerUserId
+    if (await this.hasOwnerMismatch(request, ownerUserId)) {
+      return Response.json({ error: "owner mismatch" }, { status: 403 })
+    }
     const botIds = Array.isArray(body.botIds)
       ? body.botIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : []

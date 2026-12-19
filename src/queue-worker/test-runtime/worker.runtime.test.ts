@@ -39,15 +39,23 @@ describe("queue-worker workerd runtime", () => {
     await expect(response.json()).resolves.toEqual({ status: "ok" })
   })
 
-  it("rejects invalid JSON and non-POST dev requests at the real entrypoint", async () => {
-    const malformed = await worker.fetch(new Request("https://worker.test/", {
+  it("rejects invalid JSON and non-POST dev requests at the real entrypoint (404 in production)", async () => {
+    const post = await worker.fetch(new Request("https://worker.test/", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: "not json",
     }))
-    expect(malformed.status).toBe(400)
+    expect(post.status).toBe(404)
+
+    const deliver = await worker.fetch(new Request("https://worker.test/deliver", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "[]",
+    }))
+    expect(deliver.status).toBe(404)
 
     const method = await worker.fetch(new Request("https://worker.test/"))
-    expect(method.status).toBe(405)
+    expect(method.status).toBe(404)
   })
 
   it.each([

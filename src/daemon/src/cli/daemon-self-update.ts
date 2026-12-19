@@ -203,7 +203,7 @@ export function peekLastUpdateStatusMarker(
 
 function scrub(value: unknown): string {
   return (value instanceof Error ? value.message : String(value))
-    .replace(/\b(?:cmk|cmt)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(/\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .replace(/[\r\n]+/g, " ")
     .slice(0, 1_024);
 }

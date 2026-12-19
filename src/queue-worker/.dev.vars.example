@@ -1,3 +1,6 @@
+# Enable the local dev HTTP queue stand-in (disabled in production/staging).
+NODE_ENV=development
+
 # Shared with Web so encrypted device tokens can be decrypted by this worker.
 ENCRYPTION_KEY=
 

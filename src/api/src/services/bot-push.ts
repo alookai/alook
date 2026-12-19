@@ -37,7 +37,7 @@ export function postMachinePath(
 ): Promise<Response> {
   const init: RequestInit =
     payload === undefined
-      ? { method: "POST" }
+      ? { method: "POST", headers: { "Content-Type": "application/json" } }
       : {
           method: "POST",
           headers: { "Content-Type": "application/json" },

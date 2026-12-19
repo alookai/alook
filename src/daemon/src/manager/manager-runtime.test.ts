@@ -2597,6 +2597,13 @@ describe("AgentProcessManager — bot audit event emission", () => {
     const started = performance.now();
     expect(scrubAuditSecrets(repeatedUnmatched)).toBe(repeatedUnmatched);
     expect(performance.now() - started).toBeLessThan(100);
+
+    // Voucher (vch_) and access code (aac_) tokens are redacted alongside cmk_/cmt_/crk_.
+    const scrubbedAlookTokens = scrubAuditSecrets("tokens vch_secretVoucher_123 aac_accessCode-456 cmk_machine_789");
+    expect(scrubbedAlookTokens).not.toContain("vch_secretVoucher_123");
+    expect(scrubbedAlookTokens).not.toContain("aac_accessCode-456");
+    expect(scrubbedAlookTokens).not.toContain("cmk_machine_789");
+    expect(scrubbedAlookTokens).toBe("tokens [redacted-token] [redacted-token] [redacted-token]");
   });
 
   it("carries sessionId (populated after session_init) into the context arg", async () => {

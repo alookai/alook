@@ -22,6 +22,7 @@ import {
 import { jsonTextSet } from "../json-set";
 import { resolveChannelAccessContext } from "./channel";
 import { channelPermissionOverrideSql } from "./channel-posters";
+import { isBlocked } from "./friendship";
 import { isThreadParticipant } from "./thread";
 
 export async function setHideMyBots(
@@ -293,7 +294,10 @@ export async function canBotReadWakeScope(
 ): Promise<boolean> {
   const ctx = await resolveChannelAccessContext(db, scope.channelId, botUserId);
   if (!ctx) return false;
-  if (ctx.channel.type === "dm") return true;
+  if (ctx.channel.type === "dm") {
+    const readable = await listReadableDmMemberUserIds(db, scope.channelId, [botUserId]);
+    return readable.has(botUserId);
+  }
 
   const accessible = !ctx.isPrivate || canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember });
   if (!accessible) return false;
@@ -311,6 +315,38 @@ export async function canBotReadWakeScope(
     return isThreadParticipant(db, scope.channelId, botUserId);
   }
   return true;
+}
+
+async function listReadableDmMemberUserIds(
+  db: Database,
+  channelId: string,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const memberRows = await db
+    .select({ userId: communityChannelMember.userId, deletedAt: user.deletedAt })
+    .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+    ));
+  if (memberRows.length < 2) return new Set();
+  const candidateSet = new Set(userIds);
+  const readable = new Set<string>();
+  for (const member of memberRows) {
+    if (member.deletedAt !== null || !candidateSet.has(member.userId)) continue;
+    let blocked = false;
+    for (const peer of memberRows) {
+      if (peer.userId === member.userId) continue;
+      if (await isBlocked(db, member.userId, peer.userId)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) readable.add(member.userId);
+  }
+  return readable;
 }
 
 async function listChannelMemberUserIdsByRelation(
@@ -408,7 +444,14 @@ export async function canBotsReadWakeScope(
     return result;
   }
 
-  if (visibilityIsDmParticipant(row.type) || visibilityIsGroupMember(row.type)) {
+  if (visibilityIsDmParticipant(row.type)) {
+    for (const uid of await listReadableDmMemberUserIds(db, row.id, uniqueIds)) {
+      result.set(uid, true);
+    }
+    return result;
+  }
+
+  if (visibilityIsGroupMember(row.type)) {
     for (const uid of await listChannelMemberUserIdsByRelation(db, row.id, "access", uniqueIds)) {
       result.set(uid, true);
     }

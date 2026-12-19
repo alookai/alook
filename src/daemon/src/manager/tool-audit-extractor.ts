@@ -65,7 +65,7 @@ function redactPemPrivateKeys(text: string): string {
  */
 export function scrubAuditSecrets(text: string): string {
   return redactPemPrivateKeys(text)
-    .replace(/\b(?:cmk|cmt|crk)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(/\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
     .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9._-]{8,}\b/g, "[redacted-token]")

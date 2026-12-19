@@ -48,7 +48,7 @@ describe("ws-do router", () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
       doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1, unsupported: 0 }))
       const request = new Request("http://localhost/community-machine/by-id/machine-1/forward-refresh", {
-        method: "POST", body: JSON.stringify({ env: { SECRET: "private" }, command: "shell" }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: { SECRET: "private" }, command: "shell" }),
       })
       expect(await (await handler.fetch(request, env as any)).json()).toEqual({ sent: 1, unsupported: 0 })
       const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
@@ -63,7 +63,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1, unsupported: 0 }))
 
       const okReq = new Request("http://localhost/community-machine/by-id/machine-1/forward-runtime-update", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ runtimeId: "claude" }),
       })
       const okRes = await handler.fetch(okReq, env as any)
@@ -74,7 +74,7 @@ describe("ws-do router", () => {
       expect(await forwarded.json()).toEqual({ type: "machine:update_runtime", runtimeId: "claude" })
 
       const badReq = new Request("http://localhost/community-machine/by-id/machine-1/forward-runtime-update", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ runtimeId: "claude", command: "rm -rf /" }),
       })
       expect((await handler.fetch(badReq, env as any)).status).toBe(400)
@@ -84,7 +84,7 @@ describe("ws-do router", () => {
   describe("POST /community-machine/by-id/:machineId/forward-stop", () => {
     beforeEach(() => mockGetActiveDoNamesForMachine.mockReset().mockResolvedValue([]))
     const stopRequest = () => new Request("http://localhost/community-machine/by-id/machine-1/forward-stop", {
-      method: "POST", body: JSON.stringify({ type: "machine:update", command: "ignored" }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "machine:update", command: "ignored" }),
     })
 
     it("returns zero when there is no active credential without changing records", async () => {
@@ -123,7 +123,7 @@ describe("ws-do router", () => {
     it("returns sent:0 when the machine has no active credential DO", async () => {
       const response = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-update",
-        { method: "POST" },
+        { method: "POST", headers: { "Content-Type": "application/json" } },
       ), env as any)
 
       expect(response.status).toBe(200)
@@ -139,7 +139,7 @@ describe("ws-do router", () => {
 
       const response = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-update",
-        { method: "POST", body: JSON.stringify({ command: "ignored" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "ignored" }) },
       ), env as any)
 
       expect(response.status).toBe(200)
@@ -154,7 +154,7 @@ describe("ws-do router", () => {
       mockGetActiveDoNamesForMachine.mockRejectedValueOnce(new Error("D1 down"))
       const resolutionFailure = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-update",
-        { method: "POST" },
+        { method: "POST", headers: { "Content-Type": "application/json" } },
       ), env as any)
       expect(resolutionFailure.status).toBe(503)
 
@@ -164,7 +164,7 @@ describe("ws-do router", () => {
         .mockRejectedValueOnce(new Error("network"))
       const deliveryFailure = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-update",
-        { method: "POST" },
+        { method: "POST", headers: { "Content-Type": "application/json" } },
       ), env as any)
       expect(deliveryFailure.status).toBe(503)
       expect(await deliveryFailure.json()).toEqual({ error: "failed to forward machine update" })
@@ -185,7 +185,7 @@ describe("ws-do router", () => {
 
     it("rejects missing agentId with 400 without touching D1 or the DOs", async () => {
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-reset", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ config: validBody.config, launchId: "l-1" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -196,7 +196,7 @@ describe("ws-do router", () => {
 
     it("rejects extra unexpected fields with 400", async () => {
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-reset", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...validBody, sneaky: "value" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -206,7 +206,7 @@ describe("ws-do router", () => {
 
     it("zero active doNames → { sent: 0 } without touching any DO", async () => {
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-reset", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(validBody),
       })
       const res = await handler.fetch(req, env as any)
@@ -220,7 +220,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-reset", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(validBody),
       })
       const res = await handler.fetch(req, env as any)
@@ -258,11 +258,11 @@ describe("ws-do router", () => {
     it("rejects both an invalid top-level shape and an invalid reset item", async () => {
       const invalidTop = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-batch-reset",
-        { method: "POST", body: JSON.stringify({ resets, extra: true }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resets, extra: true }) },
       ), env as any)
       const invalidItem = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-batch-reset",
-        { method: "POST", body: JSON.stringify({ resets: [{ ...resets[0], extra: true }] }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resets: [{ ...resets[0], extra: true }] }) },
       ), env as any)
 
       expect(invalidTop.status).toBe(400)
@@ -276,7 +276,7 @@ describe("ws-do router", () => {
     it("returns { sent: 0 } without touching a DO when no active names exist", async () => {
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-batch-reset",
-        { method: "POST", body: JSON.stringify({ resets }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resets }) },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
@@ -292,7 +292,7 @@ describe("ws-do router", () => {
         .mockResolvedValueOnce(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-batch-reset",
-        { method: "POST", body: JSON.stringify({ resets }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resets }) },
       ), env as any)
 
       expect(doMock.idFromName.mock.calls.map(([name]) => name)).toEqual([
@@ -316,7 +316,7 @@ describe("ws-do router", () => {
         .mockRejectedValueOnce(new Error("network"))
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-batch-reset",
-        { method: "POST", body: JSON.stringify({ resets }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resets }) },
       ), env as any)
 
       expect(res.status).toBe(503)
@@ -344,7 +344,7 @@ describe("ws-do router", () => {
       const { handoff: _handoff, ...body } = validBody
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-nap",
-        { method: "POST", body: JSON.stringify(body) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
       ), env as any)
       expect(res.status).toBe(200)
       expect(await (doMock.stubFetch.mock.calls[0][0] as Request).json()).toEqual({ type: "agent:nap", ...body })
@@ -353,7 +353,7 @@ describe("ws-do router", () => {
     it("rejects a blank handoff with the exact invalid-payload response", async () => {
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-nap",
-        { method: "POST", body: JSON.stringify({ ...validBody, handoff: "   " }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...validBody, handoff: "   " }) },
       ), env as any)
 
       expect(res.status).toBe(400)
@@ -365,7 +365,7 @@ describe("ws-do router", () => {
     it("returns { sent: 0 } without touching a DO when no active names exist", async () => {
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-nap",
-        { method: "POST", body: JSON.stringify(validBody) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(validBody) },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
@@ -381,7 +381,7 @@ describe("ws-do router", () => {
         .mockResolvedValueOnce(new Response(JSON.stringify({ sent: 2 }), { status: 200 }))
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-nap",
-        { method: "POST", body: JSON.stringify(validBody) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(validBody) },
       ), env as any)
 
       expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
@@ -400,7 +400,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ closed: 1 })))
       const doName = "a".repeat(32)
       const req = new Request(`http://localhost/community-machine/${doName}/force-close`, {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
       })
       await handler.fetch(req, env as any)
       expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:" + doName)

@@ -18,6 +18,7 @@ export interface WorkListDirsResult {
 const WORK_LIST_DIRS_MAX_ENTRIES = 20;
 const WORK_LIST_DIRS_MAX_SCAN = 200;
 const WORK_LIST_DIRS_GIT_CONCURRENCY = 16;
+const MAX_GIT_META_BYTES = 4096;
 
 function parseGitHeadContent(head: string): string | null {
   if (!head) return null;
@@ -79,9 +80,32 @@ export function expandHomePath(rawPath: string): string {
   return t.startsWith("~/") || t.startsWith("~\\") ? path.join(os.homedir(), t.slice(2)) : t;
 }
 
+async function readBoundedRegularFile(filePath: string, maxBytes = MAX_GIT_META_BYTES): Promise<string | null> {
+  const lst = await fsp.lstat(filePath);
+  if (!lst.isFile() || lst.size > maxBytes) return null;
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fh = await fsp.open(filePath, openFlags);
+  try {
+    const fst = await fh.stat();
+    if (!fst.isFile() || fst.size > maxBytes) return null;
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await fh.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) return null;
+    return buf.subarray(0, offset).toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
 async function readGitHeadBranch(gitDir: string): Promise<string | null> {
   try {
-    return parseGitHeadContent((await fsp.readFile(path.join(gitDir, "HEAD"), "utf8")).trim());
+    const content = await readBoundedRegularFile(path.join(gitDir, "HEAD"));
+    return content !== null ? parseGitHeadContent(content.trim()) : null;
   } catch { return null; }
 }
 
@@ -89,12 +113,16 @@ export async function readGitInfo(startDir: string): Promise<{ isGitRepo: boolea
   for (let cur = startDir, depth = 0; depth < 32; depth += 1) {
     const dotGit = path.join(cur, ".git");
     try {
-      const st = await fsp.stat(dotGit);
+      const st = await fsp.lstat(dotGit);
+      if (st.isSymbolicLink()) return { isGitRepo: false, gitBranch: null };
       if (st.isDirectory()) return { isGitRepo: true, gitBranch: await readGitHeadBranch(dotGit) };
       if (st.isFile()) {
-        const m = /^gitdir:\s*(.+)$/i.exec((await fsp.readFile(dotGit, "utf8")).trim());
+        const content = await readBoundedRegularFile(dotGit);
+        if (content === null) return { isGitRepo: false, gitBranch: null };
+        const m = /^gitdir:\s*(.+)$/i.exec(content.trim());
         return { isGitRepo: true, gitBranch: m?.[1] ? await readGitHeadBranch(path.resolve(cur, m[1].trim())) : null };
       }
+      return { isGitRepo: false, gitBranch: null };
     } catch { /* walk up */ }
     const parent = path.dirname(cur);
     if (parent === cur) break;

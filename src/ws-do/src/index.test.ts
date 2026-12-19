@@ -67,7 +67,9 @@ describe("ws-do router", () => {
       const res = await handler.fetch(req, env as any)
 
       expect(doMock.idFromName).toHaveBeenCalledWith("user:user-fallback")
-      expect(doMock.stubFetch).toHaveBeenCalledWith(req)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(new URL(forwarded.url).searchParams.get("userId")).toBe("user-fallback")
       expect(await res.text()).toBe("fallback")
     })
 
@@ -80,7 +82,9 @@ describe("ws-do router", () => {
       const res = await handler.fetch(req, env as any)
 
       expect(doMock.idFromName).toHaveBeenCalledWith("user:user-fallback")
-      expect(doMock.stubFetch).toHaveBeenCalledWith(req)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(new URL(forwarded.url).searchParams.get("userId")).toBe("user-fallback")
       expect(await res.text()).toBe("fallback")
     })
 
@@ -113,6 +117,145 @@ describe("ws-do router", () => {
       }), env as any)
       expect(res.status).toBe(400)
       expect(doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("enforces Origin 403, JSON Content-Type 415, and ALOOK_INTERNAL_TOKEN 401 on internal HTTP routes without blocking /health or browser WS upgrades", async () => {
+      const authedEnv = { ...env, ALOOK_INTERNAL_TOKEN: "ws-do-secret" } as any
+      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+
+      // /health stays accessible without auth or content-type
+      expect((await handler.fetch(new Request("http://localhost/health"), authedEnv)).status).toBe(200)
+
+      // Browser WebSocket upgrade with Origin header is NOT blocked by internal HTTP guard
+      const wsRes = await handler.fetch(new Request("http://localhost/?userId=user-1", {
+        headers: { Upgrade: "websocket", Origin: "https://alook.ai" },
+      }), authedEnv)
+      expect(wsRes.status).toBe(200)
+      expect(doMock.idFromName).toHaveBeenCalledWith("user:user-1")
+
+      doMock.stubFetch.mockClear()
+
+      // Cross-origin internal control POST -> 403
+      const originRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+        method: "POST",
+        headers: {
+          Origin: "https://evil.example",
+          "Content-Type": "application/json",
+          Authorization: "Bearer ws-do-secret",
+        },
+        body: JSON.stringify({ type: "ping" }),
+      }), authedEnv)
+      expect(originRes.status).toBe(403)
+
+      // Non-JSON Content-Type (CORS-simple text/plain) -> 415
+      const textRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/plain",
+          Authorization: "Bearer ws-do-secret",
+        },
+        body: JSON.stringify({ type: "ping" }),
+      }), authedEnv)
+      expect(textRes.status).toBe(415)
+
+      // Missing or wrong ALOOK_INTERNAL_TOKEN -> 401
+      const noToken = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "ping" }),
+      }), authedEnv)
+      expect(noToken.status).toBe(401)
+
+      const wrongToken = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer wrong-secret",
+        },
+        body: JSON.stringify({ type: "ping" }),
+      }), authedEnv)
+      expect(wrongToken.status).toBe(401)
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Valid internal request with Bearer token + application/json succeeds
+      const okRes = await handler.fetch(new Request("http://localhost/broadcast/user/user-1", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer ws-do-secret",
+        },
+        body: JSON.stringify({ type: "ping" }),
+      }), authedEnv)
+      expect(okRes.status).toBe(200)
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+    })
+
+    it("blocks Upgrade: websocket header spoofing on non-upgrade paths and non-GET methods (P0-1)", async () => {
+      const authedEnv = { ...env, ALOOK_INTERNAL_TOKEN: "ws-do-secret" } as any
+      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+
+      // POST /broadcast?userId=u1 with Upgrade: websocket -> blocked by internal guard (401 / 403 / 415)
+      expect((await handler.fetch(new Request("http://localhost/broadcast?userId=u1", {
+        method: "POST",
+        headers: { Upgrade: "websocket", "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "spoof" }),
+      }), authedEnv)).status).toBe(401)
+
+      expect((await handler.fetch(new Request("http://localhost/broadcast?userId=u1", {
+        method: "POST",
+        headers: {
+          Upgrade: "websocket",
+          Origin: "https://evil.example",
+          "Content-Type": "application/json",
+          Authorization: "Bearer ws-do-secret",
+        },
+        body: JSON.stringify({ type: "spoof" }),
+      }), authedEnv)).status).toBe(403)
+
+      expect((await handler.fetch(new Request("http://localhost/broadcast?userId=u1", {
+        method: "POST",
+        headers: {
+          Upgrade: "websocket",
+          "Content-Type": "text/plain",
+          Authorization: "Bearer ws-do-secret",
+        },
+        body: "spoof",
+      }), authedEnv)).status).toBe(415)
+
+      // GET /owned-bot-runtime?userId=u1 with Upgrade: websocket -> blocked by internal guard (401 / 403)
+      expect((await handler.fetch(new Request("http://localhost/owned-bot-runtime?userId=u1", {
+        method: "GET",
+        headers: { Upgrade: "websocket" },
+      }), authedEnv)).status).toBe(401)
+
+      expect((await handler.fetch(new Request("http://localhost/owned-bot-runtime?userId=u1", {
+        method: "GET",
+        headers: {
+          Upgrade: "websocket",
+          Origin: "https://evil.example",
+          Authorization: "Bearer ws-do-secret",
+        },
+      }), authedEnv)).status).toBe(403)
+
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Even without ALOOK_INTERNAL_TOKEN, POST /broadcast?userId=u1 with application/json does not fall through to WS upgrade
+      expect((await handler.fetch(new Request("http://localhost/broadcast?userId=u1", {
+        method: "POST",
+        headers: { Upgrade: "websocket", "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "spoof" }),
+      }), env as any)).status).toBe(405)
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Valid GET /api/ws/user?userId=u1 with Upgrade: websocket + Origin rewrites DO path to /ws
+      const validUpgrade = await handler.fetch(new Request("http://localhost/api/ws/user?userId=u1", {
+        method: "GET",
+        headers: { Upgrade: "websocket", Origin: "https://alook.ai" },
+      }), authedEnv)
+      expect(validUpgrade.status).toBe(200)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(new URL(forwarded.url).search).toBe("?userId=u1")
     })
   })
 })

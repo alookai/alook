@@ -4,6 +4,7 @@ export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
 export * from "./community/meme";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
+export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
 export {
   isUserWsConnectionPing,
   isUserWsConnectionPong,

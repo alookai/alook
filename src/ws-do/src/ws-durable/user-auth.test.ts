@@ -1197,16 +1197,33 @@ describe("WebSocketDurableObject", () => {
       }
     })
 
-    it("caps concurrent unauthenticated user sockets at 8 (429) without harming authenticated sockets and closes timed-out sockets on alarm (RedTeam P1-4)", async () => {
+    it("enforces per-IP cap (429) and evicts oldest unauthenticated slot at cap 8 without harming authenticated sockets, and closes timed-out sockets on alarm (RedTeam P1-4)", async () => {
       vi.useFakeTimers()
       const { durable, getWebSockets, storage } = createDO()
       const authWs = createAuthUserSocket("u1", { targetUserId: "u1" })
-      const unauthSockets = Array.from({ length: 8 }, () => createUnauthSocket("u1"))
+      const unauthSockets = Array.from({ length: 8 }, (_, idx) =>
+        createUserSocket({
+          userId: "",
+          targetUserId: "u1",
+          authenticated: false,
+          authDeadlineMs: 1_000 + idx * 100,
+          clientIpKey: idx < 4 ? "ip-a" : "ip-b",
+        }),
+      )
       getWebSockets.mockReturnValue([authWs, ...unauthSockets])
 
-      const rejected = await durable.fetch(new Request("http://internal/?userId=u1", { headers: { Upgrade: "websocket" } }))
+      const rejected = await durable.fetch(new Request("http://internal/?userId=u1", {
+        headers: { Upgrade: "websocket", "X-Alook-Client-Ip-Key": "ip-a" },
+      }))
       expect(rejected.status).toBe(429)
       expect(rejected.headers.get("Retry-After")).toBe("5")
+      expect(authWs.close).not.toHaveBeenCalled()
+
+      const reclaimed = await durable.fetch(new Request("http://internal/?userId=u1", {
+        headers: { Upgrade: "websocket", "X-Alook-Client-Ip-Key": "ip-victim" },
+      }))
+      expect(reclaimed.status).toBe(101)
+      expect(unauthSockets[0]!.close).toHaveBeenCalledWith(1008, "Pre-auth slot reclaimed")
       expect(authWs.close).not.toHaveBeenCalled()
 
       // Below cap: accepts socket, stamps authDeadlineMs, schedules alarm, and closes on timeout.
@@ -1913,5 +1930,123 @@ describe("current socket frame version admission", () => {
       expect(ws.deserializeAttachment()).toMatchObject({ authenticated: true, sessionId: "sess_new" })
       expect(ws.send).toHaveBeenCalledTimes(1)
     }
+  })
+
+  describe("per-user-DO pre-auth per-IP cap and fair eviction", () => {
+    function makeUpgradeRequest(userId: string, ipKey?: string) {
+      const headers: Record<string, string> = { Upgrade: "websocket" }
+      if (ipKey !== undefined) headers["X-Alook-Client-Ip-Key"] = ipKey
+      return new Request(`http://internal/ws?userId=${encodeURIComponent(userId)}`, { headers })
+    }
+
+    it("caps a single attacker IP at 4 unauthenticated slots, evicts oldest attacker slot at cap 8 for legitimate victim, and never evicts authenticated sockets", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-20T00:00:00.000Z"))
+      const { durable, ctx, getWebSockets } = createDO()
+      const liveSockets: MockWebSocket[] = []
+      const existingAuth = createAuthUserSocket("user-42", { targetUserId: "user-42" })
+      liveSockets.push(existingAuth)
+      getWebSockets.mockImplementation(() => liveSockets)
+      ctx.acceptWebSocket.mockImplementation((ws: WebSocket) => {
+        const mockWs = ws as unknown as MockWebSocket
+        mockWs.close.mockImplementation(() => {
+          const idx = liveSockets.indexOf(mockWs)
+          if (idx >= 0) liveSockets.splice(idx, 1)
+        })
+        liveSockets.push(mockWs)
+      })
+
+      // Single IP can open at most 4 unauthenticated sockets; 5th gets 429.
+      for (let i = 0; i < 4; i++) {
+        vi.advanceTimersByTime(100)
+        const res = await durable.fetch(makeUpgradeRequest("user-42", "attacker-ip-1"))
+        expect(res.status).toBe(101)
+      }
+      const fifthSameIp = await durable.fetch(makeUpgradeRequest("user-42", "attacker-ip-1"))
+      expect(fifthSameIp.status).toBe(429)
+
+      const oldestAttackerSocket = liveSockets[1]!
+      // Second attacker IP fills remaining 4 slots -> total 8 unauthenticated sockets.
+      for (let i = 0; i < 4; i++) {
+        vi.advanceTimersByTime(100)
+        const res = await durable.fetch(makeUpgradeRequest("user-42", "attacker-ip-2"))
+        expect(res.status).toBe(101)
+      }
+      expect(liveSockets.filter((ws) => !(ws.deserializeAttachment() as { authenticated?: boolean })?.authenticated)).toHaveLength(8)
+
+      // Legitimate victim from a different IP STILL gets 101 and evicts oldest attacker socket with 1008.
+      vi.advanceTimersByTime(100)
+      const victimRes = await durable.fetch(makeUpgradeRequest("user-42", "victim-ip"))
+      expect(victimRes.status).toBe(101)
+      expect(oldestAttackerSocket.close).toHaveBeenCalledWith(1008, "Pre-auth slot reclaimed")
+      expect(existingAuth.close).not.toHaveBeenCalled()
+
+      // Victim authenticates cleanly on the accepted socket.
+      const victimServerWs = liveSockets[liveSockets.length - 1]!
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce({
+        ...ANA_IDENTITY,
+        sessionId: "sess-victim",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      } as never)
+      await sendAuth(durable, victimServerWs)
+      expect(victimServerWs.deserializeAttachment()).toMatchObject({ authenticated: true, userId: "user-42" })
+      expect(readSentFrames(victimServerWs)).toContainEqual({
+        type: "auth.ok",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+    })
+
+    it("remains compatible when X-Alook-Client-Ip-Key is absent (N-1 API) and evicts oldest unauthenticated socket at cap 8", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-20T00:00:00.000Z"))
+      const { durable, ctx, getWebSockets } = createDO()
+      const liveSockets: MockWebSocket[] = []
+      getWebSockets.mockImplementation(() => liveSockets)
+      ctx.acceptWebSocket.mockImplementation((ws: WebSocket) => {
+        const mockWs = ws as unknown as MockWebSocket
+        mockWs.close.mockImplementation(() => {
+          const idx = liveSockets.indexOf(mockWs)
+          if (idx >= 0) liveSockets.splice(idx, 1)
+        })
+        liveSockets.push(mockWs)
+      })
+
+      for (let i = 0; i < 8; i++) {
+        vi.advanceTimersByTime(50)
+        expect((await durable.fetch(makeUpgradeRequest("user-42"))).status).toBe(101)
+      }
+      const oldest = liveSockets[0]!
+      vi.advanceTimersByTime(50)
+      expect((await durable.fetch(makeUpgradeRequest("user-42"))).status).toBe(101)
+      expect(oldest.close).toHaveBeenCalledWith(1008, "Pre-auth slot reclaimed")
+      expect(liveSockets).toHaveLength(8)
+    })
+
+    it("skips closing/closed sockets when counting per-IP pre-auth slots and never invokes internal DO RPCs on Upgrade: websocket", async () => {
+      const { durable, getWebSockets } = createDO()
+      const closedSockets = Array.from({ length: 4 }, (_, idx) => {
+        const ws = createUserSocket({
+          userId: "",
+          targetUserId: "user-42",
+          authenticated: false,
+          authDeadlineMs: 1_000 + idx,
+          clientIpKey: "same-ip",
+        })
+        ;(ws as unknown as { readyState: number }).readyState = idx < 2 ? 2 : 3
+        return ws
+      })
+      getWebSockets.mockReturnValue(closedSockets)
+
+      const upgradeRes = await durable.fetch(makeUpgradeRequest("user-42", "same-ip"))
+      expect(upgradeRes.status).toBe(101)
+      for (const ws of closedSockets) expect(ws.close).not.toHaveBeenCalled()
+
+      // Defense-in-depth inside DO: GET /owned-bot-runtime with Upgrade: websocket upgrades instead of running internal RPC
+      const spoofedRpc = await durable.fetch(new Request("http://internal/owned-bot-runtime?userId=user-42", {
+        method: "GET",
+        headers: { Upgrade: "websocket" },
+      }))
+      expect(spoofedRpc.status).toBe(101)
+    })
   })
 })

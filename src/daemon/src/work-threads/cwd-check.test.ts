@@ -19,7 +19,7 @@ vi.mock("node:os", async (importOriginal) => {
   };
 });
 
-import { checkWorkCwd, expandHomePath, listWorkDirs, removeScratchDir, resolveScratchDir } from "./cwd-check.js";
+import { checkWorkCwd, expandHomePath, listWorkDirs, readGitInfo, removeScratchDir, resolveScratchDir } from "./cwd-check.js";
 
 const tempDirs: string[] = [];
 
@@ -169,5 +169,49 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
       expect(result.ok).toBe(false);
       expect(result.error).toContain("control characters");
     }
+  });
+
+  it("rejects oversized .git/HEAD files (> 4 KiB) and symlinked .git/HEAD entries without following symlinks", async () => {
+    const root = makeTempDir("alook-cwd-git-sec-");
+
+    // 1. Oversized .git pointer file (> 4096 bytes) is rejected without unbounded read.
+    const oversizedGitDir = path.join(root, "oversized-dotgit");
+    fs.mkdirSync(oversizedGitDir);
+    fs.writeFileSync(path.join(oversizedGitDir, ".git"), `gitdir: ./real\n${"x".repeat(8192)}`);
+    expect(await readGitInfo(oversizedGitDir)).toEqual({ isGitRepo: false, gitBranch: null });
+
+    // 2. Real git repo with oversized HEAD (> 4096 bytes) returns null branch safely.
+    const oversizedHeadRepo = path.join(root, "oversized-head");
+    fs.mkdirSync(path.join(oversizedHeadRepo, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(oversizedHeadRepo, ".git", "HEAD"), `ref: refs/heads/main\n${"y".repeat(8192)}`);
+    expect(await readGitInfo(oversizedHeadRepo)).toEqual({ isGitRepo: true, gitBranch: null });
+
+    // 3. Symlinked .git directory/junction is rejected and never followed.
+    const realTarget = path.join(root, "real-git-target");
+    fs.mkdirSync(realTarget);
+    fs.writeFileSync(path.join(realTarget, "HEAD"), "ref: refs/heads/secret-branch\n");
+    const symlinkDotGitRepo = path.join(root, "symlink-dotgit");
+    fs.mkdirSync(symlinkDotGitRepo);
+    fs.symlinkSync(realTarget, path.join(symlinkDotGitRepo, ".git"), process.platform === "win32" ? "junction" : "dir");
+    expect(await readGitInfo(symlinkDotGitRepo)).toEqual({ isGitRepo: false, gitBranch: null });
+
+    // 4. Symlinked HEAD inside a real .git directory is rejected and never followed (file symlinks require privilege on Windows).
+    if (process.platform !== "win32") {
+      const symlinkHeadRepo = path.join(root, "symlink-head");
+      fs.mkdirSync(path.join(symlinkHeadRepo, ".git"), { recursive: true });
+      fs.symlinkSync(path.join(realTarget, "HEAD"), path.join(symlinkHeadRepo, ".git", "HEAD"));
+      expect(await readGitInfo(symlinkHeadRepo)).toEqual({ isGitRepo: true, gitBranch: null });
+    }
+
+    // 5. Valid real .git dir and valid small gitdir pointer file still resolve branch cleanly.
+    const validRepo = path.join(root, "valid-repo");
+    fs.mkdirSync(path.join(validRepo, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(validRepo, ".git", "HEAD"), "ref: refs/heads/feature/safe\n");
+    expect(await readGitInfo(validRepo)).toEqual({ isGitRepo: true, gitBranch: "feature/safe" });
+
+    const validWorktree = path.join(root, "valid-worktree");
+    fs.mkdirSync(validWorktree);
+    fs.writeFileSync(path.join(validWorktree, ".git"), `gitdir: ${path.join(validRepo, ".git")}\n`);
+    expect(await readGitInfo(validWorktree)).toEqual({ isGitRepo: true, gitBranch: "feature/safe" });
   });
 });

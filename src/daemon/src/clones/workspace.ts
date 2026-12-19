@@ -123,7 +123,11 @@ const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.j
 const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
 
 function sanitizeSegment(value: string): string {
-  return value.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+  const sanitized = value.replace(/[^A-Za-z0-9._-]/g, "_");
+  if (!sanitized || /^\.+$/.test(sanitized)) {
+    throw new Error("Invalid clone workspace path segment");
+  }
+  return sanitized;
 }
 
 export function cloneAgentWorkspaceDir(workspaceRootDir: string, agentId: string): string {

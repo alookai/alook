@@ -2812,4 +2812,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 
     await r.runtime.closeAll();
   });
+
+  it("rejects dot-segment traversal and empty segments in clone workspace paths", () => {
+    const wsRoot = makeTmpDir("alook-clones-seg-");
+    for (const bad of ["", ".", "..", "..."]) {
+      expect(() => cloneAgentWorkspaceDir(wsRoot, bad), `agentId=${bad}`).toThrow(/invalid clone workspace path segment/i);
+      expect(() => cloneWorkspaceDir(wsRoot, "bot-1", bad), `cloneHandle=${bad}`).toThrow(/invalid clone workspace path segment/i);
+    }
+  });
 });

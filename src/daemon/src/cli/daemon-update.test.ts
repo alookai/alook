@@ -1063,4 +1063,16 @@ describe("daemon self-update lifecycle", () => {
     expect(() => asyncListener({ type: "machine:update" })).not.toThrow();
     await Promise.resolve();
   });
+
+  it("redacts vch_ and aac_ tokens alongside cmk_/cmt_ in update.log", () => {
+    appendUpdateLog(baseDir, machineId, "helper_error", {
+      detail: "leaked vch_voucherToken_1 aac_accessCode-2 cmk_key_3 cmt_tok_4",
+    });
+    const logContent = fs.readFileSync(path.join(daemonDir, "update.log"), "utf8");
+    expect(logContent).not.toContain("vch_voucherToken_1");
+    expect(logContent).not.toContain("aac_accessCode-2");
+    expect(logContent).not.toContain("cmk_key_3");
+    expect(logContent).not.toContain("cmt_tok_4");
+    expect(logContent).toContain("[redacted-token]");
+  });
 });

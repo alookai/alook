@@ -28,11 +28,16 @@ function createStore(): PiiStore {
   return store;
 }
 
-function makeMultipartRequest(filename: string, bytes: Uint8Array, contentType = "application/octet-stream"): IncomingMessage {
+function makeMultipartRequest(
+  filename: string,
+  bytes: Uint8Array,
+  contentType = "application/octet-stream",
+  extraDispositionParams = "",
+): IncomingMessage {
   const boundary = "----AlookArchiveBoundary";
   const head = Buffer.from(
     `--${boundary}\r\n`
-    + `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+    + `Content-Disposition: form-data; name="file"; filename="${filename}"${extraDispositionParams}\r\n`
     + `Content-Type: ${contentType}\r\n\r\n`,
     "utf8",
   );
@@ -91,6 +96,7 @@ function buildSingleEntryZip(opts: {
   localExtra?: Buffer;
   cdExtra?: Buffer;
   slack?: Buffer;
+  preamble?: Buffer;
 }): Buffer {
   const method = opts.method ?? 0;
   const localMethod = opts.localMethod ?? method;
@@ -98,6 +104,7 @@ function buildSingleEntryZip(opts: {
   const localExtra = opts.localExtra ?? Buffer.alloc(0);
   const cdExtra = opts.cdExtra ?? Buffer.alloc(0);
   const slack = opts.slack ?? Buffer.alloc(0);
+  const preamble = opts.preamble ?? Buffer.alloc(0);
   const compressed = method === 8 ? deflateRawSync(opts.payload) : opts.payload;
   const crc = crc32(opts.payload);
 
@@ -121,8 +128,9 @@ function buildSingleEntryZip(opts: {
   centralHeader.writeUInt32LE(opts.payload.byteLength, 24);
   centralHeader.writeUInt16LE(nameBytes.byteLength, 28);
   centralHeader.writeUInt16LE(cdExtra.byteLength, 30);
+  centralHeader.writeUInt32LE(preamble.byteLength, 42);
 
-  const cdOffset = localHeader.byteLength + nameBytes.byteLength + localExtra.byteLength + compressed.byteLength + slack.byteLength;
+  const cdOffset = preamble.byteLength + localHeader.byteLength + nameBytes.byteLength + localExtra.byteLength + compressed.byteLength + slack.byteLength;
   const cdSize = centralHeader.byteLength + nameBytes.byteLength + cdExtra.byteLength;
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
@@ -130,7 +138,7 @@ function buildSingleEntryZip(opts: {
   eocd.writeUInt16LE(1, 10);
   eocd.writeUInt32LE(cdSize, 12);
   eocd.writeUInt32LE(cdOffset, 16);
-  return Buffer.concat([localHeader, nameBytes, localExtra, compressed, slack, centralHeader, nameBytes, cdExtra, eocd]);
+  return Buffer.concat([preamble, localHeader, nameBytes, localExtra, compressed, slack, centralHeader, nameBytes, cdExtra, eocd]);
 }
 
 function buildGzipWithHeaderFields(payload: Buffer, fields: { fname?: string; fcomment?: string }): Buffer {
@@ -350,5 +358,69 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     await expect(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("corrupt.zip", corruptZip, "application/zip"), botId, store),
     ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+  });
+
+  it("blocks non-PK-prefixed preamble ZIPs and filename* archive uploads even when filename has a text extension", async () => {
+    const store = createStore();
+    const secret = Buffer.from("repeated padding for deflate compression ".repeat(20) + "ceo@preamble-secret.example");
+
+    // (a1) Raw "JUNK" + DEFLATE ZIP uploaded as payload.bin / application/octet-stream fails closed locally.
+    const rawZip = createPageZip([{ path: "index.html", data: secret }], "page");
+    const junkPrefixedZip = Buffer.concat([Buffer.from("JUNK"), rawZip]);
+    expect(junkPrefixedZip.toString("latin1")).not.toContain("ceo@preamble-secret.example");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("payload.bin", junkPrefixedZip, "application/octet-stream"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // (a2) Offset-adjusted preamble DEFLATE ZIP uploaded as payload.bin / application/octet-stream is scanned and blocked with PII_BLOCKED.
+    const sfxPiiZip = buildSingleEntryZip({
+      name: "secret.txt",
+      payload: secret,
+      method: 8,
+      preamble: Buffer.from("JUNK"),
+    });
+    expect(sfxPiiZip.toString("latin1")).not.toContain("ceo@preamble-secret.example");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("payload.bin", sfxPiiZip, "application/octet-stream"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // (b) Multipart with filename="note.txt"; filename*=UTF-8''secret.zip must NOT drop the archive extension on filename*.
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("note.txt", sfxPiiZip, "application/octet-stream", "; filename*=UTF-8''secret.zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // Corrupt non-PK bytes declared as .zip ONLY via filename* still trigger archive fail-closed instead of being bypassed by filename="note.txt".
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("note.txt", Buffer.from("not-a-valid-zip-payload"), "application/octet-stream", "; filename*=UTF-8''secret.zip"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    // GZIP with filename="note.txt"; filename*=UTF-8''secret.txt.gz extracts inner text name and blocks PII.
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("note.txt", gzipSync(Buffer.concat([Buffer.from([0xff]), Buffer.from("leak@gz-star.example")])), "application/octet-stream", "; filename*=UTF-8''secret.txt.gz"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // Raw text secret when filename="note.txt"; filename*=UTF-8''blob.bin is still decoded as text and blocked.
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("note.txt", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("leak@text-fallback.example")]), "application/octet-stream", "; filename*=UTF-8''blob.bin"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
   });
 });

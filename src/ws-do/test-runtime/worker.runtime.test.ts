@@ -95,7 +95,7 @@ describe("ws-do workerd runtime", () => {
     expect((await directSharded({ scope: "", key: baseKey, windowMs: 10_000, max: 1 })).status).toBe(400)
     expect((await directSharded({ scope: "community:msgSend", key: "", windowMs: 10_000, max: 1 })).status).toBe(400)
     expect((await shardStub.fetch(new Request("https://worker.test/check-sharded", {
-      method: "POST",
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: "not-json",
     }))).status).toBe(400)
   })
@@ -154,13 +154,13 @@ describe("ws-do workerd runtime", () => {
     expect(invalid.status).toBe(400)
 
     const malformed = await stub.fetch(new Request("https://worker.test/check", {
-      method: "POST",
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: "not json",
     }))
     expect(malformed.status).toBe(400)
 
     const missing = await stub.fetch(new Request("https://worker.test/missing", {
-      method: "POST",
+      method: "POST", headers: { "Content-Type": "application/json" },
     }))
     expect(missing.status).toBe(404)
   })

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
   communityMention,
@@ -19,6 +19,7 @@ import {
 } from "../../../community/notification-level";
 import { jsonTextSet } from "../json-set";
 import { channelCanWriteSql, channelReadableSql } from "./channel";
+import { dmPeerReadableSql } from "./dm";
 
 type SqlValue = string | number | SQLWrapper;
 
@@ -395,13 +396,19 @@ export async function resolveNotificationEligibilityForUsers(
       currentLevel: currentEffectiveLevelSql(user.id, channelSql),
       hasAttention: attention,
       isUnread: sql<boolean>`${communityMessage.deletedAt} IS NULL AND COALESCE(${communityMessage.type}, 'default') != 'system' AND ${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
-      isReadable: channelReadableSql(user.id, {
-        id: communityChannel.id,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-        creatorId: communityChannel.creatorId,
-      }),
+      isReadable: and(
+        channelReadableSql(user.id, {
+          id: communityChannel.id,
+          type: communityChannel.type,
+          serverId: communityChannel.serverId,
+          parentChannelId: communityChannel.parentChannelId,
+          creatorId: communityChannel.creatorId,
+        }),
+        or(
+          ne(communityChannel.type, "dm"),
+          dmPeerReadableSql(db, user.id, communityChannel.id),
+        ),
+      )!,
       canWrite: channelCanWriteSql(user.id, {
         id: communityChannel.id,
         type: communityChannel.type,
@@ -419,7 +426,7 @@ export async function resolveNotificationEligibilityForUsers(
         eq(communityReadState.channelId, communityMessage.channelId),
       ),
     )
-    .where(inArray(user.id, jsonTextSet(db, uniqueIds)));
+    .where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
   for (const row of rows) {
     const isBot = Boolean(row.isBot);
     const canWrite = row.canWrite === undefined ? true : Boolean(row.canWrite);

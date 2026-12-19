@@ -58,7 +58,9 @@ describe("ws-do router", () => {
       expect(mockHashCredential).toHaveBeenCalledWith("cmk_priority")
       expect(doMock.idFromName).toHaveBeenCalledTimes(1)
       expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:" + "f".repeat(32))
-      expect(doMock.stubFetch).toHaveBeenCalledWith(req)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(forwarded.headers.get("Authorization")).toBe("Bearer cmk_priority")
       expect(res.status).toBe(200)
     })
 
@@ -73,7 +75,9 @@ describe("ws-do router", () => {
       expect(mockHashCredential).not.toHaveBeenCalled()
       expect(doMock.idFromName).toHaveBeenCalledTimes(1)
       expect(doMock.idFromName).toHaveBeenCalledWith("user:user-1")
-      expect(doMock.stubFetch).toHaveBeenCalledWith(req)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(new URL(forwarded.url).searchParams.get("userId")).toBe("user-1")
       expect(res.status).toBe(200)
     })
 
@@ -87,7 +91,9 @@ describe("ws-do router", () => {
 
       expect(doMock.idFromName).toHaveBeenCalledWith("user:user-456")
       expect(doMock.get).toHaveBeenCalledWith("mock-do-id")
-      expect(doMock.stubFetch).toHaveBeenCalledWith(req)
+      const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(new URL(forwarded.url).pathname).toBe("/ws")
+      expect(new URL(forwarded.url).searchParams.get("userId")).toBe("user-456")
     })
 
     it("returns 400 when userId is missing", async () => {

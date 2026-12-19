@@ -119,4 +119,49 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
     expect(await res.text()).toBe("User-agent: *\nDisallow: /\n")
     expect(mocks.appFetch).not.toHaveBeenCalled()
   })
+
+  it("strips spoofed X-Alook-Client-Ip-Key on ingress and stamps trusted ipKey on WS upgrades", async () => {
+    let seenAppHeader: string | null = "unset"
+    mocks.appFetch.mockImplementationOnce(async (req: Request) => {
+      seenAppHeader = req.headers.get("X-Alook-Client-Ip-Key")
+      return Response.json({ ok: true })
+    })
+    await worker.fetch!(
+      new Request("https://alook.ai/api/health", {
+        headers: { "X-Alook-Client-Ip-Key": "spoofed-ip" },
+      }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(seenAppHeader).toBeNull()
+
+    let forwardedIpKey: string | null = null
+    const wsDoFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (input instanceof Request) {
+        forwardedIpKey = input.headers.get("X-Alook-Client-Ip-Key")
+        return new Response(null, { status: 200 })
+      }
+      return Response.json({ allowed: true, retryAfterSec: 0 })
+    })
+    const wsEnv = {
+      NODE_ENV: "production",
+      WS_DO_WORKER: { fetch: wsDoFetch },
+    } as unknown as ApiEnv
+
+    const wsRes = await worker.fetch!(
+      new Request("https://alook.ai/api/ws?userId=victim-1", {
+        headers: {
+          Upgrade: "websocket",
+          "CF-Connecting-IP": "198.51.100.77",
+          "X-Alook-Client-Ip-Key": "spoofed-ip",
+        },
+      }),
+      wsEnv,
+      makeCtx(),
+    )
+    expect(wsRes.status).toBe(200)
+    expect(forwardedIpKey).toBeTruthy()
+    expect(forwardedIpKey).not.toBe("spoofed-ip")
+    expect(forwardedIpKey!.length).toBeLessThanOrEqual(32)
+  })
 })

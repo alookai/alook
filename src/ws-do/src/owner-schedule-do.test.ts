@@ -82,4 +82,58 @@ describe("OwnerScheduleDurableObject doNamesCache eviction", () => {
     expect(mocks.getActiveDoNamesForMachine).toHaveBeenCalledTimes(2)
     expect(stubFetch).toHaveBeenCalledTimes(1)
   })
+
+  it("rejects sync-alarm and resync-bots with 403 when body.ownerUserId mismatches X-Alook-Schedule-Owner", async () => {
+    const env = {
+      DB: {} as D1Database,
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn(() => ({ fetch: vi.fn() })),
+      },
+    } as unknown as Env
+    const ctx = {
+      storage: {
+        get: vi.fn(async () => null),
+        put: vi.fn(async () => undefined),
+        setAlarm: vi.fn(async () => undefined),
+        deleteAlarm: vi.fn(async () => undefined),
+        deleteAll: vi.fn(async () => undefined),
+      },
+    } as unknown as DurableObjectState
+
+    const obj = new OwnerScheduleDurableObject(ctx, env)
+    const syncMismatch = await obj.fetch(new Request("http://internal/sync-alarm", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Alook-Schedule-Owner": "owner-a",
+      },
+      body: JSON.stringify({ ownerUserId: "owner-b" }),
+    }))
+    expect(syncMismatch.status).toBe(403)
+
+    const resyncMismatch = await obj.fetch(new Request("http://internal/resync-bots", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Alook-Schedule-Owner": "owner-a",
+      },
+      body: JSON.stringify({ ownerUserId: "owner-b", botIds: ["bot-1"] }),
+    }))
+    expect(resyncMismatch.status).toBe(403)
+    expect(mocks.getEarliestNextRunMs).not.toHaveBeenCalled()
+
+    // Empty header falls back to persisted ownerUserId in storage instead of bypassing mismatch check
+    ;(ctx.storage.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce("owner-stored")
+    const emptyHeaderMismatch = await obj.fetch(new Request("http://internal/sync-alarm", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Alook-Schedule-Owner": "   ",
+      },
+      body: JSON.stringify({ ownerUserId: "owner-other" }),
+    }))
+    expect(emptyHeaderMismatch.status).toBe(403)
+    expect(mocks.getEarliestNextRunMs).not.toHaveBeenCalled()
+  })
 })

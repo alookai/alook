@@ -674,11 +674,15 @@ async function scanBytesForPii(
   contentType?: string | null,
   archiveDepth = 0,
   archiveState?: ArchiveScanState,
+  altFilename?: string | null,
 ): Promise<void> {
-  const archiveKind = detectArchiveKind(bytes, filename, contentType);
+  const archiveKind = detectArchiveKind(bytes, filename, contentType, altFilename);
   if (archiveKind !== null) {
     if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
-    await scanArchiveBytes(bytes, archiveKind, filename, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
+    const archiveName = altFilename?.toLowerCase().endsWith(".gz") && !filename?.toLowerCase().endsWith(".gz")
+      ? altFilename
+      : filename;
+    await scanArchiveBytes(bytes, archiveKind, archiveName, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
       assertBudget: () => assertScanBudget(deadlineMs),
       scanText: (text) => scanTextForPii(pii, botId, text, deadlineMs),
       scanBytes: (nested, nestedName, nextDepth, nextState) =>
@@ -827,12 +831,13 @@ export async function filterPiiAttachmentUploadRequest(
     const effectiveFilename = isTextAttachmentFilename(part.filename)
       ? part.filename
       : (part.filenameStar ?? part.filename);
+    const altFilename = effectiveFilename === part.filename ? part.filenameStar : part.filename;
     const effectiveContentType = part.contentType ?? (effectiveFilename !== undefined ? undefined : "text/plain");
-    await scanBytesForPii(pii, botId, part.bytes, deadlineMs, effectiveFilename, effectiveContentType);
+    await scanBytesForPii(pii, botId, part.bytes, deadlineMs, effectiveFilename, effectiveContentType, 0, undefined, altFilename);
     if (part.transferEncoding === "base64" && part.bytes.byteLength > 0) {
       const decoded = Buffer.from(part.bytes.toString("latin1"), "base64");
       if (decoded.byteLength > 0) {
-        await scanBytesForPii(pii, botId, decoded, deadlineMs, effectiveFilename, effectiveContentType);
+        await scanBytesForPii(pii, botId, decoded, deadlineMs, effectiveFilename, effectiveContentType, 0, undefined, altFilename);
       }
     }
   }

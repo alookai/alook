@@ -26,7 +26,7 @@ async function forceCloseCommunityMachineByDoName(
           ...(botIds?.length ? { deletedBotIds: [...botIds] } : {}),
         }),
       }
-    : { method: "POST" }
+    : { method: "POST", headers: { "Content-Type": "application/json" } }
   try {
     const res = await wsDoFetch(env, path, init, { label: doName })
     if (!res.ok) {

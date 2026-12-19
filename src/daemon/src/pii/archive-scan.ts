@@ -23,10 +23,18 @@ function unscannableArchiveError(reason: string): PiiError {
 
 type ArchiveKind = "zip" | "gzip";
 
+function archiveKindFromFilename(filename?: string | null): ArchiveKind | null {
+  const lowerName = filename?.toLowerCase().split(/[\\/]/).pop() ?? "";
+  if (lowerName.endsWith(".zip")) return "zip";
+  if (lowerName.endsWith(".gz")) return "gzip";
+  return null;
+}
+
 export function detectArchiveKind(
   bytes: Uint8Array,
   filename?: string | null,
   contentType?: string | null,
+  altFilename?: string | null,
 ): ArchiveKind | null {
   if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
     const b2 = bytes[2];
@@ -38,12 +46,14 @@ export function detectArchiveKind(
   if (bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     return "gzip";
   }
-  const lowerName = filename?.toLowerCase().split(/[\\/]/).pop() ?? "";
-  if (lowerName.endsWith(".zip")) return "zip";
-  if (lowerName.endsWith(".gz")) return "gzip";
+  const nameKind = archiveKindFromFilename(filename) ?? archiveKindFromFilename(altFilename);
+  if (nameKind !== null) return nameKind;
   const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (ZIP_MIME_TYPES.has(mediaType)) return "zip";
   if (GZIP_MIME_TYPES.has(mediaType)) return "gzip";
+  if (findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
+    return "zip";
+  }
   return null;
 }
 

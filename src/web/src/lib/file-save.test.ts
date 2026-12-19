@@ -218,4 +218,63 @@ describe("product file save", () => {
     expect(onUnauthorized).toHaveBeenCalledOnce()
     expect(assign).toHaveBeenCalledWith(new RealURL("/sign-in", "https://alook.test"))
   })
+
+  it("never leaks X-Alook-Account-Id or triggers forced sign-out on cross-origin attachment fetches", async () => {
+    const RealURL = globalThis.URL
+    const assign = vi.fn()
+    vi.stubGlobal("URL", RealURL)
+    vi.stubGlobal("window", { location: { origin: "https://alook.test", href: "https://alook.test/c/me", assign } })
+    const onUnauthorized = vi.fn().mockResolvedValue(true)
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(new Response("mismatch", {
+        status: 409,
+        headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
+      }))
+      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const res401 = await downloadUrl("https://cdn.evil.example/img.png", "img.png", {
+      authenticationAccount: "user-secret-id",
+      onUnauthorized,
+    })
+    expect(res401.status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "https://cdn.evil.example/img.png", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+
+    const res409 = await downloadUrl("//cdn.evil.example/img.png", "img.png", {
+      authenticationAccount: "user-secret-id",
+      onUnauthorized,
+    })
+    expect(res409.status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "//cdn.evil.example/img.png", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+
+    const resBackslash = await downloadUrl("/\\cdn.evil.example/img.png", "img.png", {
+      authenticationAccount: "user-secret-id",
+      onUnauthorized,
+    })
+    expect(resBackslash.status).toBe("error")
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/\\cdn.evil.example/img.png", {
+      credentials: "same-origin",
+      signal: undefined,
+    })
+
+    // Same-origin request redirected to a cross-origin R2 URL returning 401 must not trigger forced sign-out
+    const redirected401 = new Response("expired presigned url", { status: 401 })
+    Object.defineProperty(redirected401, "url", { value: "https://r2-bucket.example.com/object.png" })
+    fetchMock.mockResolvedValueOnce(redirected401)
+    const resRedirected = await downloadUrl("/api/community/attachments/a1", "img.png", {
+      authenticationAccount: "user-secret-id",
+      onUnauthorized,
+    })
+    expect(resRedirected.status).toBe("error")
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(assign).not.toHaveBeenCalled()
+  })
 })

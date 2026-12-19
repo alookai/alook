@@ -1,5 +1,6 @@
 import type { DevPortProfile } from "@alook/shared";
 import { SELF_HOSTED_SERVICES } from "./service-topology.js";
+import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { SELF_HOSTED_DIR } from "./constants.js";
@@ -78,6 +79,7 @@ export function removeServiceBinding(content: string, binding: string): string {
 }
 
 export function patchWranglerConfigs(ports: DevPortProfile): void {
+  const internalToken = randomBytes(32).toString("hex");
   const webToml = join(SELF_HOSTED_DIR, "web", "wrangler.toml");
   setDevPort(webToml, ports.web);
   let webContent = readFileSync(webToml, "utf-8");
@@ -100,11 +102,18 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
   }
   apiContent = setVar(apiContent, "NODE_ENV", "development");
   apiContent = setVar(apiContent, "ALOOK_SELF_HOSTED", "1");
+  apiContent = setVar(apiContent, "ALOOK_INTERNAL_TOKEN", internalToken);
   writeFileSync(apiToml, apiContent);
 
   for (const service of SELF_HOSTED_SERVICES) {
     const config = join(SELF_HOSTED_DIR, service.directory, "wrangler.toml");
-    if (service.key !== "web" && service.key !== "api") setDevPort(config, ports[service.key]);
+    if (service.key !== "web" && service.key !== "api") {
+      setDevPort(config, ports[service.key]);
+      let content = readFileSync(config, "utf-8");
+      content = setVar(content, "ALOOK_INTERNAL_TOKEN", internalToken);
+      if (service.key === "queueWorker") content = setVar(content, "NODE_ENV", "development");
+      writeFileSync(config, content);
+    }
     setInspectorPort(config, service.inspectorPort);
   }
 }

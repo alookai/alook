@@ -4,7 +4,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { createLogger, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import apiPkg from "../../package.json"
 import {
@@ -44,6 +44,7 @@ import {
 } from "./last-login-method"
 import { allowedExternalAvatarUrl } from "./misc-domain"
 import { sha256Hex } from "./native-oauth"
+import { sendEmailWorkerOtp } from "./email-worker-client"
 import { checkRateLimit } from "./rate-limit"
 import { extractRequestSecurityContext } from "./request-security"
 import { syncResendSignupContact } from "./resend-contacts"
@@ -73,6 +74,8 @@ export type ApiBetterAuthEnv = Pick<
   | "EMAIL_WORKER"
   | "WS_DO_WORKER"
   | "DEV_WS_DO_URL"
+  | "DEV_EMAIL_WORKER_URL"
+  | "ALOOK_INTERNAL_TOKEN"
   | "RATE_LIMIT_MAX_MULTIPLIER"
   | "ENABLE_SERVER_TIMING"
   | "NODE_ENV"
@@ -251,7 +254,7 @@ function throwInvalidEmailError(): never {
 }
 
 async function sendOtpEmail(
-  env: Pick<ApiBetterAuthEnv, "EMAIL_WORKER" | "NODE_ENV">,
+  env: Pick<ApiBetterAuthEnv, "EMAIL_WORKER" | "DEV_EMAIL_WORKER_URL" | "ALOOK_INTERNAL_TOKEN" | "NODE_ENV">,
   input: { email: string; otp: string; type: ApiOtpType },
   deps?: ApiAuthRuntimeDeps,
 ): Promise<void> {
@@ -259,28 +262,11 @@ async function sendOtpEmail(
   const renderFn = deps?.renderOtpEmail ?? renderOtpEmail
   log.info("sending OTP email", { to: input.email, type: input.type })
   try {
-    const fetchOptions = {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        to: input.email,
-        subject: subjectFn(input.type),
-        html: renderFn(input.otp, input.type),
-      }),
-    }
-    let response: Response
-    const emailWorker = env.EMAIL_WORKER
-    if (emailWorker) {
-      try {
-        response = await emailWorker.fetch("http://internal/send/otp", fetchOptions)
-      } catch {
-        response = await fetch(`${DEV_EMAIL_WORKER_URL}/send/otp`, fetchOptions)
-      }
-    } else if (resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV }) !== "production") {
-      response = await fetch(`${DEV_EMAIL_WORKER_URL}/send/otp`, fetchOptions)
-    } else {
-      throw new Error("EMAIL_WORKER binding is unavailable")
-    }
+    const response = await sendEmailWorkerOtp(env, {
+      to: input.email,
+      subject: subjectFn(input.type),
+      html: renderFn(input.otp, input.type),
+    })
     if (!response.ok) {
       const errorBody = await response.text()
       throw new Error(`EMAIL_WORKER /send/otp failed: ${response.status} ${errorBody}`)
@@ -433,6 +419,16 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
       before: createAuthMiddleware(async (ctx) => {
         if (OTP_SEND_PATHS.has(ctx.path)) {
           const body = ctx.body as Record<string, unknown> | undefined
+          if (
+            isProd
+            && (
+              ctx.path === "/email-otp/request-password-reset"
+              || ctx.path === "/forget-password/email-otp"
+              || (ctx.path === "/email-otp/send-verification-otp" && body?.type === "forget-password")
+            )
+          ) {
+            throw new APIError("NOT_FOUND")
+          }
           if (typeof body?.email !== "string") return
           const rawEmail = body.email
           const otpType: EmailOtpType | null =
@@ -797,6 +793,8 @@ function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)
     env.AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC,
     env.RESEND_API_KEY,
     env.ENABLE_SERVER_TIMING,
+    env.DEV_EMAIL_WORKER_URL,
+    env.ALOOK_INTERNAL_TOKEN,
   ]
 }
 

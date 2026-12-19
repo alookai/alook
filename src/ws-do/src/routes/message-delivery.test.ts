@@ -74,7 +74,7 @@ async function successfulReceipt(request: Request): Promise<Response> {
 async function deliveryRequest(value: MessageDeliveryBatch = batch): Promise<Request> {
   return new Request("http://localhost/broadcast/community/message-delivery", {
     method: "POST",
-    headers: {
+    headers: { "Content-Type": "application/json",
       [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId(value.messageId),
     },
     body: JSON.stringify(value),
@@ -354,7 +354,7 @@ describe("message delivery route", () => {
       "http://localhost/broadcast/community/message-delivery",
       {
         method: "POST",
-        headers: { [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: expected },
+        headers: { "Content-Type": "application/json", [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: expected },
         body: JSON.stringify(batch),
       },
     ), env as never)
@@ -365,7 +365,7 @@ describe("message delivery route", () => {
       "http://localhost/broadcast/community/message-delivery",
       {
         method: "POST",
-        headers: {
+        headers: { "Content-Type": "application/json",
           [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId("other-message"),
         },
         body: JSON.stringify(batch),
@@ -376,7 +376,7 @@ describe("message delivery route", () => {
 
     const missing = await handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
-      { method: "POST", body: JSON.stringify(batch) },
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch) },
     ), env as never)
     expect(missing.status).toBe(400)
     await expect(missing.json()).resolves.toMatchObject({ reason: "operation-id-mismatch" })
@@ -387,7 +387,7 @@ describe("message delivery route", () => {
     const response = await handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...batch,
           messageId: invalidMessageId,
@@ -529,7 +529,7 @@ describe("message delivery route", () => {
         "http://localhost/broadcast/community/message-delivery",
         {
           method: "POST",
-          headers: { [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId(batch.messageId) },
+          headers: { "Content-Type": "application/json", [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId(batch.messageId) },
           body: JSON.stringify({ ...batch, communityContract: skewedVersion }),
         },
       ), env as never)
@@ -546,7 +546,7 @@ describe("message delivery route", () => {
   ])("rejects %s before DO access", async (_label, body) => {
     const response = await handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
-      { method: "POST", body },
+      { method: "POST", headers: { "Content-Type": "application/json" }, body },
     ), env as never)
     expect(response.status).toBe(400)
     expect(doMock.stubFetch).not.toHaveBeenCalled()

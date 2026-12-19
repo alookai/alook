@@ -53,20 +53,38 @@ function scopedSessionAccount(account?: string): string | undefined {
   return account && account !== "__guest__" && account !== "__pending__" ? account : undefined
 }
 
+function isSameOriginUrl(url: string): boolean {
+  const trimmed = url.trim()
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("\\") || trimmed.startsWith("/\\")) {
+    return false
+  }
+  if (typeof window === "undefined" || !window.location?.origin) {
+    return trimmed.startsWith("/")
+  }
+  try {
+    const base = window.location.href || window.location.origin
+    return new URL(trimmed, base).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
+
 export async function fetchAttachmentResponse(url: string, options: AttachmentFetchOptions = {}): Promise<Response> {
   abortIfNeeded(options.signal)
   options.assertActive?.()
-  const account = scopedSessionAccount(options.authenticationAccount)
+  const sameOrigin = isSameOriginUrl(url)
+  const account = sameOrigin ? scopedSessionAccount(options.authenticationAccount) : undefined
   const init: RequestInit = account
     ? { credentials: "same-origin", signal: options.signal, headers: { [SESSION_ACCOUNT_HEADER]: account } }
     : { credentials: "same-origin", signal: options.signal }
   const response = await fetch(url, init)
   abortIfNeeded(options.signal)
   options.assertActive?.()
-  if (response.status === 409 && response.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
+  const sameOriginResponse = sameOrigin && (!response.url || isSameOriginUrl(response.url))
+  if (sameOriginResponse && response.status === 409 && response.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
     throw new DOMException("Request account no longer matches session", "AbortError")
   }
-  if (response.status === 401) {
+  if (sameOriginResponse && response.status === 401) {
     if (hasAccountDeletionAuthTransition(account)) throw new ApiError("Unauthorized", 401)
     if (options.onUnauthorized && !await options.onUnauthorized()) {
       throw new DOMException("Retired authentication transition", "AbortError")

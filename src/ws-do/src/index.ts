@@ -1,3 +1,4 @@
+import { guardInternalWorkerHttpRequest } from "@alook/shared"
 import { handleMachinePii } from "./routes/community-machine-pii"
 import { handleMachineIm } from "./routes/community-machine-im"
 import { handleMachineModels } from "./routes/community-machine-models"
@@ -37,14 +38,23 @@ export { WebSocketDurableObject } from "./ws-durable"
 export { RateLimitDurableObject } from "./rate-limit-do"
 export { OwnerScheduleDurableObject } from "./owner-schedule-do"
 
+const BODYLESS_CONTROL_PATH_RE =
+  /^\/community-machine\/(?:[^/]+\/force-close|by-id\/[^/]+\/forward-(?:stop|refresh|update))$/
+
+function isWsUpgradePath(pathname: string): boolean {
+  return (
+    pathname === "/"
+    || pathname === "/ws"
+    || pathname === "/api/ws"
+    || pathname.startsWith("/api/ws/")
+  )
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
 
     let response = handleHealth(request, url)
-    if (response) return response
-
-    response = await handleRateLimit(request, env, url)
     if (response) return response
 
     const context: RouterContext = {
@@ -54,6 +64,29 @@ export default {
       traceId: request.headers.get("X-Trace-Id") ?? undefined,
       log,
     }
+
+    if (
+      request.method === "GET"
+      && request.headers.get("Upgrade")?.toLowerCase() === "websocket"
+      && isWsUpgradePath(url.pathname)
+    ) {
+      return handleUpgrade(context)
+    }
+
+    const method = request.method.toUpperCase()
+    const isWriteMethod = method === "POST" || method === "PUT" || method === "PATCH"
+    const allowMissingJsonType =
+      !request.headers.has("Content-Type")
+      && request.body === null
+      && BODYLESS_CONTROL_PATH_RE.test(url.pathname)
+    const blocked = await guardInternalWorkerHttpRequest(request, {
+      internalToken: env.ALOOK_INTERNAL_TOKEN,
+      requireJson: isWriteMethod && !allowMissingJsonType,
+    })
+    if (blocked) return blocked
+
+    response = await handleRateLimit(request, env, url)
+    if (response) return response
 
     response = await handleCommunityUserBroadcast(context)
     if (response) return response

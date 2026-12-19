@@ -74,4 +74,23 @@ describe("InviteShellPage signup tracking and token parsing", () => {
     expect(screen.queryByTestId("invite-client")).toBeNull()
     expect(screen.getByText(/page not found|404/i)).toBeInTheDocument()
   })
+
+  it.each([
+    "/c/invite/..%2F..%2Fservers%2Fs1%2Finvites%23",
+    "/c/invite/..%2fservers%2fs1",
+    "/c/invite/bad.token",
+    "/c/invite/short",
+  ])("renders not-found with zero fetches for traversal or malformed invite path %s", (badPath) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    try {
+      mocks.pathname = badPath
+      render(<InviteShellPage />)
+
+      expect(screen.queryByTestId("invite-client")).toBeNull()
+      expect(screen.getByText(/page not found|404/i)).toBeInTheDocument()
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

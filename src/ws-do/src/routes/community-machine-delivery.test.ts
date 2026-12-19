@@ -54,7 +54,7 @@ describe("ws-do router", () => {
       mockGetActiveDoNamesForMachine.mockRejectedValue(new Error("d1 unavailable"))
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
-        { method: "POST", body: JSON.stringify({ type: "bot:updated" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "bot:updated" }) },
       ), env as any)
 
       expect(res.status).toBe(200)
@@ -65,7 +65,7 @@ describe("ws-do router", () => {
     it("returns { sent: 0 } without touching a DO when no active names exist", async () => {
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
-        { method: "POST", body: JSON.stringify({ type: "bot:removed" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "bot:removed" }) },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
@@ -83,7 +83,7 @@ describe("ws-do router", () => {
       const body = JSON.stringify({ type: "bot:added", botId: "bot-1" })
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine%20one/push",
-        { method: "POST", body },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine one")
@@ -110,7 +110,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
-        { method: "POST", body: JSON.stringify({ type: "agent:event" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:event" }) },
       ), env as any)
 
       expect(await res.json()).toEqual({ sent: 0 })
@@ -136,7 +136,7 @@ describe("ws-do router", () => {
 
       const resPromise = handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
-        { method: "POST", body: JSON.stringify({ type: "agent:event" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:event" }) },
       ), env as any)
 
       await vi.waitFor(() => expect(releases).toHaveLength(6))
@@ -164,7 +164,7 @@ describe("ws-do router", () => {
 
     it("zero active doNames → dual-write zero without touching any DO", async () => {
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -198,7 +198,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 0 }), { status: 200 }))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -217,7 +217,7 @@ describe("ws-do router", () => {
       })
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -238,7 +238,7 @@ describe("ws-do router", () => {
       })
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -253,7 +253,7 @@ describe("ws-do router", () => {
       doMock.stubFetch.mockRejectedValue(new Error("network error"))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -272,7 +272,7 @@ describe("ws-do router", () => {
       })
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -287,7 +287,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
-        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:wake" }) },
       ), env as any)
 
       expect(res.status).toBe(200)
@@ -305,7 +305,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
-        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:wake" }) },
       ), env as any)
 
       expect(res.status).toBe(503)
@@ -316,7 +316,7 @@ describe("ws-do router", () => {
       mockGetActiveDoNamesForMachine.mockRejectedValue(new Error("d1 unreachable"))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "agent:wake" }),
       })
       const res = await handler.fetch(req, env as any)
@@ -341,7 +341,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
-        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:wake" }) },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(2)
@@ -371,7 +371,7 @@ describe("ws-do router", () => {
 
       const res = await handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
-        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:wake" }) },
       ), env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(4)
@@ -403,7 +403,7 @@ describe("ws-do router", () => {
 
       const resPromise = handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
-        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "agent:wake" }) },
       ), env as any)
 
       await vi.waitFor(() => expect(releases).toHaveLength(6))

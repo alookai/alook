@@ -197,6 +197,7 @@ const worker: ExportedHandler<ApiEnv> = {
     const signal = request.signal
     const sanitized = new Request(request, signal ? { signal } : undefined)
     sanitized.headers.delete("X-Alook-Internal")
+    sanitized.headers.delete("X-Alook-Client-Ip-Key")
 
     const url = new URL(sanitized.url)
     if (isHtmlPreviewHostname(url.hostname)) {
@@ -233,6 +234,7 @@ const worker: ExportedHandler<ApiEnv> = {
             },
           })
         }
+        sanitized.headers.set("X-Alook-Client-Ip-Key", ipKey)
       }
       try {
         return await env.WS_DO_WORKER.fetch(sanitized)

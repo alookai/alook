@@ -6,6 +6,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMessage,
   communityMessageMark,
   communityServer,
@@ -656,6 +657,7 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
     ]).run();
     await db.insert(communityChannel).values([
       { id: "dm_1", type: "dm" },
+      { id: "dm_blocked", type: "dm" },
       { id: "wt_1", type: "work_thread", creatorId: "owner_1" },
       { id: "gdm_1", type: "group_dm", creatorId: "owner_1" },
       { id: "gdm_th", type: "thread", parentChannelId: "gdm_1", creatorId: "owner_1" },
@@ -665,6 +667,9 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
     ]).run();
     await db.insert(communityChannelMember).values([
       { id: "cm_dm_a", channelId: "dm_1", userId: "bot_a", relation: "access" },
+      { id: "cm_dm_o1", channelId: "dm_1", userId: "owner_1", relation: "access" },
+      { id: "cm_dmb_a", channelId: "dm_blocked", userId: "bot_a", relation: "access" },
+      { id: "cm_dmb_o2", channelId: "dm_blocked", userId: "owner_2", relation: "access" },
       { id: "cm_wt_a", channelId: "wt_1", userId: "bot_a", relation: "access" },
       { id: "cm_wt_b", channelId: "wt_1", userId: "bot_b", relation: "access" },
       { id: "cm_wt_i", channelId: "wt_1", userId: "bot_inactive", relation: "access" },
@@ -679,10 +684,14 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
       { id: "cm_priv_a", channelId: "ch_priv", userId: "bot_a", relation: "access" },
       { id: "cm_priv_b", channelId: "ch_priv", userId: "bot_b", relation: "access" },
     ]).run();
+    await db.insert(communityFriendship).values([
+      { id: "fr_block", requesterId: "owner_2", addresseeId: "bot_a", status: "blocked" },
+    ]).run();
 
     const probeIds = ["bot_a", "bot_b", "bot_inactive", "bot_out"];
     const cases: Array<[string, Record<string, boolean>]> = [
       ["dm_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
+      ["dm_blocked", { bot_a: false, bot_b: false, bot_inactive: false, bot_out: false }],
       ["wt_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
       ["gdm_1", { bot_a: true, bot_b: true, bot_inactive: false, bot_out: false }],
       ["gdm_th", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
