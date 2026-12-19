@@ -5,7 +5,49 @@ import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
 import { runWorkPrefsInvalidateHooks } from "./work/work-lifecycle-hooks"
 
 export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
-const FIRST_HUMAN_MESSAGE_PENDING_KEY = "alook:first-human-message-pending"
+
+export type LocalStorageExemptionKind = "device-global" | "pre-auth-cleared"
+
+export interface LocalStorageExemption {
+  readonly key: string
+  readonly kind: LocalStorageExemptionKind
+  readonly reason: string
+}
+
+export const LOCAL_STORAGE_EXEMPTIONS = [
+  {
+    key: "community:desktopSidePaneWidth:v1",
+    kind: "device-global",
+    reason: "Desktop split side-pane pixel width preference (no account data).",
+  },
+  {
+    key: "react-resizable-panels:community-shell",
+    kind: "device-global",
+    reason: "Desktop sidebar/main split ratio preference (no account data).",
+  },
+  {
+    key: "alook:qc:invalidation",
+    kind: "device-global",
+    reason: "Random UUID cross-tab IndexedDB cache invalidation signal (no account data).",
+  },
+  {
+    key: "alook-text-scale",
+    kind: "device-global",
+    reason: "Device accessibility font-scale preference (no account data).",
+  },
+  {
+    key: "alook:mobile-push-pending-unregister:v1",
+    kind: "device-global",
+    reason: "Pending device push-token unregistration queue that must survive logout until drained.",
+  },
+  {
+    key: "alook:first-human-message-pending",
+    kind: "pre-auth-cleared",
+    reason: "Pre-auth signup activation marker; preserves { accountId: null } before login and clears bound or malformed payloads on logout or account switch.",
+  },
+] as const satisfies readonly LocalStorageExemption[]
+
+type PreAuthClearedKey = Extract<(typeof LOCAL_STORAGE_EXEMPTIONS)[number], { kind: "pre-auth-cleared" }>["key"]
 
 export const ACCOUNT_SCOPED_PREFIXES = [
   "community:lastChannel:",
@@ -30,8 +72,8 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:first-touch-v1",
 ] as const
 
-function clearBoundFirstHumanMessageActivation(storage: Storage): void {
-  const raw = storage.getItem(FIRST_HUMAN_MESSAGE_PENDING_KEY)
+function clearBoundFirstHumanMessageActivation(storage: Storage, key: string): void {
+  const raw = storage.getItem(key)
   if (raw === null) return
   try {
     const parsed = JSON.parse(raw) as { accountId?: unknown } | null
@@ -41,7 +83,11 @@ function clearBoundFirstHumanMessageActivation(storage: Storage): void {
   } catch {
     // Malformed payload: fall through and remove.
   }
-  storage.removeItem(FIRST_HUMAN_MESSAGE_PENDING_KEY)
+  storage.removeItem(key)
+}
+
+const PRE_AUTH_CLEARED_HANDLERS: Readonly<Record<PreAuthClearedKey, (storage: Storage, key: string) => void>> = {
+  "alook:first-human-message-pending": clearBoundFirstHumanMessageActivation,
 }
 
 function readLocalStorage(): Storage | null {
@@ -67,7 +113,9 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
         storage.removeItem(key)
       }
     }
-    clearBoundFirstHumanMessageActivation(storage)
+    for (const [key, clear] of Object.entries(PRE_AUTH_CLEARED_HANDLERS)) {
+      clear(storage, key)
+    }
     if (accountId) {
       storage.removeItem(lastCommunityRouteKey(accountId))
       if (storage.getItem(LOCAL_STORAGE_OWNER_KEY) === accountId) {

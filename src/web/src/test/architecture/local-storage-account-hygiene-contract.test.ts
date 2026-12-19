@@ -1,6 +1,12 @@
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { ACCOUNT_SCOPED_PREFIXES, LOCAL_STORAGE_OWNER_KEY } from "@/lib/community/account-local-storage"
+import {
+  ACCOUNT_SCOPED_PREFIXES,
+  LOCAL_STORAGE_EXEMPTIONS,
+  LOCAL_STORAGE_OWNER_KEY,
+  type LocalStorageExemption,
+  type LocalStorageExemptionKind,
+} from "@/lib/community/account-local-storage"
 import {
   SRC_ROOT,
   collectReturnExprs,
@@ -12,16 +18,8 @@ import {
   walkProductionTs,
 } from "./ts-scan-utils"
 
-// Device-global or pre-auth keys intentionally outside ACCOUNT_SCOPED_PREFIXES.
-// `alook:first-human-message-pending` keeps pre-auth `{ accountId: null }` and clears bound accounts in clearAccountLocalStorage().
-const DEVICE_GLOBAL_KEYS = new Set<string>([
-  "community:desktopSidePaneWidth:v1",
-  "react-resizable-panels:community-shell",
-  "alook:qc:invalidation",
-  "alook-text-scale",
-  "alook:mobile-push-pending-unregister:v1",
-  "alook:first-human-message-pending",
-])
+const EXEMPT_LOCAL_STORAGE_KEYS = new Set<string>(LOCAL_STORAGE_EXEMPTIONS.map((entry) => entry.key))
+const VALID_EXEMPTION_KINDS = new Set<LocalStorageExemptionKind>(["device-global", "pre-auth-cleared"])
 
 const SHARED_WRITER_SPECS = [
   { file: "lib/community/navigation/navigation-memory.ts", fn: "writeNavigationMemory", expectedSites: 1 },
@@ -53,7 +51,7 @@ const isDirectLocalStorage = (expr: ts.Expression): boolean => {
 }
 
 const isAllowedKeyOrPrefix = (key: string): boolean =>
-  key === LOCAL_STORAGE_OWNER_KEY || DEVICE_GLOBAL_KEYS.has(key) || ACCOUNT_SCOPED_PREFIXES.some((p) => key.startsWith(p))
+  key === LOCAL_STORAGE_OWNER_KEY || EXEMPT_LOCAL_STORAGE_KEYS.has(key) || ACCOUNT_SCOPED_PREFIXES.some((p) => key.startsWith(p))
 
 function findImportSource(sf: ts.SourceFile, localName: string): { specifier: string; importedName: string } | null {
   for (const stmt of sf.statements) {
@@ -349,6 +347,22 @@ function auditShellFrameAccountKeys(sf: ts.SourceFile): string[] {
 }
 
 describe("localStorage account-hygiene static AST contract", () => {
+  it("validates LOCAL_STORAGE_EXEMPTIONS SSOT entries have valid kinds, non-empty reasons, and no duplicates or prefix overlaps", () => {
+    const seen = new Set<string>()
+    for (const entry of LOCAL_STORAGE_EXEMPTIONS as readonly LocalStorageExemption[]) {
+      expect(entry.key.trim().length).toBeGreaterThan(0)
+      expect(VALID_EXEMPTION_KINDS.has(entry.kind)).toBe(true)
+      expect(entry.reason.trim().length).toBeGreaterThan(0)
+      expect(seen.has(entry.key), `Duplicate exemption key: ${entry.key}`).toBe(false)
+      seen.add(entry.key)
+      expect(entry.key).not.toBe(LOCAL_STORAGE_OWNER_KEY)
+      expect(
+        ACCOUNT_SCOPED_PREFIXES.some((prefix) => entry.key.startsWith(prefix)),
+        `${entry.key} overlaps ACCOUNT_SCOPED_PREFIXES`,
+      ).toBe(false)
+    }
+  })
+
   it("ensures every production localStorage write across src/web/src/** is covered with exact adapter/helper site counts", () => {
     const counts = { shared: new Map<string, number>(), adapters: new Map<string, number>() }
     const violations = walkProductionTs(SRC_ROOT).flatMap((file) => auditLocalStorageSourceFile(parseTs(file), file, counts))

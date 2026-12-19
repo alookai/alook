@@ -12,7 +12,12 @@ import {
   useServerThemeOptOut,
   useServerThemeScope,
 } from "@/lib/theme/theme-scope"
-import { clearAccountLocalStorage } from "./account-local-storage"
+import {
+  bindAccountLocalStorageOwner,
+  clearAccountLocalStorage,
+  LOCAL_STORAGE_EXEMPTIONS,
+  LOCAL_STORAGE_OWNER_KEY,
+} from "./account-local-storage"
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/c",
@@ -87,5 +92,45 @@ describe("account-local-storage in-memory cache resets", () => {
     expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
     expect(optOutView.result.current).toBe(false)
     expect(scopeView.result.current?.mode).toBe("dark")
+  })
+
+  it("clears every pre-auth-cleared exemption key on both logout and account switch in real DOM storage", () => {
+    const assertCleared = (key: string) => {
+      for (const payload of [
+        JSON.stringify({ accountId: "user-a", armedAt: 1 }),
+        JSON.stringify({ firstLandingPage: "/pricing" }),
+        "{not-json",
+      ]) {
+        window.localStorage.clear()
+        bindAccountLocalStorageOwner("user-a")
+        window.localStorage.setItem(key, payload)
+        clearAccountLocalStorage("user-a")
+        expect(window.localStorage.getItem(key), `${key} must be cleared on logout`).toBeNull()
+
+        window.localStorage.clear()
+        bindAccountLocalStorageOwner("user-a")
+        window.localStorage.setItem(key, payload)
+        bindAccountLocalStorageOwner("user-b")
+        expect(window.localStorage.getItem(key), `${key} must be cleared on account switch A -> B`).toBeNull()
+        expect(window.localStorage.getItem(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
+      }
+    }
+
+    const preAuthClearedKeys = LOCAL_STORAGE_EXEMPTIONS
+      .filter((entry) => entry.kind === "pre-auth-cleared")
+      .map((entry) => entry.key)
+    expect(preAuthClearedKeys.length).toBeGreaterThan(0)
+    for (const key of preAuthClearedKeys) assertCleared(key)
+
+    const preAuthPayload = JSON.stringify({ accountId: null, entrySource: "landing", armedAt: 1 })
+    window.localStorage.clear()
+    window.localStorage.setItem("alook:first-human-message-pending", preAuthPayload)
+    bindAccountLocalStorageOwner("user-a")
+    expect(window.localStorage.getItem("alook:first-human-message-pending")).toBe(preAuthPayload)
+    clearAccountLocalStorage("user-a")
+    expect(window.localStorage.getItem("alook:first-human-message-pending")).toBe(preAuthPayload)
+
+    // Negative guard: any key falsely tagged "pre-auth-cleared" without real clearing must fail immediately.
+    expect(() => assertCleared("alook:falsely-tagged-pre-auth-key")).toThrow()
   })
 })
