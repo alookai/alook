@@ -44,6 +44,7 @@ export function MachineCard({
   onReconnect,
   reconnecting = false,
   onUpdate,
+  updating = false,
   onStop,
   stopping = false,
   onRefresh,
@@ -57,6 +58,7 @@ export function MachineCard({
   onReconnect: () => void
   reconnecting?: boolean
   onUpdate?: () => void
+  updating?: boolean
   onStop?: () => void
   stopping?: boolean
   onRefresh?: () => void
@@ -223,39 +225,44 @@ export function MachineCard({
                 <DropdownMenuItem
                   data-testid={tid.machineRefresh(machine.id)}
                   onClick={onRefresh}
-                  disabled={refreshing || stopping}
+                  disabled={refreshing || stopping || updating}
                 >
                   {refreshing ? "Restarting…" : "Restart…"}
                 </DropdownMenuItem>
               )}
-              {onUpdate && (
+              {(onUpdate || updating) && (
                 <DropdownMenuItem
                   data-testid={tid.machineUpdate(machine.id)}
-                  onClick={onUpdate}
-                  disabled={refreshing}
+                  onClick={updating ? undefined : onUpdate}
+                  disabled={updating || refreshing || stopping}
                 >
-                  Install update…
+                  {updating ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                      Updating…
+                    </span>
+                  ) : "Install update…"}
                 </DropdownMenuItem>
               )}
               {isOnline ? (
                 onStop && (
-                  <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
+                  <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing || updating}>
                     {stopping ? "Disconnecting…" : "Disconnect…"}
                   </DropdownMenuItem>
                 )
               ) : (
-                <DropdownMenuItem onClick={onReconnect} disabled={refreshing || reconnecting}>
+                <DropdownMenuItem onClick={onReconnect} disabled={refreshing || reconnecting || updating}>
                   {reconnecting ? "Reconnecting…" : "Reconnect…"}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={onDelete} disabled={refreshing} className="text-destructive">
+              <DropdownMenuItem onClick={onDelete} disabled={refreshing || updating} className="text-destructive">
                 Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
-      {!isOnline && !refreshing && (
+      {!isOnline && !refreshing && !updating && (
         <div className="flex justify-end">
           <Button
             variant="secondary"

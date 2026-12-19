@@ -9,6 +9,7 @@ import {
   discoverDocumentUpdate,
   maybeAutoUpdateHiddenDocument,
   maybeAutoUpdateSuspendedDocument,
+  noteNativeLifecycleState,
   reloadBusinessSchemaUpdate,
   rememberBusinessUpdateAttempt,
   retryBusinessSchemaUpdate,
@@ -111,19 +112,21 @@ export function ServiceWorkerRegistration() {
       registrationPromise = pending
     }
 
-    const check = () => {
+    const check = (force = false) => {
       if (disposed) return
       ensureRegistered()
       if (document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
-        void discoverDocumentUpdate().then(() => { signals.scheduleUnfocusedUpdate() })
+        void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals.scheduleUnfocusedUpdate() })
       }
     }
+    const onCheck = () => check()
+    const onOnline = () => check(true)
 
-    const signals = attachDocumentUpdateSignals(check)
+    const signals = attachDocumentUpdateSignals(onCheck)
 
     const onControllerChange = () => {
       if (disposed || !isCurrentBusinessDocument()) return
-      void discoverDocumentUpdate().then(() => { signals.scheduleUnfocusedUpdate() })
+      void discoverDocumentUpdate({ force: true }).then(() => { signals.scheduleUnfocusedUpdate() })
     }
     const swContainer = getSwContainer()
     if (swContainer && typeof swContainer.addEventListener === "function") {
@@ -140,26 +143,36 @@ export function ServiceWorkerRegistration() {
     const syncPeriodicCheck = () => {
       clearPeriodicCheck()
       if (disposed || document.visibilityState === "hidden") return
-      periodicTimer = setInterval(check, VISIBLE_UPDATE_CHECK_INTERVAL_MS)
+      periodicTimer = setInterval(onCheck, VISIBLE_UPDATE_CHECK_INTERVAL_MS)
     }
 
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
         signals.clearUnfocusedTimer()
-        maybeAutoUpdateHiddenDocument()
+        if (!businessSchemaLifecycle.get().availableBuildId) {
+          if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
+        } else {
+          maybeAutoUpdateHiddenDocument()
+        }
         return
       }
       if (typeof document.hasFocus !== "function" || document.hasFocus()) signals.clearUnfocusedTimer()
       check()
     }
 
-    window.addEventListener("online", check)
-    window.addEventListener("pageshow", check)
+    window.addEventListener("online", onOnline)
+    window.addEventListener("pageshow", onCheck)
     document.addEventListener("visibilitychange", onVisibilityChange)
     const unlisten = listenNativeWindowLifecycle({
-      resumed: check,
-      suspended: () => { maybeAutoUpdateSuspendedDocument() },
+      resumed: () => {
+        noteNativeLifecycleState("resumed")
+        check()
+      },
+      suspended: () => {
+        noteNativeLifecycleState("suspended")
+        maybeAutoUpdateSuspendedDocument()
+      },
     })
     syncPeriodicCheck()
 
@@ -168,11 +181,11 @@ export function ServiceWorkerRegistration() {
       onWindowLoad = () => {
         if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
         onWindowLoad = undefined
-        check()
+        check(true)
       }
       window.addEventListener("load", onWindowLoad, { once: true })
     } else {
-      check()
+      check(true)
     }
 
     return () => {
@@ -183,8 +196,8 @@ export function ServiceWorkerRegistration() {
       if (swContainer && typeof swContainer.removeEventListener === "function") {
         swContainer.removeEventListener("controllerchange", onControllerChange)
       }
-      window.removeEventListener("online", check)
-      window.removeEventListener("pageshow", check)
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("pageshow", onCheck)
       document.removeEventListener("visibilitychange", onVisibilityChange)
       unlisten()
     }

@@ -1189,4 +1189,38 @@ describe("WsControlChannel — logging", () => {
     expect(seen).toEqual([{ reason: "machine_deleted", deletedBotIds: ["bot_1", "bot_2"] }]);
     ch.close();
   });
+
+  it("returns whether reportMachineUpdateStatus actually transmitted post-ready so rollback markers are not lost", () => {
+    const { ch, sockets } = makeChannel();
+    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+
+    // Closed socket -> returns false, does not drop caller's persisted marker.
+    const statusFrame = { type: "machine_update_status" as const, phase: "rolled_back" as const, code: "rollback_ready" as const };
+    expect(ch.reportMachineUpdateStatus(statusFrame)).toBe(false);
+
+    ch.connect();
+    const first = sockets[0]!;
+    const origSend = first.send.bind(first);
+    first.send = (data: string) => {
+      if (data.includes('"machine_update_status"')) throw new Error("socket broke mid-send");
+      origSend(data);
+    };
+    first.emit("open");
+    expect(ch.reportMachineUpdateStatus(statusFrame)).toBe(false);
+
+    // Healthy send returns true and lands after `ready`.
+    first.send = origSend;
+    expect(ch.reportMachineUpdateStatus(statusFrame)).toBe(true);
+    const frames = first.frames();
+    const readyIdx = frames.findIndex((f) => f.type === "ready");
+    const statusIdx = frames.findIndex((f) => f.type === "machine_update_status");
+    expect(readyIdx).toBeGreaterThanOrEqual(0);
+    expect(statusIdx).toBeGreaterThan(readyIdx);
+    expect(frames[statusIdx]).toEqual({
+      type: "machine_update_status",
+      phase: "rolled_back",
+      code: "rollback_ready",
+    });
+    ch.close();
+  });
 });

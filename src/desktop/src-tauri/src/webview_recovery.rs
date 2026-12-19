@@ -1887,15 +1887,49 @@ fn recovery_html_for(development: bool) -> String {
     const surface=document.querySelector('[data-testid="webview-recovery"]');
     const message=document.querySelector('[data-testid="recovery-message"]');
     const defaultMessage="Network connection failed. Click to refresh";
+    const retryDelays=[2000,5000,15000,30000];
+    const retryStorageKey="alook:recovery-retry-step";
     let originalMessage=defaultMessage;
     let target="";
     let retrying=false;
     let blurred=false;
     let hidden=document.hidden;
+    let retryStep=0;
+    let retryTimer=0;
+    const clearAutoRetry=()=>{if(retryTimer){clearTimeout(retryTimer);retryTimer=0}};
+    const loadRetryStep=nextTarget=>{
+      try{
+        const raw=sessionStorage.getItem(retryStorageKey);
+        if(!raw)return 0;
+        const parsed=JSON.parse(raw);
+        if(parsed&&parsed.target===nextTarget&&Number.isInteger(parsed.step)&&parsed.step>=0)return parsed.step;
+      }catch(_error){}
+      return 0;
+    };
+    const saveRetryStep=()=>{
+      try{
+        if(!target||retryStep<=0)sessionStorage.removeItem(retryStorageKey);
+        else sessionStorage.setItem(retryStorageKey,JSON.stringify({target,step:retryStep}));
+      }catch(_error){}
+    };
+    const scheduleAutoRetry=()=>{
+      clearAutoRetry();
+      if(!target||retrying||document.visibilityState!=="visible"||retryStep>=retryDelays.length)return;
+      const delay=retryDelays[retryStep];
+      retryTimer=setTimeout(()=>{
+        retryTimer=0;
+        if(!target||retrying||document.visibilityState!=="visible")return;
+        retryStep+=1;
+        saveRetryStep();
+        refresh();
+      },delay);
+    };
     const syncHash=()=>{
       const params=new URLSearchParams(location.hash.slice(1));
       const candidate=params.get("target")||"";
+      clearAutoRetry();
       retrying=false;
+      retryStep=0;
       target="";
       if(params.get("reason")==="initialization"){
         originalMessage="App initialization failed. Close and reopen Alook";
@@ -1913,14 +1947,15 @@ fn recovery_html_for(development: bool) -> String {
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
       if(!target)surface.setAttribute("aria-disabled","true");
-      else surface.setAttribute("aria-disabled","false");
+      else{retryStep=loadRetryStep(target);surface.setAttribute("aria-disabled","false");scheduleAutoRetry()}
     };
+    const refresh=()=>{if(retrying||!target)return;clearAutoRetry();retrying=true;surface.setAttribute("aria-disabled","true");message.textContent="Retrying…";try{location.replace(target)}catch(_error){retrying=false;surface.setAttribute("aria-disabled","false");message.textContent=originalMessage;scheduleAutoRetry()}};
+    const manualRefresh=()=>{retryStep=0;saveRetryStep();refresh()};
     syncHash();
-    const refresh=()=>{if(retrying||!target)return;retrying=true;surface.setAttribute("aria-disabled","true");message.textContent="Retrying…";try{location.replace(target)}catch(_error){retrying=false;surface.setAttribute("aria-disabled","false");message.textContent=originalMessage}};
-    const onKeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();refresh()}};
+    const onKeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();manualRefresh()}};
     const onBlur=()=>{blurred=true};
-    const onFocus=()=>{if(!blurred)return;blurred=false;refresh()};
-    const onVisibilityChange=()=>{if(document.hidden){hidden=true;return}if(!hidden)return;hidden=false;refresh()};
+    const onFocus=()=>{if(!blurred)return;blurred=false;manualRefresh()};
+    const onVisibilityChange=()=>{if(document.hidden||document.visibilityState!=="visible"){hidden=true;clearAutoRetry();return}if(!hidden){scheduleAutoRetry();return}hidden=false;manualRefresh()};
     const recoveryControls=typeof document.querySelector==="function"?document.querySelector('[data-alook-recovery-controls]'):null;
     if(window.__ALOOK_NATIVE_RUNTIME__?.platform==="windows"&&document.documentElement?.dataset){
       document.documentElement.dataset.alookRecoveryWinControls="true";
@@ -1936,14 +1971,14 @@ fn recovery_html_for(development: bool) -> String {
     };
     const listeners=[];
     const listen=(owner,type,handler)=>{owner.addEventListener(type,handler);listeners.push([owner,type,handler])};
-    const cleanup=()=>{while(listeners.length){const [owner,type,handler]=listeners.pop();owner.removeEventListener(type,handler)}};
+    const cleanup=()=>{clearAutoRetry();while(listeners.length){const [owner,type,handler]=listeners.pop();owner.removeEventListener(type,handler)}};
     if(recoveryControls&&typeof recoveryControls.querySelectorAll==="function"){
       for(const btn of recoveryControls.querySelectorAll("button[data-action]"))listen(btn,"click",onControlClick);
     }
-    listen(surface,"click",refresh);
+    listen(surface,"click",manualRefresh);
     listen(surface,"keydown",onKeydown);
     listen(window,"hashchange",syncHash);
-    listen(window,"online",refresh);
+    listen(window,"online",manualRefresh);
     listen(window,"blur",onBlur);
     listen(window,"focus",onFocus);
     listen(document,"visibilitychange",onVisibilityChange);
@@ -2231,7 +2266,8 @@ mod tests {
         assert!(!html.contains("autofocus"));
         assert!(!html.contains("surface.focus()"));
         assert!(!html.contains("location.reload"));
-        assert!(!html.contains("setTimeout"));
+        assert!(html.contains("retryDelays=[2000,5000,15000,30000]"));
+        assert!(html.contains("document.visibilityState!==\"visible\""));
         assert!(!html.contains("setInterval"));
         for lifecycle_event in ["online", "blur", "focus", "visibilitychange", "pagehide"] {
             assert!(
@@ -2247,8 +2283,7 @@ mod tests {
         assert!(html.contains("parsed.hostname!==\"alook-recovery.localhost\""));
     }
 
-    #[test]
-    fn recovery_windows_caption_controls_activate_only_on_windows_and_dispatch_window_actions() {
+    fn run_recovery_script_test(harness_js: &str) {
         let html = recovery_html_for(false);
         let script = html
             .split("<script>")
@@ -2259,79 +2294,7 @@ mod tests {
             .unwrap();
         let output = std::process::Command::new("node")
             .arg("-e")
-            .arg(
-                r#"
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const script = process.argv[1];
-
-function runForPlatform(platform) {
-  const dataset = {};
-  const calls = [];
-  let stoppedCount = 0;
-  const buttonHandlers = new Map();
-  const makeButton = (action) => ({
-    getAttribute: (name) => (name === 'data-action' ? action : null),
-    addEventListener: (type, fn) => buttonHandlers.set(action + ':' + type, fn),
-    removeEventListener: (type) => buttonHandlers.delete(action + ':' + type),
-  });
-  const buttons = ['minimize', 'maximize', 'close'].map(makeButton);
-  const surface = {
-    setAttribute: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  const message = { textContent: '' };
-  const controls = { querySelectorAll: () => buttons };
-  const context = {
-    URL,
-    URLSearchParams,
-    location: { hash: '#reason=initialization', replace: () => calls.push('replace') },
-    document: {
-      hidden: false,
-      documentElement: { dataset },
-      querySelector: (sel) => {
-        if (sel === '[data-testid="webview-recovery"]') return surface;
-        if (sel === '[data-testid="recovery-message"]') return message;
-        if (sel === '[data-alook-recovery-controls]') return controls;
-        return null;
-      },
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    },
-    __ALOOK_NATIVE_RUNTIME__: { platform, formFactor: 'desktop' },
-    __TAURI__: {
-      window: {
-        getCurrentWindow: () => ({
-          minimize: async () => { calls.push('minimize'); },
-          toggleMaximize: async () => { calls.push('maximize'); },
-          close: async () => { calls.push('close'); },
-        }),
-      },
-    },
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  context.window = context;
-  vm.runInNewContext(script, context);
-  for (const btn of buttons) {
-    const action = btn.getAttribute('data-action');
-    const handler = buttonHandlers.get(action + ':click');
-    assert.equal(typeof handler, 'function');
-    handler({ currentTarget: btn, stopPropagation: () => { stoppedCount += 1; } });
-  }
-  return { dataset, calls, stoppedCount };
-}
-
-const winRes = runForPlatform('windows');
-assert.equal(winRes.dataset.alookRecoveryWinControls, 'true');
-assert.deepEqual(winRes.calls, ['minimize', 'maximize', 'close']);
-assert.equal(winRes.stoppedCount, 3);
-
-const macRes = runForPlatform('macos');
-assert.equal(macRes.dataset.alookRecoveryWinControls, undefined);
-"#,
-            )
+            .arg(harness_js)
             .arg(script)
             .output()
             .unwrap();
@@ -2339,6 +2302,107 @@ assert.equal(macRes.dataset.alookRecoveryWinControls, undefined);
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn recovery_windows_caption_controls_activate_only_on_windows_and_dispatch_window_actions() {
+        run_recovery_script_test(
+            r#"
+const vm = require('node:vm'), assert = require('node:assert/strict'), script = process.argv[1];
+function runForPlatform(platform) {
+  const dataset = {}, calls = [], buttonHandlers = new Map();
+  let stoppedCount = 0;
+  const buttons = ['minimize', 'maximize', 'close'].map((action) => ({
+    getAttribute: (name) => (name === 'data-action' ? action : null),
+    addEventListener: (type, fn) => buttonHandlers.set(action + ':' + type, fn),
+    removeEventListener: (type) => buttonHandlers.delete(action + ':' + type),
+  }));
+  const surface = { setAttribute: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
+  const context = {
+    URL, URLSearchParams,
+    location: { hash: '#reason=initialization', replace: () => calls.push('replace') },
+    document: {
+      hidden: false, documentElement: { dataset }, addEventListener: () => {}, removeEventListener: () => {},
+      querySelector: (sel) => sel === '[data-testid="webview-recovery"]' ? surface
+        : sel === '[data-testid="recovery-message"]' ? { textContent: '' }
+        : sel === '[data-alook-recovery-controls]' ? { querySelectorAll: () => buttons } : null,
+    },
+    __ALOOK_NATIVE_RUNTIME__: { platform, formFactor: 'desktop' },
+    __TAURI__: { window: { getCurrentWindow: () => ({ minimize: async () => calls.push('minimize'), toggleMaximize: async () => calls.push('maximize'), close: async () => calls.push('close') }) } },
+    addEventListener: () => {}, removeEventListener: () => {},
+  };
+  context.window = context;
+  vm.runInNewContext(script, context);
+  for (const btn of buttons) {
+    const handler = buttonHandlers.get(btn.getAttribute('data-action') + ':click');
+    assert.equal(typeof handler, 'function');
+    handler({ currentTarget: btn, stopPropagation: () => { stoppedCount += 1; } });
+  }
+  return { dataset, calls, stoppedCount };
+}
+const winRes = runForPlatform('windows');
+assert.equal(winRes.dataset.alookRecoveryWinControls, 'true');
+assert.deepEqual(winRes.calls, ['minimize', 'maximize', 'close']);
+assert.equal(winRes.stoppedCount, 3);
+assert.equal(runForPlatform('macos').dataset.alookRecoveryWinControls, undefined);
+"#,
+        );
+    }
+
+    #[test]
+    fn recovery_bounded_backoff_auto_retries_only_when_visible_and_resets_on_manual_or_online() {
+        run_recovery_script_test(
+            r#"
+const vm = require('node:vm'), assert = require('node:assert/strict'), script = process.argv[1];
+const storageMap = new Map();
+const sessionStorage = { getItem: (k) => storageMap.get(k) ?? null, setItem: (k, v) => storageMap.set(k, String(v)), removeItem: (k) => storageMap.delete(k) };
+function boot(visibilityState) {
+  let nextId = 1;
+  const timers = new Map(), replaces = [], win = new Map(), surf = new Map();
+  const surface = { setAttribute: () => {}, addEventListener: (t, fn) => surf.set(t, fn), removeEventListener: (t) => surf.delete(t) };
+  const context = {
+    URL, URLSearchParams, sessionStorage,
+    setTimeout: (fn, delay) => { const id = nextId++; timers.set(id, { fn, delay }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    location: { hash: '#target=' + encodeURIComponent('https://alook.ai/c') + '&attempt=1', replace: (url) => replaces.push(url) },
+    document: {
+      hidden: visibilityState !== 'visible', visibilityState, documentElement: { dataset: {} },
+      querySelector: (sel) => sel === '[data-testid="webview-recovery"]' ? surface : sel === '[data-testid="recovery-message"]' ? { textContent: '' } : null,
+      addEventListener: () => {}, removeEventListener: () => {},
+    },
+    addEventListener: (t, fn) => win.set(t, fn), removeEventListener: (t) => win.delete(t),
+  };
+  context.window = context;
+  vm.runInNewContext(script, context);
+  return { timers, replaces, win, surf };
+}
+assert.equal(boot('hidden').timers.size, 0);
+const delays = [];
+for (const expected of [2000, 5000, 15000, 30000]) {
+  const run = boot('visible');
+  assert.equal(run.timers.size, 1);
+  const timer = [...run.timers.values()][0];
+  delays.push(timer.delay);
+  timer.fn();
+  assert.deepEqual(run.replaces, ['https://alook.ai/c']);
+}
+assert.deepEqual(delays, [2000, 5000, 15000, 30000]);
+const exhausted = boot('visible');
+assert.equal(exhausted.timers.size, 0);
+exhausted.surf.get('click')();
+assert.deepEqual(exhausted.replaces, ['https://alook.ai/c']);
+assert.equal([...boot('visible').timers.values()][0].delay, 2000);
+for (let i = 0; i < 4; i++) [...boot('visible').timers.values()][0].fn();
+const exhausted2 = boot('visible');
+assert.equal(exhausted2.timers.size, 0);
+exhausted2.win.get('online')();
+assert.deepEqual(exhausted2.replaces, ['https://alook.ai/c']);
+const afterOnline = boot('visible');
+assert.equal([...afterOnline.timers.values()][0].delay, 2000);
+afterOnline.win.get('pagehide')();
+assert.equal(afterOnline.timers.size, 0);
+"#,
         );
     }
 

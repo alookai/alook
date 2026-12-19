@@ -6952,6 +6952,7 @@
       "source": "src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx",
       "application": "Web",
       "candidates": [
+        "AppUpdatePanel",
         "DaemonUpdatePanel",
         "DaemonUpdateRailAlert"
       ],
@@ -10721,21 +10722,6 @@
       "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component across updating (<30s, rollout wait, edge-ready), ready, and failed states."
     },
     {
-      "source": "src/web/src/components/runtime/daemon-update-notice.tsx",
-      "application": "Web",
-      "candidates": [
-        "DaemonUpdateNotice"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-machine-update-notice--open-notice",
-          "region": "Press Show update notice; callback is local"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/runtime/file-download-button.tsx",
       "application": "Web",
       "candidates": [
@@ -13944,12 +13930,6 @@
       "title": "Web/Business/Threads and panels",
       "name": "Post Tags",
       "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
-    },
-    {
-      "id": "web-business-machine-update-notice--open-notice",
-      "title": "Web/Business/Machine update notice",
-      "name": "Open Notice",
-      "source": "src/storybook/stories/business/update-notice.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

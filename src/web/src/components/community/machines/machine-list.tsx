@@ -22,17 +22,12 @@ import {
   suppressLocalAutoRestart,
 } from "@/lib/community/desktop-local-daemon"
 import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
-import {
-  isPresenceOnline,
-  releaseVersionGte,
-  SELF_UPDATE_MIN_DAEMON_VERSION,
-} from "@alook/shared"
+import { isPresenceOnline } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
-import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
@@ -61,6 +56,19 @@ import {
   latestRuntimeVersionsOptions,
   useTriggerRuntimeUpdate,
 } from "@/lib/community/bots/runtime-updates"
+import {
+  beginMachineUpdates,
+  clearMachineUpdates,
+  formatMachineUpdateRequestError,
+  getMachineUpdateSnapshot,
+  isMachineUpdateActive,
+  isOnlineUpdatableMachine,
+  isTimeoutError,
+  latestDaemonVersionQueryOptions,
+  MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
+  settleMachineUpdates,
+  useMachineUpdateSync,
+} from "@/lib/community/ws/machine-update-status-events"
 
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
@@ -80,15 +88,7 @@ export function canUpdateMachine(
   latestVersion: string | null,
   controllerMode: AlookMode,
 ): boolean {
-  const currentVersion = machine.daemonVersion
-  if (controllerMode === "dev" || !isPresenceOnline(machine.status) || !currentVersion || !latestVersion) {
-    return false
-  }
-  return (
-    releaseVersionGte(currentVersion, SELF_UPDATE_MIN_DAEMON_VERSION) &&
-    releaseVersionGte(latestVersion, currentVersion) &&
-    !releaseVersionGte(currentVersion, latestVersion)
-  )
+  return controllerMode !== "dev" && isOnlineUpdatableMachine(machine, latestVersion)
 }
 
 export function MachineUpdateDialog({
@@ -158,9 +158,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const hydratedClient = useHydratedClient()
   const isPreview = useCommunityPreviewNavigation()
   const controllerMode = getAppMode()
-  const versionQuery = useQuery({ queryKey: ["community", "latest-daemon-version"], enabled: controllerMode !== "dev",
-    staleTime: 300_000, queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
-  })
+  const versionQuery = useQuery(latestDaemonVersionQueryOptions(controllerMode !== "dev", origin.run))
   const latestVersion = versionQuery.data?.version ?? null
   const latestRuntimeVersionsEnabled = !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
   const latestRuntimeVersionsQuery = useQuery({
@@ -175,11 +173,15 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     triggerMachineUpdates: triggerMachineRuntimeUpdates,
   } = useTriggerRuntimeUpdate()
   const machineCommand = useMutation({ mutationKey: ["community", "machine-command"], scope: { id: "community-machine-command" },
-    mutationFn: async ({ kind, id, token, assert }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
+    mutationFn: async ({ kind, id, token, assert, signal }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture>; signal?: AbortSignal }) => {
       origin.assert(token)
       const key = communityKeys.machines()
       const original = captureMachinesPublication(queryClient)
-      await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, { method: kind === "delete" ? "DELETE" : "POST", assertActive: assert })
+      await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, {
+        method: kind === "delete" ? "DELETE" : "POST",
+        assertActive: assert,
+        ...(signal ? { signal } : {}),
+      })
       origin.assert(token)
       if (kind === "delete") {
         latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
@@ -308,22 +310,54 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     setPendingTokenId(tokenId)
   }, [setPendingTokenId])
 
+  const onMachineUpdateFailure = useCallback((_machineId: string, reason: string, wasActive: boolean) => {
+    if (wasActive) toast.error(reason)
+  }, [])
+  const machinesQualified = !queryLoading
+    && !queryError
+    && machinesData !== undefined
+    && machinesData.complete !== false
+    && machinesData.observed !== false
+  const updateEntries = useMachineUpdateSync(queryClient, machines, latestVersion, {
+    enabled: machinesQualified,
+    onFailure: onMachineUpdateFailure,
+  })
+
   const onConfirmUpdate = async (machine: MachineSummary) => {
+    if (pendingCommandsAtom.get().has(machine.id) || isMachineUpdateActive(getMachineUpdateSnapshot(queryClient).get(machine.id))) {
+      setConfirmUpdate(null)
+      return
+    }
     const assert = source.capture(), token = origin.begin().token
     assert()
     setConfirmUpdate(null)
+    const requestId = beginMachineUpdates(queryClient, [{ id: machine.id, daemonVersion: machine.daemonVersion }])
+    const timeoutSignal = AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS)
     try {
-      await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert })
-      assert()
-      toast.success("Update requested — the machine will restart and reconnect")
-    } catch (error) {
+      await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert, signal: timeoutSignal })
+      settleMachineUpdates(queryClient, requestId, [machine.id], [])
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't start the update"))
+      if (getMachineUpdateSnapshot(queryClient).get(machine.id)?.phase === "accepted") {
+        toast.success("Update requested — the machine will restart and reconnect")
+      }
+    } catch (error) {
+      const timedOut = timeoutSignal.aborted || isTimeoutError(error)
+      if (!timedOut && error instanceof DOMException && error.name === "AbortError") {
+        clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
+        return
+      }
+      const reason = formatMachineUpdateRequestError(
+        timedOut ? new DOMException("", "TimeoutError") : error,
+        "Couldn't start the update",
+      )
+      settleMachineUpdates(queryClient, requestId, [], [machine.id], { [machine.id]: reason })
+      try { assert() } catch { return }
+      toast.error(reason)
     }
   }
 
   const dispatchMachineCommand = async (machine: MachineSummary, kind: "stop" | "refresh") => {
-    if (!isPresenceOnline(machine.status) || pendingCommandsAtom.get().has(machine.id)) return
+    if (!isPresenceOnline(machine.status) || pendingCommandsAtom.get().has(machine.id) || isMachineUpdateActive(getMachineUpdateSnapshot(queryClient).get(machine.id))) return
     const assert = source.capture(), token = origin.begin().token
     assert()
     const wasSuppressed = kind === "stop" ? isLocalAutoRestartSuppressed(machine.id) : false
@@ -414,6 +448,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       ? () => setConfirmUpdate(m)
                       : undefined
                   }
+                  updating={isMachineUpdateActive(updateEntries.get(m.id))}
                   latestRuntimeVersions={latestRuntimeVersions}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
                   onTriggerMachineRuntimeUpdates={triggerMachineRuntimeUpdates}

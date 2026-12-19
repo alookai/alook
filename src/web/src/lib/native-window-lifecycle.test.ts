@@ -25,24 +25,37 @@ function installMobileTauri(invoke: ReturnType<typeof vi.fn>) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("native window lifecycle", () => {
-  it("stays silent on Web and Desktop Tauri without invoking mobile lifecycle commands", () => {
+  it("stays silent on Web without invoking commands, and subscribes on Desktop Tauri too", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const invoke = vi.fn()
+    const invoke = vi.fn(async (command: string) => (
+      command === "window_lifecycle_listen" ? { registrationId: 11, suspended: false } : undefined
+    ))
     const handlers = { resumed: vi.fn(), suspended: vi.fn() }
 
     vi.stubGlobal("window", {})
     listenNativeWindowLifecycle(handlers)()
-
-    vi.stubGlobal("window", {
-      __TAURI__: { core: { invoke } },
-      __ALOOK_NATIVE_RUNTIME__: { formFactor: "desktop" },
-    })
-    listenNativeWindowLifecycle(handlers)()
-
     expect(invoke).not.toHaveBeenCalled()
     expect(warn).not.toHaveBeenCalled()
-    expect(handlers.resumed).not.toHaveBeenCalled()
-    expect(handlers.suspended).not.toHaveBeenCalled()
+
+    const channels: FakeChannel[] = []
+    class Channel implements FakeChannel {
+      onmessage: (payload?: unknown) => void = () => undefined
+      constructor() { channels.push(this) }
+    }
+    vi.stubGlobal("window", {
+      __TAURI__: { core: { Channel, invoke } },
+      __ALOOK_NATIVE_RUNTIME__: { formFactor: "desktop" },
+    })
+    const dispose = listenNativeWindowLifecycle(handlers)
+    await flush()
+    expect(invoke).toHaveBeenCalledWith("window_lifecycle_listen", { channel: channels[0] })
+    channels[0]!.onmessage("suspended")
+    channels[0]!.onmessage("resumed")
+    expect(handlers.suspended).toHaveBeenCalledOnce()
+    expect(handlers.resumed).toHaveBeenCalledOnce()
+    dispose()
+    expect(invoke).toHaveBeenLastCalledWith("window_lifecycle_unlisten", { registrationId: 11 })
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("returns a usable cleanup when the native Channel bridge is unavailable or throws", () => {

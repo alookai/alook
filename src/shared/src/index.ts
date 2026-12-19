@@ -381,6 +381,7 @@ export type {
   CommunityMachineUpdated,
   CommunityMachineRemoved,
   CommunityMachineQuotaUpdated,
+  CommunityMachineUpdateStatus,
   CommunityBotAuditEvent,
   CommunityBotRuntimeSnapshot,
   CommunityBotRuntimeUpdate,
@@ -675,6 +676,7 @@ export {
 export * from "./community/profile-reads"
 
 export * from "./contracts/machine-refresh-contract";
+export * from "./contracts/machine-update-contract";
 export * from "./contracts/runtime-update-contract";
 export {
   getRuntimeLatestVersions,

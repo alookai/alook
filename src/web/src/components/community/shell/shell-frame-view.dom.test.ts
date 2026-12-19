@@ -237,7 +237,7 @@ const inbox = {
 } as never
 const extensionProps = {
   inboxOpening: false,
-  userBarExtension: { active: "none", update: null },
+  userBarExtension: { active: "none", updateTargetMachineIds: [] },
   daemonUpdate: { update: null, eligibleMachines: [], request: vi.fn() },
   onUserBarInboxOpenChange: vi.fn(),
   onUserBarOpenProfile: vi.fn(),
@@ -1676,7 +1676,7 @@ describe("ShellFrameView", () => {
         daemonUpdate: {
           ...extensionProps.daemonUpdate,
           update: {
-            phase: "expanded",
+            phase: "available",
             targetMachineIds: ["m1"],
             pendingMachineIds: [],
             acceptedMachineIds: [],
@@ -1711,7 +1711,7 @@ describe("ShellFrameView", () => {
     const activeUpdate = {
       ...extensionProps.daemonUpdate,
       update: {
-        phase: "expanded" as const,
+        phase: "available" as const,
         targetMachineIds: ["m1"],
         pendingMachineIds: [],
         acceptedMachineIds: [],
@@ -1719,13 +1719,17 @@ describe("ShellFrameView", () => {
       },
     }
     const updateActiveExtension = { ...extensionProps.userBarExtension, active: "update" as const }
-    const renderForSurface = (surface: CommunitySurface) => {
+    const renderForSurface = (
+      surface: CommunitySurface,
+      options: { daemonUpdate?: typeof activeUpdate; hasDocumentUpdate?: boolean } = {},
+    ) => {
       mocks.railProps.mockClear()
       const view = render(createElement(
         ShellFrameView,
         {
           ...extensionProps,
-          daemonUpdate: activeUpdate,
+          daemonUpdate: options.daemonUpdate ?? activeUpdate,
+          hasDocumentUpdate: options.hasDocumentUpdate,
           userBarExtension: updateActiveExtension,
           breakpoint: "mobile" as const,
           routeCommitted: true,
@@ -1745,6 +1749,8 @@ describe("ShellFrameView", () => {
 
     expect(renderForSurface("detail")).toBe(false)
     expect(renderForSurface("list")).toBe(true)
+    expect(renderForSurface("detail", { daemonUpdate: extensionProps.daemonUpdate, hasDocumentUpdate: true })).toBe(false)
+    expect(renderForSurface("list", { daemonUpdate: extensionProps.daemonUpdate, hasDocumentUpdate: true })).toBe(true)
   })
 
   it("unmounts and clears an open Home Side Panel immediately when switching accounts", async () => {

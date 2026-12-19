@@ -10,6 +10,7 @@ import {
   registerAutoReloadCleanlinessProbe,
   registerBusinessSchemaOwner,
   requestBusinessSchemaUpdate,
+  resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
@@ -18,7 +19,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  resetBusinessSchemaLifecycleForTests()
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
     unobserve() {}
@@ -37,7 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  resetBusinessSchemaLifecycleForTests()
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -362,11 +363,13 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(fetchMock).toHaveBeenCalledTimes(1)
 
-      // Visible 10m periodic check discovers new same-schema build without UI
+      // Visible 10m periodic check discovers new same-schema build: renders null (rail handles UI), no forced replace
       liveBuild = "build-same-schema-next"
       await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "build-same-schema-next" })
+      expect(screen.queryByTestId("business-schema-update")).not.toBeInTheDocument()
+      expect(screen.queryByTestId("document-update-pill")).not.toBeInTheDocument()
       expect(screen.queryByRole("status")).not.toBeInTheDocument()
       expect(replace).not.toHaveBeenCalled()
 
@@ -557,18 +560,23 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(replace).toHaveBeenCalledOnce()
       await act(async () => { window.dispatchEvent(new Event("pagehide")) })
 
-      // 2. hidden -> visible wake while still unfocused -> re-arms 60s timer and auto-updates cleanly
+      // 2. hidden -> visible wake while still unfocused with interaction -> re-arms 60s timer and auto-updates cleanly
       replace.mockClear()
       sessionStorage.clear()
+      liveBuild = WEB_BUILD_ID
       await act(async () => {
         businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
       })
       visibility = "hidden"
-      await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
       liveBuild = "build-wake-unfocused"
       visibility = "visible"
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"))
+        window.dispatchEvent(new Event("pointerdown"))
         await vi.advanceTimersByTimeAsync(0)
       })
       expect(replace).not.toHaveBeenCalled()
@@ -680,6 +688,110 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       vi.resetModules()
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
+  })
+
+  it("renders null on same-schema availableBuildId when dirty, and auto-updates immediately on cold open when clean", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const replace = stubLocation("https://alook.test/c/me")
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register: vi.fn(async () => ({})) } })
+    let liveBuild = WEB_BUILD_ID
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, liveBuild)))
+    sessionStorage.clear()
+
+    // 1. Dirty visible window: renders null both when up-to-date and when a newer same-schema build is discovered
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => false)
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(view.container.firstChild).toBeNull()
+
+      liveBuild = "build-same-schema-dirty"
+      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "build-same-schema-dirty" })
+      expect(view.container.firstChild).toBeNull()
+      expect(screen.queryByTestId("document-update-pill")).not.toBeInTheDocument()
+      expect(replace).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      removeProbe()
+    }
+
+    // 2. Cold open on Build A when /version.json returns Build B within 5s and user hasn't interacted -> switches immediately
+    replace.mockClear()
+    sessionStorage.clear()
+    resetBusinessSchemaLifecycleForTests()
+    liveBuild = "build-cold-immediate"
+    const removeCleanProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const coldView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(replace).toHaveBeenCalledOnce()
+      expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-immediate`)
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+    } finally {
+      coldView.unmount()
+      removeCleanProbe()
+    }
+  })
+
+  it("re-opens the resume window on online after >5s offline wake when uninteracted, but stays put if user already interacted", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const replace = stubLocation("https://alook.test/c/me")
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register: vi.fn(async () => ({})) } })
+    let offline = true
+    let liveBuild = "build-after-wifi-reconnect"
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (offline) throw new TypeError("Failed to fetch")
+      return versionJsonResponse(BUSINESS_SCHEMA_VERSION, liveBuild)
+    }))
+    sessionStorage.clear()
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+
+    // (a) Cold-open / wake offline >5s (+10s) with zero user interaction -> online -> immediately auto-reloads to N+1
+    const viewA = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(replace).not.toHaveBeenCalled()
+
+      offline = false
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(replace).toHaveBeenCalledOnce()
+      expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-after-wifi-reconnect`)
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+    } finally {
+      viewA.unmount()
+    }
+
+    // (b) Wake -> user interacts -> offline >5s (+10s) -> online -> discovers build but does NOT auto-reload
+    replace.mockClear()
+    sessionStorage.clear()
+    resetBusinessSchemaLifecycleForTests()
+    offline = true
+    liveBuild = "build-after-interaction-wifi"
+    const viewB = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("pointerdown"))
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      offline = false
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-after-interaction-wifi")
+      expect(replace).not.toHaveBeenCalled()
+    } finally {
+      viewB.unmount()
+      removeProbe()
     }
   })
 

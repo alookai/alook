@@ -218,6 +218,7 @@ describe("HTTP community contract direction", () => {
     const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate").mockImplementation(
       (version = COMMUNITY_CONTRACT_VERSION) => new schemaLifecycle.BusinessSchemaMismatch(version),
     )
+    const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
     const stubCommunityJson = (body: unknown, status: number, headerVersion: number) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
         Response.json(body, { status, headers: { [COMMUNITY_CONTRACT_HEADER]: String(headerVersion) } }),
@@ -225,14 +226,15 @@ describe("HTTP community contract direction", () => {
     }
     try {
       const lower = COMMUNITY_CONTRACT_VERSION - 1
-      const cases: Array<[unknown, number, number, string, number | null]> = [
-        [{ ok: true }, 200, lower, "CommunityResourceError", null],
-        [{ contractVersion: lower, error: { code: "internal", message: "lagging", retryable: true } }, 503, COMMUNITY_CONTRACT_VERSION, "CommunityResourceError", null],
-        [{ ok: true }, 200, COMMUNITY_CONTRACT_VERSION + 1, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 1],
-        [{ contractVersion: COMMUNITY_CONTRACT_VERSION + 2, error: { code: "upgrade_required", message: "upgrade", retryable: false } }, 426, COMMUNITY_CONTRACT_VERSION, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 2],
+      const cases: Array<[unknown, number, number, string, number | null, boolean]> = [
+        [{ ok: true }, 200, lower, "CommunityResourceError", null, true],
+        [{ contractVersion: lower, error: { code: "internal", message: "lagging", retryable: true } }, 503, COMMUNITY_CONTRACT_VERSION, "CommunityResourceError", null, false],
+        [{ ok: true }, 200, COMMUNITY_CONTRACT_VERSION + 1, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 1, false],
+        [{ contractVersion: COMMUNITY_CONTRACT_VERSION + 2, error: { code: "upgrade_required", message: "upgrade", retryable: false } }, 426, COMMUNITY_CONTRACT_VERSION, "BusinessSchemaMismatch", COMMUNITY_CONTRACT_VERSION + 2, false],
       ]
-      for (const [body, status, headerVersion, errorName, expectedUpgrade] of cases) {
+      for (const [body, status, headerVersion, errorName, expectedUpgrade, expectsDiscover] of cases) {
         upgrade.mockClear()
+        discover.mockClear()
         stubCommunityJson(body, status, headerVersion)
         await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({
           name: errorName,
@@ -240,8 +242,10 @@ describe("HTTP community contract direction", () => {
         })
         if (expectedUpgrade === null) expect(upgrade).not.toHaveBeenCalled()
         else expect(upgrade).toHaveBeenCalledWith(expectedUpgrade)
+        if (expectsDiscover) expect(discover).toHaveBeenCalledOnce()
       }
     } finally {
+      discover.mockRestore()
       upgrade.mockRestore()
       vi.unstubAllGlobals()
     }

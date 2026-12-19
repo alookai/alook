@@ -178,6 +178,7 @@ type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   inboxOpening: boolean
   userBarExtension: UserBarExtensionState
   daemonUpdate: ReturnType<typeof useShellDaemonUpdateController>
+  hasDocumentUpdate?: boolean
   onUserBarInboxOpenChange: (open: boolean) => void
   onUserBarOpenProfile: OpenProfile
   onUserBarOpenUpdate: () => void
@@ -199,6 +200,7 @@ export function ShellFrameView({
   inboxOpening,
   userBarExtension,
   daemonUpdate,
+  hasDocumentUpdate = false,
   onUserBarInboxOpenChange,
   onUserBarOpenProfile,
   onUserBarOpenUpdate,
@@ -392,13 +394,14 @@ export function ShellFrameView({
   const railFooter = useMemo(() => (
     <>
       <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
-      {daemonUpdate.update ? (
+      {daemonUpdate.update || hasDocumentUpdate ? (
         <DaemonUpdateRailAlert
           update={daemonUpdate.update}
           eligibleMachines={daemonUpdateMachines ?? []}
           open={daemonUpdateOpen}
           onOpenChange={onRailDaemonUpdateOpenChange}
           onRequestUpdate={onRequestDaemonUpdate}
+          hasDocumentUpdate={hasDocumentUpdate}
         />
       ) : null}
       <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
@@ -408,6 +411,7 @@ export function ShellFrameView({
     daemonUpdate.update,
     daemonUpdateMachines,
     daemonUpdateOpen,
+    hasDocumentUpdate,
     isThreadsSidebar,
     onRailDaemonUpdateOpenChange,
     onRequestDaemonUpdate,

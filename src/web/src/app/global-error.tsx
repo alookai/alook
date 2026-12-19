@@ -2,7 +2,18 @@
 
 import { isTauri } from "@alook/shared/mode"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { resolveErrorHomeHref } from "@/lib/native-app-routes"
+
+function reloadSafely() {
+  try {
+    void Promise.resolve(reloadForLatestDocument()).catch(() => {
+      window.location.reload()
+    })
+  } catch {
+    window.location.reload()
+  }
+}
 
 export default function GlobalError({
   reset,
@@ -63,6 +74,23 @@ export default function GlobalError({
               }}
             >
               Try again
+            </button>
+            <button
+              type="button"
+              onClick={reloadSafely}
+              style={{
+                height: "40px",
+                padding: "0 16px",
+                borderRadius: "10px",
+                border: "1px solid rgba(31, 26, 21, 0.16)",
+                backgroundColor: "transparent",
+                color: "#1f1a15",
+                fontSize: "14px",
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              Reload
             </button>
             {/* Hard navigation is intentional in global-error because RootLayout/Router context may be unavailable. */}
             <a

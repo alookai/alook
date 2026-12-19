@@ -223,7 +223,7 @@ export function createCommunityStore() {
   setPendingReply: (reply) => {
     if (samePendingReply(get().pendingReply, reply)) return
     setState((state) => ({ ...state, ...{ pendingReply: reply } }))
-    if (reply !== null) notifyAutoReloadBlockerChanged()
+    notifyAutoReloadBlockerChanged()
   },
 
   registerUiHandlers: (handlers) => {
@@ -237,9 +237,10 @@ export function createCommunityStore() {
   },
 
   reset: () => {
-    const { typingTimers } = get()
+    const { typingTimers, pendingReply } = get()
     typingTimers.forEach((t) => clearTimeout(t))
     setState((state) => ({ ...state, ...initialState() }))
+    if (pendingReply !== null) notifyAutoReloadBlockerChanged()
   },
   }))
 }

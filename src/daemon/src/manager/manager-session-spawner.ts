@@ -186,9 +186,11 @@ export function spawnAgentSession(
     });
     const lifecycle: ManagedSessionLifecycle = { session, done };
     host.sessionLifecycles.set(session, lifecycle);
-    void done.then(() => {
-      if (!host.shuttingDown) host.sessionLifecycles.delete(session);
-    }, () => {});
+    void done
+      .finally(() => {
+        if (!host.shuttingDown) host.sessionLifecycles.delete(session);
+      })
+      .catch(() => {});
     if (state.torndown || state.superseded || host.activeSpawnState.get(agentId) !== state || host.shuttingDown) {
       const stopDone = host.stopManagedSession(lifecycle);
       state.pendingStop = stopDone;

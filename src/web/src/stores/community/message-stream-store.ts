@@ -62,6 +62,7 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const applied = event.type === "postAck" ? { type: "wsMessage" as const, message: { ...event.message, clientNonce: event.nonce } } : event
     const transition = reduceMessageOverlay(overlay, applied, readMessages())
     if (transition.state !== overlay) {
+      const outboxChanged = transition.state.outboxByNonce !== overlay.outboxByNonce
       const entries = new Map(current.entries)
       if (transition.state.liveIds.length === 0 && transition.state.outboxByNonce.size === 0) {
         entries.delete(key)
@@ -69,6 +70,7 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
         entries.set(key, { scope, state: transition.state })
       }
       setState((state) => ({ ...state, ...{ entries } }))
+      if (outboxChanged) notifyAutoReloadBlockerChanged()
     }
     executeEffects(transition.effects)
   },
@@ -83,10 +85,12 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const current = get()
     const entry = current.entries.get(key)
     if (!entry) return
+    const hadOutbox = entry.state.outboxByNonce.size > 0
     const transition = reduceMessageOverlay(entry.state, { type: "clear" })
     const entries = new Map(current.entries)
     entries.delete(key)
     setState((state) => ({ ...state, ...{ entries } }))
+    if (hadOutbox) notifyAutoReloadBlockerChanged()
     executeEffects(transition.effects)
   },
 
@@ -95,21 +99,29 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const entries = new Map(current.entries)
     const effects: ReturnType<typeof reduceMessageOverlay>["effects"] = []
     let changed = false
+    let hadOutbox = false
     for (const [key, entry] of current.entries) {
       if (entry.scope.kind !== "channel" || entry.scope.serverId !== serverId) continue
+      if (entry.state.outboxByNonce.size > 0) hadOutbox = true
       effects.push(...reduceMessageOverlay(entry.state, { type: "clear" }).effects)
       entries.delete(key)
       changed = true
     }
     if (changed) setState((state) => ({ ...state, ...{ entries } }))
+    if (hadOutbox) notifyAutoReloadBlockerChanged()
     executeEffects(effects)
   },
 
   resetAll: () => {
     const current = get()
+    let hadOutbox = false
+    for (const entry of current.entries.values()) {
+      if (entry.state.outboxByNonce.size > 0) { hadOutbox = true; break }
+    }
     const effects = [...current.entries.values()].flatMap((entry) =>
       reduceMessageOverlay(entry.state, { type: "clear" }).effects)
     setState((state) => ({ ...state, ...{ entries: new Map(), nextOrdinal: 1 } }))
+    if (hadOutbox) notifyAutoReloadBlockerChanged()
     executeEffects(effects)
   },
   }))

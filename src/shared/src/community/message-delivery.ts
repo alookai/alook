@@ -60,9 +60,15 @@ function isSubset(values: readonly string[], allowed: ReadonlySet<string>): bool
 
 export type MessageDeliveryBatchParseResult =
   | { ok: true; batch: MessageDeliveryBatch }
-  | { ok: false; reason: "invalid-payload" | "too-many-targets" | "oversized" };
+  | { ok: false; reason: "invalid-contract" | "invalid-payload" | "too-many-targets" | "oversized" };
 
 export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchParseResult {
+  const contract = typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as { communityContract?: unknown }).communityContract
+    : undefined;
+  if (typeof contract === "number" && Number.isInteger(contract) && contract > 0 && contract !== BUSINESS_SCHEMA_VERSION) {
+    return { ok: false, reason: "invalid-contract" };
+  }
   const outer = batchShape.safeParse(value);
   if (!outer.success) return { ok: false, reason: "invalid-payload" };
   const data = outer.data;

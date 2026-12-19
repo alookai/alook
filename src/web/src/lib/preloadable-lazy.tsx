@@ -35,7 +35,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
       if (pending === attempt) {
         pending = null
         if (isChunkLoadError(error)) {
-          void discoverDocumentUpdate(consumers.size > 0 ? { reloadIfClean: true } : undefined)
+          void discoverDocumentUpdate({ reloadIfClean: consumers.size > 0, force: true })
         }
         for (const fail of consumers) fail()
       }

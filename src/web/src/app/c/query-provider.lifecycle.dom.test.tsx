@@ -334,7 +334,7 @@ describe("actual native community account provider", () => {
         await vi.advanceTimersByTimeAsync(0)
       })
       if (scenario === "stall-watchdog") {
-        await act(async () => { await vi.advanceTimersByTimeAsync(4_500) })
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
       } else if (scenario === "visibility-change") {
         visibility = "visible"
         await act(async () => {

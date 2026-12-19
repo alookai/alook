@@ -324,6 +324,12 @@ export const communityWsEventFixtures = {
       },
     },
   },
+  "community:machine.update_status": {
+    type: "community:machine.update_status",
+    machineId: "machine-1",
+    phase: "failed",
+    code: "helper_timeout",
+  },
   "community:bot.model_changed": { type: "community:bot.model_changed", botId: "bot-1", runtimeConfigRevision: 1 },
   "community:bot.audit_event": {
     type: "community:bot.audit_event",
@@ -480,6 +486,7 @@ export const requiredFixturePaths = {
   "community:bot.im_status": ["triggerId"],
   "community:machine.removed": ["machineId"],
   "community:machine.quota_updated": ["quota"],
+  "community:machine.update_status": ["code"],
   "community:bot.model_changed": ["runtimeConfigRevision"],
   "community:bot.audit_event": ["payload"],
   "community:bot.runtime_snapshot": ["bots"],

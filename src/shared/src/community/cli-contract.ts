@@ -4,6 +4,7 @@ import type {
   SessionErrorFrame,
 } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
+export * from "../contracts/machine-update-contract";
 import {
   MachineUpdateRuntimeCommandSchema,
   type MachineUpdateRuntimeCommand,
@@ -413,7 +414,6 @@ export interface SendRequest {
    */
   nonce?: string;
 }
-
 
 
 export interface AttachmentDownloadRequest {

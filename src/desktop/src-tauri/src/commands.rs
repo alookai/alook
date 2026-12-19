@@ -421,6 +421,7 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        crate::window_lifecycle::record_transition(app, false);
     }
 }
 

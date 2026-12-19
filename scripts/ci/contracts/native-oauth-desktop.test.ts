@@ -18,12 +18,23 @@ describe("desktop native OAuth security configuration", () => {
     expect(lifecycle).toHaveLength(1)
     expect(lifecycle[0]).toMatchObject({
       windows: ["main"],
-      platforms: ["android", "iOS"],
+      platforms: isProduction ? ["android", "iOS"] : ["linux", "macOS", "windows", "android", "iOS"],
       local: !isProduction,
       remote: { urls: [isProduction ? "https://alook.ai" : "http://localhost:3000"] },
       permissions: ["window-lifecycle"],
     })
     expect(lifecycle[0]!.webviews ?? []).toEqual([])
+    if (isProduction) {
+      const desktopLifecycle = merged.filter(c => c.identifier === "window-lifecycle")
+      expect(desktopLifecycle).toHaveLength(1)
+      expect(desktopLifecycle[0]).toMatchObject({
+        windows: ["main"],
+        platforms: ["linux", "macOS", "windows"],
+        local: false,
+        remote: { urls: ["https://alook.ai"] },
+        permissions: ["window-lifecycle"],
+      })
+    }
     for (const capability of merged) {
       for (const permission of capability.permissions.map(p => typeof p === "string" ? p : p.identifier)) {
         expect(permission).not.toMatch(/^(?:core:default$|core:event:|clipboard-manager:|deep-link:|store:)/)

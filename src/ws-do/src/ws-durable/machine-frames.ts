@@ -8,6 +8,7 @@ import { handleReadyFrame } from "./machine-ready"
 import {
   handleDiagnosticCommandAck,
   handleMachineHeartbeatAck,
+  handleMachineUpdateStatusFrame,
 } from "./machine-lifecycle"
 import {
   handleAgentCommandAck,
@@ -56,6 +57,9 @@ export async function handleCommunityMachineMessage(
       return
     case "diagnostics_ack":
       handleDiagnosticCommandAck(context, ws, parsed, identity)
+      return
+    case "machine_update_status":
+      await handleMachineUpdateStatusFrame(context, parsed, identity)
       return
     case "agent_wake_ack":
     case "agent_stopped_ack":

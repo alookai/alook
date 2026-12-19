@@ -5,6 +5,7 @@ import { isMobile } from "@alook/shared"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"
 import { ComposerStaticShell } from "./composer-static-shell"
@@ -31,7 +32,7 @@ type ActiveComposerInternalProps = ComposerProps & {
 const activeComposer = forwardRef<ComposerHandle, ActiveComposerInternalProps>(
   ({ activeHandleRef, pendingActionsRef, editorReadyRef, ...props }, ref) => {
     const viewProps = useComposerController(props as ComposerProps, ref)
-    useDeferredHandleReplay(Boolean(viewProps.editor), activeHandleRef, pendingActionsRef, editorReadyRef)
+    useDeferredHandleReplay(Boolean(viewProps.editor), activeHandleRef, pendingActionsRef, editorReadyRef, notifyAutoReloadBlockerChanged)
     return <ComposerView {...viewProps} />
   },
 )
@@ -92,7 +93,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const editorReadyRef = useRef(false)
     const hasReplyTarget = Boolean(props.replyingTo)
-    useAutoReloadBlocker(() => !mounted || !editorReadyRef.current || pendingActionsRef.current.length > 0 || hasReplyTarget)
+    useAutoReloadBlocker(() => (mounted && !editorReadyRef.current) || pendingActionsRef.current.length > 0 || hasReplyTarget)
 
     useImperativeHandle(
       ref,
@@ -103,6 +104,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
             return
           }
           pendingActionsRef.current.push(action)
+          notifyAutoReloadBlockerChanged()
           activateNow(requestFocus)
         }
         return {
@@ -120,6 +122,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
               return
             }
             pendingActionsRef.current.push((handle) => handle.openFilePicker())
+            notifyAutoReloadBlockerChanged()
             activateNow(false)
           },
         }

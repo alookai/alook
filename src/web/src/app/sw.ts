@@ -60,9 +60,39 @@ const serwist = new Serwist({
   },
 })
 
+const RELOAD_NAVIGATION_TIMEOUT_MS = 1_500
+
 restrictPublicPrecacheRoutes(serwist, self.location.origin)
-serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), serwist.createHandlerBoundToUrl(shellUrl))
-const navigation = new NavigationRoute(serwist.createHandlerBoundToUrl(shellUrl))
+const shellHandler = serwist.createHandlerBoundToUrl(new URL(shellUrl, self.location.origin).href)
+serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), shellHandler)
+const navigation = new NavigationRoute(async options => {
+  const cacheMode = options.request.cache
+  if (cacheMode !== "reload" && cacheMode !== "no-cache") return shellHandler(options)
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new DOMException("Navigation timed out", "AbortError"))
+    }, RELOAD_NAVIGATION_TIMEOUT_MS)
+  })
+  try {
+    const reloadRequest = new Request(options.request.url, {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "manual",
+    })
+    const response = await Promise.race([fetch(reloadRequest, { signal: controller.signal }), timeout])
+    if (response.type === "opaqueredirect" || (response.status >= 200 && response.status < 400)) return response
+    return await serwist.matchPrecache(shellUrl) ?? response
+  } catch (error) {
+    const cached = await serwist.matchPrecache(shellUrl)
+    if (cached) return cached
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+})
 const matchNavigation = navigation.match
 navigation.match = options => isCommunityShellNavigation(options.request, self.location.origin) && matchNavigation(options)
 serwist.registerRoute(navigation)

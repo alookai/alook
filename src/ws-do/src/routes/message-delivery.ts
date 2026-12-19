@@ -111,7 +111,8 @@ export async function handleMessageDelivery(
   }
   const parsed = parseMessageDeliveryBatch(parsedBody.value)
   if (!parsed.ok) {
-    return Response.json({ error: "invalid message delivery", reason: parsed.reason }, { status: 400 })
+    const status = parsed.reason === "invalid-contract" ? 503 : 400
+    return Response.json({ error: "invalid message delivery", reason: parsed.reason }, { status })
   }
   const batch = parsed.batch
   let derivedOperationId: CommunityDeliveryOperationId
