@@ -1,35 +1,12 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { LOCAL_CLONES_REF, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
 import {
-  LOCAL_CLONES_REF,
-  type Cursor,
-  type Message,
-  type Page,
-  type ServerMember,
-} from "../server/contract.js";
-import {
-  CLONE_HANDLE_RE,
-  appendJsonlRecord,
-  collectUnreadFromIndex,
-  compactJsonlFile,
-  cursorKey,
-  extractMentionTargets,
-  formatLocalChannelRef,
-  isEntryRelevantToMember,
-  loadJsonlIndex,
-  loadPersistedClones,
-  lowerBoundSeq,
-  normalizeHandle,
-  pushThreadIndexEntry,
-  readEntriesFromFile,
-  recordMessageReferencedHandles,
-  sanitizeAgentId,
-  savePersistedClones,
-  selectHistorySlice,
-  toWireMessage,
-  type MsgIndexEntry,
-  type StoredLocalMessage,
+  CLONE_HANDLE_RE, appendJsonlRecord, collectUnreadFromIndex, compactJsonlFile, cursorKey, extractMentionTargets,
+  formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex, loadPersistedClones, lowerBoundSeq, normalizeHandle,
+  pushThreadIndexEntry, readEntriesFromFile, recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones,
+  selectHistorySlice, toWireMessage, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
   CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
@@ -42,6 +19,9 @@ export { extractMentionTargets, normalizeHandle };
 
 export type LocalCloneStatus = "idle" | "working";
 
+export interface LocalCloneOverride { backendId: string; model?: string }
+export interface LocalClonesErrorOptions { hint?: string; details?: Record<string, unknown> }
+
 export interface LocalCloneRecord {
   handle: string;
   purpose: string;
@@ -52,6 +32,7 @@ export interface LocalCloneRecord {
   deletedAt?: number;
   externalSessionId?: string;
   backendId?: string;
+  override?: LocalCloneOverride;
 }
 
 export interface LocalClonesStoreOptions {
@@ -65,13 +46,13 @@ export interface LocalClonesStoreOptions {
 }
 
 export class LocalClonesError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
+  readonly hint?: string;
+  readonly details?: Record<string, unknown>;
+  constructor(readonly status: number, readonly code: string, message: string, options?: LocalClonesErrorOptions) {
     super(message);
     this.name = "LocalClonesError";
+    if (options?.hint !== undefined) this.hint = options.hint;
+    if (options?.details !== undefined) this.details = options.details;
   }
 }
 
@@ -104,6 +85,10 @@ const DEFAULT_MAX_CONSECUTIVE_CLONE_TURNS = 6;
 const DEFAULT_MAX_CLONES_PER_AGENT = 32;
 const MAX_PURPOSE_CHARS = 500;
 const MAIN_MEMBER_KEY = "__main__";
+
+function cloneRecordSnapshot(record: LocalCloneRecord): LocalCloneRecord {
+  return record.override ? { ...record, override: { ...record.override } } : { ...record };
+}
 
 function memberKey(memberHandle: string, isMain: boolean): string {
   return isMain ? MAIN_MEMBER_KEY : normalizeHandle(memberHandle).toLowerCase();
@@ -339,7 +324,12 @@ export class LocalClonesStore {
     return toWireMessage(record);
   }
 
-  createClone(agentId: string, mainHandleRaw: string, purposeRaw: string): LocalCloneRecord {
+  createClone(
+    agentId: string,
+    mainHandleRaw: string,
+    purposeRaw: string,
+    override?: LocalCloneOverride,
+  ): LocalCloneRecord {
     const purpose = purposeRaw.trim();
     if (!purpose) {
       throw new LocalClonesError(400, "purpose_required", "clone create requires a non-empty --purpose");
@@ -370,25 +360,24 @@ export class LocalClonesStore {
       status: "idle",
       createdAt: new Date(nowMs).toISOString(),
       lastSpokeAt: nowMs,
+      ...(override ? { override: { ...override } } : {}),
     };
     state.clones.set(allocated.toLowerCase(), record);
     state.cloneThreads.set(allocated.toLowerCase(), new Set([null]));
     state.cloneBornAtSeq.set(allocated.toLowerCase(), state.nextSeq - 1);
     this.persistClones(agentId, state);
-    return { ...record };
+    return cloneRecordSnapshot(record);
   }
 
   getClone(agentId: string, handle: string): LocalCloneRecord | null {
     const state = this.getLoadedOrPersistedAgent(agentId);
-    if (!state) return null;
-    const found = state.clones.get(normalizeHandle(handle).toLowerCase());
-    return found ? { ...found } : null;
+    const found = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    return found ? cloneRecordSnapshot(found) : null;
   }
 
   listClones(agentId: string): LocalCloneRecord[] {
     const state = this.getLoadedOrPersistedAgent(agentId);
-    if (!state) return [];
-    return [...state.clones.values()].map((c) => ({ ...c }));
+    return state ? [...state.clones.values()].map(cloneRecordSnapshot) : [];
   }
 
   loadedAgentIdsWithClones(): string[] {
@@ -470,7 +459,7 @@ export class LocalClonesStore {
 
   getDeletedClone(agentId: string, handle: string): LocalCloneRecord | null {
     const found = this.getLoadedOrPersistedAgent(agentId)?.deletedClones.get(normalizeHandle(handle).toLowerCase());
-    return found ? { ...found } : null;
+    return found ? cloneRecordSnapshot(found) : null;
   }
 
   listDeletedClones(agentId: string, now = Date.now()): SoftDeletedCloneInfo[] {

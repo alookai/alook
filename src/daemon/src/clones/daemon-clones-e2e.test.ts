@@ -601,9 +601,14 @@ async function setupManualCloneDaemon(options?: {
   cloneIdleTimeoutMs?: number;
   cloneSoftDeleteTtlMs?: number;
   cloneSoftDeleteGcIntervalMs?: number;
+  runtimeReport?: CreateDaemonOptions["runtimeReport"];
+  providerQuotaReader?: CreateDaemonOptions["providerQuotaReader"];
+  parentWakeConfig?: ReturnType<typeof makeRuntimeConfig>;
   getFollows?: () => Record<string, DaemonFollowedChannelEntry[]>;
   getMarkedBotIds?: () => string[];
   channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
+  beforeSessionOpen?: (args: { runtimeConfig?: ReturnType<typeof makeRuntimeConfig> }) => void;
+  onSessionCreated?: (info: { session: ManualDaemonSession; handle?: string; runtimeConfig?: ReturnType<typeof makeRuntimeConfig> }) => void;
   onCloneSessionCreated?: (session: ManualDaemonSession) => void;
 }) {
   const tmpDir = options?.tmpDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
@@ -678,7 +683,8 @@ async function setupManualCloneDaemon(options?: {
   const port = (server.address() as { port: number }).port;
 
   let seq = 0;
-  const sessionFactory: SessionFactory = async ({ ctx }) => {
+  const sessionFactory: SessionFactory = async ({ ctx, runtimeConfig }) => {
+    options?.beforeSessionOpen?.({ runtimeConfig });
     fs.mkdirSync(ctx.workingDirectory, { recursive: true });
     const preMinted = ctx.credentialProxy?.preMintedVoucher;
     const voucherFile = preMinted
@@ -689,15 +695,17 @@ async function setupManualCloneDaemon(options?: {
           ctx.credentialProxy!.capabilities,
           ctx.credentialProxy!.runnerKey,
         ).voucherFile;
+    const activeCfg = runtimeConfig ?? ctx.config.runtimeConfig;
     const s = new ManualDaemonSession(
       `ms-${++seq}`,
       ctx.workingDirectory,
       voucherFile,
       Boolean(preMinted?.clone),
       ctx.config.sessionId,
-      ctx.config.runtimeConfig?.runtime,
-      ctx.config.runtimeConfig?.model?.kind === "explicit" ? ctx.config.runtimeConfig.model.name : undefined,
+      activeCfg?.runtime,
+      activeCfg?.model?.kind === "explicit" || activeCfg?.model?.kind === "named" ? activeCfg.model.name : undefined,
     );
+    options?.onSessionCreated?.({ session: s, handle: preMinted?.clone?.cloneHandle, runtimeConfig: activeCfg });
     if (preMinted?.clone) options?.onCloneSessionCreated?.(s);
     sessions.push(s);
     return s as unknown as DaemonAgentSession;
@@ -715,8 +723,9 @@ async function setupManualCloneDaemon(options?: {
     ...(options?.cloneSoftDeleteTtlMs !== undefined ? { cloneSoftDeleteTtlMs: options.cloneSoftDeleteTtlMs } : {}),
     ...(options?.cloneSoftDeleteGcIntervalMs !== undefined ? { cloneSoftDeleteGcIntervalMs: options.cloneSoftDeleteGcIntervalMs } : {}),
     ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
+    ...(options?.providerQuotaReader ? { providerQuotaReader: options.providerQuotaReader } : {}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
-    runtimeReport: [
+    runtimeReport: options?.runtimeReport ?? [
       { id: runtime, version: "1.0", status: "healthy" },
       ...(runtime === "claude" ? [] : [{ id: "claude", version: "1.0", status: "healthy" as const }]),
     ],
@@ -749,7 +758,7 @@ async function setupManualCloneDaemon(options?: {
     type: "agent:wake",
     agentId: "bot-parent",
     launchId: "launch-parent-1",
-    config: makeRuntimeConfig({ runtime, model: { kind: "explicit", name: modelName } }),
+    config: options?.parentWakeConfig ?? makeRuntimeConfig({ runtime, model: { kind: "explicit", name: modelName } }),
     unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
   });
   await vi.waitFor(() => expect(sessions.length).toBe(1));
@@ -759,17 +768,17 @@ async function setupManualCloneDaemon(options?: {
   const parentVoucher = fs.readFileSync(parentSession.voucherFile, "utf8").trim();
   const parentApi = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: parentVoucher });
 
-  const createClone = async (purpose: string) => {
+  const createClone = async (purpose: string, extra?: { backend?: string; model?: string }) => {
     const beforeLen = sessions.length;
     const res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
       method: "POST",
       headers: { authorization: `Bearer ${parentVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ purpose }),
+      body: JSON.stringify({ purpose, ...extra }),
     });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { handle: string };
+    const body = (await res.json()) as { handle: string; backend: string | null; model: string | null };
     await vi.waitFor(() => expect(sessions.length).toBe(beforeLen + 1));
-    return { handle: body.handle, session: sessions.at(-1)! };
+    return { ...body, session: sessions.at(-1)! };
   };
 
   const deleteClone = async (handle: string) => {
@@ -1747,5 +1756,140 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(fs.existsSync(c1Workdir)).toBe(false));
     expect(fs.existsSync(c2Workdir)).toBe(false);
     expect(fs.existsSync(path.join(clonesStateDir, "bot-parent.clones.json"))).toBe(false);
+  });
+
+  it("createDaemon E2E: isolates cross-backend launch config, keeps same-backend provider/mode while clearing reasoningEffort, skips pinned clones on model_switch, and fails closed on unhealthy wake/recover", async () => {
+    const capturedConfigs: Array<{ handle?: string; runtimeConfig?: ReturnType<typeof makeRuntimeConfig> }> = [];
+    const quotaPolls: string[] = [];
+    let failNextCodexOpenWithEnoent = false;
+
+    const env = await setupManualCloneDaemon({
+      runtime: "claude",
+      modelName: "claude-opus-4-6",
+      cloneIdleTimeoutMs: 0,
+      cloneSoftDeleteGcIntervalMs: 0,
+      runtimeReport: [
+        { id: "claude", version: "1.0", status: "healthy" },
+        { id: "codex-cli", version: "1.0", status: "healthy" },
+        { id: "agy", version: "1.0", status: "healthy" },
+      ],
+      providerQuotaReader: async (backend) => { quotaPolls.push(backend); return null; },
+      parentWakeConfig: makeRuntimeConfig({
+        runtime: "claude",
+        model: { kind: "named", name: "claude-opus-4-6" },
+        mode: { kind: "fast" },
+        reasoningEffort: "high",
+        provider: { kind: "custom", apiUrl: "https://custom.anthropic.local", apiKey: "sk-parent-secret" },
+        runtimeConfigRevision: 1,
+      }),
+      beforeSessionOpen: ({ runtimeConfig }) => {
+        if (failNextCodexOpenWithEnoent && runtimeConfig?.runtime === "codex-cli") {
+          failNextCodexOpenWithEnoent = false;
+          throw Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" });
+        }
+      },
+      onSessionCreated: ({ handle, runtimeConfig }) => { capturedConfigs.push({ handle, runtimeConfig }); },
+    });
+    const { daemon, sessions, parentSession, parentVoucher, parentApi, activityFrames, currentWs, createClone } = env;
+    parentSession.finishTurn();
+    const authHeaders = { authorization: `Bearer ${parentVoucher}`, "content-type": "application/json" };
+
+    // 1. Cross-backend clone without --model: fresh RuntimeConfig (0 parent provider/mode/reasoningEffort/model!)
+    const crossCreated = await createClone("Codex default", { backend: "codex-cli" });
+    expect(crossCreated).toMatchObject({ backend: "codex-cli", model: null });
+    const crossCfg = capturedConfigs.find((c) => c.handle === crossCreated.handle)!.runtimeConfig!;
+    expect(crossCfg.runtime).toBe("codex-cli");
+    expect(crossCfg.model).toEqual({ kind: "default" });
+    expect(crossCfg.mode).toEqual({ kind: "default" });
+    expect(crossCfg.provider).toBeUndefined();
+    expect(crossCfg.reasoningEffort).toBeUndefined();
+    expect(crossCfg.command).toBeUndefined();
+    expect(crossCfg.envVars).toBeUndefined();
+    expect(crossCfg.disallowedTools).toBeUndefined();
+
+    // 2. Same-backend --model override: keeps parent provider + mode, clears reasoningEffort, uses override model
+    const sameCreated = await createClone("Sonnet check", { model: "claude-sonnet-4-6" });
+    expect(sameCreated).toMatchObject({ backend: "claude", model: "claude-sonnet-4-6" });
+    const sameCfg = capturedConfigs.find((c) => c.handle === sameCreated.handle)!.runtimeConfig!;
+    expect(sameCfg.runtime).toBe("claude");
+    expect(sameCfg.model).toEqual({ kind: "named", name: "claude-sonnet-4-6" });
+    expect(sameCfg.mode).toEqual({ kind: "fast" });
+    expect(sameCfg.provider).toEqual({ kind: "custom", apiUrl: "https://custom.anthropic.local", apiKey: "sk-parent-secret" });
+    expect(sameCfg.reasoningEffort).toBeUndefined();
+
+    // 3. Inheriting clone (no flags): inherits exact parent RuntimeConfig
+    const inheritCreated = await createClone("Inherit default");
+
+    // 4. Cross-backend clone turn emits token usage without model -> recorded under (codex-cli, null), never claude-opus-4-6!
+    await parentApi.send({ channel: "/.local/clones", content: { text: `@${crossCreated.handle} run check` } });
+    await vi.waitFor(() => expect(crossCreated.session.sentPrompts).toHaveLength(1));
+    crossCreated.session.push({ type: "token_usage", usage: { input: 777, output: 222, cache: 0 } });
+    crossCreated.session.finishTurn();
+    await vi.waitFor(() =>
+      expect(activityFrames().some((f) => f.dailyUsage?.some((d) => d.breakdowns?.some((b) => b.backendId === "codex-cli" && b.model === null)))).toBe(true),
+    );
+
+    // Cross-backend quota-polling clone (agy) triggers refreshMachineQuota("agy") once when finishing a turn
+    quotaPolls.length = 0;
+    const agyCreated = await createClone("Agy quota check", { backend: "agy" });
+    await parentApi.send({ channel: "/.local/clones", content: { text: `@${agyCreated.handle} check` } });
+    await vi.waitFor(() => expect(agyCreated.session.sentPrompts).toHaveLength(1));
+    agyCreated.session.finishTurn();
+    await vi.waitFor(() => expect(quotaPolls.filter((b) => b === "agy")).toHaveLength(1));
+
+    // 5. Parent model_switch hibernates ONLY inheriting clone; pinned cross-backend + model-pinned clones stay alive!
+    currentWs().pushFrame({
+      type: "agent:model_switch",
+      agentId: "bot-parent",
+      launchId: "launch-parent-switch",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "named", name: "claude-haiku-4-5" }, runtimeConfigRevision: 2 }),
+    });
+    await vi.waitFor(() => expect(inheritCreated.session.stopped).toBe(true));
+    expect(crossCreated.session.stopped).toBe(false);
+    expect(sameCreated.session.stopped).toBe(false);
+
+    // Hibernate a codex-cli clone before ENOENT to verify lazy wake fails closed without falling back to claude
+    const cross2 = await createClone("Hibernated codex", { backend: "codex-cli" });
+    currentWs().pushFrame({ type: "agent:stop", agentId: "bot-parent" });
+    await vi.waitFor(() => expect(cross2.session.stopped).toBe(true));
+
+    // 6. Definitive ENOENT spawn failure on codex-cli marks runtime unhealthy host-wide -> subsequent create, recover, AND lazy wake fail closed
+    failNextCodexOpenWithEnoent = true;
+    const failedCreate = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ purpose: "Hits ENOENT", backend: "codex-cli" }),
+    });
+    expect(failedCreate.status).toBe(500);
+    const blockedAfterEnoent = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ purpose: "Blocked after ENOENT", backend: "codex-cli" }),
+    });
+    expect(blockedAfterEnoent.status).toBe(409);
+    expect(await blockedAfterEnoent.json()).toMatchObject({
+      code: "backend_unhealthy",
+      lastError: "ENOENT",
+      availableBackends: ["claude", "agy"],
+    });
+
+    // Soft-delete crossCreated and verify recover fails closed 409 without mutating store
+    await env.deleteClone(crossCreated.handle);
+    const recCross = await fetch(`${daemon.proxyUrl}/__alook/local/clones/${encodeURIComponent(crossCreated.handle)}/recover`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    expect(recCross.status).toBe(409);
+    expect(await recCross.json()).toMatchObject({ code: "backend_unhealthy", lastError: "ENOENT" });
+
+    // Lazy wake of hibernated cross2 while codex-cli is unhealthy fails closed (notice sent to /.local/clones, 0 fallback clone sessions opened!)
+    const cloneSessionsBeforeWake = sessions.filter((s) => s.isClone).length;
+    await parentApi.send({ channel: "/.local/clones", content: { text: `@${cross2.handle} wake while unhealthy` } });
+    await vi.waitFor(async () => {
+      const res = await fetch(`${daemon.proxyUrl}/__alook/local/clones/messages?ref=${encodeURIComponent("/.local/clones")}&limit=10`, { headers: authHeaders });
+      const history = (await res.json()) as { items: Array<{ content: { text: string } }> };
+      expect(history.items.some((m) => m.content.text.includes("failed to resume") && m.content.text.includes("unhealthy"))).toBe(true);
+    });
+    expect(sessions.filter((s) => s.isClone).length).toBe(cloneSessionsBeforeWake);
   });
 });

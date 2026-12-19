@@ -71,6 +71,9 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("no 1 KiB body cap");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("clone list --deleted");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("clone recover");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("--backend");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("--model");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("platform machine --backends");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("72h");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("(up to 5 active)");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("Hand off the cloud ref, local paths, and gathered context");

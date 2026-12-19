@@ -70,12 +70,15 @@ function parseLocalClonesThread(
 function writeClonesError(res: http.ServerResponse, err: unknown): void {
   if (res.destroyed || res.writableEnded) return;
   if (err instanceof LocalClonesError) {
+    const hint = err.hint
+      ?? (err.code === "channel_not_aligned"
+        ? "Run `alook inbox pull` and READ the new messages before deciding whether to resend, adjust, or skip your message."
+        : undefined);
     writeJson(res, err.status, {
       error: err.message,
       code: err.code,
-      ...(err.code === "channel_not_aligned"
-        ? { hint: "Run `alook inbox pull` and READ the new messages before deciding whether to resend, adjust, or skip your message." }
-        : {}),
+      ...(hint !== undefined ? { hint } : {}),
+      ...(err.details ?? {}),
     });
     return;
   }
@@ -236,6 +239,13 @@ export async function handleClonesManageRoute(params: {
     return;
   }
   try {
+    if (matched.spec.id === "local.clones.list" && method === "GET") {
+      req.resume();
+      const clones = clonesService.listActiveClones(agentId);
+      if (res.destroyed || res.writableEnded) return;
+      writeJson(res, 200, { clones });
+      return;
+    }
     if (matched.spec.id === "local.clones.deleted" && method === "GET") {
       req.resume();
       const clones = clonesService.listDeletedClones(agentId);
@@ -255,7 +265,19 @@ export async function handleClonesManageRoute(params: {
       const body = await readStrictJsonObject(req, res);
       if (!body) return;
       const purpose = typeof body.purpose === "string" ? body.purpose : "";
-      const created = await clonesService.createClone(agentId, purpose);
+      for (const [field, code] of [["backend", "invalid_backend"], ["model", "invalid_model"]] as const) {
+        if (body[field] !== undefined && typeof body[field] !== "string") {
+          writeJson(res, 400, { error: `${field} must be a non-empty string`, code });
+          return;
+        }
+      }
+      const backend = body.backend as string | undefined;
+      const model = body.model as string | undefined;
+      const created = await clonesService.createClone(
+        agentId,
+        purpose,
+        backend !== undefined || model !== undefined ? { ...(backend !== undefined ? { backend } : {}), ...(model !== undefined ? { model } : {}) } : undefined,
+      );
       if (res.destroyed || res.writableEnded) return;
       writeJson(res, 200, created);
       return;

@@ -14,6 +14,8 @@ export const MAX_DELETED_CLONES_PER_AGENT = 64;
 export interface SoftDeletedCloneInfo {
   handle: string;
   purpose: string;
+  backend: string | null;
+  model: string | null;
   createdAt: string;
   deletedAt: string;
   expiresAt: string;
@@ -56,6 +58,7 @@ function toPersistedRecord(c: LocalCloneRecord, sideThreads: number[]): Persiste
     ...(c.deletedAt !== undefined ? { deletedAt: c.deletedAt } : {}),
     ...(c.externalSessionId ? { externalSessionId: c.externalSessionId } : {}),
     ...(c.backendId ? { backendId: c.backendId } : {}),
+    ...(c.override ? { override: { ...c.override } } : {}),
     ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
   };
 }
@@ -67,7 +70,10 @@ export function listSortedSoftDeletedClones(deletedClones: ReadonlyMap<string, L
     .map((c) => {
       const deletedAtMs = c.deletedAt ?? 0;
       return {
-        handle: c.handle, purpose: c.purpose, createdAt: c.createdAt,
+        handle: c.handle, purpose: c.purpose,
+        backend: c.override?.backendId ?? c.backendId ?? null,
+        model: c.override?.model ?? null,
+        createdAt: c.createdAt,
         deletedAt: new Date(deletedAtMs).toISOString(),
         expiresAt: new Date(deletedAtMs + safeTtl).toISOString(),
       };
@@ -102,6 +108,7 @@ export function hydratePersistedClones(
       ...(p.deletedAt !== undefined ? { deletedAt: p.deletedAt } : {}),
       ...(p.externalSessionId ? { externalSessionId: p.externalSessionId } : {}),
       ...(p.backendId ? { backendId: p.backendId } : {}),
+      ...(p.override ? { override: { ...p.override } } : {}),
     };
     state.usedHandles.add(lower);
     if (p.deletedAt !== undefined) {
@@ -186,6 +193,10 @@ function evictExcessDeletedClones(
   return evicted;
 }
 
+function copyCloneRecord(record: LocalCloneRecord): LocalCloneRecord {
+  return record.override ? { ...record, override: { ...record.override } } : { ...record };
+}
+
 export function softDeleteCloneInState(
   state: AgentSoftDeleteState,
   lower: string,
@@ -197,13 +208,13 @@ export function softDeleteCloneInState(
   if (!existing) return null;
   state.clones.delete(lower);
   const sideThreads = clearActiveCloneRuntimeState(state, lower);
-  const softDeleted: LocalCloneRecord = { ...existing, status: "idle", deletedAt: now };
+  const softDeleted: LocalCloneRecord = { ...copyCloneRecord(existing), status: "idle", deletedAt: now };
   state.deletedClones.set(lower, softDeleted);
   if (sideThreads.length > 0) state.deletedCloneThreads.set(lower, sideThreads);
   else state.deletedCloneThreads.delete(lower);
   state.usedHandles.add(lower);
   const evictedHandles = evictExcessDeletedClones(state, maxDeletedClonesPerAgent, canReleaseHandle);
-  return { record: { ...softDeleted }, evictedHandles };
+  return { record: copyCloneRecord(softDeleted), evictedHandles };
 }
 
 export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: string, maxClonesPerAgent: number, now: number): LocalCloneRecord {
@@ -223,12 +234,13 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
     lastSpokeAt: now, recoveredAt: now,
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
+    ...(deleted.override ? { override: { ...deleted.override } } : {}),
   };
   state.clones.set(lower, restored);
   state.usedHandles.add(lower);
   state.cloneThreads.set(lower, new Set<number | null>([null, ...(savedThreads ?? [])]));
   state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
-  return { ...restored };
+  return copyCloneRecord(restored);
 }
 
 export function purgeExpiredInAgentState(state: AgentSoftDeleteState, ttlMs: number, now: number, canReleaseHandle: (lower: string) => boolean): string[] {

@@ -13,6 +13,7 @@ import {
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { runtimeModelName } from "../runtime-config.js";
+import { assertBackendAvailable, type CloneMachineRuntimeReader } from "./clone-validation.js";
 import {
   LocalCloneRuntime,
   type CloneActivityChangeEvent,
@@ -25,6 +26,7 @@ import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
 export interface CreateDaemonLocalClonesRuntimeDeps {
   stateRootDir: string;
   broker: CredentialBroker;
+  machineService?: CloneMachineRuntimeReader;
   capabilities: string[];
   agentCliPath: string | undefined;
   workdirFor: (agentId: string) => string;
@@ -37,6 +39,8 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
+  onRuntimeSessionEstablished?: (runtimeId: string) => void;
   idleTimeoutMs?: number;
   inactivityDeleteMs?: number;
   maxLifetimeMs?: number;
@@ -59,6 +63,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
   const runtime = new LocalCloneRuntime({
     stateDir: path.join(deps.stateRootDir, "local-clones"),
     broker: deps.broker,
+    ...(deps.machineService ? { machineService: deps.machineService } : {}),
     ...(deps.idleTimeoutMs !== undefined ? { idleTimeoutMs: deps.idleTimeoutMs } : {}),
     ...(deps.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: deps.inactivityDeleteMs } : {}),
     ...(deps.maxLifetimeMs !== undefined ? { maxLifetimeMs: deps.maxLifetimeMs } : {}),
@@ -81,6 +86,10 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       const activeBackend = manager?.agentRuntimeConfig(agentId)?.runtime
         ?? manager?.agentBackendId(agentId)
         ?? botMeta.runtime;
+      const activeModel = manager?.agentCurrentModel(agentId)
+        ?? runtimeModelName(manager?.agentRuntimeConfig(agentId) ?? undefined)
+        ?? botMeta.modelName
+        ?? null;
       return {
         handle: formatHandle(botMeta.name, botMeta.discriminator),
         name: botMeta.name,
@@ -91,6 +100,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
         workingDirectory: deps.workdirFor(agentId),
         ...(activeBackend ? { backendId: activeBackend } : {}),
+        model: activeModel,
         hostConfig: buildBotHostConfig(botMeta),
       };
     },
@@ -100,7 +110,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       const manager = deps.getManager();
       const liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
       const fallbackBackend = manager?.agentBackendId(agentId);
-      const activeRuntime = liveRuntimeConfig
+      const parentRuntime = liveRuntimeConfig
         ?? (fallbackBackend
           ? makeRuntimeConfig({
               runtime: fallbackBackend,
@@ -114,8 +124,30 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
                 runtimeConfigRevision: botMeta.runtimeConfigRevision,
               })
             : undefined);
+      const activeRuntime = clone.override
+        ? (() => {
+            const overrideModel = resolveModelConfig(clone.override.model ?? null);
+            if (parentRuntime && clone.override.backendId === parentRuntime.runtime) {
+              return makeRuntimeConfig({
+                runtime: clone.override.backendId,
+                model: overrideModel,
+                mode: parentRuntime.mode,
+                ...(parentRuntime.provider ? { provider: parentRuntime.provider } : {}),
+              });
+            }
+            return makeRuntimeConfig({
+              runtime: clone.override.backendId,
+              model: overrideModel,
+            });
+          })()
+        : parentRuntime;
       if (!activeRuntime || !runnerKey) {
         throw new Error(`runtime unavailable for local clone ${clone.handle}`);
+      }
+      if (deps.machineService) {
+        assertBackendAvailable(deps.machineService, activeRuntime.runtime, {
+          allowRetired: !clone.override || clone.override.backendId === parentRuntime?.runtime,
+        });
       }
       const effectiveResumeSessionId = resumeSessionId && clone.backendId === activeRuntime.runtime
         ? resumeSessionId
@@ -140,13 +172,24 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
           ...(effectiveResumeSessionId ? { sessionId: effectiveResumeSessionId } : {}),
         },
       };
-      const session = await deps.daemonSessionFactory({
-        agentId,
-        ctx,
-        runtimeConfig: activeRuntime,
-      });
+      let session: Awaited<ReturnType<SessionFactory>>;
+      try {
+        session = await deps.daemonSessionFactory({
+          agentId,
+          ctx,
+          runtimeConfig: activeRuntime,
+        });
+      } catch (err) {
+        const code = (err as { code?: unknown } | undefined)?.code;
+        if (typeof code === "string") {
+          deps.onRuntimeSpawnFailed?.(activeRuntime.runtime, code);
+        }
+        throw err;
+      }
       const backendId = activeRuntime.runtime as BuiltinBackendId;
-      const configuredModel = runtimeModelName(activeRuntime) ?? manager?.agentCurrentModel(agentId) ?? botMeta?.modelName ?? null;
+      const configuredModel = clone.override
+        ? (runtimeModelName(activeRuntime) ?? null)
+        : (runtimeModelName(activeRuntime) ?? manager?.agentCurrentModel(agentId) ?? botMeta?.modelName ?? null);
       return adaptDaemonSessionForClone(session, { backendId, configuredModel });
     },
     deliverToMain: (agentId, message) => {
@@ -175,6 +218,8 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
     onClonesChanged: deps.onClonesChanged,
     onCloneTokenUsage: deps.onCloneTokenUsage,
     onCloneProviderQuota: deps.onCloneProviderQuota,
+    onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
+    onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,
     onError: (agentId, cloneHandle, error) => {
       deps.log.warn("local clone error", {
         agentId,
@@ -192,8 +237,10 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
     async onBotCommand(agentId: string, command: BotCloneCommand): Promise<void> {
       switch (command) {
         case "stop":
-        case "model_switch":
           await runtime.hibernateAgentClones(agentId);
+          return;
+        case "model_switch":
+          await runtime.hibernateAgentClones(agentId, { skipPinned: true });
           return;
         case "removed":
           await runtime.wipeAgent(agentId);

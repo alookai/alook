@@ -234,6 +234,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
     broker,
+    machineService: localMachineService,
     capabilities: opts.capabilities,
     agentCliPath: resolvedCliPath ?? opts.agentCliPath,
     workdirFor,
@@ -259,6 +260,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
       if (!working) {
         telemetry.syncDailyUsage(clone.agentId);
+        const liveParentBackendId = managerRef?.agentBackendId(clone.agentId) ?? null;
+        const parentBackendId = liveParentBackendId ?? botSync.getBot(clone.agentId)?.runtime ?? null;
+        const refreshedByIdle = emitted ? (liveParentBackendId ?? localClonesRef?.runtime.activeBackendId(clone.agentId) ?? clone.backendId) : null;
+        if (clone.backendId && clone.backendId !== parentBackendId && clone.backendId !== refreshedByIdle) {
+          telemetry.refreshMachineQuota(clone.backendId);
+        }
       }
     },
     onClonesChanged: (agentId) => {
@@ -276,6 +283,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onCloneProviderQuota: ({ agentId, backendId, quota }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota });
+    },
+    onRuntimeSpawnFailed: (runtimeId, reason) => {
+      router?.recordRuntimeSpawnFailure(runtimeId, reason);
+    },
+    onRuntimeSessionEstablished: (runtimeId) => {
+      router?.markRuntimeHealthy(runtimeId);
     },
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),

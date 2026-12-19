@@ -105,7 +105,10 @@ function decodeSegment(segment: string): string {
   }
 }
 
+const SELF_MACHINE_SENTINEL = "self";
+
 function isSelfMachine(ctx: LocalityPredicateContext): boolean {
+  if (ctx.params.id === SELF_MACHINE_SENTINEL) return true;
   return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
 }
 
@@ -143,6 +146,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "read",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesChat" },
+  },
+  {
+    id: "local.clones.list",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}$`),
+    capability: "read",
+    auditOperation: null,
+    cloneReadAllowed: true,
+    locality: { kind: "local_only", handler: "clonesManage" },
   },
   {
     id: "local.clones.create",

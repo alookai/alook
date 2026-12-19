@@ -16,7 +16,9 @@ export function buildSortedCloneSnapshots(
     const entry = resolveLiveEntry(record.handle);
     const isLive = Boolean(entry && !entry.stopping);
     const isWorking = Boolean(isLive && entry!.busy);
-    const model = isLive ? (entry!.observedModel ?? entry!.configuredModel ?? null) : null;
+    const model = isLive
+      ? (entry!.observedModel ?? entry!.configuredModel ?? null)
+      : (record.override?.model ?? null);
     const workingSince = isWorking ? (entry!.workingSince ?? null) : null;
     return {
       handle: record.handle,
