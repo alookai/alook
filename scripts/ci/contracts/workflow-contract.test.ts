@@ -1927,7 +1927,7 @@ describe("Desktop image clipboard", () => {
         identifier: "window-lifecycle-dev",
         local: true,
         windows: ["main"],
-        platforms: ["android", "iOS"],
+        platforms: ["linux", "macOS", "windows", "android", "iOS"],
         remote: { urls: ["http://localhost:3000"] },
         permissions: ["window-lifecycle"],
       }),

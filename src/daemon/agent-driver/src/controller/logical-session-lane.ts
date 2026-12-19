@@ -366,8 +366,9 @@ export async function settleLaneStop<Specs, Id extends BackendId<Specs>>(
     error: driverError("process", "stop_failed", String(error), true),
   });
   let outerTimer: ReturnType<typeof setTimeout> | undefined;
+  const outerDeadlineMs = forceAfterMs >= 1_000 ? forceAfterMs + 1_000 : forceAfterMs;
   const outerDeadline = new Promise<{ kind: "outer_deadline" }>((resolve) => {
-    outerTimer = setTimeout(() => resolve({ kind: "outer_deadline" }), forceAfterMs);
+    outerTimer = setTimeout(() => resolve({ kind: "outer_deadline" }), outerDeadlineMs);
     outerTimer.unref?.();
   });
   const first = await Promise.race([stopped, outerDeadline]);

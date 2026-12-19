@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
+import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
 import { Composer, type ComposerHandle, type ComposerProps } from "./composer"
 
 function renderWithQueryClient(ui: ReactElement) {
@@ -39,13 +40,31 @@ afterEach(() => {
 })
 
 describe("Composer auto-reload blocker", () => {
-  it("fails closed while deferred editor is not ready, on replyingTo, on suppressed quote insertion, and on restoreDraft", async () => {
+  it("stays clean while deferred editor is unmounted, notifies when mounted editor becomes ready, and blocks on replyingTo/quote/restoreDraft", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
 
-    const deferredView = renderWithQueryClient(<Composer {...baseProps({ deferEditorMount: true })} />)
-    expect(isDocumentCleanForAutoUpdate()).toBe(false)
-    deferredView.unmount()
+    const deferredRef = createRef<ComposerHandle>()
+    const deferredView = renderWithQueryClient(<Composer ref={deferredRef} {...baseProps({ deferEditorMount: true })} />)
+    expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+    const observedClean: boolean[] = []
+    const unsubBlocker = subscribeAutoReloadBlockerChanges(() => {
+      observedClean.push(isDocumentCleanForAutoUpdate())
+    })
+    try {
+      await act(async () => {
+        deferredRef.current?.focusEditor()
+        // Fail-closed window: queued pre-ready action MUST block auto-reload before editor is ready
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      })
+      await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(true))
+      expect(observedClean[0]).toBe(false)
+      expect(observedClean.at(-1)).toBe(true)
+    } finally {
+      unsubBlocker()
+      deferredView.unmount()
+    }
     expect(isDocumentCleanForAutoUpdate()).toBe(true)
 
     const handleRef = createRef<ComposerHandle>()

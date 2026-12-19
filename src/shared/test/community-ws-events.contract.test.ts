@@ -19,6 +19,7 @@ import {
   type CommunityMessageCreate,
   type CommunityWsEvent,
 } from "../src/community/ws-events"
+import { parseMessageDeliveryBatch } from "../src/community/message-delivery"
 import { communityWsEventFixtures, communityResourceMessageFixture, communityResourceChannelFixture, requiredFixturePaths } from "./community-ws-events.fixtures"
 
 function clone<T>(value: T): T {
@@ -69,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 60-event inventory", () => {
-    expect(names).toHaveLength(60)
+  it("locks the exact 61-event inventory", () => {
+    expect(names).toHaveLength(61)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -332,11 +333,13 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
   return createHash("sha256").update(canonical).digest("hex")
 }
 
-// Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
+// Contract rule: any breaking wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
+// Purely additive standalone events (e.g. community:machine.update_status) are harmlessly dropped
+// by older v25 browsers without affecting any existing event or WS connection.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 25,
-  fingerprint: "91f1f4e811f93aee3ccdcb31223e90ca10cdadbc79c9dd0a770920b29e8e80f1",
+  fingerprint: "1fff5d87d1fd26e0cef08438a10afc187eef06ea302eee41fd50880a8d4de813",
 } as const
 
 function assertCommunityWsContractLock(
@@ -495,4 +498,29 @@ it("locks v12 bot typing, scoped presence snapshot, and status.update isBot cont
     statusText: "In the zone",
     isBot: false,
   })).toMatchObject({ ok: false, reason: "invalid-payload" })
+})
+
+it("keeps community:machine.update_status standalone and outside message-delivery batches for N-1 rolling compatibility", () => {
+  const statusFixture = communityWsEventFixtures[WS_EVENTS.MACHINE_UPDATE_STATUS]
+  expect(isCommunityEventType(WS_EVENTS.MACHINE_UPDATE_STATUS)).toBe(true)
+  expect(validateCommunityWsEvent(statusFixture)).toEqual({ ok: true, event: statusFixture })
+
+  // Unknown standalone community event types (how N-1 v25 browsers see a newly added event) are cleanly rejected without throwing.
+  expect(isCommunityEventType("community:machine.future_status")).toBe(false)
+  expect(decodeCommunityBrowserEvent({
+    type: "community:machine.future_status",
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    machineId: "cm_1",
+  })).toMatchObject({ ok: false, reason: "unknown-community-type" })
+
+  // Must never be embedded inside a MessageDeliveryBatch.
+  expect(parseMessageDeliveryBatch({
+    communityContract: BUSINESS_SCHEMA_VERSION,
+    messageId: "msg-1",
+    messageEvent: statusFixture,
+    contentUserIds: ["u-1"],
+    unreadPlainUserIds: [],
+    unreadMentionUserIds: [],
+    mentionUserIds: [],
+  })).toEqual({ ok: false, reason: "invalid-payload" })
 })

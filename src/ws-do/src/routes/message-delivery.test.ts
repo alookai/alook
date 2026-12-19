@@ -523,6 +523,22 @@ describe("message delivery route", () => {
     }))
   })
 
+  it("returns 503 with reason invalid-contract during API/WS-DO rolling contract skew before DO access", async () => {
+    for (const skewedVersion of [BUSINESS_SCHEMA_VERSION + 1, BUSINESS_SCHEMA_VERSION - 1]) {
+      const response = await handler.fetch(new Request(
+        "http://localhost/broadcast/community/message-delivery",
+        {
+          method: "POST",
+          headers: { [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId(batch.messageId) },
+          body: JSON.stringify({ ...batch, communityContract: skewedVersion }),
+        },
+      ), env as never)
+      expect(response.status).toBe(503)
+      await expect(response.json()).resolves.toMatchObject({ reason: "invalid-contract" })
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+    }
+  })
+
   it.each([
     ["invalid JSON", "{"],
     ["extra key", JSON.stringify({ ...batch, extra: true })],

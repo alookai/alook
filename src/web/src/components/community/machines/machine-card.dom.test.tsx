@@ -31,6 +31,30 @@ describe("restored machine observations", () => {
     expect(action).not.toHaveBeenCalled()
   })
 
+  it.each(["online", "offline"] as const)("blocks all competing commands and hides Reconnect CTA while updating (%s)", async (status) => {
+    const action = vi.fn()
+    const view = render(
+      <MachineCard
+        machine={{ ...stable, status }}
+        onDelete={action}
+        onReconnect={action}
+        onRefresh={action}
+        onUpdate={action}
+        onStop={action}
+        updating
+      />,
+    )
+    expect(view.queryByRole("button", { name: "Reconnect" })).toBeNull()
+    fireEvent.click(view.getByRole("button", { name: "Machine actions" }))
+    expect(await view.findByRole("menuitem", { name: "Updating…" })).toHaveAttribute("aria-disabled", "true")
+    const items = await view.findAllByRole("menuitem")
+    for (const item of items) {
+      expect(item).toHaveAttribute("aria-disabled", "true")
+      fireEvent.click(item)
+    }
+    expect(action).not.toHaveBeenCalled()
+  })
+
   it("shows Stop only online (without Reconnect) and disables it during dispatch", async () => {
     const onStop = vi.fn()
     const view = render(<MachineCard machine={{ ...stable, status: "online" }} onDelete={() => {}} onReconnect={() => {}} onStop={onStop} />)

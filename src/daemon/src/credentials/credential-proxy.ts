@@ -533,6 +533,7 @@ export async function startCredentialProxy(
         }
         selfUploads?.clear();
         upstreamAgent.destroy();
+        server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };

@@ -474,7 +474,7 @@ export function createSamplePinnedDms(): InboxPinnedDm[] {
 }
 
 export const SAMPLE_UPDATE_STATE: UserBarUpdateState = {
-  phase: "expanded",
+  phase: "available",
   targetMachineIds: [fixtureMachine.id],
   acceptedMachineIds: [],
   failedMachineIds: [],

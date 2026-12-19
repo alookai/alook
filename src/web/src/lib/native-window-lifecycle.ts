@@ -1,4 +1,4 @@
-import { isMobile, tauriInvoke } from "@alook/shared/mode"
+import { isTauri, tauriInvoke } from "@alook/shared/mode"
 
 type LifecycleEvent = "resumed" | "suspended"
 type LifecycleHandlers = { resumed: () => void; suspended: () => void }
@@ -162,7 +162,7 @@ function startNativeChannel(): boolean {
 }
 
 export function listenNativeWindowLifecycle(handlers: LifecycleHandlers): () => void {
-  if (typeof window === "undefined" || !isMobile()) return () => undefined
+  if (typeof window === "undefined" || !isTauri()) return () => undefined
   resetHubForNewWindow(window)
 
   const subscriber: Subscriber = { handlers, active: true }

@@ -110,6 +110,7 @@ vi.mock("./machine-card", async () => {
       onRefresh,
       refreshing,
       onUpdate,
+      updating,
       latestRuntimeVersions,
       onTriggerMachineRuntimeUpdates,
     }: {
@@ -120,17 +121,18 @@ vi.mock("./machine-card", async () => {
       onRefresh?: () => void
       refreshing?: boolean
       onUpdate?: () => void
+      updating?: boolean
       latestRuntimeVersions?: Readonly<Record<string, string | null>>
       onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown
     }) => {
       const upgradableIds = getUpgradableRuntimeIds(machine, latestRuntimeVersions)
       return React.createElement(
         "div",
-        { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
+        { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status, "data-updating": updating ? "true" : "false" },
         onDelete ? React.createElement("button", { onClick: onDelete }, "Delete machine") : null,
-        onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
-        onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
-        onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null,
+        onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing || updating }, "Stop") : null,
+        onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing || updating }, "Refresh") : null,
+        onUpdate || updating ? React.createElement("button", { onClick: updating ? undefined : onUpdate, disabled: updating || refreshing || stopping }, updating ? "Updating…" : "Update") : null,
         upgradableIds.length > 0 && onTriggerMachineRuntimeUpdates
           ? React.createElement(
               "button",
@@ -770,6 +772,86 @@ describe("machine daemon update UI", () => {
       })
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it("tracks in-flight update state across navigation, syncs with Rail store, handles WS-before-POST-200 failure, and surfaces timeout copy", async () => {
+    const {
+      beginMachineUpdates,
+      clearMachineUpdates,
+      getMachineUpdateSnapshot,
+      handleMachineUpdateStatus,
+    } = await import("@/lib/community/ws/machine-update-status-events")
+    mocks.apiFetch.mockReset().mockResolvedValue({ dispatched: true })
+    mocks.toastSuccess.mockReset()
+    mocks.toastError.mockReset()
+    mocks.machines.current = [machine({ id: "machine-u1", daemonVersion: "0.1.7" })]
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
+
+    const owner = await createCommunityQueryOwner()
+    try {
+      const mount = () => renderNative(
+        React.createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, retainOwner: true },
+          React.createElement(MachineList),
+        ),
+      )
+
+      // 1. Rail-started update immediately locks MachineCard (P1-7).
+      const railReq = beginMachineUpdates(owner.client, [{ id: "machine-u1", daemonVersion: "0.1.7" }])
+      let view = mount()
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+      expect(view.getByRole("button", { name: "Updating…" })).toBeDisabled()
+
+      // 2. Navigating away (unmount) and returning preserves Updating… state on QueryClient (P1-7).
+      view.unmount()
+      view = mount()
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+      clearMachineUpdates(owner.client, railReq)
+      await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
+
+      // 3. Machines-started update writes into shared store AND WS failure arriving before POST 200 stays failed without false success toast (P1-6 + P1-7).
+      let resolvePost!: (val: unknown) => void
+      mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolvePost = resolve }))
+      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+
+      await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("pending"))
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+
+      act(() => {
+        handleMachineUpdateStatus({
+          type: "community:machine.update_status",
+          machineId: "machine-u1",
+          phase: "failed",
+          code: "permission_denied",
+        }, { queryClient: owner.client })
+      })
+      await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Permission denied — check npm permissions or update manually on this machine.",
+      )
+
+      await act(async () => { resolvePost({ dispatched: true }) })
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("failed")
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+
+      // 4. 15s POST TimeoutError surfaces explicit guidance instead of silent abort (P2-1).
+      mocks.toastError.mockReset()
+      mocks.apiFetch.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"))
+      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
+        "Couldn’t confirm the update started. Check the machine before retrying.",
+      ))
+      view.unmount()
+    } finally {
+      clearMachineUpdates(owner.client)
+      owner.client.clear()
     }
   })
 })

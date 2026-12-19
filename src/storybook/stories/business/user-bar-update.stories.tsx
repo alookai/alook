@@ -23,7 +23,7 @@ import { BusinessFixtures } from "../../preview/business-fixtures"
 import { fixtureMachine } from "../../preview/machine-fixture"
 
 const initialUpdate: UserBarUpdateState = {
-  phase: "expanded",
+  phase: "available",
   targetMachineIds: [fixtureMachine.id],
   acceptedMachineIds: [],
   failedMachineIds: [],

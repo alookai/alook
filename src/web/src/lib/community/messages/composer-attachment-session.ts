@@ -22,12 +22,15 @@ export type ComposerAttachmentSessionWriteResult = {
 const attachmentSessions = createStore<ReadonlyMap<string, readonly ComposerAttachmentSessionEntry[]>>(new Map())
 
 function removeScope(scope: string) {
+  let removed = false
   attachmentSessions.setState((current) => {
     if (!current.has(scope)) return current
+    removed = true
     const next = new Map(current)
     next.delete(scope)
     return next
   })
+  if (removed) notifyAutoReloadBlockerChanged()
 }
 
 function scopeBytes(entries: readonly ComposerAttachmentSessionEntry[]) {
@@ -52,7 +55,7 @@ function touchScope(
     if (touched.length > 0) next.set(scope, touched)
     return next
   })
-  if (touched.length > 0) notifyAutoReloadBlockerChanged()
+  notifyAutoReloadBlockerChanged()
   return touched
 }
 
@@ -72,6 +75,7 @@ function removeExpiredInactiveScopes(activeScope: string, now: number) {
     }
     return removed ? next : current
   })
+  if (removed > 0) notifyAutoReloadBlockerChanged()
   return removed
 }
 
@@ -176,7 +180,14 @@ export function removeComposerAttachmentSessionFiles(
 }
 
 export function clearComposerAttachmentSessionsForAccount(accountId: string) {
-  attachmentSessions.setState((current) => new Map([...current].filter(([scope]) => !scope.startsWith(`${accountId}:`))))
+  let removed = false
+  attachmentSessions.setState((current) => {
+    const filtered = [...current].filter(([scope]) => !scope.startsWith(`${accountId}:`))
+    if (filtered.length === current.size) return current
+    removed = true
+    return new Map(filtered)
+  })
+  if (removed) notifyAutoReloadBlockerChanged()
 }
 
 export function clearComposerAttachmentSession(scope: string) {

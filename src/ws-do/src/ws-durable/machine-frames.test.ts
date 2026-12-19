@@ -18,6 +18,7 @@ import {
   mockLogWarn,
   mockReconcileBotActivityFromRunningAgents,
   mockStubFetch,
+  mockTouchMachineHeartbeat,
   mockUpdateProfile,
   mockUpsertMachineByMachineId,
   mockWithD1Retry,
@@ -1007,6 +1008,50 @@ describe("WebSocketDurableObject", () => {
       } finally {
         mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
       }
+    })
+
+    it("forwards valid machine_update_status frames as standalone WS_EVENTS.MACHINE_UPDATE_STATUS and drops invalid or stale-epoch frames", async () => {
+      const { durable, ws } = createConnectedMachineDO()
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({ machine: { id: "cm_1" } }))
+
+      await sendWsJson(durable, ws, {
+        type: "machine_update_status",
+        phase: "failed",
+        code: "permission_denied",
+      })
+
+      const bodies = await readStubFetchBodies<{ type?: string; machineId?: string; phase?: string; code?: string; schemaVersion?: number }>()
+      expect(bodies).toContainEqual({
+        type: "community:machine.update_status",
+        machineId: "cm_1",
+        phase: "failed",
+        code: "permission_denied",
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+
+      // Invalid/unlisted code or extra field is rejected strictly.
+      mockStubFetch.mockClear()
+      await sendWsJson(durable, ws, {
+        type: "machine_update_status",
+        phase: "failed",
+        code: "raw_stderr_leak",
+      })
+      await sendWsJson(durable, ws, {
+        type: "machine_update_status",
+        phase: "failed",
+        code: "permission_denied",
+        stderr: "/Users/secret",
+      })
+      expect(mockStubFetch).not.toHaveBeenCalled()
+
+      // Stale epoch drops frame without notifying owner.
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(null)
+      await sendWsJson(durable, ws, {
+        type: "machine_update_status",
+        phase: "rolled_back",
+        code: "rollback_ready",
+      })
+      expect(mockStubFetch).not.toHaveBeenCalled()
     })
   })
 })

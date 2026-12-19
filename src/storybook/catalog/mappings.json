@@ -682,16 +682,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/runtime/daemon-update-notice.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-machine-update-notice--open-notice",
-        "region": "Press Show update notice; callback is local"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/brand/gradient-background.tsx": {
     "kind": "nonvisual",
     "examples": [

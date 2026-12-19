@@ -23,7 +23,12 @@ import { createLogger, type Logger } from "../logger.js";
 import { UnknownRuntimeError } from "../manager/agent-router.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
-import { createDaemonSelfUpdateHandler } from "./daemon-self-update.js";
+import {
+  createDaemonSelfUpdateHandler,
+  peekLastUpdateStatusMarker,
+  removeLastUpdateStatusMarker,
+  type DaemonUpdateStatusEvent,
+} from "./daemon-self-update.js";
 import { cleanupStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
@@ -96,12 +101,29 @@ export function logDaemonUp(log: Logger, proxyUrl: string, controlUrl: string): 
   });
 }
 
-function safeDaemonError(error: unknown): { errorClass: string; error: string } {
-  const errorClass = error instanceof Error ? error.name : typeof error;
+function scrubDaemonErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  const scrubbed = scrubRuntimeErrorDiagnosticText(raw)
+  return scrubRuntimeErrorDiagnosticText(raw)
     .replace(/\b(?:cmk|cmt)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .slice(0, DAEMON_ERROR_MESSAGE_MAX_CHARS);
+}
+
+export function safeDaemonError(error: unknown): { errorClass: string; error: string; causes?: string[] } {
+  const errorClass = error instanceof Error ? error.name : typeof error;
+  const scrubbed = scrubDaemonErrorMessage(error);
+  if (error instanceof AggregateError && Array.isArray(error.errors) && error.errors.length > 0) {
+    const causes = error.errors.slice(0, 3).map((inner) => {
+      const innerClass = inner instanceof Error ? inner.name : typeof inner;
+      const innerMsg = scrubDaemonErrorMessage(inner).slice(0, 160);
+      return `${innerClass}: ${innerMsg}`;
+    });
+    const suffix = ` [${causes.join("; ")}]`;
+    return {
+      errorClass,
+      error: `${scrubbed}${suffix}`.slice(0, DAEMON_ERROR_MESSAGE_MAX_CHARS),
+      causes,
+    };
+  }
   return { errorClass, error: scrubbed };
 }
 
@@ -348,6 +370,9 @@ export async function runPreparedDaemon(
   process.once("SIGTERM", () => { void shutdown(0); });
   opts.onAccepted?.();
 
+  const reportUpdateStatus = (status: DaemonUpdateStatusEvent): boolean =>
+    Boolean(daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...status }));
+
   try {
     logDaemonStartup(log, prepared);
     const handleSelfUpdate = createDaemonSelfUpdateHandler({
@@ -356,7 +381,11 @@ export async function runPreparedDaemon(
       pid: process.pid,
       startedAt: prepared.startedAt,
       ownerToken: prepared.ownerToken,
-    }, { logger: log, stopSignal: shutdownAbort.signal });
+    }, {
+      logger: log,
+      stopSignal: shutdownAbort.signal,
+      onStatus: (status) => { reportUpdateStatus(status); },
+    });
     daemon = await createDaemon({
       machineId: prepared.machineId,
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
@@ -460,7 +489,19 @@ export async function runPreparedDaemon(
   setImmediate(() => {
     try { cleanupStaleDaemonLogs({ baseDir: prepared.baseDir, currentMachineId: prepared.machineId }); } catch {}
   });
-  daemon.onOpen(() => log.info("control plane OPEN"));
+  let reportedLastUpdateStatus = false;
+  daemon.onOpen(() => {
+    log.info("control plane OPEN");
+    if (reportedLastUpdateStatus) return;
+    const lastStatus = peekLastUpdateStatusMarker(prepared.baseDir, prepared.machineId, {
+      currentVersion: prepared.daemonVersion,
+    });
+    if (!lastStatus) return;
+    if (reportUpdateStatus(lastStatus)) {
+      reportedLastUpdateStatus = true;
+      removeLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
+    }
+  });
   opts.onReady?.({
     pid: process.pid,
     machineId: prepared.machineId,

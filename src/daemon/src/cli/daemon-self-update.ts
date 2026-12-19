@@ -4,7 +4,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { parseReleaseVersion } from "@alook/shared";
+import {
+  DaemonUpdateStatusCodeSchema,
+  DaemonUpdateStatusPhaseSchema,
+  type DaemonUpdateStatusCode,
+  type DaemonUpdateStatusPhase,
+} from "@alook/shared/community-cli-contract";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "../daemon/system-proxy.js";
 import type { Logger } from "../logger.js";
 import { daemonDirById, pidfilePathById, readPidFile } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
@@ -17,9 +24,20 @@ const UPDATE_LOG_KEEP_BYTES = 256 * 1024;
 
 const UPDATE_RETRY_LOG_TAIL_BYTES = 8 * 1024;
 
-const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 15_000];
+export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 15_000, 30_000, 45_000];
+
+export const DEFAULT_HELPER_TIMEOUT_MS = 180_000;
+
+const DEFAULT_HELPER_KILL_GRACE_MS = 5_000;
+
+const LAST_UPDATE_STATUS_MAX_AGE_MS = 5 * 60_000;
 
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+export interface DaemonUpdateStatusEvent {
+  phase: DaemonUpdateStatusPhase;
+  code: DaemonUpdateStatusCode;
+}
 
 export interface DaemonUpdateIntent extends DaemonOwnership {
   schemaVersion: 1;
@@ -35,6 +53,13 @@ export interface SelfUpdateDeps {
   npmLaunchPlatform?: NodeJS.Platform;
   npmLaunchNodePath?: string;
   npmLaunchFileProbe?: NpmLaunchFileProbe;
+  detectSystemProxy?: (
+    platform: NodeJS.Platform,
+    options?: { signal?: AbortSignal },
+  ) => Promise<Record<string, string>> | Record<string, string>;
+  helperTimeoutMs?: number;
+  helperKillGraceMs?: number;
+  onStatus?: (status: DaemonUpdateStatusEvent) => void;
   stopSignal?: AbortSignal;
   logger?: Pick<Logger, "info" | "warn">;
 }
@@ -59,6 +84,72 @@ export function updateLogPath(baseDir: string, machineId: string): string {
 
 export function updatePackageMapPath(baseDir: string, machineId: string): string {
   return path.join(daemonDirById(baseDir, machineId), "update-package-map.json");
+}
+
+export function lastUpdateStatusPath(baseDir: string, machineId: string): string {
+  return path.join(daemonDirById(baseDir, machineId), "last-update-status.json");
+}
+
+export function writeLastUpdateStatusMarker(
+  baseDir: string,
+  machineId: string,
+  status: DaemonUpdateStatusEvent & { at?: string; daemonVersion?: string },
+): void {
+  try {
+    writePrivateJsonAtomic(lastUpdateStatusPath(baseDir, machineId), {
+      phase: status.phase,
+      code: status.code,
+      at: status.at ?? new Date().toISOString(),
+      ...(status.daemonVersion ? { daemonVersion: status.daemonVersion } : {}),
+    });
+  } catch {}
+}
+
+export function removeLastUpdateStatusMarker(baseDir: string, machineId: string): void {
+  try { fs.unlinkSync(lastUpdateStatusPath(baseDir, machineId)); } catch {}
+}
+
+export function peekLastUpdateStatusMarker(
+  baseDir: string,
+  machineId: string,
+  options: { nowMs?: number; maxAgeMs?: number; currentVersion?: string } = {},
+): DaemonUpdateStatusEvent | null {
+  const filePath = lastUpdateStatusPath(baseDir, machineId);
+  let raw: string;
+  try {
+    if (!fs.lstatSync(filePath).isFile()) return null;
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as { phase?: unknown; code?: unknown; at?: unknown; daemonVersion?: unknown };
+    const phase = DaemonUpdateStatusPhaseSchema.safeParse(parsed.phase);
+    const code = DaemonUpdateStatusCodeSchema.safeParse(parsed.code);
+    if (!phase.success || !code.success || typeof parsed.at !== "string") {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
+    if (
+      options.currentVersion !== undefined
+      && typeof parsed.daemonVersion === "string"
+      && parsed.daemonVersion !== options.currentVersion
+    ) {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
+    const atMs = Date.parse(parsed.at);
+    const nowMs = options.nowMs ?? Date.now();
+    const maxAgeMs = options.maxAgeMs ?? LAST_UPDATE_STATUS_MAX_AGE_MS;
+    if (!Number.isFinite(atMs) || nowMs - atMs > maxAgeMs || atMs - nowMs > 60_000) {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
+    return { phase: phase.data, code: code.data };
+  } catch {
+    removeLastUpdateStatusMarker(baseDir, machineId);
+    return null;
+  }
 }
 
 function scrub(value: unknown): string {
@@ -351,9 +442,70 @@ function readAttemptLogTail(baseDir: string, machineId: string, startOffset: num
   }
 }
 
+const PERMISSION_ERROR_RE = /\b(?:EACCES|EPERM)\b|permission denied/i;
+const NPM_MISSING_RE = /no safe npm executable|npm launch context unavailable/i;
+const NPM_TRANSIENT_RE = /\b(?:ETARGET|E404|ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTEMPTY|EBUSY|E502|E503|E504)\b|No matching version found|is not in this registry|fetch failed/i;
+
 function isRetryablePropagationOutput(output: string): boolean {
-  return output.includes('"event":"replacement_not_newer"')
-    || /\b(?:ETARGET|E404)\b|No matching version found|is not in this registry/i.test(output);
+  return output.includes('"event":"replacement_not_newer"') || NPM_TRANSIENT_RE.test(output);
+}
+
+function classifySpawnOrProcessError(error: unknown): DaemonUpdateStatusCode {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const message = error instanceof Error ? error.message : String(error);
+  if (code === "EACCES" || code === "EPERM" || PERMISSION_ERROR_RE.test(message)) return "permission_denied";
+  if (code === "ENOENT" || NPM_MISSING_RE.test(message)) return "npm_not_found";
+  if (/ownership changed/i.test(message)) return "ownership_mismatch";
+  return "update_failed";
+}
+
+function classifyExitOutput(output: string): DaemonUpdateStatusCode {
+  if (output.includes('"event":"replacement_not_newer"')) return "not_newer";
+  if (PERMISSION_ERROR_RE.test(output)) return "permission_denied";
+  if (/\bEBADENGINE\b|unsupported engine/i.test(output)) return "node_unsupported";
+  if (NPM_MISSING_RE.test(output) || /\bENOENT\b.*npm/i.test(output)) return "npm_not_found";
+  if (NPM_TRANSIENT_RE.test(output) || /\bENOTFOUND\b/.test(output)) return "network_error";
+  if (/ownership changed/i.test(output)) return "ownership_mismatch";
+  if (/"event":"(?:replacement_terminal_failure|replacement_start_failed|replacement_aborted)"/.test(output)) {
+    return "replacement_failed";
+  }
+  return "update_failed";
+}
+
+function signalHelperProcess(
+  child: ChildProcess,
+  platform: NodeJS.Platform,
+  signal: "SIGTERM" | "SIGKILL",
+  spawnProcess: typeof spawn,
+): void {
+  if (platform === "win32") {
+    if (typeof child.pid === "number" && child.pid > 0) {
+      try {
+        const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+          env: sanitizeChildEnv(process.env),
+          shell: false,
+          windowsHide: true,
+          stdio: "ignore",
+        });
+        killer.once?.("error", () => {});
+        killer.unref?.();
+        return;
+      } catch {}
+    }
+    try { child.kill("SIGKILL"); } catch {}
+    return;
+  }
+  try {
+    if (typeof child.pid === "number" && child.pid > 0) {
+      process.kill(-child.pid, signal);
+      return;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ESRCH") return;
+  }
+  try {
+    child.kill(signal);
+  } catch {}
 }
 
 export function createDaemonSelfUpdateHandler(
@@ -361,28 +513,193 @@ export function createDaemonSelfUpdateHandler(
   deps: SelfUpdateDeps = {},
 ): () => void {
   let updateInFlight: ChildProcess | null = null;
+  let preparingLaunch = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const hasActiveHelper = (): boolean =>
-    updateInFlight !== null && updateInFlight.exitCode === null && updateInFlight.signalCode === null;
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchdogOwner: ChildProcess | null = null;
+  const helperTimeoutMs = deps.helperTimeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
+  const helperKillGraceMs = deps.helperKillGraceMs ?? DEFAULT_HELPER_KILL_GRACE_MS;
 
-  const cancelRetry = (): void => {
+  const hasActiveHelper = (): boolean => preparingLaunch || updateInFlight !== null;
+
+  const emitStatus = (status: DaemonUpdateStatusEvent): void => {
+    try { deps.onStatus?.(status); } catch {}
+  };
+
+  const clearTimeoutWatchdog = (): void => {
+    if (timeoutTimer !== null) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+    watchdogOwner = null;
+  };
+
+  const cancelPending = (): void => {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    clearTimeoutWatchdog();
   };
-  deps.stopSignal?.addEventListener("abort", cancelRetry, { once: true });
+  deps.stopSignal?.addEventListener("abort", cancelPending, { once: true });
+
+  const spawnPreparedAttempt = (
+    attempt: number,
+    platform: NodeJS.Platform,
+    npmLaunch: NpmLaunchCommand,
+    requestId: string,
+    detectedProxyEnv?: Record<string, string>,
+  ): void => {
+    if (deps.stopSignal?.aborted) {
+      removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+      return;
+    }
+    const rawEnv = envWithNodeDirOnPath(
+      deps.npmLaunchEnv ?? process.env,
+      deps.npmLaunchNodePath ?? process.execPath,
+      platform,
+    );
+    if (detectedProxyEnv) {
+      try { applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
+    }
+    const childEnv = sanitizeChildEnv(rawEnv, { npm_config_prefer_online: "true" });
+    const spawnFn = deps.spawnProcess ?? spawn;
+    const logFd = openUpdateLog(context.baseDir, context.machineId);
+    const logStartOffset = fs.fstatSync(logFd).size;
+    try {
+      const child = spawnFn(npmLaunch.file, [
+        ...npmLaunch.prefixArgs,
+        ...fixedNpmArgs({
+          packageSpec: packageSpec(context.baseDir, context.machineId, "latest"),
+          command: "replace",
+          machineId: context.machineId,
+          baseDir: context.baseDir,
+          requestId,
+        }),
+      ], {
+        env: childEnv,
+        detached: true,
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", logFd, logFd],
+      });
+      updateInFlight = child;
+      let settled = false;
+      let childKillTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearChildKillTimer = (): void => {
+        if (childKillTimer !== null) {
+          clearTimeout(childKillTimer);
+          childKillTimer = null;
+        }
+      };
+      clearTimeoutWatchdog();
+      watchdogOwner = child;
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = null;
+        if (settled || deps.stopSignal?.aborted) return;
+        settled = true;
+        if (updateInFlight === child) updateInFlight = null;
+        removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+        if (platform === "win32") {
+          signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+        } else {
+          signalHelperProcess(child, platform, "SIGTERM", spawnFn);
+          childKillTimer = setTimeout(() => {
+            childKillTimer = null;
+            if (child.exitCode === null && child.signalCode === null) {
+              signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+            }
+          }, helperKillGraceMs);
+          childKillTimer.unref?.();
+        }
+        appendUpdateLog(context.baseDir, context.machineId, "helper_timeout", {
+          attempt,
+          timeoutMs: helperTimeoutMs,
+        });
+        deps.logger?.warn("daemon self-update helper timed out", {
+          machineId: context.machineId,
+          attempt,
+          timeoutMs: helperTimeoutMs,
+        });
+        emitStatus({ phase: "failed", code: "helper_timeout" });
+      }, helperTimeoutMs);
+      timeoutTimer.unref?.();
+
+      const finish = (
+        event: string,
+        fields: Record<string, unknown>,
+        allowRetry: boolean,
+        failureOverride?: { code: DaemonUpdateStatusCode },
+      ): void => {
+        clearChildKillTimer();
+        if (watchdogOwner === child) clearTimeoutWatchdog();
+        if (settled) return;
+        settled = true;
+        const attemptOutput = readAttemptLogTail(context.baseDir, context.machineId, logStartOffset);
+        appendUpdateLog(context.baseDir, context.machineId, event, fields);
+        if (updateInFlight === child) updateInFlight = null;
+        removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+        const delayMs = DEFAULT_RETRY_DELAYS_MS[attempt];
+        if (
+          allowRetry
+          && delayMs !== undefined
+          && !deps.stopSignal?.aborted
+          && isRetryablePropagationOutput(attemptOutput)
+        ) {
+          appendUpdateLog(context.baseDir, context.machineId, "helper_retry_scheduled", {
+            attempt: attempt + 1,
+            delayMs,
+          });
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            launchAttempt(attempt + 1);
+          }, delayMs);
+          retryTimer.unref?.();
+          return;
+        }
+        if (deps.stopSignal?.aborted) return;
+        if (failureOverride) {
+          emitStatus({ phase: "failed", code: failureOverride.code });
+          return;
+        }
+        const exitCode = typeof fields.code === "number" ? fields.code : null;
+        const signal = fields.signal ?? null;
+        if (signal !== null || exitCode !== 0 || attemptOutput.includes('"event":"replacement_not_newer"')) {
+          emitStatus({ phase: "failed", code: classifyExitOutput(attemptOutput) });
+        }
+      };
+      child.once("exit", (code, signal) => finish("helper_exited", { code, signal }, signal === null));
+      child.once("error", (error) => finish(
+        "helper_process_error",
+        { error },
+        false,
+        { code: classifySpawnOrProcessError(error) },
+      ));
+      child.unref();
+      if (attempt === 0) emitStatus({ phase: "started", code: "helper_started" });
+      deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId, attempt });
+    } finally {
+      fs.closeSync(logFd);
+    }
+  };
 
   const launchAttempt = (attempt: number): void => {
     if (deps.stopSignal?.aborted || hasActiveHelper()) return;
     let requestId = "";
+    const handleLaunchError = (error: unknown): void => {
+      if (requestId) removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+      appendUpdateLog(context.baseDir, context.machineId, "helper_spawn_failed", { error });
+      deps.logger?.warn("daemon self-update helper launch failed", { machineId: context.machineId, error: scrub(error) });
+      emitStatus({ phase: "failed", code: classifySpawnOrProcessError(error) });
+    };
     try {
       const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
       if (!current || !sameDaemonOwnership(current, context)) throw new Error("daemon ownership changed before update launch");
+      const platform = deps.npmLaunchPlatform ?? process.platform;
       const npmLaunch = resolveNpmLaunchCommand({
         npmExecPath: deps.npmExecPath,
         env: deps.npmLaunchEnv,
-        platform: deps.npmLaunchPlatform,
+        platform,
         nodePath: deps.npmLaunchNodePath,
         probe: deps.npmLaunchFileProbe,
       });
@@ -393,72 +710,31 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const childEnv = sanitizeChildEnv(
-        envWithNodeDirOnPath(
-          deps.npmLaunchEnv ?? process.env,
-          deps.npmLaunchNodePath ?? process.execPath,
-          deps.npmLaunchPlatform ?? process.platform,
-        ),
-        { npm_config_prefer_online: "true" },
-      );
-      const logFd = openUpdateLog(context.baseDir, context.machineId);
-      const logStartOffset = fs.fstatSync(logFd).size;
-      try {
-        const child = (deps.spawnProcess ?? spawn)(npmLaunch.file, [
-          ...npmLaunch.prefixArgs,
-          ...fixedNpmArgs({
-            packageSpec: packageSpec(context.baseDir, context.machineId, "latest"),
-            command: "replace",
-            machineId: context.machineId,
-            baseDir: context.baseDir,
-            requestId,
-          }),
-        ], {
-          env: childEnv,
-          detached: true,
-          shell: false,
-          stdio: ["ignore", logFd, logFd],
-        });
-        updateInFlight = child;
-        let settled = false;
-        const finish = (event: string, fields: Record<string, unknown>, allowRetry: boolean): void => {
-          if (settled) return;
-          settled = true;
-          const attemptOutput = allowRetry
-            ? readAttemptLogTail(context.baseDir, context.machineId, logStartOffset)
-            : "";
-          appendUpdateLog(context.baseDir, context.machineId, event, fields);
-          if (updateInFlight === child) updateInFlight = null;
-          removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-          const delayMs = DEFAULT_RETRY_DELAYS_MS[attempt];
-          if (
-            allowRetry
-            && delayMs !== undefined
-            && !deps.stopSignal?.aborted
-            && isRetryablePropagationOutput(attemptOutput)
-          ) {
-            appendUpdateLog(context.baseDir, context.machineId, "helper_retry_scheduled", {
-              attempt: attempt + 1,
-              delayMs,
-            });
-            retryTimer = setTimeout(() => {
-              retryTimer = null;
-              launchAttempt(attempt + 1);
-            }, delayMs);
-            retryTimer.unref?.();
-          }
-        };
-        child.once("exit", (code, signal) => finish("helper_exited", { code, signal }, signal === null));
-        child.once("error", (error) => finish("helper_process_error", { error }, false));
-        child.unref();
-        deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId, attempt });
-      } finally {
-        fs.closeSync(logFd);
+      const baseEnv = deps.npmLaunchEnv ?? process.env;
+      const shouldDetectProxy = !hasExplicitProxyEnv(baseEnv)
+        && !deps.stopSignal?.aborted
+        && (deps.detectSystemProxy !== undefined || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32")));
+
+      if (shouldDetectProxy) {
+        const detector = deps.detectSystemProxy ?? detectSystemProxy;
+        preparingLaunch = true;
+        void Promise.resolve()
+          .then(() => detector(platform, { signal: deps.stopSignal }))
+          .catch(() => ({} as Record<string, string>))
+          .then((proxyEnv) => {
+            preparingLaunch = false;
+            try {
+              spawnPreparedAttempt(attempt, platform, npmLaunch, requestId, proxyEnv);
+            } catch (error) {
+              handleLaunchError(error);
+            }
+          });
+        return;
       }
+
+      spawnPreparedAttempt(attempt, platform, npmLaunch, requestId);
     } catch (error) {
-      if (requestId) removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-      appendUpdateLog(context.baseDir, context.machineId, "helper_spawn_failed", { error });
-      deps.logger?.warn("daemon self-update helper launch failed", { machineId: context.machineId, error: scrub(error) });
+      handleLaunchError(error);
     }
   };
 

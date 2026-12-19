@@ -48,7 +48,7 @@
           "identifier": "window-lifecycle-dev",
           "description": "Native window lifecycle listeners for the trusted development WebView",
           "windows": ["main"],
-          "platforms": ["android", "iOS"],
+          "platforms": ["linux", "macOS", "windows", "android", "iOS"],
           "local": true,
           "remote": { "urls": ["http://localhost:3000"] },
           "permissions": ["window-lifecycle"]

@@ -51,8 +51,10 @@ function setDraftOptionsWriteFailed(failed: boolean): void {
     notifyAutoReloadBlockerChanged()
     return
   }
-  unregisterDraftOptionsFailureBlocker?.()
+  if (!unregisterDraftOptionsFailureBlocker) return
+  unregisterDraftOptionsFailureBlocker()
   unregisterDraftOptionsFailureBlocker = null
+  notifyAutoReloadBlockerChanged()
 }
 
 function workDraftScopeKey(projectId: string | null | undefined): string {

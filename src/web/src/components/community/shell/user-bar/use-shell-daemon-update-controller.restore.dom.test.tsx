@@ -32,10 +32,12 @@ it.each([false, true])("preserves collapsed preference through native restored l
   const key = daemonUpdateCollapseStorageKey("user-1", "0.1.35")
   window.localStorage.setItem(key, "1")
   let state!: UserBarExtensionState
+  let updatePhase: string | undefined
   function Probe() {
     const [current, dispatch] = useReducer(userBarExtensionReducer, initialUserBarExtensionState)
-    useShellDaemonUpdateController({ userId: "user-1", extensionState: current, dispatch, latestDaemonVersion: "0.1.35" })
+    const controller = useShellDaemonUpdateController({ userId: "user-1", extensionState: current, dispatch, latestDaemonVersion: "0.1.35" })
     state = current
+    updatePhase = controller.update?.phase
     return null
   }
   const view = render(createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "user-1", retainOwner: true }, createElement(Probe)))
@@ -43,7 +45,7 @@ it.each([false, true])("preserves collapsed preference through native restored l
     await waitFor(() => expect(transport.load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
     expect(window.localStorage.getItem(key)).toBe("1")
     await act(async () => { release({ machines: [machine], complete: true }) })
-    await waitFor(() => expect(state.update?.phase).toBe("collapsedBadge"))
+    await waitFor(() => expect(updatePhase).toBe("available"))
     expect(state.active).toBe("none")
     expect(window.localStorage.getItem(key)).toBe("1")
   } finally {
@@ -101,11 +103,13 @@ it("syncs the same eligible machine identity only when its partial list becomes 
   const key = daemonUpdateCollapseStorageKey("user-1", "0.1.35")
   window.localStorage.setItem(key, "1")
   let state!: UserBarExtensionState
+  let updatePhase: string | undefined
   let currentRows!: MachineSummary[]
   function Probe() {
     const [current, dispatch] = useReducer(userBarExtensionReducer, initialUserBarExtensionState)
     const controller = useShellDaemonUpdateController({ userId: "user-1", extensionState: current, dispatch, latestDaemonVersion: "0.1.35" })
     state = current
+    updatePhase = controller.update?.phase
     currentRows = controller.eligibleMachines
     return null
   }
@@ -117,10 +121,10 @@ it("syncs the same eligible machine identity only when its partial list becomes 
     const eligibleBefore = currentRows
     expect(window.localStorage.getItem(key)).toBe("1")
     await act(async () => { owner.client.setQueryData<MachinesResponse>(communityKeys.machines(), { machines: rows, complete: true, observed: true }) })
-    await waitFor(() => expect(state.update?.phase).toBe("collapsedBadge"))
+    await waitFor(() => expect(updatePhase).toBe("available"))
     expect(owner.client.getQueryData<MachinesResponse>(communityKeys.machines())!.machines).toBe(previousRows)
     expect(currentRows).toBe(eligibleBefore)
-    expect(state.update?.targetMachineIds).toEqual([machine.id])
+    expect(state.updateTargetMachineIds).toEqual([machine.id])
     expect(state.active).toBe("none")
     expect(window.localStorage.getItem(key)).toBe("1")
     expect(transport.load.mock.calls.filter(([url]) => String(url).includes("view=list"))).toHaveLength(1)
@@ -148,19 +152,19 @@ it.each([
     const [current, dispatch] = useReducer(userBarExtensionReducer, initialUserBarExtensionState)
     useShellDaemonUpdateController({ userId: "user-1", extensionState: current, dispatch, latestDaemonVersion: "0.1.35" })
     state = current
-    renderedTargets.push([...(current.update?.targetMachineIds ?? [])])
+    renderedTargets.push([...current.updateTargetMachineIds])
     return null
   }
   const view = render(createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "user-1", retainOwner: true }, createElement(Probe)))
   try {
-    await waitFor(() => expect((state.update?.targetMachineIds ?? []).slice().sort()).toEqual(anotherOldMachine ? [other.id] : []))
+    await waitFor(() => expect(state.updateTargetMachineIds.slice().sort()).toEqual(anotherOldMachine ? [other.id] : []))
     await act(async () => { await handleMachineUpdated({ type: "community:machine.updated", machine: { ...offline, status: "online", daemonVersion } }, { queryClient: owner.client }) })
     const expected = [...(daemonVersion === "0.1.34" ? [machine.id] : []), ...(anotherOldMachine ? [other.id] : [])]
-    await waitFor(() => expect((state.update?.targetMachineIds ?? []).slice().sort()).toEqual(expected))
+    await waitFor(() => expect(state.updateTargetMachineIds.slice().sort()).toEqual(expected))
     if (daemonVersion === "0.1.35") {
       expect(renderedTargets.every(ids => !ids.includes(machine.id))).toBe(true)
       await act(async () => { await handleMachineUpdated({ type: "community:machine.updated", machine: { ...machine, daemonVersion: "0.1.34" } }, { queryClient: owner.client }) })
-      await waitFor(() => expect(state.update?.targetMachineIds).toContain(machine.id))
+      await waitFor(() => expect(state.updateTargetMachineIds).toContain(machine.id))
     }
     if (anotherOldMachine) expect(owner.client.getQueryData<MachinesResponse>(communityKeys.machines())?.machines.find(row => row.id === other.id)).toEqual(other)
     expect(transport.load.mock.calls.some(([url]) => String(url).includes("view=list"))).toBe(false)

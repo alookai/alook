@@ -15,7 +15,6 @@ import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 import { gentleReminderDismissStorageKey } from "./rail/gentle-reminders"
 import { inboxTriageMutedKey } from "@/components/community/shell/inbox/inbox-unread-triage"
 import { daemonUpdateCollapseStorageKey } from "@/components/community/shell/user-bar/use-shell-daemon-update-controller"
-import { daemonUpdateStorageKey } from "@/components/runtime/daemon-update-notice"
 import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 
 describe("account-local-storage", () => {
@@ -61,7 +60,7 @@ describe("account-local-storage", () => {
     backing.set(inboxTriageMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_1"]))
     backing.set(forumTagSelectionKey("ch_forum_1"), "bugs")
-    backing.set(daemonUpdateStorageKey("user-a"), "0.1.99")
+    backing.set("alook:daemon-update-check:user-a", "0.1.99")
     backing.set(daemonUpdateCollapseStorageKey("user-a", "0.1.99"), "1")
     backing.set("alook-server-theme-mode-overrides", JSON.stringify({ srv_1: "dark" }))
     backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_1: true }))
@@ -98,7 +97,7 @@ describe("account-local-storage", () => {
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_1"))).toBe(false)
-    expect(backing.has(daemonUpdateStorageKey("user-a"))).toBe(false)
+    expect(backing.has("alook:daemon-update-check:user-a")).toBe(false)
     expect(backing.has(daemonUpdateCollapseStorageKey("user-a", "0.1.99"))).toBe(false)
     expect(backing.has("alook-server-theme-mode-overrides")).toBe(false)
     expect(backing.has("alook-server-theme-opt-outs")).toBe(false)
@@ -121,7 +120,7 @@ describe("account-local-storage", () => {
     backing.set(inboxTriageMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_2"]))
     backing.set(forumTagSelectionKey("ch_forum_secret"), "private-tag")
-    backing.set(daemonUpdateStorageKey("user-a"), "0.1.99")
+    backing.set("alook:daemon-update-check:user-a", "0.1.99")
     backing.set(daemonUpdateCollapseStorageKey("user-a", "0.1.99"), "1")
     backing.set("alook-server-theme-mode-overrides", JSON.stringify({ srv_secret: "light" }))
     backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_secret: true }))
@@ -144,7 +143,7 @@ describe("account-local-storage", () => {
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_secret"))).toBe(false)
-    expect(backing.has(daemonUpdateStorageKey("user-a"))).toBe(false)
+    expect(backing.has("alook:daemon-update-check:user-a")).toBe(false)
     expect(backing.has(daemonUpdateCollapseStorageKey("user-a", "0.1.99"))).toBe(false)
     expect(backing.has("alook-server-theme-mode-overrides")).toBe(false)
     expect(backing.has("alook-server-theme-opt-outs")).toBe(false)

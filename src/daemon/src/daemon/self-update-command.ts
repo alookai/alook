@@ -8,7 +8,7 @@ export function createSelfUpdateCommandListener(
     if (command.type !== "machine:update") return;
     if (handleSelfUpdate) {
       try {
-        Promise.resolve(handleSelfUpdate()).catch(() => { });
+        Promise.resolve(handleSelfUpdate()).catch(() => {});
       } catch {
         // The lifecycle helper records its own scrubbed failure and remains retryable.
       }
