@@ -8,14 +8,8 @@ const mocked = vi.hoisted(() => ({
   finalizePurchaseDelivery: vi.fn(),
   getAnalyticsConsent: vi.fn(),
   listPrices: vi.fn(),
-  recordProductFunnelEventStatement: vi.fn(),
 }))
-vi.mock("@alook/shared/db", () => ({
-  queries: {
-    billing: mocked,
-    productAnalytics: { recordProductFunnelEventStatement: mocked.recordProductFunnelEventStatement },
-  },
-}))
+vi.mock("@alook/shared/db", () => ({ queries: { billing: mocked } }))
 import { deliverInvoicePurchase } from "./purchase-analytics"
 
 const db = {} as Database
@@ -289,25 +283,6 @@ describe("server GA4 purchase delivery", () => {
     await deliverInvoicePurchase(db, stripe, env, currentInvoice, "owner")
     expect(mocked.finalizePurchaseDelivery).toHaveBeenLastCalledWith(db, "in_current", expect.objectContaining({
       status: "failed", reason: "collection_http_503",
-    }))
-  })
-
-  it("records verified Stripe purchase in product_funnel_event even when GA4 consent is denied", async () => {
-    mocked.recordProductFunnelEventStatement.mockClear()
-    mocked.getAnalyticsConsent.mockResolvedValue({ decision: "denied", revision: 2 })
-    await deliverInvoicePurchase(db, stripe, env, currentInvoice, "owner")
-    expect(mocked.finalizePurchaseDelivery).toHaveBeenLastCalledWith(db, "in_current", expect.objectContaining({
-      status: "skipped", reason: "consent_revoked",
-    }))
-    expect(mocked.recordProductFunnelEventStatement).toHaveBeenCalledWith(db, expect.objectContaining({
-      eventName: "purchase",
-      userId: "owner",
-      planId: "studio",
-      purchaseType: "initial_subscription",
-      currency: "USD",
-      valueMinor: 2000,
-      sourceId: "in_current",
-      dedupeKey: "purchase:in_current",
     }))
   })
 })

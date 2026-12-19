@@ -10,7 +10,6 @@ import {
   parseGaClientId,
   parseGaSessionId,
 } from "../analytics-consent"
-import { API_APP_VERSION } from "../app-version"
 import { assertStripeMode, stripeId } from "./client"
 import { stripeAmountToMajorUnit } from "./currency"
 
@@ -183,21 +182,6 @@ export async function deliverInvoicePurchase(
     return
   }
   const fields = { purchaseType: type, currency, valueMinor, planId: target.planId }
-  try {
-    await queries.productAnalytics?.recordProductFunnelEventStatement?.(db, {
-      eventName: "purchase",
-      userId,
-      appVersion: API_APP_VERSION,
-      planId: target.planId,
-      purchaseType: type,
-      currency,
-      valueMinor,
-      sourceId: invoice.id,
-      dedupeKey: `purchase:${invoice.id}`,
-    })
-  } catch {
-    // Fail-open: GA4 delivery continues even if funnel ledger write fails.
-  }
   let consent: Awaited<ReturnType<typeof queries.billing.getAnalyticsConsent>>
   try {
     consent = await queries.billing.getAnalyticsConsent(db, userId)

@@ -139,7 +139,6 @@ export async function inviteAutomationFriend(
     target: { kind: "dm", channelId: dm.id, otherUserId: friend.id },
     body: { content: `${new URL(req.url).origin}/c/invite/${encodeURIComponent(invite.token)}` },
     source: "web",
-    skipFunnelActivation: true,
   })
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
   return Response.json(

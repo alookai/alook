@@ -1,9 +1,12 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   FIRST_TOUCH_ATTRIBUTION_KEY,
   clearFirstTouchAttribution,
   readFirstTouchAttribution,
   recordFirstTouchAttribution,
+  syncFirstHumanMessage,
   syncSignupAttribution,
 } from "./first-touch-attribution"
 
@@ -32,7 +35,7 @@ describe("first-touch-attribution", () => {
     vi.restoreAllMocks()
   })
 
-  it("captures sanitized first-touch once, preserves it across navigations, and strips same-origin referrers", () => {
+  it("captures sanitized first-touch once, preserves it across navigations, and rejects internal/IP/single-label referrers", () => {
     recordFirstTouchAttribution({
       pathname: "/blog/openclaw/",
       isPublicPath: true,
@@ -60,6 +63,20 @@ describe("first-touch-attribution", () => {
       origin: "https://alook.ai",
     })
     expect(readFirstTouchAttribution()).toEqual(first)
+
+    for (const badRef of ["https://www.alook.ai/blog", "https://localhost:3000/", "http://127.0.0.1/"]) {
+      clearFirstTouchAttribution()
+      recordFirstTouchAttribution({
+        pathname: "/pricing/",
+        isPublicPath: true,
+        referrer: badRef,
+        origin: "https://alook.ai",
+      })
+      expect(readFirstTouchAttribution()).toMatchObject({
+        firstLandingPage: "/pricing",
+        firstReferrerHost: null,
+      })
+    }
   })
 
   it("collapses invite links to /c/invite without leaking tokens and ignores private /c routes", () => {
@@ -101,12 +118,9 @@ describe("first-touch-attribution", () => {
       consentDenied: true,
     })
     expect(readFirstTouchAttribution()).toBeNull()
-
-    clearFirstTouchAttribution()
-    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).toBeNull()
   })
 
-  it("posts signup attribution once and clears localStorage on HTTP 200", async () => {
+  it("sends COMMUNITY_CONTRACT_HEADER on signup attribution & first_human_message and clears storage on 2xx or 4xx (not 5xx)", async () => {
     recordFirstTouchAttribution({
       pathname: "/tools/agents-md-generator",
       isPublicPath: true,
@@ -114,13 +128,15 @@ describe("first-touch-attribution", () => {
       referrer: "https://www.google.com/search?q=agents+md",
       origin: "https://alook.ai",
     })
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 })
     vi.stubGlobal("fetch", fetchMock)
 
-    await syncSignupAttribution({
-      entrySource: "web_landing",
-      signupMethod: "google",
-    })
+    await syncSignupAttribution({ entrySource: "web_landing", signupMethod: "google" })
+    expect(readFirstTouchAttribution()?.firstLandingPage).toBe("/tools/agents-md-generator")
+
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 400 })
+    await syncSignupAttribution({ entrySource: "web_landing", signupMethod: "google" })
+    expect(readFirstTouchAttribution()).toBeNull()
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/community/analytics/attribution",
@@ -128,43 +144,53 @@ describe("first-touch-attribution", () => {
         method: "POST",
         credentials: "same-origin",
         keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
       }),
     )
-    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
-    expect(body).toMatchObject({
-      entrySource: "web_landing",
-      clientType: "web",
-      signupMethod: "google",
-      firstLandingPage: "/tools/agents-md-generator",
-      firstReferrerHost: "www.google.com",
-      utmSource: "google",
-      utmMedium: "organic",
-    })
-    expect(readFirstTouchAttribution()).toBeNull()
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 })
+    await syncFirstHumanMessage("workbench")
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/community/analytics/first-human-message",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ conversationType: "workbench" }),
+      }),
+    )
   })
 
-  it("omits marketing fields when consent is denied or native desktop signs up", async () => {
-    recordFirstTouchAttribution({
-      pathname: "/blog/test",
-      isPublicPath: true,
-      referrer: "https://google.com",
-      origin: "https://alook.ai",
-    })
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+  it("maps desktop and mobile native clients accurately and strips web marketing fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
     vi.stubGlobal("fetch", fetchMock)
 
-    await syncSignupAttribution({
-      entrySource: "web_landing",
-      signupMethod: "email_otp",
-      isNative: true,
-    })
-
-    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
-    expect(body).toEqual({
-      entrySource: "desktop",
-      clientType: "desktop",
-      signupMethod: "email",
-    })
-    expect(readFirstTouchAttribution()).toBeNull()
+    for (const nativeClient of ["desktop", "mobile"] as const) {
+      recordFirstTouchAttribution({
+        pathname: "/blog/test",
+        isPublicPath: true,
+        referrer: "https://google.com",
+        origin: "https://alook.ai",
+      })
+      await syncSignupAttribution({
+        entrySource: "web_landing",
+        signupMethod: "email_otp",
+        nativeClient,
+      })
+      const body = JSON.parse(fetchMock.mock.calls.at(-1)![1].body as string)
+      expect(body).toEqual({
+        entrySource: nativeClient,
+        clientType: nativeClient,
+        signupMethod: "email",
+      })
+      expect(readFirstTouchAttribution()).toBeNull()
+    }
   })
 })

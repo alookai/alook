@@ -1,6 +1,7 @@
 "use client"
 import { beginSessionSignOut } from "./session-transport"
 import { authClient, currentSessionViewer } from "./auth-session"
+import { clearFirstTouchAttribution } from "./first-touch-attribution"
 export { authClient, signIn, signUp, useSession, currentSessionViewer } from "./auth-session"
 
 type SignOutHeaders = NonNullable<Parameters<typeof authClient.signOut>[1]>["headers"]
@@ -53,6 +54,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     if ("error" in result && result.error) { assertActive(); mobileNotifications.resumeMobileSystemNotificationRegistration() }
     else {
       assertActive()
+      clearFirstTouchAttribution()
       if (accountId) {
         void desktopNotifications.clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)

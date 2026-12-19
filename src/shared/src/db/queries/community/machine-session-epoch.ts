@@ -15,7 +15,6 @@ import {
   type MachineRow,
 } from "./machine";
 import { recordRuntimeConnectedStatement } from "./funnel-analytics";
-import { recordProductFunnelEventStatement } from "../product-analytics";
 
 import { assertMachineCapacity, getMachineCapacitySummary, MachineLimitReachedError, machinesMaxForUserSql } from "../product-plan";
 
@@ -69,7 +68,6 @@ export type MachineSessionEpochCommand =
       type: "ready";
       epoch: MachineSessionEpoch;
       metadata: MachineMetadataInput;
-      appVersion?: string;
     }
   | { type: "renew"; epoch: MachineSessionEpoch }
   | { type: "close"; epoch: MachineSessionEpoch }
@@ -289,18 +287,6 @@ async function transitionLiveLease(
           credentialHash: epoch.credentialHash,
           now: nowIso,
         }),
-        ...(command.appVersion
-          ? [
-              recordProductFunnelEventStatement(db, {
-                eventName: "runtime_connected",
-                userId: epoch.userId,
-                appVersion: command.appVersion,
-                sourceId: epoch.machineId,
-                dedupeKey: `runtime_connected:${epoch.userId}`,
-                now: nowIso,
-              }),
-            ]
-          : []),
       ] as any)) as any[])[0] as MachineRow[]
     : await transition;
   if (rows.length === 0) return { type: "stale_epoch" };

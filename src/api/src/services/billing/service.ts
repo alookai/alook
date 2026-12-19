@@ -8,7 +8,7 @@ import {
   API_GA4_CONSENT_STATUS_METADATA,
   API_GA4_SESSION_ID_METADATA,
 } from "../analytics-consent"
-import { API_APP_VERSION } from "../app-version"
+import apiPkg from "../../../package.json"
 import { getOffers, requireOffer } from "./catalog"
 import { ApiBillingError, assertStripeMode, billingOrigin, stripeId } from "./client"
 import { currentSubscription, reconcileBilling } from "./reconcile"
@@ -223,19 +223,12 @@ export async function createCheckout(
       )
       assertStripeMode(env, session)
       try {
-        await queries.productAnalytics?.recordProductFunnelEventStatement?.(db, {
-          eventName: "begin_checkout",
+        await queries.productAnalytics.recordFirstCheckout(db, {
           userId,
-          appVersion: API_APP_VERSION,
           planId: offer.plan.id,
-          currency: offer.currency,
-          valueMinor: offer.unitAmount,
-          sourceId: session.id,
-          dedupeKey: `begin_checkout:${session.id}`,
+          appVersion: apiPkg.version,
         })
-      } catch {
-        // Fail-open: checkout redirect must never fail on funnel recording.
-      }
+      } catch {}
     }
     if (!session.url || session.status !== "open") {
       throw new ApiBillingError("BILLING_CHECKOUT_UNRESOLVED", 503)

@@ -6,7 +6,7 @@ import { nanoid } from "nanoid"
 import { z } from "zod"
 import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { API_APP_VERSION } from "./app-version"
+import apiPkg from "../../package.json"
 import {
   generateAppleClientSecret,
   resolveAppleAuthConfig,
@@ -611,14 +611,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
             else if (path.includes("apple")) method = "apple"
             if (!(user as { isBot?: boolean }).isBot) {
               try {
-                await queries.productAnalytics?.recordSignupBaseline?.(primaryDbImpl(env.DB), {
+                await queries.productAnalytics.recordSignupBaseline(primaryDbImpl(env.DB), {
                   userId: user.id,
                   signupMethod: method,
-                  appVersion: API_APP_VERSION,
+                  appVersion: apiPkg.version,
                 })
-              } catch {
-                // Fail-open: analytics ledger must never block account creation.
-              }
+              } catch {}
             }
             const emailDomain = user.email ? extractNormalizedEmailDomain(user.email) ?? undefined : undefined
             const secCtx = ctx?.request

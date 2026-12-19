@@ -1,10 +1,10 @@
 "use client"
 
 import { useEffect } from "react"
-import { isTauri } from "@alook/shared/mode"
+import { isMobile, isTauri } from "@alook/shared/mode"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
-import { syncSignupAttribution } from "@/lib/first-touch-attribution"
+import { clearFirstTouchAttribution, syncSignupAttribution } from "@/lib/first-touch-attribution"
 import { consumeAuthEntrySource } from "@/lib/landing-sign-in-cta"
 import {
   armFirstHumanMessageActivation,
@@ -52,12 +52,19 @@ export function SignupTracker({
     const entrySource = consumeAuthEntrySource()
     if (newSignup) {
       void track({ event: "sign_up", method: newSignup, entrySource })
-      void syncSignupAttribution({
-        entrySource,
-        signupMethod: newSignup,
-        consentDenied: readAnalyticsConsent() === "denied",
-        isNative: isTauri(),
-      })
+      const nativeClient = isTauri() ? (isMobile() ? "mobile" : "desktop") : null
+      const stampedByNativeExchange = nativeClient !== null
+        && (newSignup === "google" || newSignup === "github" || newSignup === "apple")
+      if (stampedByNativeExchange) {
+        clearFirstTouchAttribution()
+      } else {
+        void syncSignupAttribution({
+          entrySource,
+          signupMethod: newSignup,
+          consentDenied: readAnalyticsConsent() === "denied",
+          nativeClient,
+        })
+      }
       armFirstHumanMessageActivation({ accountId: registry?.accountId ?? null, entrySource })
       if (skipOnboarding || !redirectTo) return
       if (redirectTo.startsWith("/c/")) {
@@ -69,6 +76,7 @@ export function SignupTracker({
       return
     }
     if (signedIn) {
+      clearFirstTouchAttribution()
       clearUnboundFirstHumanMessageActivation()
       void track({ event: "sign_in_success", method: signedIn, entrySource })
     }

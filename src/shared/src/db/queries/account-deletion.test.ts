@@ -256,10 +256,6 @@ describe("account deletion snapshot and delete queries", () => {
       "INSERT INTO user_attribution (user_id, entry_source, client_type, signup_method, signup_app_version, first_landing_page, created_at) VALUES (?, 'web_landing', 'web', 'google', '0.1.104', '/', ?)",
       owner, now,
     )
-    run(
-      "INSERT INTO product_funnel_event (id, user_id, event_name, app_version, source_id, dedupe_key, created_at) VALUES ('pfe_owner', ?, 'sign_up', '0.1.104', ?, ?, ?)",
-      owner, owner, `sign_up:${owner}`, now,
-    )
 
     expect(await getAccountDeletionSnapshot(db, bot)).toBeNull()
     expect(await getAccountDeletionSnapshot(db, "missing_user")).toBeNull()
@@ -309,7 +305,6 @@ describe("account deletion snapshot and delete queries", () => {
     ).get(reader)).toEqual({ installation_id: "reader-installation" })
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id = ?").get(dm)).toEqual({ message_count: 1 })
     expect(sqlite.prepare("SELECT COUNT(*) AS count FROM user_attribution WHERE user_id = ?").get(owner)).toEqual({ count: 0 })
-    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM product_funnel_event WHERE user_id = ?").get(owner)).toEqual({ count: 0 })
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
   })
 

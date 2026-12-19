@@ -14,7 +14,6 @@ import {
 
 // Device-global or pre-auth keys intentionally outside ACCOUNT_SCOPED_PREFIXES.
 // `alook:first-human-message-pending` keeps pre-auth `{ accountId: null }` and clears bound accounts in clearAccountLocalStorage().
-// `alook:first-touch-v1` stores pre-auth public-page attribution (zero PII) and clears on signup sync, consent denial, or logout.
 const DEVICE_GLOBAL_KEYS = new Set<string>([
   "community:desktopSidePaneWidth:v1",
   "react-resizable-panels:community-shell",
@@ -22,7 +21,6 @@ const DEVICE_GLOBAL_KEYS = new Set<string>([
   "alook-text-scale",
   "alook:mobile-push-pending-unregister:v1",
   "alook:first-human-message-pending",
-  "alook:first-touch-v1",
 ])
 
 const SHARED_WRITER_SPECS = [

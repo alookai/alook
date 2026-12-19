@@ -158,7 +158,6 @@ async function dispatchAutomationMessage(
     source,
     clientNonce: nonce,
     skipNoncePrecheck: true,
-    skipFunnelActivation: true,
     ...(resolvedChannel ? { resolvedChannel } : {}),
   })
   if (!result.ok) {

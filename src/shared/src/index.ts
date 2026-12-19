@@ -93,7 +93,6 @@ export {
   PARTICIPANT_SOURCE,
   MENTION_KIND,
   CACHE_REVALIDATE,
-  DESKTOP_ONBOARDING_SETUP_PROMPT,
 } from "./constants/community";
 export type { NotificationLevelValue, NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
 export {
@@ -718,4 +717,4 @@ export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/co
 export { mapWithConcurrency, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
 export { detectRasterImageMime } from "./lib/raster-image-mime";
 export { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./lib/child-env";
-export { RecordUserAttributionSchema } from "./schemas";
+export { RecordFirstHumanMessageSchema, RecordUserAttributionSchema } from "./schemas";

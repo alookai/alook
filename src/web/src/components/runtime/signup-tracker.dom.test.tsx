@@ -13,10 +13,12 @@ const mocks = vi.hoisted(() => ({
   armFirstHumanMessageActivation: vi.fn(),
   clearUnboundFirstHumanMessageActivation: vi.fn(),
   tauri: false,
+  mobile: false,
 }))
 vi.mock("@alook/shared/mode", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@alook/shared/mode")>()),
   isTauri: () => mocks.tauri,
+  isMobile: () => mocks.mobile,
 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
@@ -34,6 +36,7 @@ beforeEach(() => {
   mocks.replace.mockReset()
   mocks.breakpoint = "desktop"
   mocks.tauri = false
+  mocks.mobile = false
   sessionStorage.clear()
   document.cookie = "is_new_signup=; max-age=0; path=/"
   document.cookie = "is_sign_in=; max-age=0; path=/"
@@ -168,13 +171,24 @@ describe("SignupTracker account-owned initiation", () => {
     write.mockRestore()
   })
 
-  it("reports existing sign-in success without redirecting", () => {
+  it("reports existing sign-in success without redirecting and clears stale first-touch attribution", () => {
+    localStorage.setItem("alook:first-touch-v1", JSON.stringify({
+      firstLandingPage: "/pricing",
+      firstReferrerHost: "google.com",
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      utmContent: null,
+      utmTerm: null,
+      firstTouchAt: new Date().toISOString(),
+    }))
     document.cookie = "is_sign_in=email_otp; path=/"
     const { rerender } = mount("/c/me/machines")
     rerender()
     expect(mocks.track).toHaveBeenCalledOnce()
     expect(mocks.track).toHaveBeenCalledWith({ event: "sign_in_success", method: "email_otp", entrySource: "web_direct" }, expect.any(Function))
     expect(document.cookie).not.toContain("is_sign_in=")
+    expect(localStorage.getItem("alook:first-touch-v1")).toBeNull()
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
@@ -233,14 +247,31 @@ describe("SignupTracker account-owned initiation", () => {
       }
 
       mocks.tauri = true
+      const callsBeforeNativeOauth = fetchMock.mock.calls.length
       document.cookie = "is_new_signup=github; path=/"
       mount("/c/me", true)
       expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "github", entrySource: "desktop" }, expect.any(Function))
+      // Native OAuth is already attributed server-side in /api/auth/native/exchange.
+      expect(fetchMock).toHaveBeenCalledTimes(callsBeforeNativeOauth)
+
+      document.cookie = "is_new_signup=email_otp; path=/"
+      mount("/c/me", true)
       expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/community/analytics/attribution",
         expect.objectContaining({
           method: "POST",
           body: expect.stringContaining('"clientType":"desktop"'),
+        }),
+      )
+
+      mocks.mobile = true
+      document.cookie = "is_new_signup=email_otp; path=/"
+      mount("/c/me", true)
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/analytics/attribution",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining('"clientType":"mobile"'),
         }),
       )
     } finally {

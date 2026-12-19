@@ -230,6 +230,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "google", isNewUser: true })
     mockFinishExchange.mockResolvedValueOnce({
       authKind: "signup",
+      platform: "macos",
       provider: "google",
       redirectPath: "/c/me",
     })
@@ -266,6 +267,49 @@ describe("auth, native OAuth, and ws/token routes", () => {
         entrySource: "desktop",
         clientType: "desktop",
         signupMethod: "google",
+      }),
+    )
+
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "apple", isNewUser: true })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signup",
+      platform: "ios",
+      provider: "apple",
+      redirectPath: "/c/me",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: {
+        verifyOneTimeToken: vi.fn(async () => ({
+          headers: exchangeHeaders,
+          response: { user: { id: "u_mobile_1" } },
+        })),
+      },
+    })
+    const mobileSignupRes = await app.request(
+      "https://alook.ai/api/auth/native/exchange",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          attemptId: validAttemptId,
+          state: validState,
+          verifier: validVerifier,
+          code: "z".repeat(32),
+        }),
+      },
+      testEnv,
+    )
+    expect(mobileSignupRes.status).toBe(200)
+    expect(mockEnrichUserAttribution).toHaveBeenLastCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_mobile_1",
+        entrySource: "mobile",
+        clientType: "mobile",
+        signupMethod: "apple",
       }),
     )
   })

@@ -1,98 +1,291 @@
-import { DESKTOP_ONBOARDING_SETUP_PROMPT } from "@alook/shared"
+import { createHmac } from "node:crypto"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import type Stripe from "stripe"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
+import type { ApiEnv } from "../types"
 import { createCheckout } from "./billing/service"
 import { createCommunityMessage } from "./message-create"
 
-describe("server-side product funnel writes (first_human_message)", () => {
-  it("records first_human_message once across DM/workbench and ignores setup prompts, system, bot, and automation sends", async () => {
+const realDbHolder = vi.hoisted(() => ({ current: null as unknown }))
+
+vi.mock("./db", () => ({
+  getDb: () => realDbHolder.current,
+  getPrimaryDb: () => realDbHolder.current,
+}))
+
+import { app } from "../app"
+
+const TEST_SECRET = "cross-layer-funnel-secret"
+
+function signedSessionCookie(token: string): string {
+  const sig = createHmac("sha256", TEST_SECRET).update(token).digest("base64")
+  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+}
+
+function makeEnv(): ApiEnv {
+  return {
+    BETTER_AUTH_URL: "https://alook.ai",
+    BETTER_AUTH_SECRET: TEST_SECRET,
+    NODE_ENV: "test",
+    DB: {} as D1Database,
+  } as ApiEnv
+}
+
+afterEach(() => {
+  realDbHolder.current = null
+})
+
+describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", () => {
+  it("enforces COMMUNITY_CONTRACT_HEADER through real Hono middleware and writes attribution + first_human_message to SQLite", async () => {
     const { sqlite, db } = createMigratedDb({ foreignKeys: true })
+    realDbHolder.current = db
     try {
-      sqlite.prepare("INSERT INTO user (id, name, email, isBot) VALUES ('u_human', 'Human', 'h@test.local', 0), ('u_peer', 'Peer', 'p@test.local', 0), ('u_bot', 'Bot', 'b@bot.alook.internal', 1)").run()
-      sqlite.prepare("INSERT INTO community_channel (id, type, name, creator_id, created_at) VALUES ('ch_dm', 'dm', 'dm', 'u_human', '2026-12-19T00:00:00.000Z'), ('ch_work', 'work_thread', 'work', 'u_human', '2026-12-19T00:00:00.000Z')").run()
-
-      const deps = {
-        db,
-        env: {} as never,
-        broadcast: vi.fn(async () => {}),
-      } as never
-
-      await createCommunityMessage(deps, {
-        authorId: "u_human",
-        authorKind: "human",
-        target: { kind: "work_thread", channelId: "ch_work" },
-        body: { content: DESKTOP_ONBOARDING_SETUP_PROMPT },
-        source: "web",
-        deferBroadcast: true,
-      })
-      await createCommunityMessage(deps, {
-        authorId: "u_human",
-        authorKind: "human",
-        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_peer" },
-        body: { content: "automated invite" },
-        source: "web",
-        skipFunnelActivation: true,
-        deferBroadcast: true,
-      })
-      await createCommunityMessage(deps, {
-        authorId: "u_human",
-        authorKind: "human",
-        target: { kind: "work_thread", channelId: "ch_work" },
-        type: "system",
-        body: { content: "system notice" },
-        source: "web",
-        deferBroadcast: true,
-      })
-      await createCommunityMessage(deps, {
-        authorId: "u_bot",
-        authorKind: "bot",
-        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_human" },
-        body: { content: "bot hello" },
-        source: "daemon-http",
-        deferBroadcast: true,
+      const now = new Date().toISOString()
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString()
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES ('u_real', 'Real', 'real@test.local', 0, ?)").run(now)
+      sqlite.prepare("INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES ('s_real', 'tok_real', 'u_real', ?, ?, ?)").run(expiresAt, now, now)
+      await queries.productAnalytics.recordSignupBaseline(db, {
+        userId: "u_real",
+        signupMethod: "unknown",
+        appVersion: "0.1.104",
+        now,
       })
 
-      expect(sqlite.prepare("SELECT COUNT(*) AS n FROM product_funnel_event WHERE event_name = 'first_human_message'").get()).toEqual({ n: 0 })
-
-      const firstReal = await createCommunityMessage(deps, {
-        authorId: "u_human",
-        authorKind: "human",
-        target: { kind: "work_thread", channelId: "ch_work" },
-        body: { content: "help me ship this" },
-        source: "web",
-        deferBroadcast: true,
+      const env = makeEnv()
+      const cookie = signedSessionCookie("tok_real")
+      const payload = JSON.stringify({
+        entrySource: "web_landing",
+        clientType: "web",
+        signupMethod: "google",
+        firstLandingPage: "/blog/openclaw",
+        firstReferrerHost: "chatgpt.com",
+        utmSource: "chatgpt",
       })
-      expect(firstReal.ok).toBe(true)
 
-      const secondReal = await createCommunityMessage(deps, {
-        authorId: "u_human",
-        authorKind: "human",
-        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_peer" },
-        body: { content: "second message" },
-        source: "web",
-        deferBroadcast: true,
-      })
-      expect(secondReal.ok).toBe(true)
-
-      expect(sqlite.prepare("SELECT user_id, event_name, conversation_type, dedupe_key FROM product_funnel_event WHERE event_name = 'first_human_message'").all()).toEqual([
+      const missingHeader = await app.request(
+        "https://alook.ai/api/community/analytics/attribution",
         {
-          user_id: "u_human",
-          event_name: "first_human_message",
-          conversation_type: "workbench",
-          dedupe_key: "first_human_message:u_human",
+          method: "POST",
+          headers: { Origin: "https://alook.ai", Cookie: cookie, "Content-Type": "application/json" },
+          body: payload,
         },
-      ])
+        env,
+      )
+      expect(missingHeader.status).toBe(400)
+
+      const withHeader = await app.request(
+        "https://alook.ai/api/community/analytics/attribution",
+        {
+          method: "POST",
+          headers: {
+            Origin: "https://alook.ai",
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+          body: payload,
+        },
+        env,
+      )
+      expect(withHeader.status).toBe(200)
+      await expect(withHeader.json()).resolves.toEqual({ updated: true })
+
+      const fhmRes = await app.request(
+        "https://alook.ai/api/community/analytics/first-human-message",
+        {
+          method: "POST",
+          headers: {
+            Origin: "https://alook.ai",
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+          body: JSON.stringify({ conversationType: "workbench" }),
+        },
+        env,
+      )
+      expect(fhmRes.status).toBe(200)
+      await expect(fhmRes.json()).resolves.toEqual({ recorded: true })
+
+      const fhmRepeat = await app.request(
+        "https://alook.ai/api/community/analytics/first-human-message",
+        {
+          method: "POST",
+          headers: {
+            Origin: "https://alook.ai",
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+          body: JSON.stringify({ conversationType: "dm" }),
+        },
+        env,
+      )
+      expect(fhmRepeat.status).toBe(200)
+      await expect(fhmRepeat.json()).resolves.toEqual({ recorded: false })
+
+      expect(
+        sqlite.prepare("SELECT entry_source, signup_method, first_landing_page, first_human_message_surface FROM user_attribution WHERE user_id = 'u_real'").get(),
+      ).toEqual({
+        entry_source: "web_landing",
+        signup_method: "google",
+        first_landing_page: "/blog/openclaw",
+        first_human_message_surface: "workbench",
+      })
     } finally {
       sqlite.close()
     }
   })
 
-  it("records begin_checkout in product_funnel_event with plan, currency, and minor-unit value", async () => {
+  it("executes zero user_attribution SQL on chat message sends and stays 100% fail-open under rollout skew (missing table)", async () => {
+    const sqlLog: string[] = []
+    const { sqlite, db } = createMigratedDb({
+      foreignKeys: true,
+      logQuery: (sqlText) => sqlLog.push(sqlText),
+    })
+    realDbHolder.current = db
+    try {
+      const now = new Date().toISOString()
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString()
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES ('u_human', 'Human', 'h@test.local', 0, ?), ('u_peer', 'Peer', 'p@test.local', 0, ?)").run(now, now)
+      sqlite.prepare("INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES ('s_skew', 'tok_skew', 'u_human', ?, ?, ?)").run(expiresAt, now, now)
+      sqlite.prepare("INSERT INTO community_channel (id, type, name, creator_id, created_at) VALUES ('ch_dm', 'dm', 'dm', 'u_human', ?)").run(now)
+      sqlite.prepare("INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at) VALUES ('m_skew', 'u_human', 'Mac', 'offline', ?, ?)").run(now, now)
+      sqlite.prepare("INSERT INTO community_machine_credential (id, machine_id, user_id, credential_hash, do_name, created_at) VALUES ('cred_skew', 'm_skew', 'u_human', 'hash_skew', 'do_skew', ?)").run(now)
+      sqlite.prepare("INSERT OR REPLACE INTO billing_price (price_id, plan_id, enabled) VALUES ('price_studio_1', 'studio', 1)").run()
+
+      const msgDeps = { db, env: {} as never, broadcast: vi.fn(async () => {}) } as never
+      sqlLog.length = 0
+      const m1 = await createCommunityMessage(msgDeps, {
+        authorId: "u_human",
+        authorKind: "human",
+        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_peer" },
+        body: { content: "hello" },
+        source: "web",
+        deferBroadcast: true,
+      })
+      const m2 = await createCommunityMessage(msgDeps, {
+        authorId: "u_human",
+        authorKind: "human",
+        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_peer" },
+        body: { content: "second" },
+        source: "web",
+        deferBroadcast: true,
+      })
+      expect(m1.ok).toBe(true)
+      expect(m2.ok).toBe(true)
+      expect(sqlLog.filter((s) => s.includes("user_attribution"))).toEqual([])
+
+      // Simulate Workers deployed before D1 migration 0164 applies:
+      // 1) Chat & daemon ready run directly against a DB without user_attribution.
+      sqlite.exec("DROP TABLE user_attribution")
+
+      const m3 = await createCommunityMessage(msgDeps, {
+        authorId: "u_human",
+        authorKind: "human",
+        target: { kind: "dm", channelId: "ch_dm", otherUserId: "u_peer" },
+        body: { content: "still works without 0164" },
+        source: "web",
+        deferBroadcast: true,
+      })
+      expect(m3.ok).toBe(true)
+
+      const epochRes = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+        type: "ready",
+        epoch: { userId: "u_human", machineId: "m_skew", credentialHash: "hash_skew" },
+        metadata: {},
+      })
+      expect(epochRes.type).toBe("transitioned")
+
+      // 2) Best-effort attribution & checkout writes stay fail-open when D1 reports missing table.
+      const missingTableErr = new Error("D1_ERROR: no such table: user_attribution")
+      const spyCheckout = vi.spyOn(queries.productAnalytics, "recordFirstCheckout").mockRejectedValueOnce(missingTableErr)
+      const spyEnrich = vi.spyOn(queries.productAnalytics, "enrichUserAttribution").mockRejectedValueOnce(missingTableErr)
+      const spyFirstMsg = vi.spyOn(queries.productAnalytics, "recordFirstHumanMessage").mockRejectedValueOnce(missingTableErr)
+      try {
+        const stripe = {
+          prices: {
+            retrieve: vi.fn(async () => ({
+              id: "price_studio_1",
+              livemode: false,
+              active: true,
+              type: "recurring",
+              unit_amount: 1900,
+              currency: "usd",
+              recurring: { interval: "month", interval_count: 1 },
+              product: { id: "prod_studio", deleted: false, active: true },
+            })),
+          },
+          customers: { create: vi.fn(async () => ({ id: "cus_skew_1", livemode: false })) },
+          checkout: {
+            sessions: {
+              list: vi.fn(() => ({ async *[Symbol.asyncIterator]() {} })),
+              create: vi.fn(async () => ({
+                id: "cs_skew_1",
+                livemode: false,
+                status: "open",
+                url: "https://checkout.stripe.com/c/pay/cs_skew_1",
+                customer: "cus_skew_1",
+              })),
+            },
+          },
+        } as unknown as Stripe
+        const checkout = await createCheckout(
+          db,
+          stripe,
+          { STRIPE_SECRET_KEY: "sk_test", STRIPE_RETURN_ORIGIN: "https://alook.ai", BETTER_AUTH_URL: "https://alook.ai" } as never,
+          "u_human",
+          "h@test.local",
+          "price_studio_1",
+        )
+        expect(checkout.url).toBe("https://checkout.stripe.com/c/pay/cs_skew_1")
+
+        const env = makeEnv()
+        const headers = {
+          Origin: "https://alook.ai",
+          Cookie: signedSessionCookie("tok_skew"),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        }
+        const attrSkew = await app.request(
+          "https://alook.ai/api/community/analytics/attribution",
+          { method: "POST", headers, body: JSON.stringify({ entrySource: "web_direct", clientType: "web" }) },
+          env,
+        )
+        expect(attrSkew.status).toBe(200)
+        await expect(attrSkew.json()).resolves.toEqual({ updated: false })
+
+        const fhmSkew = await app.request(
+          "https://alook.ai/api/community/analytics/first-human-message",
+          { method: "POST", headers, body: JSON.stringify({ conversationType: "dm" }) },
+          env,
+        )
+        expect(fhmSkew.status).toBe(200)
+        await expect(fhmSkew.json()).resolves.toEqual({ recorded: false })
+      } finally {
+        spyCheckout.mockRestore()
+        spyEnrich.mockRestore()
+        spyFirstMsg.mockRestore()
+      }
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("stamps first_checkout_* write-once on user_attribution when createCheckout opens a session", async () => {
     const { sqlite, db } = createMigratedDb({ foreignKeys: true })
     try {
-      sqlite.prepare("INSERT INTO user (id, name, email, isBot) VALUES ('u_buyer', 'Buyer', 'buyer@test.local', 0)").run()
+      const now = "2026-04-20T10:00:00.000Z"
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES ('u_buyer', 'Buyer', 'buyer@test.local', 0, ?)").run(now)
       sqlite.prepare("INSERT OR REPLACE INTO billing_price (price_id, plan_id, enabled) VALUES ('price_studio_1', 'studio', 1)").run()
+      await queries.productAnalytics.recordSignupBaseline(db, {
+        userId: "u_buyer",
+        signupMethod: "google",
+        appVersion: "0.1.104",
+        now,
+      })
 
       const stripe = {
         prices: {
@@ -107,9 +300,7 @@ describe("server-side product funnel writes (first_human_message)", () => {
             product: { id: "prod_studio", deleted: false, active: true },
           })),
         },
-        customers: {
-          create: vi.fn(async () => ({ id: "cus_buyer_1", livemode: false })),
-        },
+        customers: { create: vi.fn(async () => ({ id: "cus_buyer_1", livemode: false })) },
         checkout: {
           sessions: {
             list: vi.fn(() => ({ async *[Symbol.asyncIterator]() {} })),
@@ -124,26 +315,22 @@ describe("server-side product funnel writes (first_human_message)", () => {
         },
       } as unknown as Stripe
 
-      const env = {
-        STRIPE_SECRET_KEY: "sk_test_fixture",
-        STRIPE_RETURN_ORIGIN: "https://alook.ai",
-        BETTER_AUTH_URL: "https://alook.ai",
-      } as never
-
-      const res = await createCheckout(db, stripe, env, "u_buyer", "buyer@test.local", "price_studio_1")
+      const res = await createCheckout(
+        db,
+        stripe,
+        { STRIPE_SECRET_KEY: "sk_test", STRIPE_RETURN_ORIGIN: "https://alook.ai", BETTER_AUTH_URL: "https://alook.ai" } as never,
+        "u_buyer",
+        "buyer@test.local",
+        "price_studio_1",
+      )
       expect(res.url).toBe("https://checkout.stripe.com/c/pay/cs_test_1")
 
-      expect(sqlite.prepare("SELECT user_id, event_name, plan_id, currency, value_minor, source_id, dedupe_key FROM product_funnel_event WHERE event_name = 'begin_checkout'").all()).toEqual([
-        {
-          user_id: "u_buyer",
-          event_name: "begin_checkout",
-          plan_id: "studio",
-          currency: "USD",
-          value_minor: 1900,
-          source_id: "cs_test_1",
-          dedupe_key: "begin_checkout:cs_test_1",
-        },
-      ])
+      expect(
+        sqlite.prepare("SELECT first_checkout_plan_id, first_checkout_app_version FROM user_attribution WHERE user_id = 'u_buyer'").get(),
+      ).toMatchObject({
+        first_checkout_plan_id: "studio",
+        first_checkout_app_version: expect.any(String),
+      })
     } finally {
       sqlite.close()
     }

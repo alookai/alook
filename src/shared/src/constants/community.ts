@@ -197,6 +197,3 @@ export type MentionKind = typeof MENTION_KIND[keyof typeof MENTION_KIND]
 // may paint cached bytes immediately, then revalidate the R2 ETag in the
 // background and replace its cache only when the object changed.
 export const CACHE_REVALIDATE = "private, max-age=0, stale-while-revalidate=31536000"
-
-export const DESKTOP_ONBOARDING_SETUP_PROMPT =
-  "I'm new to Alook. Briefly explain what Alook can do for me and what we can set up together right here, then ask one quick question to get started."

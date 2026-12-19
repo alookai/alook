@@ -7,7 +7,7 @@ import { queries } from "@alook/shared/db"
 import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
-import { API_APP_VERSION } from "../services/app-version"
+import apiPkg from "../../package.json"
 import { getAuth, isAppReviewEmail, runWithAuthExecutionContext } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
@@ -429,17 +429,18 @@ export const authRoutes = new Hono<AppEnv>()
     }
 
     if (consumed.authKind === "signup" && verifiedUserId) {
+      const nativeClient = consumed.platform === "ios" || consumed.platform === "android"
+        ? "mobile"
+        : "desktop"
       try {
-        await queries.productAnalytics?.enrichUserAttribution?.(db, {
+        await queries.productAnalytics.enrichUserAttribution(db, {
           userId: verifiedUserId,
-          entrySource: "desktop",
-          clientType: "desktop",
+          entrySource: nativeClient,
+          clientType: nativeClient,
           signupMethod: consumed.provider,
-          appVersion: API_APP_VERSION,
+          appVersion: apiPkg.version,
         })
-      } catch {
-        // Fail-open: desktop OAuth handoff must not fail on attribution write.
-      }
+      } catch {}
     }
 
     const responseHeaders = new Headers()

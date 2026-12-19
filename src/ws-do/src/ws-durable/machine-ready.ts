@@ -13,7 +13,6 @@ import {
   dayKeyInTimeZone,
   WS_EVENTS,
 } from "@alook/shared"
-import wsDoPkg from "../../package.json"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
 import {
@@ -195,7 +194,6 @@ export async function handleReadyFrame(
       () => queries.communityMachineSession.transitionMachineSessionEpoch(db, {
         type: "ready",
         epoch: identity,
-        appVersion: wsDoPkg.version,
         metadata: {
           hostname,
           platform,
