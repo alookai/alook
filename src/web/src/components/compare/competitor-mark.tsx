@@ -29,6 +29,7 @@ export function CompetitorMark({
     case "opencode":
       return <ProviderLogo provider="opencode" className={className} />
     case "claude-cowork":
+    case "claude-duet":
       return <ProviderLogo provider="claude" className={className} />
     default:
       return <Box className={className} aria-hidden="true" />
