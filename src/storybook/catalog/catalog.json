@@ -6851,7 +6851,8 @@
         "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
         "ActiveSessionsPopoverBodyView",
-        "SectionHeading"
+        "SectionHeading",
+        "SessionModelIcon"
       ],
       "kind": "composition",
       "examples": [

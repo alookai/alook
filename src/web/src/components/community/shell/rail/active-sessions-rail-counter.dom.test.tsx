@@ -454,7 +454,7 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover).toHaveTextContent("Workbench")
     expect(popover).toHaveTextContent("alook")
     expect(popover).toHaveTextContent("Verify boot API budget guard")
-    expect(popover).toHaveTextContent("now")
+    expect(popover.querySelector('[data-slot="active-sessions-thread-phase"]')).toBeNull()
     expect(popover.textContent?.toLowerCase()).not.toContain("clone")
     expect(popover.textContent?.toLowerCase()).not.toContain("agent")
     expect(popover.querySelector('[data-slot="bot-working-badge"]')).not.toBeNull()
@@ -1125,5 +1125,221 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1")))
     expect(mocks.setCurrentChannelId).toHaveBeenCalledWith(null)
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")
+  })
+
+  it("resolves bot, parallel task, and Workbench model icons and keeps DmSidebarBotTasksFolder untouched by default", async () => {
+    const { DmSidebarBotTasksFolder } = await import("@/components/community/channels/dm/dm-sidebar-bot-tasks")
+    const observed = {
+      agentId: "bot-observed",
+      backendId: "agy",
+      machineId: "m1",
+      runtimeConfigRevision: 3,
+      sessionInstanceId: "sess-1",
+      model: "gemini-2.5-pro",
+      source: "response" as const,
+      observedAt: "2026-12-18T01:00:00.000Z",
+    }
+    const staleObserved = { ...observed, agentId: "bot-stale", backendId: "codex-app", model: "grok-4", runtimeConfigRevision: 1 }
+
+    const snap = buildActiveSessionsSnapshot({
+      ownedBots: [
+        { id: "bot-observed", isActive: true, runtime: "agy", modelName: "claude-opus-4-6", modelObservation: observed, reasoningEffort: "high", machineId: "m1", runtimeConfigRevision: 3 },
+        { id: "bot-stale", isActive: true, runtime: "codex-app", modelName: "gpt-5.4", modelObservation: staleObserved, machineId: "m1", runtimeConfigRevision: 2 },
+        { id: "bot-preview", isActive: true, modelName: "   " },
+        { id: "bot-unknown", isActive: true, runtime: "unknown-runtime", modelName: null },
+      ],
+      profilesByUserId: new Map([
+        ["bot-observed", { id: "bot-observed", name: "Alli", presence: "online" }],
+        ["bot-stale", { id: "bot-stale", name: "Claudette", presence: "online" }],
+        ["bot-preview", { id: "bot-preview", name: "PreviewBot", presence: "online", botRuntime: "cursor" }],
+        ["bot-unknown", { id: "bot-unknown", name: "MysteryBot", presence: "online" }],
+      ]),
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+        ["bot-observed", { botId: "bot-observed", machineId: "m1", online: true, state: "working", clones: [
+          makeTask({ id: "task-explicit", purpose: "Task with own model", status: "working", model: "claude-sonnet-4-6" }),
+          makeTask({ id: "task-unknown-model", purpose: "Task with explicit unrecognized model", status: "working", model: "deepseek-r1" }),
+          makeTask({ id: "task-fallback", purpose: "Task falling back to bot", status: "working", model: null }),
+        ] }],
+        ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [] }],
+        ["bot-preview", { botId: "bot-preview", machineId: "m1", online: true, state: "working", clones: [] }],
+        ["bot-unknown", { botId: "bot-unknown", machineId: "m1", online: true, state: "working", clones: [] }],
+      ]),
+      workProjects: [makeProject({ id: "p1", name: "alook" })],
+      workThreads: [
+        makeThread({ channelId: "wt-openai", title: "Thread GPT", projectId: "p1", status: "running", runtime: "codex-app", model: "gpt-5.4" }),
+        makeThread({ channelId: "wt-unknown", title: "Thread Unknown", projectId: "p1", status: "running", runtime: "unknown-runtime", model: null }),
+      ],
+    })
+
+    const byBotId = new Map(snap.botGroups.map((g) => [g.botId, g]))
+    expect(byBotId.get("bot-observed")).toMatchObject({ modelProvider: "gemini", modelLabel: "gemini-2.5-pro" })
+    expect(byBotId.get("bot-stale")).toMatchObject({ modelProvider: "openai", modelLabel: "gpt-5.4" })
+    expect(byBotId.get("bot-preview")).toMatchObject({ modelProvider: "cursor", modelLabel: "Cursor" })
+    expect(byBotId.get("bot-unknown")).toMatchObject({ modelProvider: null, modelLabel: "unknown-runtime" })
+    expect(snap.workbenchGroups[0]?.threads).toEqual([
+      { channelId: "wt-openai", title: "Thread GPT", modelProvider: "openai", modelLabel: "gpt-5.4" },
+      { channelId: "wt-unknown", title: "Thread Unknown", modelProvider: null, modelLabel: "unknown-runtime" },
+    ])
+
+    const { getByTestId, unmount } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
+    const popover = await waitFor(() => getByTestId(tid.serverRailActiveSessionsPopover))
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed"))).toBeInTheDocument()
+    })
+
+    expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed")).querySelector('[data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "gemini")
+    expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+
+    const explicitTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-explicit")).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    const unknownTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-unknown-model")).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    const fallbackTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-fallback")).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    expect(explicitTaskIcon).toHaveAttribute("data-provider", "claude")
+    expect(explicitTaskIcon).toHaveAttribute("title", "claude-sonnet-4-6")
+    expect(unknownTaskIcon).toBeNull()
+    expect(fallbackTaskIcon).toHaveAttribute("data-provider", "gemini")
+    expect(fallbackTaskIcon).toHaveAttribute("title", "gemini-2.5-pro")
+    expect(explicitTaskIcon?.className).toContain("w-7")
+    expect(explicitTaskIcon?.className).toContain("sm:w-6")
+
+    const threadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-openai")).querySelector('[data-slot="active-sessions-model-icon"]')
+    expect(threadIcon).toHaveAttribute("data-provider", "openai")
+    expect(threadIcon?.className).toContain("w-7")
+    expect(threadIcon?.className).toContain("sm:w-6")
+    expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+
+    const projectCount = popover.querySelector('[data-slot="active-sessions-project-count"]')
+    expect(projectCount?.className).toContain("w-7")
+    expect(projectCount?.className).toContain("sm:w-6")
+    unmount()
+
+    const dmRender = render(
+      <DmSidebarBotTasksFolder
+        botId="bot-observed"
+        tasks={[makeTask({ id: "dm-task-1", purpose: "Quiet DM sidebar task", status: "working", model: "claude-opus-4-6" })]}
+        expanded
+      />,
+    )
+    expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-icon"]')).toBeNull()
+  })
+
+  it("keeps 0 /api/work/threads cold-boot requests while closed, hydrates Workbench model icons lazily on live open, and skips fetch when already cached", async () => {
+    const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    coldClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-cold", title: "Cold boot thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+    mocks.apiFetchSpy.mockResolvedValueOnce({
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-cold", title: "Cold boot thread", projectId: "p1", status: "running", runtime: "codex-app", model: "gpt-5.4" })],
+    })
+
+    const cold = render(
+      <QueryClientProvider client={coldClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    expect(cold.getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+
+    fireEvent.click(cold.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+      expect(mocks.apiFetchSpy).toHaveBeenCalledWith("/api/work/threads?includeArchived=1", expect.anything())
+      expect(
+        cold.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-cold")).querySelector('[data-slot="active-sessions-model-icon"]'),
+      ).toHaveAttribute("data-provider", "openai")
+    })
+    cold.unmount()
+
+    mocks.apiFetchSpy.mockClear()
+    const warmClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    warmClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    warmClient.setQueryData(communityKeys.workThreads(), {
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-warm", title: "Warm cached thread", projectId: "p1", status: "running", runtime: "claude", model: "claude-opus-4-6" })],
+    })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-warm", title: "Warm cached thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+
+    const warm = render(
+      <QueryClientProvider client={warmClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(warm.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(
+        warm.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-warm")).querySelector('[data-slot="active-sessions-model-icon"]'),
+      ).toHaveAttribute("data-provider", "claude")
+    })
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not refetch on close/reopen when a running Workbench thread has an unrecognized runtime already cached or when backfill fails within cooldown", async () => {
+    const unknownClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 0 } } })
+    unknownClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+    mocks.apiFetchSpy.mockResolvedValue({
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", status: "running", runtime: "custom-agent", model: null })],
+    })
+
+    const unknownView = render(
+      <QueryClientProvider client={unknownClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
+    })
+    expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+
+    // Close and reopen: thread is now in communityKeys.workThreads() cache, so 0 extra fetches even when modelProvider is null
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessionsClose))
+    await waitFor(() => {
+      expect(unknownView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
+    })
+    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+    unknownView.unmount()
+
+    // Error cooldown & retry: false — a failed backfill does not retry or storm on subsequent close/reopen
+    mocks.apiFetchSpy.mockReset()
+    mocks.apiFetchSpy.mockRejectedValue(new Error("503 unavailable"))
+    const errorClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
+    errorClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-err", title: "Offline backfill thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+
+    const errView = render(
+      <QueryClientProvider client={errorClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+      expect(errorClient.getQueryState(communityKeys.workThreads())?.status).toBe("error")
+    })
+    expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
+
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessionsClose))
+    await waitFor(() => {
+      expect(errView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
+    })
+    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
   })
 })

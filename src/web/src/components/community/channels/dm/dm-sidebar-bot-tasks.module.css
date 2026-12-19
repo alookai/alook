@@ -66,6 +66,15 @@
   color: var(--muted-foreground);
 }
 
+.modelIcon {
+  display: inline-grid;
+  height: 16px;
+  margin-left: -4px;
+  flex-shrink: 0;
+  place-items: center;
+  color: color-mix(in oklab, var(--foreground) 75%, transparent);
+}
+
 .showMore {
   align-self: flex-start;
   margin-top: 2px;

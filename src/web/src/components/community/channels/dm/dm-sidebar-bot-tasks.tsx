@@ -2,6 +2,8 @@
 
 import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
+import { ProviderLogo } from "@/components/brand/provider-logo"
+import { resolveKnownModelLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./dm-sidebar-bot-tasks.module.css"
@@ -13,6 +15,9 @@ export function DmSidebarBotTasksFolder({
   tasks,
   expanded,
   defaultShowAll = false,
+  showModelIcon = false,
+  fallbackModelProvider = null,
+  fallbackModelLabel = null,
   testIds,
   className,
 }: {
@@ -20,6 +25,9 @@ export function DmSidebarBotTasksFolder({
   tasks: readonly BotCloneSummary[]
   expanded: boolean
   defaultShowAll?: boolean
+  showModelIcon?: boolean
+  fallbackModelProvider?: string | null
+  fallbackModelLabel?: string | null
   testIds?: {
     folder: string
     row: (taskId: string) => string
@@ -48,6 +56,11 @@ export function DmSidebarBotTasksFolder({
       <ul className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
+          const explicitModel = task.model?.trim() || null
+          const modelProvider = showModelIcon
+            ? resolveKnownModelLogoProvider(explicitModel, explicitModel ? null : fallbackModelProvider)
+            : null
+          const modelTitle = explicitModel ?? fallbackModelLabel ?? undefined
           return (
             <li
               key={task.id}
@@ -97,6 +110,17 @@ export function DmSidebarBotTasksFolder({
               >
                 {task.purpose}
               </span>
+              {modelProvider && (
+                <span
+                  data-slot="dm-bot-task-model-icon"
+                  data-provider={modelProvider}
+                  title={modelTitle}
+                  aria-hidden="true"
+                  className={cn(styles.modelIcon, "w-7 sm:w-6")}
+                >
+                  <ProviderLogo provider={modelProvider} className="size-3.5 shrink-0" />
+                </span>
+              )}
             </li>
           )
         })}

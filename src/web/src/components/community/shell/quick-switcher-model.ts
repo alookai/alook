@@ -1,6 +1,7 @@
 import type { WorkThreadStatus } from "@alook/shared"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
+import { hasKnownProviderLogo } from "@/lib/community/bots/model-logo-provider"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { canonicalCommunityLeafPathname } from "@/lib/community/navigation/last-community-route"
@@ -78,34 +79,12 @@ const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {
   home: 5,
 }
 
-const KNOWN_WORK_PROVIDERS = new Set([
-  "claude",
-  "openai",
-  "codex",
-  "codex-app",
-  "codex-cli",
-  "opencode",
-  "openclaw",
-  "hermes",
-  "pi",
-  "pi-durable",
-  "qoder",
-  "copilot",
-  "cursor",
-  "cursor-sdk",
-  "gemini",
-  "antigravity",
-  "agy",
-  "kimi",
-  "grok",
-])
-
 const DEFAULT_FOOTPRINT_LIMIT = 10
 const DEFAULT_EMPTY_LIMIT = 12
 const MAX_SEARCH_RESULTS = 24
 
 export function hasKnownWorkProviderLogo(runtime: string | undefined): boolean {
-  return Boolean(runtime && KNOWN_WORK_PROVIDERS.has(runtime))
+  return hasKnownProviderLogo(runtime)
 }
 
 function extractCwdLeaf(cwd: string | null | undefined): string | undefined {

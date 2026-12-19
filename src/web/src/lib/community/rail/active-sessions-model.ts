@@ -1,13 +1,36 @@
-import type { BotCloneSummary, OwnedBotRuntimeEntry, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
+import {
+  currentModelObservation,
+  type BotCloneSummary,
+  type OwnedBotRuntimeEntry,
+  type ReasoningEffort,
+  type StoredModelObservation,
+  type WorkProjectSummary,
+  type WorkThreadSummary,
+} from "@alook/shared"
+import { resolveKnownModelLogoProvider } from "@/lib/community/bots/model-logo-provider"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
 export type ActiveSessionsComboBand = "calm" | "charged" | "ignition" | "solar" | "surge" | "supercharge" | "liftoff"
-export type OwnedBotSessionInput = { id: string; isActive?: boolean }
+export type OwnedBotSessionInput = {
+  id: string
+  isActive?: boolean
+  runtime?: string | null
+  modelName?: string | null
+  modelObservation?: StoredModelObservation
+  reasoningEffort?: ReasoningEffort | null
+  machineId?: string
+  runtimeConfigRevision?: number
+}
 export type ActiveSessionsWorkThreadInput = Pick<
   WorkThreadSummary,
   "channelId" | "title" | "projectId" | "status" | "archivedAt" | "updatedAt" | "lastMessageAt"
-> & { projectName?: string | null }
+> & {
+  projectName?: string | null
+  runtime?: string | null
+  model?: string | null
+}
 
 export type ActiveSessionsSnapshot = {
   total: number
@@ -19,12 +42,19 @@ export type ActiveSessionsSnapshot = {
     isWorking: boolean
     statusEmoji: string | null
     statusText: string
+    modelProvider?: string | null
+    modelLabel?: string | null
     tasks: BotCloneSummary[]
   }>
   workbenchGroups: Array<{
     projectKey: string
     projectName: string
-    threads: Array<{ channelId: string; title: string }>
+    threads: Array<{
+      channelId: string
+      title: string
+      modelProvider?: string | null
+      modelLabel?: string | null
+    }>
   }>
 }
 
@@ -55,6 +85,11 @@ export const formatActiveSessionsCount = (total: number): string => {
   return safe > 99 ? "99+" : String(safe)
 }
 
+const resolveModelMeta = (model: string | null | undefined, runtime: string | null | undefined) => ({
+  modelProvider: resolveKnownModelLogoProvider(model, runtime),
+  modelLabel: model?.trim() || (runtime ? runtimeLabel(runtime) : null),
+})
+
 export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
@@ -76,6 +111,21 @@ export function buildActiveSessionsSnapshot(input: {
     if (!isWorking && tasks.length === 0) continue
 
     const profile = input.profilesByUserId.get(bot.id)
+    const botRuntime = bot.runtime ?? profile?.botRuntime ?? null
+    const observedModel = bot.machineId && bot.runtime && bot.runtimeConfigRevision !== undefined
+      ? currentModelObservation(
+          {
+            id: bot.id,
+            machineId: bot.machineId,
+            runtime: bot.runtime,
+            runtimeConfigRevision: bot.runtimeConfigRevision,
+            modelName: bot.modelName ?? null,
+            ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
+          },
+          bot.modelObservation,
+        )?.model
+      : undefined
+    const activeModel = observedModel ?? bot.modelName ?? null
     total += tasks.length + Number(isWorking)
     botGroups.push({
       botId: bot.id,
@@ -84,6 +134,7 @@ export function buildActiveSessionsSnapshot(input: {
       isWorking,
       statusEmoji: null,
       statusText: "Working",
+      ...resolveModelMeta(activeModel, botRuntime),
       tasks,
     })
   }
@@ -95,7 +146,8 @@ export function buildActiveSessionsSnapshot(input: {
   )
 
   const projectNames = new Map(input.workProjects.map((p) => [p.id, p.name]))
-  const byProject = new Map<string, { projectKey: string; ungrouped: boolean; projectName: string; threads: Array<{ channelId: string; title: string; sortKey: string }> }>()
+  type ProjectThread = ActiveSessionsSnapshot["workbenchGroups"][number]["threads"][number] & { sortKey: string }
+  const byProject = new Map<string, { projectKey: string; ungrouped: boolean; projectName: string; threads: ProjectThread[] }>()
 
   for (const thread of input.workThreads) {
     if (!isCountableWorkThread(thread)) continue
@@ -107,7 +159,12 @@ export function buildActiveSessionsSnapshot(input: {
       group = { projectKey, ungrouped: !projectName, projectName: projectName ?? "Ideas", threads: [] }
       byProject.set(projectKey, group)
     }
-    group.threads.push({ channelId: thread.channelId, title: thread.title.trim() || "New thread", sortKey: thread.lastMessageAt ?? thread.updatedAt })
+    group.threads.push({
+      channelId: thread.channelId,
+      title: thread.title.trim() || "New thread",
+      ...resolveModelMeta(thread.model, thread.runtime),
+      sortKey: thread.lastMessageAt ?? thread.updatedAt,
+    })
   }
 
   const workbenchGroups = [...byProject.values()]
@@ -115,7 +172,9 @@ export function buildActiveSessionsSnapshot(input: {
     .map(({ projectKey, projectName, threads }) => ({
       projectKey,
       projectName,
-      threads: threads.sort((a, b) => b.sortKey.localeCompare(a.sortKey) || a.channelId.localeCompare(b.channelId)).map(({ channelId, title }) => ({ channelId, title })),
+      threads: threads
+        .sort((a, b) => b.sortKey.localeCompare(a.sortKey) || a.channelId.localeCompare(b.channelId))
+        .map(({ channelId, title, modelProvider, modelLabel }) => ({ channelId, title, modelProvider, modelLabel })),
     }))
 
   return { total, tier: resolveActiveSessionsHeatTier(total), botGroups, workbenchGroups }
