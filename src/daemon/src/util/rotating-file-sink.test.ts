@@ -1,13 +1,40 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { chmodSync, mkdtempSync, mkdirSync, readSync, rmSync, existsSync, statSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  chmodSync,
+  fchmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+  existsSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRotatingFileSink } from "./rotating-file-sink";
+import { createRotatingFileSink, type RotatingFileSink } from "./rotating-file-sink";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, chmodSync: vi.fn(actual.chmodSync) };
+  return {
+    ...actual,
+    chmodSync: vi.fn(actual.chmodSync),
+    fchmodSync: vi.fn(actual.fchmodSync),
+  };
 });
+
+function mockChmodFailureOnce(message: string): void {
+  const target = process.platform === "win32" ? chmodSync : fchmodSync;
+  vi.mocked(target).mockImplementationOnce(() => {
+    throw new Error(message);
+  });
+}
 
 /**
  * Windows cannot express POSIX 0600 via Node's mode bits (stat typically
@@ -24,11 +51,18 @@ function expectSecureMode(path: string, mode: number): void {
 
 describe("createRotatingFileSink (batch E1 — bounded default trace backing)", () => {
   let dir: string;
+  const openSinks: RotatingFileSink[] = [];
+  const trackSink = (sink: RotatingFileSink): RotatingFileSink => {
+    openSinks.push(sink);
+    return sink;
+  };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "fsm-sink-"));
     vi.mocked(chmodSync).mockClear();
+    vi.mocked(fchmodSync).mockClear();
   });
   afterEach(() => {
+    for (const sink of openSinks.splice(0)) sink.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -122,9 +156,7 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     const path = join(dir, "runtime-raw-events-a1.jsonl");
     writeFileSync(path, "old\n");
     const failures: Array<{ operation: string; error: unknown }> = [];
-    vi.mocked(chmodSync).mockImplementationOnce(() => {
-      throw new Error("chmod failed");
-    });
+    mockChmodFailureOnce("chmod failed");
     const sink = createRotatingFileSink(path, 100, {
       mode: 0o600,
       onError: (info) => failures.push(info),
@@ -142,9 +174,7 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     writeFileSync(path, "active\n");
     writeFileSync(rotatedPath, "rotated\n");
     const failures: Array<{ operation: string; error: unknown }> = [];
-    vi.mocked(chmodSync).mockImplementationOnce(() => {
-      throw new Error("rotated chmod failed");
-    });
+    mockChmodFailureOnce("rotated chmod failed");
     const sink = createRotatingFileSink(path, 100, {
       mode: 0o600,
       hardMaxBytes: true,
@@ -164,9 +194,7 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     writeFileSync(path, "active\n");
     writeFileSync(rotatedPath, "rotated\n");
     const failures: Array<{ operation: string; error: unknown }> = [];
-    vi.mocked(chmodSync).mockImplementationOnce(() => {
-      throw new Error("rotated chmod failed");
-    });
+    mockChmodFailureOnce("rotated chmod failed");
     const sink = createRotatingFileSink(path, 100, {
       mode: 0o600,
       onError: (info) => failures.push(info),
@@ -285,5 +313,155 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     expect(existsSync(path)).toBe(false);
     expect(sink.secure()).toBe(false);
     expect(sink.openSnapshot().files).toEqual([]);
+  });
+
+  it("avoids per-line chmod/fchmod churn during steady-state writes while keeping 0600 mode", () => {
+    const path = join(dir, "fsm-trace.jsonl");
+    const sink = createRotatingFileSink(path, 1024 * 1024, { mode: 0o600, hardMaxBytes: true });
+    vi.mocked(chmodSync).mockClear();
+    vi.mocked(fchmodSync).mockClear();
+
+    for (let i = 0; i < 100; i += 1) sink.write(`event-${i}`);
+    sink.close();
+
+    expect(vi.mocked(chmodSync).mock.calls.length + vi.mocked(fchmodSync).mock.calls.length).toBeLessThanOrEqual(2);
+    expectSecureMode(path, 0o600);
+    const lines = readFileSync(path, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(100);
+    expect(lines[0]).toBe("event-0");
+    expect(lines[99]).toBe("event-99");
+  });
+
+  it("recreates path after external unlink instead of writing to an orphaned inode", () => {
+    const path = join(dir, "daemon.log");
+    const sink = createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true });
+    sink.write("first");
+    rmSync(path, { force: true });
+
+    sink.write("recreated");
+    sink.close();
+
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("recreated\n");
+    expectSecureMode(path, 0o600);
+  });
+
+  it("rejects external rename + symlink swap as unsafe_generation without writing to symlink target", () => {
+    if (process.platform === "win32") return;
+    const path = join(dir, "daemon.log");
+    const target = join(dir, "victim.txt");
+    writeFileSync(target, "untouched\n");
+    const failures: Array<{ operation: string; error: unknown }> = [];
+    const sink = createRotatingFileSink(path, 1024, {
+      mode: 0o600,
+      hardMaxBytes: true,
+      onError: (info) => failures.push(info),
+    });
+    sink.write("before-swap");
+    renameSync(path, join(dir, "moved.log"));
+    symlinkSync(target, path);
+
+    sink.write("must-not-leak");
+    sink.close();
+
+    expect(readFileSync(target, "utf8")).toBe("untouched\n");
+    expect(failures.map(({ operation }) => operation)).toContain("unsafe_generation");
+  });
+
+  it("uses real on-disk size for hardMaxBytes rotation after external append or truncate", () => {
+    const path = join(dir, "daemon.log");
+    const sink = createRotatingFileSink(path, 20, { mode: 0o600, hardMaxBytes: true });
+    sink.write("abcd"); // 5 bytes
+    // External append pushes active file to 17 bytes; next 5-byte write must rotate before writing.
+    appendFileSync(path, "123456789012");
+    sink.write("efgh"); // 5 bytes -> 17 + 5 > 20 -> rotates first!
+
+    expect(readFileSync(`${path}.1`, "utf8")).toBe("abcd\n123456789012");
+    expect(readFileSync(path, "utf8")).toBe("efgh\n");
+
+    // External truncate shrinks active file to 0; next 19-byte write fits without rotating.
+    truncateSync(path, 0);
+    sink.write("x".repeat(18)); // 19 bytes <= 20
+    sink.close();
+
+    expect(readFileSync(`${path}.1`, "utf8")).toBe("abcd\n123456789012");
+    expect(readFileSync(path, "utf8")).toBe(`${"x".repeat(18)}\n`);
+  });
+
+  it("re-hardens active file mode to 0600 if externally loosened to 0644", () => {
+    if (process.platform === "win32") return;
+    const path = join(dir, "daemon.log");
+    const sink = createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true });
+    sink.write("initial");
+    chmodSync(path, 0o644);
+    expect(statSync(path).mode & 0o777).toBe(0o644);
+
+    sink.write("after-loosen");
+    sink.close();
+
+    expectSecureMode(path, 0o600);
+    expect(readFileSync(path, "utf8")).toBe("initial\nafter-loosen\n");
+  });
+
+  it("unlinks externally replaced oversize active file under hardMaxBytes without clobbering valid .1", () => {
+    for (const opts of [
+      { mode: 0o600, hardMaxBytes: true },
+      { hardMaxBytes: true },
+    ]) {
+      const path = join(dir, opts.mode ? "oversize-mode.log" : "oversize-nomode.log");
+      const failures: Array<{ operation: string }> = [];
+      const sink = trackSink(createRotatingFileSink(path, 16, {
+        ...opts,
+        onError: (info) => failures.push(info),
+      }));
+      sink.write("first-valid"); // 12 bytes
+      sink.write("second-ok"); // rotates first-valid -> .1, writes second-ok (10 bytes)
+      expect(readFileSync(`${path}.1`, "utf8")).toBe("first-valid\n");
+
+      // Case 1: external append pushes active > maxBytes
+      appendFileSync(path, "0123456789abcdef"); // now 26 > 16
+      sink.write("fresh-1");
+      expect(readFileSync(`${path}.1`, "utf8")).toBe("first-valid\n");
+      expect(readFileSync(path, "utf8")).toBe("fresh-1\n");
+      expect(failures.map(({ operation }) => operation)).toContain("oversize_generation");
+
+      // Case 2: external unlink + recreate with oversize file
+      rmSync(path, { force: true });
+      writeFileSync(path, "x".repeat(64));
+      failures.length = 0;
+      sink.write("fresh-2");
+      expect(readFileSync(`${path}.1`, "utf8")).toBe("first-valid\n");
+      expect(readFileSync(path, "utf8")).toBe("fresh-2\n");
+      expect(failures.map(({ operation }) => operation)).toContain("oversize_generation");
+    }
+  });
+
+  it("recovers a pre-existing 0000 owner file during secure preflight on POSIX", () => {
+    if (process.platform === "win32") return;
+    const path = join(dir, "locked.log");
+    writeFileSync(path, "old\n");
+    chmodSync(path, 0o000);
+    const sink = trackSink(createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true }));
+    expect(sink.secure()).toBe(true);
+    sink.write("new");
+    expectSecureMode(path, 0o600);
+    expect(readFileSync(path, "utf8")).toBe("old\nnew\n");
+  });
+
+  it("rejects a swapped POSIX FIFO without hanging the event loop", () => {
+    if (process.platform === "win32") return;
+    const path = join(dir, "fifo.log");
+    const failures: Array<{ operation: string }> = [];
+    const sink = trackSink(createRotatingFileSink(path, 1024, {
+      mode: 0o600,
+      hardMaxBytes: true,
+      onError: (info) => failures.push(info),
+    }));
+    sink.write("before-fifo");
+    rmSync(path, { force: true });
+    execFileSync("mkfifo", [path]);
+
+    sink.write("must-not-hang");
+    expect(failures.map(({ operation }) => operation)).toContain("unsafe_generation");
   });
 });

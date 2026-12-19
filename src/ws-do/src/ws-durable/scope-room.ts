@@ -11,6 +11,7 @@ import { settleWithConcurrency } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 
 const ROOM_HOP_MAX_RECIPIENTS = 399
+const MAX_PRESENCE_BATCH_USER_IDS = 200
 const BATCH_PRESENCE_HOP_MAX_TARGETS = 400
 const MAX_RELAY_HOPS = 25
 const ROOM_ENTRY_TTL_MS = 30 * 60 * 1000
@@ -37,8 +38,107 @@ function relayBatchPresenceRoomDoName(hop: number): string {
   return `room:relay:batch-presence:${hop}`
 }
 
-const ROOM_EVENT_FANOUT_CONCURRENCY = 4
 const ALARM_FETCH_FAILED = Symbol("alarm-fetch-failed")
+
+function parsePresenceUserIds(body: { userId?: unknown; userIds?: unknown }): string[] | null {
+  const rawUserIds = Array.isArray(body.userIds)
+    ? body.userIds
+    : body.userId !== undefined
+      ? [body.userId]
+      : []
+  const unique = new Set<string>()
+  for (const candidate of rawUserIds) {
+    if (!isValidCommunityUserTarget(candidate)) return null
+    unique.add(candidate)
+    if (unique.size > MAX_PRESENCE_BATCH_USER_IDS) return null
+  }
+  return unique.size > 0 ? [...unique] : null
+}
+
+async function postDirectUserBroadcast(
+  context: WsDurableContext,
+  viewerId: string,
+  prepared: ReturnType<typeof prepareInternalBrowserBroadcastPayload>,
+): Promise<number> {
+  const stub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + viewerId))
+  const resp = await stub.fetch(createPreparedInternalBrowserBroadcastRequest(viewerId, prepared))
+  void resp.body?.cancel?.().catch?.(() => {})
+  return 1
+}
+
+async function postRelayBroadcast(
+  context: WsDurableContext,
+  shardHop: number,
+  recipients: readonly string[],
+  payload: unknown,
+  hop: number,
+): Promise<number> {
+  try {
+    const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
+    const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipients, payload, hop }),
+    }))
+    if (resp.ok) {
+      const data = await resp.json() as { notified?: unknown }
+      if (typeof data.notified === "number" && Number.isFinite(data.notified)) return data.notified
+    } else {
+      void resp.body?.cancel?.().catch?.(() => {})
+    }
+  } catch { }
+  return 0
+}
+
+async function broadcastRoomPresenceUpdates(
+  context: WsDurableContext,
+  activeViewerIds: readonly string[],
+  userIds: readonly string[],
+  online: boolean,
+): Promise<number> {
+  if (activeViewerIds.length === 0 || userIds.length === 0) return 0
+  if (userIds.length === 1) {
+    const uid = userIds[0]!
+    const recipients = activeViewerIds.filter((id) => id !== uid)
+    return recipients.length > 0
+      ? fanOutToRecipientsWithRelay(context, recipients, { type: WS_EVENTS.PRESENCE_UPDATE, userId: uid, online })
+      : 0
+  }
+
+  type DeliveryTask =
+    | { kind: "direct"; viewerId: string; prepared: ReturnType<typeof prepareInternalBrowserBroadcastPayload> }
+    | { kind: "relay"; relayIndex: number; recipients: string[]; payload: { type: typeof WS_EVENTS.PRESENCE_UPDATE; userId: string; online: boolean } }
+
+  const tasks: DeliveryTask[] = []
+  let directCount = 0
+  let relayIndex = 0
+  for (let i = 0; i < userIds.length; i += 1) {
+    const uid = userIds[i]!
+    const recipients = activeViewerIds.filter((id) => id !== uid)
+    if (recipients.length === 0) continue
+    const payload = { type: WS_EVENTS.PRESENCE_UPDATE, userId: uid, online } as const
+    if (directCount + relayIndex + recipients.length + (userIds.length - 1 - i) <= ROOM_HOP_MAX_RECIPIENTS) {
+      let prepared: ReturnType<typeof prepareInternalBrowserBroadcastPayload>
+      try { prepared = prepareInternalBrowserBroadcastPayload(payload) } catch { continue }
+      for (const viewerId of recipients) tasks.push({ kind: "direct", viewerId, prepared })
+      directCount += recipients.length
+    } else {
+      tasks.push({ kind: "relay", relayIndex, recipients, payload })
+      relayIndex += 1
+    }
+  }
+  if (tasks.length === 0) return 0
+
+  const results = await settleWithConcurrency(tasks, (task) => {
+    if (task.kind === "direct") return postDirectUserBroadcast(context, task.viewerId, task.prepared)
+    const shardHop = task.recipients.length > ROOM_HOP_MAX_RECIPIENTS ? 1 : (task.relayIndex % MAX_RELAY_HOPS) + 1
+    return postRelayBroadcast(context, shardHop, task.recipients, task.payload, 1)
+  }, context.subrequestBatchSize)
+
+  let notified = 0
+  for (const result of results) if (result.status === "fulfilled") notified += result.value
+  return notified
+}
 
 export type ScopeRoomState = {
   hydrated: boolean
@@ -400,30 +500,14 @@ export async function fanOutToRecipientsWithRelay(
   } catch {
     return 0
   }
-  const directPromise = settleWithConcurrency(direct, async (viewerId) => {
-    const doId = context.env.WS_DO.idFromName("user:" + viewerId)
-    const stub = context.env.WS_DO.get(doId)
-    await stub.fetch(createPreparedInternalBrowserBroadcastRequest(viewerId, preparedPayload))
-  }, context.subrequestBatchSize)
-
-  const relayPromises = relayChunks.map(async (chunk) => {
-    try {
-      const relayId = context.env.WS_DO.idFromName(relayBroadcastRoomDoName(chunk.hop))
-      const relayStub = context.env.WS_DO.get(relayId)
-      const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipients: chunk.items, payload, hop: chunk.hop }),
-      }))
-      if (resp.ok) {
-        const data = await resp.json() as { notified?: unknown }
-        if (typeof data.notified === "number" && Number.isFinite(data.notified)) {
-          return data.notified
-        }
-      }
-    } catch { }
-    return 0
-  })
+  const directPromise = settleWithConcurrency(
+    direct,
+    (viewerId) => postDirectUserBroadcast(context, viewerId, preparedPayload),
+    context.subrequestBatchSize,
+  )
+  const relayPromises = relayChunks.map((chunk) =>
+    postRelayBroadcast(context, chunk.hop, chunk.items, payload, chunk.hop),
+  )
 
   const [results, relayCounts] = await Promise.all([directPromise, Promise.all(relayPromises)])
   let notified = results.filter((result) => result.status === "fulfilled").length
@@ -727,10 +811,11 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/presence-change") {
-    const parsed = await readJsonBody<{ userId?: unknown; online?: unknown }>(request)
+    const parsed = await readJsonBody<{ userId?: unknown; userIds?: unknown; online?: unknown }>(request)
     if (!parsed.ok) return parsed.response
     const { body } = parsed
-    if (!isValidCommunityUserTarget(body.userId) || typeof body.online !== "boolean") {
+    const uniqueUserIds = parsePresenceUserIds(body)
+    if (!uniqueUserIds || typeof body.online !== "boolean") {
       return Response.json({ error: "invalid presence payload" }, { status: 400 })
     }
     const now = Date.now()
@@ -739,44 +824,26 @@ export async function handleScopeRoomFetch(
     const { room } = hydrated
     const viewersPruned = pruneStale(room, room.activeViewers, now).length > 0
     pruneStale(room, room.onlineUsers, now)
-    if (body.online) {
-      touchRoomEntry(room, room.onlineUsers, body.userId, now)
-    } else {
-      room.onlineUsers.delete(body.userId)
+    for (const uid of uniqueUserIds) {
+      if (body.online) touchRoomEntry(room, room.onlineUsers, uid, now)
+      else room.onlineUsers.delete(uid)
     }
     await flushScopeRoom(
       context,
       room,
       markScopeRoomDirty(room, { online: true, viewers: viewersPruned }),
     )
-    const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
-    const event = {
-      type: WS_EVENTS.PRESENCE_UPDATE,
-      userId: body.userId,
-      online: body.online,
-    }
-    const notified = await fanOutToRecipientsWithRelay(context, recipients, event)
+    const notified = room.activeViewers.size > 0
+      ? await broadcastRoomPresenceUpdates(context, [...room.activeViewers.keys()], uniqueUserIds, body.online)
+      : 0
     return Response.json({ ok: true, notified })
   }
 
   if (url.pathname === "/room/presence-renew") {
     const parsed = await readJsonBody<{ userId?: unknown; userIds?: unknown }>(request)
     if (!parsed.ok) return parsed.response
-    const { body } = parsed
-    const rawUserIds = Array.isArray(body.userIds)
-      ? body.userIds
-      : body.userId !== undefined
-        ? [body.userId]
-        : []
-    const validUserIds: string[] = []
-    for (const candidate of rawUserIds) {
-      if (!isValidCommunityUserTarget(candidate)) {
-        return Response.json({ error: "invalid presence renew payload" }, { status: 400 })
-      }
-      validUserIds.push(candidate)
-    }
-    const uniqueUserIds = [...new Set(validUserIds)]
-    if (uniqueUserIds.length === 0) {
+    const uniqueUserIds = parsePresenceUserIds(parsed.body)
+    if (!uniqueUserIds) {
       return Response.json({ error: "invalid presence renew payload" }, { status: 400 })
     }
     const now = Date.now()
@@ -796,16 +863,7 @@ export async function handleScopeRoomFetch(
       markScopeRoomDirty(room, { online: true, viewers: viewersPruned }),
     )
     if (becameOnlineIds.length > 0 && room.activeViewers.size > 0) {
-      const activeViewerIds = [...room.activeViewers.keys()]
-      await settleWithConcurrency(becameOnlineIds, async (uid) => {
-        const recipients = activeViewerIds.filter((id) => id !== uid)
-        if (recipients.length === 0) return
-        await fanOutToRecipientsWithRelay(context, recipients, {
-          type: WS_EVENTS.PRESENCE_UPDATE,
-          userId: uid,
-          online: true,
-        })
-      }, ROOM_EVENT_FANOUT_CONCURRENCY)
+      await broadcastRoomPresenceUpdates(context, [...room.activeViewers.keys()], becameOnlineIds, true)
     }
     return Response.json({ ok: true })
   }

@@ -44,14 +44,15 @@ import {
   handleOwnedBotRuntimeRequest,
   sendOwnedBotRuntimeSnapshot,
 } from "./owned-bot-runtime"
+import {
+  USER_SESSION_CHECK_INTERVAL_MS,
+  refreshSockets,
+} from "./user-session-refresh"
 
-const USER_SESSION_CHECK_INTERVAL_MS = 60_000
 const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
 const USER_AUTH_TIMEOUT_MS = 10_000
 const MAX_UNAUTH_USER_FRAME_BYTES = 4_096
 const MAX_AUTH_USER_FRAME_BYTES = 65_536
-
-type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
 function retainBackground(context: WsDurableContext, promise: Promise<unknown>): void {
   const safe = promise.catch(() => { })
@@ -70,42 +71,6 @@ async function deactivateUserSocket(context: WsDurableContext, ws: WebSocket): P
   if (!hasOtherAuthenticatedUserConnection(context, ws, state.userId)) {
     await enqueueUserPresenceTransition(context, state.userId, false).catch(() => { })
   }
-}
-
-async function refreshUserSession(context: WsDurableContext, ws: WebSocket): Promise<SessionRefreshResult> {
-  const state = ws.deserializeAttachment() as ConnectionState
-  if (state?.type !== "user" || !state.authenticated) return "ok"
-  if (!isCurrentBusinessSocket(context, ws, state) || (state.sessionValidUntil ?? 0) > Date.now()) return "ok"
-  if (state.sessionId) {
-    try {
-      const session = await withD1Retry(
-        () => queries.session.getValidSessionByIdForUser(createDb(context.env.DB), state.sessionId!, state.userId),
-        { route: "ws-do:user-session-refresh" },
-      )
-      if (session) {
-        const current = ws.deserializeAttachment() as ConnectionState
-        if (current?.type === "user" && current.sessionId === state.sessionId && current.authenticated) {
-          ws.serializeAttachment({ ...current, sessionValidUntil: Math.min(Date.now() + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(session.expiresAt)) })
-        }
-        return "ok"
-      }
-    } catch (error) {
-      context.log.warn("user_session_refresh_failed", {
-        userId: state.userId,
-        error: String(error),
-      })
-      return "transient-error"
-    }
-  }
-  const current = ws.deserializeAttachment() as ConnectionState
-  if (current?.type !== "user" || current.sessionId !== state.sessionId) return "revoked"
-  if (current.sessionId && (!current.targetUserId || current.userId === current.targetUserId)) {
-    await deactivateUserSocket(context, ws)
-  } else {
-    ws.serializeAttachment({ ...current, authenticated: false })
-  }
-  try { ws.close(1008, "Session expired or revoked") } catch { }
-  return "revoked"
 }
 
 function hasUnverifiedTargetSocket(unverifiedSockets: ReadonlySet<WebSocket>, targetUserId: string): boolean {
@@ -159,11 +124,7 @@ export async function handleUserFetch(
 ): Promise<Response | null> {
   const unverifiedSockets = new Set<WebSocket>()
   if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
-    for (const ws of context.ctx.getWebSockets()) {
-      if (await refreshUserSession(context, ws) === "transient-error") {
-        unverifiedSockets.add(ws)
-      }
-    }
+    await refreshSockets(context, context.ctx.getWebSockets(), { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
   }
   if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
     const targetUserId = getInternalCommunityUserTarget(request)
@@ -380,7 +341,7 @@ export async function handleWebSocketMessage(
   }
 
   if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
-  const sessionRefresh = await refreshUserSession(context, ws)
+  const sessionRefresh = await refreshSockets(context, [ws], { isCurrentBusinessSocket, deactivateUserSocket })
 
   const state = ws.deserializeAttachment() as ConnectionState
 
@@ -637,6 +598,7 @@ type DeliveryPlan = {
   state: Extract<ConnectionState, { type: "user" }>
   frames: string[]
   progress: CommunityDeliveryProgress | null
+  nextStates?: Array<Extract<ConnectionState, { type: "user" }>>
   outcome?: "alreadyEnqueued" | "preflightFailed"
 }
 
@@ -763,6 +725,7 @@ async function deliverCommunityBundle(
     }
     let candidateState = plan.state
     const startIndex = progress?.nextFrameIndex ?? 0
+    const nextStates: Array<Extract<ConnectionState, { type: "user" }>> = []
     for (let nextFrameIndex = startIndex + 1; nextFrameIndex <= plan.frames.length; nextFrameIndex += 1) {
       try {
         candidateState = withCommunityDeliveryProgress(candidateState, {
@@ -779,7 +742,9 @@ async function deliverCommunityBundle(
         plan.outcome = "preflightFailed"
         break
       }
+      nextStates.push(candidateState)
     }
+    if (plan.outcome === undefined) plan.nextStates = nextStates
   }
 
   if (hasConflict) {
@@ -821,9 +786,9 @@ async function deliverCommunityBundle(
       results.push(socketResult(plan, "alreadyEnqueued", persisted))
       continue
     }
-    let state = plan.state
+    const startIndex = persisted
     let terminal: CommunityDeliverySocketResult | null = null
-    for (let frameIndex = persisted; frameIndex < plan.frames.length; frameIndex += 1) {
+    for (let frameIndex = startIndex; frameIndex < plan.frames.length; frameIndex += 1) {
       try {
         plan.ws.send(plan.frames[frameIndex])
       } catch {
@@ -831,21 +796,15 @@ async function deliverCommunityBundle(
         break
       }
       const nextFrameIndex = frameIndex + 1
-      let nextState: typeof state
+      const nextState = plan.nextStates?.[frameIndex - startIndex]
       try {
-        nextState = withCommunityDeliveryProgress(state, {
-          operationId: bundle.operationId,
-          operationDigest: bundle.operationDigest,
-          nextFrameIndex,
-          frameCount: plan.frames.length,
-        })
+        if (!nextState) throw new Error("missing preflighted community delivery state")
         plan.ws.serializeAttachment(nextState)
       } catch {
         safeCloseAmbiguousSocket(plan.ws)
         terminal = socketResult(plan, persisted > 0 ? "partial" : "failed", persisted, true)
         break
       }
-      state = nextState
       persisted = nextFrameIndex
     }
     results.push(terminal ?? socketResult(plan, "enqueued", persisted))

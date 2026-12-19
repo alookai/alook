@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
@@ -42,5 +42,48 @@ describe("day keys", () => {
     expect(dayKeyInTimeZone("2026-03-08T10:00:01Z", "America/Los_Angeles")).toBe("2026-03-08")
     expect(dayKeyInTimeZone("2026-11-01T08:59:59Z", "America/Los_Angeles")).toBe("2026-11-01")
     expect(dayKeyInTimeZone("2026-11-01T09:00:01Z", "America/Los_Angeles")).toBe("2026-11-01")
+  })
+
+  it("reuses cached timezone formatters while still rejecting invalid timezones", () => {
+    for (let i = 0; i < 10; i += 1) {
+      expect(dayKeyInTimeZone("2026-12-19T04:00:00Z", "Asia/Shanghai")).toBe("2026-12-19")
+      expect(dayKeyInTimeZone("2026-12-19T04:00:00Z", "America/New_York")).toBe("2026-12-18")
+    }
+    expect(() => dayKeyInTimeZone("2026-12-19T04:00:00Z", "Invalid/Zone")).toThrow(RangeError)
+  })
+
+  it("evicts least-recently-used formatters beyond 64 distinct timezones", () => {
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 70)
+    expect(zones.length).toBe(70)
+    const instant = "2026-12-19T12:00:00Z"
+    const OriginalDateTimeFormat = Intl.DateTimeFormat
+    const constructed: string[] = []
+    const spy = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+      this: unknown,
+      locale?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      if (options?.timeZone) constructed.push(options.timeZone)
+      return new OriginalDateTimeFormat(locale, options)
+    } as unknown as typeof Intl.DateTimeFormat)
+    try {
+      // Fill cache to 64 with zones[0..63]
+      for (let i = 0; i < 64; i += 1) {
+        dayKeyInTimeZone(instant, zones[i]!)
+      }
+      // Touch zones[0] so it becomes most-recently-used; zones[1] becomes oldest
+      dayKeyInTimeZone(instant, zones[0]!)
+      // Insert 1 new zone -> should evict zones[1], NOT zones[0]
+      dayKeyInTimeZone(instant, zones[64]!)
+
+      constructed.length = 0
+      dayKeyInTimeZone(instant, zones[0]!)
+      expect(constructed).toEqual([])
+
+      dayKeyInTimeZone(instant, zones[1]!)
+      expect(constructed).toEqual([zones[1]])
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

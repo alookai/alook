@@ -87,25 +87,42 @@ async function postRoomFocus(
   }
 }
 
+export async function postRoomPresenceChangePayload(
+  context: WsDurableContext,
+  serverId: string,
+  payload: { userId: string; online: boolean } | { userIds: readonly string[]; online: boolean },
+): Promise<"ok" | "bad-request" | "failed"> {
+  const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
+  const body = JSON.stringify(payload)
+  let status: number | undefined
+  let err: string | undefined
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await roomStub.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body,
+      }))
+      void resp.body?.cancel?.().catch?.(() => {})
+      if (resp.ok) return "ok"
+      status = resp.status
+      if (status === 400) break
+    } catch (e) { err = String(e) }
+  }
+  if (status !== 400 || "userId" in payload) {
+    context.log.warn("server_room_presence_change_failed", {
+      serverId, userCount: "userId" in payload ? 1 : payload.userIds.length, online: payload.online,
+      ...(status !== undefined ? { status } : {}), ...(err !== undefined ? { err } : {}),
+    })
+  }
+  return status === 400 ? "bad-request" : "failed"
+}
+
 async function postServerRoomPresenceChange(
   context: WsDurableContext,
   serverId: string,
   userId: string,
   online: boolean,
 ): Promise<boolean> {
-  const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
-  const makeRequest = () => new Request("http://internal/room/presence-change", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ userId, online }),
-  })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const resp = await roomStub.fetch(makeRequest())
-      if (resp.ok) return true
-    } catch { }
-  }
-  return false
+  return (await postRoomPresenceChangePayload(context, serverId, { userId, online })) === "ok"
 }
 
 function otherSocketStillFocusesServer(
@@ -818,7 +835,7 @@ export function enqueueUserPresenceTransition(
   })
 }
 
-async function listDirectPresencePeerIds(
+export async function listDirectPresencePeerIds(
   db: Database,
   userId: string,
 ): Promise<string[]> {

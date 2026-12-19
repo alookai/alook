@@ -10,7 +10,7 @@ vi.mock("../daemon/create-daemon.js", () => ({ createDaemon: createDaemonMock })
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, chmodSync: vi.fn(actual.chmodSync) };
+  return { ...actual, chmodSync: vi.fn(actual.chmodSync), fchmodSync: vi.fn(actual.fchmodSync) };
 });
 
 import type { PreparedDaemon } from "./daemon-runner";
@@ -32,9 +32,14 @@ describe("daemon runner secure log initialization", () => {
     fs.writeFileSync(path.join(daemonDir, "daemon.log.1"), "old sensitive log\n");
     fs.chmodSync(path.join(daemonDir, "daemon.log.1"), 0o644);
     vi.mocked(fs.chmodSync).mockClear();
-    vi.mocked(fs.chmodSync)
-      .mockImplementationOnce(() => {})
-      .mockImplementationOnce(() => { throw new Error("chmod denied"); });
+    vi.mocked(fs.fchmodSync).mockClear();
+    if (process.platform === "win32") {
+      vi.mocked(fs.chmodSync)
+        .mockImplementationOnce(() => {})
+        .mockImplementationOnce(() => { throw new Error("chmod denied"); });
+    } else {
+      vi.mocked(fs.fchmodSync).mockImplementationOnce(() => { throw new Error("chmod denied"); });
+    }
     const releaseOwnership = vi.fn();
     const onReady = vi.fn();
     const prepared = {

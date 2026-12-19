@@ -17,7 +17,33 @@ const billingCursorKey = "account-maintenance:billing-cursor"
 const orphanAttachmentCursorKey = "account-maintenance:orphan-attachment-cursor"
 const RELIABILITY_BUDGET_MS = 2 * 60_000
 const RELIABILITY_BATCH_LIMIT = 200
+const MEDIA_CLEANUP_FALLBACK_MAX_CONSECUTIVE_FAILURES = 3
 const ARCHIVED_WORK_THREAD_PURGE_LIMIT = 50
+
+async function recordMediaCleanupRowFailure(
+  db: Database,
+  row: { r2Key: string; attempts: number },
+  error: unknown,
+  resolvedKeys: string[],
+): Promise<string> {
+  const nextAttempts = row.attempts + 1
+  const errorCategory = communityMediaCleanupErrorCategory(error)
+  if (nextAttempts >= queries.reliability.MEDIA_CLEANUP_MAX_ATTEMPTS) {
+    log.error("community_media_cleanup_retry_exhausted", {
+      r2Key: row.r2Key,
+      attempts: nextAttempts,
+      errorCategory,
+    })
+    resolvedKeys.push(row.r2Key)
+  } else {
+    await queries.reliability.reschedulePendingMediaCleanupKey(db, row.r2Key, {
+      attempts: nextAttempts,
+      nextRetryAt: queries.reliability.nextMediaCleanupRetryAt(nextAttempts, Date.now()),
+      lastError: errorCategory,
+    })
+  }
+  return errorCategory
+}
 
 async function purgeExpiredArchivedWorkThreads(
   db: Database,
@@ -72,37 +98,48 @@ async function maintainReliabilityStorage(
           db,
           dueRows.map((row) => row.r2Key),
         )
-        const resolvedKeys: string[] = []
-        for (const row of dueRows) {
-          if (referenced.has(row.r2Key)) {
-            resolvedKeys.push(row.r2Key)
-            continue
-          }
-          if (Date.now() >= deadline) break
-          try {
-            await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, [row.r2Key])
-            resolvedKeys.push(row.r2Key)
-          } catch (error) {
-            const nextAttempts = row.attempts + 1
-            const errorCategory = communityMediaCleanupErrorCategory(error)
-            if (nextAttempts >= queries.reliability.MEDIA_CLEANUP_MAX_ATTEMPTS) {
-              log.error("community_media_cleanup_retry_exhausted", {
-                r2Key: row.r2Key,
-                attempts: nextAttempts,
-                errorCategory,
+        const resolvedKeys = dueRows.filter((row) => referenced.has(row.r2Key)).map((row) => row.r2Key)
+        const unreferencedRows = dueRows.filter((row) => !referenced.has(row.r2Key))
+        try {
+          let runPerKey = unreferencedRows.length === 1
+          if (unreferencedRows.length > 1 && Date.now() < deadline) {
+            try {
+              await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, unreferencedRows.map((row) => row.r2Key))
+              resolvedKeys.push(...unreferencedRows.map((row) => row.r2Key))
+            } catch (batchError) {
+              log.warn("media_cleanup_batch_delete_failed", {
+                keyCount: unreferencedRows.length,
+                errorCategory: communityMediaCleanupErrorCategory(batchError),
               })
-              resolvedKeys.push(row.r2Key)
-            } else {
-              await queries.reliability.reschedulePendingMediaCleanupKey(db, row.r2Key, {
-                attempts: nextAttempts,
-                nextRetryAt: queries.reliability.nextMediaCleanupRetryAt(nextAttempts, Date.now()),
-                lastError: errorCategory,
-              })
+              runPerKey = true
             }
           }
-        }
-        if (resolvedKeys.length > 0) {
-          await queries.reliability.deletePendingMediaCleanupKeys(db, resolvedKeys)
+          if (runPerKey) {
+            let consecutiveFailures = 0
+            for (let i = 0; i < unreferencedRows.length; i += 1) {
+              if (Date.now() >= deadline) break
+              const row = unreferencedRows[i]!
+              try {
+                await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, [row.r2Key])
+                resolvedKeys.push(row.r2Key)
+                consecutiveFailures = 0
+              } catch (error) {
+                const errorCategory = await recordMediaCleanupRowFailure(db, row, error, resolvedKeys)
+                consecutiveFailures += 1
+                if (consecutiveFailures >= MEDIA_CLEANUP_FALLBACK_MAX_CONSECUTIVE_FAILURES) {
+                  log.warn("media_cleanup_fallback_circuit_open", {
+                    remaining: unreferencedRows.length - i - 1,
+                    errorCategory,
+                  })
+                  break
+                }
+              }
+            }
+          }
+        } finally {
+          if (resolvedKeys.length > 0) {
+            await queries.reliability.deletePendingMediaCleanupKeys(db, resolvedKeys)
+          }
         }
       }
     } catch {

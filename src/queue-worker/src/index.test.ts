@@ -489,10 +489,10 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(msgB.ack).not.toHaveBeenCalled()
   })
 
-  it("shares a botWakeBatchContext only across multi-bot same-message tasks while isolating single-bot messages", async () => {
+  it("shares a botWakeBatchContext across shared and distinct bot-wake messages while isolating per-message retry/ack", async () => {
     const msgA = makeMessage({ ...botWake, messageId: "msg-shared", botUserId: "bot-a" })
     const msgB = makeMessage({ ...botWake, messageId: "msg-shared", botUserId: "bot-b" })
-    const msgSolo = makeMessage({ ...botWake, messageId: "msg-solo", botUserId: "bot-a" })
+    const msgSolo = makeMessage({ ...botWake, messageId: "msg-solo", botUserId: "bot-c" })
     mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
       if (task.botUserId === "bot-b") throw new Error("machine_2 offline 503")
     })
@@ -508,12 +508,28 @@ describe("queue-worker development HTTP entrypoint", () => {
     const ctxSolo = mockExecuteQueueTask.mock.calls[2]?.[4]?.botWakeBatchContext
     expect(ctxA).toBeDefined()
     expect(ctxA).toBe(ctxB)
-    expect(ctxSolo).toBeUndefined()
+    expect(ctxSolo).toBe(ctxA)
     expect(msgA.ack).toHaveBeenCalledTimes(1)
     expect(msgA.retry).not.toHaveBeenCalled()
     expect(msgB.retry).toHaveBeenCalledTimes(1)
     expect(msgB.ack).not.toHaveBeenCalled()
     expect(msgSolo.ack).toHaveBeenCalledTimes(1)
     expect(msgSolo.retry).not.toHaveBeenCalled()
+  })
+
+  it("isolates unserializable DLQ message bodies so sibling DLQ entries still persist and ack", async () => {
+    const nullProto = Object.create(null) as Record<string, unknown>
+    nullProto.self = nullProto // circular + null-prototype makes both JSON.stringify and String() throw
+    const badMsg = { id: "dlq-bad", body: nullProto, ack: vi.fn(), retry: vi.fn() }
+    const goodMsg = { id: "dlq-good", body: mobilePush, ack: vi.fn(), retry: vi.fn() }
+
+    await handler.queue(
+      { queue: "alook-queue-dlq", messages: [badMsg, goodMsg] } as never,
+      env,
+    )
+
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(2)
+    expect(badMsg.ack).toHaveBeenCalledTimes(1)
+    expect(goodMsg.ack).toHaveBeenCalledTimes(1)
   })
 })
