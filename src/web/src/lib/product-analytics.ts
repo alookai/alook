@@ -2,6 +2,7 @@
 
 import { isTauri } from "@alook/shared/mode"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
+import { syncFirstHumanMessage } from "@/lib/first-touch-attribution"
 import {
   LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS,
   AUTH_ENTRY_SOURCES, DESKTOP_DOWNLOAD_SURFACES, DESKTOP_DOWNLOAD_PLATFORMS, DESKTOP_DOWNLOAD_DELIVERIES,
@@ -219,7 +220,6 @@ function readPendingFirstHumanMessage(storage: Storage): PendingFirstHumanMessag
 export function armFirstHumanMessageActivation(input: { accountId?: string | null; entrySource?: AuthEntrySource }): void {
   const storage = firstHumanMessageStorage()
   if (!storage) return
-  if (readAnalyticsConsent() === "denied") { try { storage.removeItem(firstHumanMessageKey) } catch {}; return }
   const entrySource = isAllowed(AUTH_ENTRY_SOURCES, input.entrySource) ? input.entrySource : undefined
   const record: PendingFirstHumanMessage = {
     accountId: typeof input.accountId === "string" && input.accountId ? input.accountId : null,
@@ -255,6 +255,7 @@ export function captureFirstHumanMessage(
     const pending = storage ? readPendingFirstHumanMessage(storage) : null
     if (!storage || !pending || (pending.accountId !== null && pending.accountId !== userId)) return
     storage.removeItem(firstHumanMessageKey)
+    void syncFirstHumanMessage(conversationType)
     void captureProductAnalytics({
       event: "first_human_message",
       conversationType,

@@ -26,6 +26,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook-server-theme-mode-overrides",
   "alook-server-theme-opt-outs",
   "alook:native-system-notification:conversation-dismissals",
+  "alook:first-touch-v1",
 ] as const
 
 function clearBoundFirstHumanMessageActivation(storage: Storage): void {

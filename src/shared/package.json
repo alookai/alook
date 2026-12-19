@@ -66,6 +66,7 @@
     "./page-cover": "./src/community/page-cover.ts",
     "./auth-status-page": "./src/lib/auth-status-page.ts",
     "./child-env": "./src/lib/child-env.ts",
+    "./attribution-validation": "./src/lib/attribution-validation.ts",
     "./public-share-constants": "./src/community/public-share-constants.ts"
   },
   "scripts": {

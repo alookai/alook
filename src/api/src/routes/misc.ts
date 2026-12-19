@@ -1,6 +1,7 @@
-import { BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, BotFeedbackSchema, DiagnosticReportIdSchema, readBoundedJsonRequest } from "@alook/shared"
+import { BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, BotFeedbackSchema, DiagnosticReportIdSchema, RecordFirstHumanMessageSchema, RecordUserAttributionSchema, readBoundedJsonRequest } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import apiPkg from "../../package.json"
 import {
   requireCommunityActor,
   requireCookieHumanAuth,
@@ -92,7 +93,57 @@ export const analyticsRoutes = new Hono<AppEnv>().post(
       { status: 200, headers: { "Cache-Control": "no-store" } },
     )
   },
-)
+).post("/attribution", requireCookieHumanAuth(), async (c) => {
+  const auth = c.get("humanAuth")!
+  const raw = await readBoundedJsonRequest(c.req.raw, 4096)
+  if (!raw.ok) return c.json({ error: "invalid attribution payload" }, raw.reason === "oversized" ? 413 : 400)
+  const parsed = RecordUserAttributionSchema.safeParse(raw.value)
+  if (!parsed.success) return c.json({ error: "invalid attribution payload" }, 400)
+
+  const consentDenied = readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") === "denied"
+  const nowMs = Date.now()
+  const firstTouchMs = parsed.data.firstTouchAt ? Date.parse(parsed.data.firstTouchAt) : Number.NaN
+  const boundedFirstTouchAt =
+    !consentDenied && parsed.data.firstTouchAt && Number.isFinite(firstTouchMs)
+    && firstTouchMs <= nowMs + 5 * 60 * 1000 && firstTouchMs >= nowMs - 90 * 24 * 60 * 60 * 1000
+      ? parsed.data.firstTouchAt : null
+
+  let result = { updated: false }
+  try {
+    result = await queries.productAnalytics.enrichUserAttribution(getPrimaryDb(c.env.DB), {
+      userId: auth.userId,
+      entrySource: parsed.data.entrySource,
+      clientType: parsed.data.clientType,
+      signupMethod: parsed.data.signupMethod,
+      appVersion: apiPkg.version,
+      firstLandingPage: consentDenied ? null : (parsed.data.firstLandingPage ?? null),
+      firstReferrerHost: consentDenied ? null : (parsed.data.firstReferrerHost ?? null),
+      utmSource: consentDenied ? null : (parsed.data.utmSource ?? null),
+      utmMedium: consentDenied ? null : (parsed.data.utmMedium ?? null),
+      utmCampaign: consentDenied ? null : (parsed.data.utmCampaign ?? null),
+      utmContent: consentDenied ? null : (parsed.data.utmContent ?? null),
+      utmTerm: consentDenied ? null : (parsed.data.utmTerm ?? null),
+      firstTouchAt: boundedFirstTouchAt,
+    })
+  } catch {}
+  return Response.json(result, { status: 200, headers: { "Cache-Control": "no-store" } })
+}).post("/first-human-message", requireCookieHumanAuth(), async (c) => {
+  const auth = c.get("humanAuth")!
+  const raw = await readBoundedJsonRequest(c.req.raw, 512)
+  if (!raw.ok) return c.json({ error: "invalid funnel payload" }, raw.reason === "oversized" ? 413 : 400)
+  const parsed = RecordFirstHumanMessageSchema.safeParse(raw.value)
+  if (!parsed.success) return c.json({ error: "invalid funnel payload" }, 400)
+
+  let result = { recorded: false }
+  try {
+    result = await queries.productAnalytics.recordFirstHumanMessage(getPrimaryDb(c.env.DB), {
+      userId: auth.userId,
+      conversationType: parsed.data.conversationType,
+      appVersion: apiPkg.version,
+    })
+  } catch {}
+  return Response.json(result, { status: 200, headers: { "Cache-Control": "no-store" } })
+})
 
 export const diagnosticsRoutes = new Hono<AppEnv>().get(
   "/:reportId",

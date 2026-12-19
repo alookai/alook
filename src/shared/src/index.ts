@@ -717,3 +717,4 @@ export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/co
 export { mapWithConcurrency, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
 export { detectRasterImageMime } from "./lib/raster-image-mime";
 export { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./lib/child-env";
+export { RecordFirstHumanMessageSchema, RecordUserAttributionSchema } from "./schemas";

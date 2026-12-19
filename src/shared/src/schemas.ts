@@ -1,4 +1,13 @@
 import { AgentModelReportSchema } from "./models/model-observation";
+import {
+  ATTRIBUTION_CLIENT_TYPES,
+  ATTRIBUTION_CONVERSATION_TYPES,
+  ATTRIBUTION_ENTRY_SOURCES,
+  ATTRIBUTION_SIGNUP_METHODS,
+  normalizeExternalReferrerHost,
+  normalizePublicLandingPage,
+  sanitizeUtmValue,
+} from "./lib/attribution-validation";
 import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } from "./models/runtime-models-contract";
 import { z } from "zod";
 import { BOT_MODEL_NAME_MAX_LENGTH } from "./community/bot-model";
@@ -845,3 +854,29 @@ export const BotAuditEventAckFrameSchema = z.strictObject({
   eventId: z.string().min(1).max(128),
 });
 export type BotAuditEventAckFrame = z.infer<typeof BotAuditEventAckFrameSchema>;
+
+const GracefulReferrerHostSchema = z.string().nullable().optional().transform((v) => normalizeExternalReferrerHost(v));
+const GracefulUtmFieldSchema = z.string().nullable().optional().transform((v) => sanitizeUtmValue(v));
+const GracefulIsoTimestampSchema = z.string().nullable().optional().transform((v) => {
+  if (!v) return null;
+  const parsed = z.iso.datetime().safeParse(v);
+  return parsed.success ? parsed.data : null;
+});
+
+export const RecordUserAttributionSchema = z.object({
+  entrySource: z.enum(ATTRIBUTION_ENTRY_SOURCES),
+  clientType: z.enum(ATTRIBUTION_CLIENT_TYPES),
+  signupMethod: z.enum(ATTRIBUTION_SIGNUP_METHODS).optional(),
+  firstLandingPage: z.string().refine((v) => normalizePublicLandingPage(v) !== null, "invalid landing page").transform((v) => normalizePublicLandingPage(v)).nullable().optional(),
+  firstReferrerHost: GracefulReferrerHostSchema,
+  utmSource: GracefulUtmFieldSchema,
+  utmMedium: GracefulUtmFieldSchema,
+  utmCampaign: GracefulUtmFieldSchema,
+  utmContent: GracefulUtmFieldSchema,
+  utmTerm: GracefulUtmFieldSchema,
+  firstTouchAt: GracefulIsoTimestampSchema,
+});
+
+export const RecordFirstHumanMessageSchema = z.object({
+  conversationType: z.enum(ATTRIBUTION_CONVERSATION_TYPES),
+});

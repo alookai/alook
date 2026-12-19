@@ -39,6 +39,8 @@ const mockResolveChannelAccessContext = vi.fn()
 const mockGetMessageIdentityByChannelAndSeq = vi.fn()
 const mockGetPublicProfileForViewer = vi.fn()
 const mockClaimPendingEvents = vi.fn()
+const mockEnrichUserAttribution = vi.fn()
+const mockRecordFirstHumanMessage = vi.fn()
 const mockGetDiagnosticReportForOwner = vi.fn()
 const mockTimeoutPendingDiagnosticReport = vi.fn()
 const mockSubmitFeedback = vi.fn()
@@ -146,6 +148,11 @@ vi.mock("@alook/shared/db", async () => {
       communityFunnelAnalytics: {
         ...actual.queries.communityFunnelAnalytics,
         claimPendingEvents: (...args: unknown[]) => mockClaimPendingEvents(...args),
+      },
+      productAnalytics: {
+        ...actual.queries.productAnalytics,
+        enrichUserAttribution: (...args: unknown[]) => mockEnrichUserAttribution(...args),
+        recordFirstHumanMessage: (...args: unknown[]) => mockRecordFirstHumanMessage(...args),
       },
       communityDiagnosticReport: {
         ...actual.queries.communityDiagnosticReport,
@@ -563,6 +570,165 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     )
     expect(grantedFunnel.status).toBe(200)
     expect(mockClaimPendingEvents).toHaveBeenCalledOnce()
+
+    mockEnrichUserAttribution.mockResolvedValueOnce({ updated: true })
+    const attrOk = await app.request(
+      "https://alook.ai/api/community/analytics/attribution",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: `${makeCookie()}; alook_analytics_consent=v1.granted`,
+          ...CONTRACT,
+        },
+        body: JSON.stringify({
+          entrySource: "web_landing",
+          clientType: "web",
+          signupMethod: "google",
+          firstLandingPage: "/blog/openclaw",
+          firstReferrerHost: "chatgpt.com",
+          utmSource: "chatgpt",
+          firstTouchAt: new Date().toISOString(),
+        }),
+      },
+      env,
+    )
+    expect(attrOk.status).toBe(200)
+    await expect(attrOk.json()).resolves.toEqual({ updated: true })
+    expect(mockEnrichUserAttribution).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_alice",
+        entrySource: "web_landing",
+        clientType: "web",
+        signupMethod: "google",
+        firstLandingPage: "/blog/openclaw",
+        firstReferrerHost: "chatgpt.com",
+        utmSource: "chatgpt",
+      }),
+    )
+
+    mockEnrichUserAttribution.mockResolvedValueOnce({ updated: true })
+    const attrDenied = await app.request(
+      "https://alook.ai/api/community/analytics/attribution",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: `${makeCookie()}; alook_analytics_consent=v1.denied`,
+          ...CONTRACT,
+        },
+        body: JSON.stringify({
+          entrySource: "web_landing",
+          clientType: "web",
+          firstLandingPage: "/blog/openclaw",
+          firstReferrerHost: "google.com",
+          utmSource: "google",
+        }),
+      },
+      env,
+    )
+    expect(attrDenied.status).toBe(200)
+    expect(mockEnrichUserAttribution).toHaveBeenLastCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_alice",
+        firstLandingPage: null,
+        firstReferrerHost: null,
+        utmSource: null,
+        firstTouchAt: null,
+      }),
+    )
+
+    const attrInvalid = await app.request(
+      "https://alook.ai/api/community/analytics/attribution",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: makeCookie(),
+          ...CONTRACT,
+        },
+        body: JSON.stringify({
+          entrySource: "invite",
+          clientType: "web",
+          firstLandingPage: "/c/invite/secret-token-leak",
+        }),
+      },
+      env,
+    )
+    expect(attrInvalid.status).toBe(400)
+
+    mockEnrichUserAttribution.mockResolvedValueOnce({ updated: true })
+    const attrDegraded = await app.request(
+      "https://alook.ai/api/community/analytics/attribution",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: makeCookie(),
+          ...CONTRACT,
+        },
+        body: JSON.stringify({
+          entrySource: "web_landing",
+          clientType: "web",
+          firstLandingPage: "/pricing/",
+          firstReferrerHost: "www.alook.ai",
+          utmSource: "bad@email.com",
+          firstTouchAt: "not-a-timestamp",
+        }),
+      },
+      env,
+    )
+    expect(attrDegraded.status).toBe(200)
+    expect(mockEnrichUserAttribution).toHaveBeenLastCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_alice",
+        firstLandingPage: "/pricing",
+        firstReferrerHost: null,
+        utmSource: null,
+        firstTouchAt: null,
+      }),
+    )
+
+    mockRecordFirstHumanMessage.mockResolvedValueOnce({ recorded: true })
+    const fhmOk = await app.request(
+      "https://alook.ai/api/community/analytics/first-human-message",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: makeCookie(),
+          ...CONTRACT,
+        },
+        body: JSON.stringify({ conversationType: "dm" }),
+      },
+      env,
+    )
+    expect(fhmOk.status).toBe(200)
+    await expect(fhmOk.json()).resolves.toEqual({ recorded: true })
+
+    const fhmBad = await app.request(
+      "https://alook.ai/api/community/analytics/first-human-message",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "Content-Type": "application/json",
+          Cookie: makeCookie(),
+          ...CONTRACT,
+        },
+        body: JSON.stringify({ conversationType: "invalid" }),
+      },
+      env,
+    )
+    expect(fhmBad.status).toBe(400)
 
     mockGetDiagnosticReportForOwner.mockResolvedValue({
       id: "dbr_12345678",

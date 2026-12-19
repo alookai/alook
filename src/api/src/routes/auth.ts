@@ -7,6 +7,7 @@ import { queries } from "@alook/shared/db"
 import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
+import apiPkg from "../../package.json"
 import { getAuth, isAppReviewEmail, runWithAuthExecutionContext } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
@@ -393,6 +394,7 @@ export const authRoutes = new Hono<AppEnv>()
     }
 
     let verifiedHeaders: Headers
+    let verifiedUserId: string | undefined
     try {
       const verified = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
         getAuth(c.env).api.verifyOneTimeToken({
@@ -401,6 +403,7 @@ export const authRoutes = new Hono<AppEnv>()
         }),
       )
       verifiedHeaders = verified.headers
+      verifiedUserId = (verified as { response?: { user?: { id?: string } } }).response?.user?.id
     } catch {
       try {
         await queries.nativeOauth.failExchange(db, claimed.id)
@@ -423,6 +426,21 @@ export const authRoutes = new Hono<AppEnv>()
     }
     if (!consumed) {
       return nativeOauthJson({ error: "invalid_handoff" }, { status: 409 })
+    }
+
+    if (consumed.authKind === "signup" && verifiedUserId) {
+      const nativeClient = consumed.platform === "ios" || consumed.platform === "android"
+        ? "mobile"
+        : "desktop"
+      try {
+        await queries.productAnalytics.enrichUserAttribution(db, {
+          userId: verifiedUserId,
+          entrySource: nativeClient,
+          clientType: nativeClient,
+          signupMethod: consumed.provider,
+          appVersion: apiPkg.version,
+        })
+      } catch {}
     }
 
     const responseHeaders = new Headers()

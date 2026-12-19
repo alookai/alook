@@ -252,6 +252,10 @@ describe("account deletion snapshot and delete queries", () => {
       "INSERT INTO community_diagnostic_report (id, owner_user_id, agent_id, machine_id, client_nonce, rate_bucket, status, from_ms, created_at, deadline_at) VALUES ('dbr_owned', ?, ?, 'community_machine_1', 'nonce_123456789012', ?, 'pending', ?, ?, ?)",
       owner, bot, Math.trunc(createdAtMs / 60_000), createdAtMs - 86_400_000, createdAtMs, createdAtMs + 600_000,
     )
+    run(
+      "INSERT INTO user_attribution (user_id, entry_source, client_type, signup_method, signup_app_version, first_landing_page, created_at) VALUES (?, 'web_landing', 'web', 'google', '0.1.104', '/', ?)",
+      owner, now,
+    )
 
     expect(await getAccountDeletionSnapshot(db, bot)).toBeNull()
     expect(await getAccountDeletionSnapshot(db, "missing_user")).toBeNull()
@@ -300,6 +304,7 @@ describe("account deletion snapshot and delete queries", () => {
       "SELECT installation_id FROM community_push_device WHERE user_id = ?",
     ).get(reader)).toEqual({ installation_id: "reader-installation" })
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id = ?").get(dm)).toEqual({ message_count: 1 })
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM user_attribution WHERE user_id = ?").get(owner)).toEqual({ count: 0 })
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
   })
 

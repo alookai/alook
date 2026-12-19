@@ -1,0 +1,196 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  FIRST_TOUCH_ATTRIBUTION_KEY,
+  clearFirstTouchAttribution,
+  readFirstTouchAttribution,
+  recordFirstTouchAttribution,
+  syncFirstHumanMessage,
+  syncSignupAttribution,
+} from "./first-touch-attribution"
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>()
+  return {
+    get length() { return store.size },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => { store.delete(key) },
+    setItem: (key, value) => { store.set(key, value) },
+  }
+}
+
+describe("first-touch-attribution", () => {
+  let storage: Storage
+
+  beforeEach(() => {
+    storage = createMemoryStorage()
+    vi.stubGlobal("window", { localStorage: storage })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("captures sanitized first-touch once, preserves it across navigations, and rejects internal/IP/single-label referrers", () => {
+    recordFirstTouchAttribution({
+      pathname: "/blog/openclaw/",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=chatgpt&utm_medium=referral&utm_campaign=launch&token=secret"),
+      referrer: "https://chatgpt.com/c/private-thread?code=123",
+      origin: "https://alook.ai",
+    })
+    const first = readFirstTouchAttribution()
+    expect(first).toEqual({
+      firstLandingPage: "/blog/openclaw",
+      firstReferrerHost: "chatgpt.com",
+      utmSource: "chatgpt",
+      utmMedium: "referral",
+      utmCampaign: "launch",
+      utmContent: null,
+      utmTerm: null,
+      firstTouchAt: expect.any(String),
+    })
+
+    recordFirstTouchAttribution({
+      pathname: "/pricing",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=overwrite"),
+      referrer: "https://google.com/",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toEqual(first)
+
+    for (const badRef of ["https://www.alook.ai/blog", "https://localhost:3000/", "http://127.0.0.1/"]) {
+      clearFirstTouchAttribution()
+      recordFirstTouchAttribution({
+        pathname: "/pricing/",
+        isPublicPath: true,
+        referrer: badRef,
+        origin: "https://alook.ai",
+      })
+      expect(readFirstTouchAttribution()).toMatchObject({
+        firstLandingPage: "/pricing",
+        firstReferrerHost: null,
+      })
+    }
+  })
+
+  it("collapses invite links to /c/invite without leaking tokens and ignores private /c routes", () => {
+    recordFirstTouchAttribution({
+      pathname: "/c/srv_123/ch_456",
+      isPublicPath: false,
+      referrer: "https://alook.ai/c/me",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toBeNull()
+
+    recordFirstTouchAttribution({
+      pathname: "/c/invite/super-secret-token-xyz",
+      isPublicPath: false,
+      referrer: "https://x.com/alook_ai/status/123",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toMatchObject({
+      firstLandingPage: "/c/invite",
+      firstReferrerHost: "x.com",
+    })
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).not.toContain("super-secret-token")
+  })
+
+  it("clears stored first-touch when consent is denied or native runtime is active", () => {
+    recordFirstTouchAttribution({
+      pathname: "/",
+      isPublicPath: true,
+      referrer: "https://github.com/alookai/alook",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()?.firstLandingPage).toBe("/")
+
+    recordFirstTouchAttribution({
+      pathname: "/download",
+      isPublicPath: true,
+      referrer: "",
+      origin: "https://alook.ai",
+      consentDenied: true,
+    })
+    expect(readFirstTouchAttribution()).toBeNull()
+  })
+
+  it("sends COMMUNITY_CONTRACT_HEADER on signup attribution & first_human_message and clears storage on 2xx or 4xx (not 5xx)", async () => {
+    recordFirstTouchAttribution({
+      pathname: "/tools/agents-md-generator",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=google&utm_medium=organic"),
+      referrer: "https://www.google.com/search?q=agents+md",
+      origin: "https://alook.ai",
+    })
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 })
+    vi.stubGlobal("fetch", fetchMock)
+
+    await syncSignupAttribution({ entrySource: "web_landing", signupMethod: "google" })
+    expect(readFirstTouchAttribution()?.firstLandingPage).toBe("/tools/agents-md-generator")
+
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 400 })
+    await syncSignupAttribution({ entrySource: "web_landing", signupMethod: "google" })
+    expect(readFirstTouchAttribution()).toBeNull()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/community/analytics/attribution",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }),
+    )
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 })
+    await syncFirstHumanMessage("workbench")
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/community/analytics/first-human-message",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ conversationType: "workbench" }),
+      }),
+    )
+  })
+
+  it("maps desktop and mobile native clients accurately and strips web marketing fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal("fetch", fetchMock)
+
+    for (const nativeClient of ["desktop", "mobile"] as const) {
+      recordFirstTouchAttribution({
+        pathname: "/blog/test",
+        isPublicPath: true,
+        referrer: "https://google.com",
+        origin: "https://alook.ai",
+      })
+      await syncSignupAttribution({
+        entrySource: "web_landing",
+        signupMethod: "email_otp",
+        nativeClient,
+      })
+      const body = JSON.parse(fetchMock.mock.calls.at(-1)![1].body as string)
+      expect(body).toEqual({
+        entrySource: nativeClient,
+        clientType: nativeClient,
+        signupMethod: "email",
+      })
+      expect(readFirstTouchAttribution()).toBeNull()
+    }
+  })
+})
