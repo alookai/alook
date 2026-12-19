@@ -703,8 +703,8 @@ export function LandingShellMotion({
             style={
               {
                 "--camera-scale": camera.scale,
-                "--camera-origin-x": `${camera.x}px`,
-                "--camera-origin-y": `${camera.y}px`,
+                "--camera-tx": `${camera.x * (1 - camera.scale)}px`,
+                "--camera-ty": `${camera.y * (1 - camera.scale)}px`,
               } as CSSProperties
             }
           >
@@ -730,7 +730,10 @@ export function LandingShellMotion({
               data-testid="landing-motion-cursor"
               className={styles.cursor}
               data-cursor-target={visualFocus ?? undefined}
-              style={{ left: cursor.x, top: cursor.y, opacity: cameraReady ? 1 : 0 }}
+              style={{
+                transform: `translate3d(${cursor.x - 3}px, ${cursor.y - 3}px, 0)`,
+                opacity: cameraReady ? 1 : 0,
+              }}
               fill="var(--background)"
               strokeWidth={1.8}
             />

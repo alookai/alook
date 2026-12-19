@@ -104,7 +104,7 @@ describe("verify-landing-budget", () => {
     ).toThrow(/Initial JS raw size[\s\S]*Initial CSS raw size/)
   })
 
-  it("enforces /pricing, /sign-in client-reference manifest, and optional /security budgets and blocks vendor leaks", () => {
+  it("enforces /download, /pricing, /sign-in client-reference manifest, and optional /security budgets and blocks vendor leaks", () => {
     const webRoot = mkdtempSync(join(tmpdir(), "public-routes-budget-"))
     tempDirs.push(webRoot)
     const nextDir = join(webRoot, ".next")
@@ -113,7 +113,11 @@ describe("verify-landing-budget", () => {
     const homeHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
+    const downloadHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><main>Download</main><script src="/_next/static/chunks/download.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
     writeFileSync(
@@ -123,10 +127,27 @@ describe("verify-landing-budget", () => {
     )
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/download.js"), "console.log('download')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
 
     const metrics = verifyLandingBudget(webRoot)
-    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/pricing", "/sign-in", "/security"])
+    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/download", "/pricing", "/sign-in", "/security"])
+
+    for (const marker of ["tiptap", "ProseMirror", "katex", "mermaid", "Community read protocol confirmation mismatch"]) {
+      writeFileSync(join(nextDir, "static/chunks/download.js"), `console.log(${JSON.stringify(marker)})`, "utf8")
+      expect(() => verifyLandingBudget(webRoot)).toThrow(
+        new RegExp(`\\[/download\\] Forbidden vendor marker "${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+      )
+    }
+    writeFileSync(join(nextDir, "static/chunks/download.js"), "console.log('download')", "utf8")
+
+    writeFileSync(
+      join(nextDir, "server/app/download.html"),
+      `<!doctype html><html><head><link rel="stylesheet" href="/fonts/ma-shan-zheng/5.3.2/400.css"/><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body><script src="/_next/static/chunks/download.js"></script></body></html>`,
+      "utf8",
+    )
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/download\] Forbidden SSR HTML marker "\/fonts\/ma-shan-zheng\/"/)
+    writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
 
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('drizzle-orm')", "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/sign-in\] Forbidden vendor marker "drizzle-orm"/)
@@ -139,9 +160,9 @@ describe("verify-landing-budget", () => {
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Forbidden vendor marker "auxiliary-window"/)
 
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
-    writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}.tiptap{color:red}html[data-tn-page-mode]{color:red}", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}.tiptap{color:red}.katex{font-size:1em}html[data-tn-page-mode]{color:red}", "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(
-      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "\.tiptap"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
+      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "\.tiptap"[\s\S]*\[\/download\] Forbidden CSS marker "\.katex"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
     )
   })
 
@@ -155,6 +176,7 @@ describe("verify-landing-budget", () => {
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/download.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")

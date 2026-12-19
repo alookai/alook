@@ -3,17 +3,17 @@
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, type CSSProperties } from "react"
+import { useEffect } from "react"
 import {
   DeferredMobileChatMotion as LandingMobileChatMotion,
   DeferredShellMotion as LandingShellMotion,
 } from "./deferred-landing-media"
+import { LandingReachFrame } from "./landing-reach-frame"
 import {
   SCENE_BEAT_DURATION_MS,
   SCENE_FINAL_HOLD_MS,
   SCENE_MAX_BEAT,
 } from "./landing-shell-motion-timeline"
-import styles from "./landing-reach-motion.module.css"
 import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 
 /**
@@ -25,23 +25,12 @@ import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 export function LandingReachMotion() {
   const maxBeat = SCENE_MAX_BEAT.server
   const reducedMotion = useReducedMotion()
-  const [scale, setScale] = useAtom(useCreateAtom(1))
   const [beat, setBeat] = useAtom(useCreateAtom(0))
   const {
     targetRef: playbackRef,
     isPlaying,
     shouldReset,
   } = useLandingMotionPlayback<HTMLDivElement>()
-
-  useEffect(() => {
-    const stage = playbackRef.current
-    if (!stage) return
-    const sync = () => setScale(stage.getBoundingClientRect().width / 1120)
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(stage)
-    return () => observer.disconnect()
-  }, [playbackRef, setScale])
 
   useEffect(() => {
     setBeat(reducedMotion ? maxBeat : 0)
@@ -61,54 +50,11 @@ export function LandingReachMotion() {
   }, [beat, isPlaying, maxBeat, reducedMotion, setBeat])
 
   return (
-    <div
-      ref={playbackRef}
-      className={styles.stage}
-      data-testid="landing-reach-motion"
-      data-beat={beat}
-      role="img"
-      aria-label="The same Alook room updating on desktop and mobile"
-    >
-      <div className={styles.canvas} style={{ "--reach-scale": scale } as CSSProperties}>
-      <div
-        className={styles.desktopShell}
-        data-slot="laptop-mockup-card"
-        data-variant="starlight"
-        data-testid="landing-laptop-mockup"
-      >
-        <div className={styles.laptopLid}>
-          <div className={styles.laptopBezel}>
-            <div className={styles.laptopScreen}>
-              <LandingShellMotion scene="server" beat={beat} />
-            </div>
-          </div>
-        </div>
-        <div className={styles.laptopBase} aria-hidden="true">
-          <span className={styles.laptopNotch} />
-        </div>
-      </div>
-
-      <div
-        className={styles.phone}
-        data-slot="phone-mockup-card"
-        data-variant="titanium"
-        data-testid="landing-phone-mockup"
-      >
-        <span className={styles.phoneMuteButton} aria-hidden="true" />
-        <span className={styles.phoneVolumeUpButton} aria-hidden="true" />
-        <span className={styles.phoneVolumeDownButton} aria-hidden="true" />
-        <span className={styles.phonePowerButton} aria-hidden="true" />
-        <div className={styles.phoneBezel}>
-          <div className={styles.phoneScreen}>
-            <LandingMobileChatMotion beat={beat} />
-            <span className={styles.phoneDynamicIsland} aria-hidden="true">
-              <span />
-            </span>
-            <span className={styles.phoneHomeIndicator} aria-hidden="true" />
-          </div>
-        </div>
-      </div>
-      </div>
-    </div>
+    <LandingReachFrame
+      stageRef={playbackRef}
+      beat={beat}
+      laptop={<LandingShellMotion scene="server" beat={beat} />}
+      phone={<LandingMobileChatMotion beat={beat} />}
+    />
   )
 }

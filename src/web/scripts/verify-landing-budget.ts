@@ -38,6 +38,8 @@ export const FORBIDDEN_PUBLIC_JS_SUBSTRINGS: readonly string[] = [
   "emoji-mart",
   "mermaid",
   "katex",
+  "tiptap",
+  "ProseMirror",
   "@shikijs",
   "react-easy-crop",
   "videojs",
@@ -57,6 +59,7 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
   "consent-avatar-peek",
   ".tiptap",
   ".ProseMirror",
+  ".katex",
   "user-bar-running-bots-breathe",
   "alook-work-",
   "community-shell-prepaint",
@@ -107,6 +110,19 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   relPaths: readonly string[]
   optional?: boolean
 })[] = [
+  {
+    route: "/download",
+    kind: "html",
+    relPaths: ["server/app/download.html"],
+    maxJsChunkCount: 16,
+    maxJsRawBytes: 1150 * 1024,
+    maxJsGzipBytes: 370 * 1024,
+    maxCssFileCount: 6,
+    maxCssRawBytes: 440 * 1024,
+    maxCssGzipBytes: 74 * 1024,
+    forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
+  },
   {
     route: "/pricing",
     kind: "html",

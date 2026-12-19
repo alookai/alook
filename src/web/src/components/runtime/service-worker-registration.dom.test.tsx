@@ -826,4 +826,43 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       removeProbe()
     }
   })
+
+  it("keeps public routes free of BroadcastChannel and capture interaction listeners", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    stubLocation("https://alook.test/")
+    const register = vi.fn(async () => ({}))
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register } })
+    const broadcastCtor = vi.fn()
+    vi.stubGlobal("BroadcastChannel", broadcastCtor)
+    const addListenerSpy = vi.spyOn(window, "addEventListener")
+    const originalReadyState = Object.getOwnPropertyDescriptor(document, "readyState")
+    Object.defineProperty(document, "readyState", { configurable: true, get: () => "loading" })
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(broadcastCtor).not.toHaveBeenCalled()
+      const registeredTypes = addListenerSpy.mock.calls.map(([type]) => type)
+      expect(registeredTypes).not.toContain("pointerdown")
+      expect(registeredTypes).not.toContain("keydown")
+      expect(registeredTypes).not.toContain("wheel")
+      expect(register).not.toHaveBeenCalled()
+
+      await act(async () => {
+        window.dispatchEvent(new Event("load"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(register).toHaveBeenCalledOnce()
+
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    } finally {
+      view.unmount()
+      if (originalReadyState) Object.defineProperty(document, "readyState", originalReadyState)
+      else delete (document as { readyState?: DocumentReadyState }).readyState
+    }
+  })
 })

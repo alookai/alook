@@ -35,7 +35,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
         <p className={styles.eyebrow}>Pricing</p>
         <h1>Choose the right <HandAccent>space</HandAccent> for your AI agents</h1>
         <p className={styles.subline}>People and rooms are always free. Pay only for more AI agents or machines — zero token markup.</p>
-        <p className={styles.contactLine}>Questions about a plan? <Link href="/contact">Contact us</Link></p>
+        <p className={styles.contactLine}>Questions about a plan? <Link href="/contact" prefetch={false}>Contact us</Link></p>
 
         {children}
       </main>
@@ -177,7 +177,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
                 {"linkHref" in item ? (
                   <>
                     {" Read "}
-                    <Link href={item.linkHref} className={styles.includedLink}>
+                    <Link href={item.linkHref} prefetch={false} className={styles.includedLink}>
                       {item.linkLabel}
                     </Link>
                     .

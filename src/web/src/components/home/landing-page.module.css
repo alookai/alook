@@ -29,6 +29,11 @@
   font-family: var(--font-sans);
 }
 
+main.page:global(.landing) > :nth-child(n + 5) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 720px;
+}
+
 .siteContainer {
   width: calc(100% - var(--landing-page-gutter) - var(--landing-page-gutter));
   max-width: var(--landing-content-max);

@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowDown, ArrowUpRight } from "@/components/icons/lucide";
+import { ArrowDown, ArrowUpRight } from "lucide-react"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, currentDownloadTargets, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"

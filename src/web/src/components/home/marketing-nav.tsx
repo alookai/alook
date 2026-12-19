@@ -52,7 +52,8 @@ export function MarketingNav({
 }) {
   useDocumentAttribute("data-landing-page", "true", { includeBody: true });
   const [revealed, setRevealed] = useAtom(useCreateAtom(false));
-  const prefetch = revealAfterHero && !revealed ? false : undefined;
+  const [stickyPrefetchReady, setStickyPrefetchReady] = useAtom(useCreateAtom(false));
+  const prefetch = (revealAfterHero && !revealed) || (sticky && !stickyPrefetchReady) ? false : undefined;
   const collapseLinks = collapseLinksOnMobile || sticky;
   const navRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLDetailsElement>(null);
@@ -105,6 +106,8 @@ export function MarketingNav({
       ref={navRef}
       aria-label={ariaLabel}
       data-placement={sticky ? "sticky" : "fixed"}
+      onPointerEnter={sticky && !stickyPrefetchReady ? () => setStickyPrefetchReady(true) : undefined}
+      onFocusCapture={sticky && !stickyPrefetchReady ? () => setStickyPrefetchReady(true) : undefined}
       className={sticky
         ? "marketing-nav sticky top-0 z-50 visible opacity-100"
         : `marketing-nav fixed top-0 right-0 left-0 z-50 transition-opacity duration-300 ${revealAfterHero && revealed ? "visible opacity-100" : "invisible opacity-0"}`}
