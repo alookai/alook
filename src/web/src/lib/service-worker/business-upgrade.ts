@@ -6,12 +6,29 @@ export const WORKER_VERSION_PROBE = "alook:worker-version"
 export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
 export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 
-export type LiveWebVersion = { schemaVersion: number; buildId: string }
+export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
 export type BusinessDocumentIdentity = { schemaVersion: number; buildId?: string }
 
 const WEB_BUILD_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
+const RELEASE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const CHUNK_LOAD_ERROR_PATTERN =
   /\bChunkLoadError\b|Loading (?:CSS )?chunk\b|Failed to load chunk\b|Failed to fetch dynamically imported module\b|Importing a module script failed\b|error loading dynamically imported module\b|Unable to preload CSS\b/i
+
+function parseReleaseTuple(value: unknown): readonly [number, number, number] | null {
+  const match = typeof value === "string" ? RELEASE_VERSION_PATTERN.exec(value) : null
+  if (!match) return null
+  const tuple: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  return tuple.every(Number.isSafeInteger) ? tuple : null
+}
+
+export const isValidReleaseVersion = (value: unknown): value is string => parseReleaseTuple(value) !== null
+
+export function pickHigherReleaseVersion(a: string | undefined, b: string | undefined): string | undefined {
+  const parsedA = parseReleaseTuple(a), parsedB = parseReleaseTuple(b)
+  if (!parsedA) return parsedB ? b : undefined
+  if (!parsedB) return a
+  return (parsedA[0] - parsedB[0] || parsedA[1] - parsedB[1] || parsedA[2] - parsedB[2]) >= 0 ? a : b
+}
 
 export function isValidWebBuildId(value: unknown): value is string {
   return typeof value === "string" && WEB_BUILD_ID_PATTERN.test(value)
@@ -107,9 +124,9 @@ export async function fetchLiveVersion(
     if (mediaType !== "application/json") return null
     const data: unknown = await Promise.race([response.json(), cancelPromise])
     if (!data || typeof data !== "object" || Array.isArray(data)) return null
-    const { schemaVersion, buildId } = data as { schemaVersion?: unknown; buildId?: unknown }
+    const { schemaVersion, buildId, latestDaemonVersion } = data as { schemaVersion?: unknown; buildId?: unknown; latestDaemonVersion?: unknown }
     if (!Number.isSafeInteger(schemaVersion) || Number(schemaVersion) <= 0 || !isValidWebBuildId(buildId)) return null
-    return { schemaVersion: Number(schemaVersion), buildId }
+    return { schemaVersion: Number(schemaVersion), buildId, ...(isValidReleaseVersion(latestDaemonVersion) ? { latestDaemonVersion } : {}) }
   } catch {
     return null
   } finally {

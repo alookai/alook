@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest"
-import { verifyZoneManifests } from "./verify-zone-output"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { stepGuides } from "../src/lib/step-guides"
+import { useCases } from "../src/lib/usecases"
+import { verifyZoneManifests, verifyZoneOutput } from "./verify-zone-output"
 
 const mainRoutes = {
   redirects: [],
@@ -68,5 +74,69 @@ describe("zone output verifier", () => {
       blogPrerender: { routes: { "/blog/post-one": {} } },
       postSlugs: ["post-one"],
     })).toThrow("Blog Next output contains a main-owned route")
+  })
+})
+
+describe("verifyZoneOutput version.json contract", () => {
+  const tempDirs: string[] = []
+  afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+
+  function buildOutputFixture(versionPayload: Record<string, unknown>, daemonVersion = "0.1.105") {
+    const workspace = mkdtempSync(join(tmpdir(), "alook-zone-verify-"))
+    tempDirs.push(workspace)
+    const webRoot = join(workspace, "web")
+    const blogPrerenderRoutes: Record<string, unknown> = { "/blog/post-one": {} }
+    for (const guide of stepGuides) blogPrerenderRoutes[`/tutorials/${guide.slug}`] = {}
+    for (const useCase of useCases) blogPrerenderRoutes[`/usecases/${useCase.slug}`] = {}
+
+    for (const dir of [
+      join(workspace, "daemon"),
+      join(webRoot, ".next/server"),
+      join(webRoot, "out/c"),
+      join(webRoot, "out/community-shell"),
+      join(webRoot, "blog/.next/server"),
+      join(webRoot, "blog/src/content"),
+      join(webRoot, "blog/.open-next/assets/_next/static"),
+      join(webRoot, "blog/.open-next/assets/blog-static/_next/static"),
+      join(webRoot, "blog/.open-next/assets/blog"),
+      join(webRoot, "blog/.open-next/assets/fonts"),
+    ]) mkdirSync(dir, { recursive: true })
+
+    writeFileSync(join(workspace, "daemon/package.json"), JSON.stringify({ name: "@alook/daemon", version: daemonVersion }))
+    writeFileSync(join(webRoot, ".next/BUILD_ID"), "build-105\n")
+    writeFileSync(join(webRoot, ".next/server/app-paths-manifest.json"), JSON.stringify({ "/(home)/page": "home.js" }))
+    writeFileSync(join(webRoot, ".next/routes-manifest.json"), JSON.stringify(mainRoutes))
+    writeFileSync(join(webRoot, "out/index.html"), "<html></html>")
+    writeFileSync(join(webRoot, "out/c.html"), "<html></html>")
+    writeFileSync(join(webRoot, "out/c/invite-shell.html"), "<html></html>")
+    writeFileSync(join(webRoot, "out/sw.js"), "// sw")
+    writeFileSync(join(webRoot, "out/version.json"), `${JSON.stringify(versionPayload)}\n`)
+    writeFileSync(join(webRoot, "blog/src/content/post-one.mdx"), "export const metadata = {}")
+    writeFileSync(join(webRoot, "blog/.next/server/app-paths-manifest.json"), JSON.stringify(blogAppPaths))
+    writeFileSync(join(webRoot, "blog/.next/routes-manifest.json"), JSON.stringify(blogRoutes))
+    writeFileSync(join(webRoot, "blog/.next/prerender-manifest.json"), JSON.stringify({ routes: blogPrerenderRoutes }))
+    for (const asset of ["alook.svg", "apple-touch-icon.png", "favicon.ico", "icon-192.png", "fonts/dm-sans-600.ttf"]) {
+      writeFileSync(join(webRoot, "blog/.open-next/assets", asset), "asset")
+    }
+    return webRoot
+  }
+
+  it("accepts matching version.json and rejects missing or mismatched latestDaemonVersion", () => {
+    const valid = buildOutputFixture({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-105",
+      latestDaemonVersion: "0.1.105",
+    })
+    expect(() => verifyZoneOutput(valid)).not.toThrow()
+
+    const missing = buildOutputFixture({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-105" })
+    expect(() => verifyZoneOutput(missing)).toThrow("version.json")
+
+    const mismatched = buildOutputFixture({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-105",
+      latestDaemonVersion: "0.1.104",
+    })
+    expect(() => verifyZoneOutput(mismatched)).toThrow("version.json")
   })
 })

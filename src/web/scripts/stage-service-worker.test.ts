@@ -26,9 +26,12 @@ const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 beforeEach(() => { mocks.status = 200; mocks.type = "application/javascript"; mocks.script = true; mocks.options = null; mocks.shellHash = createHash("sha256").update(html).digest("hex") })
 const html = '<html><head><link rel="stylesheet" href="/_next/static/chunks/styles-a.css"><link rel="preload" as="font" href="/_next/static/media/font-a.woff2"><script src="/_next/static/chunks/app-a.js"></script><meta name="alook-web-build" content="fixture-build"></head><body><main data-community-shell="public">Neutral</main></body></html>'
-function fixture() {
-  const root = mkdtempSync(resolve(tmpdir(), "alook-public-shell-")); roots.push(root)
+function fixture(daemonVersion: unknown = "0.1.104") {
+  const workspace = mkdtempSync(resolve(tmpdir(), "alook-public-shell-")); roots.push(workspace)
+  const root = resolve(workspace, "web")
   mkdirSync(resolve(root, ".next/server/app"), { recursive: true }); mkdirSync(resolve(root, "out"))
+  mkdirSync(resolve(workspace, "daemon"), { recursive: true })
+  writeFileSync(resolve(workspace, "daemon/package.json"), JSON.stringify({ name: "@alook/daemon", version: daemonVersion }))
   writeFileSync(resolve(root, ".next/BUILD_ID"), "fixture-build")
   writeFileSync(resolve(root, ".next/prerender-manifest.json"), JSON.stringify({ routes: { "/c": {} } }))
   writeFileSync(resolve(root, ".next/server/app/c.html"), html)
@@ -109,8 +112,17 @@ describe("complete build shell and worker staging", () => {
     expect(JSON.parse(readFileSync(resolve(root, "out/version.json"), "utf8"))).toEqual({
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       buildId: "fixture-build",
+      latestDaemonVersion: "0.1.104",
     })
     expect(mocks.options?.cwd).toBe(root)
+  })
+  it.each(["missing-package", "invalid-semver"])("rejects %s daemon package version before publishing version.json or sw.js", async mode => {
+    const root = fixture(mode === "invalid-semver" ? "next" : "0.1.104")
+    if (mode === "missing-package") rmSync(resolve(root, "../daemon/package.json"))
+    await expect(stageServiceWorker(root)).rejects.toThrow()
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/version.json"), "utf8")).toBe('{"schemaVersion":1,"buildId":"old-build"}\n')
+    expect(mocks.options).toBeNull()
   })
   it("updates the shell hash with bytes and removes only old generated shell assets", () => {
     const root = fixture(); const old = stageCommunityShell(root)

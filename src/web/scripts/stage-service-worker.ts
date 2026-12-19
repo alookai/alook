@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { isValidReleaseVersion } from "../src/lib/service-worker/business-upgrade"
 import { isMainAppPublicAssetPath, isNextBuildManifestPath } from "../src/lib/service-worker/public-cache"
 import { communityShellDirectory, communityShellHash } from "../src/lib/service-worker/community-shell"
 import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
@@ -38,7 +39,14 @@ export function stageCommunityShell(webRoot: string): string {
   return `${communityShellDirectory}${filename}`
 }
 
+function readDaemonPackageVersion(webRoot: string): string {
+  const pkg = JSON.parse(readFileSync(resolve(webRoot, "../daemon/package.json"), "utf8")) as { version?: unknown }
+  if (!isValidReleaseVersion(pkg.version)) throw new Error("Daemon package version is missing or invalid")
+  return pkg.version
+}
+
 export async function stageServiceWorker(webRoot: string): Promise<void> {
+  const latestDaemonVersion = readDaemonPackageVersion(webRoot)
   const shellUrl = stageCommunityShell(webRoot)
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()
   const bootAssets = communityShellBootAssets(readFileSync(resolve(webRoot, ".next/server/app/c.html"), "utf8"))
@@ -81,13 +89,13 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     || response.headers.get("Service-Worker-Allowed") !== "/") throw new Error("Generated public service worker metadata is invalid")
   const bytes = Buffer.from(await response.arrayBuffer())
   if (!bytes.length || !bytes.includes(shellUrl)) throw new Error("Generated service worker is missing the current community shell")
-  const versionPayload = `${JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId })}\n`
+  const versionPayload = `${JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId, latestDaemonVersion })}\n`
   const versionPath = resolve(webRoot, "out/version.json")
   const versionTmp = `${versionPath}.${process.pid}.tmp`
   writeFileSync(versionTmp, versionPayload, "utf8")
   renameSync(versionTmp, versionPath)
-  const stagedVersion = JSON.parse(readFileSync(versionPath, "utf8")) as { schemaVersion?: unknown; buildId?: unknown }
-  if (stagedVersion.schemaVersion !== BUSINESS_SCHEMA_VERSION || stagedVersion.buildId !== buildId) {
+  const stagedVersion = JSON.parse(readFileSync(versionPath, "utf8")) as { schemaVersion?: unknown; buildId?: unknown; latestDaemonVersion?: unknown }
+  if (stagedVersion.schemaVersion !== BUSINESS_SCHEMA_VERSION || stagedVersion.buildId !== buildId || stagedVersion.latestDaemonVersion !== latestDaemonVersion) {
     throw new Error("Generated version.json metadata does not match the completed Web build")
   }
   writeFileSync(resolve(webRoot, "out/sw.js"), bytes)

@@ -4,8 +4,10 @@ import staticContractInput2 from "../community/shell/shell-frame.tsx?raw"
 import { StrictMode, createElement } from "react"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { act, render } from "@/test/react-dom-harness"
+import { businessSchemaLifecycle, discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 
 let application: ReturnType<typeof import("@/lib/application-owner").createApplicationOwner>
 vi.mock("@/lib/application-owner", async (importOriginal) => ({
@@ -72,6 +74,7 @@ async function renderNotice() {
 
 describe("DaemonUpdateNotice", () => {
   beforeEach(() => {
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
     application = createApplicationOwner("user-1")
     window.localStorage.clear()
     storageGetItem.mockClear()
@@ -82,6 +85,13 @@ describe("DaemonUpdateNotice", () => {
     mocks.notificationClose.mockReset()
     mocks.requestUpdate.mockReset()
     mocks.requestUpdate.mockResolvedValue({ dispatched: true })
+  })
+
+  afterEach(() => {
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    window.history.replaceState(null, "", "/")
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   afterAll(() => {
@@ -254,5 +264,63 @@ describe("DaemonUpdateNotice", () => {
     const shellFrame = staticContractInput2
     expect(communityShell).not.toContain("DaemonUpdateNotice")
     expect(shellFrame).toContain("useShellDaemonUpdateController")
+  })
+
+  it("re-checks and shows the update toast when /version.json announces a newer latestDaemonVersion without reloading", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.103")
+    window.history.replaceState(null, "", "/c/me")
+    mocks.machinesQueryFn.mockResolvedValue({ machines: [machine("0.1.103", { id: "m-1" })] })
+
+    const rendered = render(createElement(DaemonUpdateNotice, {
+      userId: "user-1",
+      webVersion: "0.1.103",
+      loadMachines: mocks.machinesQueryFn,
+      requestUpdate: mocks.requestUpdate,
+    }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(mocks.notificationAdd).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(daemonUpdateStorageKey("user-1"))).toBe("0.1.103")
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "new-build",
+      latestDaemonVersion: "0.1.105",
+    }), { status: 200, headers: { "Content-Type": "application/json" } })))
+
+    await act(async () => {
+      await discoverDocumentUpdate()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(mocks.notificationAdd).toHaveBeenCalledOnce()
+    const notice = mocks.notificationAdd.mock.calls[0]![0]
+    expect(notice.id).toBe("daemon-update:user-1:0.1.105")
+
+    act(() => notice.actionProps.onClick())
+    expect(mocks.requestUpdate).toHaveBeenCalledExactlyOnceWith("m-1")
+    expect(window.localStorage.getItem(daemonUpdateStorageKey("user-1"))).toBe("0.1.105")
+    rendered.unmount()
+  })
+
+  it("keeps bundled NEXT_PUBLIC_LATEST_DAEMON_VERSION when /version.json returns an older or malformed latestDaemonVersion", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.105")
+    window.history.replaceState(null, "", "/c/me")
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "stale-pop",
+      latestDaemonVersion: "0.1.102",
+    }), { status: 200, headers: { "Content-Type": "application/json" } })))
+    await discoverDocumentUpdate()
+
+    mocks.machinesQueryFn.mockResolvedValue({ machines: [machine("0.1.104", { id: "m-2" })] })
+    const rendered = render(createElement(DaemonUpdateNotice, {
+      userId: "user-1",
+      webVersion: "0.1.105",
+      loadMachines: mocks.machinesQueryFn,
+      requestUpdate: mocks.requestUpdate,
+    }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(mocks.notificationAdd).toHaveBeenCalledOnce()
+    expect(mocks.notificationAdd.mock.calls[0]![0].id).toBe("daemon-update:user-1:0.1.105")
+    rendered.unmount()
   })
 })

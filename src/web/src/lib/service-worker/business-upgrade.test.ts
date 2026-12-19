@@ -5,7 +5,9 @@ import {
   businessUpdateUrl,
   fetchLiveVersion,
   isChunkLoadError,
+  isValidReleaseVersion,
   isValidWebBuildId,
+  pickHigherReleaseVersion,
   probeBusinessIdentity,
 } from "./business-upgrade"
 
@@ -51,19 +53,46 @@ describe("business-upgrade helpers", () => {
   })
 
   it("fetches and validates /version.json strictly with no-store same-origin options", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42" }), {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42", latestDaemonVersion: "0.1.105" }), {
       status: 200,
       headers: { "Content-Type": "application/json; charset=utf-8" },
     }))
     vi.stubGlobal("fetch", fetchMock)
     const live = await fetchLiveVersion("https://alook.test")
-    expect(live).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42" })
+    expect(live).toEqual({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "live-42", latestDaemonVersion: "0.1.105" })
     expect(fetchMock).toHaveBeenCalledWith("https://alook.test/version.json", expect.objectContaining({
       cache: "no-store",
       redirect: "error",
       mode: "same-origin",
       credentials: "omit",
     }))
+  })
+
+  it("ignores missing or malformed latestDaemonVersion in /version.json and picks the higher valid release semver", async () => {
+    for (const payload of [
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1", latestDaemonVersion: "latest" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1", latestDaemonVersion: "0.1.105-beta.1" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-1", latestDaemonVersion: 105 },
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })))
+      expect(await fetchLiveVersion("https://alook.test")).toEqual({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        buildId: "b-1",
+      })
+    }
+
+    expect(isValidReleaseVersion("0.1.105")).toBe(true)
+    expect(isValidReleaseVersion("99999999999999999999.0.0")).toBe(false)
+    expect(pickHigherReleaseVersion("0.1.10", "0.1.9")).toBe("0.1.10")
+    expect(pickHigherReleaseVersion("0.1.102", "0.1.105")).toBe("0.1.105")
+    expect(pickHigherReleaseVersion(undefined, "0.1.105")).toBe("0.1.105")
+    expect(pickHigherReleaseVersion("invalid", "0.1.105")).toBe("0.1.105")
+    expect(pickHigherReleaseVersion("0.1.105", "dev")).toBe("0.1.105")
+    expect(pickHigherReleaseVersion(undefined, undefined)).toBeUndefined()
   })
 
   it.each([
