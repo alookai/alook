@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   machines: {
     machines: [] as MachineSummary[],
     isSuccess: true,
+    data: undefined as { complete?: boolean; observed?: boolean } | undefined,
   },
   warn: vi.fn(),
 }))
@@ -151,7 +152,7 @@ describe("useShellDaemonUpdateController", () => {
     owner = await createCommunityQueryOwner("user-1")
     window.localStorage.clear()
     mocks.warn.mockReset()
-    mocks.machines = { machines: [], isSuccess: true }
+    mocks.machines = { machines: [], isSuccess: true, data: undefined }
   })
 
   afterEach(() => {
@@ -451,6 +452,34 @@ describe("useShellDaemonUpdateController", () => {
       targetMachineIds: ["machine-1", "machine-2"],
     })
     expect(mocks.warn).not.toHaveBeenCalled()
+    hook.unmount()
+  })
+
+  it("does not retire or wipe an in-flight update during an incomplete or unobserved machines snapshot (P1-R3-1)", async () => {
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true, data: { complete: true, observed: true } }
+    let resolve!: () => void
+    const held = new Promise<void>((done) => { resolve = done })
+    const hook = await renderController({ initialState: activeUpdateState(), requestUpdate: () => held })
+
+    let request!: Promise<void>
+    act(() => { request = hook.current.controller.request() })
+    expect(hook.current.controller.update?.pendingMachineIds).toEqual(["machine-1"])
+
+    // Incomplete and unobserved empty snapshots must NOT retire the pending update.
+    mocks.machines = { machines: [], isSuccess: true, data: { complete: false, observed: true } }
+    await hook.rerender()
+    mocks.machines = { machines: [], isSuccess: true, data: { complete: true, observed: false } }
+    await hook.rerender()
+
+    // Qualified snapshot returns and POST resolves -> transitions cleanly to accepted/updating.
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true, data: { complete: true, observed: true } }
+    await hook.rerender()
+    await act(async () => { resolve(); await request })
+    expect(hook.current.controller.update).toMatchObject({
+      phase: "updating",
+      acceptedMachineIds: ["machine-1"],
+      pendingMachineIds: [],
+    })
     hook.unmount()
   })
 

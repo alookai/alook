@@ -399,11 +399,15 @@ export function useComposerController(
         )
       }
     },
+    onFocus: () => {
+      notifyAutoReloadBlockerChanged()
+    },
     onBlur: ({ editor: blurredEditor }) => {
       isComposingAtom.set(false)
       resetPopups(blurredEditor)
       const key = protocol.get().draftKey
       if (key && !latestRef.current.isForumThreadBody) flushComposerDraft(key)
+      notifyAutoReloadBlockerChanged()
     },
   })
   useLayoutEffect(() => {
@@ -472,7 +476,10 @@ export function useComposerController(
   useAutoReloadBlocker(() => {
     const currentEditor = editorRef.current
     if (!currentEditor || currentEditor.isDestroyed) return true
-    if (hasSendableContent(currentEditor.state.doc) || !isVisuallyBareEmpty(currentEditor.state.doc)) return true
+    const doc = currentEditor.state.doc
+    const hasContent = hasSendableContent(doc) || !isVisuallyBareEmpty(doc)
+    const persistedChannelDraft = Boolean(protocol.get().draftKey) && !latestRef.current.isForumThreadBody
+    if (hasContent && (currentEditor.isFocused || !persistedChannelDraft)) return true
     if (latestRef.current.replyingTo) return true
     if (latestRef.current.readPendingFiles().length > 0) return true
     if (sendInFlightRef.current || isComposingAtom.get()) return true

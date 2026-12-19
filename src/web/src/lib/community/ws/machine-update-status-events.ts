@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import {
+  isPresenceOnline,
   parseReleaseVersion,
   releaseVersionGte,
   SELF_UPDATE_MIN_DAEMON_VERSION,
@@ -32,20 +33,13 @@ const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, str
   update_failed: "Update didn’t finish. Try again or update manually on this machine.",
 }
 
-function formatDaemonUpdateStatusMessage(code: DaemonUpdateStatusCode): string {
-  return DAEMON_UPDATE_STATUS_MESSAGES[code]
-}
-
 export function isTimeoutError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "TimeoutError"
 }
 
 export function formatMachineUpdateRequestError(error: unknown, fallback = "Update didn’t start."): string {
   if (isTimeoutError(error)) return REQUEST_TIMEOUT_REASON
-  const message = getErrorMessage(error, fallback)
-    .replace(/[\r\n\x00-\x1f]+/g, " ")
-    .trim()
-    .slice(0, 180)
+  const message = getErrorMessage(error, fallback).replace(/[\r\n\x00-\x1f]+/g, " ").trim().slice(0, 180)
   return message || fallback
 }
 
@@ -57,6 +51,13 @@ export function isSelfUpdatableDaemonVersion(
   if (!parseReleaseVersion(currentVersion) || !parseReleaseVersion(latestVersion)) return false
   return releaseVersionGte(currentVersion, SELF_UPDATE_MIN_DAEMON_VERSION)
     && !releaseVersionGte(currentVersion, latestVersion)
+}
+
+export function isOnlineUpdatableMachine(
+  machine: { status?: string | null; daemonVersion?: string | null },
+  latestVersion: string | null | undefined,
+): boolean {
+  return isPresenceOnline(machine.status) && isSelfUpdatableDaemonVersion(machine.daemonVersion, latestVersion)
 }
 
 export function latestDaemonVersionQueryOptions(
@@ -81,6 +82,10 @@ export interface MachineUpdateEntry {
   readonly reason?: string
 }
 
+export function isMachineUpdateActive(entry: MachineUpdateEntry | undefined): boolean {
+  return entry?.phase === "pending" || entry?.phase === "accepted"
+}
+
 interface InternalEntry extends MachineUpdateEntry {
   readonly deadlineMs?: number
 }
@@ -99,27 +104,15 @@ const EMPTY_MAP: ReadonlyMap<string, MachineUpdateEntry> = new Map()
 const storesByClient = new WeakMap<QueryClient, MachineUpdateStore>()
 let requestSequence = 0
 
-function nextRequestId(): string {
-  requestSequence += 1
-  return `mu-${requestSequence}`
-}
-
-function nowMonotonic(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now()
-}
+const nextRequestId = () => `mu-${++requestSequence}`
+const nowMonotonic = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
 
 function getStore(queryClient: QueryClient, create: true): MachineUpdateStore
 function getStore(queryClient: QueryClient, create?: false): MachineUpdateStore | undefined
 function getStore(queryClient: QueryClient, create = false): MachineUpdateStore | undefined {
   let store = storesByClient.get(queryClient)
   if (!store && create) {
-    store = {
-      entries: new Map(),
-      snapshot: EMPTY_MAP,
-      timer: null,
-      listeners: new Set(),
-      failureListeners: new Set(),
-    }
+    store = { entries: new Map(), snapshot: EMPTY_MAP, timer: null, listeners: new Set(), failureListeners: new Set() }
     storesByClient.set(queryClient, store)
   }
   return store
@@ -175,12 +168,11 @@ function scheduleStoreTimer(store: MachineUpdateStore): void {
     }
   }
   if (!Number.isFinite(earliest)) return
-  const delayMs = Math.max(0, Math.ceil(earliest - nowMonotonic()))
   store.timer = setTimeout(() => {
     store.timer = null
     flushExpiredEntries(store)
     scheduleStoreTimer(store)
-  }, delayMs)
+  }, Math.max(0, Math.ceil(earliest - nowMonotonic())))
 }
 
 export function getMachineUpdateSnapshot(queryClient: QueryClient): ReadonlyMap<string, MachineUpdateEntry> {
@@ -195,11 +187,7 @@ export function beginMachineUpdates(
   if (targets.length === 0) return requestId
   const store = getStore(queryClient, true)
   for (const target of targets) {
-    store.entries.set(target.id, {
-      phase: "pending",
-      requestId,
-      baselineVersion: target.daemonVersion ?? null,
-    })
+    store.entries.set(target.id, { phase: "pending", requestId, baselineVersion: target.daemonVersion ?? null })
   }
   commitStore(store)
   return requestId
@@ -211,21 +199,17 @@ export function settleMachineUpdates(
   acceptedIds: readonly string[],
   failedIds: readonly string[],
   failureReasons?: Readonly<Record<string, string>>,
-): void {
+): string[] {
   const store = getStore(queryClient)
-  if (!store) return
+  if (!store) return []
   let changed = false
+  const settledFailedIds: string[] = []
   const deadlineMs = nowMonotonic() + DAEMON_UPDATE_TIMEOUT_MS
   for (const id of acceptedIds) {
     const current = store.entries.get(id)
     // Never overwrite a machine whose active requestId already failed via WS.
     if (!current || current.requestId !== requestId || current.phase !== "pending") continue
-    store.entries.set(id, {
-      phase: "accepted",
-      requestId,
-      baselineVersion: current.baselineVersion,
-      deadlineMs,
-    })
+    store.entries.set(id, { phase: "accepted", requestId, baselineVersion: current.baselineVersion, deadlineMs })
     changed = true
   }
   for (const id of failedIds) {
@@ -237,34 +221,30 @@ export function settleMachineUpdates(
       baselineVersion: current.baselineVersion,
       reason: failureReasons?.[id] ?? "Update didn’t start.",
     })
+    settledFailedIds.push(id)
     changed = true
   }
   if (changed) commitStore(store)
+  return settledFailedIds
 }
 
-export function clearMachineUpdate(queryClient: QueryClient, machineId: string, requestId?: string): void {
-  const store = getStore(queryClient)
-  if (!store) return
-  const current = store.entries.get(machineId)
-  if (!current || (requestId !== undefined && current.requestId !== requestId)) return
-  store.entries.delete(machineId)
-  commitStore(store)
-}
-
-export function clearMachineUpdates(queryClient: QueryClient, requestId?: string): void {
+export function clearMachineUpdates(
+  queryClient: QueryClient,
+  filter?: { machineId?: string; requestId?: string },
+): void {
   const store = getStore(queryClient)
   if (!store || store.entries.size === 0) return
-  if (requestId === undefined) {
+  if (!filter || (filter.machineId === undefined && filter.requestId === undefined)) {
     store.entries.clear()
     commitStore(store)
     return
   }
   let changed = false
   for (const [id, entry] of store.entries) {
-    if (entry.requestId === requestId && entry.phase === "pending") {
-      store.entries.delete(id)
-      changed = true
-    }
+    if (filter.machineId !== undefined && id !== filter.machineId) continue
+    if (filter.requestId !== undefined && (entry.requestId !== filter.requestId || entry.phase !== "pending")) continue
+    store.entries.delete(id)
+    changed = true
   }
   if (changed) commitStore(store)
 }
@@ -310,8 +290,8 @@ export function handleMachineUpdateStatus(
   if (event.phase !== "failed" && event.phase !== "rolled_back") return
   const store = getStore(queryClient, true)
   const current = store.entries.get(event.machineId)
-  const wasActive = current?.phase === "pending" || current?.phase === "accepted"
-  const reason = formatDaemonUpdateStatusMessage(event.code)
+  const wasActive = isMachineUpdateActive(current)
+  const reason = DAEMON_UPDATE_STATUS_MESSAGES[event.code]
   store.entries.set(event.machineId, {
     phase: "failed",
     requestId: current?.requestId ?? nextRequestId(),
@@ -322,7 +302,15 @@ export function handleMachineUpdateStatus(
   notifyFailureListeners(store, event.machineId, reason, wasActive)
 }
 
-function useMachineUpdateEntries(queryClient: QueryClient): ReadonlyMap<string, MachineUpdateEntry> {
+export function useMachineUpdateSync(
+  queryClient: QueryClient,
+  machines: readonly { id: string; daemonVersion?: string | null }[],
+  latestVersion: string | null | undefined,
+  options: {
+    enabled: boolean
+    onFailure?: FailureListener
+  },
+): ReadonlyMap<string, MachineUpdateEntry> {
   const subscribe = useCallback((onStoreChange: () => void) => {
     const store = getStore(queryClient, true)
     store.listeners.add(onStoreChange)
@@ -334,24 +322,10 @@ function useMachineUpdateEntries(queryClient: QueryClient): ReadonlyMap<string, 
     }
   }, [queryClient])
   const getSnapshot = useCallback(() => getMachineUpdateSnapshot(queryClient), [queryClient])
-  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_MAP)
-}
-
-export function useMachineUpdateSync(
-  queryClient: QueryClient,
-  machines: readonly { id: string; daemonVersion?: string | null }[],
-  latestVersion: string | null | undefined,
-  options?: {
-    enabled?: boolean
-    onFailure?: (machineId: string, reason: string, wasActive: boolean) => void
-  },
-): ReadonlyMap<string, MachineUpdateEntry> {
-  const entries = useMachineUpdateEntries(queryClient)
-  const enabled = options?.enabled ?? true
-  const onFailure = options?.onFailure
+  const entries = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_MAP)
+  const { enabled, onFailure } = options
   useEffect(() => {
-    if (!enabled) return
-    reconcileMachineUpdates(queryClient, machines, latestVersion)
+    if (enabled) reconcileMachineUpdates(queryClient, machines, latestVersion)
   }, [enabled, latestVersion, machines, queryClient])
   useEffect(() => {
     if (!onFailure) return

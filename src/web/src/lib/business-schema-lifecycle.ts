@@ -557,6 +557,9 @@ export function attachDocumentUpdateSignals(onFocusCheck: () => void): { schedul
     }),
     addListener(currentWindow(), "pagehide", () => { if (!disposed) noteHiddenOrSuspended() }),
     addListener(currentWindow(), "pageshow", () => { if (!disposed && isVisible()) markDocumentResumed() }),
+    addListener(currentWindow(), "online", () => {
+      if (!disposed && isVisible() && isCurrentBusinessDocument() && resumedAt !== null && !interactedSinceResume) resumedAt = Date.now()
+    }),
     ...INTERACTION_EVENTS.map(type => addListener(currentWindow(), type, markUserInteracted, { capture: true, passive: true })),
     addListener(currentWindow(), "error", event => {
       if (disposed || !isCurrentBusinessDocument()) return

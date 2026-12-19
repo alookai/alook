@@ -419,8 +419,8 @@ describe("community shell navigation strategy", () => {
     expect(navigate("/c/me?__alook_schema_update=25:next", "default").matched.route).toBeUndefined()
   })
 
-  it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on redirected/4xx/5xx/offline/timeout", async () => {
-    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" | "redirected" = "online"
+  it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on 4xx/5xx/offline/timeout", async () => {
+    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
     const opaqueRedirect = new Response(null, { status: 200 })
     Object.defineProperty(opaqueRedirect, "type", { value: "opaqueredirect" })
     const { network, cachePut, navigate } = await setupNavigationWorker(async (input, init) => {
@@ -432,11 +432,6 @@ describe("community shell navigation strategy", () => {
       if (mode === "404") return new Response("Not Found", { status: 404 })
       if (mode === "502") return new Response("Bad Gateway", { status: 502 })
       if (mode === "opaqueredirect") return opaqueRedirect
-      if (mode === "redirected") {
-        const res = new Response("<main>redirected</main>", { status: 200 })
-        Object.defineProperty(res, "redirected", { value: true })
-        return res
-      }
       if (mode === "timeout") {
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
@@ -457,7 +452,7 @@ describe("community shell navigation strategy", () => {
     mode = "opaqueredirect"
     expect(await runReload("reload")).toBe(opaqueRedirect)
 
-    for (const failure of ["offline", "404", "502", "redirected"] as const) {
+    for (const failure of ["offline", "404", "502"] as const) {
       mode = failure
       expect(await (await runReload("reload")).text(), failure).toBe("<main>precached-shell</main>")
     }

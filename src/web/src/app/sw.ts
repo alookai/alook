@@ -68,11 +68,11 @@ serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, s
 const navigation = new NavigationRoute(async options => {
   const cacheMode = options.request.cache
   if (cacheMode !== "reload" && cacheMode !== "no-cache") return shellHandler(options)
-  const controller = typeof AbortController === "function" ? new AbortController() : null
+  const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      controller?.abort()
+      controller.abort()
       reject(new DOMException("Navigation timed out", "AbortError"))
     }, RELOAD_NAVIGATION_TIMEOUT_MS)
   })
@@ -82,12 +82,8 @@ const navigation = new NavigationRoute(async options => {
       credentials: "same-origin",
       redirect: "manual",
     })
-    const response = await Promise.race([
-      fetch(reloadRequest, controller ? { signal: controller.signal } : undefined),
-      timeout,
-    ])
-    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return response
-    if (!response.redirected && response.status < 400) return response
+    const response = await Promise.race([fetch(reloadRequest, { signal: controller.signal }), timeout])
+    if (response.type === "opaqueredirect" || (response.status >= 200 && response.status < 400)) return response
     return await serwist.matchPrecache(shellUrl) ?? response
   } catch (error) {
     const cached = await serwist.matchPrecache(shellUrl)

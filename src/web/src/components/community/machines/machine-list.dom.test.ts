@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   fetchLatestDaemonVersion: vi.fn(),
   machinesLoading: { current: false },
+  machinesComplete: { current: undefined as boolean | undefined },
+  machinesObserved: { current: undefined as boolean | undefined },
   capacityPending: { current: false },
   machinesError: { current: false },
   retryMachines: vi.fn(),
@@ -154,7 +156,22 @@ vi.mock("./machine-refresh-dialog", () => ({
 vi.mock("./pair-machine-sheet", () => ({ PairMachineSheet: ({ open, onLimitReached }: { open: boolean; onLimitReached: () => void }) => open ? React.createElement("button", { "data-testid": "test-pair-sheet", onClick: onLimitReached }, "Simulate server limit") : null }))
 vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await importOriginal<typeof import("@/hooks/community/use-machines")>(),
   machinesQueryFn: mocks.query,
-  useMachines: () => ({ machines: mocks.machines.current, isLoading: mocks.machinesLoading.current, isPending: mocks.machinesLoading.current, isError: mocks.machinesError.current, isFetching: false, capacityPending: mocks.capacityPending.current, refetch: mocks.retryMachines, data: mocks.machinesError.current ? undefined : { machineCapacity: mocks.capacityPending.current ? undefined : mocks.capacity.current } }),
+  useMachines: () => ({
+    machines: mocks.machines.current,
+    isLoading: mocks.machinesLoading.current,
+    isPending: mocks.machinesLoading.current,
+    isError: mocks.machinesError.current,
+    isFetching: false,
+    capacityPending: mocks.capacityPending.current,
+    refetch: mocks.retryMachines,
+    data: mocks.machinesError.current
+      ? undefined
+      : {
+          machineCapacity: mocks.capacityPending.current ? undefined : mocks.capacity.current,
+          ...(mocks.machinesComplete.current !== undefined ? { complete: mocks.machinesComplete.current } : {}),
+          ...(mocks.machinesObserved.current !== undefined ? { observed: mocks.machinesObserved.current } : {}),
+        },
+  }),
 }))
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
@@ -197,6 +214,8 @@ describe("SSR mobile Back footprint", () => {
   it("keeps reconnect and URL cleanup dormant until the target is committed", () => {
     mocks.machines.current = [machine()]
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.replace.mockClear()
@@ -254,6 +273,8 @@ describe("machine daemon update UI", () => {
     })
     mocks.capacityPending.current = false
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.machines.current = []
     mocks.tauri.current = false
@@ -579,6 +600,8 @@ describe("machine daemon update UI", () => {
     mocks.toastError.mockReset()
     mocks.machines.current = [machine()]
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
@@ -608,6 +631,8 @@ describe("machine daemon update UI", () => {
   it("fetches runtime latest-versions for manual-only online machines on /c/me/machines", async () => {
     mocks.apiFetch.mockReset()
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
@@ -649,6 +674,8 @@ describe("machine daemon update UI", () => {
     mocks.toastSuccess.mockReset()
     mocks.toastError.mockReset()
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
@@ -717,6 +744,8 @@ describe("machine daemon update UI", () => {
     localStorage.clear()
     mocks.apiFetch.mockReset()
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
@@ -758,6 +787,8 @@ describe("machine daemon update UI", () => {
     const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
     mocks.machines.current = []
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     try {
@@ -787,6 +818,8 @@ describe("machine daemon update UI", () => {
     mocks.toastError.mockReset()
     mocks.machines.current = [machine({ id: "machine-u1", daemonVersion: "0.1.7" })]
     mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
@@ -811,7 +844,7 @@ describe("machine daemon update UI", () => {
       view.unmount()
       view = mount()
       expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
-      clearMachineUpdates(owner.client, railReq)
+      clearMachineUpdates(owner.client, { requestId: railReq })
       await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
 
       // 3. Machines-started update writes into shared store AND WS failure arriving before POST 200 stays failed without false success toast (P1-6 + P1-7).
@@ -850,6 +883,62 @@ describe("machine daemon update UI", () => {
       ))
       view.unmount()
     } finally {
+      clearMachineUpdates(owner.client)
+      owner.client.clear()
+    }
+  })
+
+  it("does not wipe an active Rail-initiated update while MachineList is loading or receives an incomplete/unobserved snapshot (P1-R3-1)", async () => {
+    const {
+      beginMachineUpdates,
+      clearMachineUpdates,
+      getMachineUpdateSnapshot,
+      settleMachineUpdates,
+    } = await import("@/lib/community/ws/machine-update-status-events")
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+
+    const owner = await createCommunityQueryOwner()
+    try {
+      const req = beginMachineUpdates(owner.client, [{ id: "machine-u1", daemonVersion: "0.1.7" }])
+      settleMachineUpdates(owner.client, req, ["machine-u1"], [])
+
+      const element = () => React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      )
+
+      // 1. Loading (isPending: true, empty list) must not wipe active store entry.
+      mocks.machines.current = []
+      mocks.machinesLoading.current = true
+      const view = renderNative(element())
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("accepted")
+
+      // 2. Incomplete snapshot (complete: false, empty list) must not wipe active store entry.
+      mocks.machinesLoading.current = false
+      mocks.machinesComplete.current = false
+      view.rerender(element())
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("accepted")
+
+      // 3. Unobserved restored snapshot (observed: false, empty list) must not wipe active store entry.
+      mocks.machinesComplete.current = true
+      mocks.machinesObserved.current = false
+      view.rerender(element())
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("accepted")
+
+      // 4. Once qualified live data arrives, MachineCard is immediately locked in Updating….
+      mocks.machinesObserved.current = true
+      mocks.machines.current = [machine({ id: "machine-u1", daemonVersion: "0.1.7" })]
+      view.rerender(element())
+      expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
+      expect(view.getByRole("button", { name: "Updating…" })).toBeDisabled()
+      view.unmount()
+    } finally {
+      mocks.machinesLoading.current = false
+      mocks.machinesComplete.current = undefined
+      mocks.machinesObserved.current = undefined
       clearMachineUpdates(owner.client)
       owner.client.clear()
     }

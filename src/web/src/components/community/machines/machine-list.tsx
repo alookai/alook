@@ -58,10 +58,11 @@ import {
 } from "@/lib/community/bots/runtime-updates"
 import {
   beginMachineUpdates,
-  clearMachineUpdate,
+  clearMachineUpdates,
   formatMachineUpdateRequestError,
   getMachineUpdateSnapshot,
-  isSelfUpdatableDaemonVersion,
+  isMachineUpdateActive,
+  isOnlineUpdatableMachine,
   isTimeoutError,
   latestDaemonVersionQueryOptions,
   MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
@@ -87,9 +88,7 @@ export function canUpdateMachine(
   latestVersion: string | null,
   controllerMode: AlookMode,
 ): boolean {
-  return controllerMode !== "dev"
-    && isPresenceOnline(machine.status)
-    && isSelfUpdatableDaemonVersion(machine.daemonVersion, latestVersion)
+  return controllerMode !== "dev" && isOnlineUpdatableMachine(machine, latestVersion)
 }
 
 export function MachineUpdateDialog({
@@ -314,17 +313,18 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const onMachineUpdateFailure = useCallback((_machineId: string, reason: string, wasActive: boolean) => {
     if (wasActive) toast.error(reason)
   }, [])
+  const machinesQualified = !queryLoading
+    && !queryError
+    && machinesData !== undefined
+    && machinesData.complete !== false
+    && machinesData.observed !== false
   const updateEntries = useMachineUpdateSync(queryClient, machines, latestVersion, {
+    enabled: machinesQualified,
     onFailure: onMachineUpdateFailure,
   })
-  const isMachineUpdating = (machineId: string): boolean => {
-    const phase = updateEntries.get(machineId)?.phase
-    return phase === "pending" || phase === "accepted"
-  }
 
   const onConfirmUpdate = async (machine: MachineSummary) => {
-    const existingPhase = getMachineUpdateSnapshot(queryClient).get(machine.id)?.phase
-    if (pendingCommandsAtom.get().has(machine.id) || existingPhase === "pending" || existingPhase === "accepted") {
+    if (pendingCommandsAtom.get().has(machine.id) || isMachineUpdateActive(getMachineUpdateSnapshot(queryClient).get(machine.id))) {
       setConfirmUpdate(null)
       return
     }
@@ -341,18 +341,15 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         toast.success("Update requested — the machine will restart and reconnect")
       }
     } catch (error) {
-      if (timeoutSignal.aborted || isTimeoutError(error)) {
-        const reason = formatMachineUpdateRequestError(new DOMException("", "TimeoutError"))
-        settleMachineUpdates(queryClient, requestId, [], [machine.id], { [machine.id]: reason })
-        try { assert() } catch { return }
-        toast.error(reason)
+      const timedOut = timeoutSignal.aborted || isTimeoutError(error)
+      if (!timedOut && error instanceof DOMException && error.name === "AbortError") {
+        clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
         return
       }
-      if (error instanceof DOMException && error.name === "AbortError") {
-        clearMachineUpdate(queryClient, machine.id, requestId)
-        return
-      }
-      const reason = formatMachineUpdateRequestError(error, "Couldn't start the update")
+      const reason = formatMachineUpdateRequestError(
+        timedOut ? new DOMException("", "TimeoutError") : error,
+        "Couldn't start the update",
+      )
       settleMachineUpdates(queryClient, requestId, [], [machine.id], { [machine.id]: reason })
       try { assert() } catch { return }
       toast.error(reason)
@@ -360,8 +357,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   }
 
   const dispatchMachineCommand = async (machine: MachineSummary, kind: "stop" | "refresh") => {
-    const updatePhase = getMachineUpdateSnapshot(queryClient).get(machine.id)?.phase
-    if (!isPresenceOnline(machine.status) || pendingCommandsAtom.get().has(machine.id) || updatePhase === "pending" || updatePhase === "accepted") return
+    if (!isPresenceOnline(machine.status) || pendingCommandsAtom.get().has(machine.id) || isMachineUpdateActive(getMachineUpdateSnapshot(queryClient).get(machine.id))) return
     const assert = source.capture(), token = origin.begin().token
     assert()
     const wasSuppressed = kind === "stop" ? isLocalAutoRestartSuppressed(machine.id) : false
@@ -452,7 +448,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       ? () => setConfirmUpdate(m)
                       : undefined
                   }
-                  updating={isMachineUpdating(m.id)}
+                  updating={isMachineUpdateActive(updateEntries.get(m.id))}
                   latestRuntimeVersions={latestRuntimeVersions}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
                   onTriggerMachineRuntimeUpdates={triggerMachineRuntimeUpdates}

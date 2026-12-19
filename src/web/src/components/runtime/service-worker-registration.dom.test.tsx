@@ -737,6 +737,64 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
+  it("re-opens the resume window on online after >5s offline wake when uninteracted, but stays put if user already interacted", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const replace = stubLocation("https://alook.test/c/me")
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register: vi.fn(async () => ({})) } })
+    let offline = true
+    let liveBuild = "build-after-wifi-reconnect"
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (offline) throw new TypeError("Failed to fetch")
+      return versionJsonResponse(BUSINESS_SCHEMA_VERSION, liveBuild)
+    }))
+    sessionStorage.clear()
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+
+    // (a) Cold-open / wake offline >5s (+10s) with zero user interaction -> online -> immediately auto-reloads to N+1
+    const viewA = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(replace).not.toHaveBeenCalled()
+
+      offline = false
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(replace).toHaveBeenCalledOnce()
+      expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-after-wifi-reconnect`)
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+    } finally {
+      viewA.unmount()
+    }
+
+    // (b) Wake -> user interacts -> offline >5s (+10s) -> online -> discovers build but does NOT auto-reload
+    replace.mockClear()
+    sessionStorage.clear()
+    resetBusinessSchemaLifecycleForTests()
+    offline = true
+    liveBuild = "build-after-interaction-wifi"
+    const viewB = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("pointerdown"))
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      offline = false
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-after-interaction-wifi")
+      expect(replace).not.toHaveBeenCalled()
+    } finally {
+      viewB.unmount()
+      removeProbe()
+    }
+  })
+
   it("notifies auto-reload listeners AFTER unregistering when useAutoReloadBlocker deactivates or unmounts", async () => {
     const [{ useAutoReloadBlocker }, { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe, subscribeAutoReloadBlockerChanges }] = await Promise.all([
       import("@/hooks/use-auto-reload-blocker"),
