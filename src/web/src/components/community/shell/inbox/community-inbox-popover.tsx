@@ -95,8 +95,6 @@ const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 export type InboxTab = "unreads" | "pinned" | "marked"
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
-
-const expandedIdentityActionClassName = ""
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 function InboxIconAction({ children, className, compact, ...props }:
@@ -246,7 +244,7 @@ function UnreadDeckCard({
     <Badge
       variant="outline"
       style={INBOX_IDENTITY_STICKER_STYLE}
-      className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName)}
+      className={INBOX_IDENTITY_ACTION_CLASS_NAME}
       render={identityHref
         ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen} />
         : <button {...identityProps} type="button" onClick={onOpen} />}
@@ -507,6 +505,7 @@ function UnreadsTab({
     : (input: InboxUnreadMessagesInput) => {
     const flattened = flattenMessageItems(input.mentions.map(mention => mention.m).filter(message => message.type !== "system"), undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, true)
       .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+    const defaultExpandMemoryUpdate = input.channelType === "dm" && flattened.length > 0 && flattened.every((item) => Boolean(item.m.botMemoryUpdate))
     const mentionByMessageId = new Map(input.mentions.map(mention => [mention.m.id, mention]))
     return (
       <div data-testid={tid.inboxUnreadMessages(input.channelId)}>
@@ -552,6 +551,7 @@ function UnreadsTab({
                     onPreviewImage={input.onPreviewImage}
                     onPreviewAttachment={input.onPreviewAttachment}
                     onOpenPage={input.onOpenPage}
+                    defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
                     paddingTop={item.paddingTop}
                     paddingBottom={item.paddingBottom}
                     testId={mention ? tid.inboxMention(mention.id) : undefined} />
@@ -1246,7 +1246,7 @@ function MarkedDeckCard({
           <Badge
             variant={open ? "outline" : "ghost"}
             style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
-            className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+            className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, !open && "cursor-default px-0")}
             render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
           >
             {mk.serverId

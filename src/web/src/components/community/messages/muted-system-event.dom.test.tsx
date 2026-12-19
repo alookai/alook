@@ -367,7 +367,7 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
         section: "Red Lines",
         changes: [
           { op: "removed", text: "- **Old *rule***: legacy behavior" },
-          { op: "added", text: "- **UI review first**: check `/Users/gus/very/long/path/without/spaces.ts` before tests." },
+          { op: "added", text: "- **UI review first**: check `/workspace/alook/very/long/path/without/spaces.ts` before tests." },
         ],
       }],
       experiences: [{ path: "experiences/validation-and-ci-gates.md", op: "modified" }],
@@ -402,10 +402,61 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(rail?.textContent).not.toContain("**UI review first**")
     expect(rail?.textContent).toContain("validation-and-ci-gates.md")
     expect(rail?.textContent).toContain("updated")
-    const addedLineText = rail?.querySelector('li[data-memory-change-op="added"] span:last-child')
+    const addedLi = rail?.querySelector('li[data-memory-change-op="added"]')
+    const removedLi = rail?.querySelector('li[data-memory-change-op="removed"]')
+    expect(addedLi?.className).toContain("items-start")
+    expect(addedLi?.className).not.toContain("items-baseline")
+    expect(removedLi?.className).toContain("items-start")
+    expect(removedLi?.className).not.toContain("items-baseline")
+    const addedLineText = addedLi?.querySelector("span:last-child")
+    const removedLineText = removedLi?.querySelector("span:last-child")
+    expect(addedLineText?.className).toContain("line-clamp-2")
     expect(addedLineText?.className).toContain("wrap-anywhere")
     expect(addedLineText?.className).toContain("[&_code]:wrap-anywhere")
+    expect(addedLineText?.getAttribute("title")).toBe("UI review first: check /workspace/alook/very/long/path/without/spaces.ts before tests.")
+    expect(removedLineText?.className).toContain("line-clamp-2")
+    expect(removedLineText?.className).toContain("wrap-anywhere")
+    expect(removedLineText?.getAttribute("title")).toBe("Old *rule*: legacy behavior")
     unmount()
+
+    // defaultExpandMemoryUpdate=true expands on mount, respects manual collapse/re-expand, and reacts to prop flips before manual click.
+    const defaultExpandedRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...normalMsg, grouped: false }} defaultExpandMemoryUpdate />
+      </CommunityTestProvider>,
+    )
+    const expRow = defaultExpandedRender.container.querySelector('[data-private-system-event="memory"]')
+    const expTrigger = defaultExpandedRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+    expect(expRow?.getAttribute("data-memory-update-expanded")).toBe("true")
+    expect(expTrigger.getAttribute("aria-expanded")).toBe("true")
+    expect(defaultExpandedRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+
+    defaultExpandedRender.rerender(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...normalMsg, grouped: false }} defaultExpandMemoryUpdate={false} />
+      </CommunityTestProvider>,
+    )
+    expect(expRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+    expect(expTrigger.getAttribute("aria-expanded")).toBe("false")
+    expect(defaultExpandedRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+
+    defaultExpandedRender.rerender(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...normalMsg, grouped: false }} defaultExpandMemoryUpdate />
+      </CommunityTestProvider>,
+    )
+    expect(expRow?.getAttribute("data-memory-update-expanded")).toBe("true")
+
+    fireEvent.click(expTrigger)
+    expect(expRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+    expect(expTrigger.getAttribute("aria-expanded")).toBe("false")
+    expect(defaultExpandedRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+
+    fireEvent.click(expTrigger)
+    expect(expRow?.getAttribute("data-memory-update-expanded")).toBe("true")
+    expect(expTrigger.getAttribute("aria-expanded")).toBe("true")
+    expect(defaultExpandedRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+    defaultExpandedRender.unmount()
 
     // PII-hidden + Inbox hideAuthorName + truncated without sections fallback.
     const piiMsg = makeMemMsg("mem-sys-2", {

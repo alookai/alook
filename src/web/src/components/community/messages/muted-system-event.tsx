@@ -123,6 +123,12 @@ function stripLeadingMarkdownBullet(text: string): string {
 const EXPERIENCE_OP_LABELS = { added: "added", modified: "updated", deleted: "removed" } as const
 const INLINE_EDITORIAL_TOKEN_RE = /(\*\*(?!\s)(?:[^*]|\*(?!\*))+?\*\*|`[^`]+`)/g
 
+function stripInlineEditorialMarkers(text: string): string {
+  return text.replace(INLINE_EDITORIAL_TOKEN_RE, (token) =>
+    token.startsWith("**") ? token.slice(2, -2) : token.slice(1, -1),
+  )
+}
+
 function renderInlineEditorialText(text: string, muted = false): ReactNode {
   const parts: ReactNode[] = []
   INLINE_EDITORIAL_TOKEN_RE.lastIndex = 0
@@ -198,23 +204,24 @@ function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload 
                     <li
                       key={`${change.op}:${changeIndex}`}
                       data-memory-change-op={change.op}
-                      className="flex items-baseline gap-2 text-xs leading-relaxed"
+                      className="flex items-start gap-2 text-xs leading-relaxed"
                     >
                       <span
                         aria-hidden
                         className={
                           isRemoved
-                            ? "w-2.5 shrink-0 select-none font-mono text-xs text-muted-foreground/45"
-                            : "w-2.5 shrink-0 select-none font-mono text-xs text-foreground/55"
+                            ? "w-2.5 shrink-0 select-none font-mono text-muted-foreground/45"
+                            : "w-2.5 shrink-0 select-none font-mono text-foreground/55"
                         }
                       >
                         {isRemoved ? "−" : "+"}
                       </span>
                       <span
+                        title={stripInlineEditorialMarkers(display)}
                         className={
                           isRemoved
-                            ? "min-w-0 flex-1 wrap-anywhere text-muted-foreground/65 line-through decoration-muted-foreground/35 [&_code]:wrap-anywhere"
-                            : "min-w-0 flex-1 wrap-anywhere text-foreground/90 [&_code]:wrap-anywhere"
+                            ? "min-w-0 flex-1 line-clamp-2 wrap-anywhere text-muted-foreground/65 line-through decoration-muted-foreground/35 [&_code]:wrap-anywhere"
+                            : "min-w-0 flex-1 line-clamp-2 wrap-anywhere text-foreground/90 [&_code]:wrap-anywhere"
                         }
                       >
                         {renderInlineEditorialText(display, isRemoved)}
@@ -267,14 +274,17 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   event,
   avatarSize = 40,
   hideActorName = false,
+  defaultExpanded = false,
   onOpenProfile,
 }: {
   event: PrivateEventItem
   avatarSize?: number
   hideActorName?: boolean
+  defaultExpanded?: boolean
   onOpenProfile?: (name: string, e: React.MouseEvent, discriminator?: string) => void
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [overrideExpanded, setOverrideExpanded] = useState<boolean | null>(null)
+  const expanded = overrideExpanded ?? defaultExpanded
   const canonicalIdentity = useCanonicalCommunityIdentity(event.actorId)
   const source = (canonicalIdentity?.name?.trim() || event.source.trim())
   const summary = event.summary.trim()
@@ -310,7 +320,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
             type="button"
             data-slot="memory-update-trigger"
             aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
+            onClick={() => setOverrideExpanded((prev) => !(prev ?? defaultExpanded))}
             className="relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
           >
             <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />

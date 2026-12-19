@@ -68,7 +68,13 @@ export function InboxUnreadMessages({
     return [...ids]
   }, [channelId, channelType, continuation, messages, openForumPosts])
   const channels = useChannelsByIds(channelIds)
-  const isForumChannel = (channelType ?? channels.get(channelId)?.type) === "forum" && !continuation
+  const resolvedChannelType = channelType ?? channels.get(channelId)?.type
+  const isForumChannel = resolvedChannelType === "forum" && !continuation
+  const isDmChannel = resolvedChannelType === "dm"
+  const defaultExpandMemoryUpdate = isDmChannel
+    && (mentionsOnly || !query.loading)
+    && messages.length > 0
+    && messages.every((message) => Boolean(message.botMemoryUpdate))
   const profileIds = useMemo(() => {
     const ids = new Set<string>()
     for (const message of messages) {
@@ -283,6 +289,7 @@ export function InboxUnreadMessages({
                 onPreviewAttachment={onPreviewAttachment}
                 onOpenPage={onOpenPage}
                 resolveUserName={resolveUserName}
+                defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
                 paddingTop={item.paddingTop}
                 paddingBottom={item.paddingBottom} />
             })}

@@ -298,6 +298,7 @@ type MessageProps = {
   showQuickCopy?: boolean
   workspaceCwd?: string | null
   workAgentRuntime?: string | null
+  defaultExpandMemoryUpdate?: boolean
 }
 
 function useMessageRowView({
@@ -928,6 +929,7 @@ function MessageImpl(props: MessageProps) {
         event={mutedSystemEventFromMessage(props.m)}
         avatarSize={props.hideAvatar ? 0 : props.avatarSize}
         hideActorName={props.hideAuthorName}
+        defaultExpanded={props.defaultExpandMemoryUpdate}
         onOpenProfile={props.readOnly ? undefined : props.onOpenProfile}
       />
     )
