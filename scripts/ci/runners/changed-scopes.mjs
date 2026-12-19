@@ -367,7 +367,7 @@ function emptyJobs() {
     storybook_audit: false,
     test_linux: false,
     test_windows: false,
-    ui_e2e: false, ui_perf_budget: false,
+    ui_e2e: false, ui_perf_budget: false, update_gate: false,
   }
 }
 
@@ -586,6 +586,8 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     || (zone === "web" ? (suites.build_tasks.includes("@alook/web#build") || jobs.ui_perf_budget) : blogBuild))
   jobs.worker_build = workerZones.length > 0
   jobs.resizable_panels_compat = options.resizablePanelsChanged === true && !mainSmoke
+  jobs.update_gate = !mainSmoke && (full || paths.some((path) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path)
+    && manifest.ui.update_gate_prefixes.some((prefix) => path.startsWith(prefix))))
 
   const basePlan = {
     schema_version: manifest.schema_version,
@@ -664,7 +666,7 @@ export function validateExecutionPlan(plan, options = {}) {
     if (JSON.stringify(plan.ui.specs) !== JSON.stringify(expectedUi)
       || sourcePlan.full || stablePlanJson(plan.packages) !== stablePlanJson(sourcePlan.packages)
       || !plan.jobs.test_linux || plan.jobs.static_checks || plan.jobs.storybook_audit || plan.jobs.test_windows
-      || plan.jobs.e2e || plan.jobs.resizable_panels_compat
+      || plan.jobs.e2e || plan.jobs.resizable_panels_compat || plan.jobs.update_gate
       || plan.jobs.ui_e2e !== (expectedUi.length > 0) || plan.jobs.ui_perf_budget !== (expectedUi.length > 0) || plan.jobs.merge_reports !== (expectedUi.length > 0)) {
       throw new Error("main smoke jobs must execute the complete selected behavior checks")
     }
@@ -793,6 +795,7 @@ export function projectPlan(plan) {
     run_ui_e2e: String(plan.jobs.ui_e2e),
     run_ui_perf_budget: String(plan.jobs.ui_perf_budget),
     run_resizable_panels_compat: String(plan.jobs.resizable_panels_compat),
+    run_update_gate: String(plan.jobs.update_gate),
     run_rust: String(plan.jobs.rust),
     run_knip: String(plan.suites.knip.length > 0),
     run_app_packed_artifact: String(plan.jobs.app_packed_artifact),

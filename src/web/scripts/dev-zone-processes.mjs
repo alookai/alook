@@ -24,9 +24,9 @@ export function resolveWorkerEndpoints(portOffset = 0, { mainPersistTo, blogPers
       inspectorPort: 9231 + offset,
       persistTo: blogState,
     }),
-    api: Object.freeze({
-      port: 8791 + offset,
-      inspectorPort: 9233 + offset,
+    ws: Object.freeze({
+      port: 8789 + offset,
+      inspectorPort: 9230 + offset,
       persistTo: mainState,
     }),
   })
@@ -168,7 +168,7 @@ export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, pare
   }
 }
 
-export function createDevZoneRouterConfig(parentDir = tmpdir()) {
+export function createDevZoneRouterConfig(parentDir = tmpdir(), fallbackService = "alook-web") {
   const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-router-"))
   const entryPath = resolve(dir, "router.mjs")
   const configPath = resolve(dir, "wrangler.toml")
@@ -200,7 +200,7 @@ export function createDevZoneRouterConfig(parentDir = tmpdir()) {
       "",
       "[[services]]",
       'binding = "WEB_WORKER"',
-      'service = "alook-web"',
+      `service = ${JSON.stringify(fallbackService)}`,
       "",
       "[[services]]",
       'binding = "API_WORKER"',
@@ -616,27 +616,14 @@ export function phaseCommandDigest(command) {
   return createHash("sha256").update(JSON.stringify(command)).digest("hex")
 }
 
-export function phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot) {
-  const persistTo = resolve(runtimeRoot, "src/web/.wrangler/state")
-  return [
-    {
-      label: "stable WS/queue",
-      command: process.execPath,
-      args: exactWorkerDevArgs(wranglerEntry, ["../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"], {
-        port: 8789,
-        inspectorPort: 9230,
-        persistTo,
-      }),
-    },
-    {
-      label: "stable API",
-      command: process.execPath,
-      args: exactWorkerDevArgs(wranglerEntry, ["../api/wrangler.toml"], {
-        ...LOCAL_WORKER_ENDPOINTS.api,
-        persistTo,
-      }),
-    },
-  ]
+const statePath = (runtimeRoot, endpoint) => ({ ...endpoint, persistTo: resolve(runtimeRoot, "src/web", endpoint.persistTo) })
+
+export function phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot, { routerConfigPath, apiConfigPath = "../api/wrangler.toml", endpoints = LOCAL_WORKER_ENDPOINTS }) {
+  return [{
+    label: "stable API/WS/queue",
+    command: process.execPath,
+    args: exactWorkerDevArgs(wranglerEntry, [routerConfigPath, apiConfigPath, "../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"], statePath(runtimeRoot, endpoints.ws)),
+  }]
 }
 
 export function resolveZoneIngressBackends({ workerMode, devZoneRouter, manifest, zoneBackends }) {
@@ -645,7 +632,7 @@ export function resolveZoneIngressBackends({ workerMode, devZoneRouter, manifest
     return {
       main: zoneBackends.main,
       blog: zoneBackends.blog,
-      api: zoneBackends.api,
+      api: { ...zoneBackends.api, headers: { [DEV_ZONE_HEADER]: "api" } },
     }
   }
   if (devZoneRouter) {
@@ -661,7 +648,7 @@ export function resolveZoneIngressBackends({ workerMode, devZoneRouter, manifest
   }
 }
 
-export function phaseWorkerDefinitions(manifest, releaseName, wranglerEntry, runtimeRoot) {
+export function phaseWorkerDefinitions(manifest, releaseName, wranglerEntry, runtimeRoot, endpoints = LOCAL_WORKER_ENDPOINTS) {
   if (!PUBLIC_STATIC_RELEASES.includes(releaseName)) throw new Error("Unknown public static QA release")
   const release = manifest.releases[releaseName]
   return ["main", "blog"].map(zone => ({
@@ -669,6 +656,6 @@ export function phaseWorkerDefinitions(manifest, releaseName, wranglerEntry, run
     command: process.execPath,
     args: exactWorkerDevArgs(wranglerEntry,
       [resolve(release.root, zone === "main" ? "src/web/wrangler.toml" : "src/web/blog/wrangler.toml")],
-      { ...LOCAL_WORKER_ENDPOINTS[zone], persistTo: resolve(runtimeRoot, zone === "main" ? "src/web/.wrangler/state" : "src/web/blog/.wrangler/state") }),
+      statePath(runtimeRoot, endpoints[zone])),
   }))
 }

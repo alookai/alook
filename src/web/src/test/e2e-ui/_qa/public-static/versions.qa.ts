@@ -1,4 +1,5 @@
-import { expect, test } from "../../_fixtures/case-fixture"
+import type { Page, Request, TestInfo } from "@playwright/test"
+import { expect, test, type CaseActors, type CaseResources } from "../../_fixtures/case-fixture"
 import { createHash } from "node:crypto"
 import { composerEditable, gotoAfterUserWsAuth } from "../../_fixtures/actions"
 import { proxyCommunityWebSockets } from "../../_fixtures/community-ws-proxy"
@@ -83,7 +84,7 @@ test("real legacy N page adopts the verified same-protocol Nplus1 build without 
   const delta = releaseDelta(releaseAssets("N"), releaseAssets("Nplus1"))
   expect(delta.added.length + delta.deleted.length + delta.changed.length).toBeGreaterThan(0)
   const unexpectedSends: string[] = []
-  const onRequest = (request: import("@playwright/test").Request) => {
+  const onRequest = (request: Request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === `/api/community/channels/${business.channelId}/messages`) unexpectedSends.push(request.method())
   }
   business.context.on("request", onRequest)
@@ -169,7 +170,7 @@ test("modern two-build pair preserves unsent attachment in a visible dirty tab w
   test.skip(!initialBuild, "Requires a modern build-stamped N release in the dual-release QA manifest")
   expect(initialBuild).toBe(from.mainBuildId)
 
-  const probeWorker = (page: import("@playwright/test").Page) => page.evaluate(() => new Promise<{ schemaVersion: number; buildId?: string } | null>(resolve => {
+  const probeWorker = (page: Page) => page.evaluate(() => new Promise<{ schemaVersion: number; buildId?: string } | null>(resolve => {
     const controller = navigator.serviceWorker.controller
     if (!controller) { resolve(null); return }
     const channel = new MessageChannel()
@@ -263,4 +264,149 @@ test("modern two-build pair preserves unsent attachment in a visible dirty tab w
   })
   await cleanTab.close()
   await phase.close()
+})
+
+const webBuild = (page: Page) => page.locator('meta[name="alook-web-build"]')
+
+async function updateGateCase(caseActors: (roles: ["alice"]) => Promise<CaseActors>, caseResources: CaseResources, testInfo: TestInfo) {
+  test.slow()
+  const phase = createQaPhaseOwner(caseResources, testInfo)
+  await phase.switchTo("N")
+  const { N: from, Nplus1: to } = requiredQaManifest().releases
+  const actors = await caseActors(["alice"])
+  const serverId = await actors.seed.seedServer("alice", `update-gate-${Date.now()}`)
+  const channels = [await actors.seed.seedChannel("alice", serverId, "draft"), await actors.seed.seedChannel("alice", serverId, "view")]
+  const channelUrl = (index: 0 | 1) => `${WEB_URL}/c/channels/${serverId}/${channels[index]}`
+  const open = async (natural: boolean) => {
+    const { page, context } = natural ? await actors.asNaturalUser("alice", { width: 1280, height: 900 }) : await actors.asUser("alice")
+    await context.addInitScript(() => new MutationObserver(() => {
+      if (document.body?.innerText.includes("Try again")) sessionStorage.setItem("update-gate:try-again", "seen")
+    }).observe(document, { childList: true, subtree: true, characterData: true }))
+    await proxyCommunityWebSockets(context)
+    await gotoAfterUserWsAuth(page, channelUrl(0))
+    await rootWorker(page)
+    await expect(webBuild(page)).toHaveAttribute("content", from.mainBuildId)
+    return { page, context }
+  }
+  const expectNoTryAgain = async (page: Page) => expect(await page.evaluate(() => sessionStorage.getItem("update-gate:try-again"))).toBeNull()
+  const draftKey = `c-composer-draft:${actors.userId("alice")}:${serverId}/${channels[0]}`
+  return { phase, from, to, channelUrl, draftKey, open, expectNoTryAgain }
+}
+
+test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs land on Nplus1 with the leftover draft byte-identical", async ({ caseActors, caseResources }, testInfo) => {
+  const gate = await updateGateCase(caseActors, caseResources, testInfo)
+  const { page, context } = await gate.open(true)
+  const requests: Array<{ request: Request; beforeDcl: boolean }> = []
+  let domContentLoaded = false
+  const onRequest = (request: Request) => { requests.push({ request, beforeDcl: !domContentLoaded }) }
+  context.on("request", onRequest)
+  page.once("domcontentloaded", () => { domContentLoaded = true })
+  const warm = await page.goto(gate.channelUrl(0), { waitUntil: "domcontentloaded" })
+  context.off("request", onRequest)
+  expect(warm?.fromServiceWorker()).toBe(true)
+  const warmNetwork: string[] = []
+  for (const { request, beforeDcl } of requests) {
+    if (!beforeDcl || (request.url() !== gate.channelUrl(0) && !/^\/(?:_next\/static|community-shell)\//.test(new URL(request.url()).pathname))) continue
+    if (request.serviceWorker() || !(await request.response())?.fromServiceWorker()) warmNetwork.push(request.url())
+  }
+  expect(warmNetwork).toEqual([])
+  const warmTiming = await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).domContentLoadedEventEnd)
+
+  const editable = composerEditable(page)
+  await editable.click()
+  await page.keyboard.type("leftover draft across deploy")
+  const readDraft = (target: Page) => target.evaluate(key => localStorage.getItem(key), gate.draftKey)
+  await expect.poll(() => readDraft(page)).toContain("leftover draft across deploy")
+  await page.goto(gate.channelUrl(1))
+  const draft = await readDraft(page)
+  const cold = await context.newPage()
+  await cold.goto("about:blank")
+  await cold.bringToFront()
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden")
+  await gate.phase.switchTo("Nplus1")
+  const settledWorkerBuild = () => page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration()
+    const active = registration?.active
+    if (!active || active.state !== "activated" || registration.installing || registration.waiting) return null
+    const channel = new MessageChannel()
+    return new Promise<string | null>(resolve => {
+      setTimeout(() => resolve(null), 1_000)
+      channel.port1.onmessage = event => resolve(event.data?.buildId ?? null)
+      active.postMessage({ type: "alook:worker-version" }, [channel.port2])
+    })
+  })
+  await expect.poll(settledWorkerBuild, { timeout: 15_000 }).toBe(gate.to.mainBuildId)
+
+  await cold.goto(gate.channelUrl(0))
+  await expect(webBuild(cold)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 15_000 })
+  await expect(composerEditable(cold)).toContainText("leftover draft across deploy")
+  await page.bringToFront()
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible")
+  await expect(webBuild(page)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 15_000 })
+  expect(await readDraft(page)).toBe(draft)
+  expect(await readDraft(cold)).toBe(draft)
+  await gate.expectNoTryAgain(page)
+  await gate.expectNoTryAgain(cold)
+  await attachQa(testInfo, "update-gate-instant-open-and-resume", { warmTiming, warmNetwork, draftSha256: createHash("sha256").update(draft!).digest("hex"), from: gate.from.mainBuildId, to: gate.to.mainBuildId })
+  await gate.phase.close()
+})
+
+test("@update-gate explicit reload lands on Nplus1 in one navigation", async ({ caseActors, caseResources }, testInfo) => {
+  const gate = await updateGateCase(caseActors, caseResources, testInfo)
+  const { page } = await gate.open(false)
+  await gate.phase.switchTo("Nplus1")
+  let mainFrameNavigations = 0
+  page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) mainFrameNavigations += 1 })
+  await page.reload()
+  expect(await page.evaluate(() => document.querySelector('meta[name="alook-web-build"]')?.getAttribute("content"))).toBe(gate.to.mainBuildId)
+  await expect(page.getByTestId(tid.userSettingsOpen)).toBeVisible()
+  expect(await page.evaluate(() => [location.href, (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type])).toEqual([gate.channelUrl(0), "reload"])
+  expect(mainFrameNavigations).toBe(1)
+  await gate.expectNoTryAgain(page)
+  await gate.phase.close()
+})
+
+test("@update-gate a deleted N lazy chunk recovers onto Nplus1 without a Try again dead-end", async ({ caseActors, caseResources }, testInfo) => {
+  const gate = await updateGateCase(caseActors, caseResources, testInfo)
+  const { page, context } = await gate.open(false)
+  await gate.phase.switchTo("Nplus1")
+  const missingChunks: string[] = []
+  context.on("response", response => { if (response.status() === 404 && new URL(response.url()).pathname.startsWith("/_next/static/chunks/")) missingChunks.push(response.url()) })
+  await page.getByTestId(tid.userSettingsOpen).click()
+  const reload = page.getByRole("button", { name: "Reload", exact: true })
+  await expect.poll(async () => {
+    if (await reload.isVisible()) await reload.click()
+    return webBuild(page).getAttribute("content").catch(() => null)
+  }, { timeout: 20_000 }).toBe(gate.to.mainBuildId)
+  await page.getByTestId(tid.userSettingsOpen).click()
+  await expect(page.getByTestId(tid.settingsTab("advanced"))).toBeVisible()
+  expect(missingChunks.length).toBeGreaterThan(0)
+  await gate.expectNoTryAgain(page)
+  await attachQa(testInfo, "update-gate-stale-lazy-chunk", { missingChunks })
+  await gate.phase.close()
+})
+
+test("@update-gate offline Reload in the app update panel navigates instead of silently resetting", async ({ caseActors, caseResources }, testInfo) => {
+  const gate = await updateGateCase(caseActors, caseResources, testInfo)
+  const { page, context } = await gate.open(false)
+  await composerEditable(page).click()
+  await page.keyboard.type("draft keeps the page from auto-updating")
+  await gate.phase.switchTo("Nplus1")
+  const badge = page.getByTestId(tid.daemonUpdateBadge)
+  await expect.poll(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    return badge.isVisible()
+  }, { timeout: 30_000 }).toBe(true)
+  await badge.click()
+  await context.setOffline(true)
+  const navigated = page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: 10_000 })
+  await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click()
+  await navigated
+  const retry = page.getByRole("button", { name: "Retry", exact: true })
+  await expect(retry.or(composerEditable(page))).toBeVisible()
+  await context.setOffline(false)
+  if (await retry.isVisible()) await retry.click()
+  await expect(composerEditable(page)).toContainText("draft keeps the page from auto-updating")
+  await gate.expectNoTryAgain(page)
+  await gate.phase.close()
 })

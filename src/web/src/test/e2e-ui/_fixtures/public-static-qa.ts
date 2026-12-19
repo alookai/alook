@@ -133,9 +133,9 @@ export function createQaPhaseOwner(resources: CaseResources, testInfo: TestInfo)
   const command = async (to: ReleaseName, action: "switch" | "release") => {
     const receipt = read()
     if (action === "switch" && receipt.release === to) return
-    const remaining = resources.deadline - Date.now()
+    const deadline = Math.min(resources.deadline, Date.now() + 60_000), remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error("Phase operation exceeded the original case-owner deadline")
-    const request = { action, runId: manifest.runId, manifestDigest: manifest.digest, sequence: receipt.sequence + 1, from: receipt.release, to, caseId, deadline: resources.deadline }
+    const request = { action, runId: manifest.runId, manifestDigest: manifest.digest, sequence: receipt.sequence + 1, from: receipt.release, to, caseId, deadline }
     claimed = true
     writePhaseFile(requestPath, request)
     await expect.poll(() => {

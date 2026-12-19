@@ -9,7 +9,6 @@ import {
   createLocalApiWorkerConfig,
   createPortOffsetWorkerConfigs,
   exactWorkerDevArgs,
-  LOCAL_WORKER_ENDPOINTS,
   mainWorkerConfigPaths,
   resolveWorkerEndpoints,
   workerDevArgs,
@@ -201,16 +200,6 @@ const localApiWorkerConfig = devZoneRouter && !offsetWorkerConfigs
       envOverrides: apiEnvOverrides,
     })
   : undefined
-if (devZoneRouter) {
-  process.once("exit", () => devZoneRouter.cleanup())
-}
-if (offsetWorkerConfigs) {
-  process.once("exit", () => offsetWorkerConfigs.cleanup())
-}
-if (localApiWorkerConfig) {
-  process.once("exit", () => localApiWorkerConfig.cleanup())
-}
-
 const mainWorkerConfigs = mainWorkerConfigPaths({
   withWsDo,
   withApi: Boolean(devZoneRouter),
@@ -255,9 +244,18 @@ const backends = workerMode
       },
     ]
 
-const stableManifestBackends = manifest ? phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot) : []
+const manifestApiConfig = manifest
+  ? createLocalApiWorkerConfig({ apiDir: resolve(process.cwd(), "../api"), envOverrides: portOffset > 0 ? { BETTER_AUTH_URL: `http://localhost:${ingressPort}`, DEV_WS_DO_URL: `http://localhost:${ingressPort}`, ...apiEnvOverrides } : apiEnvOverrides })
+  : undefined
+const stableRouter = manifest ? createDevZoneRouterConfig(undefined, "alook-ws-do") : undefined
+const workerConfigs = [devZoneRouter, offsetWorkerConfigs, localApiWorkerConfig, manifestApiConfig, stableRouter]
+const cleanupWorkerConfigs = () => { for (const config of workerConfigs) config?.cleanup() }
+process.once("exit", cleanupWorkerConfigs)
+const stableManifestBackends = manifest
+  ? phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot, { routerConfigPath: stableRouter.configPath, apiConfigPath: manifestApiConfig?.configPath, endpoints: workerEndpoints })
+  : []
 const initialPhaseBackends = manifest
-  ? phaseWorkerDefinitions(manifest, manifest.defaultRelease, wranglerEntry, runtimeRoot)
+  ? phaseWorkerDefinitions(manifest, manifest.defaultRelease, wranglerEntry, runtimeRoot, workerEndpoints)
   : []
 const selectedBackends = manifest
   ? [...stableManifestBackends, ...initialPhaseBackends]
@@ -274,10 +272,10 @@ const ingress = createZoneIngress({
     workerMode,
     devZoneRouter: Boolean(devZoneRouter),
     manifest: Boolean(manifest),
-    zoneBackends,
+    zoneBackends: manifest ? { ...zoneBackends, api: { hostname: "127.0.0.1", port: workerEndpoints.ws.port } } : zoneBackends,
   }),
   phaseGate,
-  wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined,
+  wsBackend: manifest ? { hostname: "127.0.0.1", port: workerEndpoints.ws.port } : undefined,
 })
 
 function failPhase(error) {
@@ -293,7 +291,7 @@ async function phaseResponse(port, path, deadline) {
   if (remaining <= 0) throw new Error("Public static phase readiness exceeded its case deadline")
   return fetch(`http://127.0.0.1:${port}${path}`, {
     redirect: "manual", signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(Math.min(remaining, 3_000))]),
-    headers: { host: "localhost:3000", "x-forwarded-host": "localhost:3000", "x-forwarded-port": "3000", "x-forwarded-proto": "https" },
+    headers: { host: `localhost:${ingressPort}`, "x-forwarded-host": `localhost:${ingressPort}`, "x-forwarded-port": String(ingressPort), "x-forwarded-proto": "https" },
   })
 }
 
@@ -302,15 +300,15 @@ async function verifyRelease(name, deadline) {
   let lastError
   while (Date.now() < deadline) {
     try {
-      const main = await phaseResponse(3001, "/", deadline)
+      const main = await phaseResponse(workerEndpoints.main.port, "/", deadline)
       if (main.status !== 200 || !(main.headers.get("content-type") ?? "").includes("text/html")) throw new Error("Main phase document readiness did not match")
       await main.body?.cancel()
       assertLive(deadline)
-      const blog = await phaseResponse(3002, "/blog", deadline)
+      const blog = await phaseResponse(workerEndpoints.blog.port, "/blog", deadline)
       if (blog.status !== 200 || !(blog.headers.get("content-type") ?? "").includes("text/html")) throw new Error("Blog phase document readiness did not match")
       await blog.body?.cancel()
       assertLive(deadline)
-      const sw = await phaseResponse(3001, "/sw.js", deadline)
+      const sw = await phaseResponse(workerEndpoints.main.port, "/sw.js", deadline)
       if (sw.status !== 200 || createHash("sha256").update(Buffer.from(await sw.arrayBuffer())).digest("hex") !== release.swSha256) throw new Error("Served phase SW bytes do not match the bound release")
       assertLive(deadline)
       for (const [zone, buildId] of [["main", release.mainBuildId], ["blog", release.blogBuildId]]) {
@@ -318,7 +316,7 @@ async function verifyRelease(name, deadline) {
           const path = `${zone === "blog" ? "/blog-static" : ""}/_next/static/${buildId}/${helper}`
           const asset = release.assets.find(value => value.url === path && value.zone === zone)
           if (!asset) throw new Error(`Phase catalogue has no actual helper: ${path}`)
-          const response = await phaseResponse(zone === "main" ? 3001 : 3002, path, deadline)
+          const response = await phaseResponse(workerEndpoints[zone].port, path, deadline)
           const body = Buffer.from(await response.arrayBuffer())
           assertLive(deadline)
           if (response.status !== 200 || body.length !== asset.bytes || createHash("sha256").update(body).digest("hex") !== asset.sha256) throw new Error(`Phase helper bytes do not match: ${path}`)
@@ -371,7 +369,7 @@ async function pollPhase() {
     phaseGate.hold()
     await Promise.all(previous.map(stopPhaseChild))
     assertLive(command.deadline)
-    for (const definition of phaseWorkerDefinitions(manifest, command.to, wranglerEntry, runtimeRoot)) {
+    for (const definition of phaseWorkerDefinitions(manifest, command.to, wranglerEntry, runtimeRoot, workerEndpoints)) {
       assertLive(command.deadline)
       phaseChildren.push({ label: definition.label, child: spawnBackend(definition.label, definition.command, definition.args) })
     }
@@ -406,8 +404,7 @@ async function shutdown(exitCode = 0) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM")
   }
   try { await ingress.close() } catch (error) { console.error(error); exitCode = 1 }
-  devZoneRouter?.cleanup()
-  offsetWorkerConfigs?.cleanup()
+  cleanupWorkerConfigs()
   process.exitCode = exitCode
 }
 
@@ -430,8 +427,8 @@ try {
   assertLive()
   if (manifest) {
     await Promise.all([
-      waitForHttpOk("http://127.0.0.1:8789/health"),
-      waitForHttpOk(`http://127.0.0.1:${LOCAL_WORKER_ENDPOINTS.api.port}/api/health`),
+      waitForHttpOk(`http://127.0.0.1:${workerEndpoints.ws.port}/health`),
+      waitForHttpOk(`http://127.0.0.1:${workerEndpoints.ws.port}/api/health`, 60_000, { [DEV_ZONE_HEADER]: "api" }),
     ])
     assertLive()
     await verifyRelease(manifest.defaultRelease, Date.now() + 60_000)

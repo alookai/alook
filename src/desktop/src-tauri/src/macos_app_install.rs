@@ -476,6 +476,7 @@ fn ns_dict_string(dict: &NSDictionary, key: &str) -> Option<String> {
     Some(ns_str.to_string())
 }
 
+#[allow(clippy::disallowed_methods)]
 fn run_command_with_timeout(
     program: &str,
     args: &[&OsStr],

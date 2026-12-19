@@ -205,10 +205,11 @@ export function validateScopeManifest(manifest, options = {}) {
     }
   }
   const groups = manifest.ui.groups
-  if (!Array.isArray(manifest.ui.full_prefixes) || manifest.ui.full_prefixes.length === 0
-    || manifest.ui.full_prefixes.some((prefix) => typeof prefix !== "string"
+  for (const [label, prefixes] of [["full-scope", manifest.ui.full_prefixes], ["update-gate", manifest.ui.update_gate_prefixes]]) {
+    if (!Array.isArray(prefixes) || prefixes.length === 0 || prefixes.some((prefix) => typeof prefix !== "string"
       || !prefix.startsWith("src/") || prefix.includes("..") || prefix.includes("\\"))) {
-    throw new Error("UI full-scope prefixes must be repository source paths")
+      throw new Error(`UI ${label} prefixes must be repository source paths`)
+    }
   }
   if (!Array.isArray(groups) || new Set(groups.map((group) => group.name)).size !== groups.length) {
     throw new Error("UI feature group names must be unique")
