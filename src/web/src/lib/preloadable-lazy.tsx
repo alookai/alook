@@ -95,7 +95,6 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 }
 
 export type PreloadableLazyOptions = {
-  errorFallback?: (retry: () => void) => ReactNode
   silent?: boolean
   view?: typeof ViewRecovery
   label?: string
@@ -124,7 +123,6 @@ export function createPreloadableLazy<P extends object>(
     if (!active) return null
     if (options?.silent) return fallback?.() ?? null
     if (phase !== "failed") return loadControl.fallback ?? fallback?.() ?? null
-    if (options?.errorFallback) return options.errorFallback(retry)
     return <LazyFeedback
       control={loadControl}
       label={options?.label}

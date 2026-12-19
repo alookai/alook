@@ -23,19 +23,17 @@ describe("createPreloadableLazy", () => {
         return <div>{label}</div>
       }
     }).mockRejectedValueOnce(new Error("offline"))
-    const lazy = createPreloadableLazy(loader, undefined, {
-      errorFallback: retry => <button type="button" onClick={retry}>Retry</button>,
-    })
+    const lazy = createPreloadableLazy(loader)
     render(<><lazy.Component label="First" /><lazy.Component label="Second" /></>)
 
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(2))
     expect(loader).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]!)
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]!)
     await waitFor(() => {
       expect(screen.getByText("First")).toBeVisible()
       expect(screen.getByText("Second")).toBeVisible()
     })
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
     expect(loader).toHaveBeenCalledTimes(2)
   })
 
@@ -515,5 +513,28 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
     } finally {
       removeProbe()
     }
+  })
+
+  it("unregisters stale SW via reloadForLatestDocument on Reload even when control.reload is provided (cold-entry before QueryProvider mounts)", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-cold-entry-next" })
+    const rawReload = vi.fn()
+    const lazy = createPreloadableLazy(
+      () => Promise.reject(Object.assign(new Error("Loading chunk entry failed"), { name: "ChunkLoadError" })),
+      undefined,
+      { label: "the app" },
+    )
+    const view = render(<lazy.Component loadControl={{ reload: rawReload }} />)
+    const reloadButton = await screen.findByRole("button", { name: "Reload" })
+    expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+    expect(env.replace).not.toHaveBeenCalled()
+
+    fireEvent.click(reloadButton)
+    await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+    expect(env.unregister).toHaveBeenCalledOnce()
+    expect(rawReload).not.toHaveBeenCalled()
+    expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+      .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-entry-next`)
+    view.unmount()
   })
 })

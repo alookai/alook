@@ -128,28 +128,29 @@ describe("community-inbox-popover-lazy", () => {
       const { LazyInboxPopover } = await import("./community-inbox-popover-lazy")
       const onDismiss = vi.fn()
       const removeOutsideGuard = installInboxOutsideDismissGuard(document, onDismiss)
+      const renderInbox = () => render(
+        <UserBarExtensionSlot
+          active="inbox"
+          presentation="popup"
+          interactive={false}
+          onDismiss={onDismiss}
+          inbox={
+            <LazyInboxPopover
+              loadControl={{ dismiss: onDismiss }}
+              unreads={[]}
+              unreadDms={[]}
+              mentions={[]}
+              marked={[]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              onOpenThread={vi.fn()}
+            />
+          }
+        />,
+      )
 
       try {
-        const view = render(
-          <UserBarExtensionSlot
-            active="inbox"
-            presentation="popup"
-            interactive={false}
-            onDismiss={onDismiss}
-            inbox={
-              <LazyInboxPopover
-                loadControl={{ dismiss: onDismiss }}
-                unreads={[]}
-                unreadDms={[]}
-                mentions={[]}
-                marked={[]}
-                hasProjectedUnreads
-                hasProjectedMentions={false}
-                onOpenThread={vi.fn()}
-              />
-            }
-          />,
-        )
+        const view = renderInbox()
 
         const reloadButton = await screen.findByRole("button", { name: "Reload" })
         const statusCard = view.container.querySelector('[data-slot="inbox-load-status"]')
@@ -166,26 +167,7 @@ describe("community-inbox-popover-lazy", () => {
         // Same-build transient error still renders clickable framed Try again
         businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
         version = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
-        const view2 = render(
-          <UserBarExtensionSlot
-            active="inbox"
-            presentation="popup"
-            interactive={false}
-            onDismiss={onDismiss}
-            inbox={
-              <LazyInboxPopover
-                loadControl={{ dismiss: onDismiss }}
-                unreads={[]}
-                unreadDms={[]}
-                mentions={[]}
-                marked={[]}
-                hasProjectedUnreads
-                hasProjectedMentions={false}
-                onOpenThread={vi.fn()}
-              />
-            }
-          />,
-        )
+        const view2 = renderInbox()
         const retryButton = await screen.findByRole("button", { name: "Try again" })
         expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load Inbox.")
         fireEvent.pointerDown(retryButton)

@@ -39,8 +39,8 @@ export function LazyFeedback({ control, phase, retry, view: Recovery, label = "t
       ? "A newer version is available."
       : `Couldn't load ${label}.`
   const handleReload = () => {
-    if (control.reload) control.reload()
-    else void reloadForLatestDocument()
+    if (updateAvailable || !control.reload) void reloadForLatestDocument()
+    else control.reload()
   }
   if (control.reload) {
     const entry = (

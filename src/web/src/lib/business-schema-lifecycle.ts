@@ -46,12 +46,12 @@ export class BusinessSchemaMismatch extends Error {
 }
 
 const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
-const isUnfocused = () => typeof document !== "undefined" && (document.visibilityState === "hidden" || (typeof document.hasFocus === "function" && !document.hasFocus()))
+const hasDocumentFocus = () => typeof document === "undefined" || typeof document.hasFocus !== "function" || document.hasFocus()
 const currentOrigin = () => new URL(window.location.href).origin
 type AutoUpdateMode = "hidden" | "unfocused" | "foreground"
 const canAutoUpdateForMode = (mode: AutoUpdateMode) => isCurrentBusinessDocument()
   && isDocumentCleanForAutoUpdate()
-  && (mode === "foreground" || (mode === "unfocused" ? isUnfocused() : typeof document !== "undefined" && document.visibilityState === "hidden"))
+  && (mode === "foreground" || (mode === "unfocused" ? (!isVisible() || !hasDocumentFocus()) : !isVisible()))
 const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) => new Promise<T>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs)
   promise.then(v => { clearTimeout(timer); resolve(v) }, e => { clearTimeout(timer); reject(e) })
@@ -401,28 +401,27 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
 }
 
 export const maybeAutoUpdateHiddenDocument = (): boolean => maybeAutoUpdateDocument("hidden")
-export const maybeAutoUpdateUnfocusedDocument = (): boolean => maybeAutoUpdateDocument("unfocused")
 
 export function attachDocumentUpdateSignals(onFocusCheck: () => void): { scheduleUnfocusedUpdate: () => void; clearUnfocusedTimer: () => void; dispose: () => void } {
-  let disposed = false, blurredAt: number | null = null, blurTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false, blurredAt: number | null = isVisible() && !hasDocumentFocus() ? Date.now() : null, blurTimer: ReturnType<typeof setTimeout> | undefined
   const clearUnfocusedTimer = () => { if (blurTimer !== undefined) { clearTimeout(blurTimer); blurTimer = undefined } }
-  const isDocUnfocused = () => typeof document !== "undefined" && typeof document.hasFocus === "function" && !document.hasFocus()
   const scheduleUnfocusedUpdate = () => {
-    if (disposed || document.visibilityState === "hidden" || blurredAt === null || !isDocUnfocused()) return
+    if (disposed || !isVisible() || hasDocumentFocus()) return
+    blurredAt ??= Date.now()
     const available = businessSchemaLifecycle.get().availableBuildId
     if (!available || available === WEB_BUILD_ID) return
     const remaining = Math.max(0, UNFOCUSED_AUTO_UPDATE_DELAY_MS - (Date.now() - blurredAt))
     clearUnfocusedTimer()
     if (remaining === 0) { maybeAutoUpdateDocument("unfocused"); return }
-    blurTimer = setTimeout(() => { blurTimer = undefined; if (!disposed && blurredAt !== null && isDocUnfocused()) maybeAutoUpdateDocument("unfocused") }, remaining)
+    blurTimer = setTimeout(() => { blurTimer = undefined; if (!disposed && blurredAt !== null && !hasDocumentFocus()) maybeAutoUpdateDocument("unfocused") }, remaining)
   }
   const onFocus = () => { blurredAt = null; clearUnfocusedTimer(); onFocusCheck() }
-  const onBlur = () => { if (!disposed && document.visibilityState !== "hidden") { blurredAt = Date.now(); scheduleUnfocusedUpdate() } }
+  const onBlur = () => { if (!disposed && isVisible()) { blurredAt = Date.now(); scheduleUnfocusedUpdate() } }
   const onChunkError = (error: unknown) => { if (!disposed && isCurrentBusinessDocument() && isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true }) }
   const unsubs = [
     addListener(typeof window !== "undefined" ? window : undefined, "focus", onFocus),
     addListener(typeof window !== "undefined" ? window : undefined, "blur", onBlur),
-    addListener(typeof window !== "undefined" ? window : undefined, "error", event => { onChunkError((event as ErrorEvent).error) }),
+    addListener(typeof window !== "undefined" ? window : undefined, "error", event => { const e = event as ErrorEvent; onChunkError(e.error ?? e) }),
     addListener(typeof window !== "undefined" ? window : undefined, "unhandledrejection", event => { onChunkError((event as PromiseRejectionEvent).reason) }),
   ]
   return {

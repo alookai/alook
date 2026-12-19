@@ -3,11 +3,11 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { WEB_BUILD_ID } from "./web-build"
 import { businessUpdateMarker } from "./service-worker/business-upgrade"
 import {
+  attachDocumentUpdateSignals,
   businessSchemaLifecycle,
   discoverDocumentUpdate,
   isDocumentCleanForAutoUpdate,
   maybeAutoUpdateHiddenDocument,
-  maybeAutoUpdateUnfocusedDocument,
   noteAvailableDocumentBuild,
   registerAutoReloadBlocker,
   registerAutoReloadCleanlinessProbe,
@@ -678,28 +678,59 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       await discoverDocumentUpdate({ reloadIfClean: true })
       expect(h.replace).not.toHaveBeenCalled()
 
-      // 5. Unfocused Desktop window updates cleanly while visible, and aborts + re-registers SW if focused mid-unregister
+      // 5. Race A: concurrent passive discoverDocumentUpdate() + discoverDocumentUpdate({ reloadIfClean: true }) shares 1 fetch and still reloads
       h.storage.clear()
-      noteAvailableDocumentBuild("desktop-unfocused-v3")
-      expect(maybeAutoUpdateUnfocusedDocument()).toBe(false)
-      let releaseUnregister!: () => void
-      h.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) }))
-      h.setFocused(false)
-      expect(maybeAutoUpdateUnfocusedDocument()).toBe(true)
-      await vi.advanceTimersByTimeAsync(0)
-      h.setFocused(true)
-      releaseUnregister()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(h.replace).not.toHaveBeenCalled()
-      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
-
-      h.setFocused(false)
-      expect(maybeAutoUpdateUnfocusedDocument()).toBe(true)
+      h.replace.mockClear()
+      let resolveShared!: (res: Response) => void
+      const callsBeforeShared = h.fetchMock.mock.calls.length
+      h.fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveShared = resolve }))
+      const passive = discoverDocumentUpdate()
+      const active = discoverDocumentUpdate({ reloadIfClean: true })
+      expect(h.fetchMock.mock.calls.length).toBe(callsBeforeShared + 1)
+      resolveShared(new Response(JSON.stringify({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "same-schema-shared" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }))
+      await Promise.all([passive, active])
       await vi.advanceTimersByTimeAsync(0)
       expect(h.replace).toHaveBeenCalledOnce()
+      expect(new URL(h.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:same-schema-shared`)
       h.windowEvents.dispatchEvent(new Event("pagehide"))
 
-      // 6. Cross-schema bump escalates to schema update (retireOwners(true)), NOT same-schema reload
+      // 6. Unfocused Desktop window via attachDocumentUpdateSignals: mount-already-unfocused, hidden->visible wake, and mid-unregister focus cancel
+      h.storage.clear()
+      h.replace.mockClear()
+      h.setFocused(false)
+      const signals = attachDocumentUpdateSignals(vi.fn())
+      try {
+        // Mounted already unfocused: after 60s, scheduleUnfocusedUpdate triggers immediately (2nd overnight deploy path)
+        await vi.advanceTimersByTimeAsync(60_000)
+        noteAvailableDocumentBuild("desktop-unfocused-v3")
+        let releaseUnregister!: () => void
+        h.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) }))
+        signals.scheduleUnfocusedUpdate()
+        await vi.advanceTimersByTimeAsync(0)
+        h.setFocused(true)
+        releaseUnregister()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(h.replace).not.toHaveBeenCalled()
+        expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+
+        // hidden -> visible while unfocused: clearUnfocusedTimer resets blurredAt, scheduleUnfocusedUpdate re-arms 60s timer
+        h.setFocused(false)
+        signals.clearUnfocusedTimer()
+        signals.scheduleUnfocusedUpdate()
+        await vi.advanceTimersByTimeAsync(59_999)
+        expect(h.replace).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(h.replace).toHaveBeenCalledOnce()
+        h.windowEvents.dispatchEvent(new Event("pagehide"))
+      } finally {
+        signals.dispose()
+      }
+
+      // 7. Cross-schema bump escalates to schema update (retireOwners(true)), NOT same-schema reload
       h.replace.mockClear()
       h.storage.clear()
       retired.mockClear()
