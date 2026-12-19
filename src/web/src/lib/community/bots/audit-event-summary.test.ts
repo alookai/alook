@@ -62,7 +62,7 @@ describe("summarizeAuditEvent", () => {
     })).toBe("alook custom command")
     expect(summarizeAuditEvent({
       kind: "tool_call",
-      payload: { name: "Exec_Command", target: "cat /Users/gus/private.txt" },
+      payload: { name: "Exec_Command", target: "cat /Users/alice/private.txt" },
     })).toBe("exec_command")
   })
 
@@ -71,7 +71,7 @@ describe("summarizeAuditEvent", () => {
       kind: "thinking" as const,
       payload: {
         thinking: "private chain of thought",
-        path: "/Users/gus/secret.txt",
+        path: "/Users/alice/secret.txt",
         url: "https://private.example",
         error: "credential failed",
       },
