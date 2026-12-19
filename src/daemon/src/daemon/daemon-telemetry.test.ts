@@ -1017,4 +1017,45 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       cache: 1,
     });
   });
+
+  it("activeAgentIds returns only starting/running agents and working clones, omitting idle/stopping resident bots", () => {
+    const dir = mkdtempSync(join(tmpdir(), "daemon-telemetry-active-ids-"));
+    dirs.push(dir);
+    let manager: { liveAgentActivities: () => Array<{ agentId: string; state: "starting" | "running" | "stopping" | "idle" }> } | null = {
+      liveAgentActivities: () => [
+        { agentId: "bot-idle-resident", state: "idle" },
+        { agentId: "bot-stopping", state: "stopping" },
+        { agentId: "bot-starting", state: "starting" },
+        { agentId: "bot-running", state: "running" },
+      ],
+    };
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-active-ids" }),
+      isStopping: () => false,
+      getManager: () => manager as never,
+      getLocalClones: () => ({
+        workingCloneAgentIds: () => ["bot-running", "bot-clone-only"],
+      } as never),
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+
+    expect(telemetry.activeAgentIds()).toEqual(["bot-starting", "bot-running", "bot-clone-only"]);
+
+    manager = null;
+    expect(telemetry.activeAgentIds()).toEqual(["bot-running", "bot-clone-only"]);
+
+    const noClones = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-active-ids-no-clones" }),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+    expect(noClones.activeAgentIds()).toEqual([]);
+  });
 });

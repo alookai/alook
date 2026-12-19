@@ -897,6 +897,19 @@ describe("createDaemon — merge local clones working status and token usage int
 
     parentSession.finishTurn();
     await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("idle"));
+
+    // Verify WS reconnect once parent & all clones are idle omits idle resident parent from ready.runningAgents
+    const socketCountAfterIdle = sockets.length;
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketCountAfterIdle));
+    const idleReconnectedWs = currentWs();
+    await vi.waitFor(() => {
+      const readyAfterIdle = (idleReconnectedWs.sent as Array<{ type?: string; runningAgents?: string[] }>)
+        .filter((f) => f.type === "ready")
+        .at(-1);
+      expect(readyAfterIdle).toBeDefined();
+      expect(readyAfterIdle?.runningAgents).not.toContain("bot-parent");
+    });
   });
 
   it("returns parent cleanly to idle when a working clone is deleted, crashed, or stopped via agent:stop", async () => {

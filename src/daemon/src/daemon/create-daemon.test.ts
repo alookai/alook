@@ -2336,6 +2336,41 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     } finally { quota.resolve(null); await ctx.daemon.stop(); }
   });
 
+  it("omits idle persistent resident bots from quota-resend ready.runningAgents while preserving genuinely working bots", async () => {
+    let epoch = 0;
+    const reader = vi.fn(async () => ({
+      status: "available" as const,
+      sourceEpoch: `${++epoch}`.padStart(22, "0"),
+      freshForSeconds: 300,
+      limits: [],
+    }));
+    const ctx = await setup({ runtimeReport: [{ id: "claude", status: "healthy" }], providerQuotaReader: reader }, "claude");
+    const frames = () => ctx.sockets[0]!.sent.map((frame) => JSON.parse(frame));
+    const quotaReadys = () => frames().filter((frame) => frame.type === "ready" && Array.isArray(frame.providerQuotas) && frame.providerQuotas.length > 0);
+    try {
+      await vi.waitFor(() => expect(quotaReadys().length).toBeGreaterThanOrEqual(1));
+      ctx.wake("bot_1", 1);
+      ctx.wake("bot_2", 1);
+      await vi.waitFor(() => expect(ctx.sessions).toHaveLength(2));
+      await vi.waitFor(() => {
+        const running = new Set(frames().filter((f) => f.type === "agent_activity" && f.state === "running").map((f) => f.agentId));
+        expect(running.has("bot_1") && running.has("bot_2")).toBe(true);
+      });
+
+      const beforeIdleResends = quotaReadys().length;
+      await ctx.sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(quotaReadys().length).toBeGreaterThan(beforeIdleResends));
+      expect(quotaReadys().at(-1)?.runningAgents).toEqual(["bot_2"]);
+
+      const beforeSecondIdleResends = quotaReadys().length;
+      await ctx.sessions[1]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(quotaReadys().length).toBeGreaterThan(beforeSecondIdleResends));
+      expect(quotaReadys().at(-1)?.runningAgents).toEqual([]);
+    } finally {
+      await ctx.daemon.stop();
+    }
+  });
+
   it("does not block daemon.stop() on a pending background provider quota poll", async () => {
     const quota = gate<null>();
     const reader = vi.fn(() => quota.promise);

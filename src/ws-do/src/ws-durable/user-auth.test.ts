@@ -1515,6 +1515,75 @@ describe("current socket frame version admission", () => {
     expect(ws.send).toHaveBeenCalledTimes(2)
   })
 
+  it("preserveOnlineState on replace_machine keeps online idle bots idle and working bots working while still clearing stale working bots and handling cold reconnect", async () => {
+    const { durable, ws } = setupAuthUserDO("u_owner")
+    const postJson = (body: Record<string, unknown>) => postOwnedBotRuntime(durable, body).then((r) => r.json())
+    const clone = {
+      id: "c_0123456789abcdef",
+      purpose: "Active clone",
+      status: "working" as const,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      workingSince: "2026-12-19T00:01:00.000Z",
+      model: "gpt-5.4",
+    }
+
+    await postJson({ op: "upsert_bot", botId: "bot_idle", machineId: "m_1", online: true, state: "idle", clones: [] })
+    await postJson({ op: "upsert_bot", botId: "bot_work", machineId: "m_1", online: true, state: "working", clones: [clone] })
+    await postJson({ op: "upsert_bot", botId: "bot_stale", machineId: "m_1", online: true, state: "working", clones: [clone] })
+    ws.send.mockClear()
+
+    // In-place ready resend: bot_idle and bot_work both marked preserveOnlineState+preserveExistingClones -> unchanged!
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_idle", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+        { botId: "bot_work", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+        { botId: "bot_stale", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+      ],
+    })).resolves.toEqual({ sent: 1, changed: true })
+    // Only bot_stale changed (cleared to idle); bot_idle did NOT resurrect to working, bot_work kept working + clones!
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot_stale", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
+
+    // Second identical resend emits 0 updates (bot_idle stays idle, bot_work stays working with clone).
+    ws.send.mockClear()
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_idle", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+        { botId: "bot_work", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+        { botId: "bot_stale", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+      ],
+    })).resolves.toEqual({ sent: 0, changed: false })
+    expect(ws.send).not.toHaveBeenCalled()
+
+    // Offline -> cold reconnect transitions running bot_work back to working and bot_idle to idle.
+    await postJson({ op: "offline_machine", machineId: "m_1" })
+    ws.send.mockClear()
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_idle", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+        { botId: "bot_work", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+      ],
+    })).resolves.toEqual({ sent: 1, changed: true })
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [
+        { botId: "bot_idle", machineId: "m_1", online: true, state: "idle", clones: [] },
+        { botId: "bot_work", machineId: "m_1", online: true, state: "working", clones: [] },
+      ],
+      removedBotIds: ["bot_stale"],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
+  })
+
   it("bounds ownedBotRuntime to MAX_OWNED_BOT_RUNTIME_ENTRIES by evicting oldest bots on overflow", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])

@@ -31,7 +31,7 @@ export type OwnedBotRuntimeStoreState = {
 }
 
 export type OwnedBotRuntimeMutation =
-  | { op: "replace_machine"; machineId: string; bots: ReadonlyArray<{ botId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[]; preserveExistingClones?: boolean }> }
+  | { op: "replace_machine"; machineId: string; bots: ReadonlyArray<{ botId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[]; preserveExistingClones?: boolean; preserveOnlineState?: boolean }> }
   | { op: "offline_machine"; machineId: string; removeEntries?: boolean }
   | { op: "upsert_bot"; botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[] }
   | { op: "remove_bot"; botId: string }
@@ -243,12 +243,16 @@ async function applyMutation(
     }
     for (const bot of mutation.bots) {
       const existing = byBotId.get(bot.botId)
+      const sameOnlineMachine = existing?.machineId === mutation.machineId && existing.online
+      const state = bot.preserveOnlineState && sameOnlineMachine && bot.online
+        ? existing.state
+        : bot.state
       const clones = bot.clones !== undefined
         ? bot.clones
-        : bot.preserveExistingClones && existing?.machineId === mutation.machineId && bot.online && bot.state === "working"
+        : bot.preserveExistingClones && sameOnlineMachine && bot.online && state === "working"
           ? existing.clones
           : []
-      writeIfChanged(normalizeEntry({ botId: bot.botId, machineId: mutation.machineId, online: bot.online, state: bot.state, clones }))
+      writeIfChanged(normalizeEntry({ botId: bot.botId, machineId: mutation.machineId, online: bot.online, state, clones }))
     }
   } else if (mutation.op === "offline_machine") {
     for (const [botId, existing] of [...byBotId.entries()]) {

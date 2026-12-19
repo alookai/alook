@@ -326,6 +326,7 @@ export function createDaemonRouter(args: {
     deviceFingerprint: opts.deviceFingerprint,
     timeZone: () => args.telemetry.dailyTokenUsage.timeZone,
     providerQuotas: args.telemetry.providerQuotaSnapshots,
+    runningAgents: args.telemetry.activeAgentIds,
     resyncActivities: args.telemetry.resyncActivities,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
