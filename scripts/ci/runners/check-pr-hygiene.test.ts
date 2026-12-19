@@ -118,11 +118,15 @@ describe("validatePrBody", () => {
   })
 
   it("rejects unmodified placeholder content in What changed", () => {
-    const placeholderBody = VALID_BODY.replace(
-      "- Added PR hygiene validation script and workflow wiring.",
-      "...",
-    )
-    expect(validatePrBody(placeholderBody).map((v) => v.rule)).toEqual(["pr-body-what-changed-placeholder"])
+    for (const placeholder of ["...", "None", "none.", "N/A.", "nil", "---"]) {
+      const placeholderBody = VALID_BODY.replace(
+        "- Added PR hygiene validation script and workflow wiring.",
+        placeholder,
+      )
+      expect(validatePrBody(placeholderBody).map((v) => v.rule), placeholder).toEqual([
+        "pr-body-what-changed-placeholder",
+      ])
+    }
   })
 
   it("rejects PR bodies without at least one checked Impact Area", () => {
@@ -312,7 +316,11 @@ describe("validateDiff", () => {
 
 describe("CLI and report formatting", () => {
   it("formats pass and fail reports clearly", () => {
-    expect(formatHygieneReport([])).toContain("PR hygiene check passed")
+    const passReport = formatHygieneReport([])
+    expect(passReport).toContain("PR hygiene check passed")
+    expect(passReport).toContain("local-home-path")
+    expect(passReport).toContain("removed-tests")
+    expect(passReport).toContain("exemption-growth")
     const violations = validatePrHygiene({
       title: "bad title",
       body: VALID_BODY,
@@ -578,14 +586,19 @@ function fileDiff(file: string, lines: string[], { deleted = false, hunk = "@@ -
 }
 
 describe("local-home-path privacy gate", () => {
-  it("flags personal macOS, Linux, Windows, escaped Windows, and file:// home paths", () => {
+  it("flags personal macOS, Linux, Windows, uppercase USERS, bare, and file:// home paths", () => {
     const samples = [
       `const a = "${unixHome("/Users", FAKE_REAL_USER)}"`,
       `const b = "${unixHome("/home", FAKE_REAL_USER)}"`,
       `const c = "${winHome("C", "\\", FAKE_REAL_USER)}"`,
       `const d = "${winHome("C", "\\\\", FAKE_REAL_USER)}"`,
       `const e = "${winHome("d", "\\\\", FAKE_REAL_USER).toLowerCase()}"`,
-      `const f = "file://${unixHome("/Users", FAKE_REAL_USER)}"`,
+      `const f = "${`C:\\USERS\\${FAKE_REAL_USER}\\repo`}"`,
+      `const g = "file://${unixHome("/Users", FAKE_REAL_USER)}"`,
+      `const h = "file://localhost${unixHome("/Users", FAKE_REAL_USER)}"`,
+      `const i = "file:///${winHome("C", "/", FAKE_REAL_USER)}"`,
+      `cwd: "/Users/${FAKE_REAL_USER}"`,
+      `USERPROFILE=C:\\Users\\${FAKE_REAL_USER}`,
     ]
 
     for (const sample of samples) {
@@ -597,14 +610,18 @@ describe("local-home-path privacy gate", () => {
     const diff = fileDiff(
       "src/web/src/example.test.ts",
       [
+        "--- deleted sql comment",
+        "+++ added double-plus text",
         `+const p1 = "${unixHome("/Users", FAKE_REAL_USER)}"`,
         `+const p2 = "${winHome("C", "\\\\", FAKE_REAL_USER)}"`,
+        `+// ${HAN_SAMPLE}`,
       ],
-      { hunk: "@@ -1,0 +2,2 @@" },
+      { hunk: "@@ -1,1 +2,4 @@" },
     )
     expect(validateDiff(diff).map((v) => ({ rule: v.rule, line: v.line }))).toEqual([
-      { rule: "diff-local-home-path", line: 2 },
       { rule: "diff-local-home-path", line: 3 },
+      { rule: "diff-local-home-path", line: 4 },
+      { rule: "diff-english", line: 5 },
     ])
   })
 
@@ -617,31 +634,36 @@ describe("local-home-path privacy gate", () => {
       'const e = "/Users/<username>/repo"',
       'const f = "/Users/$runner_user/repo"',
       'const g = "GET /users/123/profile"',
+      'const h = "href=\\"/home/pricing\\""',
       'import x from "@/components/home/landing-footer"',
-      'const h = "src/web/src/components/home/hero.tsx"',
+      'const i = "src/web/src/components/home/hero.tsx"',
     ]) {
       expect(findLocalHomePathMatches(safeLine), safeLine).toEqual([])
     }
   })
 
   it("keeps the entire tracked repository free of personal local home paths", () => {
-    const trackedFiles = execFileSync("git", ["ls-files"], {
+    const trackedFiles = execFileSync("git", ["ls-files", "-z"], {
       cwd: repoRoot,
       encoding: "utf8",
       env: isolatedRepositoryGitEnvironment(),
     })
-      .split("\n")
+      .split("\0")
       .filter(Boolean)
+    const preFilter = /\/Users\/|\/home\/|[A-Za-z]:(?:\\|\/)[Uu][Ss][Ee][Rr][Ss](?:\\|\/)/
 
     const findings: string[] = []
     for (const relPath of trackedFiles) {
       if (isSkippedDiffFile(relPath)) continue
-      let text: string
+      let buf: Buffer
       try {
-        text = readFileSync(join(repoRoot, relPath), "utf8")
+        buf = readFileSync(join(repoRoot, relPath))
       } catch {
         continue
       }
+      if (buf.includes(0)) continue
+      const text = buf.toString("utf8")
+      if (!preFilter.test(text)) continue
       const lines = text.split("\n")
       for (let i = 0; i < lines.length; i += 1) {
         for (const match of findLocalHomePathMatches(lines[i]!)) {
@@ -657,7 +679,7 @@ describe("local-home-path privacy gate", () => {
 describe("removed-tests gate", () => {
   const title = "refactor(web): simplify lifecycle handling"
 
-  it("requires a substantive ## Removed Tests section when deleting test files or removing net test cases while prod exists", () => {
+  it("requires ## Removed Tests on deleted test files, disabled/net-removed JS cases, and Rust standalone/multi-segment tests", () => {
     const deletedTestFileDiff = fileDiff(
       "src/web/src/lib/lifecycle.recovery.test.ts",
       ['-it("recovers from stale build", () => {})'],
@@ -667,13 +689,11 @@ describe("removed-tests gate", () => {
     const missing = validatePrHygiene({ title, body: VALID_BODY, diff: deletedTestFileDiff })
     expect(missing.map((v) => v.rule)).toEqual(["removed-tests"])
     expect(missing[0]?.message).toContain("lifecycle.recovery.test.ts (deleted)")
-
     expect(
-      validatePrHygiene({ title, body: `${VALID_BODY}\n\n## Removed Tests\n...\n`, diff: deletedTestFileDiff }).map(
+      validatePrHygiene({ title, body: `${VALID_BODY}\n\n## Removed Tests\nNone.\n`, diff: deletedTestFileDiff }).map(
         (v) => v.rule,
       ),
     ).toEqual(["removed-tests"])
-
     expect(
       validatePrHygiene({
         title,
@@ -682,34 +702,65 @@ describe("removed-tests gate", () => {
       }),
     ).toEqual([])
 
-    const netRemovedCasesDiff = fileDiff(
+    for (const disabledLine of ['+  it.skip("a", () => {})', '+  it.todo("a")', '+  it.concurrent.skip("a", () => {})']) {
+      const diff = fileDiff("src/web/src/lib/foo.test.ts", ['-  it("a", () => {})', disabledLine], {
+        hunk: "@@ -5,1 +5,1 @@",
+      })
+      expect(validatePrHygiene({ title, body: VALID_BODY, diff }).map((v) => v.rule), disabledLine).toEqual([
+        "removed-tests",
+      ])
+    }
+
+    const advancedRemovedDiff = fileDiff(
       "src/web/src/lib/foo.test.ts",
       [
-        '-  it("case one", () => {})',
-        '-  test.each([1, 2])("case two %s", () => {})',
-        '+  it("case one renamed", () => {})',
+        '-  it.concurrent.each([1])("a", () => {})',
+        '-  it.each<Row>([r])("b", () => {})',
+        "-  it.each`x`(\"c\", () => {})",
       ],
-      { hunk: "@@ -10,4 +10,1 @@" },
+      { hunk: "@@ -10,3 +10,0 @@" },
     )
-    const netRemoved = validatePrHygiene({ title, body: VALID_BODY, diff: netRemovedCasesDiff })
-    expect(netRemoved.map((v) => v.rule)).toEqual(["removed-tests"])
-    expect(netRemoved[0]?.message).toContain("foo.test.ts (-2/+1 cases)")
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: advancedRemovedDiff })[0]?.message).toContain(
+      "foo.test.ts (-3/+0 cases)",
+    )
 
-    const rustRemovedDiff = fileDiff(
-      "src/desktop/src-tauri/src/guard.rs",
-      ["-    #[tokio::test]", "-    async fn blocks_bad_url() {}"],
-      { hunk: "@@ -50,2 +50,0 @@" },
-    )
-    expect(validatePrHygiene({ title, body: VALID_BODY, diff: rustRemovedDiff }).map((v) => v.rule)).toEqual([
-      "removed-tests",
-    ])
+    const rustDiffs = [
+      fileDiff("src/desktop/src-tauri/src/guard.rs", ["-    #[a::b::test]", "-    fn checks() {}"], {
+        hunk: "@@ -50,2 +50,0 @@",
+      }),
+      fileDiff("src/desktop/src-tauri/src/guard_test.rs", ["-#[test]"], { deleted: true, hunk: "@@ -1,1 +0,0 @@" }),
+    ]
+    for (const rustDiff of rustDiffs) {
+      expect(validatePrHygiene({ title, body: VALID_BODY, diff: rustDiff }).map((v) => v.rule)).toEqual([
+        "removed-tests",
+      ])
+    }
+
+    // More-specific prod file still exists on disk -> must NOT fall back to deleted shorter stem.
+    const partialProdDelete = [
+      fileDiff("src/web/src/lib/lifecycle.ts", ["-export const x = 1"], { deleted: true, hunk: "@@ -1,1 +0,0 @@" }),
+      deletedTestFileDiff,
+    ].join("\n")
+    expect(
+      validatePrHygiene({
+        title,
+        body: VALID_BODY,
+        diff: partialProdDelete,
+        fileExists: (p: string) => p === "src/web/src/lib/lifecycle.recovery.ts",
+      }).map((v) => v.rule),
+    ).toEqual(["removed-tests"])
   })
 
   it("does not false-positive on test renames/reformats or when the corresponding prod module is deleted", () => {
     const renameDiff = fileDiff(
       "src/web/src/lib/foo.test.ts",
-      ['-  it("old name", () => {})', '+  it("new name", () => {})'],
-      { hunk: "@@ -5,1 +5,1 @@" },
+      [
+        '-  it.concurrent.each([1])("old", () => {})',
+        '+  it.concurrent.each([1])("new", () => {})',
+        '-  it.each<Row>([r])("old2", () => {})',
+        '+  it.each<Row>([r])("new2", () => {})',
+      ],
+      { hunk: "@@ -5,2 +5,2 @@" },
     )
     expect(validatePrHygiene({ title, body: VALID_BODY, diff: renameDiff })).toEqual([])
 
@@ -729,13 +780,22 @@ describe("removed-tests gate", () => {
 describe("exemption-growth gate", () => {
   const title = "ci(contracts): update exemption list"
 
-  it("requires ## Exemptions when adding JSON allowlist/ratchet entries or raising numeric caps", () => {
+  it("requires ## Exemptions when adding JSON entries, expanding inline arrays, or raising numeric caps", () => {
     const addedBindSiteDiff = fileDiff(
       "scripts/ci/fixtures/d1-dynamic-bind-sites.json",
       ["+  {", '+    "key": "src/shared/src/db/queries/new.ts:fn:inArray:1"', "+  },"],
       { hunk: "@@ -10,0 +11,3 @@" },
     )
     expect(validatePrHygiene({ title, body: VALID_BODY, diff: addedBindSiteDiff }).map((v) => v.rule)).toEqual([
+      "exemption-growth",
+    ])
+
+    const inlineArrayGrowDiff = fileDiff(
+      "scripts/ci/fixtures/d1-deprecated-columns.json",
+      ['-    "allowedWriteFiles": []', '+    "allowedWriteFiles": ["src/api/src/foo.ts"]'],
+      { hunk: "@@ -8,1 +8,1 @@" },
+    )
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: inlineArrayGrowDiff }).map((v) => v.rule)).toEqual([
       "exemption-growth",
     ])
 
@@ -757,7 +817,7 @@ describe("exemption-growth gate", () => {
     ).toEqual([])
   })
 
-  it("allows shrinking ratchets, removing allowlist entries, and editing non-exemption contract code", () => {
+  it("allows shrinking ratchets, removing allowlist entries, and editing code after ].sort() or function boundaries", () => {
     const shrinkRatchetDiff = [
       fileDiff(
         "scripts/ci/fixtures/file-line-limit-ratchet.json",
@@ -772,60 +832,88 @@ describe("exemption-growth gate", () => {
     ].join("\n")
     expect(validatePrHygiene({ title, body: VALID_BODY, diff: shrinkRatchetDiff })).toEqual([])
 
-    const codeLogicEditDiff = fileDiff("scripts/ci/contracts/actor-egress-contract.ts", ["+  const checked = true"], {
-      hunk: "@@ -200,0 +201,1 @@",
-    })
-    const readFileLine = (_file: string, ln: number) =>
-      ln === 190 ? "export function checkEgress() {" : ln === 180 ? "})" : ""
-    expect(validatePrHygiene({ title, body: VALID_BODY, diff: codeLogicEditDiff, readFileLine })).toEqual([])
+    const afterSortEdit = fileDiff(
+      "src/api/src/services/create-community-message-allowlist.architecture.test.ts",
+      ["+    expect(callers).toHaveLength(10)"],
+      { hunk: "@@ -68,0 +69,1 @@" },
+    )
+    const readSortFile = (_file: string, ln: number) =>
+      ln === 17 ? "const ALLOWLIST = [" : ln === 37 ? "].sort()" : ln === 52 ? 'describe("allowlist", () => {' : ""
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: afterSortEdit, readFileLine: readSortFile })).toEqual([])
   })
 
-  it("detects net additions inside code ALLOWLIST/EXEMPT blocks via disk lookup or in-diff declaration", () => {
-    const readFileLine = (_file: string, ln: number) =>
+  it("detects code exemption growth across same-line appends, Set<T>, architecture tests, and pure deletions after ])", () => {
+    const readPii = (_file: string, ln: number) =>
       ln === 19 ? "const NON_TEXT_WRITE_EXEMPTIONS: Readonly<Record<string, string>> = {" : ""
-
-    const codeExemptionAddDiff = fileDiff(
+    const piiAdd = fileDiff(
       "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
       ['+  "POST /api/new-binary": "Binary payload only",'],
       { hunk: "@@ -24,0 +25,1 @@" },
     )
-    expect(analyzeDiff(codeExemptionAddDiff, { readFileLine }).exemptionGrowth.map((g) => g.file)).toEqual([
+    expect(analyzeDiff(piiAdd, { readFileLine: readPii }).exemptionGrowth.map((g) => g.file)).toEqual([
       "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
     ])
-    expect(
-      validatePrHygiene({ title, body: VALID_BODY, diff: codeExemptionAddDiff, readFileLine }).map((v) => v.rule),
-    ).toEqual(["exemption-growth"])
-
-    const codeExemptionShrinkDiff = fileDiff(
-      "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
-      ['-  "POST /api/old-binary": "Retired route",'],
-      { hunk: "@@ -24,1 +24,0 @@" },
-    )
-    expect(validatePrHygiene({ title, body: VALID_BODY, diff: codeExemptionShrinkDiff, readFileLine })).toEqual([])
-
-    const leadingKeywordConstDiff = fileDiff(
-      "src/api/src/services/create-community-message-allowlist.architecture.test.ts",
-      ['+const ALLOWLIST = [', '+  "src/api/src/routes/extra.ts",', "+]"],
-      { hunk: "@@ -17,0 +17,3 @@" },
-    )
-    expect(
-      validatePrHygiene({ title, body: VALID_BODY, diff: leadingKeywordConstDiff }).map((v) => v.rule),
-    ).toEqual(["exemption-growth"])
-
-    const localStorageExemptionDiff = fileDiff(
-      "src/web/src/lib/community/account-local-storage.ts",
-      ['+  { key: "alook:extra", kind: "device-global", reason: "Extra" },'],
-      { hunk: "@@ -40,0 +41,1 @@" },
-    )
-    const readLsLine = (_file: string, ln: number) =>
-      ln === 17 ? "export const LOCAL_STORAGE_EXEMPTIONS = [" : ""
     expect(
       validatePrHygiene({
         title,
         body: VALID_BODY,
-        diff: localStorageExemptionDiff,
-        readFileLine: readLsLine,
-      }).map((v) => v.rule),
+        diff: fileDiff(
+          "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+          ['-  "POST /api/old-binary": "Retired route",'],
+          { hunk: "@@ -24,1 +24,0 @@" },
+        ),
+        readFileLine: readPii,
+      }),
+    ).toEqual([])
+
+    // Same-line multi-entry append must NOT cancel out (-1/+1 lines -> +1 token).
+    const sameLineAppend = fileDiff(
+      "scripts/ci/runners/check-pr-hygiene.mjs",
+      ['-  "ada", "alex",', '+  "ada", "alex", "extra",'],
+      { hunk: "@@ -39,1 +39,1 @@" },
+    )
+    const readHygiene = (_file: string, ln: number) =>
+      ln === 38 ? "export const ALLOWLISTED_HOME_PATH_USERNAMES = new Set([" : ""
+    expect(
+      validatePrHygiene({ title, body: VALID_BODY, diff: sameLineAppend, readFileLine: readHygiene }).map((v) => v.rule),
+    ).toEqual(["exemption-growth"])
+
+    // Generic Set<string>, architecture.test.ts, and account-local-storage.ts are all guarded.
+    const genericArchDiff = fileDiff(
+      "src/web/src/test/architecture/storage-rules.test.ts",
+      ['+const EXTRA_EXEMPTIONS = new Set<string>([', '+  "key-one",', "+])"],
+      { hunk: "@@ -10,0 +10,3 @@" },
+    )
+    expect(validatePrHygiene({ title, body: VALID_BODY, diff: genericArchDiff }).map((v) => v.rule)).toEqual([
+      "exemption-growth",
+    ])
+
+    const localStorageDiff = fileDiff(
+      "src/web/src/lib/community/account-local-storage.ts",
+      ['+  { key: "alook:extra", kind: "device-global", reason: "Extra" },'],
+      { hunk: "@@ -40,0 +41,1 @@" },
+    )
+    const readLs = (_file: string, ln: number) => (ln === 17 ? "export const LOCAL_STORAGE_EXEMPTIONS = [" : "")
+    expect(
+      validatePrHygiene({ title, body: VALID_BODY, diff: localStorageDiff, readFileLine: readLs }).map((v) => v.rule),
+    ).toEqual(["exemption-growth"])
+
+    // Pure deletion right after `].sort()` at unified=0 (+12,0 where line 12 IS `].sort()`) must not offset an addition inside ALLOWLIST.
+    const addPlusPostCloserDelete = [
+      "diff --git a/src/api/src/services/create-community-message-allowlist.architecture.test.ts b/src/api/src/services/create-community-message-allowlist.architecture.test.ts",
+      "--- a/src/api/src/services/create-community-message-allowlist.architecture.test.ts",
+      "+++ b/src/api/src/services/create-community-message-allowlist.architecture.test.ts",
+      "@@ -11,0 +11,1 @@",
+      '+  "src/routes/extra.ts",',
+      "@@ -13,1 +12,0 @@",
+      '-const outside = "removed"',
+    ].join("\n")
+    const readBoundary = (_file: string, ln: number) =>
+      ln === 10 ? "const ALLOWLIST = [" : ln === 12 ? "].sort()" : ""
+    expect(
+      validatePrHygiene({ title, body: VALID_BODY, diff: addPlusPostCloserDelete, readFileLine: readBoundary }).map(
+        (v) => v.rule,
+      ),
     ).toEqual(["exemption-growth"])
   })
 })

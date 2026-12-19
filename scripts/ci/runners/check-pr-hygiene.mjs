@@ -44,31 +44,34 @@ export const ALLOWLISTED_HOME_PATH_USERNAMES = new Set([
 ])
 
 export const LOCAL_HOME_PATH_PATTERN =
-  /(?:^|file:\/\/|[^A-Za-z0-9_./-])((?:\/Users\/|\/home\/|[A-Za-z]:(?:\\+|\/)[Uu]sers(?:\\+|\/))([^/\\\s"'`<>|)\]},;:]+)(?:\/|\\+))/g
+  /(?:^|file:\/\/(?:localhost)?\/?|[^A-Za-z0-9_./-])((?:\/Users\/|[A-Za-z]:(?:\\+|\/)[Uu][Ss][Ee][Rr][Ss](?:\\+|\/))([^/\\\s"'`<>|)\]},;:]+)(?:\/|\\+|(?=$|[\s"'`<>|)\]},;:]))|\/home\/([^/\\\s"'`<>|)\]},;:]+)\/)/g
 
 export const EXEMPTION_JSON_FILE_PATTERN =
   /^scripts\/(?:ci\/fixtures|db-query-check)\/.*(?:ratchet|allowlist|exempt|mirror|dynamic-bind-sites|deprecated-columns).*\.json$/
 
 export const EXEMPTION_CODE_FILE_PATTERN =
-  /^(?:scripts\/ci\/contracts\/.*\.[cm]?[jt]s|scripts\/ci\/runners\/check-pr-hygiene\.mjs|src\/web\/eslint\.config\.mjs|src\/web\/src\/lib\/community\/account-local-storage\.ts|.*(?:allowlist|exempt).*\.[cm]?[jt]s)$/
+  /^(?:scripts\/ci\/contracts\/.*\.[cm]?[jt]s|scripts\/ci\/runners\/check-pr-hygiene\.mjs|src\/web\/eslint\.config\.mjs|src\/web\/src\/lib\/community\/account-local-storage\.ts|src\/web\/src\/test\/architecture\/.*\.test\.ts|src\/.*\.architecture\.test\.ts|.*(?:allowlist|exempt).*\.[cm]?[jt]s)$/
 
 const JS_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/
-const RUST_INTEGRATION_TEST_PATTERN = /(?:^|\/)tests\/.*\.rs$/
-const JS_TEST_CASE_PATTERN =
-  /^\s*(?:it|test)(?:\.(?:only|skip|todo|each|concurrent|sequential|fails|for))?\s*\(/
-const RUST_TEST_CASE_PATTERN = /^\s*#\[(?:[A-Za-z0-9_]+::)?test(?:\s*\([^)]*\))?\]/
+const RUST_STANDALONE_TEST_FILE_PATTERN = /(?:^|\/)(?:tests\/.*|.*_tests?|tests)\.rs$/
+const JS_TEST_CALL_PATTERN =
+  /^\s*(?:it|test)((?:\.(?:only|skip|todo|fixme|skipIf|runIf|each|for|concurrent|sequential|fails|extend|scoped))*)\s*(?:<[^>\n]+>\s*)?(?:\(|`)/
+const JS_DISABLED_TEST_MODIFIER_PATTERN = /\.(?:skip|todo|only|fixme|skipIf)\b/
+const RUST_TEST_CASE_PATTERN = /^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\s*\([^)]*\))?\]/
 const PROD_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
 
 const EXEMPTION_CONST_DECL_PATTERN =
-  /^(?:export\s+)?const\s+([A-Z0-9_]*(?:ALLOWLIST|EXEMPT|RATCHET)[A-Z0-9_]*)\s*(?::[^=]+)?=\s*(?:new\s+Set\s*\(\s*\[|\[|\{)/
-const TOP_LEVEL_CONST_DECL_PATTERN = /^(?:export\s+)?const\s+[A-Z][A-Z0-9_]*\b/
+  /^(?:export\s+)?const\s+([A-Z0-9_]*(?:ALLOWLIST|EXEMPT|RATCHET)[A-Z0-9_]*)\s*(?::[^=]+)?=\s*(?:new\s+Set(?:\s*<[^>\n]+>)?\s*\(\s*\[|\[|\{)/
+const TOP_LEVEL_STOP_PATTERN =
+  /^(?:export\s+)?(?:const|let|var|async\s+function|function|class|type|interface)\s+|^(?:describe|it|test)(?:\.[A-Za-z]+)?\s*\(/
 const TOP_LEVEL_BLOCK_END_PATTERN =
-  /^(?:\}\s*\)|\]\s*\)|\}|\])(?:\s+(?:as\s+const|satisfies)\b.*)?\s*;?\s*$/
+  /^(?:\}\s*\)|\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*;?\s*$/
 const JSON_NUMERIC_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:\s*(\d+)\s*,?\s*$/
-const JSON_KEY_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:/
+const JSON_KEY_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:(.*)$/
 const JSON_STRING_ITEM_PATTERN = /^\s*"[^"]+"\s*,?\s*$/
 const JSON_METADATA_KEYS = new Set(["schemaVersion", "policy", "maxLines", "guardedRoots"])
-const CODE_NON_ENTRY_LINE_PATTERN = /^\s*(?:$|\/\/|\/\*|\*|(?:(?:\}\s*\)|\]\s*\)|\}|\])\s*,?;?\s*$))/
+const CODE_NON_ENTRY_LINE_PATTERN = /^\s*(?:$|\/\/|\/\*|\*|(?:(?:\}\s*\)|\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*,?;?\s*$))/
+const CODE_CLOSING_SUFFIX_PATTERN = /(?:\]\s*\)|\}|\])(?:\.[A-Za-z_$][A-Za-z0-9_$]*\([^)]*\)|\s+(?:as\s+const|satisfies)\b.*)*\s*;?\s*$/
 
 const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Podfile\.lock|[^/]+\.lock)$/i
 
@@ -108,7 +111,7 @@ export function findLocalHomePathMatches(text) {
   let match
   while ((match = LOCAL_HOME_PATH_PATTERN.exec(text)) !== null) {
     const snippet = match[1]
-    const username = match[2]
+    const username = match[2] ?? match[3]
     if (!username || /^[<${%*.\[]/.test(username)) continue
     if (ALLOWLISTED_HOME_PATH_USERNAMES.has(username.toLowerCase())) continue
     matches.push({ snippet, username })
@@ -202,7 +205,7 @@ function hasSubstantiveContent(lines) {
 
   if (meaningfulLines.length === 0) return false
 
-  return meaningfulLines.some((line) => !/^(?:\.{2,}|…+|tbd|todo|n\/a)$/i.test(line))
+  return meaningfulLines.some((line) => !/^(?:\.{2,}|…+|-{2,}|tbd|todo|none|nil|n\/a)\.?$/i.test(line))
 }
 
 export function validatePrBody(body, options = {}) {
@@ -210,7 +213,7 @@ export function validatePrBody(body, options = {}) {
   const normalized = normalizeNewlines(body)
 
   if (!isBodyTemplateExemptAuthor(options?.author)) {
-    const sections = extractSections(normalized)
+    const sections = options?.sections ?? extractSections(normalized)
 
     for (const heading of REQUIRED_PR_SECTIONS) {
       if (!sections.has(heading)) {
@@ -281,42 +284,29 @@ function parseDiffPath(rawHeaderPath, prefix) {
   return unquoted
 }
 
-function getCorrespondingProdCandidateGroups(testFilePath) {
+function isCorrespondingProdDeleted(testFilePath, deletedFiles, fileExists) {
   const match = testFilePath.match(/^(?:(.*)\/)?([^/]+)\.(?:test|spec)\.[cm]?[jt]sx?$/)
-  if (!match) return []
+  if (!match) return false
   const dir = match[1] ?? ""
   const parts = match[2].split(".")
   const dirs = [dir]
-  if (dir.endsWith("/__tests__")) {
-    dirs.push(dir.slice(0, -"/__tests__".length))
-  } else if (dir === "__tests__") {
-    dirs.push("")
-  }
-  if (/^src\/[^/]+\/test(?:\/|$)/.test(dir)) {
-    dirs.push(dir.replace(/^(src\/[^/]+)\/test/, "$1/src"))
-  }
+  if (dir.endsWith("/__tests__")) dirs.push(dir.slice(0, -"/__tests__".length))
+  else if (dir === "__tests__") dirs.push("")
+  if (/^src\/[^/]+\/test(?:\/|$)/.test(dir)) dirs.push(dir.replace(/^(src\/[^/]+)\/test/, "$1/src"))
 
-  const groups = []
   for (let len = parts.length; len >= 1; len -= 1) {
     const stem = parts.slice(0, len).join(".")
-    const group = []
+    let anyDeleted = false
+    let anyExists = false
     for (const candidateDir of dirs) {
       for (const ext of PROD_SOURCE_EXTENSIONS) {
-        group.push(candidateDir ? `${candidateDir}/${stem}${ext}` : `${stem}${ext}`)
+        const candidate = candidateDir ? `${candidateDir}/${stem}${ext}` : `${stem}${ext}`
+        if (deletedFiles.has(candidate)) anyDeleted = true
+        if (typeof fileExists === "function" && fileExists(candidate)) anyExists = true
       }
     }
-    groups.push(group)
-  }
-  return groups
-}
-
-function isCorrespondingProdDeleted(testFilePath, deletedFiles, fileExists) {
-  for (const group of getCorrespondingProdCandidateGroups(testFilePath)) {
-    if (!group.some((candidate) => deletedFiles.has(candidate))) continue
-    if (typeof fileExists === "function" && group.some((candidate) => fileExists(candidate))) {
-      continue
-    }
-    return true
+    if (anyExists) return false
+    if (anyDeleted) return true
   }
   return false
 }
@@ -330,20 +320,23 @@ function isInsideCodeExemptionBlock(filePath, lineNumber, lineContent, readFileL
   for (let ln = lineNumber; ln >= minLine; ln -= 1) {
     const candidate = readFileLine(filePath, ln)
     if (EXEMPTION_CONST_DECL_PATTERN.test(candidate)) return true
-    if (ln < lineNumber && (TOP_LEVEL_BLOCK_END_PATTERN.test(candidate) || TOP_LEVEL_CONST_DECL_PATTERN.test(candidate))) {
-      return false
-    }
+    if (TOP_LEVEL_BLOCK_END_PATTERN.test(candidate)) return false
+    if (ln < lineNumber && TOP_LEVEL_STOP_PATTERN.test(candidate)) return false
   }
   return false
 }
 
-function isCountedCodeExemptionLine(content) {
-  if (CODE_NON_ENTRY_LINE_PATTERN.test(content)) return false
-  if (EXEMPTION_CONST_DECL_PATTERN.test(content)) {
-    // Only count the declaration line itself when it contains inline elements (not just an opening `[` or `{`).
-    return !/(?:\[|\{)\s*$/.test(content)
+function countCodeExemptionTokens(content) {
+  if (CODE_NON_ENTRY_LINE_PATTERN.test(content)) return 0
+  let body = content
+  const declMatch = body.match(EXEMPTION_CONST_DECL_PATTERN)
+  if (declMatch) {
+    body = body.slice(declMatch[0].length)
+    if (!body.trim()) return 0
   }
-  return true
+  const tokens = body.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*/g)
+  const stringCount = tokens ? tokens.filter((tok) => !tok.startsWith("//")).length : 0
+  return stringCount > 0 ? stringCount : 1
 }
 
 function recordJsonExemptionLine(stat, content, isAdd) {
@@ -351,16 +344,18 @@ function recordJsonExemptionLine(stat, content, isAdd) {
   if (numericMatch) {
     const [, key, rawValue] = numericMatch
     if (JSON_METADATA_KEYS.has(key)) return
-    const target = isAdd ? stat.addedCaps : stat.removedCaps
-    target.set(key, Number(rawValue))
+    ;(isAdd ? stat.addedCaps : stat.removedCaps).set(key, Number(rawValue))
     return
   }
 
   const keyMatch = content.match(JSON_KEY_ENTRY_PATTERN)
   if (keyMatch) {
-    if (JSON_METADATA_KEYS.has(keyMatch[1])) return
-    if (isAdd) stat.addedEntries += 1
-    else stat.removedEntries += 1
+    const [, key, rawRest] = keyMatch
+    if (JSON_METADATA_KEYS.has(key)) return
+    const rest = rawRest.trim()
+    const count = rest.startsWith("[") ? (rest.match(/"(?:\\.|[^"\\])*"/g) ?? []).length : 1
+    if (isAdd) stat.addedEntries += count
+    else stat.removedEntries += count
     return
   }
 
@@ -370,23 +365,14 @@ function recordJsonExemptionLine(stat, content, isAdd) {
   }
 }
 
-const CODE_CLOSING_SUFFIX_PATTERN = /(?:\]\s*\)|\}|\])\s*;?\s*$/
-
-function getOrCreate(map, key, create) {
-  if (!map.has(key)) map.set(key, create())
-  return map.get(key)
-}
-
-function isTestCaseLine(filePath, content) {
-  if (JS_TEST_FILE_PATTERN.test(filePath)) return JS_TEST_CASE_PATTERN.test(content)
-  if (filePath.endsWith(".rs")) return RUST_TEST_CASE_PATTERN.test(content)
-  return false
-}
-
-function nextDiffExemptionBlockState(content, current) {
-  if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) return true
-  if (TOP_LEVEL_BLOCK_END_PATTERN.test(content)) return false
-  return current
+function classifyTestCaseLine(filePath, content) {
+  if (JS_TEST_FILE_PATTERN.test(filePath)) {
+    const match = content.match(JS_TEST_CALL_PATTERN)
+    if (!match) return null
+    return JS_DISABLED_TEST_MODIFIER_PATTERN.test(match[1]) ? "disabled" : "active"
+  }
+  if (filePath.endsWith(".rs") && RUST_TEST_CASE_PATTERN.test(content)) return "active"
+  return null
 }
 
 export function analyzeDiff(diffText, options = {}) {
@@ -394,8 +380,7 @@ export function analyzeDiff(diffText, options = {}) {
   const violations = []
   const deletedFiles = new Set()
   const testStats = new Map()
-  const jsonExemptionStats = new Map()
-  const codeExemptionStats = new Map()
+  const exemptionStats = new Map()
   const lines = normalizeNewlines(diffText).split("\n")
 
   let oldFile = null
@@ -406,18 +391,6 @@ export function analyzeDiff(diffText, options = {}) {
   let prevLineNumber = 0
   let prevLineText = ""
   let inDiffExemptionBlock = false
-
-  const getTestStat = (file, deleted) =>
-    getOrCreate(testStats, file, () => ({ deleted, removedTests: 0, addedTests: 0 }))
-  const getJsonExemptionStat = (file) =>
-    getOrCreate(jsonExemptionStats, file, () => ({
-      addedCaps: new Map(),
-      removedCaps: new Map(),
-      addedEntries: 0,
-      removedEntries: 0,
-    }))
-  const getCodeExemptionStat = (file) =>
-    getOrCreate(codeExemptionStats, file, () => ({ addedEntries: 0, removedEntries: 0 }))
 
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -432,28 +405,26 @@ export function analyzeDiff(diffText, options = {}) {
       continue
     }
 
-    if (line.startsWith("Binary files ") || line === "GIT binary patch") {
-      isBinary = true
-      inHunk = false
-      continue
-    }
-
-    if (line.startsWith("--- ")) {
-      oldFile = parseDiffPath(line.slice(4), "a/")
-      continue
-    }
-
-    if (line.startsWith("+++ ")) {
-      currentFile = parseDiffPath(line.slice(4), "b/")
-      inHunk = false
-      inDiffExemptionBlock = false
-      if (currentFile === null && oldFile) {
-        deletedFiles.add(oldFile)
-        if (JS_TEST_FILE_PATTERN.test(oldFile) || RUST_INTEGRATION_TEST_PATTERN.test(oldFile)) {
-          getTestStat(oldFile, true)
-        }
+    if (!inHunk) {
+      if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+        isBinary = true
+        continue
       }
-      continue
+      if (line.startsWith("--- ")) {
+        oldFile = parseDiffPath(line.slice(4), "a/")
+        continue
+      }
+      if (line.startsWith("+++ ")) {
+        currentFile = parseDiffPath(line.slice(4), "b/")
+        inDiffExemptionBlock = false
+        if (currentFile === null && oldFile) {
+          deletedFiles.add(oldFile)
+          if (JS_TEST_FILE_PATTERN.test(oldFile) || RUST_STANDALONE_TEST_FILE_PATTERN.test(oldFile)) {
+            if (!testStats.has(oldFile)) testStats.set(oldFile, { deleted: true, removedTests: 0, addedTests: 0 })
+          }
+        }
+        continue
+      }
     }
 
     const hunkMatch = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
@@ -472,92 +443,87 @@ export function analyzeDiff(diffText, options = {}) {
     const isAdd = line.startsWith("+")
     const isRemove = line.startsWith("-")
     const isContext = line.startsWith(" ")
+    if (!isAdd && !isRemove && !isContext) continue
 
-    if (isAdd && currentFile) {
-      const content = line.slice(1)
-      if (!isSkippedDiffFile(currentFile)) {
-        if (!isAllowlistedCjkPath(currentFile) && CJK_HAN_PATTERN.test(content)) {
-          const optedInSameLine = hasCjkFixtureMarker(content)
-          const optedInPrevHunkLine = prevLineNumber === currentLine - 1 && hasCjkFixtureMarker(prevLineText)
-          const optedInPrevFileLine =
-            !optedInSameLine
-            && !optedInPrevHunkLine
-            && prevLineNumber !== currentLine - 1
-            && currentLine > 1
-            && typeof readFileLine === "function"
-            && hasCjkFixtureMarker(readFileLine(currentFile, currentLine - 1))
+    const content = line.slice(1)
+    if (isAdd && currentFile && !isSkippedDiffFile(currentFile)) {
+      if (!isAllowlistedCjkPath(currentFile) && CJK_HAN_PATTERN.test(content)) {
+        const optedInSameLine = hasCjkFixtureMarker(content)
+        const optedInPrevHunkLine = prevLineNumber === currentLine - 1 && hasCjkFixtureMarker(prevLineText)
+        const optedInPrevFileLine =
+          !optedInSameLine
+          && !optedInPrevHunkLine
+          && prevLineNumber !== currentLine - 1
+          && currentLine > 1
+          && typeof readFileLine === "function"
+          && hasCjkFixtureMarker(readFileLine(currentFile, currentLine - 1))
 
-          if (!optedInSameLine && !optedInPrevHunkLine && !optedInPrevFileLine) {
-            violations.push({
-              rule: "diff-english",
-              file: currentFile,
-              line: currentLine,
-              snippet: truncateSnippet(content),
-              message: `${currentFile}:${currentLine} adds CJK/Han characters ("${truncateSnippet(content, 80)}"). Rewrite in English, or mark genuine CJK boundary fixtures with \`// cjk-fixture\` on the same or immediately preceding line.`,
-            })
-          }
-        }
-
-        for (const homeMatch of findLocalHomePathMatches(content)) {
+        if (!optedInSameLine && !optedInPrevHunkLine && !optedInPrevFileLine) {
           violations.push({
-            rule: "diff-local-home-path",
+            rule: "diff-english",
             file: currentFile,
             line: currentLine,
-            snippet: homeMatch.snippet,
-            message: `${currentFile}:${currentLine} adds a personal local home path ("${homeMatch.snippet}"). Replace "${homeMatch.username}" with a neutral placeholder (e.g. "alice", "dev", "user") or a relative/temp path.`,
+            snippet: truncateSnippet(content),
+            message: `${currentFile}:${currentLine} adds CJK/Han characters ("${truncateSnippet(content, 80)}"). Rewrite in English, or mark genuine CJK boundary fixtures with \`// cjk-fixture\` on the same or immediately preceding line.`,
           })
         }
       }
 
-      if (isTestCaseLine(currentFile, content)) {
-        getTestStat(currentFile, false).addedTests += 1
+      for (const homeMatch of findLocalHomePathMatches(content)) {
+        violations.push({
+          rule: "diff-local-home-path",
+          file: currentFile,
+          line: currentLine,
+          snippet: homeMatch.snippet,
+          message: `${currentFile}:${currentLine} adds a personal local home path ("${homeMatch.snippet}"). Replace "${homeMatch.username}" with a neutral placeholder (e.g. "alice", "dev", "user") or a relative/temp path.`,
+        })
       }
-
-      if (EXEMPTION_JSON_FILE_PATTERN.test(currentFile)) {
-        recordJsonExemptionLine(getJsonExemptionStat(currentFile), content, true)
-      } else if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
-        const inside = isInsideCodeExemptionBlock(currentFile, currentLine, content, readFileLine, inDiffExemptionBlock)
-        if (inside && isCountedCodeExemptionLine(content)) {
-          getCodeExemptionStat(currentFile).addedEntries += 1
-        }
-        inDiffExemptionBlock = nextDiffExemptionBlockState(content, inDiffExemptionBlock)
-      }
-
-      prevLineNumber = currentLine
-      prevLineText = content
-      currentLine += 1
-      continue
     }
 
-    if (isRemove && trackedFile) {
-      const content = line.slice(1)
-      if (isTestCaseLine(trackedFile, content)) {
-        getTestStat(trackedFile, currentFile === null).removedTests += 1
+    if ((isAdd || isRemove) && trackedFile) {
+      const testKind = classifyTestCaseLine(trackedFile, content)
+      if ((isAdd && testKind === "active") || (isRemove && testKind !== null)) {
+        const stat = testStats.get(trackedFile) ?? { deleted: currentFile === null, removedTests: 0, addedTests: 0 }
+        if (isAdd) stat.addedTests += 1
+        else stat.removedTests += 1
+        testStats.set(trackedFile, stat)
       }
 
       if (currentFile) {
         if (EXEMPTION_JSON_FILE_PATTERN.test(currentFile)) {
-          recordJsonExemptionLine(getJsonExemptionStat(currentFile), content, false)
+          const stat = exemptionStats.get(currentFile) ?? {
+            addedCaps: new Map(), removedCaps: new Map(), addedEntries: 0, removedEntries: 0,
+          }
+          recordJsonExemptionLine(stat, content, isAdd)
+          exemptionStats.set(currentFile, stat)
         } else if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
-          const probeLine = Math.max(1, currentLine)
-          const inside = isInsideCodeExemptionBlock(currentFile, probeLine, content, readFileLine, inDiffExemptionBlock)
-          if (inside && isCountedCodeExemptionLine(content)) {
-            getCodeExemptionStat(currentFile).removedEntries += 1
+          const probeLine = isAdd ? currentLine : Math.max(1, currentLine)
+          if (isInsideCodeExemptionBlock(currentFile, probeLine, content, readFileLine, inDiffExemptionBlock)) {
+            const tokenCount = countCodeExemptionTokens(content)
+            if (tokenCount > 0) {
+              const stat = exemptionStats.get(currentFile) ?? {
+                addedCaps: new Map(), removedCaps: new Map(), addedEntries: 0, removedEntries: 0,
+              }
+              if (isAdd) stat.addedEntries += tokenCount
+              else stat.removedEntries += tokenCount
+              exemptionStats.set(currentFile, stat)
+            }
           }
         }
       }
-      continue
     }
 
-    if (isContext && currentFile) {
-      const content = line.slice(1)
+    if ((isAdd || isContext) && currentFile) {
       if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
-        inDiffExemptionBlock = nextDiffExemptionBlockState(content, inDiffExemptionBlock)
+        if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) {
+          inDiffExemptionBlock = true
+        } else if (TOP_LEVEL_BLOCK_END_PATTERN.test(content)) {
+          inDiffExemptionBlock = false
+        }
       }
       prevLineNumber = currentLine
       prevLineText = content
       currentLine += 1
-      continue
     }
   }
 
@@ -565,7 +531,7 @@ export function analyzeDiff(diffText, options = {}) {
   for (const [file, stat] of testStats) {
     const isJsTest = JS_TEST_FILE_PATTERN.test(file)
     if (stat.deleted) {
-      if ((isJsTest && !isCorrespondingProdDeleted(file, deletedFiles, fileExists)) || RUST_INTEGRATION_TEST_PATTERN.test(file)) {
+      if ((isJsTest && !isCorrespondingProdDeleted(file, deletedFiles, fileExists)) || RUST_STANDALONE_TEST_FILE_PATTERN.test(file)) {
         removedTests.push({ file, kind: "deleted-file", removed: stat.removedTests, added: 0 })
       }
     } else if (stat.removedTests > stat.addedTests) {
@@ -576,7 +542,7 @@ export function analyzeDiff(diffText, options = {}) {
   }
 
   const exemptionGrowth = []
-  for (const [file, stat] of jsonExemptionStats) {
+  for (const [file, stat] of exemptionStats) {
     const raisedCaps = []
     for (const [key, addedValue] of stat.addedCaps) {
       const removedValue = stat.removedCaps.get(key)
@@ -589,12 +555,6 @@ export function analyzeDiff(diffText, options = {}) {
       exemptionGrowth.push({ file, netAdded: Math.max(0, netAdded), raisedCaps })
     }
   }
-  for (const [file, stat] of codeExemptionStats) {
-    const netAdded = stat.addedEntries - stat.removedEntries
-    if (netAdded > 0) {
-      exemptionGrowth.push({ file, netAdded, raisedCaps: [] })
-    }
-  }
 
   return { violations, removedTests, exemptionGrowth }
 }
@@ -603,26 +563,18 @@ export function validateDiff(diffText, options = {}) {
   return analyzeDiff(diffText, options).violations
 }
 
-function requireDiffSection(sections, heading, rule, message, violations) {
-  const sectionLines = sections.get(heading)
-  if (!sectionLines || !hasSubstantiveContent(sectionLines)) {
-    violations.push({ rule, field: "body", snippet: heading, message })
-  }
-}
-
 export function validatePrHygiene({ title, body, author, diff = "", readFileLine, fileExists }) {
+  const sections = extractSections(normalizeNewlines(body))
+  const diffAnalysis = analyzeDiff(diff, { readFileLine, fileExists })
   const violations = [
     ...validatePrTitle(title),
-    ...validatePrBody(body, { author }),
+    ...validatePrBody(body, { author, sections }),
+    ...diffAnalysis.violations,
   ]
 
-  const diffAnalysis = analyzeDiff(diff, { readFileLine, fileExists })
-  violations.push(...diffAnalysis.violations)
-
-  if (diffAnalysis.removedTests.length > 0 || diffAnalysis.exemptionGrowth.length > 0) {
-    const sections = extractSections(normalizeNewlines(body))
-
-    if (diffAnalysis.removedTests.length > 0) {
+  if (diffAnalysis.removedTests.length > 0) {
+    const sectionLines = sections.get("## Removed Tests")
+    if (!sectionLines || !hasSubstantiveContent(sectionLines)) {
       const summary = diffAnalysis.removedTests
         .map((item) =>
           item.kind === "deleted-file"
@@ -630,16 +582,18 @@ export function validatePrHygiene({ title, body, author, diff = "", readFileLine
             : `${item.file} (-${item.removed}/+${item.added} cases)`,
         )
         .join(", ")
-      requireDiffSection(
-        sections,
-        "## Removed Tests",
-        "removed-tests",
-        `PR removes tests while production code still exists (${summary}). Add a non-placeholder "## Removed Tests" section listing the replacement guard or justification for each removed test/file.`,
-        violations,
-      )
+      violations.push({
+        rule: "removed-tests",
+        field: "body",
+        snippet: "## Removed Tests",
+        message: `PR removes tests while production code still exists (${summary}). Add a non-placeholder "## Removed Tests" section listing the replacement guard or justification for each removed test/file.`,
+      })
     }
+  }
 
-    if (diffAnalysis.exemptionGrowth.length > 0) {
+  if (diffAnalysis.exemptionGrowth.length > 0) {
+    const sectionLines = sections.get("## Exemptions")
+    if (!sectionLines || !hasSubstantiveContent(sectionLines)) {
       const summary = diffAnalysis.exemptionGrowth
         .map((item) => {
           const parts = []
@@ -648,13 +602,12 @@ export function validatePrHygiene({ title, body, author, diff = "", readFileLine
           return `${item.file} (${parts.join(", ")})`
         })
         .join(", ")
-      requireDiffSection(
-        sections,
-        "## Exemptions",
-        "exemption-growth",
-        `PR expands contract/ratchet exemptions (${summary}). Add a non-placeholder "## Exemptions" section explaining why each new or expanded exemption is necessary.`,
-        violations,
-      )
+      violations.push({
+        rule: "exemption-growth",
+        field: "body",
+        snippet: "## Exemptions",
+        message: `PR expands contract/ratchet exemptions (${summary}). Add a non-placeholder "## Exemptions" section explaining why each new or expanded exemption is necessary.`,
+      })
     }
   }
 
@@ -663,7 +616,7 @@ export function validatePrHygiene({ title, body, author, diff = "", readFileLine
 
 export function formatHygieneReport(violations) {
   if (violations.length === 0) {
-    return "PR hygiene check passed: title, template body, internal-ref redaction, and incremental diff English policy are compliant.\n"
+    return "PR hygiene check passed: title, template body, internal-ref redaction, English diff, local-home-path, removed-tests, and exemption-growth policies are compliant.\n"
   }
 
   const lines = [
@@ -697,7 +650,7 @@ function createDiskLineReader(cwd) {
 }
 
 export function readGitDiff(base, head, cwd = process.cwd()) {
-  const baseArgs = ["diff", "--unified=0", "--no-color", "--no-ext-diff"]
+  const baseArgs = ["-c", "core.quotepath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff"]
   const env = isolatedRepositoryGitEnvironment()
   try {
     return execFileSync("git", [...baseArgs, `${base}...${head}`], {
