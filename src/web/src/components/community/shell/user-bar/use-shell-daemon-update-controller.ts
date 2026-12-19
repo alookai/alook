@@ -86,10 +86,12 @@ export function daemonUpdateRequestMachineIds(
 ): string[] {
   const eligible = new Set(eligibleMachineIds)
   if (update.phase === "retry") {
-    return update.failedMachineIds.filter((machineId) => eligible.has(machineId))
+    const retryableFailed = update.failedMachineIds.filter((machineId) => eligible.has(machineId))
+    if (retryableFailed.length > 0) return retryableFailed
   }
   const active = new Set([...update.acceptedMachineIds, ...update.pendingMachineIds])
-  return update.targetMachineIds.filter((machineId) => eligible.has(machineId) && !active.has(machineId))
+  const failed = new Set(update.failedMachineIds)
+  return update.targetMachineIds.filter((machineId) => eligible.has(machineId) && !active.has(machineId) && !failed.has(machineId))
 }
 
 export async function dispatchMachineUpdateRequests(
@@ -241,9 +243,15 @@ export function useShellDaemonUpdateController({
     if (!update || update.pendingMachineIds.length > 0) return
     const machineIds = daemonUpdateRequestMachineIds(update, onlineEligibleMachineIds)
     if (machineIds.length === 0) return
-    const token = origin.begin().token
-    const authentication = origin.registry!.authenticationView.get()
-    origin.assertOwner(token)
+    let token: ReturnType<typeof origin.begin>["token"]
+    let authentication: ReturnType<NonNullable<typeof origin.registry>["authenticationView"]["get"]>
+    try {
+      token = origin.begin().token
+      authentication = origin.registry!.authenticationView.get()
+      origin.assertOwner(token)
+    } catch {
+      return
+    }
     const machinesById = new Map(machines.machines.map((machine) => [machine.id, machine]))
     const requestId = beginMachineUpdates(
       queryClient,

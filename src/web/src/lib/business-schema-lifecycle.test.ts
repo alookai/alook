@@ -1342,4 +1342,177 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     await discoverDocumentUpdate()
     expect(h2.fetchMock).toHaveBeenCalledTimes(3)
   })
+
+  it("executes distinct reloads on attempts 1, 2 (+30s), and 3 (+120s) even when stale responses keep ?__alook_schema_update and #hash in location.href", async () => {
+    const startHref = "https://alook.test/c/channels/s1/c1?tab=files#msg-4"
+    // 1. Same-schema auto-update retries across stale Attempt 1 -> Attempt 2 (+30s) -> Attempt 3 (+120s)
+    const h = setupHarness({
+      href: startHref,
+      visibilityState: "hidden",
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-stale-retry" },
+    })
+    const seenUrls: string[] = []
+    h.replace.mockImplementation((next: string) => {
+      expect(next).not.toBe(window.location.href)
+      seenUrls.push(next)
+      window.location.href = next
+    })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      noteAvailableDocumentBuild("build-stale-retry")
+      // Attempt 1
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seenUrls).toHaveLength(1)
+      expect(new URL(seenUrls[0]!).hash).toBe("#msg-4")
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      // Stale reload lands back on old build with marker still in URL
+      rememberBusinessUpdateAttempt()
+      expect(maybeAutoUpdateHiddenDocument()).toBe(false)
+
+      // Attempt 2 at +30s
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seenUrls).toHaveLength(2)
+      expect(seenUrls[1]).not.toBe(seenUrls[0])
+      expect(new URL(seenUrls[1]!).hash).toBe("#msg-4")
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      rememberBusinessUpdateAttempt()
+      expect(maybeAutoUpdateHiddenDocument()).toBe(false)
+
+      // Attempt 3 at +120s
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seenUrls).toHaveLength(3)
+      expect(new Set(seenUrls).size).toBe(3)
+      expect(new URL(seenUrls[2]!).hash).toBe("#msg-4")
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // Attempt 4 is blocked after exhausting MAX_AUTO_ATTEMPTS
+      rememberBusinessUpdateAttempt()
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(maybeAutoUpdateHiddenDocument()).toBe(false)
+
+      // Once the updated build loads with a ~3 suffix, rememberBusinessUpdateAttempt scrubs the query param cleanly
+      const satisfiedHref = `https://alook.test/c/channels/s1/c1?tab=files&__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}~3`)}#msg-4`
+      window.location.href = satisfiedHref
+      h.storage.set("alook:business-schema-update-attempt", JSON.stringify({
+        marker: businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID),
+        attempts: 3,
+        at: Date.now(),
+      }))
+      rememberBusinessUpdateAttempt()
+      expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+      expect(h.replaceState).toHaveBeenCalledWith({ keep: 1 }, "", "/c/channels/s1/c1?tab=files#msg-4")
+    } finally {
+      removeProbe()
+    }
+
+    // 2. Schema-bump retries across stale Attempt 1 -> Attempt 2 (+30s) -> Attempt 3 (+120s) with #hash
+    resetBusinessSchemaLifecycleForTests()
+    const hSchema = setupHarness({
+      href: startHref,
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-schema-retry" },
+    })
+    const schemaUrls: string[] = []
+    hSchema.replace.mockImplementation((next: string) => {
+      expect(next).not.toBe(window.location.href)
+      schemaUrls.push(next)
+      window.location.href = next
+    })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(schemaUrls).toHaveLength(1)
+    hSchema.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // Simulate stale reload landing back on old schema with Attempt 1 URL still active
+    resetBusinessSchemaLifecycleForTests()
+    rememberBusinessUpdateAttempt()
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(schemaUrls).toHaveLength(1)
+
+    // +30s backoff elapses -> Attempt 2 executes genuine reload with distinct URL
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(schemaUrls).toHaveLength(2)
+    expect(schemaUrls[1]).not.toBe(schemaUrls[0])
+    hSchema.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // Simulate stale reload again -> +120s -> Attempt 3 executes genuine reload with distinct URL
+    resetBusinessSchemaLifecycleForTests()
+    rememberBusinessUpdateAttempt()
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(schemaUrls).toHaveLength(3)
+    expect(new Set(schemaUrls).size).toBe(3)
+    hSchema.windowEvents.dispatchEvent(new Event("pagehide"))
+  })
+
+  it("reloads on schema bump via reloadForLatestDocument even when ATTEMPT_KEY is exhausted or phase is failed", async () => {
+    const marker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION + 1, "build-global-error")
+    const startHref = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}#section`
+    const h = setupHarness({
+      href: startHref,
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-global-error" },
+    })
+    h.storage.set("alook:business-schema-update-attempt", JSON.stringify({ marker, attempts: 3, at: Date.now() }))
+
+    // Case A: phase === "current" with exhausted ATTEMPT_KEY (e.g. cold global-error.tsx mount)
+    expect(await reloadForLatestDocument()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.replace).toHaveBeenCalledTimes(1)
+    expect(h.replace.mock.calls[0]![0]).not.toBe(startHref)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // Case B: phase === "failed" after prior schema update failure
+    h.replace.mockClear()
+    resetBusinessSchemaLifecycleForTests()
+    h.storage.set("alook:business-schema-update-attempt", JSON.stringify({ marker, attempts: 3, at: Date.now() }))
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(h.replace).not.toHaveBeenCalled()
+
+    expect(await reloadForLatestDocument()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.replace).toHaveBeenCalledTimes(1)
+    expect(h.replace.mock.calls[0]![0]).not.toBe(startHref)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+  })
+
+  it("aborts a hanging pre-online discoverDocumentUpdate fetch when discoverDocumentUpdate({ force: true }) arrives on online", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-online-fresh" } })
+    let firstSignal: AbortSignal | undefined
+    let resolveFirstFetch!: (res: Response) => void
+    let fetchCount = 0
+    h.fetchMock.mockImplementation((_input: string, init?: RequestInit) => {
+      fetchCount += 1
+      if (fetchCount === 1) {
+        firstSignal = init?.signal ?? undefined
+        return new Promise<Response>(resolve => { resolveFirstFetch = resolve })
+      }
+      return makeVersionResponse({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-online-fresh" })
+    })
+
+    const hanging = discoverDocumentUpdate()
+    expect(fetchCount).toBe(1)
+    expect(firstSignal?.aborted).toBe(false)
+
+    // Online event fires 1.5s later while pre-online fetch is still hanging
+    await vi.advanceTimersByTimeAsync(1_500)
+    await discoverDocumentUpdate({ force: true })
+    expect(firstSignal?.aborted).toBe(true)
+    expect(fetchCount).toBe(2)
+    expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-online-fresh")
+
+    // Even if the stale first fetch resolves late with old build, it cannot clobber availableBuildId
+    resolveFirstFetch(await makeVersionResponse({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }))
+    await hanging
+    expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-online-fresh")
+  })
 })

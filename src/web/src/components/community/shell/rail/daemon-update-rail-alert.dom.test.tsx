@@ -134,6 +134,46 @@ describe("DaemonUpdatePanel", () => {
     expect(screen.getByText("Update didn’t finish. Machine is offline.")).toBeInTheDocument()
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeDisabled()
   })
+
+  it("keeps the Rail action enabled when a failed machine is offline while another outdated machine is online and unattempted, and disables when the other online machine is already updating", async () => {
+    const onRequestUpdate = vi.fn()
+    const user = setupUser()
+    const offlineFailed = { ...machines[0]!, id: "machine-1", status: "offline" as const }
+    const onlineOutdated = { ...machines[0]!, id: "machine-2", hostname: "linux-box", displayName: "Linux Box", status: "online" as const }
+
+    const view = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1", "machine-2"],
+          failedMachineIds: ["machine-1"],
+          failureReasons: { "machine-1": "Update didn’t finish." },
+        })}
+        eligibleMachines={[offlineFailed, onlineOutdated]}
+        onRequestUpdate={onRequestUpdate}
+      />,
+    )
+
+    const action = screen.getByTestId(tid.daemonUpdateAction)
+    expect(action).toBeEnabled()
+    await user.click(action)
+    expect(onRequestUpdate).toHaveBeenCalledOnce()
+
+    view.rerender(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1", "machine-2"],
+          acceptedMachineIds: ["machine-2"],
+          failedMachineIds: ["machine-1"],
+          failureReasons: { "machine-1": "Update didn’t finish." },
+        })}
+        eligibleMachines={[offlineFailed, onlineOutdated]}
+        onRequestUpdate={onRequestUpdate}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateAction)).toBeDisabled()
+  })
 })
 
 describe("DaemonUpdateRailAlert", () => {

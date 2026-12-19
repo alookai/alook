@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { useAutoReloadBlocker } from "./use-auto-reload-blocker"
 
 type CloseChangeDetails = {
   cancel?: () => void
@@ -47,6 +48,7 @@ export function useUnsavedCloseGuard({
   }
 
   const guardActive = open && dirty && !disabled
+  useAutoReloadBlocker(() => guardActive, guardActive)
   const confirmOpen = guardActive && state.open === open && state.pending
 
   const requestClose = useCallback(
@@ -96,6 +98,7 @@ export function useSyncUnsavedDirty(
   dirty: boolean,
   onDirtyChange?: (dirty: boolean) => void,
 ) {
+  useAutoReloadBlocker(() => dirty, dirty)
   useEffect(() => {
     onDirtyChange?.(dirty)
     return () => {

@@ -943,4 +943,84 @@ describe("machine daemon update UI", () => {
       owner.client.clear()
     }
   })
+
+  it("settles accepted in MachineUpdateStore when MachineList unmounts or accessEpoch bumps during in-flight POST, and clears only on account retirement", async () => {
+    const {
+      clearMachineUpdates,
+      getMachineUpdateSnapshot,
+    } = await import("@/lib/community/ws/machine-update-status-events")
+    mocks.apiFetch.mockReset()
+    mocks.toastSuccess.mockReset()
+    mocks.toastError.mockReset()
+    mocks.machinesLoading.current = false
+    mocks.machinesComplete.current = undefined
+    mocks.machinesObserved.current = undefined
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
+    mocks.machines.current = [machine({ id: "machine-nav-1", daemonVersion: "0.1.7" })]
+
+    const owner = await createCommunityQueryOwner()
+    try {
+      const mount = () => renderNative(
+        React.createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, retainOwner: true },
+          React.createElement(MachineList),
+        ),
+      )
+
+      // 1. Navigating away (unmounting MachineList) while POST is in flight still settles "accepted" without false toast.
+      let resolveNavPost!: (value: unknown) => void
+      mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveNavPost = resolve }))
+      const view1 = mount()
+      fireEvent.click(await view1.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view1.getByTestId(tid.machineUpdateConfirm))
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("pending")
+
+      view1.unmount()
+      await act(async () => { resolveNavPost({ dispatched: true }) })
+      await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("accepted"))
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+      clearMachineUpdates(owner.client)
+
+      // 2. Unrelated WS accessEpoch bump during in-flight POST still settles "accepted" and shows success toast.
+      let resolveEpochPost!: (value: unknown) => void
+      mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveEpochPost = resolve }))
+      const view2 = mount()
+      fireEvent.click(await view2.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view2.getByTestId(tid.machineUpdateConfirm))
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2))
+
+      act(() => {
+        owner.registry.runtime.ws.setState((state) => ({ ...state, accessEpoch: state.accessEpoch + 1 }))
+      })
+      await act(async () => { resolveEpochPost({ dispatched: true }) })
+      await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("accepted"))
+      expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Update requested — the machine will restart and reconnect")
+      clearMachineUpdates(owner.client)
+      mocks.toastSuccess.mockReset()
+
+      // 3. Genuine account/session retirement during in-flight POST clears the pending update entry.
+      let resolveRetiredPost!: (value: unknown) => void
+      mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveRetiredPost = resolve }))
+      fireEvent.click(await view2.findByRole("button", { name: "Update", exact: true }))
+      fireEvent.click(view2.getByTestId(tid.machineUpdateConfirm))
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(3))
+      expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("pending")
+
+      act(() => {
+        owner.registry.runtime.lifecycle.setState((state) => ({ ...state, active: false }))
+      })
+      await act(async () => { resolveRetiredPost({ dispatched: true }) })
+      await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")).toBeUndefined())
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+      view2.unmount()
+    } finally {
+      clearMachineUpdates(owner.client)
+      owner.client.clear()
+    }
+  })
 })

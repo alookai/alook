@@ -33,7 +33,7 @@ const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, str
   update_failed: "Update didn’t finish. Try again or update manually on this machine.",
 }
 
-export function isTimeoutError(error: unknown): boolean {
+function isTimeoutError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "TimeoutError"
 }
 

@@ -1,6 +1,7 @@
 import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemonId, pidfilePathById, statusFilePathById, isProcessAlive, readPidFile, removeOwnedFile, removePidFileIfMatches, removeReplacementLockIfMatches, acquireDaemonReplacementLock, acquireCoarseLock, acquireLaunchLock, commitFinalPidfile, reconcileLegacyMachineKeyOwnership, stopExactPid, stopExactDaemonPid, credentialFilePathByMachineId, readCredentialFile, writeCredentialFile, readDaemonLaunchRecord, findExistingCredentialForBearer, daemonProcessArguments } from "./daemon-state.js";
 
 import { sameDaemonOwnership } from "./daemon-ownership.js";
+import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -294,6 +295,8 @@ export interface DaemonStartOpts {
   expectedMachineId?: string;
   /** Internal reconnect state hook; never logs or exposes the pairing token. */
   onActivationAttempt?: () => void;
+  /** Internal runner env override used by daemonResume to strip self-update env. */
+  runnerEnv?: NodeJS.ProcessEnv;
 }
 
 export interface DaemonReconnectOpts {
@@ -575,6 +578,7 @@ export async function daemonResume(opts: {
   id: string;
   baseDir?: string;
   requestId: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<void> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(opts.requestId)) throw new Error("invalid replacement request id");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -591,6 +595,7 @@ export async function daemonResume(opts: {
     wsUrl: record.wsUrl,
     baseDir,
     resumeRequestId: opts.requestId,
+    runnerEnv: stripSelfUpdateInheritedEnv(opts.env ?? process.env),
   });
 }
 
@@ -698,9 +703,9 @@ export async function daemonReconnect(
   }
 }
 
-function spawnBlockedRunner(): ChildProcess {
+function spawnBlockedRunner(runnerEnv?: NodeJS.ProcessEnv): ChildProcess {
   return spawn(process.execPath, daemonProcessArguments("run"), {
-    env: sanitizeChildEnv(process.env),
+    env: sanitizeChildEnv(runnerEnv ?? process.env),
     detached: true,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
@@ -819,7 +824,7 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
     }
   }
 
-  const child = spawnBlockedRunner();
+  const child = spawnBlockedRunner(opts.runnerEnv);
   if (!child.pid) {
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
     throw new Error("failed to spawn daemon child");

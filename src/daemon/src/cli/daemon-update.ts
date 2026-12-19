@@ -6,7 +6,7 @@ import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { readDaemonVersion } from "../version.js";
 import { daemonResume } from "./daemon-start.js";
 import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemon-state.js";
-import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, removeLastUpdateStatusMarker, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog, writeLastUpdateStatusMarker } from "./daemon-self-update.js";
+import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, removeLastUpdateStatusMarker, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog, stripSelfUpdateInheritedEnv, writeLastUpdateStatusMarker } from "./daemon-self-update.js";
 
 function currentPidTuple(baseDir: string, machineId: string): ReturnType<typeof readDaemonOwnership> {
   return readDaemonOwnership(readPidFile(pidfilePathById(baseDir, machineId)));
@@ -99,7 +99,12 @@ export async function daemonReplace(opts: {
     oldStopped = true;
     removeOldPidfileIfMatches(baseDir, intent);
     try {
-      await daemonResume({ id: opts.id, baseDir, requestId: opts.requestId });
+      await daemonResume({
+        id: opts.id,
+        baseDir,
+        requestId: opts.requestId,
+        env: stripSelfUpdateInheritedEnv(process.env),
+      });
       appendUpdateLog(baseDir, opts.id, "replacement_ready", { version: currentVersion });
     } catch (error) {
       appendUpdateLog(baseDir, opts.id, "replacement_start_failed", { error });

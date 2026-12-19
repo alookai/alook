@@ -1,6 +1,8 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { act, render } from "@/test/react-dom-harness"
+import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
+import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
 import type { Member } from "@/lib/community/models/people"
 import { InboxReplyComposer } from "./inbox-reply-composer"
 
@@ -352,5 +354,45 @@ describe("InboxReplyComposer mention roster resolution", () => {
     candidates.retry?.()
     expect(serverRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
     view.unmount()
+  })
+
+  it("blocks auto-reload while an Inbox reply/upload is in flight even after popover unmount, and unblocks on settle", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const observedClean: boolean[] = []
+    const unsubChanges = subscribeAutoReloadBlockerChanges(() => {
+      observedClean.push(isDocumentCleanForAutoUpdate())
+    })
+    let resolveSend!: () => void
+    const onSend = vi.fn(() => new Promise<void>((resolve) => { resolveSend = resolve }))
+    const view = render(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_pub"
+        context="dm"
+        onSend={onSend}
+      />,
+    )
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      const onAcceptSend = mocks.composerProps?.onAcceptSend as (markdown: string) => boolean
+      expect(onAcceptSend("Quick reply")).toBe(true)
+      expect(onSend).toHaveBeenCalledOnce()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      // Closing the Inbox popover (unmounting composer) must NOT drop the in-flight send guard
+      view.unmount()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      observedClean.length = 0
+      await act(async () => {
+        resolveSend()
+        await Promise.resolve()
+      })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      expect(observedClean).toContain(true)
+    } finally {
+      unsubChanges()
+      unregisterProbe()
+    }
   })
 })

@@ -815,4 +815,17 @@ describe("useShellDaemonUpdateController", () => {
     unmounted.unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it("handles account retirement before origin.begin() in request() without unhandled rejection", async () => {
+    mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
+    const requestUpdate = vi.fn(async () => {})
+    const hook = await renderController({ initialState: activeUpdateState(), requestUpdate })
+
+    act(() => {
+      owner.registry.runtime.lifecycle.setState((state) => ({ ...state, active: false }))
+    })
+    await expect(act(async () => hook.current.controller.request())).resolves.toBeUndefined()
+    expect(requestUpdate).not.toHaveBeenCalled()
+    hook.unmount()
+  })
 })

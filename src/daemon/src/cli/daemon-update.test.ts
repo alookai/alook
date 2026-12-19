@@ -791,6 +791,10 @@ describe("daemon self-update lifecycle", () => {
       }),
     );
     expect(killer.unref).toHaveBeenCalledOnce();
+
+    // Async taskkill error event (e.g. ENOENT) falls back to child.kill("SIGKILL").
+    killer.emit("error", Object.assign(new Error("spawn taskkill ENOENT"), { code: "ENOENT" }));
+    expect(hung.killCalls).toEqual(["SIGKILL"]);
   });
 
   it("injects OS system proxy env before spawning npm exec, skips when explicit proxy exists, and fails open on detector error", async () => {
@@ -816,20 +820,38 @@ describe("daemon self-update lifecycle", () => {
     const firstEnv = (spawnProcess.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
     expect(firstEnv?.HTTP_PROXY).toBe("http://127.0.0.1:7890");
     expect(firstEnv?.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+    expect(firstEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY,HTTPS_PROXY,NO_PROXY");
     (spawnProcess.mock.results[0]!.value as ChildProcess).emit("exit", 0, null);
 
-    // Explicit proxy env skips detector.
+    // Explicit proxy env skips detector and does not set ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS.
     detectSystemProxy.mockClear();
     const explicitHandle = createSelfUpdateHandler(owner, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
-      npmLaunchEnv: { PATH: "/usr/bin", HTTPS_PROXY: "http://custom:8080" },
+      npmLaunchEnv: { PATH: "/usr/bin", HTTPS_PROXY: "http://custom:8080", ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS: "HTTPS_PROXY" },
       ...portableDarwin,
       detectSystemProxy,
     });
     explicitHandle();
     expect(spawnProcess).toHaveBeenCalledTimes(2);
     expect(detectSystemProxy).not.toHaveBeenCalled();
-    expect((spawnProcess.mock.calls[1]![2] as { env?: NodeJS.ProcessEnv }).env?.HTTPS_PROXY).toBe("http://custom:8080");
+    const explicitEnv = (spawnProcess.mock.calls[1]![2] as { env?: NodeJS.ProcessEnv }).env;
+    expect(explicitEnv?.HTTPS_PROXY).toBe("http://custom:8080");
+    expect(explicitEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBeUndefined();
+    (spawnProcess.mock.results[1]!.value as ChildProcess).emit("exit", 0, null);
+
+    // Pre-existing NO_PROXY is preserved and excluded from ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS.
+    const partialHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+      npmLaunchEnv: { PATH: "/usr/bin", NO_PROXY: "corp.internal" },
+      ...portableDarwin,
+      detectSystemProxy,
+    });
+    partialHandle();
+    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledTimes(3));
+    const partialEnv = (spawnProcess.mock.calls[2]![2] as { env?: NodeJS.ProcessEnv }).env;
+    expect(partialEnv?.NO_PROXY).toBe("corp.internal");
+    expect(partialEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY,HTTPS_PROXY");
+    (spawnProcess.mock.results[2]!.value as ChildProcess).emit("exit", 0, null);
 
     // Failing detector fails open.
     const failingDetector = vi.fn(async () => { throw new Error("scutil unavailable"); });
@@ -840,7 +862,57 @@ describe("daemon self-update lifecycle", () => {
       detectSystemProxy: failingDetector,
     });
     failOpenHandle();
-    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledTimes(4));
+  });
+
+  it("strips injected proxy keys, marker, and npm_* from resumed daemon env in daemonReplace while preserving explicit proxy and rollback npm proxy", async () => {
+    const owner = writePid();
+    writeLaunch("0.0.1");
+    const requestId = "request_strip_proxy_env";
+    writeIntent(owner, requestId);
+    vi.stubEnv("npm_execpath", npmPath);
+    vi.stubEnv("npm_config_prefer_online", "true");
+    vi.stubEnv("npm_lifecycle_event", "exec");
+    vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
+    vi.stubEnv("http_proxy", "http://127.0.0.1:7890");
+    vi.stubEnv("NO_PROXY", "127.0.0.1,localhost,::1");
+    vi.stubEnv("no_proxy", "127.0.0.1,localhost,::1");
+    vi.stubEnv("HTTPS_PROXY", "http://user-explicit:8443");
+    vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY,NO_PROXY");
+    lifecycleMocks.stopExactDaemonPid.mockResolvedValue(undefined);
+    lifecycleMocks.daemonResume.mockResolvedValue(undefined);
+
+    await daemonReplace({ id: machineId, baseDir, requestId });
+
+    expect(lifecycleMocks.daemonResume).toHaveBeenCalledOnce();
+    const resumeOpts = lifecycleMocks.daemonResume.mock.calls[0]![0] as { env?: NodeJS.ProcessEnv };
+    expect(resumeOpts.env).toBeDefined();
+    expect(resumeOpts.env?.HTTP_PROXY).toBeUndefined();
+    expect(resumeOpts.env?.http_proxy).toBeUndefined();
+    expect(resumeOpts.env?.NO_PROXY).toBeUndefined();
+    expect(resumeOpts.env?.no_proxy).toBeUndefined();
+    expect(resumeOpts.env?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBeUndefined();
+    expect(resumeOpts.env?.npm_execpath).toBeUndefined();
+    expect(resumeOpts.env?.npm_config_prefer_online).toBeUndefined();
+    expect(resumeOpts.env?.npm_lifecycle_event).toBeUndefined();
+    expect(resumeOpts.env?.HTTPS_PROXY).toBe("http://user-explicit:8443");
+
+    // On rollback, runPinnedResume still receives injected proxy + marker for npm exec.
+    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify(owner), { mode: 0o600 });
+    writeIntent(owner, requestId);
+    lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("new daemon failed"));
+    lifecycleMocks.spawn.mockImplementationOnce(() => {
+      const child = fakeChild();
+      queueMicrotask(() => child.emit("exit", 0, null));
+      return child;
+    });
+
+    await daemonReplace({ id: machineId, baseDir, requestId });
+
+    const rollbackEnv = (lifecycleMocks.spawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
+    expect(rollbackEnv?.HTTP_PROXY).toBe("http://127.0.0.1:7890");
+    expect(rollbackEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY,NO_PROXY");
+    expect(rollbackEnv?.HTTPS_PROXY).toBe("http://user-explicit:8443");
   });
 
   it("retries transient network/lock errors on exact pinned delays inside timeout budget and emits scrubbed status codes", async () => {

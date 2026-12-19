@@ -140,7 +140,8 @@ const hasEnv = (env: NodeJS.ProcessEnv, upper: string) =>
 export const hasExplicitProxyEnv = (env: NodeJS.ProcessEnv): boolean =>
   ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some((k) => hasEnv(env, k));
 
-export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<string, string>, platform: NodeJS.Platform = process.platform): void {
+export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<string, string>, platform: NodeJS.Platform = process.platform): string[] {
+  const injected: string[] = [];
   for (const [key, raw] of Object.entries(proxyEnv)) {
     const upper = key.toUpperCase();
     const value = raw.trim();
@@ -148,5 +149,7 @@ export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<str
     for (const k of Object.keys(env)) if (k.toUpperCase() === upper) delete env[k];
     env[upper] = value;
     if (platform !== "win32") env[upper.toLowerCase()] = value;
+    injected.push(upper);
   }
+  return injected;
 }

@@ -3,7 +3,6 @@ import { isCommunityApplicationPath } from "../community/navigation/application-
 
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
-export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
 export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 
 export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
@@ -72,11 +71,34 @@ export function businessUpdateMarker(version: number, buildId?: string): string 
   return buildId ? `${version}:${buildId}` : String(version)
 }
 
-export function businessUpdateUrl(href: string, version: number, buildId?: string): string | null {
+export function parseBusinessUpdateMarker(raw: string | null): { marker: string; attempt: number } | null {
+  if (!raw) return null
+  const sep = raw.indexOf("~")
+  if (sep === -1) return { marker: raw, attempt: 1 }
+  const marker = raw.slice(0, sep)
+  if (!marker) return null
+  const suffix = raw.slice(sep + 1)
+  const parsed = /^\d+$/.test(suffix) ? Number.parseInt(suffix, 10) : 1
+  return { marker, attempt: Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1 }
+}
+
+export function businessUpdateUrl(href: string, version: number, buildId?: string, attempt?: number): string | null {
   const url = new URL(href)
-  const marker = businessUpdateMarker(version, buildId)
-  if (!isBusinessDocumentPath(url.pathname) || url.searchParams.get(BUSINESS_UPDATE_MARKER) === marker) return null
-  url.searchParams.set(BUSINESS_UPDATE_MARKER, marker)
+  if (!isBusinessDocumentPath(url.pathname)) return null
+  const base = businessUpdateMarker(version, buildId)
+  const current = url.searchParams.get(BUSINESS_UPDATE_MARKER)
+  if (attempt === undefined) {
+    if (current === base) return null
+    url.searchParams.set(BUSINESS_UPDATE_MARKER, base)
+    return url.href
+  }
+  let suffix = attempt > 1 ? attempt : 0
+  let param = suffix > 0 ? `${base}~${suffix}` : base
+  while (param === current) {
+    suffix = suffix > 0 ? suffix + 1 : 2
+    param = `${base}~${suffix}`
+  }
+  url.searchParams.set(BUSINESS_UPDATE_MARKER, param)
   return url.href
 }
 

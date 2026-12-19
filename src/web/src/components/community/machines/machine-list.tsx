@@ -51,6 +51,7 @@ import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
+import { requestMachineUpdate } from "../shell/user-bar/use-shell-daemon-update-controller"
 import {
   hasOnlineMachineWithRuntimes,
   latestRuntimeVersionsOptions,
@@ -63,9 +64,7 @@ import {
   getMachineUpdateSnapshot,
   isMachineUpdateActive,
   isOnlineUpdatableMachine,
-  isTimeoutError,
   latestDaemonVersionQueryOptions,
-  MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
   settleMachineUpdates,
   useMachineUpdateSync,
 } from "@/lib/community/ws/machine-update-status-events"
@@ -173,14 +172,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     triggerMachineUpdates: triggerMachineRuntimeUpdates,
   } = useTriggerRuntimeUpdate()
   const machineCommand = useMutation({ mutationKey: ["community", "machine-command"], scope: { id: "community-machine-command" },
-    mutationFn: async ({ kind, id, token, assert, signal }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture>; signal?: AbortSignal }) => {
+    mutationFn: async ({ kind, id, token, assert }: { kind: "delete" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       origin.assert(token)
       const key = communityKeys.machines()
       const original = captureMachinesPublication(queryClient)
       await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, {
         method: kind === "delete" ? "DELETE" : "POST",
         assertActive: assert,
-        ...(signal ? { signal } : {}),
       })
       origin.assert(token)
       if (kind === "delete") {
@@ -328,30 +326,45 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       setConfirmUpdate(null)
       return
     }
-    const assert = source.capture(), token = origin.begin().token
-    assert()
+    let assert: ReturnType<typeof source.capture>
+    let token: ReturnType<typeof origin.begin>["token"]
+    let authentication: ReturnType<NonNullable<typeof origin.registry>["authenticationView"]["get"]>
+    try {
+      assert = source.capture()
+      assert.assertOwner()
+      token = origin.begin().token
+      authentication = origin.registry!.authenticationView.get()
+      origin.assertOwner(token)
+    } catch {
+      return
+    }
     setConfirmUpdate(null)
     const requestId = beginMachineUpdates(queryClient, [{ id: machine.id, daemonVersion: machine.daemonVersion }])
-    const timeoutSignal = AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS)
+    const isOwnerCurrent = (): boolean => {
+      try { origin.assertOwner(token) } catch { return false }
+      const current = origin.registry!.authenticationView.get()
+      return current.active && current.generation === authentication.generation
+    }
     try {
-      await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert, signal: timeoutSignal })
+      await requestMachineUpdate(machine.id)
+      if (!isOwnerCurrent()) {
+        clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
+        return
+      }
       settleMachineUpdates(queryClient, requestId, [machine.id], [])
-      try { assert() } catch { return }
+      void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+      try { assert.assertOwner() } catch { return }
       if (getMachineUpdateSnapshot(queryClient).get(machine.id)?.phase === "accepted") {
         toast.success("Update requested — the machine will restart and reconnect")
       }
     } catch (error) {
-      const timedOut = timeoutSignal.aborted || isTimeoutError(error)
-      if (!timedOut && error instanceof DOMException && error.name === "AbortError") {
+      if (!isOwnerCurrent()) {
         clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
         return
       }
-      const reason = formatMachineUpdateRequestError(
-        timedOut ? new DOMException("", "TimeoutError") : error,
-        "Couldn't start the update",
-      )
+      const reason = formatMachineUpdateRequestError(error, "Couldn't start the update")
       settleMachineUpdates(queryClient, requestId, [], [machine.id], { [machine.id]: reason })
-      try { assert() } catch { return }
+      try { assert.assertOwner() } catch { return }
       toast.error(reason)
     }
   }
