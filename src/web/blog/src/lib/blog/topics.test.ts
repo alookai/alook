@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 56 published slugs exactly once", () => {
+  it("covers all 57 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(56);
-    expect(new Set(slugs).size).toBe(56);
+    expect(slugs).toHaveLength(57);
+    expect(new Set(slugs).size).toBe(57);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -73,6 +73,7 @@ describe("blogTopics", () => {
         "openclaw-alternatives",
         "opencode-alternatives",
         "claude-cowork-alternatives",
+        "claude-duet-alternatives",
         "open-source-slack-alternatives",
       ],
       [
@@ -185,6 +186,8 @@ describe("blogTopics", () => {
         "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms",
       "claude-cowork-alternatives":
         "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing",
+      "claude-duet-alternatives":
+        "Compare open-source, EEA/UK-accessible, and team-ready Claude Duet alternatives by local privacy, schedules, and pricing",
       "open-source-slack-alternatives":
         "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents",
       "claude-code-subagents-vs-independent-agents":
@@ -267,6 +270,7 @@ describe("topic discovery", () => {
       "openclaw-alternatives",
       "opencode-alternatives",
       "claude-cowork-alternatives",
+      "claude-duet-alternatives",
       "open-source-slack-alternatives",
     ]);
   });

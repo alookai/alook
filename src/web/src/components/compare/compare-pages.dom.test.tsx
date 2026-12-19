@@ -36,6 +36,9 @@ describe("Compare marketing pages", () => {
     expect(coworkCard).toHaveTextContent("Desktop & Cloud Agent")
     expect(coworkCard).not.toHaveTextContent("Local & Open-Source")
     expect(getComparisonPage("alook-vs-claude-cowork")?.category).toBe("Desktop & Cloud Agent")
+    const duetCard = container.querySelector('a[href="/compare/alook-vs-claude-duet"]')
+    expect(duetCard).toHaveTextContent("Desktop & Cloud Agent")
+    expect(getComparisonPage("alook-vs-claude-duet")?.category).toBe("Desktop & Cloud Agent")
     for (const href of ["/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat"]) {
       expect(container.querySelector(`nav[aria-label="Related Alook solutions"] a[href="${href}"]`)).not.toBeNull()
     }
@@ -142,6 +145,7 @@ describe("Compare marketing pages", () => {
         || page.slug === "alook-vs-hermes-agent"
         || page.slug === "alook-vs-opencode"
         || page.slug === "alook-vs-claude-cowork"
+        || page.slug === "alook-vs-claude-duet"
           ? 1300
           : 1200
       expect(wordCount, `${page.slug} rendered word count`).toBeGreaterThanOrEqual(minWords)
@@ -164,6 +168,7 @@ describe("Compare marketing pages", () => {
       ["alook-vs-openclaw", "/blog/openclaw-alternatives"],
       ["alook-vs-opencode", "/blog/opencode-alternatives"],
       ["alook-vs-claude-cowork", "/blog/claude-cowork-alternatives"],
+      ["alook-vs-claude-duet", "/blog/claude-duet-alternatives"],
     ] as const) {
       const page = getComparisonPage(slug)!
       const { container, unmount } = render(<CompareDetailView page={page} />)

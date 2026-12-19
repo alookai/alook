@@ -1,3 +1,4 @@
+import { COMPARE_PROACTIVE_PAGES } from "./compare-proactive-pages"
 import { COMPARE_WORKSPACE_PAGES } from "./compare-workspace-pages"
 
 type ComparisonRow = {
@@ -19,7 +20,7 @@ type ComparisonSource = {
 export type ComparisonPage = {
   slug: string
   competitorName: string
-  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes" | "opencode" | "claude-cowork"
+  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes" | "opencode" | "claude-cowork" | "claude-duet"
   category: "Cloud Agent Hosting" | "Local & Open-Source" | "Team Chat" | "Desktop & Cloud Agent"
   cardSummary: string
   heroDescription: string
@@ -662,6 +663,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
   },
   ...COMPARE_WORKSPACE_PAGES,
+  ...COMPARE_PROACTIVE_PAGES,
 ]
 
 export function getComparisonPage(slug: string): ComparisonPage | undefined {
