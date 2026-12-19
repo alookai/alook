@@ -302,7 +302,7 @@ export function estimateFlatItemSize(
     const threadHeight = m.thread ? DELETED_THREAD_GAP_PX + THREAD_PILL_HEIGHT_PX : 0
     return Math.ceil(padTop + padBottom + noticeHeight + threadHeight)
   }
-  if (m.type === "system") return Math.round(20 * scale) + padTop + padBottom
+  if (m.type === "system" || m.botMemoryUpdate) return Math.round(20 * scale) + padTop + padBottom
 
   const effectiveWidth = viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
     ? viewportWidth

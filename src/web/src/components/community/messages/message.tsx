@@ -922,11 +922,12 @@ function MessageImpl(props: MessageProps) {
     )
   }
 
-  if (props.m.type === "system") {
+  if (props.m.type === "system" || props.m.botMemoryUpdate) {
     return (
       <MutedSystemEventRow
         event={mutedSystemEventFromMessage(props.m)}
         avatarSize={props.hideAvatar ? 0 : props.avatarSize}
+        hideActorName={props.hideAuthorName}
         onOpenProfile={props.readOnly ? undefined : props.onOpenProfile}
       />
     )

@@ -1,0 +1,450 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PiiProxy } from "../pii/proxy.js";
+import {
+  buildBotMemoryUpdatePayload,
+  createMemoryTurnTracker,
+  snapshotBotMemory,
+} from "./turn-diff.js";
+
+const tempDirs: string[] = [];
+
+function makeWorkdir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mem-turn-diff-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("bot memory turn-boundary snapshot & diff", () => {
+  it("returns null when neither memory.md nor experiences/*.md changed", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Red Lines\n\n- Keep it simple.\n", "utf8");
+    const before = snapshotBotMemory(dir);
+    const after = snapshotBotMemory(dir);
+    expect(await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after })).toBeNull();
+  });
+
+  it("diffs memory.md by section and reports experiences/*.md filenames + op only (never experience body)", async () => {
+    const dir = makeWorkdir();
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "memory.md"),
+      "## Red Lines\n\n- Keep code minimal.\n\n## Rules\n\n- Old rule.\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(dir, "experiences", "ci.md"), "secret experience body v1\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "obsolete.md"), "remove me\n", "utf8");
+
+    const before = snapshotBotMemory(dir);
+
+    fs.writeFileSync(
+      path.join(dir, "memory.md"),
+      "## Red Lines\n\n- Keep code minimal.\n- Show real screenshots first.\n\n## Rules\n\n- New rule with token sk-ant-secret1234567890.\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(dir, "experiences", "ci.md"), "secret experience body v2 DO NOT LEAK\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "new-guide.md"), "brand new experience body\n", "utf8");
+    fs.rmSync(path.join(dir, "experiences", "obsolete.md"));
+
+    const after = snapshotBotMemory(dir);
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+
+    expect(payload).not.toBeNull();
+    expect(payload?.memoryChanged).toBe(true);
+    expect(payload?.addedLines).toBe(2);
+    expect(payload?.removedLines).toBe(1);
+    expect(payload?.piiFiltered).toBeUndefined();
+    expect(payload?.sections).toEqual([
+      {
+        section: "Red Lines",
+        changes: [{ op: "added", text: "- Show real screenshots first." }],
+      },
+      {
+        section: "Rules",
+        changes: [
+          { op: "removed", text: "- Old rule." },
+          { op: "added", text: "- New rule with token [redacted-token]." },
+        ],
+      },
+    ]);
+    expect(payload?.experiences).toEqual([
+      { path: "experiences/ci.md", op: "modified" },
+      { path: "experiences/new-guide.md", op: "added" },
+      { path: "experiences/obsolete.md", op: "deleted" },
+    ]);
+    expect(JSON.stringify(payload)).not.toContain("DO NOT LEAK");
+    expect(JSON.stringify(payload)).not.toContain("sk-ant-secret");
+  });
+
+  it("hides all memory.md diff content fail-closed when local PII filter triggers while preserving line counts and clean experience filenames", async () => {
+    const dir = makeWorkdir();
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Owner: Gus\n", "utf8");
+    const before = snapshotBotMemory(dir);
+
+    fs.writeFileSync(
+      path.join(dir, "memory.md"),
+      "## Facts\n\n- Owner: Gus\n- Backup phone: 13800138000\n- Office: Shenzhen\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(dir, "experiences", "prefs.md"), "notes\n", "utf8");
+    const after = snapshotBotMemory(dir);
+
+    const pii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("13800138000") ? [{ id: "phone", name: "Phone" }] : [],
+      }),
+      local: vi.fn(),
+    };
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii });
+    expect(payload).toEqual({
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/prefs.md", op: "added" }],
+    });
+    expect(JSON.stringify(payload)).not.toContain("13800138000");
+    expect(JSON.stringify(payload)).not.toContain("Shenzhen");
+  });
+
+  it("fails closed when the PII evaluator throws an error", async () => {
+    const dir = makeWorkdir();
+    const before = snapshotBotMemory(dir);
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Private note\n", "utf8");
+    const after = snapshotBotMemory(dir);
+
+    const brokenPii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async () => {
+        throw new Error("PII_PLUGIN_FAILED");
+      },
+      local: vi.fn(),
+    };
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: brokenPii });
+    expect(payload).toEqual({
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      piiFiltered: true,
+    });
+    expect(JSON.stringify(payload)).not.toContain("Private note");
+  });
+
+  it("truncates oversized memory diffs to <= 32 KiB and sets truncated: true", async () => {
+    const dir = makeWorkdir();
+    const before = snapshotBotMemory(dir);
+    const bigLines = Array.from({ length: 45 }, (_, idx) => `- Line ${idx}: ${"a".repeat(900)}`).join("\n");
+    fs.writeFileSync(path.join(dir, "memory.md"), `## Rules\n\n${bigLines}\n`, "utf8");
+    const after = snapshotBotMemory(dir);
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    expect(payload).not.toBeNull();
+    expect(payload?.truncated).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThanOrEqual(32 * 1024);
+  });
+
+  it("emits memory_updated audit event via tracker on turn completion only when disk changed", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Initial\n", "utf8");
+    const emitBotAuditEvent = vi.fn();
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir,
+      emitBotAuditEvent,
+    });
+
+    tracker.beginTurn("bot_1");
+    await tracker.finishTurn("bot_1", { sessionId: "s1", launchId: "l1" });
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Initial\n- Added rule\n", "utf8");
+    await tracker.finishTurn("bot_1", { sessionId: "s1", launchId: "l1" });
+
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent).toHaveBeenCalledWith(
+      "bot_1",
+      expect.objectContaining({
+        kind: "memory_updated",
+        payload: expect.objectContaining({
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+        }),
+      }),
+      expect.objectContaining({
+        eventId: expect.any(String),
+        sessionId: "s1",
+        launchId: "l1",
+      }),
+    );
+
+    // clearAgent drops an active baseline so no stale diff emits later.
+    tracker.beginTurn("bot_1");
+    tracker.clearAgent("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Changed while stopped\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+
+    // Mid-turn checkpoint emits immediately and advances baseline so finishTurn does not duplicate.
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Changed while stopped\n- Saved mid-turn\n", "utf8");
+    await tracker.checkpointTurn("bot_1", { sessionId: "s2", launchId: "l2" });
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+    expect(emitBotAuditEvent).toHaveBeenLastCalledWith(
+      "bot_1",
+      expect.objectContaining({
+        kind: "memory_updated",
+        payload: expect.objectContaining({ addedLines: 1, removedLines: 0 }),
+      }),
+      expect.objectContaining({ sessionId: "s2", launchId: "l2" }),
+    );
+    await tracker.finishTurn("bot_1", { sessionId: "s2", launchId: "l2" });
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores symlinked memory.md and handles experience-only PII filename filtering fail-closed", async () => {
+    const dir = makeWorkdir();
+    const outsideFile = path.join(makeWorkdir(), "secret.md");
+    fs.writeFileSync(outsideFile, "## Facts\n\n- Outside secret\n", "utf8");
+    fs.symlinkSync(outsideFile, path.join(dir, "memory.md"));
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+
+    const before = snapshotBotMemory(dir);
+    expect(before.memoryHash).toBeNull();
+
+    fs.writeFileSync(path.join(dir, "experiences", "client-13800138000.md"), "private\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "public-guide.md"), "safe\n", "utf8");
+    const after = snapshotBotMemory(dir);
+
+    const pii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("13800138000") ? [{ id: "phone", name: "Phone" }] : [],
+      }),
+      local: vi.fn(),
+    };
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii });
+    expect(payload).toEqual({
+      memoryChanged: false,
+      addedLines: 0,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/public-guide.md", op: "added" }],
+    });
+    expect(JSON.stringify(payload)).not.toContain("13800138000");
+  });
+
+  it("scrubs secrets from experiences/*.md filenames and closes all 3 PII fail-open gaps", async () => {
+    const dir = makeWorkdir();
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Base\n", "utf8");
+    const before = snapshotBotMemory(dir);
+
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Facts\n\n- Base\n- Safe line\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "key-sk-ant-secret1234567890.md"), "body\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "alpha.md"), "body\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "beta.md"), "body\n", "utf8");
+    const after = snapshotBotMemory(dir);
+
+    // P0-1: secret token in experience filename is scrubbed even without PII filters.
+    const scrubbed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    expect(JSON.stringify(scrubbed)).not.toContain("sk-ant-secret");
+    expect(scrubbed?.experiences?.some((e) => e.path.includes("[redacted-token]"))).toBe(true);
+
+    // P0-2a: hasEnabledFilters throwing fails closed with piiFiltered: true and drops all content.
+    const brokenConfigPii: PiiProxy = {
+      hasEnabledFilters: () => { throw new Error("PII_CONFIG_UNAVAILABLE"); },
+      filterWithResult: vi.fn(),
+      local: vi.fn(),
+    };
+    const closed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: brokenConfigPii });
+    expect(closed).toEqual({ memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true });
+
+    // P0-2b: clean memory.md + PII-triggered experience filename sets piiFiltered: true and omits sections fail-closed.
+    const expOnlyPii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("alpha.md") ? [{ id: "exp", name: "Exp" }] : [],
+      }),
+      local: vi.fn(),
+    };
+    const mixed = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: expOnlyPii });
+    expect(mixed?.piiFiltered).toBe(true);
+    expect(mixed?.sections).toBeUndefined();
+    expect(mixed?.experiences?.map((e) => e.path)).not.toContain("experiences/alpha.md");
+
+    // P0-2c: cross-entry multi-line rule triggering only on joinedNames fails closed and hides all filenames.
+    const crossEntryPii: PiiProxy = {
+      hasEnabledFilters: () => true,
+      filterWithResult: async (_botId, text) => ({
+        text,
+        triggeredFilters: text.includes("alpha.md") && text.includes("beta.md")
+          ? [{ id: "cross", name: "CrossEntry" }]
+          : [],
+      }),
+      local: vi.fn(),
+    };
+    const crossResult = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii: crossEntryPii });
+    expect(crossResult?.piiFiltered).toBe(true);
+    expect(crossResult?.experiences).toBeUndefined();
+  });
+
+  it("avoids false deletions in >=65 experience dirs, ignores binary NUL memory.md, supports linear diff fallback, and respects isStopping", async () => {
+    const dir = makeWorkdir();
+    const expDir = path.join(dir, "experiences");
+    fs.mkdirSync(expDir, { recursive: true });
+    for (let i = 1; i <= 65; i += 1) {
+      fs.writeFileSync(path.join(expDir, `item-${String(i).padStart(3, "0")}.md`), `v1-${i}\n`, "utf8");
+    }
+    const before = snapshotBotMemory(dir);
+    fs.writeFileSync(path.join(expDir, "item-000-new.md"), "brand new\n", "utf8");
+    // Binary NUL memory.md must be ignored cleanly rather than emitting corrupt diff.
+    fs.writeFileSync(path.join(dir, "memory.md"), Buffer.from([0x23, 0x23, 0x20, 0x00, 0xff]));
+    const after = snapshotBotMemory(dir);
+
+    const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
+    expect(payload).toEqual({
+      memoryChanged: false,
+      addedLines: 0,
+      removedLines: 0,
+      experiences: [{ path: "experiences/item-000-new.md", op: "added" }],
+    });
+
+    // Linear fallback diff when LCS cell budget is exceeded.
+    const b2 = { memoryHash: "h1", memoryText: "## Rules\n- a\n- b\n- c\n", experiences: new Map() };
+    const a2 = { memoryHash: "h2", memoryText: "## Rules\n- a\n- d\n- c\n", experiences: new Map() };
+    const fallback = await buildBotMemoryUpdatePayload({ botId: "bot_1", before: b2, after: a2, maxLcsCells: 0 });
+    expect(fallback?.sections).toEqual([
+      { section: "Rules", changes: [{ op: "removed", text: "- b" }, { op: "added", text: "- d" }] },
+    ]);
+
+    // Post-await isStopping guard suppresses emit during shutdown.
+    let stopping = false;
+    const emitBotAuditEvent = vi.fn();
+    const dir2 = makeWorkdir();
+    fs.writeFileSync(path.join(dir2, "memory.md"), "## Rules\n- v1\n", "utf8");
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir2,
+      emitBotAuditEvent,
+      isStopping: () => stopping,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          stopping = true;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir2, "memory.md"), "## Rules\n- v2\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("drains an in-flight delayed-PII checkpoint before finishTurn resolves so clearAgent cannot drop S0->S1", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n", "utf8");
+    const emitBotAuditEvent = vi.fn();
+    let releasePii!: () => void;
+    const piiGate = new Promise<void>((resolve) => { releasePii = resolve; });
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir,
+      emitBotAuditEvent,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          await piiGate;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n", "utf8");
+    const checkpointPromise = tracker.checkpointTurn("bot_1");
+    let finishResolved = false;
+    const finishPromise = tracker.finishTurn("bot_1").then(() => {
+      finishResolved = true;
+      tracker.clearAgent("bot_1");
+    });
+
+    await Promise.resolve();
+    expect(finishResolved).toBe(false);
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    releasePii();
+    await Promise.all([checkpointPromise, finishPromise]);
+
+    expect(finishResolved).toBe(true);
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        addedLines: 1,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: "- S1" }] }],
+      },
+    });
+  });
+
+  it("serializes concurrent S0->S1 and S1->S2 flushes in strict incremental order", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n", "utf8");
+    const emitBotAuditEvent = vi.fn();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let calls = 0;
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir,
+      emitBotAuditEvent,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          calls += 1;
+          if (calls === 1) await firstGate;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n", "utf8");
+    const p1 = tracker.checkpointTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n- S2\n", "utf8");
+    const p2 = tracker.finishTurn("bot_1");
+
+    await Promise.resolve();
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    releaseFirst();
+    await Promise.all([p1, p2]);
+
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: { sections: [{ section: "Rules", changes: [{ op: "added", text: "- S1" }] }] },
+    });
+    expect(emitBotAuditEvent.mock.calls[1]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: { sections: [{ section: "Rules", changes: [{ op: "added", text: "- S2" }] }] },
+    });
+  });
+});

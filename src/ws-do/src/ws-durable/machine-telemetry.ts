@@ -1,7 +1,7 @@
 import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
-import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
+import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
@@ -613,6 +613,21 @@ export async function handleAuditFrame(
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
+      if (frame.event.kind === "memory_updated") {
+        const outcome = await deliverBotMemoryUpdateDmMessage(context, db, {
+          ownerUserId: binding.ownerUserId,
+          botId: frame.agentId,
+          botName: binding.name,
+          botDiscriminator: binding.discriminator,
+          eventId: frame.eventId ?? null,
+          payload: frame.event.payload,
+          occurredAt: frame.occurredAt ?? null,
+        })
+        if (outcome !== "failed" && frame.eventId) {
+          ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
+        }
+        return
+      }
       const createdAt = isIdleReset
         ? new Date(Date.parse(frame.occurredAt!)).toISOString()
         : new Date().toISOString()

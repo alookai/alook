@@ -24,6 +24,7 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     || m.botTrigger
     || m.decisionCard
     || m.botError
+    || m.botMemoryUpdate
   ) {
     return false
   }

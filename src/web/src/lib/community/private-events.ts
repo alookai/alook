@@ -1,4 +1,4 @@
-import { BOT_WEBHOOK_PROVIDER_META, parseNameAndTag, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, parseNameAndTag, type BotMemoryUpdateEmbed, type BotWebhookProvider } from "@alook/shared"
 import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Msg } from "@/lib/community/models/message"
 
@@ -12,6 +12,7 @@ export type SystemEventIconKind =
   | "pencil"
   | "message"
   | "check"
+  | "memory"
 
 type PrivateEventDmPeer = {
   direction: "from" | "to"
@@ -23,12 +24,14 @@ type PrivateEventDmPeer = {
 export type PrivateEventItem = {
   id: string
   eventKind: PrivateEventKind
+  actorId?: string
   source: string
   summary: string
   summaryTitle?: string
   provider?: string
   systemIcon?: SystemEventIconKind
   dmPeer?: PrivateEventDmPeer
+  memoryUpdate?: BotMemoryUpdateEmbed
   createdAt: string
   repeatCount?: number
 }
@@ -181,8 +184,25 @@ function classifySystemEventIcon(
 const BOT_DM_LOG_RE = /^(?:Received|Sent) DM (from|to) @([^:\n]+#\d{4,})(?::\s*(.*))?$/i
 
 export function mutedSystemEventFromMessage(
-  m: Pick<Msg, "id" | "content" | "authorName" | "createdAt" | "systemKind">,
+  m: Pick<Msg, "id" | "content" | "authorId" | "authorName" | "createdAt" | "systemKind" | "botMemoryUpdate">,
 ): PrivateEventItem {
+  if (m.botMemoryUpdate) {
+    const rawActor = cleanText(m.authorName, 60)
+    const source = rawActor && rawActor.toLowerCase() !== "unknown" ? rawActor : ""
+    const summary = m.botMemoryUpdate.memoryChanged
+      ? "Updated memory"
+      : "Updated experiences"
+    return {
+      id: m.id,
+      eventKind: "system",
+      ...(m.authorId ? { actorId: m.authorId } : {}),
+      source,
+      summary,
+      systemIcon: "memory",
+      memoryUpdate: m.botMemoryUpdate,
+      createdAt: m.createdAt ?? "",
+    }
+  }
   const rawContent = cleanText(m.content, 240)
   const dmLogMatch = BOT_DM_LOG_RE.exec(rawContent)
   if (dmLogMatch) {

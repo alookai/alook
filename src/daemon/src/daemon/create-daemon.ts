@@ -8,6 +8,7 @@ import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
 import { PiiStore } from "../pii/store.js";
+import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
@@ -309,6 +310,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log.warn("local clones soft-delete startup sweep failed");
   }
 
+  const memoryTurnTracker = createMemoryTurnTracker({
+    workdirFor,
+    pii: localPiiStore,
+    emitBotAuditEvent,
+    isStopping: () => stopping,
+    log,
+  });
+
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
     ownerUserId: opts.ownerUserId,
@@ -320,6 +329,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localSelfUploadCache,
     inboxAckBeacons,
     timeline,
+    memoryTurnTracker,
     workdirFor,
     log,
     hasBot: botSync.hasBot,
@@ -336,6 +346,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       localServices,
       timeline,
       inboxAckBeacons,
+      memoryTurnTracker,
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
@@ -399,6 +410,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     channel,
     inboxAckBeacons,
     timeline,
+    memoryTurnTracker,
     telemetry,
     botSync,
     localClones: localClones.runtime,
@@ -519,7 +531,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getFollowWatchdog: () => followSync.getWatchdog(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
-    onBotRemoved: (agentId) => prepareUnreadDelivery.clearAgent(agentId),
+    onBotRemoved: (agentId) => {
+      prepareUnreadDelivery.clearAgent(agentId);
+      memoryTurnTracker.clearAgent(agentId);
+    },
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
     onWorkThreadUsageResync: () => {

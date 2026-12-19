@@ -691,6 +691,7 @@ export { messagePreview, messagePreviewText } from "./lib/message-preview";
 export * from "./community/feedback";
 export * from "./community/decision-card";
 export * from "./community/bot-error-card";
+export * from "./community/bot-memory-update";
 export * from "./community/forward";
 export * from "./community/pii-redactions";
 export * from "./community/page";

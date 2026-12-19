@@ -14,6 +14,7 @@ import {
   mockGetBotBinding,
   mockGetBotBindingWithOwner,
   mockGetFriendUserIds,
+  mockGetMessageByAuthorAndNonce,
   mockGetProfile,
   mockGetResourceProfiles,
   mockInsertBotActivityEventAndPrune,
@@ -1291,6 +1292,101 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockCreateOrGetDM).not.toHaveBeenCalled()
       expect(mockCreateMessage).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("bot_memory_updated DM messages", () => {
+    const binding = { ...OWNER_BINDING, name: "HelperBot", discriminator: "0042" }
+    const setup = () => {
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      return createConnectedMachineDO({ userId: "owner_1" })
+    }
+    const sendMemoryAudit = (
+      durable: Durable,
+      ws: MockWebSocket,
+      payload: Record<string, unknown>,
+      extra: Record<string, unknown> = {},
+    ) => sendAudit(durable, ws, { kind: "memory_updated", payload }, extra)
+
+    it("single-writes a chat DM message with clientNonce + UNREAD_BUMP to owner only (0 audit dual-write) and sends ack", async () => {
+      const { durable, env, ws } = setup()
+      mockGetResourceProfiles.mockResolvedValue([{
+        id: "bot_1",
+        name: "HelperBot",
+        discriminator: "0042",
+        avatar: "https://cdn.example/bot.png",
+        avatarVersion: 2,
+      }])
+
+      await sendMemoryAudit(
+        durable,
+        ws,
+        {
+          memoryChanged: true,
+          addedLines: 2,
+          removedLines: 1,
+          sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
+          experiences: [{ path: "experiences/ci.md", op: "modified" }],
+        },
+        { eventId: "ev_mem_1", occurredAt: "2026-12-19T08:30:00.000Z" },
+      )
+
+      expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
+      expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "owner_1", userId2: "bot_1" })
+      expect(mockCreateMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          authorId: "bot_1",
+          authorKind: "bot",
+          channelId: "dm_alert_1",
+          content: "Updated memory (3 lines, 1 experience)",
+          clientNonce: "srv:bot-memory:ev_mem_1",
+          skipAuthorWatermark: true,
+        }),
+      )
+      expect(JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)).toEqual([{
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot_1",
+        eventId: "ev_mem_1",
+        occurredAt: "2026-12-19T08:30:00.000Z",
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 1,
+        sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
+        experiences: [{ path: "experiences/ci.md", op: "modified" }],
+      }])
+
+      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1"])
+      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
+      expect(payloads.map((p) => p.type)).toEqual(["community:message.create", "community:unread.bump"])
+      expect(payloads[0]?.message?.type).toBe("chat")
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_1" }))
+    })
+
+    it("acks duplicate clientNonce replays without re-broadcasting and withholds ack on transient D1 write errors", async () => {
+      const { durable, env, ws } = setup()
+      mockCreateMessage.mockRejectedValueOnce(new Error("D1 write timeout"))
+      await sendMemoryAudit(
+        durable,
+        ws,
+        { memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true },
+        { eventId: "ev_mem_fail" },
+      )
+      expect(ws.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_fail" }))
+
+      mockCreateMessage.mockRejectedValueOnce(new Error("UNIQUE constraint failed: community_message.author_id, community_message.client_nonce"))
+      mockGetMessageByAuthorAndNonce.mockResolvedValueOnce({ id: "msg_existing", seq: 9 })
+      await sendMemoryAudit(
+        durable,
+        ws,
+        { memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true },
+        { eventId: "ev_mem_dup" },
+      )
+      expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledWith(expect.anything(), "bot_1", "srv:bot-memory:ev_mem_dup")
+      expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_dup" }))
     })
   })
 

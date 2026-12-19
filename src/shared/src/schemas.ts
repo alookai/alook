@@ -17,6 +17,7 @@ import {
 } from "./contracts/runtime-update-contract";
 import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
+import { BotMemoryUpdatePayloadSchema } from "./community/bot-memory-update";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
   PiiRedactionSpansInputSchema,
@@ -793,6 +794,7 @@ export const BotAuditEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("nap"), payload: AuditLogNapPayloadSchema }),
   z.object({ kind: z.literal("model_changed"), payload: AuditLogModelChangedPayloadSchema }),
   z.object({ kind: z.literal("provider_changed"), payload: AuditLogProviderChangedPayloadSchema }),
+  z.object({ kind: z.literal("memory_updated"), payload: BotMemoryUpdatePayloadSchema }),
   z.object({ kind: z.literal("error"), payload: AuditLogErrorPayloadSchema }),
 ]);
 export type BotAuditEvent = z.infer<typeof BotAuditEventSchema>;

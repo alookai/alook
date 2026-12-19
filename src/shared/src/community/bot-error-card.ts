@@ -98,13 +98,15 @@ export function formatBotErrorFixPrompt(
   return lines.join("\n");
 }
 
-export function extractBotErrorFromEmbeds(
+export function extractTypedEmbedFromEmbeds<T>(
   embeds: readonly unknown[] | undefined,
-): { card: BotErrorEmbed | undefined; otherEmbeds: unknown[] } {
+  kind: string,
+  schema: { safeParse: (item: unknown) => { success: true; data: T } | { success: false } },
+): { card: T | undefined; otherEmbeds: unknown[] } {
   if (!embeds || embeds.length === 0) {
     return { card: undefined, otherEmbeds: [] };
   }
-  let card: BotErrorEmbed | undefined;
+  let card: T | undefined;
   const otherEmbeds: unknown[] = [];
   for (const item of embeds) {
     if (
@@ -112,9 +114,9 @@ export function extractBotErrorFromEmbeds(
       && item
       && typeof item === "object"
       && !Array.isArray(item)
-      && (item as { kind?: unknown }).kind === BOT_ERROR_EMBED_KIND
+      && (item as { kind?: unknown }).kind === kind
     ) {
-      const parsed = BotErrorEmbedSchema.safeParse(item);
+      const parsed = schema.safeParse(item);
       if (parsed.success) {
         card = parsed.data;
         continue;
@@ -123,6 +125,12 @@ export function extractBotErrorFromEmbeds(
     otherEmbeds.push(item);
   }
   return { card, otherEmbeds };
+}
+
+export function extractBotErrorFromEmbeds(
+  embeds: readonly unknown[] | undefined,
+): { card: BotErrorEmbed | undefined; otherEmbeds: unknown[] } {
+  return extractTypedEmbedFromEmbeds(embeds, BOT_ERROR_EMBED_KIND, BotErrorEmbedSchema);
 }
 
 export function botErrorActivityHref(botId: string): string {

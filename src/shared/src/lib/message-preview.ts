@@ -11,6 +11,11 @@ import {
   type BotErrorEmbed,
 } from "../community/bot-error-card"
 import {
+  extractBotMemoryUpdateFromEmbeds,
+  formatBotMemoryUpdateFallbackContent,
+  type BotMemoryUpdateEmbed,
+} from "../community/bot-memory-update"
+import {
   extractForwardedMessageFromEmbeds,
   formatForwardedMessagePreview,
   type ForwardedMessageEmbed,
@@ -46,6 +51,7 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   botTrigger?: Pick<NonNullable<CommunityMessageResource["botTrigger"]>, "requestId" | "targetName" | "action">
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
+  botMemoryUpdate?: BotMemoryUpdateEmbed
   forwarded?: ForwardedMessageEmbed
 }
 
@@ -662,6 +668,10 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   const botError = message.botError ?? extractBotErrorFromEmbeds(message.embeds).card
   if (botError) {
     return formatBotErrorFallbackContent(botError).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
+  }
+  const botMemoryUpdate = message.botMemoryUpdate ?? extractBotMemoryUpdateFromEmbeds(message.embeds).card
+  if (botMemoryUpdate) {
+    return formatBotMemoryUpdateFallbackContent(botMemoryUpdate).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
   }
   const forwarded = message.forwarded ?? extractForwardedMessageFromEmbeds(message.embeds).card
   const content = message.content ?? ""

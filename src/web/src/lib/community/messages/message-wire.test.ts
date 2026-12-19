@@ -341,6 +341,26 @@ describe("projectPostedMessage", () => {
     expect(cardOnly.embeds).toEqual([])
   })
 
+  it("extracts bot_memory_updated embeds onto botMemoryUpdate and keeps old MessageEmbedSchema ignoring them", async () => {
+    const { buildBotMemoryUpdateEmbed } = await import("@alook/shared")
+    const { MessageEmbedSchema } = await import("@/lib/community/models/message")
+    const mem = buildBotMemoryUpdateEmbed({
+      botId: "bot_1",
+      eventId: "ev_mem_1",
+      occurredAt: "2026-12-19T08:30:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Keep UI clean." }] }],
+      experiences: [{ path: "experiences/ci.md", op: "modified" }],
+    })
+    expect(MessageEmbedSchema.safeParse(mem).success).toBe(false)
+
+    const presented = presentCanonicalMessage(wire({ type: "chat", content: "Updated memory (1 line, 1 experience)", embeds: [mem] }))
+    expect(presented.botMemoryUpdate).toEqual(mem)
+    expect(presented.embeds).toEqual([])
+  })
+
   it("reuses memoized presented messages for unchanged canonical rows", () => {
     const row = wire({
       id: "m-memo",

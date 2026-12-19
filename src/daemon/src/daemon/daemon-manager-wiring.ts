@@ -19,6 +19,7 @@ import type { AgentMsg } from "../manager/manager-policy.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
+import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import { writeStatusFile } from "../util/status-file.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
@@ -52,6 +53,7 @@ export interface DaemonManagerOptionsDeps {
   channel: WsControlChannel;
   inboxAckBeacons: InboxAckBeaconStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
+  memoryTurnTracker?: MemoryTurnTracker;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
@@ -207,12 +209,16 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
       channel.recordAgentActivity(agentId, "idle");
     },
-    onTurnCompleted: ({ agentId, ok, sessionClosing }) => {
+    onTurnStarted: ({ agentId }) => {
+      if (!deps.isStopping()) deps.memoryTurnTracker?.beginTurn(agentId);
+    },
+    onTurnCompleted: ({ agentId, ok, sessionClosing, sessionId, launchId }) => {
       if (!sessionClosing) {
         inboxAckBeacons.clearActiveTurn(agentId);
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
       if (!deps.isStopping()) {
+        void deps.memoryTurnTracker?.finishTurn(agentId, { sessionId, launchId });
         if (ok) {
           telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
         }
@@ -231,6 +237,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
     },
     onAgentLocallyStopped: (info) => {
+      deps.memoryTurnTracker?.clearAgent(info.agentId);
       if (!deps.localClones?.hasWorkingClones(info.agentId)) {
         deps.getRouter()?.markLocallyStopped(info.agentId);
       }
@@ -248,6 +255,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
+      deps.memoryTurnTracker?.clearAgent(agentId);
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,

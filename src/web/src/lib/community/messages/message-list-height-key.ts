@@ -282,7 +282,7 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
   if (m.deletedAt) {
     return `del:${m.thread ? 1 : 0}`
   }
-  if (m.type === "system") {
+  if (m.type === "system" || m.botMemoryUpdate) {
     return `sys:${contentSignature(m.content ?? "")}`
   }
 

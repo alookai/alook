@@ -134,6 +134,11 @@ export function handleAgentEvent(
     host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota });
   }
   if (event.type === "turn_started") {
+    try {
+      host.opts.onTurnStarted?.({ agentId });
+    } catch {
+      // Pre-turn hook must never disrupt runtime event processing.
+    }
     const timelineTurnOwner: TimelineTurnOwner = {
       sessionInstanceId: event.sessionInstanceId,
       rootTurnId: event.turnId,
@@ -305,7 +310,13 @@ export function handleAgentEvent(
     const sessionClosing = sessionState === "stopping" || sessionState === "closed"
       || owner.superseded || owner.discardEvents || host.state.agents[agentId]?.resetting === true;
     try {
-      host.opts.onTurnCompleted?.({ agentId, ok, sessionClosing });
+      host.opts.onTurnCompleted?.({
+        agentId,
+        ok,
+        sessionClosing,
+        sessionId: host.liveSessions.get(agentId) ?? null,
+        launchId: host.launchIds.get(agentId) ?? null,
+      });
     } catch {
       // Post-turn hook must never disrupt runtime event processing.
     }

@@ -1351,6 +1351,68 @@ describe("useMessageListController", () => {
     scrollView.unmount()
   })
 
+  it("auto-expands folded botMemoryUpdate runs on jumpTo and scrollToMessageId", () => {
+    const makeMemMsg = (id: string, seq: number, createdAt: string) => ({
+      ...baseMessage,
+      id,
+      seq,
+      authorId: "bot-mem-1",
+      authorName: "Elwira",
+      content: "Updated memory (1 line)",
+      createdAt,
+      botMemoryUpdate: {
+        kind: "bot_memory_updated" as const,
+        version: 1 as const,
+        botId: "bot-mem-1",
+        eventId: `ev-${id}`,
+        occurredAt: createdAt,
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 0,
+      },
+    })
+    const memMessages = [
+      makeMemMsg("bm-1", 1, "2026-01-01T10:00:00.000Z"),
+      makeMemMsg("bm-2", 2, "2026-01-01T10:01:00.000Z"),
+      makeMemMsg("bm-3", 3, "2026-01-01T10:02:00.000Z"),
+      makeMemMsg("bm-4", 4, "2026-01-01T10:03:00.000Z"),
+    ]
+
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ channelId: "dm-mem-fold", messages: memMessages }),
+    }))
+    expect(latest.items.find((item) => item.kind === "private_event_fold")).toMatchObject({
+      groupId: "sys:bm-1",
+      count: 2,
+      expanded: false,
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-3", "bm-4"])
+
+    act(() => latest.jumpTo("bm-2"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-1", "bm-2", "bm-3", "bm-4"])
+    const expandedFold = latest.items.find((item) => item.kind === "private_event_fold")
+    expect(expandedFold?.kind).toBe("private_event_fold")
+    act(() => latest.togglePrivateEventGroup(
+      expandedFold!.groupId,
+      expandedFold!.kind === "private_event_fold" ? expandedFold.memberGroupIds : undefined,
+    ))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-3", "bm-4"])
+    view.unmount()
+
+    const consumed = vi.fn()
+    const scrollView = rtlRender(React.createElement(Probe, {
+      value: props({
+        channelId: "dm-mem-scroll-target",
+        messages: memMessages,
+        scrollToMessageId: "bm-2",
+        onScrollTargetConsumed: consumed,
+      }),
+    }))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-1", "bm-2", "bm-3", "bm-4"])
+    expect(consumed).toHaveBeenCalledWith("bm-2")
+    scrollView.unmount()
+  })
+
   it("exits message selection mode on Escape only when share modal is closed", () => {
     const keydownListeners = new Set<(event: KeyboardEvent) => void>()
     vi.stubGlobal("window", {

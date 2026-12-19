@@ -94,7 +94,7 @@ export function InboxUnreadMessages({
   const lastMessageId = messages.at(-1)?.id
   const flattened = useMemo(
     () => messages.length > 0
-      ? flattenMessageItems(messages, undefined, false, false, false)
+      ? flattenMessageItems(messages, undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, true)
         .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
       : [],
     [messages],

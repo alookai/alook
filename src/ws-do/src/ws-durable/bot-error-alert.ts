@@ -1,4 +1,12 @@
-import { buildBotErrorEmbed, classifyBotErrorAlert, formatBotErrorFallbackContent, WS_EVENTS } from "@alook/shared"
+import {
+  buildBotErrorEmbed,
+  buildBotMemoryUpdateEmbed,
+  classifyBotErrorAlert,
+  formatBotErrorFallbackContent,
+  formatBotMemoryUpdateFallbackContent,
+  WS_EVENTS,
+  type BotMemoryUpdatePayload,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
@@ -216,88 +224,30 @@ export async function deliverBotErrorDmAlert(
     if (!admitted) return false
 
     const fallbackContent = formatBotErrorFallbackContent(embed)
-    const dm = await withD1Retry(
-      () => queries.communityDm.createOrGetDM(db, {
-        userId1: input.ownerUserId,
-        userId2: input.botId,
-      }),
-      { route: "ws-do:bot-error-dm-channel" },
-    )
-    const created = await withD1Retry(
-      () => queries.communityMessage.createMessage(db, {
-        authorId: input.botId,
-        authorKind: "bot",
-        channelId: dm.id,
-        content: fallbackContent,
-        embeds: JSON.stringify([embed]),
-        skipAuthorWatermark: true,
-      }),
-      { route: "ws-do:bot-error-dm-message" },
-    )
-    if (!created) return false
-
-    await withBotAlertLock(context.ctx, input.botId, async () => {
-      const now = Date.now()
-      const stateKey = botErrorStateKey(input.botId)
-      const stored = (await context.ctx.storage.get<BotErrorAlertState>(stateKey)) ?? {}
-      const signatures = pruneSignatures(stored.alertedSignatures, now)
-      signatures[classification.signature] = now
-      await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
-        lastAlertAt: now,
-        alertedSignatures: pruneSignatures(signatures, now),
-      })
-      getBotAlertPresenceMap(context.ctx).set(input.botId, "present")
-    })
-
-    const fetchedProfiles = await withD1Retry(
-      () =>
-        queries.communityUserProfile.getResourceProfiles(db, [input.botId], {
-          kind: "owner_self",
-          ownerUserId: input.ownerUserId,
-        }),
-      { route: "ws-do:bot-error-dm-profile" },
-    ).catch(() => [])
-    const existingProfile = fetchedProfiles.find((profile) => profile.id === input.botId)
-    const botProfile = existingProfile ?? {
-      id: input.botId,
-      name: input.botName,
-      discriminator: input.botDiscriminator,
-      avatar: null,
-      avatarVersion: 0,
-    }
-    const profiles = existingProfile ? fetchedProfiles : [botProfile]
-
-    const notify = input.notifyUser ?? ((userId, payload) => notifyUserDO(context, userId, payload))
-    await notify(input.ownerUserId, {
-      type: WS_EVENTS.MESSAGE_CREATE,
-      channelId: dm.id,
-      message: {
-        id: created.id,
-        channelId: dm.id,
-        seq: created.seq,
-        authorId: input.botId,
-        authorName: botProfile.name,
-        authorAvatar: botProfile.avatar ?? null,
-        authorAvatarVersion: botProfile.avatarVersion,
-        createdAt: created.createdAt,
-        type: "chat",
-        content: created.content,
-        replyToId: null,
-        clientNonce: null,
-        attachments: [],
-        embeds: [embed],
+    return (await deliverBotOwnerDmEmbedMessage(context, db, {
+      ownerUserId: input.ownerUserId,
+      botId: input.botId,
+      botName: input.botName,
+      botDiscriminator: input.botDiscriminator,
+      fallbackContent,
+      embed,
+      routePrefix: "ws-do:bot-error-dm",
+      notifyUser: input.notifyUser,
+      afterCreate: async () => {
+        await withBotAlertLock(context.ctx, input.botId, async () => {
+          const now = Date.now()
+          const stateKey = botErrorStateKey(input.botId)
+          const stored = (await context.ctx.storage.get<BotErrorAlertState>(stateKey)) ?? {}
+          const signatures = pruneSignatures(stored.alertedSignatures, now)
+          signatures[classification.signature] = now
+          await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
+            lastAlertAt: now,
+            alertedSignatures: pruneSignatures(signatures, now),
+          })
+          getBotAlertPresenceMap(context.ctx).set(input.botId, "present")
+        })
       },
-      profiles,
-    }).catch(() => { })
-
-    await notify(input.ownerUserId, {
-      type: WS_EVENTS.UNREAD_BUMP,
-      userId: input.ownerUserId,
-      channelId: dm.id,
-      isMention: false,
-    }).catch(() => { })
-
-    return true
+    })) === "delivered"
   } catch (err) {
     context.log.warn("bot_error_dm_alert_failed", {
       botId: input.botId,
@@ -306,5 +256,162 @@ export async function deliverBotErrorDmAlert(
       err: err instanceof Error ? err : new Error(String(err)),
     })
     return false
+  }
+}
+
+interface DeliverBotOwnerDmEmbedInput {
+  ownerUserId: string
+  botId: string
+  botName: string
+  botDiscriminator: string
+  fallbackContent: string
+  embed: unknown
+  clientNonce?: string
+  routePrefix: string
+  notifyUser?: (userId: string, payload: unknown) => Promise<void>
+  afterCreate?: () => Promise<void>
+}
+
+export type BotOwnerDmDeliveryOutcome = "delivered" | "duplicate" | "skipped" | "failed"
+
+async function deliverBotOwnerDmEmbedMessage(
+  context: WsDurableContext,
+  db: Database,
+  input: DeliverBotOwnerDmEmbedInput,
+): Promise<BotOwnerDmDeliveryOutcome> {
+  const dm = await withD1Retry(
+    () => queries.communityDm.createOrGetDM(db, {
+      userId1: input.ownerUserId,
+      userId2: input.botId,
+    }),
+    { route: `${input.routePrefix}-channel` },
+  )
+  let created: Awaited<ReturnType<typeof queries.communityMessage.createMessage>>
+  try {
+    created = await withD1Retry(
+      () => queries.communityMessage.createMessage(db, {
+        authorId: input.botId,
+        authorKind: "bot",
+        channelId: dm.id,
+        content: input.fallbackContent,
+        embeds: JSON.stringify([input.embed]),
+        ...(input.clientNonce ? { clientNonce: input.clientNonce } : {}),
+        skipAuthorWatermark: true,
+      }),
+      { route: `${input.routePrefix}-message` },
+    )
+  } catch (err) {
+    if (input.clientNonce) {
+      const existing = await withD1Retry(
+        () => queries.communityMessage.getMessageByAuthorAndNonce(db, input.botId, input.clientNonce!),
+        { route: `${input.routePrefix}-nonce` },
+      ).catch(() => null)
+      if (existing) return "duplicate"
+    }
+    throw err
+  }
+  if (!created) return "failed"
+  if (input.afterCreate) {
+    await input.afterCreate()
+  }
+
+  const fetchedProfiles = await withD1Retry(
+    () =>
+      queries.communityUserProfile.getResourceProfiles(db, [input.botId], {
+        kind: "owner_self",
+        ownerUserId: input.ownerUserId,
+      }),
+    { route: `${input.routePrefix}-profile` },
+  ).catch(() => [])
+  const existingProfile = fetchedProfiles.find((profile) => profile.id === input.botId)
+  const botProfile = existingProfile ?? {
+    id: input.botId,
+    name: input.botName,
+    discriminator: input.botDiscriminator,
+    avatar: null,
+    avatarVersion: 0,
+  }
+  const profiles = existingProfile ? fetchedProfiles : [botProfile]
+
+  const notify = input.notifyUser ?? ((userId, payload) => notifyUserDO(context, userId, payload))
+  await notify(input.ownerUserId, {
+    type: WS_EVENTS.MESSAGE_CREATE,
+    channelId: dm.id,
+    message: {
+      id: created.id,
+      channelId: dm.id,
+      seq: created.seq,
+      authorId: input.botId,
+      authorName: botProfile.name,
+      authorAvatar: botProfile.avatar ?? null,
+      authorAvatarVersion: botProfile.avatarVersion,
+      createdAt: created.createdAt,
+      type: "chat",
+      content: created.content,
+      replyToId: null,
+      clientNonce: input.clientNonce ?? null,
+      attachments: [],
+      embeds: [input.embed],
+    },
+    profiles,
+  }).catch(() => { })
+
+  await notify(input.ownerUserId, {
+    type: WS_EVENTS.UNREAD_BUMP,
+    userId: input.ownerUserId,
+    channelId: dm.id,
+    isMention: false,
+  }).catch(() => { })
+
+  return "delivered"
+}
+
+interface DeliverBotMemoryUpdateDmInput {
+  ownerUserId: string
+  botId: string
+  botName: string
+  botDiscriminator: string
+  eventId: string | null
+  payload: BotMemoryUpdatePayload
+  occurredAt: string | null
+  notifyUser?: (userId: string, payload: unknown) => Promise<void>
+}
+
+export async function deliverBotMemoryUpdateDmMessage(
+  context: WsDurableContext,
+  db: Database,
+  input: DeliverBotMemoryUpdateDmInput,
+): Promise<BotOwnerDmDeliveryOutcome> {
+  try {
+    if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId) {
+      return "skipped"
+    }
+    const parsedTime = input.occurredAt ? Date.parse(input.occurredAt) : NaN
+    const occurredAt = Number.isFinite(parsedTime) ? new Date(parsedTime).toISOString() : new Date().toISOString()
+    const trimmedEventId = input.eventId?.trim() || null
+    const embed = buildBotMemoryUpdateEmbed({
+      botId: input.botId,
+      eventId: trimmedEventId,
+      occurredAt,
+      ...input.payload,
+    })
+    return await deliverBotOwnerDmEmbedMessage(context, db, {
+      ownerUserId: input.ownerUserId,
+      botId: input.botId,
+      botName: input.botName,
+      botDiscriminator: input.botDiscriminator,
+      fallbackContent: formatBotMemoryUpdateFallbackContent(embed),
+      embed,
+      ...(trimmedEventId ? { clientNonce: `srv:bot-memory:${trimmedEventId}` } : {}),
+      routePrefix: "ws-do:bot-memory-dm",
+      notifyUser: input.notifyUser,
+    })
+  } catch (err) {
+    context.log.warn("bot_memory_dm_message_failed", {
+      botId: input.botId,
+      ownerUserId: input.ownerUserId,
+      err: err instanceof Error ? err : new Error(String(err)),
+    })
+    return "failed"
   }
 }

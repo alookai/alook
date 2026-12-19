@@ -376,7 +376,8 @@ export function useMessageListVirtualizer({
                 const scrollEl = getScrollElement()
                 return !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
               })()
-        if (scrollVisible && item && size > 0) {
+        const skipHeightCache = Boolean(element.querySelector('[data-memory-update-expanded="true"]'))
+        if (scrollVisible && item && size > 0 && !skipHeightCache) {
           const cacheKey = resolveItemCacheKey(heightCacheRef.current, item)
           if (cacheKey !== null) {
             const width = batch

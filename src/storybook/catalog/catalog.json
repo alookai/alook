@@ -5258,6 +5258,7 @@
       "source": "src/web/src/components/community/messages/muted-system-event.tsx",
       "application": "Web",
       "candidates": [
+        "MemoryUpdateEditorialBody",
         "MutedSystemEventFoldRow",
         "MutedSystemEventRow",
         "PrivateEventIcon"
