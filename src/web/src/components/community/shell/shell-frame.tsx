@@ -7,7 +7,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { discoverAndToastDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { discoverAndToastDocumentUpdate, useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { toast } from "sonner"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
@@ -212,10 +212,12 @@ export function ShellFrame(props: ShellFrameProps) {
   const dispatchUserBarExtension = useCallback((action: Parameters<typeof userBarExtensionReducer>[1]) => {
     setUserBarExtension((state) => userBarExtensionReducer(state, action))
   }, [setUserBarExtension])
+  const hasDocumentUpdate = useHasDocumentUpdate()
   const daemonUpdate = useShellDaemonUpdateController({
     userId: currentUser.id,
     extensionState: userBarExtension,
     dispatch: dispatchUserBarExtension,
+    hasDocumentUpdate,
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
@@ -502,6 +504,7 @@ export function ShellFrame(props: ShellFrameProps) {
       inboxOpening={inboxOpenRequest !== null}
       userBarExtension={userBarExtension}
       daemonUpdate={daemonUpdate}
+      hasDocumentUpdate={hasDocumentUpdate}
       onUserBarInboxOpenChange={onUserBarInboxOpenChange}
       onUserBarOpenProfile={onUserBarOpenProfile}
       onUserBarOpenUpdate={onUserBarOpenUpdate}

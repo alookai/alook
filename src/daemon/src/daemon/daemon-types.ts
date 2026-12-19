@@ -218,7 +218,7 @@ export interface RunningDaemon {
    * run for the connection it was meant to observe.
    */
   onOpen(hook: () => void): void;
-  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): void;
+  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean;
   proxyUrl: string;
   stop(): Promise<void>;
 }

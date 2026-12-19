@@ -12,68 +12,38 @@ import {
 } from "./service-worker/auto-reload-guard"
 import { WEB_BUILD_ID } from "./web-build"
 
-const UPDATING_POLL_INTERVAL_MS = 5_000
-const FAILED_POLL_INTERVAL_MS = 15_000
-const WORKER_READY_DEADLINE_MS = 300_000
-const VERSION_FETCH_TIMEOUT_MS = 5_000
-const OWNER_RETIRE_TIMEOUT_MS = 30_000
-const EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000
-const SW_UNREGISTER_TIMEOUT_MS = 1_500
-const NAVIGATION_WATCHDOG_MS = 15_000
-const UNFOCUSED_AUTO_UPDATE_DELAY_MS = 60_000
-const RESUME_AUTO_UPDATE_WINDOW_MS = 5_000
-const MAX_AUTO_ATTEMPTS = 3
+const UPDATING_POLL_INTERVAL_MS = 5_000, FAILED_POLL_INTERVAL_MS = 15_000, WORKER_READY_DEADLINE_MS = 300_000, VERSION_FETCH_TIMEOUT_MS = 5_000, VERSION_DISCOVERY_COOLDOWN_MS = 15_000
+const OWNER_RETIRE_TIMEOUT_MS = 30_000, EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000, SW_UNREGISTER_TIMEOUT_MS = 1_500, NAVIGATION_WATCHDOG_MS = 15_000
+const UNFOCUSED_AUTO_UPDATE_DELAY_MS = 60_000, RESUME_AUTO_UPDATE_WINDOW_MS = 5_000, MAX_AUTO_ATTEMPTS = 3
 const AUTO_ATTEMPT_BACKOFF_MS = [30_000, 120_000, 600_000] as const
-const ATTEMPT_KEY = "alook:business-schema-update-attempt"
-const UPDATE_BROADCAST_CHANNEL = "alook:web-update"
+const INTERACTION_EVENTS = ["pointerdown", "keydown", "wheel", "compositionstart", "input", "beforeinput", "paste", "dragenter", "drop", "touchstart"] as const
+const ATTEMPT_KEY = "alook:business-schema-update-attempt", UPDATE_BROADCAST_CHANNEL = "alook:web-update"
+const TAB_ID = `tab-${Math.random().toString(36).slice(2)}`
 
 export { isChunkLoadError, isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe }
 
 type UpdateState = { phase: "current" | "updating" | "failed"; expectedVersion: number; availableBuildId?: string; latestDaemonVersion?: string; edgeReady?: true; ready?: true }
-export const businessSchemaLifecycle = createStore<UpdateState>({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
-
-export function resolveLatestDaemonVersion(
-  liveVersion: string | undefined,
-  bundledVersion: string | undefined = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION,
-): string | undefined {
-  return pickHigherReleaseVersion(liveVersion, bundledVersion)
-}
-
-async function readLiveVersion(signal?: AbortSignal): Promise<LiveWebVersion | null> {
-  const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS, signal)
-  if (live?.latestDaemonVersion && isCurrentBusinessDocument()) {
-    const current = businessSchemaLifecycle.get().latestDaemonVersion
-    const next = pickHigherReleaseVersion(live.latestDaemonVersion, current)
-    if (next && next !== current) {
-      businessSchemaLifecycle.setState(state => ({ ...state, latestDaemonVersion: next }))
-      broadcastUpdate({ type: "daemon", version: next })
-    }
-  }
-  return live
-}
-
 type Owner = { retire: (invalidatePersisted: boolean) => Promise<void>; registered: boolean; retired: false | "build" | "schema"; pending?: Promise<void>; failure?: { attempt: number; purpose: "build" | "schema"; error: unknown } }
 type SwUnregisterOutcome = "none" | "unregistered" | "failed"
 type BroadcastPayload = ({ type: "build"; buildId: string } | { type: "schema"; expectedVersion: number } | { type: "daemon"; version: string }) & { sender?: string }
 type AttemptRecord = { marker: string; attempts: number; at: number }
-const TAB_ID = `tab-${Math.random().toString(36).slice(2)}`
+type AutoUpdateMode = "hidden" | "unfocused" | "foreground" | "suspended" | "resume"
+
+export const businessSchemaLifecycle = createStore<UpdateState>({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
+
+export function resolveLatestDaemonVersion(liveVersion: string | undefined, bundledVersion: string | undefined = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION): string | undefined {
+  return pickHigherReleaseVersion(liveVersion, bundledVersion)
+}
 
 const owners = new Set<Owner>()
+const lifecycleSignals = { interaction: new Set<() => void>(), nativeResumed: new Set<() => void>() }
 let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopActive = false, applying = false, explicitRetryActive = false, autoUpdateInFlight = false, manualReloadInFlight = false, schemaSwUnregistered = false
-let lastAutoRecovery: AttemptRecord | null = null
-let resumedAt: number | null = null
-let interactedSinceResume = false
-const resumeInteractionListeners = new Set<() => void>()
-const nativeResumedListeners = new Set<() => void>()
-let discoverInFlight: Promise<LiveWebVersion | null> | null = null
-let inFlightManualReload: Promise<void> | null = null
-let pollTimer: ReturnType<typeof setTimeout> | undefined
-let deadlineTimer: ReturnType<typeof setTimeout> | undefined
-let deadlineStartedAt: number | null = null
-let remainingBudgetMs = WORKER_READY_DEADLINE_MS
-let inFlightController: AbortController | null = null
-let cancelSchemaWatchdog = () => {}, removeLoopListeners = () => {}
-let lastPhase: UpdateState["phase"] = "current"
+let lastAutoRecovery: AttemptRecord | null = null, resumedAt: number | null = null, interactedSinceResume = false
+let lifecycleSeq = 0, hiddenSeq = 0, interactionSeq = 0, lastHiddenOrSuspendedAt = 0, lastInteractionAt = 0, lastVersionCheckedAt = Number.NEGATIVE_INFINITY
+let discoverInFlight: Promise<LiveWebVersion | null> | null = null, inFlightManualReload: Promise<boolean> | null = null
+let pollTimer: ReturnType<typeof setTimeout> | undefined, deadlineTimer: ReturnType<typeof setTimeout> | undefined
+let deadlineStartedAt: number | null = null, remainingBudgetMs = WORKER_READY_DEADLINE_MS, inFlightController: AbortController | null = null
+let cancelSchemaWatchdog = () => {}, removeLoopListeners = () => {}, lastPhase: UpdateState["phase"] = "current"
 
 export class BusinessSchemaMismatch extends Error {
   constructor(public expectedVersion = BUSINESS_SCHEMA_VERSION as number, message = "This page needs an update") {
@@ -81,37 +51,32 @@ export class BusinessSchemaMismatch extends Error {
   }
 }
 
+const currentWindow = () => (typeof window !== "undefined" ? window : undefined)
+const currentDocument = () => (typeof document !== "undefined" ? document : undefined)
 const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
 const hasDocumentFocus = () => typeof document === "undefined" || typeof document.hasFocus !== "function" || document.hasFocus()
 const currentOrigin = () => new URL(window.location.href).origin
-type AutoUpdateMode = "hidden" | "unfocused" | "foreground" | "suspended" | "resume"
 const isResumeWindowOpen = () => resumedAt !== null && !interactedSinceResume && Date.now() - resumedAt <= RESUME_AUTO_UPDATE_WINDOW_MS
-const canAutoUpdateForMode = (mode: AutoUpdateMode) => isCurrentBusinessDocument()
-  && isDocumentCleanForAutoUpdate()
+const canAutoUpdateForMode = (mode: AutoUpdateMode) => isCurrentBusinessDocument() && isDocumentCleanForAutoUpdate()
   && (mode === "foreground" || mode === "suspended"
-    || (mode === "resume" ? isResumeWindowOpen()
-      : mode === "unfocused" ? (!isVisible() || !hasDocumentFocus()) : !isVisible()))
-
-function markDocumentResumed(): void {
-  resumedAt = Date.now()
-  interactedSinceResume = false
+    || (mode === "resume" ? isResumeWindowOpen() : mode === "unfocused" ? (!isVisible() || !hasDocumentFocus()) : !isVisible()))
+const emitSignal = (set: Set<() => void>) => { for (const fn of [...set]) { try { fn() } catch {} } }
+const subscribeSignal = (set: Set<() => void>, fn: () => void) => { set.add(fn); return () => { set.delete(fn) } }
+const noteHiddenOrSuspended = () => { hiddenSeq = ++lifecycleSeq; lastHiddenOrSuspendedAt = Date.now() }
+const markDocumentResumed = () => {
+  if (isVisible() && (interactionSeq > hiddenSeq || (lastInteractionAt > 0 && lastInteractionAt >= lastHiddenOrSuspendedAt && hiddenSeq === 0))) return
+  resumedAt = Date.now(); interactedSinceResume = false
 }
-
-function markUserInteracted(): void {
+const markUserInteracted = () => {
+  interactionSeq = ++lifecycleSeq; lastInteractionAt = Date.now()
   if (interactedSinceResume) return
-  interactedSinceResume = true
-  for (const listener of [...resumeInteractionListeners]) {
-    try { listener() } catch {}
-  }
+  interactedSinceResume = true; emitSignal(lifecycleSignals.interaction)
+}
+export function noteNativeLifecycleState(state: "suspended" | "resumed"): void {
+  if (state === "suspended") { noteHiddenOrSuspended(); return }
+  markDocumentResumed(); emitSignal(lifecycleSignals.nativeResumed)
 }
 
-export function noteNativeLifecycleState(state: "suspended" | "resumed"): void {
-  if (state !== "resumed") return
-  markDocumentResumed()
-  for (const listener of [...nativeResumedListeners]) {
-    try { listener() } catch {}
-  }
-}
 const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) => new Promise<T>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs)
   promise.then(v => { clearTimeout(timer); resolve(v) }, e => { clearTimeout(timer); reject(e) })
@@ -121,69 +86,58 @@ const addListener = (target: EventTarget | undefined, type: string, listener: Ev
   target.addEventListener(type, listener, options)
   return () => { if (typeof target.removeEventListener === "function") target.removeEventListener(type, listener, options) }
 }
-
-function broadcastUpdate(payload: BroadcastPayload): void {
+const broadcastUpdate = (payload: BroadcastPayload) => {
   if (typeof BroadcastChannel !== "function") return
-  try {
-    const channel = new BroadcastChannel(UPDATE_BROADCAST_CHANNEL)
-    channel.postMessage({ ...payload, sender: TAB_ID })
-    channel.close()
-  } catch {}
+  try { const ch = new BroadcastChannel(UPDATE_BROADCAST_CHANNEL); ch.postMessage({ ...payload, sender: TAB_ID }); ch.close() } catch {}
+}
+const noteLatestDaemonVersion = (version: string | undefined, broadcast: boolean) => {
+  if (!version || !isCurrentBusinessDocument()) return
+  const current = businessSchemaLifecycle.get().latestDaemonVersion
+  const next = pickHigherReleaseVersion(version, current)
+  if (!next || next === current) return
+  businessSchemaLifecycle.setState(state => ({ ...state, latestDaemonVersion: next }))
+  if (broadcast) broadcastUpdate({ type: "daemon", version: next })
+}
+
+async function readLiveVersion(signal?: AbortSignal): Promise<LiveWebVersion | null> {
+  const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS, signal)
+  if (live?.latestDaemonVersion) noteLatestDaemonVersion(live.latestDaemonVersion, true)
+  return live
 }
 
 function parseAttemptRecord(raw: string | null): AttemptRecord | null {
   if (!raw) return null
   try {
-    const parsed = JSON.parse(raw) as Partial<AttemptRecord> | null
-    if (
-      parsed && typeof parsed === "object"
-      && typeof parsed.marker === "string" && parsed.marker.length > 0
-      && typeof parsed.attempts === "number" && Number.isSafeInteger(parsed.attempts) && parsed.attempts > 0
-      && typeof parsed.at === "number" && Number.isFinite(parsed.at)
-    ) {
-      return { marker: parsed.marker, attempts: parsed.attempts, at: parsed.at }
-    }
+    const p = JSON.parse(raw) as Partial<AttemptRecord> | null
+    if (p && typeof p === "object" && typeof p.marker === "string" && p.marker.length > 0
+      && typeof p.attempts === "number" && Number.isSafeInteger(p.attempts) && p.attempts > 0
+      && typeof p.at === "number" && Number.isFinite(p.at)) return { marker: p.marker, attempts: p.attempts, at: p.at }
   } catch {}
-  return { marker: raw, attempts: 1, at: 0 }
+  return { marker: raw, attempts: MAX_AUTO_ATTEMPTS, at: Date.now() }
 }
 
 function readAttemptRecord(): AttemptRecord | null {
   let urlMarker: string | null = null
   try { urlMarker = new URL(window.location.href).searchParams.get(BUSINESS_UPDATE_MARKER) } catch {}
-  try {
-    const stored = parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY))
-    if (stored) return stored
-    return urlMarker ? { marker: urlMarker, attempts: 1, at: Date.now() } : null
-  } catch {
-    return urlMarker ? { marker: urlMarker, attempts: MAX_AUTO_ATTEMPTS, at: Date.now() } : null
-  }
+  try { return parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY)) ?? (urlMarker ? { marker: urlMarker, attempts: 1, at: Date.now() } : null) }
+  catch { return urlMarker ? { marker: urlMarker, attempts: MAX_AUTO_ATTEMPTS, at: Date.now() } : null }
 }
 
-function isAttemptBackedOff(record: AttemptRecord | null, marker: string, now = Date.now()): boolean {
-  if (!record || record.marker !== marker) return false
-  if (record.attempts >= MAX_AUTO_ATTEMPTS) return true
-  const delay = AUTO_ATTEMPT_BACKOFF_MS[Math.max(0, Math.min(record.attempts - 1, AUTO_ATTEMPT_BACKOFF_MS.length - 1))]!
-  return now - record.at < delay
-}
-
-function shouldSkipAutoAttempt(marker: string, now = Date.now()): boolean {
-  return isAttemptBackedOff(readAttemptRecord(), marker, now) || isAttemptBackedOff(lastAutoRecovery, marker, now)
-}
-
-function recordFailedAutoRecovery(marker: string): void {
-  const attempts = lastAutoRecovery?.marker === marker ? lastAutoRecovery.attempts + 1 : 1
-  lastAutoRecovery = { marker, attempts, at: Date.now() }
+const isAttemptBackedOff = (record: AttemptRecord | null, marker: string, now = Date.now()) =>
+  Boolean(record && record.marker === marker && (record.attempts >= MAX_AUTO_ATTEMPTS
+    || now - record.at < AUTO_ATTEMPT_BACKOFF_MS[Math.max(0, Math.min(record.attempts - 1, AUTO_ATTEMPT_BACKOFF_MS.length - 1))]!))
+const shouldSkipAutoAttempt = (marker: string, now = Date.now()) =>
+  isAttemptBackedOff(readAttemptRecord(), marker, now) || isAttemptBackedOff(lastAutoRecovery, marker, now)
+const recordFailedAutoRecovery = (marker: string) => {
+  lastAutoRecovery = { marker, attempts: lastAutoRecovery?.marker === marker ? lastAutoRecovery.attempts + 1 : 1, at: Date.now() }
 }
 
 function writeAttemptMarker(marker: string): { previousRaw: string | null; writtenRaw: string } {
-  let previousRaw: string | null = null
-  const now = Date.now()
-  let writtenRaw = JSON.stringify({ marker, attempts: 1, at: now })
+  let previousRaw: string | null = null, writtenRaw = JSON.stringify({ marker, attempts: 1, at: Date.now() })
   try {
     previousRaw = sessionStorage.getItem(ATTEMPT_KEY)
-    const previous = parseAttemptRecord(previousRaw)
-    const attempts = previous?.marker === marker ? previous.attempts + 1 : 1
-    writtenRaw = JSON.stringify({ marker, attempts, at: now })
+    const prev = parseAttemptRecord(previousRaw)
+    writtenRaw = JSON.stringify({ marker, attempts: prev?.marker === marker ? prev.attempts + 1 : 1, at: Date.now() })
     sessionStorage.setItem(ATTEMPT_KEY, writtenRaw)
   } catch {}
   return { previousRaw, writtenRaw }
@@ -194,13 +148,6 @@ function restoreAttemptMarker(saved: { previousRaw: string | null; writtenRaw: s
     if (sessionStorage.getItem(ATTEMPT_KEY) !== saved.writtenRaw) return
     if (saved.previousRaw === null) sessionStorage.removeItem(ATTEMPT_KEY)
     else sessionStorage.setItem(ATTEMPT_KEY, saved.previousRaw)
-  } catch {}
-}
-
-function clearAttemptRecordForMarker(marker: string): void {
-  try {
-    const existing = parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY))
-    if (existing?.marker === marker) sessionStorage.removeItem(ATTEMPT_KEY)
   } catch {}
 }
 
@@ -229,7 +176,6 @@ function reregisterServiceWorker(): void {
 }
 
 const restoreSchemaServiceWorker = () => { if (!schemaSwUnregistered) return; schemaSwUnregistered = false; reregisterServiceWorker() }
-
 const clearPoll = () => { if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined } }
 const clearDeadline = () => { if (deadlineTimer !== undefined) { clearTimeout(deadlineTimer); deadlineTimer = undefined } }
 const abortFetch = () => { pollToken += 1; inFlightController?.abort(); inFlightController = null }
@@ -243,15 +189,8 @@ const pauseLoop = () => {
 
 function createNavigationWatchdog(onStall: () => void, onPageHide?: (event: Event) => void): () => void {
   let active = true
-  const cancel = () => {
-    if (!active) return
-    active = false
-    clearTimeout(timer)
-    removePageHide()
-  }
-  const removePageHide = addListener(typeof window !== "undefined" ? window : undefined, "pagehide", event => {
-    cancel(); onPageHide?.(event)
-  }, { once: true })
+  const cancel = () => { if (!active) return; active = false; clearTimeout(timer); removePageHide() }
+  const removePageHide = addListener(typeof window !== "undefined" ? window : undefined, "pagehide", event => { cancel(); onPageHide?.(event) }, { once: true })
   const timer = setTimeout(() => { cancel(); onStall() }, NAVIGATION_WATCHDOG_MS)
   return cancel
 }
@@ -367,11 +306,8 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     if (abortIfSuperseded()) return
     if (swStatus === "failed") { setFailedState(live.schemaVersion); return }
     if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
-    if (escapeHungRetire) {
-      await withDeadline(retireOwners(currentAttempt, true), EXPLICIT_RELOAD_RETIRE_CAP_MS).catch(() => undefined)
-    } else {
-      await withDeadline(retireOwners(currentAttempt, true), OWNER_RETIRE_TIMEOUT_MS)
-    }
+    if (escapeHungRetire) await withDeadline(retireOwners(currentAttempt, true), EXPLICIT_RELOAD_RETIRE_CAP_MS).catch(() => undefined)
+    else await withDeadline(retireOwners(currentAttempt, true), OWNER_RETIRE_TIMEOUT_MS)
     if (abortIfSuperseded()) return
     if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     businessSchemaLifecycle.setState(current => ({ ...current, phase: "updating", expectedVersion: Math.max(current.expectedVersion, live.schemaVersion), edgeReady: true, ready: true }))
@@ -381,11 +317,7 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
       () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { restoreSchemaServiceWorker(); recordFailedAutoRecovery(marker); setFailedState(live.schemaVersion) } },
       event => {
         if ((event as PageTransitionEvent).persisted) {
-          applying = false
-          businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest)
-          restoreSchemaServiceWorker()
-          pauseLoop()
-          return
+          applying = false; businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest); restoreSchemaServiceWorker(); pauseLoop(); return
         }
         stopLoop()
       },
@@ -420,9 +352,7 @@ async function pollOnce(): Promise<void> {
   }
   if (live !== null && live.schemaVersion >= state.expectedVersion) {
     const marker = businessUpdateMarker(live.schemaVersion, live.buildId)
-    if (state.phase === "failed" && shouldSkipAutoAttempt(marker)) {
-      scheduleNextPoll(); return
-    }
+    if (state.phase === "failed" && shouldSkipAutoAttempt(marker)) { scheduleNextPoll(); return }
     await applyLiveUpdate(live, state.phase === "updating" ? explicitRetryActive : false)
     return
   }
@@ -442,13 +372,15 @@ function startSchemaUpdate(expectedVersion: number, explicitRetry: boolean): voi
 }
 
 businessSchemaLifecycle.subscribe(() => {
-  const phase = businessSchemaLifecycle.get().phase
+  const state = businessSchemaLifecycle.get()
   const previous = lastPhase
-  lastPhase = phase
-  if (phase === "current" && previous !== "current") {
-    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; schemaSwUnregistered = false; lastAutoRecovery = null
+  lastPhase = state.phase
+  if (state.phase === "current" && previous !== "current") {
+    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; schemaSwUnregistered = false; lastAutoRecovery = null; lastVersionCheckedAt = Number.NEGATIVE_INFINITY
     for (const owner of owners) if (!owner.registered) owners.delete(owner)
     clearSchemaWatchdog(); stopLoop()
+  } else if (state.phase === "current" && state.availableBuildId === undefined && state.latestDaemonVersion === undefined) {
+    lastVersionCheckedAt = Number.NEGATIVE_INFINITY
   }
 })
 
@@ -470,12 +402,8 @@ export function rememberBusinessUpdateAttempt(): void {
   }
   try {
     const existing = parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY))
-    if (!existing || existing.marker !== marker || existing.at === 0) {
-      sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({
-        marker,
-        attempts: existing?.marker === marker ? existing.attempts : 1,
-        at: Date.now(),
-      }))
+    if (!existing || existing.marker !== marker) {
+      sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ marker, attempts: 1, at: Date.now() }))
     }
   } catch {}
 }
@@ -485,14 +413,13 @@ export function requestBusinessSchemaUpdate(expectedVersion: number = BUSINESS_S
   const error = new BusinessSchemaMismatch(expected)
   if (!isCurrentBusinessDocument()) return error
   const state = businessSchemaLifecycle.get()
-  const escalated = expected > state.expectedVersion
   if (state.phase === "current") {
     const wasRetiring = retiring
     startSchemaUpdate(expected, false)
     if (wasRetiring) { retiring = true; retiringSchema = true; void retireOwners(attempt, true).catch(() => undefined) }
     if (!fromBroadcast && expected > BUSINESS_SCHEMA_VERSION) broadcastUpdate({ type: "schema", expectedVersion: expected })
   } else {
-    if (escalated) {
+    if (expected > state.expectedVersion) {
       businessSchemaLifecycle.setState(({ edgeReady: _e, ready: _r, ...rest }) => ({ ...rest, expectedVersion: expected }))
       if (state.phase === "updating") { armDeadline(true); if (!applying) void pollOnce() }
       if (!fromBroadcast && expected > BUSINESS_SCHEMA_VERSION) broadcastUpdate({ type: "schema", expectedVersion: expected })
@@ -504,10 +431,7 @@ export function requestBusinessSchemaUpdate(expectedVersion: number = BUSINESS_S
 
 export function retryBusinessSchemaUpdate(): void {
   const state = businessSchemaLifecycle.get()
-  if (isCurrentBusinessDocument() && state.phase === "failed") {
-    lastAutoRecovery = null
-    startSchemaUpdate(state.expectedVersion, true)
-  }
+  if (isCurrentBusinessDocument() && state.phase === "failed") { lastAutoRecovery = null; startSchemaUpdate(state.expectedVersion, true) }
 }
 
 export function reloadBusinessSchemaUpdate(): void {
@@ -519,10 +443,7 @@ export function reloadBusinessSchemaUpdate(): void {
       if (!isCurrentBusinessDocument()) return
       const latest = businessSchemaLifecycle.get()
       if (latest.phase === "current") return
-      if (live !== null && live.schemaVersion >= latest.expectedVersion) {
-        await applyLiveUpdate(live, true, applying || Boolean(latest.edgeReady))
-        return
-      }
+      if (live !== null && live.schemaVersion >= latest.expectedVersion) { await applyLiveUpdate(live, true, applying || Boolean(latest.edgeReady)); return }
       if (live !== null && live.schemaVersion < latest.expectedVersion) {
         attempt += 1; applying = false; restoreSchemaServiceWorker()
         if (latest.edgeReady) businessSchemaLifecycle.setState(({ edgeReady: _e, ...rest }) => rest)
@@ -531,9 +452,7 @@ export function reloadBusinessSchemaUpdate(): void {
       }
       if (latest.edgeReady && !applying) businessSchemaLifecycle.setState(({ edgeReady: _e, ...rest }) => rest)
       if (latest.phase === "updating" && !applying) { ensureLoop(); if (deadlineStartedAt === null) armDeadline(false); scheduleNextPoll() }
-    } finally {
-      manualReloadInFlight = false
-    }
+    } finally { manualReloadInFlight = false }
   })()
 }
 
@@ -547,7 +466,7 @@ export function noteAvailableDocumentBuild(buildId: string, fromBroadcast = fals
 
 function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
   const state = businessSchemaLifecycle.get()
-  if (autoUpdateInFlight || inFlightManualReload || state.phase !== "current" || !state.availableBuildId || state.availableBuildId === WEB_BUILD_ID || !canAutoUpdateForMode(mode)) return false
+  if (autoUpdateInFlight || inFlightManualReload || state.phase !== "current" || !state.availableBuildId || state.availableBuildId === WEB_BUILD_ID || !canAutoUpdateForMode(mode) || autoUpdateInFlight) return false
   const buildId = state.availableBuildId, marker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION, buildId)
   if (shouldSkipAutoAttempt(marker)) return false
   const startHref = window.location.href, nextHref = businessUpdateUrl(startHref, BUSINESS_SCHEMA_VERSION, buildId)
@@ -558,15 +477,10 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
     let armed = false, cancelled = false, unregistered = false
     const onCancelCheck = () => { if (!canAutoUpdateForMode(mode)) cancelled = true }
     const unsubBlocker = subscribeAutoReloadBlockerChanges(onCancelCheck)
-    const unsubMode = mode === "hidden"
-      ? addListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onCancelCheck)
-      : mode === "unfocused"
-        ? addListener(typeof window !== "undefined" ? window : undefined, "focus", onCancelCheck)
-        : mode === "resume"
-          ? (() => { resumeInteractionListeners.add(onCancelCheck); return () => { resumeInteractionListeners.delete(onCancelCheck) } })()
-          : mode === "suspended"
-            ? (() => { const onResumed = () => { cancelled = true }; nativeResumedListeners.add(onResumed); return () => { nativeResumedListeners.delete(onResumed) } })()
-            : () => {}
+    const unsubMode = mode === "hidden" ? addListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", onCancelCheck)
+      : mode === "unfocused" ? addListener(typeof window !== "undefined" ? window : undefined, "focus", onCancelCheck)
+      : mode === "resume" ? subscribeSignal(lifecycleSignals.interaction, onCancelCheck)
+      : mode === "suspended" ? subscribeSignal(lifecycleSignals.nativeResumed, () => { cancelled = true }) : () => {}
     try {
       const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
       unregistered = swStatus === "unregistered"
@@ -575,9 +489,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
         if (unregistered) reregisterServiceWorker(); return
       }
       const saved = writeAttemptMarker(marker)
-      try { window.location.replace(nextHref) } catch {
-        restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
-      }
+      try { window.location.replace(nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return }
       armed = true
       createNavigationWatchdog(
         () => { restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker() },
@@ -608,7 +520,7 @@ export function attachDocumentUpdateSignals(onFocusCheck: () => void): { schedul
   }
   const onFocus = () => { blurredAt = null; clearUnfocusedTimer(); onFocusCheck() }
   const onBlur = () => { if (!disposed && isVisible()) { blurredAt = Date.now(); scheduleUnfocusedUpdate() } }
-  const onChunkError = (error: unknown) => { if (!disposed && isCurrentBusinessDocument() && isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true }) }
+  const onChunkError = (error: unknown) => { if (!disposed && isCurrentBusinessDocument() && isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true, force: true }) }
   let broadcast: BroadcastChannel | null = null
   if (typeof BroadcastChannel === "function") {
     try {
@@ -620,9 +532,7 @@ export function attachDocumentUpdateSignals(onFocusCheck: () => void): { schedul
         if (data?.type === "schema" && typeof data.expectedVersion === "number" && data.expectedVersion > BUSINESS_SCHEMA_VERSION) {
           requestBusinessSchemaUpdate(data.expectedVersion, true)
         } else if (data?.type === "daemon" && isValidReleaseVersion(data.version)) {
-          const current = businessSchemaLifecycle.get().latestDaemonVersion
-          const next = pickHigherReleaseVersion(data.version, current)
-          if (next && next !== current) businessSchemaLifecycle.setState(state => ({ ...state, latestDaemonVersion: next }))
+          noteLatestDaemonVersion(data.version, false)
         } else if (data?.type === "build" && typeof data.buildId === "string" && isValidWebBuildId(data.buildId) && data.buildId !== WEB_BUILD_ID) {
           noteAvailableDocumentBuild(data.buildId, true)
           if (!isVisible()) maybeAutoUpdateDocument("hidden")
@@ -633,26 +543,22 @@ export function attachDocumentUpdateSignals(onFocusCheck: () => void): { schedul
     } catch { broadcast = null }
   }
   const unsubs = [
-    addListener(typeof window !== "undefined" ? window : undefined, "focus", onFocus),
-    addListener(typeof window !== "undefined" ? window : undefined, "blur", onBlur),
-    addListener(typeof document !== "undefined" ? document : undefined, "visibilitychange", () => {
+    addListener(currentWindow(), "focus", onFocus),
+    addListener(currentWindow(), "blur", onBlur),
+    addListener(currentDocument(), "visibilitychange", () => {
       if (disposed) return
-      if (!isVisible()) { wasHidden = true; return }
+      if (!isVisible()) { wasHidden = true; noteHiddenOrSuspended(); return }
       if (wasHidden) { wasHidden = false; markDocumentResumed() }
     }),
-    addListener(typeof window !== "undefined" ? window : undefined, "pageshow", () => {
-      if (!disposed && isVisible()) markDocumentResumed()
-    }),
-    addListener(typeof window !== "undefined" ? window : undefined, "pointerdown", markUserInteracted, { capture: true, passive: true }),
-    addListener(typeof window !== "undefined" ? window : undefined, "keydown", markUserInteracted, { capture: true, passive: true }),
-    addListener(typeof window !== "undefined" ? window : undefined, "wheel", markUserInteracted, { capture: true, passive: true }),
-    addListener(typeof window !== "undefined" ? window : undefined, "compositionstart", markUserInteracted, { capture: true, passive: true }),
-    addListener(typeof window !== "undefined" ? window : undefined, "error", event => {
+    addListener(currentWindow(), "pagehide", () => { if (!disposed) noteHiddenOrSuspended() }),
+    addListener(currentWindow(), "pageshow", () => { if (!disposed && isVisible()) markDocumentResumed() }),
+    ...INTERACTION_EVENTS.map(type => addListener(currentWindow(), type, markUserInteracted, { capture: true, passive: true })),
+    addListener(currentWindow(), "error", event => {
       if (disposed || !isCurrentBusinessDocument()) return
       const e = event as ErrorEvent
-      if (isChunkResourceErrorEvent(event) || isChunkLoadError(e.error ?? e)) void discoverDocumentUpdate({ reloadIfClean: true })
+      if (isChunkResourceErrorEvent(event) || isChunkLoadError(e.error ?? e)) void discoverDocumentUpdate({ reloadIfClean: true, force: true })
     }, { capture: true }),
-    addListener(typeof window !== "undefined" ? window : undefined, "unhandledrejection", event => { onChunkError((event as PromiseRejectionEvent).reason) }),
+    addListener(currentWindow(), "unhandledrejection", event => { onChunkError((event as PromiseRejectionEvent).reason) }),
     subscribeAutoReloadBlockerChanges(() => {
       if (disposed || !isCurrentBusinessDocument()) return
       const available = businessSchemaLifecycle.get().availableBuildId
@@ -665,14 +571,22 @@ export function attachDocumentUpdateSignals(onFocusCheck: () => void): { schedul
   return {
     scheduleUnfocusedUpdate,
     clearUnfocusedTimer: () => { blurredAt = null; clearUnfocusedTimer() },
-    dispose: () => { disposed = true; resumedAt = null; interactedSinceResume = false; clearUnfocusedTimer(); try { broadcast?.close() } catch {}; for (const unsub of unsubs) unsub() },
+    dispose: () => {
+      disposed = true; resumedAt = null; interactedSinceResume = false; hiddenSeq = 0; interactionSeq = 0; lastHiddenOrSuspendedAt = 0; lastInteractionAt = 0; lastVersionCheckedAt = Number.NEGATIVE_INFINITY
+      clearUnfocusedTimer(); try { broadcast?.close() } catch {}; for (const unsub of unsubs) unsub()
+    },
   }
 }
 
-export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): Promise<void> {
+export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean; force?: boolean }): Promise<void> {
   if (!isCurrentBusinessDocument()) return Promise.resolve()
   let pending = discoverInFlight
   if (!pending) {
+    const now = Date.now()
+    if (!options?.force && !options?.reloadIfClean && now >= lastVersionCheckedAt && now - lastVersionCheckedAt < VERSION_DISCOVERY_COOLDOWN_MS) {
+      return Promise.resolve()
+    }
+    lastVersionCheckedAt = now
     pending = (async () => {
       const live = await readLiveVersion()
       if (!live || !isCurrentBusinessDocument()) return null
@@ -682,7 +596,7 @@ export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): P
           noteAvailableDocumentBuild(live.buildId)
           if (!maybeAutoUpdateDocument("hidden")) maybeAutoUpdateDocument("resume")
         } else {
-          clearAttemptRecordForMarker(businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
+          try { if (parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY))?.marker === businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)) sessionStorage.removeItem(ATTEMPT_KEY) } catch {}
           if (businessSchemaLifecycle.get().availableBuildId) businessSchemaLifecycle.setState(({ availableBuildId: _a, ...rest }) => rest)
         }
       }
@@ -695,33 +609,33 @@ export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): P
   })
 }
 
-export function reloadForLatestDocument(): Promise<void> {
+export function reloadForLatestDocument(): Promise<boolean> {
   if (inFlightManualReload) return inFlightManualReload
   const run = (async () => {
-    if (!isCurrentBusinessDocument()) { window.location.reload?.(); return }
+    if (!isCurrentBusinessDocument()) { window.location.reload?.(); return true }
     const startHref = window.location.href
     const live = await readLiveVersion()
-    if (!isCurrentBusinessDocument() || window.location.href !== startHref) return
-    if (!live) { window.location.reload?.(); return }
-    if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return }
+    if (!isCurrentBusinessDocument() || window.location.href !== startHref) return false
+    if (!live) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return false
+      window.location.reload?.(); return true
+    }
+    if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return true }
     if (live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID && typeof window.location.replace === "function") {
       const url = new URL(startHref); url.searchParams.delete(BUSINESS_UPDATE_MARKER)
       const nextHref = businessUpdateUrl(url.href, live.schemaVersion, live.buildId)
-      if (!nextHref) return
-      const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
-      const unregistered = swStatus === "unregistered"
-      if (!isCurrentBusinessDocument() || window.location.href !== startHref) { if (unregistered) reregisterServiceWorker(); return }
+      if (!nextHref) return false
+      const unregistered = (await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)) === "unregistered"
+      if (!isCurrentBusinessDocument() || window.location.href !== startHref) { if (unregistered) reregisterServiceWorker(); return false }
       const marker = businessUpdateMarker(live.schemaVersion, live.buildId), saved = writeAttemptMarker(marker), currentAttempt = attempt
-      try { window.location.replace(nextHref) } catch {
-        restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
-      }
+      try { window.location.replace(nextHref) } catch { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false }
       createNavigationWatchdog(
         () => { restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker() },
         () => { if (window.location.href === startHref) void retireOwners(currentAttempt, false).catch(() => undefined) },
       )
-      return
+      return true
     }
-    window.location.reload?.()
+    window.location.reload?.(); return true
   })().finally(() => { if (inFlightManualReload === run) inFlightManualReload = null })
   inFlightManualReload = run
   return run

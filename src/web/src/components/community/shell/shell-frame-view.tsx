@@ -179,6 +179,7 @@ type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   inboxOpening: boolean
   userBarExtension: UserBarExtensionState
   daemonUpdate: ReturnType<typeof useShellDaemonUpdateController>
+  hasDocumentUpdate?: boolean
   onUserBarInboxOpenChange: (open: boolean) => void
   onUserBarOpenProfile: OpenProfile
   onUserBarOpenUpdate: () => void
@@ -200,6 +201,7 @@ export function ShellFrameView({
   inboxOpening,
   userBarExtension,
   daemonUpdate,
+  hasDocumentUpdate: hasDocumentUpdateProp,
   onUserBarInboxOpenChange,
   onUserBarOpenProfile,
   onUserBarOpenUpdate,
@@ -389,7 +391,8 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
-  const hasDocumentUpdate = useHasDocumentUpdate()
+  const liveHasDocumentUpdate = useHasDocumentUpdate()
+  const hasDocumentUpdate = hasDocumentUpdateProp ?? liveHasDocumentUpdate
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>

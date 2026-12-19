@@ -68,7 +68,7 @@ describe("sendMessageDeliveryBatch rolling-deploy contract skew (P0-7)", () => {
     await sendMessageDeliveryBatch({ WS_DO_WORKER: { fetch: wsFetch } }, sampleBatch, operationId)
 
     expect(wsFetch).toHaveBeenCalledTimes(2)
-    expect(callTimes[1]! - callTimes[0]!).toBeGreaterThanOrEqual(80)
+    expect(callTimes[1]! - callTimes[0]!).toBeGreaterThanOrEqual(180)
   })
 
   it("does not retry permanent 400 invalid-payload errors", async () => {

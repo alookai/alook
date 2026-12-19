@@ -81,7 +81,20 @@ export function DaemonUpdatePanel({
   )
 }
 
-function AppUpdatePanel({ onReload }: { onReload: () => void }) {
+function AppUpdatePanel({ onReload }: { onReload: () => void | Promise<boolean | void> }) {
+  const [reloading, setReloading] = useState(false)
+  const handleClick = () => {
+    if (reloading) return
+    setReloading(true)
+    void Promise.resolve()
+      .then(() => onReload())
+      .then((result) => {
+        if (result === false) setReloading(false)
+      })
+      .catch(() => {
+        setReloading(false)
+      })
+  }
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex items-start gap-3">
@@ -95,8 +108,8 @@ function AppUpdatePanel({ onReload }: { onReload: () => void }) {
           </p>
         </div>
       </div>
-      <Button type="button" size="sm" className="self-end px-3" onClick={onReload}>
-        Reload
+      <Button type="button" size="sm" className="self-end px-3" disabled={reloading} onClick={handleClick}>
+        {reloading ? "Reloading…" : "Reload"}
       </Button>
     </div>
   )
@@ -111,25 +124,28 @@ export function DaemonUpdateRailAlert({
   onOpenChange: (open: boolean) => void
   onRequestUpdate: () => void
   hasDocumentUpdate?: boolean
-  onReloadDocument?: () => void
+  onReloadDocument?: () => void | Promise<boolean | void>
 }) {
   const isMobile = useIsMobile()
-  const [webUpdateOpen, setWebUpdateOpen] = useState(false)
   if (!update && !hasDocumentUpdate) return null
 
   const { retry, updating, Icon } = update
     ? updateDisplay(update)
     : { retry: false, updating: false, Icon: Download }
-  const label = update
-    ? retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
-    : "App update available"
-  const effectiveOpen = update ? open : webUpdateOpen
-  const handleOpenChange = update ? onOpenChange : setWebUpdateOpen
-  const handleReload = onReloadDocument ?? (() => { void reloadForLatestDocument() })
+  const label = update && hasDocumentUpdate
+    ? retry
+      ? "Retry machine update · App update available"
+      : updating
+        ? "Machine update in progress · App update available"
+        : "App & machine update available"
+    : update
+      ? retry ? "Retry machine update" : updating ? "Machine update in progress" : "Open machine update"
+      : "App update available"
+  const handleReload = onReloadDocument ?? (() => reloadForLatestDocument())
 
   return (
-    <Popover open={effectiveOpen} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
-      <Tooltip disabled={effectiveOpen}>
+    <Popover open={open} onOpenChange={onOpenChange} modal={false} dismissOutside={isMobile}>
+      <Tooltip disabled={open}>
         <TooltipTrigger
           render={(
             <div className="relative flex w-full justify-center">

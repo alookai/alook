@@ -6,6 +6,23 @@ import { setImmediate as nextEventTurn } from "node:timers/promises"
 const shellUrl = `/community-shell/${"a".repeat(64)}`
 type WorkerListener = (event: MessageEvent & { waitUntil: (promise: Promise<unknown>) => void }) => unknown
 
+class MockWorkerEvent extends Event {
+  pending: Promise<unknown>[] = []
+  waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
+}
+class MockWorkerFetchEvent extends MockWorkerEvent {
+  request: Request
+  constructor(type: string, init?: { request: Request }) {
+    super(type)
+    this.request = init?.request as Request
+  }
+}
+
+function stubWorkerEventGlobals() {
+  vi.stubGlobal("ExtendableEvent", MockWorkerEvent)
+  vi.stubGlobal("FetchEvent", MockWorkerFetchEvent)
+}
+
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules() })
 
 async function workerWithLegacyWindow(navigate: (url: string) => Promise<unknown>) {
@@ -115,19 +132,7 @@ describe("public worker activation", () => {
         put: async (key: RequestInfo | URL, response: Response) => { stored.set(urlOf(key), response.clone()) },
       }),
     }
-    class WorkerEvent extends Event {
-      pending: Promise<unknown>[] = []
-      waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
-    }
-    class WorkerFetchEvent extends WorkerEvent {
-      request: Request
-      constructor(type: string, init?: { request: Request }) {
-        super(type)
-        this.request = init?.request as Request
-      }
-    }
-    vi.stubGlobal("ExtendableEvent", WorkerEvent)
-    vi.stubGlobal("FetchEvent", WorkerFetchEvent)
+    stubWorkerEventGlobals()
     vi.stubGlobal("location", location)
     vi.stubGlobal("caches", storage)
     vi.stubGlobal("self", { skipWaiting: vi.fn(async () => undefined), location, caches: storage, registration: { scope: `${location.origin}/` }, addEventListener: vi.fn(),
@@ -144,7 +149,7 @@ describe("public worker activation", () => {
     await import("./sw")
     const serwist = listeners.mock.contexts[0]
     if (!(serwist instanceof Serwist)) throw new Error("Missing actual Serwist instance")
-    const event = new WorkerEvent("install")
+    const event = new MockWorkerEvent("install")
     const install = serwist.handleInstall(event as Parameters<Serwist["handleInstall"]>[0])
     const results = await Promise.allSettled([install, ...event.pending])
     if (scenario === "public") {
@@ -277,13 +282,7 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
   const fakeIndexedDB = await import("fake-indexeddb")
   for (const [name, value] of Object.entries(fakeIndexedDB)) if (name.startsWith("IDB")) vi.stubGlobal(name, value)
   vi.stubGlobal("indexedDB", new fakeIndexedDB.IDBFactory())
-  class WorkerEvent extends Event {
-    pending: Promise<unknown>[] = []
-    waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
-  }
-  class WorkerFetchEvent extends WorkerEvent {}
-  vi.stubGlobal("ExtendableEvent", WorkerEvent)
-  vi.stubGlobal("FetchEvent", WorkerFetchEvent)
+  stubWorkerEventGlobals()
   const { WARM_COMMUNITY_ENTRY_ASSETS } = await import("../lib/service-worker/business-upgrade")
   const { WEB_BUILD_ID } = await import("../lib/web-build")
   const location = new URL("https://example.test/sw.js")
@@ -349,7 +348,7 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
   })
   await import("./sw")
 
-  const mismatchEvent = Object.assign(new WorkerEvent("message"), {
+  const mismatchEvent = Object.assign(new MockWorkerEvent("message"), {
     data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: "different-build" },
     ports: [],
   })
@@ -359,7 +358,7 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
   expect(mismatchEvent.pending).toHaveLength(0)
   expect(network).not.toHaveBeenCalled()
 
-  const matchEvent = Object.assign(new WorkerEvent("message"), {
+  const matchEvent = Object.assign(new MockWorkerEvent("message"), {
     data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: WEB_BUILD_ID },
     ports: [],
   })
@@ -387,85 +386,53 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
 describe("community shell navigation strategy", () => {
   async function setupNavigationWorker(networkImpl: typeof fetch) {
     vi.stubEnv("NODE_ENV", "production")
-    class WorkerEvent extends Event {
-      pending: Promise<unknown>[] = []
-      waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
-    }
-    class WorkerFetchEvent extends WorkerEvent {
-      request: Request
-      constructor(type: string, init?: { request: Request }) {
-        super(type)
-        this.request = init?.request as Request
-      }
-    }
-    vi.stubGlobal("ExtendableEvent", WorkerEvent)
-    vi.stubGlobal("FetchEvent", WorkerFetchEvent)
-    const location = new URL("https://example.test/sw.js")
-    const shellHref = new URL(shellUrl, location).href
-    const precachedShell = () => new Response("<main>precached-shell</main>", { status: 200, headers: { "Content-Type": "text/html" } })
+    stubWorkerEventGlobals()
+    const location = new URL("https://example.test/sw.js"), shellHref = new URL(shellUrl, location).href
     const urlOf = (key: RequestInfo | URL) => typeof key === "string" ? new URL(key, location).href : key instanceof URL ? key.href : key.url
+    const shell = () => new Response("<main>precached-shell</main>", { status: 200, headers: { "Content-Type": "text/html" } })
     const cachePut = vi.fn(async () => undefined)
-    const storage = {
-      keys: vi.fn(async () => [] as string[]),
-      delete: vi.fn(async () => true),
-      match: vi.fn(async (key: RequestInfo | URL) => urlOf(key) === shellHref ? precachedShell() : undefined),
-      open: vi.fn(async () => ({
-        keys: async () => [] as Request[],
-        match: async (key: RequestInfo | URL) => urlOf(key) === shellHref ? precachedShell() : undefined,
-        put: cachePut,
-      })),
-    }
+    const matchKey = async (key: RequestInfo | URL) => urlOf(key) === shellHref ? shell() : undefined
+    const storage = { keys: vi.fn(async () => [] as string[]), delete: vi.fn(async () => true), match: vi.fn(matchKey), open: vi.fn(async () => ({ keys: async () => [] as Request[], match: matchKey, put: cachePut })) }
     const listeners = vi.spyOn(Serwist.prototype, "addEventListeners")
     const network = vi.fn<typeof fetch>(networkImpl)
-    vi.stubGlobal("fetch", network)
-    vi.stubGlobal("location", location)
-    vi.stubGlobal("caches", storage)
-    vi.stubGlobal("self", {
-      location,
-      caches: storage,
-      fetch: network,
-      skipWaiting: vi.fn(async () => undefined),
-      registration: { scope: `${location.origin}/` },
-      clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => []) },
-      __SW_MANIFEST: [{ url: shellUrl, revision: null }],
-      addEventListener: vi.fn(),
-    })
+    vi.stubGlobal("fetch", network); vi.stubGlobal("location", location); vi.stubGlobal("caches", storage)
+    vi.stubGlobal("self", { location, caches: storage, fetch: network, skipWaiting: vi.fn(async () => undefined), registration: { scope: `${location.origin}/` }, clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => []) }, __SW_MANIFEST: [{ url: shellUrl, revision: null }], addEventListener: vi.fn() })
     await import("./sw")
     const serwist = listeners.mock.contexts[0]
     if (!(serwist instanceof Serwist)) throw new Error("Missing actual Serwist instance")
-    const makeNavRequest = (path: string, cache: RequestCache = "default") => {
-      const url = new URL(path, location)
-      const request = new Request(url, { cache, headers: { Cookie: "session=private" } })
+    const navigate = (path: string, cache: RequestCache = "default") => {
+      const url = new URL(path, location), request = new Request(url, { cache, headers: { Cookie: "session=private" } })
       Object.defineProperty(request, "mode", { value: "navigate" })
-      return { url, request }
+      const event = new MockWorkerFetchEvent("fetch", { request }) as unknown as FetchEvent
+      return { url, request, event, matched: serwist.findMatchingRoute({ url, request, sameOrigin: true, event }) }
     }
-    return { serwist, network, cachePut, makeNavRequest }
+    return { network, cachePut, navigate }
   }
 
-  it("serves normal /c/me navigation 0ms Cache-First from precached shell with zero network fetch", async () => {
-    const { serwist, network, makeNavRequest } = await setupNavigationWorker(async () => new Response("unexpected-network"))
-    const { url, request } = makeNavRequest("/c/me", "default")
-    const event = new FetchEvent("fetch", { request })
-    const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event })
-    expect(matched.route).toBeInstanceOf(NavigationRoute)
-
-    const response = await matched.route!.handler.handle({ url, request, event, params: matched.params })
+  it("serves normal /c/me 0ms Cache-First and bypasses __alook_schema_update unconditionally", async () => {
+    const { network, navigate } = await setupNavigationWorker(async () => new Response("unexpected-network"))
+    const normal = navigate("/c/me", "default")
+    expect(normal.matched.route).toBeInstanceOf(NavigationRoute)
+    const response = await normal.matched.route!.handler.handle({ url: normal.url, request: normal.request, event: normal.event, params: normal.matched.params })
     expect(await response.text()).toBe("<main>precached-shell</main>")
     expect(network).not.toHaveBeenCalled()
+    expect(navigate("/c/me?__alook_schema_update=25:next", "default").matched.route).toBeUndefined()
   })
 
-  it("bypasses NavigationRoute unconditionally when __alook_schema_update marker is present", async () => {
-    const { serwist, makeNavRequest } = await setupNavigationWorker(async () => new Response("fresh"))
-    const { url, request } = makeNavRequest("/c/me?__alook_schema_update=25:next", "default")
-    const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event: new Event("fetch") as FetchEvent })
-    expect(matched.route).toBeUndefined()
-  })
-
-  it("uses Network-First for explicit reload (/c/me, cache: reload) without caching HTML, and falls back to precached shell on offline/timeout/5xx", async () => {
-    let mode: "online" | "offline" | "timeout" | "502" = "online"
-    const { serwist, network, cachePut, makeNavRequest } = await setupNavigationWorker(async (_input, init) => {
+  it("uses WebKit-safe non-navigate cache:no-store fetch on reload without caching HTML, falling back on offline/timeout/4xx/5xx/opaqueredirect", async () => {
+    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
+    const { network, cachePut, navigate } = await setupNavigationWorker(async (input, init) => {
+      expect(input).toBeInstanceOf(Request)
+      expect((input as Request).mode).not.toBe("navigate")
+      expect((input as Request).cache).toBe("no-store")
       if (mode === "offline") throw new TypeError("Failed to fetch")
+      if (mode === "404") return new Response("Not Found", { status: 404 })
       if (mode === "502") return new Response("Bad Gateway", { status: 502 })
+      if (mode === "opaqueredirect") {
+        const res = new Response(null, { status: 200 })
+        Object.defineProperty(res, "type", { value: "opaqueredirect" })
+        return res
+      }
       if (mode === "timeout") {
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
@@ -473,38 +440,25 @@ describe("community shell navigation strategy", () => {
       }
       return new Response("<main>fresh-network-html</main>", { status: 200, headers: { "Content-Type": "text/html" } })
     })
-
     const runReload = async () => {
-      const { url, request } = makeNavRequest("/c/me", "reload")
-      const event = new Event("fetch") as FetchEvent
-      const matched = serwist.findMatchingRoute({ url, request, sameOrigin: true, event })
-      expect(matched.route).toBeInstanceOf(NavigationRoute)
-      return matched.route!.handler.handle({ url, request, event, params: matched.params })
+      const nav = navigate("/c/me", "reload")
+      expect(nav.matched.route).toBeInstanceOf(NavigationRoute)
+      return nav.matched.route!.handler.handle({ url: nav.url, request: nav.request, event: nav.event, params: nav.matched.params })
     }
 
-    const onlineRes = await runReload()
-    expect(await onlineRes.text()).toBe("<main>fresh-network-html</main>")
+    expect(await (await runReload()).text()).toBe("<main>fresh-network-html</main>")
     expect(network).toHaveBeenCalledTimes(1)
-    expect(cachePut).not.toHaveBeenCalled()
-
-    mode = "offline"
-    const offlineRes = await runReload()
-    expect(await offlineRes.text()).toBe("<main>precached-shell</main>")
-
-    mode = "502"
-    const errorRes = await runReload()
-    expect(await errorRes.text()).toBe("<main>precached-shell</main>")
-
+    for (const failure of ["offline", "404", "502", "opaqueredirect"] as const) {
+      mode = failure
+      expect(await (await runReload()).text(), failure).toBe("<main>precached-shell</main>")
+    }
     vi.useFakeTimers()
     try {
       mode = "timeout"
       const pending = runReload()
       await vi.advanceTimersByTimeAsync(1_500)
-      const timedOutRes = await pending
-      expect(await timedOutRes.text()).toBe("<main>precached-shell</main>")
-    } finally {
-      vi.useRealTimers()
-    }
+      expect(await (await pending).text()).toBe("<main>precached-shell</main>")
+    } finally { vi.useRealTimers() }
     expect(cachePut).not.toHaveBeenCalled()
   })
 })

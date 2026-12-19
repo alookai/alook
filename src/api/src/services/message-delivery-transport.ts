@@ -15,14 +15,14 @@ import { fetchViaBindingOrDevFallback, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-message-delivery-transport" })
 const MAX_ATTEMPTS = 3
-const RETRY_BASE_DELAY_MS = 100
+const RETRY_DELAYS_MS = [200, 500] as const
 const MAX_ACTIVE_CHUNKS = 6
 const MAX_CHUNK_USERS = Math.min(50, MESSAGE_DELIVERY_MAX_USERS)
 
 class RetryableMessageDeliveryError extends Error {}
 
 function waitRetryDelay(attempt: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, attempt * RETRY_BASE_DELAY_MS))
+  return new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt - 1] ?? 500))
 }
 
 interface PreparedDeliveryChunk {

@@ -23,7 +23,11 @@ import { createLogger, type Logger } from "../logger.js";
 import { UnknownRuntimeError } from "../manager/agent-router.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
-import { consumeLastUpdateStatusMarker, createDaemonSelfUpdateHandler } from "./daemon-self-update.js";
+import {
+  createDaemonSelfUpdateHandler,
+  peekLastUpdateStatusMarker,
+  removeLastUpdateStatusMarker,
+} from "./daemon-self-update.js";
 import { cleanupStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
@@ -483,11 +487,15 @@ export async function runPreparedDaemon(
   setImmediate(() => {
     try { cleanupStaleDaemonLogs({ baseDir: prepared.baseDir, currentMachineId: prepared.machineId }); } catch {}
   });
+  let reportedLastUpdateStatus = false;
   daemon.onOpen(() => {
     log.info("control plane OPEN");
-    const lastStatus = consumeLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
-    if (lastStatus) {
-      daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...lastStatus });
+    if (reportedLastUpdateStatus) return;
+    const lastStatus = peekLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
+    if (!lastStatus) return;
+    if (daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...lastStatus })) {
+      reportedLastUpdateStatus = true;
+      removeLastUpdateStatusMarker(prepared.baseDir, prepared.machineId);
     }
   });
   opts.onReady?.({

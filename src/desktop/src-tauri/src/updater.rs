@@ -244,6 +244,7 @@ fn mark_deferred_record(deferred: &mut Option<DeferredPromptRecord>, version: &s
     });
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn take_deferred_record_on_reopen(
     deferred: &mut Option<DeferredPromptRecord>,
     has_visible_windows: bool,

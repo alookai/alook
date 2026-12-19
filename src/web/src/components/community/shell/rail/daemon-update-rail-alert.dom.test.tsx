@@ -227,6 +227,7 @@ describe("DaemonUpdateRailAlert", () => {
   it("renders App update available + Reload alone when hasDocumentUpdate is true and combines with Daemon update", async () => {
     const onReloadDocument = vi.fn()
     const onRequestUpdate = vi.fn()
+    const onOpenChange = vi.fn()
     const user = setupUser()
 
     const alone = render(
@@ -234,7 +235,7 @@ describe("DaemonUpdateRailAlert", () => {
         update={null}
         eligibleMachines={[]}
         open={false}
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
         onReloadDocument={onReloadDocument}
@@ -245,30 +246,109 @@ describe("DaemonUpdateRailAlert", () => {
     expect(trigger).toHaveAttribute("aria-label", "App update available")
     expect(trigger).toHaveAttribute("data-update-phase", "app-update")
     await user.click(trigger)
-    expect(await screen.findByText("App update available")).toBeVisible()
-    expect(screen.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Reload" }))
-    expect(onReloadDocument).toHaveBeenCalledOnce()
-    alone.unmount()
+    expect(onOpenChange).toHaveBeenCalledOnce()
+    expect(onOpenChange.mock.calls[0]?.[0]).toBe(true)
 
-    onReloadDocument.mockClear()
-    render(
+    alone.rerender(
       <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "expanded" })}
-        eligibleMachines={machines}
+        update={null}
+        eligibleMachines={[]}
         open
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
         onRequestUpdate={onRequestUpdate}
         hasDocumentUpdate
         onReloadDocument={onReloadDocument}
       />,
     )
-
     expect(await screen.findByText("App update available")).toBeVisible()
-    expect(screen.getByText("Connector update available")).toBeVisible()
+    expect(screen.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Reload" }))
     expect(onReloadDocument).toHaveBeenCalledOnce()
+
+    // Continuity: Daemon update arriving while popover is open keeps it open with combined label and both panels.
+    onReloadDocument.mockClear()
+    alone.rerender(
+      <DaemonUpdateRailAlert
+        update={makeUpdate({ phase: "expanded" })}
+        eligibleMachines={machines}
+        open
+        onOpenChange={onOpenChange}
+        onRequestUpdate={onRequestUpdate}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute("aria-label", "App & machine update available")
+    expect(screen.getByText("App update available")).toBeVisible()
+    expect(screen.getByText("Connector update available")).toBeVisible()
     await user.click(screen.getByTestId(tid.daemonUpdateAction))
     expect(onRequestUpdate).toHaveBeenCalledOnce()
+
+    // Combined labels for updating and retry phases.
+    alone.rerender(
+      <DaemonUpdateRailAlert
+        update={makeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] })}
+        eligibleMachines={machines}
+        open
+        onOpenChange={onOpenChange}
+        onRequestUpdate={onRequestUpdate}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
+      "aria-label",
+      "Machine update in progress · App update available",
+    )
+
+    alone.rerender(
+      <DaemonUpdateRailAlert
+        update={makeUpdate({ phase: "retry", failedMachineIds: ["machine-1"] })}
+        eligibleMachines={machines}
+        open
+        onOpenChange={onOpenChange}
+        onRequestUpdate={onRequestUpdate}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
+      "aria-label",
+      "Retry machine update · App update available",
+    )
+    alone.unmount()
+  })
+
+  it("shows Reloading… busy feedback and resets if onReloadDocument returns false or rejects", async () => {
+    const user = setupUser()
+    let resolveFirst!: (value: boolean) => void
+    const onReloadDocument = vi.fn()
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFirst = resolve }))
+      .mockRejectedValueOnce(new Error("reload blocked"))
+
+    render(
+      <DaemonUpdateRailAlert
+        update={null}
+        eligibleMachines={[]}
+        open
+        onOpenChange={vi.fn()}
+        onRequestUpdate={vi.fn()}
+        hasDocumentUpdate
+        onReloadDocument={onReloadDocument}
+      />,
+    )
+
+    const reloadButton = await screen.findByRole("button", { name: "Reload" })
+    await user.click(reloadButton)
+    expect(screen.getByRole("button", { name: "Reloading…" })).toBeDisabled()
+
+    // Resolving false resets the button so user can try again.
+    resolveFirst(false)
+    expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
+
+    // Rejecting also resets cleanly without leaving the button stuck disabled.
+    await user.click(screen.getByRole("button", { name: "Reload" }))
+    expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
+    expect(onReloadDocument).toHaveBeenCalledTimes(2)
   })
 })

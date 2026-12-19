@@ -30,10 +30,11 @@ import { daemonReplace } from "./daemon-update";
 import {
   DEFAULT_RETRY_DELAYS_MS,
   appendUpdateLog,
-  consumeLastUpdateStatusMarker,
   createDaemonSelfUpdateHandler,
   envWithNodeDirOnPath,
   lastUpdateStatusPath,
+  peekLastUpdateStatusMarker,
+  removeLastUpdateStatusMarker,
   resolveNpmLaunchCommand,
   type DaemonUpdateStatusEvent,
   type NpmLaunchFileProbe,
@@ -99,6 +100,14 @@ describe("daemon self-update lifecycle", () => {
     };
     fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify(owner), { mode: 0o600 });
     return owner;
+  }
+
+  function writeIntent(owner: ReturnType<typeof writePid>, requestId: string) {
+    fs.writeFileSync(path.join(daemonDir, "update-intent.json"), JSON.stringify({
+      schemaVersion: 1,
+      requestId,
+      ...owner,
+    }), { mode: 0o600 });
   }
 
   function createSelfUpdateHandler(
@@ -707,10 +716,16 @@ describe("daemon self-update lifecycle", () => {
     const children = [hung, next];
     const spawnProcess = vi.fn(() => children.shift()!);
     const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const portableDarwin = {
+      npmLaunchPlatform: "darwin" as const,
+      npmExecPath: "/mock/npm-cli.js",
+      npmLaunchNodePath: "/usr/bin/node",
+      npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
+    };
 
     const handle = createSelfUpdateHandler(writePid(), {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
-      npmLaunchPlatform: "darwin",
+      ...portableDarwin,
       helperTimeoutMs: 1_000,
       helperKillGraceMs: 250,
       onStatus: (status) => statuses.push(status),
@@ -739,6 +754,41 @@ describe("daemon self-update lifecycle", () => {
     next.emit("exit", 0, null);
   });
 
+  it("terminates the Windows helper process tree via taskkill /PID /T /F after timeout grace", async () => {
+    vi.useFakeTimers();
+    const hung = fakeChild(54_321);
+    const killer = fakeChild(54_322);
+    const spawnProcess = vi.fn((command: string) => (command === "taskkill" ? killer : hung));
+
+    const handle = createSelfUpdateHandler(writePid(), {
+      spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+      npmLaunchPlatform: "win32",
+      npmExecPath: "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+      npmLaunchNodePath: "C:\\Program Files\\nodejs\\node.exe",
+      npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
+      helperTimeoutMs: 1_000,
+      helperKillGraceMs: 250,
+    });
+
+    handle();
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(hung.killCalls).toEqual(["SIGTERM"]);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(spawnProcess).toHaveBeenCalledWith(
+      "taskkill",
+      ["/PID", "54321", "/T", "/F"],
+      expect.objectContaining({
+        shell: false,
+        windowsHide: true,
+        stdio: "ignore",
+      }),
+    );
+    expect(killer.unref).toHaveBeenCalledOnce();
+  });
+
   it("injects OS system proxy env before spawning npm exec, skips when explicit proxy exists, and fails open on detector error", async () => {
     const owner = writePid();
     const spawnProcess = vi.fn(() => fakeChild());
@@ -747,11 +797,17 @@ describe("daemon self-update lifecycle", () => {
       HTTPS_PROXY: "http://127.0.0.1:7890",
       NO_PROXY: "127.0.0.1,localhost,::1",
     }));
+    const portableDarwin = {
+      npmLaunchPlatform: "darwin" as const,
+      npmExecPath: "/mock/npm-cli.js",
+      npmLaunchNodePath: "/usr/bin/node",
+      npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
+    };
 
     const handle = createSelfUpdateHandler(owner, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
       npmLaunchEnv: { PATH: "/usr/bin" },
-      npmLaunchPlatform: "darwin",
+      ...portableDarwin,
       detectSystemProxy,
     });
 
@@ -769,7 +825,7 @@ describe("daemon self-update lifecycle", () => {
     const explicitHandle = createSelfUpdateHandler(owner, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
       npmLaunchEnv: { PATH: "/usr/bin", HTTPS_PROXY: "http://custom:8080" },
-      npmLaunchPlatform: "darwin",
+      ...portableDarwin,
       detectSystemProxy,
     });
     explicitHandle();
@@ -782,7 +838,7 @@ describe("daemon self-update lifecycle", () => {
     const failOpenHandle = createSelfUpdateHandler(owner, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
       npmLaunchEnv: { PATH: "/usr/bin" },
-      npmLaunchPlatform: "darwin",
+      ...portableDarwin,
       detectSystemProxy: failingDetector,
     });
     failOpenHandle();
@@ -831,16 +887,12 @@ describe("daemon self-update lifecycle", () => {
     ]);
   });
 
-  it("writes the rollback status marker before runPinnedResume starts and removes it if rollback fails", async () => {
+  it("writes the rollback status marker before runPinnedResume starts, preserves it on peek until removed, and cleans up on failure", async () => {
     const owner = writePid();
     writeLaunch("0.0.1");
     const requestId = "request_rollback_marker";
     const markerFile = lastUpdateStatusPath(baseDir, machineId);
-    fs.writeFileSync(path.join(daemonDir, "update-intent.json"), JSON.stringify({
-      schemaVersion: 1,
-      requestId,
-      ...owner,
-    }), { mode: 0o600 });
+    writeIntent(owner, requestId);
     vi.stubEnv("npm_execpath", npmPath);
     lifecycleMocks.stopExactDaemonPid.mockResolvedValue(undefined);
     lifecycleMocks.daemonResume.mockRejectedValue(new Error("new daemon failed"));
@@ -858,21 +910,19 @@ describe("daemon self-update lifecycle", () => {
     expect(fs.existsSync(markerFile)).toBe(true);
     if (process.platform !== "win32") expect(fs.statSync(markerFile).mode & 0o777).toBe(0o600);
 
-    // One-shot consume returns rolled_back/rollback_ready once and deletes marker.
-    expect(consumeLastUpdateStatusMarker(baseDir, machineId)).toEqual({
+    // Peek preserves a fresh marker on disk until explicitly removed after confirmed send.
+    expect(peekLastUpdateStatusMarker(baseDir, machineId)).toEqual({
       phase: "rolled_back",
       code: "rollback_ready",
     });
+    expect(fs.existsSync(markerFile)).toBe(true);
+    removeLastUpdateStatusMarker(baseDir, machineId);
     expect(fs.existsSync(markerFile)).toBe(false);
-    expect(consumeLastUpdateStatusMarker(baseDir, machineId)).toBeNull();
+    expect(peekLastUpdateStatusMarker(baseDir, machineId)).toBeNull();
 
     // Failed rollback unlinks the pre-written marker cleanly before rejecting.
     fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify(owner), { mode: 0o600 });
-    fs.writeFileSync(path.join(daemonDir, "update-intent.json"), JSON.stringify({
-      schemaVersion: 1,
-      requestId,
-      ...owner,
-    }), { mode: 0o600 });
+    writeIntent(owner, requestId);
     let markerExistedBeforeFailure = false;
     lifecycleMocks.spawn.mockImplementation(() => {
       markerExistedBeforeFailure = fs.existsSync(markerFile);
@@ -884,13 +934,13 @@ describe("daemon self-update lifecycle", () => {
     expect(markerExistedBeforeFailure).toBe(true);
     expect(fs.existsSync(markerFile)).toBe(false);
 
-    // Stale marker (> 5 min) is unlinked and ignored.
+    // Stale marker (> 5 min) is unlinked and ignored on peek.
     fs.writeFileSync(markerFile, JSON.stringify({
       phase: "rolled_back",
       code: "rollback_ready",
       at: new Date(Date.now() - 10 * 60_000).toISOString(),
     }), { mode: 0o600 });
-    expect(consumeLastUpdateStatusMarker(baseDir, machineId)).toBeNull();
+    expect(peekLastUpdateStatusMarker(baseDir, machineId)).toBeNull();
     expect(fs.existsSync(markerFile)).toBe(false);
   });
 

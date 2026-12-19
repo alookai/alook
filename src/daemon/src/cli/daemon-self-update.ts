@@ -101,18 +101,14 @@ export function writeLastUpdateStatusMarker(
       code: status.code,
       at: status.at ?? new Date().toISOString(),
     });
-  } catch {
-    // Diagnostic status marker cannot block daemon rollback completion.
-  }
-}
-
-export function removeLastUpdateStatusMarker(baseDir: string, machineId: string): void {
-  try {
-    fs.unlinkSync(lastUpdateStatusPath(baseDir, machineId));
   } catch {}
 }
 
-export function consumeLastUpdateStatusMarker(
+export function removeLastUpdateStatusMarker(baseDir: string, machineId: string): void {
+  try { fs.unlinkSync(lastUpdateStatusPath(baseDir, machineId)); } catch {}
+}
+
+export function peekLastUpdateStatusMarker(
   baseDir: string,
   machineId: string,
   options: { nowMs?: number; maxAgeMs?: number } = {},
@@ -120,25 +116,29 @@ export function consumeLastUpdateStatusMarker(
   const filePath = lastUpdateStatusPath(baseDir, machineId);
   let raw: string;
   try {
-    const stat = fs.lstatSync(filePath);
-    if (!stat.isFile()) return null;
+    if (!fs.lstatSync(filePath).isFile()) return null;
     raw = fs.readFileSync(filePath, "utf8");
   } catch {
     return null;
-  } finally {
-    try { fs.unlinkSync(filePath); } catch {}
   }
   try {
     const parsed = JSON.parse(raw) as { phase?: unknown; code?: unknown; at?: unknown };
     const phase = DaemonUpdateStatusPhaseSchema.safeParse(parsed.phase);
     const code = DaemonUpdateStatusCodeSchema.safeParse(parsed.code);
-    if (!phase.success || !code.success || typeof parsed.at !== "string") return null;
+    if (!phase.success || !code.success || typeof parsed.at !== "string") {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
     const atMs = Date.parse(parsed.at);
     const nowMs = options.nowMs ?? Date.now();
     const maxAgeMs = options.maxAgeMs ?? LAST_UPDATE_STATUS_MAX_AGE_MS;
-    if (!Number.isFinite(atMs) || nowMs - atMs > maxAgeMs || atMs - nowMs > 60_000) return null;
+    if (!Number.isFinite(atMs) || nowMs - atMs > maxAgeMs || atMs - nowMs > 60_000) {
+      removeLastUpdateStatusMarker(baseDir, machineId);
+      return null;
+    }
     return { phase: phase.data, code: code.data };
   } catch {
+    removeLastUpdateStatusMarker(baseDir, machineId);
     return null;
   }
 }
@@ -467,7 +467,21 @@ function signalHelperProcess(
   child: ChildProcess,
   platform: NodeJS.Platform,
   signal: "SIGTERM" | "SIGKILL",
+  spawnProcess: typeof spawn = spawn,
 ): void {
+  if (platform === "win32" && signal === "SIGKILL" && typeof child.pid === "number" && child.pid > 0) {
+    try {
+      const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        env: sanitizeChildEnv(process.env),
+        shell: false,
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      killer.once?.("error", () => {});
+      killer.unref?.();
+      return;
+    } catch {}
+  }
   try {
     if (platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
       process.kill(-child.pid, signal);
@@ -528,12 +542,21 @@ export function createDaemonSelfUpdateHandler(
     platform: NodeJS.Platform,
     npmLaunch: NpmLaunchCommand,
     requestId: string,
-    childEnv: NodeJS.ProcessEnv,
+    detectedProxyEnv?: Record<string, string>,
   ): void => {
     if (deps.stopSignal?.aborted) {
       removeIntentIfMatches(context.baseDir, context.machineId, requestId);
       return;
     }
+    const rawEnv = envWithNodeDirOnPath(
+      deps.npmLaunchEnv ?? process.env,
+      deps.npmLaunchNodePath ?? process.execPath,
+      platform,
+    );
+    if (detectedProxyEnv) {
+      try { applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
+    }
+    const childEnv = sanitizeChildEnv(rawEnv, { npm_config_prefer_online: "true" });
     const logFd = openUpdateLog(context.baseDir, context.machineId);
     const logStartOffset = fs.fstatSync(logFd).size;
     try {
@@ -563,11 +586,11 @@ export function createDaemonSelfUpdateHandler(
         settled = true;
         if (updateInFlight === child) updateInFlight = null;
         removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-        signalHelperProcess(child, platform, "SIGTERM");
+        signalHelperProcess(child, platform, "SIGTERM", deps.spawnProcess ?? spawn);
         killTimer = setTimeout(() => {
           killTimer = null;
           if (child.exitCode === null && child.signalCode === null) {
-            signalHelperProcess(child, platform, "SIGKILL");
+            signalHelperProcess(child, platform, "SIGKILL", deps.spawnProcess ?? spawn);
           }
         }, helperKillGraceMs);
         killTimer.unref?.();
@@ -668,50 +691,29 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const childEnv = sanitizeChildEnv(
-        envWithNodeDirOnPath(
-          deps.npmLaunchEnv ?? process.env,
-          deps.npmLaunchNodePath ?? process.execPath,
-          platform,
-        ),
-        { npm_config_prefer_online: "true" },
-      );
-
-      const shouldDetectProxy = !hasExplicitProxyEnv(childEnv)
+      const baseEnv = deps.npmLaunchEnv ?? process.env;
+      const shouldDetectProxy = !hasExplicitProxyEnv(baseEnv)
         && !deps.stopSignal?.aborted
         && (deps.detectSystemProxy !== undefined || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32")));
 
       if (shouldDetectProxy) {
         const detector = deps.detectSystemProxy ?? detectSystemProxy;
-        let detected: Promise<Record<string, string>> | Record<string, string>;
-        try {
-          detected = detector(platform, { signal: deps.stopSignal });
-        } catch {
-          detected = {};
-        }
-        if (detected && typeof (detected as Promise<Record<string, string>>).then === "function") {
-          preparingLaunch = true;
-          void (detected as Promise<Record<string, string>>)
-            .then((proxyEnv) => {
-              try { applySystemProxyEnv(childEnv, proxyEnv, platform); } catch {}
-            })
-            .catch(() => {})
-            .finally(() => {
-              preparingLaunch = false;
-            })
-            .then(() => {
-              try {
-                spawnPreparedAttempt(attempt, platform, npmLaunch, requestId, childEnv);
-              } catch (error) {
-                handleLaunchError(error);
-              }
-            });
-          return;
-        }
-        try { applySystemProxyEnv(childEnv, detected as Record<string, string>, platform); } catch {}
+        preparingLaunch = true;
+        void Promise.resolve()
+          .then(() => detector(platform, { signal: deps.stopSignal }))
+          .catch(() => ({} as Record<string, string>))
+          .then((proxyEnv) => {
+            preparingLaunch = false;
+            try {
+              spawnPreparedAttempt(attempt, platform, npmLaunch, requestId, proxyEnv);
+            } catch (error) {
+              handleLaunchError(error);
+            }
+          });
+        return;
       }
 
-      spawnPreparedAttempt(attempt, platform, npmLaunch, requestId, childEnv);
+      spawnPreparedAttempt(attempt, platform, npmLaunch, requestId);
     } catch (error) {
       handleLaunchError(error);
     }

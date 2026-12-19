@@ -61,14 +61,23 @@ const render: typeof rtlRender = (node, options) => rtlRender(node, { ...options
 type Controller = ReturnType<typeof useShellDaemonUpdateController>
 type Snapshot = { state: UserBarExtensionState; controller: Controller }
 
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
 function Capture({
   initialState,
   version,
+  hasDocumentUpdate,
   requestUpdate,
   onResult,
 }: {
   initialState: UserBarExtensionState
   version?: string
+  hasDocumentUpdate?: boolean
   requestUpdate?: (machineId: string) => Promise<unknown>
   onResult: (snapshot: Snapshot) => void
 }) {
@@ -78,6 +87,7 @@ function Capture({
     extensionState: state,
     dispatch,
     latestDaemonVersion: version,
+    hasDocumentUpdate,
     requestUpdate,
   })
   onResult({ state, controller })
@@ -87,10 +97,12 @@ function Capture({
 async function renderController({
   initialState = initialUserBarExtensionState,
   version = latestVersion,
+  hasDocumentUpdate = false,
   requestUpdate = vi.fn(async () => {}),
 }: {
   initialState?: UserBarExtensionState
   version?: string
+  hasDocumentUpdate?: boolean
   requestUpdate?: (machineId: string) => Promise<unknown>
 } = {}) {
   let current!: Snapshot
@@ -98,6 +110,7 @@ async function renderController({
   const element = () => createElement(Capture, {
     initialState,
     version,
+    hasDocumentUpdate,
     requestUpdate,
     onResult: (snapshot) => { current = snapshot },
   })
@@ -106,8 +119,9 @@ async function renderController({
   })
   return {
     get current() { return current },
-    rerender: async (nextVersion?: string) => {
+    rerender: async (nextVersion?: string, nextHasDocumentUpdate?: boolean) => {
       if (nextVersion !== undefined) version = nextVersion
+      if (nextHasDocumentUpdate !== undefined) hasDocumentUpdate = nextHasDocumentUpdate
       await act(async () => renderer.rerender(element()))
     },
     unmount: () => renderer.unmount(),
@@ -149,10 +163,7 @@ describe("useShellDaemonUpdateController", () => {
 
   it("uses the configured production dependencies when optional overrides are omitted", async () => {
     vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", latestVersion)
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      version: latestVersion,
-      package: "@alook/daemon",
-    }), { status: 200, headers: { "Content-Type": "application/json" } })))
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ version: latestVersion, package: "@alook/daemon" })))
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
     let current!: Snapshot
     let renderer!: ReturnType<typeof rtlRender>
@@ -188,11 +199,11 @@ describe("useShellDaemonUpdateController", () => {
     })
     expect(current.state).toEqual(initialUserBarExtensionState)
 
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       buildId: "new-release-build",
       latestDaemonVersion: "0.1.105",
-    }), { status: 200, headers: { "Content-Type": "application/json" } })))
+    })))
 
     await act(async () => { await discoverDocumentUpdate() })
     await vi.waitFor(() => expect(current.state).toMatchObject({
@@ -227,10 +238,7 @@ describe("useShellDaemonUpdateController", () => {
       { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop", latestDaemonVersion: "0.1.102" },
       { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop", latestDaemonVersion: "not-a-semver" },
     ]) {
-      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })))
+      vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(payload)))
       await act(async () => { await discoverDocumentUpdate() })
       expect(current.state).toMatchObject({
         active: "update",
@@ -588,10 +596,7 @@ describe("useShellDaemonUpdateController", () => {
 
   it("shares the live npm latest-daemon-version query with 0 fetches when up-to-date and suppresses updates ahead of npm", async () => {
     vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.105")
-    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
-      version: "0.1.104",
-      package: "@alook/daemon",
-    }), { status: 200, headers: { "Content-Type": "application/json" } }))
+    const fetchSpy = vi.fn(async () => jsonResponse({ version: "0.1.104", package: "@alook/daemon" }))
     vi.stubGlobal("fetch", fetchSpy)
 
     // Case 1: All machines already up to date -> 0 fetches (preserves ui-perf).
@@ -623,16 +628,28 @@ describe("useShellDaemonUpdateController", () => {
     expect(current.state).toEqual(initialUserBarExtensionState)
 
     // Live npm settles at 0.1.104 -> stays cleared without ever flashing an unpublished version.
-    await act(async () => {
-      resolveNpm(new Response(JSON.stringify({ version: "0.1.104", package: "@alook/daemon" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }))
-    })
+    await act(async () => { resolveNpm(jsonResponse({ version: "0.1.104", package: "@alook/daemon" })) })
     await vi.waitFor(() => expect(current.state).toEqual(initialUserBarExtensionState))
+
+    // Case 3: New release bumps candidateLatestVersion (0.1.105 -> 0.1.106) -> immediately refetches npm instead of pinning stale 0.1.104.
+    const nextFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/version.json")) {
+        return jsonResponse({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "b-106", latestDaemonVersion: "0.1.106" })
+      }
+      return jsonResponse({ version: "0.1.106", package: "@alook/daemon" })
+    })
+    vi.stubGlobal("fetch", nextFetch)
+    window.history.replaceState(null, "", "/c/me")
+    await act(async () => { await discoverDocumentUpdate() })
+    await vi.waitFor(() => expect(current.state).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+    }))
+    expect(nextFetch.mock.calls.some(([url]) => String(url).includes("/api/daemon/latest-version"))).toBe(true)
     renderer.unmount()
 
-    // Case 3: Live npm query errors -> fails open and shows candidate version prompt.
+    // Case 4: Live npm query errors -> fails open and shows candidate version prompt.
     owner.client.removeQueries({ queryKey: ["community", "latest-daemon-version"] })
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network down") }))
     await act(async () => {
@@ -646,6 +663,27 @@ describe("useShellDaemonUpdateController", () => {
       update: { phase: "expanded", targetMachineIds: ["machine-1"] },
     }))
     renderer.unmount()
+  })
+
+  it("opens, collapses, and preserves active update popover across machine eligibility clearing when hasDocumentUpdate is true", async () => {
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const hook = await renderController({ hasDocumentUpdate: true })
+    expect(hook.current.state).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+    })
+
+    // Machine upgrades -> machine update clears, but popover stays open for the App update!
+    mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
+    await hook.rerender(latestVersion, true)
+    expect(hook.current.state).toEqual({ active: "update", update: null })
+
+    // Collapse and re-open while only hasDocumentUpdate is active.
+    await act(async () => hook.current.controller.collapse())
+    expect(hook.current.state).toEqual({ active: "none", update: null })
+    await act(async () => hook.current.controller.open())
+    expect(hook.current.state).toEqual({ active: "update", update: null })
+    hook.unmount()
   })
 
   it("preserves an offline machine in retry with its failure reason after 180s timeout instead of clearing", async () => {

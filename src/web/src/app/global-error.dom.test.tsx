@@ -12,7 +12,7 @@ describe("GlobalError", () => {
 
   it("renders alert fallback with reset action, reload action, and home link", () => {
     const reset = vi.fn()
-    const reloadLatest = vi.spyOn(lifecycle, "reloadForLatestDocument").mockResolvedValue(undefined)
+    const reloadLatest = vi.spyOn(lifecycle, "reloadForLatestDocument").mockResolvedValue(true)
     const { getByRole } = render(<GlobalError error={new Error("boom")} reset={reset} />)
 
     expect(getByRole("alert")).toBeInTheDocument()

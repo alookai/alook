@@ -6,11 +6,10 @@ import { parseReleaseVersion, releaseVersionGte } from "@alook/shared"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
+  DAEMON_UPDATE_TIMEOUT_MS,
   formatDaemonUpdateStatusMessage,
   subscribeMachineUpdateStatus,
 } from "@/lib/community/ws/machine-update-status-events"
-
-const MACHINE_UPDATE_PENDING_TIMEOUT_MS = 180_000
 
 export function useMachineUpdateFailureSubscription(
   queryClient: QueryClient,
@@ -68,7 +67,7 @@ export function useMachinePendingUpdateSync({
       baselineVersionsRef.current.delete(machine.id)
       onClearRef.current(machine.id)
       onTimeoutRef.current(machine.id)
-    }, MACHINE_UPDATE_PENDING_TIMEOUT_MS))
+    }, DAEMON_UPDATE_TIMEOUT_MS))
   }, [onClearRef, onTimeoutRef])
 
   useEffect(() => () => {

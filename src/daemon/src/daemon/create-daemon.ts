@@ -555,9 +555,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       channel.onOpen(hook);
       if (channel.status === "open") queueMicrotask(hook);
     },
-    reportMachineUpdateStatus: (frame) => {
-      channel.reportMachineUpdateStatus(frame);
-    },
+    reportMachineUpdateStatus: (frame) => channel.reportMachineUpdateStatus(frame),
     proxyUrl: proxy.url,
     stop: () => {
       if (stopPromise) return stopPromise;

@@ -59,6 +59,7 @@ impl<T> WindowLifecycleCore<T> {
         self.listeners.notify(|channel| send(channel, event));
     }
 
+    #[cfg(any(desktop, test))]
     fn record_transition(
         &mut self,
         suspended: bool,

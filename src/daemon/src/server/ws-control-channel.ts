@@ -441,7 +441,17 @@ export class WsControlChannel implements HostControlChannel {
 
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
 
-  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): void { this.sendFrame(frame); }
+  reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean {
+    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   reportWorkFrame(frame: WorkUplinkFrame): void {
     if (this.pendingWorkTurnDone.length === 0 && this.trySendWorkFrame(frame)) return;

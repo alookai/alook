@@ -3,18 +3,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
-import { parseReleaseVersion, releaseVersionGte, SELF_UPDATE_MIN_DAEMON_VERSION } from "@alook/shared"
 import {
-  eligibleDaemonUpdateMachines,
-  requestMachineUpdate,
-} from "@/components/runtime/daemon-update-notice"
+  isPresenceOnline,
+  parseReleaseVersion,
+  releaseVersionGte,
+  SELF_UPDATE_MIN_DAEMON_VERSION,
+} from "@alook/shared"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useMachineUpdateFailureSubscription } from "@/hooks/community/use-machine-update-status-sync"
-import { useMachines } from "@/hooks/community/use-machines"
-import { useLatestRef } from "@/hooks/use-latest-ref"
-import { getErrorMessage } from "@/lib/api/client"
+import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
+import { apiFetch, getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
+import {
+  DAEMON_UPDATE_TIMEOUT_MS,
+  MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
+} from "@/lib/community/ws/machine-update-status-events"
 import { log } from "@/lib/logger"
 import { getAppMode } from "@/lib/utils"
 import type {
@@ -24,7 +28,32 @@ import type {
 } from "./user-bar-extension-state"
 
 const STORAGE_KEY_PREFIX = "alook:daemon-update-collapsed"
-export const DAEMON_UPDATE_UPDATING_TIMEOUT_MS = 180_000
+export const DAEMON_UPDATE_UPDATING_TIMEOUT_MS = DAEMON_UPDATE_TIMEOUT_MS
+
+export function eligibleDaemonUpdateMachines<T extends Pick<MachineSummary, "id" | "status" | "daemonVersion">>(
+  machines: readonly T[],
+  latestDaemonVersion: string,
+): T[] {
+  if (!parseReleaseVersion(latestDaemonVersion)) return []
+  return machines.filter((machine) => {
+    const currentVersion = machine.daemonVersion
+    if (!isPresenceOnline(machine.status) || !currentVersion || !parseReleaseVersion(currentVersion)) {
+      return false
+    }
+    return releaseVersionGte(currentVersion, SELF_UPDATE_MIN_DAEMON_VERSION)
+      && !releaseVersionGte(currentVersion, latestDaemonVersion)
+  })
+}
+
+export async function requestMachineUpdate(machineId: string, options?: ApiRequestOptions): Promise<void> {
+  const timeoutSignal = AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS)
+  const signal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
+  await apiFetch<{ dispatched: true }>(`/api/community/machines/${machineId}/update`, {
+    ...options,
+    method: "POST",
+    signal,
+  })
+}
 
 export function daemonUpdateCollapseStorageKey(
   userId: string,
@@ -104,12 +133,14 @@ export function useShellDaemonUpdateController({
   userId,
   extensionState,
   dispatch,
+  hasDocumentUpdate = false,
   latestDaemonVersion: latestDaemonVersionProp,
   requestUpdate = requestMachineUpdate,
 }: {
   userId: string
   extensionState: UserBarExtensionState
   dispatch: Dispatch<UserBarExtensionAction>
+  hasDocumentUpdate?: boolean
   latestDaemonVersion?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
 }) {
@@ -124,9 +155,9 @@ export function useShellDaemonUpdateController({
     && Boolean(candidateLatestVersion && parseReleaseVersion(candidateLatestVersion))
     && eligibleDaemonUpdateMachines(machines.machines, candidateLatestVersion!).length > 0
   const liveNpmVersionQuery = useQuery({
-    queryKey: ["community", "latest-daemon-version"],
+    queryKey: ["community", "latest-daemon-version", candidateLatestVersion],
     enabled: shouldCheckLiveNpm,
-    staleTime: 300_000,
+    staleTime: 60_000,
     gcTime: Infinity,
     retry: false,
     queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
@@ -187,15 +218,17 @@ export function useShellDaemonUpdateController({
     () => eligibleMachines.map((machine) => machine.id),
     [eligibleMachines],
   )
+  const hasInFlightUpdate = Boolean(
+    update && (update.acceptedMachineIds.length > 0 || update.pendingMachineIds.length > 0),
+  )
+  const hasInFlightUpdateRef = useRef(hasInFlightUpdate)
   useLayoutEffect(() => {
+    hasInFlightUpdateRef.current = hasInFlightUpdate
     const eligible = new Set(eligibleMachineIds)
     for (const id of batchRef.current?.machineIds ?? []) {
       if (!eligible.has(id)) batchRef.current?.machineIds.delete(id)
     }
-  }, [eligibleMachineIds])
-  const hasInFlightUpdateRef = useLatestRef(Boolean(
-    update && (update.acceptedMachineIds.length > 0 || update.pendingMachineIds.length > 0),
-  ))
+  }, [eligibleMachineIds, hasInFlightUpdate])
   const accountScope = useMemo(() => ({ registry: origin.registry, userId }), [origin.registry, userId])
   const previousAccountScope = useRef(accountScope)
   const previousVersion = useRef(latestDaemonVersion)
@@ -210,16 +243,12 @@ export function useShellDaemonUpdateController({
       return
     }
     if (!hasInFlightUpdateRef.current) {
-      dispatch({ type: "update.clear" })
+      dispatch({ type: "update.clear", preserveActive: hasDocumentUpdate })
     }
-  }, [accountScope, dispatch, hasInFlightUpdateRef, latestDaemonVersion])
+  }, [accountScope, dispatch, hasDocumentUpdate, latestDaemonVersion])
 
   useMachineUpdateFailureSubscription(queryClient, (machineId, reason) => {
-    dispatch({
-      type: "update.failed",
-      machineIds: [machineId],
-      reason,
-    })
+    dispatch({ type: "update.failed", machineIds: [machineId], reason })
   })
 
   useEffect(() => {
@@ -244,12 +273,16 @@ export function useShellDaemonUpdateController({
       }
     }
 
+    if (extensionState.active === "update" && !update && !hasDocumentUpdate) {
+      dispatch({ type: "extension.close", extension: "update" })
+    }
+
     if (!latestDaemonVersion || !parseReleaseVersion(latestDaemonVersion)) return
     if (!machines.isSuccess || machines.data?.complete === false || machines.data?.observed === false) return
     if (shouldCheckLiveNpm && liveNpmVersionQuery.isPending) return
     if (eligibleMachineIds.length === 0) {
       writeCollapsed(userId, latestDaemonVersion, false)
-      dispatch({ type: "update.clear" })
+      dispatch({ type: "update.clear", preserveActive: hasDocumentUpdate })
       return
     }
     if (!update) {
@@ -257,23 +290,28 @@ export function useShellDaemonUpdateController({
         type: "update.sync",
         collapsed: readCollapsed(userId, latestDaemonVersion),
         eligibleMachineIds,
+        preserveActive: hasDocumentUpdate,
       })
       return
     }
-    dispatch({ type: "update.eligibility", eligibleMachineIds })
-  }, [clearUpdatingTimers, dispatch, eligibleMachineIds, latestDaemonVersion, liveNpmVersionQuery.isPending, machines.data?.complete, machines.data?.observed, machines.isSuccess, shouldCheckLiveNpm, update, userId])
+    dispatch({ type: "update.eligibility", eligibleMachineIds, preserveActive: hasDocumentUpdate })
+  }, [clearUpdatingTimers, dispatch, eligibleMachineIds, extensionState.active, hasDocumentUpdate, latestDaemonVersion, liveNpmVersionQuery.isPending, machines.data?.complete, machines.data?.observed, machines.isSuccess, shouldCheckLiveNpm, update, userId])
 
   const collapse = useCallback(() => {
-    if (!latestDaemonVersion || !extensionState.update) return
-    writeCollapsed(userId, latestDaemonVersion, true)
+    if (extensionState.update && latestDaemonVersion) {
+      writeCollapsed(userId, latestDaemonVersion, true)
+    }
+    if (!extensionState.update && extensionState.active !== "update") return
     dispatch({ type: "update.collapse" })
-  }, [dispatch, extensionState.update, latestDaemonVersion, userId])
+  }, [dispatch, extensionState.active, extensionState.update, latestDaemonVersion, userId])
 
   const open = useCallback(() => {
-    if (!latestDaemonVersion || !extensionState.update) return
-    writeCollapsed(userId, latestDaemonVersion, false)
-    dispatch({ type: "update.open" })
-  }, [dispatch, extensionState.update, latestDaemonVersion, userId])
+    if (extensionState.update && latestDaemonVersion) {
+      writeCollapsed(userId, latestDaemonVersion, false)
+    }
+    if (!extensionState.update && !hasDocumentUpdate) return
+    dispatch({ type: "update.open", allowAppUpdate: hasDocumentUpdate })
+  }, [dispatch, extensionState.update, hasDocumentUpdate, latestDaemonVersion, userId])
 
   const request = useCallback(async () => {
     const current = extensionState.update

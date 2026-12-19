@@ -358,4 +358,42 @@ describe("userBarExtensionReducer", () => {
     ])
     expect(state.update).toMatchObject({ phase: "expanded", acceptedMachineIds: [], failedMachineIds: [], pendingMachineIds: [] })
   })
+
+  it("supports unified app-update open state and preserves open across update null <-> non-null transitions", () => {
+    const appOnlyOpen = reduce([{ type: "update.open", allowAppUpdate: true }])
+    expect(appOnlyOpen).toEqual({ active: "update", update: null })
+
+    // Machine update arriving while app-update popover is open keeps active: "update" without snapping shut.
+    const bothOpen = userBarExtensionReducer(appOnlyOpen, {
+      type: "update.sync",
+      collapsed: true,
+      eligibleMachineIds: ["m1"],
+      preserveActive: true,
+    })
+    expect(bothOpen).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["m1"] },
+    })
+
+    // Clearing machine eligibility while hasDocumentUpdate remains true preserves active: "update".
+    const backToAppOnly = userBarExtensionReducer(bothOpen, {
+      type: "update.eligibility",
+      eligibleMachineIds: [],
+      preserveActive: true,
+    })
+    expect(backToAppOnly).toEqual({ active: "update", update: null })
+
+    const clearedPreserved = userBarExtensionReducer(bothOpen, {
+      type: "update.clear",
+      preserveActive: true,
+    })
+    expect(clearedPreserved).toEqual({ active: "update", update: null })
+
+    // Explicit collapse or Inbox takeover closes app-only open state cleanly.
+    expect(userBarExtensionReducer(backToAppOnly, { type: "update.collapse" })).toEqual(initialUserBarExtensionState)
+    expect(userBarExtensionReducer(backToAppOnly, { type: "extension.open", extension: "inbox" })).toEqual({
+      active: "inbox",
+      update: null,
+    })
+  })
 })

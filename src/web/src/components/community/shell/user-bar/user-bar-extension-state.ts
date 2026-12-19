@@ -25,10 +25,11 @@ export type UserBarExtensionAction =
       type: "update.sync"
       collapsed: boolean
       eligibleMachineIds: readonly string[]
+      preserveActive?: boolean
     }
-  | { type: "update.eligibility"; eligibleMachineIds: readonly string[] }
-  | { type: "update.clear" }
-  | { type: "update.open" }
+  | { type: "update.eligibility"; eligibleMachineIds: readonly string[]; preserveActive?: boolean }
+  | { type: "update.clear"; preserveActive?: boolean }
+  | { type: "update.open"; allowAppUpdate?: boolean }
   | { type: "update.collapse" }
   | { type: "update.dispatch"; machineIds: readonly string[] }
   | {
@@ -127,12 +128,13 @@ function buildUpdateState(
 function withEligibleMachines(
   state: UserBarExtensionState,
   eligibleMachineIds: readonly string[],
+  preserveActive = false,
 ): UserBarExtensionState {
   if (!state.update) return state
   const eligible = new Set(eligibleMachineIds)
   const targetMachineIds = unique(eligibleMachineIds)
   if (targetMachineIds.length === 0) {
-    return { active: state.active === "update" ? "none" : state.active, update: null }
+    return { active: state.active === "update" && !preserveActive ? "none" : state.active, update: null }
   }
   const next = buildUpdateState(state.active, {
     targetMachineIds,
@@ -158,12 +160,14 @@ export function userBarExtensionReducer(
 ): UserBarExtensionState {
   switch (action.type) {
     case "update.sync": {
-      if (state.update) return withEligibleMachines(state, action.eligibleMachineIds)
+      if (state.update) return withEligibleMachines(state, action.eligibleMachineIds, action.preserveActive)
       if (action.eligibleMachineIds.length === 0) return state
-      const preserveActiveExtension = action.collapsed || state.active !== "none"
+      const keepOpen = state.active === "update"
+      const preserveActiveExtension = !keepOpen && (action.collapsed || state.active !== "none")
+      const nextActive = keepOpen ? "update" : preserveActiveExtension ? state.active : "update"
       return {
-        active: preserveActiveExtension ? state.active : "update",
-        update: buildUpdateState(preserveActiveExtension ? state.active : "update", {
+        active: nextActive,
+        update: buildUpdateState(nextActive, {
           phase: preserveActiveExtension ? "collapsedBadge" : "expanded",
           targetMachineIds: unique(action.eligibleMachineIds),
           acceptedMachineIds: [],
@@ -173,11 +177,16 @@ export function userBarExtensionReducer(
       }
     }
     case "update.eligibility":
-      return withEligibleMachines(state, action.eligibleMachineIds)
+      return withEligibleMachines(state, action.eligibleMachineIds, action.preserveActive)
     case "update.clear":
-      return { active: state.active === "update" ? "none" : state.active, update: null }
+      return {
+        active: state.active === "update" && !action.preserveActive ? "none" : state.active,
+        update: null,
+      }
     case "update.open":
-      if (!state.update) return state
+      if (!state.update) {
+        return action.allowAppUpdate ? { ...state, active: "update" } : state
+      }
       return {
         active: "update",
         update: {

@@ -76,11 +76,16 @@ const navigation = new NavigationRoute(async options => {
     }, RELOAD_NAVIGATION_TIMEOUT_MS)
   })
   try {
+    const reloadRequest = new Request(options.request.url, {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "follow",
+    })
     const response = await Promise.race([
-      fetch(options.request, controller ? { signal: controller.signal } : undefined),
+      fetch(reloadRequest, controller ? { signal: controller.signal } : undefined),
       timeout,
     ])
-    if (response.status < 500) return response
+    if (response.type !== "opaqueredirect" && response.status < 400) return response
     return await serwist.matchPrecache(shellUrl) ?? response
   } catch (error) {
     const cached = await serwist.matchPrecache(shellUrl)

@@ -62,7 +62,7 @@ import {
   useTriggerRuntimeUpdate,
 } from "@/lib/community/bots/runtime-updates"
 import { useMachinePendingUpdateSync } from "@/hooks/community/use-machine-update-status-sync"
-import { MACHINE_UPDATE_REQUEST_TIMEOUT_MS } from "@/components/runtime/daemon-update-notice"
+import { MACHINE_UPDATE_REQUEST_TIMEOUT_MS } from "@/lib/community/ws/machine-update-status-events"
 
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
