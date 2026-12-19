@@ -107,6 +107,7 @@ describe("HTTP cache configuration", () => {
     "/compare",
     "/compare/alook-vs-slack",
     "/tools",
+    "/tools/agent-rules-converter",
     "/tools/agents-md-generator",
     "/tools/codex-config-generator",
     "/tools/opencode-config-generator",

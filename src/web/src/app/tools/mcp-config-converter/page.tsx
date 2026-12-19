@@ -30,7 +30,7 @@ export default function McpConfigConverterPage() {
         headingId: "mcp-formats-heading",
         eyebrow: "Format reference",
         heading: "MCP config schemas across Claude Code, Codex, Cursor, OpenCode, and VS Code",
-        intro: "The Model Context Protocol standardizes how coding agents talk to GitHub, Postgres, Playwright, Linear, and Sentry—yet every client stores its server list in a slightly different file path and root schema. Converting configs manually leads to silent startup misses and broken TOML tables.",
+        intro: "The Model Context Protocol standardizes how coding agents talk to GitHub, Postgres, Playwright, Linear, and Sentry—yet every client stores its server list in a slightly different file path and root schema, and many READMEs only publish a claude mcp add CLI snippet. Converting configs or CLI commands manually leads to silent startup misses and broken TOML tables.",
         columns: ["Client", "Config path", "Schema differences"],
         rows: MCP_FORMAT_ROWS.map((r) => [r.tool, r.path, r.shape] as const),
         monoMiddle: true,

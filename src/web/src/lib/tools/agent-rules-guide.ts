@@ -1,0 +1,31 @@
+export const AGENT_RULES_FORMAT_ROWS = [
+  { format: "AGENTS.md", path: "AGENTS.md (root & subdirs)", details: "Cross-agent Markdown convention read by OpenAI Codex CLI, OpenCode, Cursor CLI, and multi-agent repos. Supports nested directory scoping without YAML frontmatter." },
+  { format: "CLAUDE.md", path: "CLAUDE.md / .claude/CLAUDE.md", details: "Native instruction file for Anthropic Claude Code. Supports @path/to/file imports (including @AGENTS.md) and repo-root or subdirectory layering." },
+  { format: "Cursor .mdc", path: ".cursor/rules/*.mdc", details: "Modern Cursor rules format with YAML frontmatter (description, globs, alwaysApply). Replaces legacy root .cursorrules for scoped, maintainable rules." },
+  { format: ".cursorrules (legacy)", path: ".cursorrules", details: "Deprecated single root file used by older Cursor setups. Plain Markdown or bullet text with no frontmatter scoping—migrate to .cursor/rules/*.mdc or AGENTS.md." },
+  { format: "GitHub Copilot", path: ".github/copilot-instructions.md", details: "Repository-wide custom instructions read automatically by GitHub Copilot Chat and coding agents. Plain Markdown; ignores Cursor frontmatter and Claude @imports." },
+  { format: ".windsurfrules", path: ".windsurfrules / .windsurf/rules/", details: "Workspace instruction format for Windsurf Cascade sessions. Plain Markdown rules without Claude Code @import syntax." },
+] as const
+
+export const AGENT_RULES_SYNC_PRACTICES = [
+  { title: "Keep AGENTS.md as your single source of truth", body: "Duplicating build commands and review gates across CLAUDE.md, .cursorrules, and copilot-instructions.md guarantees rule drift within two sprints. Store canonical rules once in AGENTS.md and bridge tool-specific entry points to it." },
+  { title: "Bridge Claude Code with a 2-line @AGENTS.md pointer", body: "Claude Code natively resolves @AGENTS.md at the top of CLAUDE.md and loads the full file automatically. Keep CLAUDE.md limited to that single import line plus rare Claude-only workflow overrides." },
+  { title: "Migrate legacy .cursorrules into scoped .cursor/rules/*.mdc", body: "Monolithic .cursorrules files inject frontend, backend, and SQL instructions into every prompt regardless of which file you edit. Split subsystem guidelines into .cursor/rules/*.mdc files with quoted globs and an always-on agents-bridge.mdc." },
+  { title: "Budget root instructions under 150 lines", body: "Every instruction line rides in the prompt context window on every turn. Keep root files focused on runnable build, test, and lint commands plus explicit protected-path guardrails, and link deep architecture specs from docs/ on demand." },
+] as const
+
+export const AGENT_RULES_MIGRATION_TRAPS = [
+  { title: "Silent breakage from Claude @imports and slash commands", body: "Copying a CLAUDE.md full of @docs/api.md imports or /compact instructions directly into OpenAI Codex, Cursor, or GitHub Copilot leaves literal @path lines that other clients never expand or execute." },
+  { title: "Broken Cursor .mdc YAML frontmatter aliases", body: "Writing unquoted globs like globs: *.tsx or globs: **/*.ts in .mdc frontmatter triggers a YAML alias syntax error because * starts an alias token. Always wrap glob patterns in quotes and keep alwaysApply as a strict boolean." },
+  { title: "Leaked tokens and mixed package managers after migrations", body: "Merging legacy .cursorrules and team CLAUDE.md snippets frequently introduces conflicting npm, pnpm, and yarn commands alongside pasted staging keys. Run the 6-check linter before committing migrated rules to git." },
+  { title: "Duplicate H2 sections that contradict each other", body: "When teams concatenate old editor prompts into AGENTS.md, two separate ## Testing or ## Style sections often give opposite instructions—causing agents to oscillate between test commands or linters on every edit." },
+] as const
+
+export const AGENT_RULES_FAQS = [
+  { question: "How do I convert .cursorrules to .cursor/rules/*.mdc or CLAUDE.md?", answer: "Paste your existing .cursorrules file into the left input box (or upload it directly), then choose the Cursor .mdc or CLAUDE.md tab on the right. For Cursor .mdc, fill in the optional description, globs, and alwaysApply controls to generate valid YAML frontmatter ready to save at .cursor/rules/<slug>.mdc." },
+  { question: "What is the best way to keep CLAUDE.md, AGENTS.md, and Cursor rules in sync without duplicating instructions?", answer: "Use the @AGENTS.md Kit tab to export a 3-file single-source setup: store all shared commands and guardrails in AGENTS.md, keep CLAUDE.md as a 2-line @AGENTS.md pointer, and add .cursor/rules/agents-bridge.mdc with alwaysApply: true pointing Cursor sessions to AGENTS.md." },
+  { question: "Does Claude Code read AGENTS.md automatically, or do I need an @AGENTS.md pointer?", answer: "Claude Code loads CLAUDE.md natively rather than reading AGENTS.md by default. Adding @AGENTS.md as the first line of CLAUDE.md tells Claude Code to import your full AGENTS.md automatically so Claude Code, Codex, and OpenCode stay aligned with zero copy-paste." },
+  { question: "What breaks when you copy a CLAUDE.md file directly into OpenAI Codex or GitHub Copilot?", answer: "Claude Code-specific @path/to/file imports are not expanded by Codex or Copilot, Claude slash commands like /compact or /permissions have no meaning in other tools, and Cursor .mdc YAML frontmatter is ignored as raw text. Converting through this tool strips incompatible syntax and flags portability issues before you commit." },
+  { question: "How long should an AGENTS.md or CLAUDE.md instruction file be before it hurts context quality?", answer: "Aim for roughly 40 to 150 lines at the repository root. Past 150 lines, prompt overhead climbs on every turn; past 300 lines, agents increasingly miss critical test commands and boundaries buried deep in the file. Move subsystem details into nested AGENTS.md files or glob-scoped .mdc rules." },
+  { question: "Does this converter upload my repository rules or private prompts to a server?", answer: "No. Format detection, conversion across all six rule formats, @AGENTS.md bundle generation, secret scrubbing, and portability linting all execute 100% locally in your browser with zero uploads, zero external API calls, and zero login." },
+] as const
