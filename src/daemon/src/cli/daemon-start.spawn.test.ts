@@ -101,8 +101,8 @@ it("strips injected self-update proxy keys, marker, and npm-exec lifecycle keys 
   expect(spawnedEnv?.npm_lifecycle_event).toBeUndefined();
   expect(spawnedEnv?.npm_package_name).toBeUndefined();
   expect(spawnedEnv?.HTTPS_PROXY).toBe("http://explicit-proxy:8080");
-  expect(spawnedEnv?.npm_config_registry).toBe("https://registry.npmmirror.com");
-  expect(spawnedEnv?.npm_config_proxy).toBe("http://corp:8080");
+  expect(spawnedEnv?.npm_config_registry ?? spawnedEnv?.NPM_CONFIG_REGISTRY).toBe("https://registry.npmmirror.com");
+  expect(spawnedEnv?.npm_config_proxy ?? spawnedEnv?.NPM_CONFIG_PROXY).toBe("http://corp:8080");
 });
 
 it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives", async () => {

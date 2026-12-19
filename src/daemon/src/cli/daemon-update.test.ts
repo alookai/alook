@@ -930,7 +930,7 @@ describe("daemon self-update lifecycle", () => {
     expect(rollbackEnv?.HTTP_PROXY).toBe("http://127.0.0.1:7890");
     expect(rollbackEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY");
     expect(rollbackEnv?.HTTPS_PROXY).toBe("http://user-explicit:8443");
-    expect(rollbackEnv?.npm_config_registry).toBe("https://registry.npmmirror.com");
+    expect(rollbackEnv?.npm_config_registry ?? rollbackEnv?.NPM_CONFIG_REGISTRY).toBe("https://registry.npmmirror.com");
   });
 
   it("retries transient network/lock errors on exact pinned delays inside timeout budget and emits scrubbed status codes", async () => {
