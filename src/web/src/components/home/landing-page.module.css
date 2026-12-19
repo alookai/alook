@@ -29,7 +29,7 @@
   font-family: var(--font-sans);
 }
 
-main.page:global(.landing) > :nth-child(n + 5):not(#product) {
+main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#product)) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 720px;
 }
