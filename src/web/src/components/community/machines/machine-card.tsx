@@ -42,6 +42,7 @@ export function MachineCard({
   machine,
   onDelete,
   onReconnect,
+  reconnecting = false,
   onUpdate,
   onStop,
   stopping = false,
@@ -54,6 +55,7 @@ export function MachineCard({
   machine: MachineWithOptionalCapabilities
   onDelete: () => void
   onReconnect: () => void
+  reconnecting?: boolean
   onUpdate?: () => void
   onStop?: () => void
   stopping?: boolean
@@ -242,8 +244,8 @@ export function MachineCard({
                   </DropdownMenuItem>
                 )
               ) : (
-                <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
-                  Reconnect…
+                <DropdownMenuItem onClick={onReconnect} disabled={refreshing || reconnecting}>
+                  {reconnecting ? "Reconnecting…" : "Reconnect…"}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={onDelete} disabled={refreshing} className="text-destructive">
@@ -258,11 +260,14 @@ export function MachineCard({
           <Button
             variant="secondary"
             size="sm"
+            disabled={reconnecting}
             data-onboarding-target="reconnect-machine"
             data-onboarding-id={machine.id}
+            data-reconnecting={reconnecting ? "true" : undefined}
             onClick={onReconnect}
           >
-            Reconnect
+            {reconnecting ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+            {reconnecting ? "Reconnecting…" : "Reconnect"}
           </Button>
         </div>
       )}

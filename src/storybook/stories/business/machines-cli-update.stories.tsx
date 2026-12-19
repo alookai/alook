@@ -7,6 +7,7 @@ import { CurrentUserProvider } from "../../../web/src/contexts/community/current
 import { CommunityPreviewNavigation } from "../../../web/src/components/community/shell/community-preview-navigation"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
 import { MachineList } from "../../../web/src/components/community/machines/machine-list"
+import { beginLocalMachineReconnect } from "../../../web/src/lib/community/desktop-local-daemon"
 import { AppSurface } from "../../../web/src/components/ui/app-surface"
 import { communityKeys } from "../../../web/src/lib/query-keys"
 import type { MachineSummary } from "../../../web/src/lib/community/bots/machines"
@@ -327,4 +328,28 @@ export const MachineRuntimeError: Story = {
       await expect(canvasElement.textContent).toContain("Copy fix prompt")
     })
   },
+}
+
+const OFFLINE_LOCAL_MACBOOK: MachineSummary = {
+  ...WORK_MACBOOK,
+  status: "offline",
+  lastSeenAt: minsAgo(12),
+}
+
+const OFFLINE_REMOTE_LINUX: MachineSummary = {
+  ...STUDIO_LINUX,
+  status: "offline",
+  lastSeenAt: minsAgo(45),
+}
+
+function LocalReconnectingStorySurface() {
+  useEffect(() => {
+    const finish = beginLocalMachineReconnect(OFFLINE_LOCAL_MACBOOK.id)
+    return () => finish()
+  }, [])
+  return <MachinesCliUpdateSurface machines={[OFFLINE_LOCAL_MACBOOK, OFFLINE_REMOTE_LINUX]} />
+}
+
+export const MachineLocalReconnecting: Story = {
+  render: () => <LocalReconnectingStorySurface />,
 }

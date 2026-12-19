@@ -32,7 +32,7 @@ const MIN_NPM_VERSION: (u64, u64, u64) = (10, 0, 0);
 
 #[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Semver {
+pub(crate) struct Semver {
     major: u64,
     minor: u64,
     patch: u64,
@@ -40,7 +40,7 @@ struct Semver {
 }
 
 #[cfg(desktop)]
-fn parse_semver(raw: &str) -> Option<Semver> {
+pub(crate) fn parse_semver(raw: &str) -> Option<Semver> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.lines().count() != 1 {
         return None;
@@ -84,16 +84,16 @@ fn version_meets_floor(version: Semver, floor: (u64, u64, u64)) -> bool {
 }
 
 #[cfg(desktop)]
-static DAEMON_PAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+pub(crate) static DAEMON_PAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(desktop)]
-struct DaemonPairGuard<'a> {
+pub(crate) struct DaemonPairGuard<'a> {
     flag: &'a AtomicBool,
 }
 
 #[cfg(desktop)]
 impl<'a> DaemonPairGuard<'a> {
-    fn acquire(flag: &'a AtomicBool) -> Option<Self> {
+    pub(crate) fn acquire(flag: &'a AtomicBool) -> Option<Self> {
         flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
             .map(|_| Self { flag })
@@ -180,7 +180,7 @@ fn executable(command: &str) -> String {
 }
 
 #[cfg(desktop)]
-fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
+pub(crate) fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
     if is_debug {
         (
             "http://localhost:3000",
@@ -193,10 +193,10 @@ fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
 
 #[cfg(desktop)]
 #[derive(Debug)]
-struct DaemonOutput {
-    success: bool,
-    stdout: String,
-    stderr: String,
+pub(crate) struct DaemonOutput {
+    pub(crate) success: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 #[cfg(desktop)]
@@ -239,7 +239,13 @@ fn run_process_with_timeout(
             });
         }
     }
-    let mut child = command.group_spawn().map_err(|error| error.to_string())?;
+    let mut group = command.group();
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        group.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = group.spawn().map_err(|error| error.to_string())?;
     let stdout = child
         .inner()
         .stdout
@@ -535,7 +541,7 @@ async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
 }
 
 #[cfg(desktop)]
-async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, String> {
+pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, String> {
     let cfg = daemon_config();
     let args = daemon_argv(&cfg, extra_args);
 
@@ -861,7 +867,7 @@ fn runtime_version_failure_detail(detail: &str) -> Option<String> {
 }
 
 #[cfg(desktop)]
-fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
+pub(crate) fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     let raw = if !stderr.trim().is_empty() {
         stderr.trim()
     } else if !stdout.trim().is_empty() {

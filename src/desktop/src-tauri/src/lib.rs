@@ -3,6 +3,8 @@ mod current_listener;
 #[cfg(desktop)]
 mod daemon_commands;
 #[cfg(desktop)]
+mod daemon_local_machines;
+#[cfg(desktop)]
 mod daemon_pair_guard;
 #[cfg(any(desktop, test))]
 mod desktop_chrome;
@@ -222,6 +224,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         file_save_runtime::file_save_commit,
         file_save_runtime::file_save_cancel,
         daemon_commands::daemon_runtime_capability,
+        daemon_local_machines::daemon_local_machines,
+        daemon_local_machines::daemon_start_local,
         daemon_commands::daemon_pair,
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,

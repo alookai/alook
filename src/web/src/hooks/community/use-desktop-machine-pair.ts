@@ -7,12 +7,12 @@ import { toast } from "sonner"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
+import {
+  fetchDaemonRuntimeCapability,
+  type DaemonRuntimeCapability,
+} from "@/lib/community/desktop-local-daemon"
 
-export type DaemonRuntimeCapability = {
-  available: boolean
-  reason: string | null
-  nodeVersion: string | null
-}
+export type { DaemonRuntimeCapability }
 
 export const DESKTOP_CONNECT_TIMEOUT_MS = 30_000
 
@@ -66,7 +66,7 @@ export function useDesktopMachinePair({
       const token = origin.begin().token
       origin.assert(token)
       try {
-        const result = await tauriInvoke<DaemonRuntimeCapability>("daemon_runtime_capability")
+        const result = await fetchDaemonRuntimeCapability()
         origin.assert(token)
         if (signal.aborted) throw new DOMException("Cancelled native runtime check", "AbortError")
         return result

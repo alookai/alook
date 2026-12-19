@@ -6,7 +6,7 @@ import {
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { ChevronDown, WifiOff } from "@/components/icons/lucide"
+import { ChevronDown, Loader2, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -56,6 +56,8 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   sessionPhase,
   usage,
   trailing,
+  machineReconnecting = false,
+  onReconnectLocalMachine,
   onUpdateThread,
 }: {
   thread: WorkThreadSummary
@@ -66,6 +68,8 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage | null
   trailing?: ReactNode
+  machineReconnecting?: boolean
+  onReconnectLocalMachine?: () => void
   onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
@@ -196,8 +200,17 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                 <span className="truncate">{compactAgentLabel}</span>
                 {activeMachine && !machineOnline && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground/80">
-                    <WifiOff className="size-3" aria-hidden="true" />
-                    <span>Offline</span>
+                    {machineReconnecting ? (
+                      <>
+                        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        <span>Reconnecting…</span>
+                      </>
+                    ) : (
+                      <>
+                        <WifiOff className="size-3" aria-hidden="true" />
+                        <span>Offline</span>
+                      </>
+                    )}
                   </span>
                 )}
               </DropdownMenuLabel>
@@ -369,10 +382,22 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
           <Badge
             variant="secondary"
             data-testid="work-runtime-offline-badge"
-            className="h-5 shrink-0 gap-1 px-1.5 text-xs font-medium text-muted-foreground"
+            data-reconnecting={machineReconnecting ? "true" : undefined}
+            data-local-reconnect={!machineReconnecting && onReconnectLocalMachine ? "true" : undefined}
+            render={!machineReconnecting && onReconnectLocalMachine ? <button type="button" onClick={onReconnectLocalMachine} /> : undefined}
+            className={cn(
+              "h-5 shrink-0 gap-1 text-xs font-medium text-muted-foreground",
+              !machineReconnecting && onReconnectLocalMachine
+                ? "cursor-pointer px-2 hover:bg-secondary/80 hover:text-foreground"
+                : "px-1.5",
+            )}
           >
-            <WifiOff className="size-3" aria-hidden="true" />
-            <span>Offline</span>
+            {machineReconnecting ? (
+              <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            ) : (
+              <WifiOff className="size-3" aria-hidden="true" />
+            )}
+            <span>{machineReconnecting ? "Reconnecting…" : onReconnectLocalMachine ? "Offline · Reconnect" : "Offline"}</span>
           </Badge>
         )}
 

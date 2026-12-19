@@ -162,6 +162,7 @@ export function useWorkThreadSend({
   registry,
   composerRef,
   machineOnline,
+  machineReconnecting = false,
   effectiveSendMode,
   replyTo,
   lastRetryableUserMessage,
@@ -179,6 +180,7 @@ export function useWorkThreadSend({
   registry: CommunityDbRegistry | null
   composerRef: RefObject<ComposerHandle | null>
   machineOnline: boolean
+  machineReconnecting?: boolean
   effectiveSendMode: "send" | "steer" | "queue"
   replyTo: ReplyTarget | null
   lastRetryableUserMessage: RetryableWorkUserMessage | null
@@ -289,7 +291,11 @@ export function useWorkThreadSend({
         && (!attachments || attachments.length === 0)
       ) {
         if (!machineOnline) {
-          toast.error("Machine offline — reconnect to reply.")
+          toast.error(
+            machineReconnecting
+              ? "Machine is reconnecting — try again in a moment."
+              : "Machine offline — reconnect to reply.",
+          )
           return false
         }
         void onRespondPendingInput({
@@ -314,9 +320,11 @@ export function useWorkThreadSend({
       const isOptimisticQueue = sendMode === "queue"
       if (!machineOnline && (sendMode === "send" || sendMode === "steer")) {
         toast.error(
-          sendMode === "steer"
-            ? "Machine offline — reconnect to steer."
-            : "Machine offline — reconnect to send.",
+          machineReconnecting
+            ? "Machine is reconnecting — try again in a moment."
+            : sendMode === "steer"
+              ? "Machine offline — reconnect to steer."
+              : "Machine offline — reconnect to send.",
         )
         return false
       }
@@ -477,6 +485,7 @@ export function useWorkThreadSend({
       dmStreamScope,
       effectiveSendMode,
       machineOnline,
+      machineReconnecting,
       onLocalSubmit,
       onRespondPendingInput,
       registry,

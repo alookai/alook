@@ -7175,6 +7175,8 @@
       "application": "Web",
       "candidates": [
         "AttachmentPreviewSheet",
+        "DesktopLocalDaemonAutoRestart",
+        "DesktopLocalDaemonAutoRestartLive",
         "ForwardedMessagesSheet",
         "ImageCropDialog",
         "ShellFrameOverlays",
@@ -13076,6 +13078,12 @@
       "id": "web-business-machines-cli-updates--machine-runtime-error",
       "title": "Web/Business/Machines CLI updates",
       "name": "Machine Runtime Error",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--machine-local-reconnecting",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Machine Local Reconnecting",
       "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
     },
     {

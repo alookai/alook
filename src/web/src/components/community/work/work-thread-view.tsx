@@ -3,8 +3,10 @@
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
+  isDesktop,
   isHiddenWorkTurn,
   isPresenceOnline,
+  isTauri,
   type WorkAttachmentRef,
   type WorkQueuedPrompt,
 } from "@alook/shared"
@@ -17,7 +19,11 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useBots } from "@/hooks/community/use-bots"
+import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useDesktopLocalReconnect, useLocalDaemonState } from "@/hooks/community/use-desktop-local-daemon"
 import { useMachines } from "@/hooks/community/use-machines"
+import { findLocalMachineForAccount } from "@/lib/community/desktop-local-daemon"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useAddReactionApi, useDeleteMessage, useToggleReactionApi, useUploadFile } from "@/hooks/community/mutations"
@@ -226,6 +232,25 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
 
   const activeMachine = useMemo(() => (thread?.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread?.machineId])
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
+  const localDaemonState = useLocalDaemonState()
+  const reconnectOrigin = useCommunityMutationOrigin()
+  const reconnectSource = useCommunityViewSource(`work-reconnect:${channelId}`, Boolean(activeMachine && !machineOnline))
+  const { reconnectIfLocal } = useDesktopLocalReconnect({ accountId: currentUser.id, origin: reconnectOrigin, source: reconnectSource })
+  const machineReconnecting = Boolean(activeMachine && !machineOnline && localDaemonState.reconnectingMachineIds.has(activeMachine.id))
+  const canQuickReconnectLocal = Boolean(
+    activeMachine && !machineOnline && !machineReconnecting && isTauri() && isDesktop()
+    && findLocalMachineForAccount(localDaemonState.localMachines, activeMachine.id, currentUser.id),
+  )
+  const handleReconnectLocalMachine = useCallback(() => {
+    if (!activeMachine) return
+    void reconnectIfLocal(activeMachine.id).then((outcome) => {
+      if (outcome.status === "fallback") {
+        uiHandlers.navigatePath?.(`/c/me/machines?reconnect=${encodeURIComponent(activeMachine.id)}&manual=1`)
+      } else if (outcome.status === "limit_reached") {
+        uiHandlers.navigatePath?.(`/c/me/machines?reconnect=${encodeURIComponent(activeMachine.id)}`)
+      }
+    })
+  }, [activeMachine, reconnectIfLocal, uiHandlers])
 
   useWorkThreadChannelSubscription(channelId, Boolean(thread) && routeCommitted && conversationActive)
   useLocalWorkBridgeSubscription(Boolean(thread) && routeCommitted && conversationActive, currentUser.id)
@@ -592,6 +617,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     registry,
     composerRef,
     machineOnline,
+    machineReconnecting,
     effectiveSendMode,
     replyTo,
     lastRetryableUserMessage,
@@ -899,6 +925,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               canChangeAgent={false}
               open={runtimePickerOpen}
               onOpenChange={setRuntimePickerOpen}
+              machineReconnecting={machineReconnecting}
+              onReconnectLocalMachine={canQuickReconnectLocal ? handleReconnectLocalMachine : undefined}
               onUpdateThread={handleUpdateThread}
               trailing={
                 <WorkThreadTypingIndicator

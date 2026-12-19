@@ -449,6 +449,28 @@ export const RuntimeBarAndDialog: Story = {
             machines={SAMPLE_MACHINES}
             onUpdateThread={fn()}
           />
+          <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-4">
+            <span className="text-xs font-medium text-muted-foreground">Local computer offline (1-click reconnect)</span>
+            <WorkThreadRuntimeBar
+              thread={{ ...SAMPLE_THREADS[0]!, status: "idle", activeTurnId: null, runtime: "codex-cli", model: null }}
+              machines={[{ ...SAMPLE_MACHINES[0]!, status: "offline" }]}
+              onReconnectLocalMachine={fn()}
+              onUpdateThread={fn()}
+            />
+            <span className="text-xs font-medium text-muted-foreground">Local computer auto-reconnecting</span>
+            <WorkThreadRuntimeBar
+              thread={{ ...SAMPLE_THREADS[0]!, status: "idle", activeTurnId: null, runtime: "codex-cli", model: null }}
+              machines={[{ ...SAMPLE_MACHINES[0]!, status: "offline" }]}
+              machineReconnecting
+              onUpdateThread={fn()}
+            />
+            <span className="text-xs font-medium text-muted-foreground">Remote machine offline</span>
+            <WorkThreadRuntimeBar
+              thread={{ ...SAMPLE_THREADS[0]!, status: "idle", activeTurnId: null, runtime: "codex-cli", model: null }}
+              machines={[{ ...SAMPLE_MACHINES[0]!, status: "offline" }]}
+              onUpdateThread={fn()}
+            />
+          </div>
           <div>
             <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
               Open Add Project Dialog
