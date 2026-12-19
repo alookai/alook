@@ -575,4 +575,37 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
     fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
     expect(onUpdateThread).toHaveBeenLastCalledWith({ runtime: "codex-app", model: null, effort: null })
   })
+
+  it("renders clickable Offline · Reconnect control for local machines and Reconnecting… badge while in flight", () => {
+    const onReconnectLocalMachine = vi.fn()
+    const offlineMachines = [{ ...MACHINES[0]!, status: "offline" as const }]
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
+        machines={offlineMachines}
+        onReconnectLocalMachine={onReconnectLocalMachine}
+        onUpdateThread={vi.fn()}
+      />,
+    )
+
+    const button = view.getByTestId("work-runtime-offline-badge")
+    expect(button.tagName).toBe("BUTTON")
+    expect(button).toHaveTextContent("Offline · Reconnect")
+    fireEvent.click(button)
+    expect(onReconnectLocalMachine).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
+        machines={offlineMachines}
+        machineReconnecting
+        onReconnectLocalMachine={onReconnectLocalMachine}
+        onUpdateThread={vi.fn()}
+      />,
+    )
+    const badge = view.getByTestId("work-runtime-offline-badge")
+    expect(badge.tagName).not.toBe("BUTTON")
+    expect(badge).toHaveTextContent("Reconnecting…")
+    expect(badge).toHaveAttribute("data-reconnecting", "true")
+  })
 })

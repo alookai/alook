@@ -200,4 +200,22 @@ describe("restored machine observations", () => {
     )
     expect(view.queryByRole("button", { name: /Update .*agent/ })).toBeNull()
   })
+
+  it("renders inline Reconnecting… state on the Reconnect button without opening a modal", () => {
+    const onReconnect = vi.fn()
+    const view = render(
+      <MachineCard
+        machine={{ ...stable, status: "offline" }}
+        onDelete={() => {}}
+        onReconnect={onReconnect}
+        reconnecting
+      />,
+    )
+
+    const btn = view.getByRole("button", { name: "Reconnecting…" })
+    expect(btn).toBeDisabled()
+    expect(btn).toHaveAttribute("data-reconnecting", "true")
+    fireEvent.click(btn)
+    expect(onReconnect).not.toHaveBeenCalled()
+  })
 })

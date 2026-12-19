@@ -13,8 +13,10 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import type { AlookMode } from "@alook/shared"
-import { isTauri } from "@alook/shared/mode"
+import { isDesktop, isTauri } from "@alook/shared/mode"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { useDesktopLocalReconnect, useLocalDaemonState } from "@/hooks/community/use-desktop-local-daemon"
+import { suppressLocalAutoRestart } from "@/lib/community/desktop-local-daemon"
 import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
 import {
   isPresenceOnline,
@@ -113,6 +115,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource("machine-list")
+  const localDaemonState = useLocalDaemonState()
+  const { reconnectIfLocal } = useDesktopLocalReconnect({
+    accountId: getCommunityDbRegistry(queryClient)?.accountId,
+    origin,
+    source,
+  })
   const { machines, capacityPending, data: machinesData, isPending: queryLoading, isError: queryError, isFetching: retryingMachines, refetch: retryMachines } = useMachines()
   const machinesLoading = queryLoading || machinesData?.complete === false && machines.length === 0
   const capacity = machinesData?.machineCapacity ?? null
@@ -207,7 +215,30 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     setPairOpen(true)
   }, [capacity, queryClient, setConnectedHostname, setLimitOpen, setPairMode, setPairOpen, setPendingTokenId])
 
-  const openReconnect = useCallback((machine: MachineSummary) => {
+  const closePair = useCallback((open: boolean) => {
+    setPairOpen(open)
+    if (!open) {
+      setPendingTokenId(null)
+      setConnectedHostname(null)
+      getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
+    }
+  }, [queryClient, setConnectedHostname, setPairOpen, setPendingTokenId])
+
+  const onLimitReached = useCallback(async () => {
+    const assert = source.capture()
+    assert()
+    closePair(false)
+    try {
+      await queryClient.query({ queryKey: communityKeys.machines(), queryFn: machinesQueryFn, staleTime: 0, select: undefined })
+      assert()
+      setLimitOpen(true)
+    } catch {
+      try { assert() } catch { return }
+      toast.error("Couldn’t refresh your machine allowance. Refresh and try again.")
+    }
+  }, [closePair, queryClient, setLimitOpen, source])
+
+  const openReconnectSheet = useCallback((machine: MachineSummary) => {
     setPairMode({
       kind: "reconnect",
       machineId: machine.id,
@@ -218,6 +249,22 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
     setPairOpen(true)
   }, [queryClient, setConnectedHostname, setPairMode, setPairOpen, setPendingTokenId])
+
+  const openReconnect = useCallback((machine: MachineSummary) => {
+    if (!(isTauri() && isDesktop())) {
+      openReconnectSheet(machine)
+      return
+    }
+    void reconnectIfLocal(machine.id).then((outcome) => {
+      if (outcome.status === "started" || outcome.status === "already_in_progress") return
+      if (outcome.status === "limit_reached") {
+        setPairMode({ kind: "reconnect", machineId: machine.id, hostname: machine.hostname || "machine" })
+        void onLimitReached()
+        return
+      }
+      openReconnectSheet(machine)
+    })
+  }, [onLimitReached, openReconnectSheet, reconnectIfLocal, setPairMode])
 
   // Deep-link from BotList's "Bring online" button (`?reconnect=<machineId>`)
   // — auto-open the same reconnect Sheet MachineCard's "Reconnect…" opens.
@@ -230,20 +277,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (!routeCommitted || !reconnectId || handledReconnectRef.current === reconnectId || machinesLoading) return
     handledReconnectRef.current = reconnectId
     const machine = machines.find((m) => m.id === reconnectId)
-    if (machine) openReconnect(machine)
+    if (machine) {
+      if (searchParams.get("manual") === "1") openReconnectSheet(machine)
+      else openReconnect(machine)
+    }
     const search = searchParams.toString()
     const href = `/c/me/machines${search ? `?${search}` : ""}`
-    router.replace(removeCommunityParam(href, "reconnect"))
-  }, [routeCommitted, searchParams, machines, machinesLoading, openReconnect, router])
-
-  const closePair = useCallback((open: boolean) => {
-    setPairOpen(open)
-    if (!open) {
-      setPendingTokenId(null)
-      setConnectedHostname(null)
-      getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
-    }
-  }, [queryClient, setConnectedHostname, setPairOpen, setPendingTokenId])
+    router.replace(removeCommunityParam(removeCommunityParam(href, "reconnect"), "manual"))
+  }, [routeCommitted, searchParams, machines, machinesLoading, openReconnect, openReconnectSheet, router])
 
   const onConfirmDelete = async () => {
     if (!confirmDelete) return
@@ -285,6 +326,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     try {
       await machineCommand.mutateAsync({ kind, id: machine.id, token, assert })
       assert()
+      if (kind === "stop") suppressLocalAutoRestart(machine.id)
       toast.success(kind === "stop" ? "Disconnect requested" : "Restart requested")
     } catch (error) {
       try { assert() } catch { return }
@@ -301,19 +343,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const backBar = <HomeMobileHeader title="Machines" onBack={onBack} />
   const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} limit={capacity?.limit ?? 0} reconnect={pairMode.kind === "reconnect"} />
   const usage = <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
-  const onLimitReached = useCallback(async () => {
-    const assert = source.capture()
-    assert()
-    closePair(false)
-    try {
-      await queryClient.query({ queryKey: communityKeys.machines(), queryFn: machinesQueryFn, staleTime: 0, select: undefined })
-      assert()
-      setLimitOpen(true)
-    } catch {
-      try { assert() } catch { return }
-      toast.error("Couldn’t refresh your machine allowance. Refresh and try again.")
-    }
-  }, [closePair, queryClient, setLimitOpen, source])
 
   const contentRef = useRef<HTMLDivElement>(null)
   useSkeletonRevealMotion({ ref: contentRef, loading: machinesLoading })
@@ -369,6 +398,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   machine={m}
                   onDelete={() => setConfirmDelete(m)}
                   onReconnect={() => openReconnect(m)}
+                  reconnecting={localDaemonState.reconnectingMachineIds.has(m.id)}
                   onStop={isPresenceOnline(m.status) ? () => setStopMachineId(m.id) : undefined}
                   stopping={pendingCommands.get(m.id) === "stop"}
                   onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
