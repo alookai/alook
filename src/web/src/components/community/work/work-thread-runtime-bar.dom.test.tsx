@@ -591,6 +591,8 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
     const button = view.getByTestId("work-runtime-offline-badge")
     expect(button.tagName).toBe("BUTTON")
     expect(button).toHaveTextContent("Offline · Reconnect")
+    expect(button.className).toContain("outline-none")
+    expect(button.className).toContain("focus-visible:ring-[3px]")
     fireEvent.click(button)
     expect(onReconnectLocalMachine).toHaveBeenCalledTimes(1)
 
