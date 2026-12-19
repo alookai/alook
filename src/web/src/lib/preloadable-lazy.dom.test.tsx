@@ -2,10 +2,19 @@ import { useState } from "react"
 import { hydrateRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createPreloadableLazy } from "./preloadable-lazy"
 import { overlayLoad } from "./overlay-load"
 import { ViewRecovery } from "@/lib/view-recovery"
+import {
+  businessSchemaLifecycle,
+  registerAutoReloadBlocker,
+  registerAutoReloadCleanlinessProbe,
+  registerBusinessSchemaOwner,
+} from "./business-schema-lifecycle"
+import { businessUpdateMarker } from "./service-worker/business-upgrade"
+import { WEB_BUILD_ID } from "./web-build"
 
 describe("createPreloadableLazy", () => {
   it("recovers both mounted consumers when one retries a shared rejected load", async () => {
@@ -324,5 +333,187 @@ describe("foreground loading deadlines", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
     expect(dismiss).toHaveBeenCalledOnce()
     view.unmount()
+  })
+})
+
+describe("stale-chunk same-schema rollout recovery (black-box)", () => {
+  function setupBusinessWindow(initialVersion: { schemaVersion: number; buildId: string } | "offline") {
+    const replace = vi.fn()
+    const reload = vi.fn()
+    const unregister = vi.fn(async () => true)
+    const register = vi.fn(async () => ({ unregister }))
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") return { href: "https://alook.test/c/me", origin: "https://alook.test", replace, reload }
+        return Reflect.get(target, key, target)
+      },
+    }))
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })), register } })
+    let version = initialVersion
+    const fetchMock = vi.fn(async () => {
+      if (version === "offline") throw new TypeError("offline")
+      return new Response(JSON.stringify(version), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    sessionStorage.clear()
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    return { replace, reload, unregister, fetchMock, setVersion: (next: typeof version) => { version = next } }
+  }
+
+  afterEach(() => {
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    sessionStorage.clear()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("auto-reloads a clean visible window with retireOwners(false) when a lazy chunk hits 404 ChunkLoadError on a newer same-schema build", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-next-clean" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const retired = vi.fn(async () => undefined)
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    try {
+      const lazy = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Loading chunk 42 failed"), { name: "ChunkLoadError" })),
+        () => <div data-testid="inbox-skeleton">Skeleton</div>,
+        { label: "Inbox" },
+      )
+      const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
+      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-next-clean`)
+      expect(retired).not.toHaveBeenCalled()
+      window.dispatchEvent(new Event("pagehide"))
+      expect(retired).toHaveBeenCalledExactlyOnceWith(false)
+      view.unmount()
+    } finally {
+      removeProbe()
+      unregisterOwner()
+    }
+  })
+
+  it("preserves unsaved drafts when auto-reload is blocked and replaces dead Try again with a working Reload button", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-next-dirty" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => true)
+    try {
+      const lazy = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Loading chunk 99 failed"), { name: "ChunkLoadError" })),
+        undefined,
+        { label: "settings" },
+      )
+      const dismiss = vi.fn()
+      const view = render(<lazy.Component loadControl={{ dismiss }} />)
+
+      const reloadButton = await screen.findByRole("button", { name: "Reload" })
+      expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      expect(env.replace).not.toHaveBeenCalled()
+
+      fireEvent.click(reloadButton)
+      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-next-dirty`)
+      view.unmount()
+    } finally {
+      removeBlocker()
+      removeProbe()
+    }
+  })
+
+  it("stops auto-reload looping when loop guard already tripped and exposes manual Reload recovery", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-loop-guard" })
+    sessionStorage.setItem("alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "build-loop-guard"))
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      const lazy = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Failed to fetch dynamically imported module"), { name: "ChunkLoadError" })),
+        undefined,
+        { label: "Inbox" },
+      )
+      const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
+      const reloadButton = await screen.findByRole("button", { name: "Reload" })
+      expect(env.replace).not.toHaveBeenCalled()
+
+      fireEvent.click(reloadButton)
+      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      view.unmount()
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("never reloads on ordinary network errors when /version.json has the same buildId or is offline, and keeps Try again working", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      let attempt = 0
+      const loader = vi.fn(async () => {
+        attempt += 1
+        if (attempt <= 2) throw Object.assign(new Error("Loading chunk 7 failed"), { name: "ChunkLoadError" })
+        return LoadedPanel
+      })
+      const lazy = createPreloadableLazy(loader, undefined, { label: "Inbox" })
+      const view = render(<lazy.Component label="Inbox Ready" loadControl={{ dismiss: vi.fn() }} />)
+
+      await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(1))
+      expect(env.replace).not.toHaveBeenCalled()
+      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
+
+      env.setVersion("offline")
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(2))
+      expect(env.replace).not.toHaveBeenCalled()
+      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      await waitFor(() => expect(screen.getByText("Inbox Ready")).toBeVisible())
+      expect(env.replace).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("escalates cross-schema ChunkLoadError to schema-update flow (retireOwners(true)), not same-schema reload", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-schema-vNext" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const retired = vi.fn(async () => undefined)
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    try {
+      const lazy = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Loading chunk 88 failed"), { name: "ChunkLoadError" })),
+        undefined,
+        { label: "Inbox" },
+      )
+      const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
+      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+      expect(retired).toHaveBeenCalledExactlyOnceWith(true)
+      view.unmount()
+    } finally {
+      removeProbe()
+      unregisterOwner()
+    }
+  })
+
+  it("discovers availableBuildId passively on preload() ChunkLoadError without reloading a visible focused window", async () => {
+    const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-preloaded-next" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      const lazy = createPreloadableLazy(
+        () => Promise.reject(Object.assign(new Error("Loading chunk 55 failed"), { name: "ChunkLoadError" })),
+      )
+      await expect(lazy.preload()).rejects.toThrow("Loading chunk 55 failed")
+      await waitFor(() => expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-preloaded-next"))
+      expect(env.replace).not.toHaveBeenCalled()
+    } finally {
+      removeProbe()
+    }
   })
 })

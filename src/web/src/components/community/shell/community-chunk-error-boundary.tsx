@@ -47,7 +47,7 @@ export class CommunityChunkErrorBoundary extends Component<
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     this.props.onError?.(error, errorInfo)
     if (isChunkLoadError(error)) {
-      void discoverDocumentUpdate()
+      void discoverDocumentUpdate({ reloadIfClean: true })
     }
   }
 

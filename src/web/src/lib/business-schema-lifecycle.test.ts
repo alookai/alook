@@ -7,6 +7,7 @@ import {
   discoverDocumentUpdate,
   isDocumentCleanForAutoUpdate,
   maybeAutoUpdateHiddenDocument,
+  maybeAutoUpdateUnfocusedDocument,
   noteAvailableDocumentBuild,
   registerAutoReloadBlocker,
   registerAutoReloadCleanlinessProbe,
@@ -31,6 +32,7 @@ function makeVersionResponse(reply: VersionReply): Promise<Response> {
 function setupHarness(options?: {
   href?: string
   visibilityState?: DocumentVisibilityState
+  focused?: boolean
   onLine?: boolean
   serviceWorkerMode?: "ok" | "missing" | "security-error"
   initialVersion?: VersionReply
@@ -43,13 +45,17 @@ function setupHarness(options?: {
   const windowEvents = new EventTarget()
   const docEvents = new EventTarget()
   let visibility: DocumentVisibilityState = options?.visibilityState ?? "visible"
+  let focused = options?.focused ?? true
   let onLine = options?.onLine ?? true
   let currentReply: VersionReply = options?.initialVersion ?? { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
 
-  const doc = Object.defineProperty(docEvents, "visibilityState", {
-    configurable: true,
-    get: () => visibility,
-  }) as EventTarget & { visibilityState: DocumentVisibilityState }
+  const doc = Object.assign(
+    Object.defineProperty(docEvents, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    }),
+    { hasFocus: () => focused },
+  ) as EventTarget & { visibilityState: DocumentVisibilityState; hasFocus: () => boolean }
   vi.stubGlobal("window", Object.assign(windowEvents, {
     location: { href, origin: new URL(href).origin, replace, reload },
     history: { state: { keep: 1 }, replaceState },
@@ -94,6 +100,7 @@ function setupHarness(options?: {
     doc,
     setVersion: (reply: VersionReply) => { currentReply = reply },
     setVisibility: (next: DocumentVisibilityState) => { visibility = next; docEvents.dispatchEvent(new Event("visibilitychange")) },
+    setFocused: (next: boolean) => { focused = next; windowEvents.dispatchEvent(new Event(next ? "focus" : "blur")) },
     setOnLine: (next: boolean) => { onLine = next },
   }
 }
@@ -626,5 +633,86 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(businessSchemaLifecycle.get()).toEqual({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
     expect(replaceRoute).not.toHaveBeenCalled()
+  })
+
+  it("auto-reloads a clean visible document on stale-chunk discoverDocumentUpdate({ reloadIfClean: true }), respects dirty/loop/offline/cross-schema guards, and supports unfocused Desktop auto-update", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "same-schema-v2" } })
+    let dirty = true
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => dirty)
+    const retired = vi.fn(async () => undefined)
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    try {
+      // 1. Dirty visible window: notes availableBuildId, does NOT reload
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      expect(businessSchemaLifecycle.get().availableBuildId).toBe("same-schema-v2")
+      expect(h.replace).not.toHaveBeenCalled()
+
+      // 2. Clean visible window with tripped loop guard: does NOT reload
+      dirty = false
+      h.storage.set("alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "same-schema-v2"))
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      expect(h.replace).not.toHaveBeenCalled()
+
+      // 3. Clean visible window without loop marker: reloads immediately & retires owners with invalidatePersisted=false on pagehide
+      h.storage.clear()
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.unregister).toHaveBeenCalledOnce()
+      expect(h.replace).toHaveBeenCalledOnce()
+      expect(new URL(h.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:same-schema-v2`)
+      expect(retired).not.toHaveBeenCalled()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+      expect(retired).toHaveBeenCalledExactlyOnceWith(false)
+
+      // 4. Same buildId rollback clears availableBuildId and never reloads; offline never reloads
+      h.replace.mockClear()
+      h.unregister.mockClear()
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      expect(businessSchemaLifecycle.get().availableBuildId).toBeUndefined()
+      expect(h.replace).not.toHaveBeenCalled()
+
+      h.setVersion("offline")
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      expect(h.replace).not.toHaveBeenCalled()
+
+      // 5. Unfocused Desktop window updates cleanly while visible, and aborts + re-registers SW if focused mid-unregister
+      h.storage.clear()
+      noteAvailableDocumentBuild("desktop-unfocused-v3")
+      expect(maybeAutoUpdateUnfocusedDocument()).toBe(false)
+      let releaseUnregister!: () => void
+      h.unregister.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseUnregister = () => resolve(true) }))
+      h.setFocused(false)
+      expect(maybeAutoUpdateUnfocusedDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      h.setFocused(true)
+      releaseUnregister()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+
+      h.setFocused(false)
+      expect(maybeAutoUpdateUnfocusedDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // 6. Cross-schema bump escalates to schema update (retireOwners(true)), NOT same-schema reload
+      h.replace.mockClear()
+      h.storage.clear()
+      retired.mockClear()
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "schema-vNext" })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+      expect(retired).toHaveBeenCalledExactlyOnceWith(true)
+      expect(h.replace).toHaveBeenCalledOnce()
+    } finally {
+      removeProbe()
+      removeBlocker()
+      unregisterOwner()
+    }
   })
 })

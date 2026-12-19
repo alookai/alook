@@ -401,4 +401,126 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
   })
+
+  it("proactively auto-updates a clean unfocused Desktop window after 60s blur (and on 10m poll while already blurred), while canceling on early focus and catching global ChunkLoadError", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    let focused = true
+    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockImplementation(() => focused)
+    let dirty = false
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => dirty)
+    const retired = vi.fn(async () => undefined)
+    const unregisterOwner = registerBusinessSchemaOwner(retired)
+    const replace = stubLocation("https://alook.test/c/me")
+    const register = vi.fn(async () => ({}))
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register } })
+    let liveBuild = WEB_BUILD_ID
+    const fetchMock = vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, liveBuild))
+    vi.stubGlobal("fetch", fetchMock)
+    sessionStorage.clear()
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+      // 1. Discover new same-schema build while focused -> stays put
+      liveBuild = "build-desktop-next"
+      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
+      expect(replace).not.toHaveBeenCalled()
+
+      // 2. Blur briefly (<60s) then focus -> cancels timer cleanly (no disruption during quick Cmd+Tab)
+      focused = false
+      await act(async () => {
+        window.dispatchEvent(new Event("blur"))
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(replace).not.toHaveBeenCalled()
+      focused = true
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"))
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      expect(replace).not.toHaveBeenCalled()
+
+      // 3. Blur >= 60s while clean -> auto-updates via location.replace and retires owners with invalidatePersisted=false on pagehide
+      focused = false
+      await act(async () => {
+        window.dispatchEvent(new Event("blur"))
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      expect(replace).toHaveBeenCalledOnce()
+      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+      expect(retired).toHaveBeenCalledExactlyOnceWith(false)
+
+      // 4. Overnight case: already blurred > 60s when 10m poll discovers build-overnight -> updates immediately while unfocused
+      replace.mockClear()
+      sessionStorage.clear()
+      const overnightRetired = vi.fn(async () => undefined)
+      const unsubOvernightOwner = registerBusinessSchemaOwner(overnightRetired)
+      try {
+        liveBuild = "build-overnight"
+        await act(async () => { await vi.advanceTimersByTimeAsync(450_000) })
+        expect(replace).toHaveBeenCalledOnce()
+        await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+        expect(overnightRetired).toHaveBeenCalledExactlyOnceWith(false)
+      } finally {
+        unsubOvernightOwner()
+      }
+
+      // 5. Global window error & unhandledrejection ChunkLoadError on focused clean window -> reloads immediately; non-chunk error ignored
+      replace.mockClear()
+      sessionStorage.clear()
+      const globalErrRetired = vi.fn(async () => undefined)
+      const unsubGlobalErrOwner = registerBusinessSchemaOwner(globalErrRetired)
+      try {
+        focused = true
+        await act(async () => { window.dispatchEvent(new Event("focus")) })
+        liveBuild = "build-global-err"
+        await act(async () => {
+          window.dispatchEvent(new ErrorEvent("error", { error: new TypeError("unrelated") }))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(replace).not.toHaveBeenCalled()
+
+        await act(async () => {
+          window.dispatchEvent(new ErrorEvent("error", {
+            error: Object.assign(new Error("Loading chunk 12 failed"), { name: "ChunkLoadError" }),
+          }))
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(replace).toHaveBeenCalledOnce()
+        await act(async () => { window.dispatchEvent(new Event("pagehide")) })
+        expect(globalErrRetired).toHaveBeenCalledExactlyOnceWith(false)
+      } finally {
+        unsubGlobalErrOwner()
+      }
+
+      // Unhandledrejection ChunkLoadError also triggers clean foreground reload (and respects dirty blocker)
+      replace.mockClear()
+      sessionStorage.clear()
+      dirty = true
+      liveBuild = "build-global-rej"
+      const rejEvent = Object.assign(new Event("unhandledrejection"), {
+        reason: Object.assign(new Error("Failed to fetch dynamically imported module"), { name: "ChunkLoadError" }),
+      })
+      await act(async () => {
+        window.dispatchEvent(rejEvent)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(replace).not.toHaveBeenCalled()
+      dirty = false
+      await act(async () => {
+        window.dispatchEvent(rejEvent)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(replace).toHaveBeenCalledOnce()
+    } finally {
+      hasFocusSpy.mockRestore()
+      view.unmount()
+      removeProbe()
+      removeBlocker()
+      unregisterOwner()
+    }
+  })
 })

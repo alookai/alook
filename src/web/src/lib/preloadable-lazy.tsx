@@ -32,7 +32,9 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
     }, (error: unknown) => {
       if (pending === attempt) {
         pending = null
-        if (consumers.size && isChunkLoadError(error)) void discoverDocumentUpdate()
+        if (isChunkLoadError(error)) {
+          void discoverDocumentUpdate(consumers.size > 0 ? { reloadIfClean: true } : undefined)
+        }
         for (const fail of consumers) fail()
       }
       throw error
@@ -57,6 +59,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
         setExpired(pending)
         fail()
         if (!consumers.size) pending = null
+        void discoverDocumentUpdate({ reloadIfClean: true })
       }, 15_000)
       function detach() {
         clearTimeout(slow)
