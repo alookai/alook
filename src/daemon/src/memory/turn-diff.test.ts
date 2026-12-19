@@ -357,4 +357,94 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1");
     expect(emitBotAuditEvent).not.toHaveBeenCalled();
   });
+
+  it("drains an in-flight delayed-PII checkpoint before finishTurn resolves so clearAgent cannot drop S0->S1", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n", "utf8");
+    const emitBotAuditEvent = vi.fn();
+    let releasePii!: () => void;
+    const piiGate = new Promise<void>((resolve) => { releasePii = resolve; });
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir,
+      emitBotAuditEvent,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          await piiGate;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n", "utf8");
+    const checkpointPromise = tracker.checkpointTurn("bot_1");
+    let finishResolved = false;
+    const finishPromise = tracker.finishTurn("bot_1").then(() => {
+      finishResolved = true;
+      tracker.clearAgent("bot_1");
+    });
+
+    await Promise.resolve();
+    expect(finishResolved).toBe(false);
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    releasePii();
+    await Promise.all([checkpointPromise, finishPromise]);
+
+    expect(finishResolved).toBe(true);
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        addedLines: 1,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: "- S1" }] }],
+      },
+    });
+  });
+
+  it("serializes concurrent S0->S1 and S1->S2 flushes in strict incremental order", async () => {
+    const dir = makeWorkdir();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n", "utf8");
+    const emitBotAuditEvent = vi.fn();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let calls = 0;
+    const tracker = createMemoryTurnTracker({
+      workdirFor: () => dir,
+      emitBotAuditEvent,
+      pii: {
+        hasEnabledFilters: () => true,
+        filterWithResult: async (_botId, text) => {
+          calls += 1;
+          if (calls === 1) await firstGate;
+          return { text, triggeredFilters: [] };
+        },
+        local: vi.fn(),
+      },
+    });
+
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n", "utf8");
+    const p1 = tracker.checkpointTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n- S0\n- S1\n- S2\n", "utf8");
+    const p2 = tracker.finishTurn("bot_1");
+
+    await Promise.resolve();
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    releaseFirst();
+    await Promise.all([p1, p2]);
+
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: { sections: [{ section: "Rules", changes: [{ op: "added", text: "- S1" }] }] },
+    });
+    expect(emitBotAuditEvent.mock.calls[1]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: { sections: [{ section: "Rules", changes: [{ op: "added", text: "- S2" }] }] },
+    });
+  });
 });

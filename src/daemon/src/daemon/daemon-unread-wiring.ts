@@ -185,7 +185,7 @@ export function createDaemonCredentialProxyOptions(
         kind: "cli_invocation",
         payload: { subcommand, ...(metadata ? { propertyType: metadata.propertyType } : {}) },
       }, context);
-      if (subcommand === "send" || subcommand === "externalSend") {
+      if (subcommand === "send") {
         setImmediate(() => {
           void deps.memoryTurnTracker?.checkpointTurn(agentId, context);
         });

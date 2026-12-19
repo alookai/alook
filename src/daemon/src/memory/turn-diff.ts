@@ -416,14 +416,16 @@ export function createMemoryTurnTracker(deps: {
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
   const generations = new Map<string, number>();
+  const pendingByAgent = new Map<string, Promise<void>>();
 
-  async function flush(
+  function flush(
     agentId: string,
     clearBaseline: boolean,
     context?: Pick<BotAuditContext, "sessionId" | "launchId">,
   ): Promise<void> {
+    const prev = pendingByAgent.get(agentId) ?? Promise.resolve();
     const before = baselines.get(agentId);
-    if (!before) return;
+    if (!before) return prev;
     const gen = generations.get(agentId) ?? 0;
     let after: BotMemorySnapshot;
     try {
@@ -431,34 +433,42 @@ export function createMemoryTurnTracker(deps: {
     } catch (err) {
       if (clearBaseline) baselines.delete(agentId);
       deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
-      return;
+      return prev;
     }
     if (clearBaseline) baselines.delete(agentId);
     else baselines.set(agentId, after);
     if (before.memoryHash === after.memoryHash && sameExperienceMap(before.experiences, after.experiences)) {
-      return;
+      return prev;
     }
-    try {
-      const payload = await buildBotMemoryUpdatePayload({
-        botId: agentId,
-        before,
-        after,
-        pii: deps.pii,
+    const task = prev
+      .then(async () => {
+        if (deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
+        const payload = await buildBotMemoryUpdatePayload({
+          botId: agentId,
+          before,
+          after,
+          pii: deps.pii,
+        });
+        if (!payload || deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
+        deps.emitBotAuditEvent(
+          agentId,
+          { kind: "memory_updated", payload },
+          {
+            eventId: randomUUID(),
+            occurredAt: new Date().toISOString(),
+            sessionId: context?.sessionId ?? null,
+            launchId: context?.launchId ?? null,
+          },
+        );
+      })
+      .catch((err) => {
+        deps.log?.debug("memory turn diff emit failed", { agentId, err: String(err) });
+      })
+      .finally(() => {
+        if (pendingByAgent.get(agentId) === task) pendingByAgent.delete(agentId);
       });
-      if (!payload || deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
-      deps.emitBotAuditEvent(
-        agentId,
-        { kind: "memory_updated", payload },
-        {
-          eventId: randomUUID(),
-          occurredAt: new Date().toISOString(),
-          sessionId: context?.sessionId ?? null,
-          launchId: context?.launchId ?? null,
-        },
-      );
-    } catch (err) {
-      deps.log?.debug("memory turn diff emit failed", { agentId, err: String(err) });
-    }
+    pendingByAgent.set(agentId, task);
+    return task;
   }
 
   return {

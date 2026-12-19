@@ -283,8 +283,8 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   const showSource = !hideActorName && Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
   const timeLabel = useMemo(
-    () => (event.createdAt ? formatMessageTime(event.createdAt) : ""),
-    [event.createdAt],
+    () => (!memoryUpdate && event.createdAt ? formatMessageTime(event.createdAt) : ""),
+    [memoryUpdate, event.createdAt],
   )
 
   return (
