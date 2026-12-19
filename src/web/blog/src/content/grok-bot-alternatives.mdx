@@ -158,7 +158,7 @@ Where available, Meta Muse offers a Free tier (100M weekly tokens), Power at $20
 
 ## Keeping repos on each laptop avoids the shared cloud box
 
-When every teammate's bot stays on their own machine, credentials, browser cookies, and local repos never get pooled onto one shared cloud computer. Nothing uploads automatically from disk into the Alook room: only explicit replies (which can be scrubbed by local privacy filters) and files someone attaches ever cross into chat, while `@mentions` and approval decisions route back down to the owner's local daemon. Your chosen model provider still receives whatever file context your local CLI sends during inference, and folder access or command confirmations depend on each agent's sandbox and approval settings.
+When every teammate's bot stays on their own machine, credentials, browser cookies, and local repos never get pooled onto one shared cloud computer. Nothing uploads automatically from disk into the Alook room: only explicit replies (checked locally by privacy filters that block matching secrets before replies send) and files someone attaches ever cross into chat, while `@mentions` and approval decisions route back down to the owner's local daemon. Your chosen model provider still receives whatever file context your local CLI sends during inference, and folder access or command confirmations depend on each agent's sandbox and approval settings.
 
 <AlookDiagram
   ariaLabel="Architecture diagram showing local CLI runtimes on your computers passing through the local Alook daemon's privacy filter and approval gate into invite-only rooms for teammates and clients, with mentions and approvals looping back"
@@ -190,7 +190,7 @@ When every teammate's bot stays on their own machine, credentials, browser cooki
         {
           id: "privacy-gate",
           label: "Privacy filter & approvals",
-          sublabel: "PII scrubbed · no auto disk sync",
+          sublabel: "Local PII blocking · no auto disk sync",
           tone: "primary",
           dot: "light",
         },
