@@ -487,6 +487,10 @@ export class DailyTokenUsageStore {
     }
   }
 
+  private applyPending(): void {
+    for (const s of this.pending) this.apply(s.botId, s.delta, s.identity, s.attribution);
+  }
+
   private async drainWriteBatch(batch: QueuedUsageWrite[]): Promise<void> {
     if (this.pendingBatch === batch) this.pendingBatch = null;
     if (batch.length === 0) return;
@@ -507,7 +511,7 @@ export class DailyTokenUsageStore {
     const settled = new Set<QueuedUsageWrite>();
     let changed = this.pending.length > 0;
     try {
-      for (const s of this.pending) this.apply(s.botId, s.delta, s.identity, s.attribution);
+      this.applyPending();
       for (const item of batch) {
         try {
           if (item.run()) changed = true;
@@ -517,7 +521,7 @@ export class DailyTokenUsageStore {
           item.reject(error);
           this.data = structuredClone(previous);
           changed = this.pending.length > 0;
-          for (const s of this.pending) this.apply(s.botId, s.delta, s.identity, s.attribution);
+          this.applyPending();
           for (const ok of accepted) if (ok.run()) changed = true;
         }
       }
@@ -544,7 +548,7 @@ export class DailyTokenUsageStore {
     const previous = this.data;
     this.data = structuredClone(previous);
     try {
-      for (const sample of this.pending) this.apply(sample.botId, sample.delta, sample.identity, sample.attribution);
+      this.applyPending();
       await this.persist();
       this.pending = [];
     } catch (error) { this.data = previous; throw error; }

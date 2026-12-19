@@ -199,14 +199,13 @@ export default {
       ? createUnreadWakeBatchContext(db, env, botWakeTasks, waitUntil ? { waitUntil } : undefined)
       : undefined
     const mobilePushCounts = new Map<string, number>()
-    const mobilePushTasks: MobilePushQueueTaskV1[] = []
-    for (const { task } of otherEntries) {
-      if (task.kind === "mobile-push") {
-        mobilePushTasks.push(task)
-        mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
-      }
+    const mobilePushTasks = otherEntries
+      .map((e) => e.task)
+      .filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push")
+    for (const task of mobilePushTasks) {
+      mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
     }
-    const batchableMobilePushes = mobilePushTasks.filter((item) => (mobilePushCounts.get(item.messageId) ?? 0) > 1)
+    const batchableMobilePushes = mobilePushTasks.filter((t) => (mobilePushCounts.get(t.messageId) ?? 0) > 1)
     const mobilePushBatchContext = batchableMobilePushes.length > 0
       ? createMobilePushBatchContext(db, batchableMobilePushes)
       : undefined

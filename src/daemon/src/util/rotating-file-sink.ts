@@ -114,12 +114,11 @@ export function createRotatingFileSink(
 
   let closed = false;
   let securedOnce = false;
-  let win32ModeApplied = false;
 
   const closeFd = (fd: number): void => { try { closeSync(fd); } catch { /* best-effort */ } };
-  const rejectUnsafe = (error?: unknown): false => {
+  const rejectUnsafe = (error?: unknown): "failed" => {
     report("unsafe_generation", error ?? new Error("log generation is not a regular file"));
-    return false;
+    return "failed";
   };
   const hardenMode = (fd: number | null, filePath: string): boolean => {
     if (opts.mode === undefined) return true;
@@ -138,44 +137,51 @@ export function createRotatingFileSink(
     return true;
   };
 
-  const secureGeneration = (filePath: string): boolean => {
+  const secureGeneration = (filePath: string): "missing" | "ready" | "failed" => {
     let stat: Stats | null;
-    try { stat = lstatIfExists(filePath); } catch (error) { report("chmod", error); return false; }
-    if (!stat) return true;
-    if (!stat.isFile()) return !strictMode || rejectUnsafe();
+    try { stat = lstatIfExists(filePath); } catch (error) { report("chmod", error); return "failed"; }
+    if (!stat) return "missing";
+    if (!stat.isFile()) return strictMode ? rejectUnsafe() : "ready";
     if (opts.mode !== undefined && (isWin32 || (stat.mode & 0o777) !== opts.mode)) {
       if (isWin32) {
-        if (!hardenMode(null, filePath)) return false;
+        if (!hardenMode(null, filePath)) return "failed";
       } else {
         let fd: number | null = null;
         try {
           fd = openSync(filePath, constants.O_RDONLY | noFollow | nonBlock);
           const fdStat = fstatSync(fd);
           if (!fdStat.isFile()) return rejectUnsafe();
-          if ((fdStat.mode & 0o777) !== opts.mode && !hardenMode(fd, filePath)) return false;
+          if ((fdStat.mode & 0o777) !== opts.mode && !hardenMode(fd, filePath)) return "failed";
           stat = fdStat;
         } catch (error) {
           const code = errCode(error);
-          if (code === "ENOENT") return true;
+          if (code === "ENOENT") return "missing";
           if (code === "ELOOP" || code === "ENXIO") return rejectUnsafe(error);
           if (code === "EACCES" && fd === null) {
             try {
               const recheck = lstatIfExists(filePath);
-              if (!recheck) return true;
+              if (!recheck) return "missing";
               if (!recheck.isFile()) return rejectUnsafe();
-              if (!hardenMode(null, filePath)) return false;
+              if (!hardenMode(null, filePath)) return "failed";
               stat = recheck;
-            } catch (recheckError) { report("chmod", recheckError); return false; }
-          } else { report("chmod", error); return false; }
+            } catch (recheckError) { report("chmod", recheckError); return "failed"; }
+          } else { report("chmod", error); return "failed"; }
         } finally {
           if (fd !== null) closeFd(fd);
         }
       }
     }
-    return opts.hardMaxBytes && maxBytes > 0 && stat.size > maxBytes ? removeOversize(filePath) : true;
+    if (opts.hardMaxBytes && maxBytes > 0 && stat.size > maxBytes) {
+      return removeOversize(filePath) ? "missing" : "failed";
+    }
+    return "ready";
   };
 
   const openForAppend = (): { fd: number; stat: Stats } | null => {
+    if (strictMode && noFollow === 0) {
+      const pre = lstatIfExists(path);
+      if (pre && !pre.isFile()) { rejectUnsafe(); return null; }
+    }
     const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | noFollow | nonBlock;
     let fd: number;
     try {
@@ -191,15 +197,14 @@ export function createRotatingFileSink(
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile()) {
-        closeFd(fd);
-        if (strictMode) { rejectUnsafe(); return null; }
+        if (strictMode) { closeFd(fd); rejectUnsafe(); return null; }
         throw new Error("log generation is not a regular file");
       }
       const needsMode = opts.mode !== undefined
-        && (isWin32 ? (!win32ModeApplied || stat.size === 0) : (stat.mode & 0o777) !== opts.mode);
-      if (needsMode) {
-        if (!hardenMode(isWin32 ? null : fd, path)) { closeFd(fd); return null; }
-        if (isWin32) win32ModeApplied = true;
+        && (isWin32 ? stat.size === 0 : (stat.mode & 0o777) !== opts.mode);
+      if (needsMode && !hardenMode(isWin32 ? null : fd, path)) {
+        closeFd(fd);
+        return null;
       }
       return { fd, stat };
     } catch (error) {
@@ -222,7 +227,7 @@ export function createRotatingFileSink(
   const sink: RotatingFileSink = {
     secure(): boolean {
       if (closed) return false;
-      const ok = secureGeneration(`${path}.1`) && secureGeneration(path);
+      const ok = secureGeneration(`${path}.1`) !== "failed" && secureGeneration(path) !== "failed";
       if (ok) securedOnce = true;
       return ok;
     },
@@ -233,7 +238,6 @@ export function createRotatingFileSink(
         if (!opened) return;
         closeFd(opened.fd);
         opened = null;
-        win32ModeApplied = false;
       };
       try {
         if (!securedOnce && !sink.secure()) return;
@@ -260,7 +264,7 @@ export function createRotatingFileSink(
           ? currentBytes > 0 && currentBytes + serializedBytes > maxBytes
           : currentBytes >= maxBytes);
         if (shouldRotate) {
-          if (!secureGeneration(`${path}.1`)) return;
+          if (secureGeneration(`${path}.1`) === "failed") return;
           closeOpened();
           if (!rotate() && opts.hardMaxBytes) return;
           opened = openForAppend();
@@ -279,7 +283,7 @@ export function createRotatingFileSink(
       const files: RotatingFileSnapshot["files"] = [];
       try {
         for (const candidate of [`${path}.1`, path]) {
-          if (!lstatIfExists(candidate) || !secureGeneration(candidate)) continue;
+          if (secureGeneration(candidate) !== "ready") continue;
           const fd = openSync(candidate, constants.O_RDONLY | noFollow | nonBlock);
           try {
             const stat = fstatSync(fd);

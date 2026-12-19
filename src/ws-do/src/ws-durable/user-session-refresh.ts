@@ -30,7 +30,9 @@ function lookupSessionSingleFlight(
   const key = `${userId}\0${sessionId}`
   const existing = inFlight.get(key)
   if (existing) return existing
-  const promise: Promise<SessionLookupOutcome> = (async () => {
+  let settled = false
+  let registered = false
+  const run = async (): Promise<SessionLookupOutcome> => {
     try {
       const session = await withD1Retry(
         () => queries.session.getValidSessionByIdForUser(createDb(context.env.DB), sessionId, userId),
@@ -40,12 +42,16 @@ function lookupSessionSingleFlight(
     } catch (error) {
       context.log.warn("user_session_refresh_failed", { userId, error: String(error) })
       return { kind: "transient-error" }
+    } finally {
+      settled = true
+      if (registered && inFlight.get(key) === promise) inFlight.delete(key)
     }
-  })()
-  inFlight.set(key, promise)
-  void promise.finally(() => {
-    if (inFlight.get(key) === promise) inFlight.delete(key)
-  })
+  }
+  const promise = run()
+  if (!settled) {
+    registered = true
+    inFlight.set(key, promise)
+  }
   return promise
 }
 
@@ -99,8 +105,7 @@ export async function refreshSockets(
     await revokeExpiredSockets(context, missingSessionSockets, undefined, hooks.deactivateUserSocket)
     if (bySession.size === 0) return "revoked"
   }
-  let result: SessionRefreshResult = "ok"
-  await Promise.all([...bySession.values()].map(async ({ userId, sessionId, sockets }) => {
+  const outcomes = await Promise.all([...bySession.values()].map(async ({ userId, sessionId, sockets }): Promise<SessionRefreshResult> => {
     const outcome = await lookupSessionSingleFlight(context, userId, sessionId)
     if (outcome.kind === "ok") {
       const validUntil = Math.min(Date.now() + USER_SESSION_CHECK_INTERVAL_MS, outcome.expiresAtMs)
@@ -110,7 +115,7 @@ export async function refreshSockets(
           ws.serializeAttachment({ ...current, sessionValidUntil: validUntil })
         }
       }
-      return
+      return "ok"
     }
     if (outcome.kind === "transient-error") {
       if (unverifiedSockets) {
@@ -121,11 +126,15 @@ export async function refreshSockets(
           }
         }
       }
-      result = "transient-error"
-      return
+      return "transient-error"
     }
     await revokeExpiredSockets(context, sockets, sessionId, hooks.deactivateUserSocket)
-    result = "revoked"
+    return "revoked"
   }))
+  let result: SessionRefreshResult = missingSessionSockets.length > 0 ? "revoked" : "ok"
+  for (const outcome of outcomes) {
+    if (outcome === "transient-error") return "transient-error"
+    if (outcome === "revoked") result = "revoked"
+  }
   return result
 }

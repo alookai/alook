@@ -247,14 +247,25 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
     }
   })
 
-  it("batches unreferenced pending R2 deletes and falls back per-key with retry/exhaustion accounting on batch error", async () => {
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce([
-      { r2Key: "att/ref.png", attempts: 0 },
-      { r2Key: "att/a.png", attempts: 0 },
-      { r2Key: "att/b.png", attempts: 1 },
-    ])
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set(["att/ref.png"]))
+  function resetMediaCleanupMocks(rows: Array<{ r2Key: string; attempts: number }>, referenced: string[] = []) {
+    vi.clearAllMocks()
+    mocks.listPendingAccountDeletions.mockResolvedValue([])
+    mocks.listBillingRecoveryPage.mockResolvedValue([])
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
+    mocks.listAttachmentGcPage.mockResolvedValue([])
+    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce(rows)
+    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set(referenced))
+  }
 
+  it("batches unreferenced pending R2 deletes and falls back per-key with retry/exhaustion accounting on batch error", async () => {
+    resetMediaCleanupMocks(
+      [
+        { r2Key: "att/ref.png", attempts: 0 },
+        { r2Key: "att/a.png", attempts: 0 },
+        { r2Key: "att/b.png", attempts: 1 },
+      ],
+      ["att/ref.png"],
+    )
     await maintainAccounts(makeEnv(), undefined)
 
     expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(1)
@@ -267,23 +278,16 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
       ["att/ref.png", "att/a.png", "att/b.png"],
     )
 
-    vi.clearAllMocks()
-    mocks.listPendingAccountDeletions.mockResolvedValue([])
-    mocks.listBillingRecoveryPage.mockResolvedValue([])
-    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
-    mocks.listAttachmentGcPage.mockResolvedValue([])
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce([
+    resetMediaCleanupMocks([
       { r2Key: "att/ok.png", attempts: 0 },
       { r2Key: "att/retry.png", attempts: 0 },
       { r2Key: "att/exhaust.png", attempts: 9 },
     ])
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set())
     mocks.deleteCommunityMediaObjects
       .mockRejectedValueOnce(new Error("batch fail"))
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("still failing"))
       .mockRejectedValueOnce(new Error("exhausted"))
-
     await maintainAccounts(makeEnv(), undefined)
 
     expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(4)
@@ -301,10 +305,8 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
 
   it("avoids double R2 delete on single-key failure, caps outage fallback probes, and flushes resolvedKeys on reschedule error/deadline", async () => {
     // 1. Single unreferenced key failing -> exactly 1 R2 delete attempt (no batch-then-fallback double call)
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce([{ r2Key: "att/solo.png", attempts: 0 }])
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set())
+    resetMediaCleanupMocks([{ r2Key: "att/solo.png", attempts: 0 }])
     mocks.deleteCommunityMediaObjects.mockRejectedValueOnce(new Error("r2 single fail"))
-
     await maintainAccounts(makeEnv(), undefined)
 
     expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(1)
@@ -312,41 +314,28 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
     expect(mocks.deletePendingMediaCleanupKeys).not.toHaveBeenCalled()
 
     // 2. Sustained R2 outage across 10 keys -> stops probing after 1 batch + 3 consecutive single failures (4 R2 calls total)
-    vi.clearAllMocks()
-    mocks.listPendingAccountDeletions.mockResolvedValue([])
-    mocks.listBillingRecoveryPage.mockResolvedValue([])
-    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
-    mocks.listAttachmentGcPage.mockResolvedValue([])
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce(
-      Array.from({ length: 10 }, (_, i) => ({ r2Key: `att/outage-${i}.png`, attempts: 0 })),
-    )
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set())
+    resetMediaCleanupMocks(Array.from({ length: 10 }, (_, i) => ({ r2Key: `att/outage-${i}.png`, attempts: 0 })))
     mocks.deleteCommunityMediaObjects.mockRejectedValue(new Error("r2 outage"))
-
     await maintainAccounts(makeEnv(), undefined)
 
     expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(4)
     expect(mocks.reschedulePendingMediaCleanupKey).toHaveBeenCalledTimes(3)
 
-    // 3. Already-resolved keys are flushed in finally even when reschedulePendingMediaCleanupKey throws or deadline expires
-    vi.clearAllMocks()
-    mocks.listPendingAccountDeletions.mockResolvedValue([])
-    mocks.listBillingRecoveryPage.mockResolvedValue([])
-    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
-    mocks.listAttachmentGcPage.mockResolvedValue([])
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce([
-      { r2Key: "att/ref.png", attempts: 0 },
-      { r2Key: "att/deleted-ok.png", attempts: 0 },
-      { r2Key: "att/boom-reschedule.png", attempts: 0 },
-      { r2Key: "att/unreached.png", attempts: 0 },
-    ])
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set(["att/ref.png"]))
+    // 3. Already-resolved keys are flushed in finally even when reschedulePendingMediaCleanupKey throws
+    resetMediaCleanupMocks(
+      [
+        { r2Key: "att/ref.png", attempts: 0 },
+        { r2Key: "att/deleted-ok.png", attempts: 0 },
+        { r2Key: "att/boom-reschedule.png", attempts: 0 },
+        { r2Key: "att/unreached.png", attempts: 0 },
+      ],
+      ["att/ref.png"],
+    )
     mocks.deleteCommunityMediaObjects
       .mockRejectedValueOnce(new Error("batch fail"))
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("single fail"))
     mocks.reschedulePendingMediaCleanupKey.mockRejectedValueOnce(new Error("d1 reschedule fail"))
-
     await maintainAccounts(makeEnv(), undefined)
 
     expect(mocks.deletePendingMediaCleanupKeys).toHaveBeenCalledWith(
@@ -355,23 +344,16 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
     )
 
     // 4. Deadline hit mid-fallback still flushes already-deleted keys and stops probing remaining rows
-    vi.clearAllMocks()
-    mocks.listPendingAccountDeletions.mockResolvedValue([])
-    mocks.listBillingRecoveryPage.mockResolvedValue([])
-    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
-    mocks.listAttachmentGcPage.mockResolvedValue([])
-    mocks.listDuePendingMediaCleanup.mockResolvedValueOnce([
+    resetMediaCleanupMocks([
       { r2Key: "att/first-ok.png", attempts: 0 },
       { r2Key: "att/past-deadline.png", attempts: 0 },
     ])
-    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set())
     let fakeNow = 1_000_000
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
     try {
       mocks.deleteCommunityMediaObjects
         .mockRejectedValueOnce(new Error("batch fail"))
         .mockImplementationOnce(async () => { fakeNow += 5 * 60_000 })
-
       await maintainAccounts(makeEnv(), undefined)
 
       expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(2)

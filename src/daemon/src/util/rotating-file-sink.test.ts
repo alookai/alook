@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
+  constants,
   fchmodSync,
   mkdtempSync,
   mkdirSync,
@@ -18,12 +19,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRotatingFileSink, type RotatingFileSink } from "./rotating-file-sink";
+import { createRotatingFileSink } from "./rotating-file-sink";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    constants: { ...actual.constants },
     chmodSync: vi.fn(actual.chmodSync),
     fchmodSync: vi.fn(actual.fchmodSync),
   };
@@ -51,18 +53,12 @@ function expectSecureMode(path: string, mode: number): void {
 
 describe("createRotatingFileSink (batch E1 — bounded default trace backing)", () => {
   let dir: string;
-  const openSinks: RotatingFileSink[] = [];
-  const trackSink = (sink: RotatingFileSink): RotatingFileSink => {
-    openSinks.push(sink);
-    return sink;
-  };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "fsm-sink-"));
     vi.mocked(chmodSync).mockClear();
     vi.mocked(fchmodSync).mockClear();
   });
   afterEach(() => {
-    for (const sink of openSinks.splice(0)) sink.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -410,10 +406,10 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     ]) {
       const path = join(dir, opts.mode ? "oversize-mode.log" : "oversize-nomode.log");
       const failures: Array<{ operation: string }> = [];
-      const sink = trackSink(createRotatingFileSink(path, 16, {
+      const sink = createRotatingFileSink(path, 16, {
         ...opts,
         onError: (info) => failures.push(info),
-      }));
+      });
       sink.write("first-valid"); // 12 bytes
       sink.write("second-ok"); // rotates first-valid -> .1, writes second-ok (10 bytes)
       expect(readFileSync(`${path}.1`, "utf8")).toBe("first-valid\n");
@@ -441,7 +437,7 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     const path = join(dir, "locked.log");
     writeFileSync(path, "old\n");
     chmodSync(path, 0o000);
-    const sink = trackSink(createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true }));
+    const sink = createRotatingFileSink(path, 1024, { mode: 0o600, hardMaxBytes: true });
     expect(sink.secure()).toBe(true);
     sink.write("new");
     expectSecureMode(path, 0o600);
@@ -452,16 +448,49 @@ describe("createRotatingFileSink (batch E1 — bounded default trace backing)", 
     if (process.platform === "win32") return;
     const path = join(dir, "fifo.log");
     const failures: Array<{ operation: string }> = [];
-    const sink = trackSink(createRotatingFileSink(path, 1024, {
+    const sink = createRotatingFileSink(path, 1024, {
       mode: 0o600,
       hardMaxBytes: true,
       onError: (info) => failures.push(info),
-    }));
+    });
     sink.write("before-fifo");
     rmSync(path, { force: true });
     execFileSync("mkfifo", [path]);
 
     sink.write("must-not-hang");
     expect(failures.map(({ operation }) => operation)).toContain("unsafe_generation");
+  });
+
+  it("rejects post-init symlink or junction swap when O_NOFOLLOW is unavailable (win32 path)", () => {
+    const mutableConstants = constants as unknown as { O_NOFOLLOW?: number };
+    const savedNoFollow = mutableConstants.O_NOFOLLOW;
+    mutableConstants.O_NOFOLLOW = 0;
+    try {
+      const path = join(dir, "daemon-nofollow0.log");
+      const failures: Array<{ operation: string }> = [];
+      const sink = createRotatingFileSink(path, 1024, {
+        mode: 0o600,
+        hardMaxBytes: true,
+        onError: (info) => failures.push(info),
+      });
+      sink.write("before-swap");
+      renameSync(path, join(dir, "moved-nofollow0.log"));
+
+      if (process.platform === "win32") {
+        const junctionTarget = join(dir, "victim-dir");
+        mkdirSync(junctionTarget);
+        symlinkSync(junctionTarget, path, "junction");
+        sink.write("must-not-follow");
+      } else {
+        const victim = join(dir, "victim-nofollow0.txt");
+        writeFileSync(victim, "untouched\n");
+        symlinkSync(victim, path);
+        sink.write("must-not-follow");
+        expect(readFileSync(victim, "utf8")).toBe("untouched\n");
+      }
+      expect(failures.map(({ operation }) => operation)).toContain("unsafe_generation");
+    } finally {
+      mutableConstants.O_NOFOLLOW = savedNoFollow;
+    }
   });
 });

@@ -493,18 +493,7 @@ export async function runWakeTriggerAuditsBatchSafe(
         // falls through to upgrade/400/404/426; replay per-event with bounded
         // concurrency (matching AUDIT_BROADCAST_CONCURRENCY = 6).
         if (res && (res.status === 400 || res.status === 404 || res.status === 426)) {
-          const FALLBACK_CONCURRENCY = 6;
-          let nextIndex = 0;
-          const workerCount = Math.min(FALLBACK_CONCURRENCY, chunk.length);
-          await Promise.all(
-            Array.from({ length: workerCount }, async () => {
-              while (nextIndex < chunk.length) {
-                const idx = nextIndex;
-                nextIndex += 1;
-                await postSingleAuditEvent(env, chunk[idx]!);
-              }
-            }),
-          );
+          await mapWithConcurrency(chunk, WAKE_BATCH_MESSAGE_CONCURRENCY, (event) => postSingleAuditEvent(env, event));
         }
       } catch (err) {
         console.warn("wake_trigger_broadcast_batch_failed", {

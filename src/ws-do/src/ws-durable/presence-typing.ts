@@ -1,8 +1,12 @@
 import { COMMUNITY_FOCUS_SET_EVENT, WS_EVENTS, encodeCommunityBrowserEvent, type CommunityWsEvent } from "@alook/shared"
-import { createDb, queries, withD1Retry, type Database } from "@alook/shared/db"
+import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
 import { createInternalBrowserBroadcastRequest, createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
+import {
+  listDirectPresencePeerIds,
+  postRoomPresenceChangePayload,
+} from "./room-presence-broadcast"
 import {
   channelRoomDoName,
   checkHumansOnlineWithRelay,
@@ -85,44 +89,6 @@ async function postRoomFocus(
   } catch {
     return null
   }
-}
-
-export async function postRoomPresenceChangePayload(
-  context: WsDurableContext,
-  serverId: string,
-  payload: { userId: string; online: boolean } | { userIds: readonly string[]; online: boolean },
-): Promise<"ok" | "bad-request" | "failed"> {
-  const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
-  const body = JSON.stringify(payload)
-  let status: number | undefined
-  let err: string | undefined
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const resp = await roomStub.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body,
-      }))
-      void resp.body?.cancel?.().catch?.(() => {})
-      if (resp.ok) return "ok"
-      status = resp.status
-      if (status === 400) break
-    } catch (e) { err = String(e) }
-  }
-  if (status !== 400 || "userId" in payload) {
-    context.log.warn("server_room_presence_change_failed", {
-      serverId, userCount: "userId" in payload ? 1 : payload.userIds.length, online: payload.online,
-      ...(status !== undefined ? { status } : {}), ...(err !== undefined ? { err } : {}),
-    })
-  }
-  return status === 400 ? "bad-request" : "failed"
-}
-
-async function postServerRoomPresenceChange(
-  context: WsDurableContext,
-  serverId: string,
-  userId: string,
-  online: boolean,
-): Promise<boolean> {
-  return (await postRoomPresenceChangePayload(context, serverId, { userId, online })) === "ok"
 }
 
 function otherSocketStillFocusesServer(
@@ -530,7 +496,7 @@ export async function evictRevokedFocusForControlEvents(
       operations.push(runSerializedPresenceOp(context, targetUserId, async () => {
         if (!hasLiveUserSocket(context, targetUserId)) return
         await settleInBatches(serverIdsToJoin, async (serverId) => {
-          await postServerRoomPresenceChange(context, serverId, targetUserId, true)
+          await postRoomPresenceChangePayload(context, serverId, { userId: targetUserId, online: true })
         }, context.subrequestBatchSize)
       }))
     }
@@ -835,25 +801,6 @@ export function enqueueUserPresenceTransition(
   })
 }
 
-export async function listDirectPresencePeerIds(
-  db: Database,
-  userId: string,
-): Promise<string[]> {
-  const [friendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
-    queries.communityFriendship.getFriendUserIds(db, userId),
-    queries.communityDm.listDmPeerUserIds(db, userId),
-    queries.communityDm.listGroupDmPeerUserIds(db, userId),
-  ])
-  const unique = new Set<string>(friendIds)
-  for (const peerId of dmPeerIds) {
-    if (peerId && peerId !== userId) unique.add(peerId)
-  }
-  for (const peerId of groupDmPeerIds) {
-    if (peerId && peerId !== userId) unique.add(peerId)
-  }
-  return [...unique]
-}
-
 export async function broadcastToAudience(
   context: WsDurableContext,
   userId: string,
@@ -882,8 +829,8 @@ export async function broadcastToAudience(
   let allServerPresenceOk = serverIdsResult.status === "fulfilled"
   await settleInBatches(serverIds, async (serverId) => {
     if (wirePayload.type === WS_EVENTS.PRESENCE_UPDATE && typeof wirePayload.online === "boolean") {
-      const ok = await postServerRoomPresenceChange(context, serverId, userId, wirePayload.online)
-      if (!ok) allServerPresenceOk = false
+      const outcome = await postRoomPresenceChangePayload(context, serverId, { userId, online: wirePayload.online })
+      if (outcome !== "ok") allServerPresenceOk = false
       return
     }
     const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))

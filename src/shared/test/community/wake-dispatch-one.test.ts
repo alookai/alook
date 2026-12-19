@@ -388,6 +388,23 @@ describe("dispatchOneUnreadWake", () => {
     expect(settled.slice(200).every((r) => r.status === "rejected")).toBe(true);
   });
 
+  function setupReadyBatchMocks(botMachines: Record<string, string>) {
+    mockGetBotWakeContexts.mockResolvedValue(new Map(
+      Object.entries(botMachines).map(([botUserId, machineId]) => [botUserId, { ...BOT_READY, botUserId, machineId }]),
+    ));
+    mockResolveNotificationEligibilityForUsers.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
+      botIds.map((id) => [id, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
+    ));
+    mockCanBotsReadWakeScope.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
+      botIds.map((id) => [id, true]),
+    ));
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
+    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
+    mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
+    mockHasMentionForMessage.mockResolvedValue(false);
+    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
+  }
+
   it("bounds per-message resolution concurrency to <= 6 and deduplicates shared channel notice lookups across distinct messages", async () => {
     const messageCount = 20;
     const inputs = Array.from({ length: messageCount }, (_, i) => ({
@@ -403,19 +420,7 @@ describe("dispatchOneUnreadWake", () => {
       inFlight -= 1;
       return { ...MESSAGE_CHANNEL, id: messageId };
     });
-    mockGetBotWakeContexts.mockResolvedValue(new Map(
-      Array.from({ length: 4 }, (_, i) => [`bot_${i}`, { ...BOT_READY, botUserId: `bot_${i}`, machineId: "m_1" }]),
-    ));
-    mockResolveNotificationEligibilityForUsers.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
-      botIds.map((id) => [id, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
-    ));
-    mockCanBotsReadWakeScope.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
-      botIds.map((id) => [id, true]),
-    ));
-    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
-    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
-    mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
-    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
+    setupReadyBatchMocks({ bot_0: "m_1", bot_1: "m_1", bot_2: "m_1", bot_3: "m_1" });
 
     let singleForwardCalls = 0;
     const env = makeEnv(async (url) => {
@@ -438,34 +443,18 @@ describe("dispatchOneUnreadWake", () => {
   });
 
   it("evicts rejected sharedNoticeByChannel promises so wave 2 recovers after a wave 1 transient error", async () => {
-    // 8 messages (> concurrency 6): wave 1 hits a transient resolveUnreadNoticeChannel error,
-    // wave 2 (messages 6..7) must re-query and succeed rather than inheriting the rejected promise.
-    const inputs = Array.from({ length: 8 }, (_, i) => ({
-      messageId: `msg_${i}`,
-      botUserId: "bot_1",
-    }));
+    const inputs = Array.from({ length: 8 }, (_, i) => ({ messageId: `msg_${i}`, botUserId: "bot_1" }));
     mockGetWakeMessageScopeById.mockImplementation(async (_db: unknown, messageId: string) => {
-      if (messageId === "msg_6" || messageId === "msg_7") {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      if (messageId === "msg_6" || messageId === "msg_7") await new Promise((resolve) => setTimeout(resolve, 10));
       return { ...MESSAGE_CHANNEL, id: messageId };
     });
-    mockGetBotWakeContexts.mockResolvedValue(new Map([
-      ["bot_1", { ...BOT_READY, botUserId: "bot_1", machineId: "m_1" }],
-    ]));
-    mockResolveNotificationEligibilityForUsers.mockResolvedValue(new Map([
-      ["bot_1", { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }],
-    ]));
-    mockCanBotsReadWakeScope.mockResolvedValue(new Map([["bot_1", true]]));
+    setupReadyBatchMocks({ bot_1: "m_1" });
     let noticeCalls = 0;
     mockResolveUnreadNoticeChannel.mockImplementation(async () => {
       noticeCalls += 1;
       if (noticeCalls === 1) throw new Error("transient D1 notice failure");
       return "/srv_1/general";
     });
-    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
-    mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
-    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
 
     const env = makeEnv(async (url, init) => {
       if (url.includes("/forward-agent-wake")) {
@@ -484,23 +473,9 @@ describe("dispatchOneUnreadWake", () => {
   });
 
   it("bounds concurrent machine wake RPCs to <= 6 across > 6 distinct machines", async () => {
-    const machineCount = 12;
-    const inputs = Array.from({ length: machineCount }, (_, i) => ({
-      messageId: "msg_1",
-      botUserId: `bot_${i}`,
-    }));
+    const inputs = Array.from({ length: 12 }, (_, i) => ({ messageId: "msg_1", botUserId: `bot_${i}` }));
     mockGetWakeMessageScopeById.mockResolvedValue(MESSAGE_CHANNEL);
-    mockGetBotWakeContexts.mockResolvedValue(new Map(
-      inputs.map(({ botUserId }, i) => [botUserId, { ...BOT_READY, botUserId, machineId: `m_${i}` }]),
-    ));
-    mockResolveNotificationEligibilityForUsers.mockResolvedValue(new Map(
-      inputs.map(({ botUserId }) => [botUserId, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
-    ));
-    mockCanBotsReadWakeScope.mockResolvedValue(new Map(inputs.map(({ botUserId }) => [botUserId, true])));
-    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
-    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
-    mockListMentionedUserIdsForMessage.mockResolvedValue(new Set());
-    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([]);
+    setupReadyBatchMocks(Object.fromEntries(inputs.map(({ botUserId }, i) => [botUserId, `m_${i}`])));
 
     let inFlight = 0;
     let peakInFlight = 0;
@@ -533,19 +508,7 @@ describe("dispatchOneUnreadWake", () => {
       id: messageId,
       seq: messageId === "msg_1" ? 1 : 2,
     }));
-    mockGetBotWakeContexts.mockResolvedValue(new Map([
-      ["bot_1", { ...BOT_READY, botUserId: "bot_1", machineId: "m_1" }],
-      ["bot_2", { ...BOT_READY, botUserId: "bot_2", machineId: "m_1" }],
-    ]));
-    mockResolveNotificationEligibilityForUsers.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
-      botIds.map((id) => [id, { currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true }]),
-    ));
-    mockCanBotsReadWakeScope.mockImplementation(async (_db: unknown, botIds: string[]) => new Map(
-      botIds.map((id) => [id, true]),
-    ));
-    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv_1/general");
-    mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
-    mockHasMentionForMessage.mockResolvedValue(false);
+    setupReadyBatchMocks({ bot_1: "m_1", bot_2: "m_1" });
     mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([
       { id: "evt_1", createdAt: "2026-07-23T00:00:00.000Z" },
       { id: "evt_2", createdAt: "2026-07-23T00:00:00.000Z" },

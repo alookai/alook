@@ -4,7 +4,8 @@ import { logCommunityBrowserEventRejected } from "../community-browser-event-ing
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
-import { broadcastPresence, listDirectPresencePeerIds, notifyUserDO, postRoomPresenceChangePayload } from "./presence-typing"
+import { broadcastPresence, notifyUserDO } from "./presence-typing"
+import { listDirectPresencePeerIds, postRoomPresenceChangePayload } from "./room-presence-broadcast"
 import { fanOutToRecipientsWithRelay, serverRoomDoName } from "./scope-room"
 
 export const BOT_PRESENCE_RENEW_INTERVAL_MS = 10 * 60 * 1000
