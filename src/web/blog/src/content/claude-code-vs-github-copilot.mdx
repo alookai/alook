@@ -184,7 +184,7 @@ GitHub Copilot's repository instructions read the nearest `AGENTS.md` in your di
 @AGENTS.md
 ```
 
-There's also a project-instructions setting in Claude Code to load both file types directly, and `@AGENTS.md` stays reliable on older versions. Run `/context all` in your next Claude Code session to confirm which files loaded.
+There's also a project-instructions setting in Claude Code to load both file types directly, and `@AGENTS.md` stays reliable on older versions. Run `/context all` in your next Claude Code session to confirm which files loaded. If you already maintain `.github/copilot-instructions.md` or a standalone `CLAUDE.md` and want to convert formats or export a linted `@AGENTS.md` single-source bundle locally, use our [agent rules converter](/tools/agent-rules-converter).
 
 When both agents edit the same repo at once, put them in separate worktrees to [keep parallel edits apart](/blog/multiple-ai-agents-edit-same-repository) so their diffs don't collide.
 

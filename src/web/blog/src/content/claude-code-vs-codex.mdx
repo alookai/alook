@@ -221,7 +221,7 @@ Paying for both makes sense once you want a second agent reviewing patches indep
 
 MCP connects agents to external tools and data, hooks run scripts on events like tool calls, and skills package reusable task instructions. You don't need to migrate any of them just to run the small validation exercise above.
 
-Before moving an established project, test the integrations you rely on daily. Hooks and skills usually need adjustments and another round of testing after the switch. To move MCP server entries between Claude Code JSON and Codex `config.toml` locally, use our [MCP config converter](/tools/mcp-config-converter); to scaffold or lint reusable skill files across both CLIs, use our [SKILL.md generator](/tools/skill-md-generator).
+Before moving an established project, test the integrations you rely on daily. Hooks and skills usually need adjustments and another round of testing after the switch. To move MCP server entries between Claude Code JSON, `claude mcp add` / `add-json` CLI commands (with `--scope` and Windows `cmd /c` support), and Codex `config.toml` locally, use our [MCP config converter](/tools/mcp-config-converter); to scaffold or lint reusable skill files across both CLIs, use our [SKILL.md generator](/tools/skill-md-generator).
 
 ### AGENTS.md vs CLAUDE.md: Which Instructions Load?
 
