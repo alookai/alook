@@ -385,14 +385,6 @@ export function useComposerHeightMotion({
       return
     }
 
-    const initialWidth = content.offsetWidth
-    const initialHeight = content.offsetHeight
-    if (initialWidth > 0 && initialHeight > 0) {
-      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
-      prevSizeRef.current = { width: initialWidth, height: initialHeight }
-      slot.style.minHeight = `${initialHeight + borderY}px`
-    }
-
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (!entry) return

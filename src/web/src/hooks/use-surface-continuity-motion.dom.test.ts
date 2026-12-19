@@ -729,15 +729,18 @@ describe("useComposerHeightMotion", () => {
       expect(env.animate).toHaveBeenCalledTimes(1)
 
       // Channel switch (even with simultaneous morphKey change) resets synchronously without animating
+      // and performs zero synchronous layout reads (offsetWidth/offsetHeight) during commit/layout phase.
+      let syncLayoutReads = 0
+      Object.defineProperty(content, "offsetWidth", { configurable: true, get: () => { syncLayoutReads += 1; return 600 } })
+      Object.defineProperty(content, "offsetHeight", { configurable: true, get: () => { syncLayoutReads += 1; return 48 } })
       setBoxMetrics(base, 48, 48)
-      setBoxMetrics(content, 48, 48, 600)
       probe.rerender({
         scopeKey: "ch-b",
         morphKey: "0:0:0",
-        onLayoutAfterScope: (el) => {
-          ro.emit(el, 600, 48)
-        },
       })
+      expect(syncLayoutReads).toBe(0)
+      ro.emit(content, 600, 48)
+      setBoxMetrics(content, 48, 48, 600)
       expect(env.cancel).toHaveBeenCalledTimes(1)
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(slot.style.height).toBe("")
