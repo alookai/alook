@@ -16,10 +16,11 @@ import {
   reloadForLatestDocument,
   rememberBusinessUpdateAttempt,
   requestBusinessSchemaUpdate,
+  resolveLatestDaemonVersion,
   retryBusinessSchemaUpdate,
 } from "./business-schema-lifecycle"
 
-type VersionReply = { schemaVersion: number; buildId: string } | "404" | "html" | "503" | "offline"
+type VersionReply = { schemaVersion: number; buildId: string; latestDaemonVersion?: unknown } | "404" | "html" | "503" | "offline"
 
 function makeVersionResponse(reply: VersionReply): Promise<Response> {
   if (reply === "offline") return Promise.reject(new TypeError("offline"))
@@ -745,5 +746,37 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       removeBlocker()
       unregisterOwner()
     }
+  })
+
+  it("tracks latestDaemonVersion monotonically on every /version.json read without downgrading on mixed-PoP or malformed responses", async () => {
+    const h = setupHarness({
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID, latestDaemonVersion: "0.1.104" },
+    })
+
+    await discoverDocumentUpdate()
+    expect(businessSchemaLifecycle.get().latestDaemonVersion).toBe("0.1.104")
+    expect(resolveLatestDaemonVersion(businessSchemaLifecycle.get().latestDaemonVersion, "0.1.103")).toBe("0.1.104")
+
+    // Visible dirty/open window sees a new build + newer daemon version without reloading
+    h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "newer-build", latestDaemonVersion: "0.1.105" })
+    await discoverDocumentUpdate()
+    expect(businessSchemaLifecycle.get()).toMatchObject({
+      availableBuildId: "newer-build",
+      latestDaemonVersion: "0.1.105",
+    })
+    expect(h.replace).not.toHaveBeenCalled()
+
+    // Mixed-PoP stale responses (omitted, older semver, malformed) never downgrade state or bundled fallback
+    for (const reply of [
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "newer-build" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-build", latestDaemonVersion: "0.1.102" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "newer-build", latestDaemonVersion: "not-semver" },
+    ]) {
+      h.setVersion(reply)
+      await discoverDocumentUpdate()
+      expect(businessSchemaLifecycle.get().latestDaemonVersion).toBe("0.1.105")
+    }
+    expect(resolveLatestDaemonVersion("0.1.102", "0.1.105")).toBe("0.1.105")
+    expect(resolveLatestDaemonVersion(undefined, "0.1.105")).toBe("0.1.105")
   })
 })

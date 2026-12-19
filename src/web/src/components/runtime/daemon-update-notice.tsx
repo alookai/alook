@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ComponentPropsWithoutRef } from "react"
 import Image from "next/image"
+import { useSelector } from "@tanstack/react-store"
 import {
   SELF_UPDATE_MIN_DAEMON_VERSION,
   isPresenceOnline,
@@ -12,6 +13,7 @@ import type { MachinesResponse, MachineSummary } from "@/hooks/community/use-mac
 import { messageNotification } from "@/components/ui/toast"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, runApplicationRequest, useApplicationOwner } from "@/lib/application-owner"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import { tid } from "@/lib/community/testids"
 import { log } from "@/lib/logger"
 
@@ -79,7 +81,7 @@ type MachinesLoader = () => Promise<MachinesResponse>
 export function DaemonUpdateNotice({
   userId,
   webVersion = process.env.NEXT_PUBLIC_APP_VERSION,
-  latestDaemonVersion = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION,
+  latestDaemonVersion: latestDaemonVersionProp,
   loadMachines,
   requestUpdate,
 }: {
@@ -90,6 +92,8 @@ export function DaemonUpdateNotice({
   requestUpdate?: MachineUpdateRequester
 }) {
   const owner = useApplicationOwner()
+  const liveLatestDaemonVersion = useSelector(businessSchemaLifecycle, (state) => state.latestDaemonVersion)
+  const latestDaemonVersion = latestDaemonVersionProp ?? resolveLatestDaemonVersion(liveLatestDaemonVersion)
   const startedCheck = useRef<string | null>(null)
 
   useEffect(() => {
@@ -98,7 +102,8 @@ export function DaemonUpdateNotice({
     const checkKey = `${userId}:${webVersion}:${latestDaemonVersion}`
     if (startedCheck.current === checkKey) return
     startedCheck.current = checkKey
-    if (readCheckedWebVersion(userId) === webVersion) return
+    const checkedVersion = readCheckedWebVersion(userId)
+    if (checkedVersion && releaseVersionGte(checkedVersion, latestDaemonVersion)) return
 
     const token = captureApplicationOwner(owner)
     const assertActive = () => assertApplicationOwner(token)
@@ -114,12 +119,12 @@ export function DaemonUpdateNotice({
         assertActive()
         const eligible = eligibleDaemonUpdateMachines(machines, latestDaemonVersion)
         if (eligible.length === 0) {
-          writeCheckedWebVersion(userId, webVersion)
+          writeCheckedWebVersion(userId, latestDaemonVersion)
           return
         }
         let dispatched = false
         const notificationId = messageNotification.add({
-          id: `daemon-update:${userId}:${webVersion}`,
+          id: `daemon-update:${userId}:${latestDaemonVersion}`,
           title: "Connector update available",
           description: eligible.length === 1
             ? "Update the connector on your machine to get the latest improvements."
@@ -139,7 +144,7 @@ export function DaemonUpdateNotice({
               try { assertActive() } catch { return }
               if (dispatched) return
               dispatched = true
-              writeCheckedWebVersion(userId, webVersion)
+              writeCheckedWebVersion(userId, latestDaemonVersion)
               messageNotification.close(notificationId)
               void dispatchDaemonUpdates(eligible, (machineId) => {
                 assertActive()
@@ -147,7 +152,7 @@ export function DaemonUpdateNotice({
               })
             },
           } as ComponentPropsWithoutRef<"button">,
-          onClose: () => { try { assertActive(); writeCheckedWebVersion(userId, webVersion) } catch {} },
+          onClose: () => { try { assertActive(); writeCheckedWebVersion(userId, latestDaemonVersion) } catch {} },
         })
       })
       .catch(() => {})

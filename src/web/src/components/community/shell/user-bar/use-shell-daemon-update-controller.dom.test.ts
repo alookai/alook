@@ -1,9 +1,11 @@
 import { createElement, useReducer } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { businessSchemaLifecycle, discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 import {
   DAEMON_UPDATE_UPDATING_TIMEOUT_MS,
   daemonUpdateCollapseStorageKey,
@@ -127,6 +129,7 @@ function activeUpdate(values: Partial<NonNullable<UserBarExtensionState["update"
 
 describe("useShellDaemonUpdateController", () => {
   beforeEach(async () => {
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
     owner = await createCommunityQueryOwner("user-1")
     window.localStorage.clear()
     mocks.warn.mockReset()
@@ -134,9 +137,12 @@ describe("useShellDaemonUpdateController", () => {
   })
 
   afterEach(() => {
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    window.history.replaceState(null, "", "/")
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     window.localStorage.clear()
   })
 
@@ -157,6 +163,75 @@ describe("useShellDaemonUpdateController", () => {
       active: "update",
       update: { phase: "expanded", targetMachineIds: ["machine-1"] },
     })
+    renderer.unmount()
+  })
+
+  it("immediately detects a newer latestDaemonVersion from /version.json on a stale bundle without reloading", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.103")
+    window.history.replaceState(null, "", "/c/me")
+    mocks.machines = { machines: [machine("machine-1", "0.1.103")], isSuccess: true }
+    const requestUpdate = vi.fn(async () => {})
+    let current!: Snapshot
+    let renderer!: ReturnType<typeof rtlRender>
+
+    await act(async () => {
+      renderer = render(createElement(Capture, {
+        initialState: initialUserBarExtensionState,
+        requestUpdate,
+        onResult: (snapshot) => { current = snapshot },
+      }))
+    })
+    expect(current.state).toEqual(initialUserBarExtensionState)
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "new-release-build",
+      latestDaemonVersion: "0.1.105",
+    }), { status: 200, headers: { "Content-Type": "application/json" } })))
+
+    await act(async () => { await discoverDocumentUpdate() })
+    expect(current.state).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+    })
+    await act(async () => current.controller.request())
+    expect(requestUpdate).toHaveBeenCalledExactlyOnceWith("machine-1")
+    renderer.unmount()
+  })
+
+  it("never downgrades below bundled NEXT_PUBLIC_LATEST_DAEMON_VERSION when /version.json omits, reverts, or corrupts latestDaemonVersion", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LATEST_DAEMON_VERSION", "0.1.105")
+    window.history.replaceState(null, "", "/c/me")
+    mocks.machines = { machines: [machine("machine-1", "0.1.104")], isSuccess: true }
+    let current!: Snapshot
+    let renderer!: ReturnType<typeof rtlRender>
+
+    await act(async () => {
+      renderer = render(createElement(Capture, {
+        initialState: initialUserBarExtensionState,
+        onResult: (snapshot) => { current = snapshot },
+      }))
+    })
+    expect(current.state).toMatchObject({
+      active: "update",
+      update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+    })
+
+    for (const payload of [
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop", latestDaemonVersion: "0.1.102" },
+      { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-pop", latestDaemonVersion: "not-a-semver" },
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })))
+      await act(async () => { await discoverDocumentUpdate() })
+      expect(current.state).toMatchObject({
+        active: "update",
+        update: { phase: "expanded", targetMachineIds: ["machine-1"] },
+      })
+    }
     renderer.unmount()
   })
 

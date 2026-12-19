@@ -2,7 +2,8 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
 import {
   BUSINESS_UPDATE_MARKER, businessUpdateMarker, businessUpdateUrl, fetchLiveVersion,
-  isChunkLoadError, isCurrentBusinessDocument, isValidWebBuildId, type LiveWebVersion,
+  isChunkLoadError, isCurrentBusinessDocument, isValidWebBuildId,
+  pickHigherReleaseVersion, type LiveWebVersion,
 } from "./service-worker/business-upgrade"
 import {
   isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged,
@@ -23,8 +24,25 @@ const ATTEMPT_KEY = "alook:business-schema-update-attempt"
 
 export { isChunkLoadError, isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged, registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe }
 
-type UpdateState = { phase: "current" | "updating" | "failed"; expectedVersion: number; availableBuildId?: string; edgeReady?: true; ready?: true }
+type UpdateState = { phase: "current" | "updating" | "failed"; expectedVersion: number; availableBuildId?: string; latestDaemonVersion?: string; edgeReady?: true; ready?: true }
 export const businessSchemaLifecycle = createStore<UpdateState>({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
+
+export function resolveLatestDaemonVersion(
+  liveVersion: string | undefined,
+  bundledVersion: string | undefined = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION,
+): string | undefined {
+  return pickHigherReleaseVersion(liveVersion, bundledVersion)
+}
+
+async function readLiveVersion(signal?: AbortSignal): Promise<LiveWebVersion | null> {
+  const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS, signal)
+  if (live?.latestDaemonVersion && isCurrentBusinessDocument()) {
+    const current = businessSchemaLifecycle.get().latestDaemonVersion
+    const next = pickHigherReleaseVersion(live.latestDaemonVersion, current)
+    if (next && next !== current) businessSchemaLifecycle.setState(state => ({ ...state, latestDaemonVersion: next }))
+  }
+  return live
+}
 
 type Owner = { retire: (invalidatePersisted: boolean) => Promise<void>; registered: boolean; retired: false | "build" | "schema"; pending?: Promise<void>; failure?: { attempt: number; purpose: "build" | "schema"; error: unknown } }
 const owners = new Set<Owner>()
@@ -245,7 +263,7 @@ async function pollOnce(): Promise<void> {
   const token = ++pollToken
   const controller = typeof AbortController === "function" ? new AbortController() : null
   inFlightController = controller
-  const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS, controller?.signal)
+  const live = await readLiveVersion(controller?.signal)
   if (inFlightController === controller) inFlightController = null
   if (token !== pollToken || !loopActive || applying || !isVisible()) return
   if (!isCurrentBusinessDocument()) { stopLoop(); businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })); return }
@@ -341,7 +359,7 @@ export function reloadBusinessSchemaUpdate(): void {
   manualReloadInFlight = true
   void (async () => {
     try {
-      const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS)
+      const live = await readLiveVersion()
       if (!isCurrentBusinessDocument()) return
       const latest = businessSchemaLifecycle.get()
       if (latest.phase === "current") return
@@ -436,7 +454,7 @@ export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): P
   let pending = discoverInFlight
   if (!pending) {
     pending = (async () => {
-      const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS)
+      const live = await readLiveVersion()
       if (!live || !isCurrentBusinessDocument()) return null
       if (live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return live }
       if (live.schemaVersion === BUSINESS_SCHEMA_VERSION) {
@@ -455,7 +473,7 @@ export function discoverDocumentUpdate(options?: { reloadIfClean?: boolean }): P
 export async function reloadForLatestDocument(): Promise<void> {
   if (!isCurrentBusinessDocument()) { window.location.reload?.(); return }
   const startHref = window.location.href
-  const live = await fetchLiveVersion(currentOrigin(), VERSION_FETCH_TIMEOUT_MS)
+  const live = await readLiveVersion()
   if (!isCurrentBusinessDocument() || window.location.href !== startHref) return
   if (live && live.schemaVersion > BUSINESS_SCHEMA_VERSION) { requestBusinessSchemaUpdate(live.schemaVersion); return }
   if (live && live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID && typeof window.location.replace === "function") {

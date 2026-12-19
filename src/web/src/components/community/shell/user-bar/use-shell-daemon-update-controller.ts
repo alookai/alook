@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch } from "react"
+import { useSelector } from "@tanstack/react-store"
 import { parseReleaseVersion } from "@alook/shared"
 import {
   eligibleDaemonUpdateMachines,
@@ -8,6 +9,7 @@ import {
 } from "@/components/runtime/daemon-update-notice"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useMachines } from "@/hooks/community/use-machines"
+import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import { log } from "@/lib/logger"
 import type {
   UserBarExtensionAction,
@@ -84,7 +86,7 @@ export function useShellDaemonUpdateController({
   userId,
   extensionState,
   dispatch,
-  latestDaemonVersion = process.env.NEXT_PUBLIC_LATEST_DAEMON_VERSION,
+  latestDaemonVersion: latestDaemonVersionProp,
   requestUpdate = requestMachineUpdate,
 }: {
   userId: string
@@ -93,6 +95,8 @@ export function useShellDaemonUpdateController({
   latestDaemonVersion?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
 }) {
+  const liveLatestDaemonVersion = useSelector(businessSchemaLifecycle, (state) => state.latestDaemonVersion)
+  const latestDaemonVersion = latestDaemonVersionProp ?? resolveLatestDaemonVersion(liveLatestDaemonVersion)
   const origin = useCommunityMutationOrigin()
   const batchRef = useRef<{ machineIds: Set<string> } | null>(null)
   const updatingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
