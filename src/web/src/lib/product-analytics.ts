@@ -112,7 +112,7 @@ export async function captureProductAnalytics(
     if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
     assertCurrent?.()
     if (!isAllowed(PRODUCT_ANALYTICS_EVENTS, input.event)) return
-    const params: Record<string, unknown> = {}
+    const params: Record<string, unknown> = { client_type: isTauri() ? "desktop" : "web" }
     if (input.event === "pricing_cta_click" || input.event === "begin_checkout") {
       const safe = input.event === "pricing_cta_click" ? pricingCtaParams(input) : checkoutParams(input)
       if (!safe) return
