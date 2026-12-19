@@ -1,10 +1,9 @@
 "use client"
 
 import { Component, type ReactNode } from "react"
-import { useSelector } from "@tanstack/react-store"
 import { Button } from "@/components/ui/button"
-import { businessSchemaLifecycle, reloadForLatestDocument } from "./business-schema-lifecycle"
-import { WEB_BUILD_ID } from "./web-build"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "./business-schema-lifecycle"
 import type { ViewRecovery } from "./view-recovery"
 
 export type LoadControl = {
@@ -25,14 +24,15 @@ type FeedbackProps = {
   phase: "failed" | "render"
   retry: () => void
   view?: typeof ViewRecovery
+  compact?: boolean
   label?: string
 }
 
-export function LazyFeedback({ control, phase, retry, view: Recovery, label = "this view" }: FeedbackProps) {
+export function LazyFeedback({ control, phase, retry, view: Recovery, compact, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
-  if (Recovery) return <Recovery chunk={phase === "failed"} retry={retry} />
-  const updateAvailable = phase === "failed" && Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID)
+  const hasDocumentUpdate = useHasDocumentUpdate()
+  if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
+  const updateAvailable = phase === "failed" && hasDocumentUpdate
   const message = phase === "render"
     ? "Couldn’t display this content."
     : updateAvailable
@@ -68,20 +68,49 @@ export function LazyFeedback({ control, phase, retry, view: Recovery, label = "t
   return wrapStatus ? wrapStatus(status) : status
 }
 
-export class LazyRenderBoundary extends Component<
-  { children: ReactNode; control: LoadControl; silent?: boolean; placeholder?: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false }
+type RenderBoundaryProps = { children: ReactNode; control: LoadControl; silent?: boolean; placeholder?: ReactNode }
+type RenderBoundaryState = { failed: boolean; chunk: boolean; prevScope?: string; prevActive?: boolean }
 
-  static getDerivedStateFromError() {
-    return { failed: true }
+export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBoundaryState> {
+  state: RenderBoundaryState = {
+    failed: false,
+    chunk: false,
+    prevScope: this.props.control.scope,
+    prevActive: this.props.control.active,
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<RenderBoundaryState> {
+    return { failed: true, chunk: isChunkLoadError(error) }
+  }
+
+  static getDerivedStateFromProps(props: RenderBoundaryProps, state: RenderBoundaryState): Partial<RenderBoundaryState> | null {
+    const scopeChanged = props.control.scope !== state.prevScope
+    const reopened = props.control.active !== false && state.prevActive === false
+    if (scopeChanged || reopened) {
+      return { failed: false, chunk: false, prevScope: props.control.scope, prevActive: props.control.active }
+    }
+    if (props.control.active !== state.prevActive) {
+      return { prevActive: props.control.active }
+    }
+    return null
+  }
+
+  override componentDidCatch(error: Error) {
+    if (isChunkLoadError(error)) {
+      void discoverDocumentUpdate({ reloadIfClean: true })
+    }
   }
 
   render() {
     if (!this.state.failed) return this.props.children
     if (this.props.silent) return this.props.placeholder ?? null
     if (this.props.control.active === false) return null
-    return <LazyFeedback control={this.props.control} phase="render" retry={() => this.setState({ failed: false })} />
+    return (
+      <LazyFeedback
+        control={this.props.control}
+        phase={this.state.chunk ? "failed" : "render"}
+        retry={() => this.setState({ failed: false, chunk: false })}
+      />
+    )
   }
 }

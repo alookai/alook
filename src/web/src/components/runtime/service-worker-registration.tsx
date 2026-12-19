@@ -8,6 +8,7 @@ import {
   businessSchemaLifecycle,
   discoverDocumentUpdate,
   maybeAutoUpdateHiddenDocument,
+  maybeAutoUpdateSuspendedDocument,
   reloadBusinessSchemaUpdate,
   rememberBusinessUpdateAttempt,
   retryBusinessSchemaUpdate,
@@ -15,9 +16,11 @@ import {
 import { isBusinessDocumentPath, isCurrentBusinessDocument } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
+import { useBusinessRouteEntryCheck } from "@/hooks/use-auto-reload-blocker"
 import { tid } from "@/lib/community/testids"
 
 const VISIBLE_UPDATE_CHECK_INTERVAL_MS = 600_000
+const SW_UPDATE_COOLDOWN_MS = 60_000
 
 const LazyBusinessSchemaUpdateOverlayContent = lazy(() =>
   import("./business-schema-update-overlay").then((module) => ({
@@ -65,6 +68,7 @@ export function ServiceWorkerRegistration() {
     && (pathname === null || isBusinessDocumentPath(pathname))
   const getOverlayElement = useCallback(() => (overlayVisible ? overlayRef.current : null), [overlayVisible])
   useBlockingNativeBack(getOverlayElement, overlayVisible)
+  useBusinessRouteEntryCheck(pathname)
 
   useEffect(() => {
     rememberBusinessUpdateAttempt()
@@ -72,19 +76,33 @@ export function ServiceWorkerRegistration() {
     let disposed = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
+    let lastSwUpdateAt = Number.NEGATIVE_INFINITY
+
+    const getSwContainer = (): ServiceWorkerContainer | undefined => {
+      if (!("serviceWorker" in navigator)) return undefined
+      try { return navigator.serviceWorker } catch {
+        console.warn("Public asset service worker registration unavailable")
+        return undefined
+      }
+    }
 
     const ensureRegistered = () => {
-      if (disposed || registrationPromise || !("serviceWorker" in navigator)) return
-      let container: ServiceWorkerContainer | undefined
-      try { container = navigator.serviceWorker } catch {
-        console.warn("Public asset service worker registration unavailable")
-        return
-      }
+      if (disposed || registrationPromise) return
+      const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
       const pending = (async () => {
         if (typeof container.getRegistration === "function") {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
-          if (disposed || existing) return
+          if (disposed) return
+          if (existing) {
+            const now = Date.now()
+            if (document.visibilityState !== "hidden" && typeof existing.update === "function"
+              && (now < lastSwUpdateAt || now - lastSwUpdateAt >= SW_UPDATE_COOLDOWN_MS)) {
+              lastSwUpdateAt = now
+              await Promise.resolve(existing.update()).catch(() => undefined)
+            }
+            return
+          }
         }
         await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       })()
@@ -102,6 +120,15 @@ export function ServiceWorkerRegistration() {
     }
 
     const signals = attachDocumentUpdateSignals(check)
+
+    const onControllerChange = () => {
+      if (disposed || !isCurrentBusinessDocument()) return
+      void discoverDocumentUpdate().then(() => { signals.scheduleUnfocusedUpdate() })
+    }
+    const swContainer = getSwContainer()
+    if (swContainer && typeof swContainer.addEventListener === "function") {
+      swContainer.addEventListener("controllerchange", onControllerChange)
+    }
 
     const clearPeriodicCheck = () => {
       if (periodicTimer !== undefined) {
@@ -132,7 +159,7 @@ export function ServiceWorkerRegistration() {
     document.addEventListener("visibilitychange", onVisibilityChange)
     const unlisten = listenNativeWindowLifecycle({
       resumed: check,
-      suspended: () => { maybeAutoUpdateHiddenDocument() },
+      suspended: () => { maybeAutoUpdateSuspendedDocument() },
     })
     syncPeriodicCheck()
 
@@ -153,6 +180,9 @@ export function ServiceWorkerRegistration() {
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
       signals.dispose()
+      if (swContainer && typeof swContainer.removeEventListener === "function") {
+        swContainer.removeEventListener("controllerchange", onControllerChange)
+      }
       window.removeEventListener("online", check)
       window.removeEventListener("pageshow", check)
       document.removeEventListener("visibilitychange", onVisibilityChange)
@@ -169,7 +199,7 @@ export function ServiceWorkerRegistration() {
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
     >
-      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, !update.ready && Boolean(update.edgeReady))}>
+      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, !update.ready)}>
         <Suspense fallback={renderOverlayFallback(phase, false)}>
           <LazyBusinessSchemaUpdateOverlayContent
             phase={phase}

@@ -7,6 +7,8 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { discoverAndToastDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { toast } from "sonner"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import {
@@ -472,7 +474,12 @@ export function ShellFrame(props: ShellFrameProps) {
       >
         <LazyDesktopTabsHost
           key={currentUser.id}
-          loadControl={{ onFailure: () => setDesktopTabBridge(null) }}
+          loadControl={{
+            onFailure: () => {
+              setDesktopTabBridge(null)
+              discoverAndToastDocumentUpdate(toast, "alook-desktop-tabs-update")
+            },
+          }}
           accountId={currentUser.id}
           frameHref={frameHref}
           frameTabId={frameTabId}

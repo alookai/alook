@@ -4,6 +4,7 @@ import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
 import { useQuery, useMutation } from "@tanstack/react-query"
+import { useAutoReloadBlocker, useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
 import { PublicQueryProvider, applicationKey, runApplicationRequest } from "@/lib/application-owner"
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -67,6 +68,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const source = useApplicationViewSource(`community-invite:${token}`)
   const { owner } = source
   const canJoin = owner.userId !== "__pending__"
+  useAutoReloadCleanlinessProbe()
   useEffect(() => { void captureProductAnalytics({ event: "invitation_link_visit", token }) }, [token])
   const query = useQuery({ queryKey: applicationKey(owner, "community-invite", token), retry: false,
     queryFn: ({ signal }) => runApplicationRequest(owner, (options) => apiFetch<InviteInfo>(`/api/community/invites/${token}/info`, {
@@ -126,6 +128,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     },
   })
   const joining = command.isPending
+  useAutoReloadBlocker(() => joining)
   const mutateJoin = command.mutateAsync
   const handleJoin = useCallback(async () => {
     if (!canJoin) return

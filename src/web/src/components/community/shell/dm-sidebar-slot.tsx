@@ -11,7 +11,7 @@ import { useCommunityRouteFrame } from "./community-route-context"
 const MeSidebar = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.MeSidebar),
   () => <DmSidebarSkeleton />,
-  { view: ViewRecovery },
+  { view: ViewRecovery, compact: true },
 ).Component
 
 export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {

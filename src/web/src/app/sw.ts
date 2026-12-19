@@ -42,7 +42,7 @@ const serwist = new Serwist({
   precacheEntries: entries,
   cacheId: publicWorkerCacheNames().cacheId,
   clientsClaim: false,
-  skipWaiting: false,
+  skipWaiting: true,
   runtimeCaching,
   precacheOptions: {
     cacheName: publicWorkerCacheNames().precache,

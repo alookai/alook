@@ -3,6 +3,8 @@
 import { createPreloadableResource } from "@/lib/preloadable-lazy"
 import { Fragment, memo } from "react"
 import { Button } from "@/components/ui/button"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import type { OpenProfile } from "../../social/profile-types"
@@ -63,7 +65,9 @@ function RichMessageBody(props: MessageBodyProps) {
   const preview = useCommunityPreviewNavigation()
   const needsFull = !preview && needsFullMessageBodyPlugins(props.text)
   const { value: plugins, phase, retry } = fullPlugins.useResource(needsFull)
+  const hasDocumentUpdate = useHasDocumentUpdate()
   const failed = !plugins && phase === "failed"
+  const updateAvailable = failed && hasDocumentUpdate
   return <>
     <MessageBodyView
       {...props}
@@ -73,8 +77,12 @@ function RichMessageBody(props: MessageBodyProps) {
     {needsFull && !plugins && phase === "slow" && <span role="status" className="text-xs text-muted-foreground">Still loading formatting…</span>}
     {needsFull && failed && (
       <div role="alert" className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-        Some formatting couldn’t load.
-        <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" aria-label="Retry formatting" onClick={retry}>Try again</Button>
+        {updateAvailable ? "A newer version is available." : "Some formatting couldn’t load."}
+        {updateAvailable ? (
+          <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={() => { void reloadForLatestDocument() }}>Reload</Button>
+        ) : (
+          <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" aria-label="Retry formatting" onClick={retry}>Try again</Button>
+        )}
       </div>
     )}
   </>

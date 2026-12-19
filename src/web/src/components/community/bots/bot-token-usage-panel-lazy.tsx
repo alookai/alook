@@ -12,7 +12,7 @@ type BotTokenUsagePanelProps = ComponentProps<typeof BotTokenUsagePanelComponent
 const panel = createPreloadableLazy(
   () => import("./bot-token-usage-chart").then(mod => mod.BotTokenUsagePanel),
   () => <BotTokenUsageSkeleton />,
-  { view: ViewRecovery },
+  { view: ViewRecovery, compact: true },
 )
 
 export function preloadBotTokenUsagePanel(): void {

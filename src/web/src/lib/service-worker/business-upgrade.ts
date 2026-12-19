@@ -13,6 +13,7 @@ const WEB_BUILD_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
 const RELEASE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const CHUNK_LOAD_ERROR_PATTERN =
   /\bChunkLoadError\b|Loading (?:CSS )?chunk\b|Failed to load chunk\b|Failed to fetch dynamically imported module\b|Importing a module script failed\b|error loading dynamically imported module\b|Unable to preload CSS\b/i
+const CHUNK_ASSET_PATH_PATTERN = /^\/_next\/static\/(?:chunks|css)\//
 
 function parseReleaseTuple(value: unknown): readonly [number, number, number] | null {
   const match = typeof value === "string" ? RELEASE_VERSION_PATTERN.exec(value) : null
@@ -41,6 +42,22 @@ export function isChunkLoadError(error: unknown, depth = 0): boolean {
   if (typeof record.message === "string" && CHUNK_LOAD_ERROR_PATTERN.test(record.message)) return true
   if (record.cause !== undefined && record.cause !== error) return isChunkLoadError(record.cause, depth + 1)
   return false
+}
+
+export function isChunkResourceErrorEvent(event: Event): boolean {
+  const target = event.target as { tagName?: unknown; src?: unknown; href?: unknown } | null | undefined
+  if (!target || typeof target.tagName !== "string") return false
+  const tag = target.tagName.toUpperCase()
+  const rawUrl = tag === "SCRIPT" ? target.src : tag === "LINK" ? target.href : undefined
+  if (typeof rawUrl !== "string" || !rawUrl) return false
+  try {
+    const base = typeof window !== "undefined" ? window.location.href : "https://alook.invalid"
+    const url = new URL(rawUrl, base)
+    if (typeof window !== "undefined" && url.origin !== new URL(base).origin) return false
+    return CHUNK_ASSET_PATH_PATTERN.test(url.pathname)
+  } catch {
+    return false
+  }
 }
 
 export function isBusinessDocumentPath(pathname: string): boolean {

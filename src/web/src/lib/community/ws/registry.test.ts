@@ -267,4 +267,42 @@ describe("community WebSocket registry", () => {
     const ambiguousContext = handlers.handleUnreadBump.mock.calls[0]?.[1] as CommunityWsHandlerContext
     expect(ambiguousContext.unreadBumpEvidence?.get(bump)).toBeUndefined()
   })
+
+  it("triggers discoverDocumentUpdate({ reloadIfClean: true }) only when lazy ./work-events chunk loading fails with a ChunkLoadError", async () => {
+    const workEvent = communityWsEventFixtures["community:work_thread.updated"]
+    for (const [err, shouldDiscover] of [
+      [Object.assign(new Error("Loading chunk work-events failed"), { name: "ChunkLoadError" }), true],
+      [new Error("Transient runtime error"), false],
+    ] as const) {
+      vi.resetModules()
+      vi.doMock("./work-events", () => { throw err })
+      try {
+        const [freshRegistry, lifecycle, collections] = await Promise.all([
+          import("./registry"),
+          import("@/lib/business-schema-lifecycle"),
+          import("@/lib/community-db/collections"),
+        ])
+        const queryClient = new QueryClient()
+        const db = collections.createCommunityDbRegistry(queryClient, "u1")
+        const unregister = collections.registerCommunityDbRegistry(db)
+        const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
+        try {
+          await freshRegistry.dispatchCommunityWsEvent(workEvent, {
+            ...dispatchContext(queryClient),
+            communityStore: db.runtime.ui,
+            wsStore: db.runtime.ws,
+            messageStreamStore: db.runtime.messageStream,
+          })
+          if (shouldDiscover) expect(discover).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true })
+          else expect(discover).not.toHaveBeenCalled()
+        } finally {
+          discover.mockRestore()
+          unregister()
+          queryClient.clear()
+        }
+      } finally {
+        vi.doUnmock("./work-events")
+      }
+    }
+  })
 })

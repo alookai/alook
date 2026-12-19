@@ -3,6 +3,7 @@
 import { overlayLoad } from "@/lib/overlay-load"
 import { useCallback, useId, useState, type ReactNode } from "react"
 import { toast } from "sonner"
+import { discoverAndToastDocumentUpdate, hasAvailableDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -26,6 +27,8 @@ const UserSettings = createPreloadableLazy(
 ).Component
 const imageLightboxLazy = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
+  undefined,
+  { label: "image preview" },
 )
 const AttachmentPreviewSheet = createPreloadableLazy(
   () => loadShellOverlaysBundle().then((m) => m.AttachmentPreviewSheet),
@@ -57,8 +60,10 @@ export function ShellFrameOverlays({
   const pendingAvatarCrop = controller.pendingAvatarCrop
   const { preview, closePreview } = controller
   const handlePreviewError = useCallback(() => {
+    if (hasAvailableDocumentUpdate()) return
     closePreview()
     toast.error("Couldn’t load the image preview. Open the image to try again.")
+    discoverAndToastDocumentUpdate(toast, "alook-lightbox-update")
   }, [closePreview])
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const hasOverlayAboveForwarded = Boolean(

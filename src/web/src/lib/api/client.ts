@@ -1,5 +1,5 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
-import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { BusinessSchemaMismatch, discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { communityReadTarget } from "@/lib/community/read-response-target"
 import { createStore } from "@tanstack/store";
@@ -64,17 +64,12 @@ let lastSwUpdateOnParseErrorAt = Number.NEGATIVE_INFINITY;
 
 function triggerServiceWorkerUpdateBestEffort(): void {
   try {
-    if (typeof navigator === "undefined") return;
-    const sw = navigator.serviceWorker;
-    if (!sw || typeof sw.getRegistration !== "function") return;
     const now = Date.now();
     if (now >= lastSwUpdateOnParseErrorAt && now - lastSwUpdateOnParseErrorAt < SW_UPDATE_ON_PARSE_ERROR_COOLDOWN_MS) {
       return;
     }
     lastSwUpdateOnParseErrorAt = now;
-    void Promise.resolve(sw.getRegistration())
-      .then((registration) => registration?.update?.())
-      .catch(() => {});
+    void discoverDocumentUpdate().catch(() => {});
   } catch {
     // Best-effort recovery only.
   }
