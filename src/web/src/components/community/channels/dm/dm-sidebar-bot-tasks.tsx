@@ -17,6 +17,7 @@ export function DmSidebarBotTasksFolder({
   defaultShowAll = false,
   showModelIcon = false,
   fallbackModelProvider = null,
+  fallbackModelLabel = null,
   testIds,
   className,
 }: {
@@ -26,6 +27,7 @@ export function DmSidebarBotTasksFolder({
   defaultShowAll?: boolean
   showModelIcon?: boolean
   fallbackModelProvider?: string | null
+  fallbackModelLabel?: string | null
   testIds?: {
     folder: string
     row: (taskId: string) => string
@@ -54,9 +56,11 @@ export function DmSidebarBotTasksFolder({
       <ul className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
+          const explicitModel = task.model?.trim() || null
           const modelProvider = showModelIcon
-            ? resolveKnownModelLogoProvider(task.model, fallbackModelProvider)
+            ? resolveKnownModelLogoProvider(explicitModel, explicitModel ? null : fallbackModelProvider)
             : null
+          const modelTitle = explicitModel ?? fallbackModelLabel ?? undefined
           return (
             <li
               key={task.id}
@@ -110,7 +114,7 @@ export function DmSidebarBotTasksFolder({
                 <span
                   data-slot="dm-bot-task-model-icon"
                   data-provider={modelProvider}
-                  title={task.model ?? undefined}
+                  title={modelTitle}
                   aria-hidden="true"
                   className={cn(styles.modelIcon, "w-7 sm:w-6")}
                 >

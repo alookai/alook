@@ -10,7 +10,7 @@ import { BotWorkingBadgeView } from "@/components/community/social/bot-working-b
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { activeSessionsWorkThreadsQueryOptions } from "@/hooks/community/use-active-sessions"
+import { activeSessionsWorkThreadsQueryOptions, type WorkThreadsCacheData } from "@/hooks/community/use-active-sessions"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -18,6 +18,7 @@ import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
 import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
+import { communityKeys } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
 
 type ActiveSessionsPopoverBodyProps = {
@@ -138,6 +139,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           defaultShowAll
                           showModelIcon
                           fallbackModelProvider={group.modelProvider}
+                          fallbackModelLabel={group.modelLabel}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
                       )}
@@ -207,10 +209,22 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
   const registry = useOptionalCommunityDbRegistry()
   const createOrGetDm = useCreateOrGetDm()
   const openingBotRef = useRef(false)
-  const missingWorkbenchModel = props.snapshot.workbenchGroups.some((g) => g.threads.some((t) => !t.modelProvider))
+  const [openedAt] = useState(() => Date.now())
+  const workThreadsState = queryClient.getQueryState<WorkThreadsCacheData>(communityKeys.workThreads())
+  const cachedThreadIds = workThreadsState?.data
+    ? new Set(workThreadsState.data.threads.map((t) => t.channelId))
+    : null
+  const hasUncachedWorkbenchThread = props.snapshot.workbenchGroups.some((g) =>
+    g.threads.some((t) => !t.modelProvider && !cachedThreadIds?.has(t.channelId)),
+  )
+  const failedRecently =
+    workThreadsState?.status === "error"
+    && openedAt - workThreadsState.errorUpdatedAt < 60_000
   useQuery({
-    ...activeSessionsWorkThreadsQueryOptions(queryClient),
-    enabled: missingWorkbenchModel,
+    ...activeSessionsWorkThreadsQueryOptions(),
+    enabled: hasUncachedWorkbenchThread && !failedRecently,
+    retry: false,
+    refetchOnReconnect: false,
   })
   const openBot = (botId: string) => {
     if (props.onOpenBot) { props.onOpenBot(botId); return }

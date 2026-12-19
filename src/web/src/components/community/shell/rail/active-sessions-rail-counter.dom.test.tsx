@@ -1143,9 +1143,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
 
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [
-        { id: "bot-observed", isActive: true, runtime: "agy", modelName: "claude-opus-4-6", modelObservation: observed, machineId: "m1", runtimeConfigRevision: 3 },
+        { id: "bot-observed", isActive: true, runtime: "agy", modelName: "claude-opus-4-6", modelObservation: observed, reasoningEffort: "high", machineId: "m1", runtimeConfigRevision: 3 },
         { id: "bot-stale", isActive: true, runtime: "codex-app", modelName: "gpt-5.4", modelObservation: staleObserved, machineId: "m1", runtimeConfigRevision: 2 },
-        { id: "bot-preview", isActive: true },
+        { id: "bot-preview", isActive: true, modelName: "   " },
         { id: "bot-unknown", isActive: true, runtime: "unknown-runtime", modelName: null },
       ],
       profilesByUserId: new Map([
@@ -1157,6 +1157,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
         ["bot-observed", { botId: "bot-observed", machineId: "m1", online: true, state: "working", clones: [
           makeTask({ id: "task-explicit", purpose: "Task with own model", status: "working", model: "claude-sonnet-4-6" }),
+          makeTask({ id: "task-unknown-model", purpose: "Task with explicit unrecognized model", status: "working", model: "deepseek-r1" }),
           makeTask({ id: "task-fallback", purpose: "Task falling back to bot", status: "working", model: null }),
         ] }],
         ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [] }],
@@ -1190,9 +1191,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
 
     const explicitTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-explicit")).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    const unknownTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-unknown-model")).querySelector('[data-slot="dm-bot-task-model-icon"]')
     const fallbackTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-fallback")).querySelector('[data-slot="dm-bot-task-model-icon"]')
     expect(explicitTaskIcon).toHaveAttribute("data-provider", "claude")
+    expect(explicitTaskIcon).toHaveAttribute("title", "claude-sonnet-4-6")
+    expect(unknownTaskIcon).toBeNull()
     expect(fallbackTaskIcon).toHaveAttribute("data-provider", "gemini")
+    expect(fallbackTaskIcon).toHaveAttribute("title", "gemini-2.5-pro")
     expect(explicitTaskIcon?.className).toContain("w-7")
     expect(explicitTaskIcon?.className).toContain("sm:w-6")
 
@@ -1269,5 +1274,72 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       ).toHaveAttribute("data-provider", "claude")
     })
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not refetch on close/reopen when a running Workbench thread has an unrecognized runtime already cached or when backfill fails within cooldown", async () => {
+    const unknownClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 0 } } })
+    unknownClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+    mocks.apiFetchSpy.mockResolvedValue({
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", status: "running", runtime: "custom-agent", model: null })],
+    })
+
+    const unknownView = render(
+      <QueryClientProvider client={unknownClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
+    })
+    expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+
+    // Close and reopen: thread is now in communityKeys.workThreads() cache, so 0 extra fetches even when modelProvider is null
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessionsClose))
+    await waitFor(() => {
+      expect(unknownView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
+    })
+    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+    unknownView.unmount()
+
+    // Error cooldown & retry: false — a failed backfill does not retry or storm on subsequent close/reopen
+    mocks.apiFetchSpy.mockReset()
+    mocks.apiFetchSpy.mockRejectedValue(new Error("503 unavailable"))
+    const errorClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
+    errorClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
+      { channelId: "wt-err", title: "Offline backfill thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
+    ])
+
+    const errView = render(
+      <QueryClientProvider client={errorClient}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
+      expect(errorClient.getQueryState(communityKeys.workThreads())?.status).toBe("error")
+    })
+    expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
+
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessionsClose))
+    await waitFor(() => {
+      expect(errView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
+    })
+    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
   })
 })

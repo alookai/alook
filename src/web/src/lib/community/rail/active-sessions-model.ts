@@ -2,6 +2,7 @@ import {
   currentModelObservation,
   type BotCloneSummary,
   type OwnedBotRuntimeEntry,
+  type ReasoningEffort,
   type StoredModelObservation,
   type WorkProjectSummary,
   type WorkThreadSummary,
@@ -18,6 +19,7 @@ export type OwnedBotSessionInput = {
   runtime?: string | null
   modelName?: string | null
   modelObservation?: StoredModelObservation
+  reasoningEffort?: ReasoningEffort | null
   machineId?: string
   runtimeConfigRevision?: number
 }
@@ -85,7 +87,7 @@ export const formatActiveSessionsCount = (total: number): string => {
 
 const resolveModelMeta = (model: string | null | undefined, runtime: string | null | undefined) => ({
   modelProvider: resolveKnownModelLogoProvider(model, runtime),
-  modelLabel: model ?? (runtime ? runtimeLabel(runtime) : null),
+  modelLabel: model?.trim() || (runtime ? runtimeLabel(runtime) : null),
 })
 
 export function buildActiveSessionsSnapshot(input: {
@@ -118,6 +120,7 @@ export function buildActiveSessionsSnapshot(input: {
             runtime: bot.runtime,
             runtimeConfigRevision: bot.runtimeConfigRevision,
             modelName: bot.modelName ?? null,
+            ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
           },
           bot.modelObservation,
         )?.model
