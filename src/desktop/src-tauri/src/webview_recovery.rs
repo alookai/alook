@@ -122,21 +122,49 @@ fn crash_recovery_state() -> std::sync::MutexGuard<'static, CrashRecoveryState> 
 }
 
 #[cfg(any(not(target_os = "android"), test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcessFailureKind {
+    Exited,
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    Unresponsive,
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn handle_process_terminated_with(
+    state: &mut CrashRecoveryState,
+    taint: &crate::native_command_guard::MainWindowTaint,
+    now: Instant,
+    current_url: Option<&str>,
+    development: bool,
+    http_transport: bool,
+    failure_kind: ProcessFailureKind,
+) -> CrashRecoveryAction {
+    let action = state.on_process_terminated(now, current_url, development, http_transport);
+    if failure_kind == ProcessFailureKind::Exited
+        && matches!(action, CrashRecoveryAction::Reload(_))
+    {
+        taint.clear();
+    }
+    action
+}
+
+#[cfg(any(not(target_os = "android"), test))]
 fn handle_process_terminated(
     current_url: Option<&str>,
     development: bool,
     http_transport: bool,
+    failure_kind: ProcessFailureKind,
 ) -> CrashRecoveryAction {
-    let action = crash_recovery_state().on_process_terminated(
+    let mut state = crash_recovery_state();
+    handle_process_terminated_with(
+        &mut state,
+        crate::native_command_guard::main_window_taint(),
         Instant::now(),
         current_url,
         development,
         http_transport,
-    );
-    if matches!(action, CrashRecoveryAction::Reload(_)) {
-        crate::native_command_guard::clear_main_window_taint();
-    }
-    action
+        failure_kind,
+    )
 }
 
 struct StartupRendezvous {
@@ -1212,7 +1240,7 @@ mod platform {
 
     use super::{
         accepts_target, apple_recovers, handle_process_terminated, recovery_url,
-        CrashRecoveryAction,
+        CrashRecoveryAction, ProcessFailureKind,
     };
     use objc2::{
         ffi::{
@@ -1461,8 +1489,12 @@ mod platform {
             url.and_then(|value| value.absoluteString())
                 .map(|value| value.to_string())
         };
-        let target = match handle_process_terminated(current_url.as_deref(), tauri::is_dev(), false)
-        {
+        let target = match handle_process_terminated(
+            current_url.as_deref(),
+            tauri::is_dev(),
+            false,
+            ProcessFailureKind::Exited,
+        ) {
             CrashRecoveryAction::Reload(url) | CrashRecoveryAction::Recovery(url) => url,
         };
         let _ = navigate(webview, target.as_str());
@@ -1588,7 +1620,10 @@ mod platform {
 
     use webkit2gtk::{glib, WebView, WebViewExt};
 
-    use super::{handle_process_terminated, linux_recovers, recovery_url, CrashRecoveryAction};
+    use super::{
+        handle_process_terminated, linux_recovers, recovery_url, CrashRecoveryAction,
+        ProcessFailureKind,
+    };
 
     pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
         let webview = platform.inner();
@@ -1621,8 +1656,12 @@ mod platform {
 
         webview.connect_web_process_terminated(move |webview, _reason| {
             let current = webview.uri().map(|uri| uri.to_string());
-            let target = match handle_process_terminated(current.as_deref(), tauri::is_dev(), false)
-            {
+            let target = match handle_process_terminated(
+                current.as_deref(),
+                tauri::is_dev(),
+                false,
+                ProcessFailureKind::Exited,
+            ) {
                 CrashRecoveryAction::Reload(url) | CrashRecoveryAction::Recovery(url) => url,
             };
             webview.load_uri(target.as_str());
@@ -1729,7 +1768,10 @@ mod platform {
     };
     use windows::core::{BOOL, PWSTR};
 
-    use super::{handle_process_terminated, recovery_url, windows_recovers, CrashRecoveryAction};
+    use super::{
+        handle_process_terminated, recovery_url, windows_recovers, CrashRecoveryAction,
+        ProcessFailureKind,
+    };
 
     pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
         let webview =
@@ -1823,12 +1865,20 @@ mod platform {
                 } else {
                     None
                 };
-                let target =
-                    match handle_process_terminated(current.as_deref(), tauri::is_dev(), true) {
-                        CrashRecoveryAction::Reload(url) | CrashRecoveryAction::Recovery(url) => {
-                            url
-                        }
-                    };
+                let failure_kind = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                {
+                    ProcessFailureKind::Exited
+                } else {
+                    ProcessFailureKind::Unresponsive
+                };
+                let target = match handle_process_terminated(
+                    current.as_deref(),
+                    tauri::is_dev(),
+                    true,
+                    failure_kind,
+                ) {
+                    CrashRecoveryAction::Reload(url) | CrashRecoveryAction::Recovery(url) => url,
+                };
                 let _ = navigate(&sender, target.as_str());
                 Ok(())
             }));
@@ -3947,6 +3997,48 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
             preview_without_prior,
             CrashRecoveryAction::Reload(Url::parse(PRODUCTION_TARGET).unwrap())
         );
+    }
+
+    #[test]
+    fn unresponsive_renderer_preserves_main_window_taint_while_exited_renderer_clears_it() {
+        let preview =
+            Url::parse("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html")
+                .unwrap();
+        let app_url = Url::parse("https://alook.ai/c/room").unwrap();
+        let t0 = Instant::now();
+
+        let mut state = CrashRecoveryState::default();
+        let taint = crate::native_command_guard::MainWindowTaint::new();
+        taint.observe_page_load(&preview, false);
+        assert!(taint.is_tainted());
+
+        // Windows RENDER_PROCESS_UNRESPONSIVE leaves the live untrusted renderer running until
+        // async navigation commits, so sticky MAIN_WINDOW_TAINT MUST remain set.
+        let unresponsive = handle_process_terminated_with(
+            &mut state,
+            &taint,
+            t0,
+            Some(app_url.as_str()),
+            false,
+            true,
+            ProcessFailureKind::Unresponsive,
+        );
+        assert_eq!(unresponsive, CrashRecoveryAction::Reload(app_url.clone()));
+        assert!(taint.is_tainted());
+
+        // After RENDER_PROCESS_EXITED (outside the crash-loop window), the untrusted renderer
+        // is actually gone, so Reload recovery clears MAIN_WINDOW_TAINT cleanly.
+        let exited = handle_process_terminated_with(
+            &mut state,
+            &taint,
+            t0 + CRASH_LOOP_WINDOW + Duration::from_secs(1),
+            Some(app_url.as_str()),
+            false,
+            true,
+            ProcessFailureKind::Exited,
+        );
+        assert_eq!(exited, CrashRecoveryAction::Reload(app_url));
+        assert!(!taint.is_tainted());
     }
 
     #[test]

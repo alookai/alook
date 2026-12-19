@@ -24,6 +24,7 @@ describe("WS user broadcast and retired daemon endpoint", () => {
     const fakeUserId = `u_nonexistent_${randomUUID().slice(0, 8)}`
     const res = await fetch(`${DEV_WS_DO_URL}/broadcast/user/${fakeUserId}`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ type: "test.ping" }),
     })
     expect(res.status).toBe(200)
@@ -36,8 +37,9 @@ describe("WS user broadcast and retired daemon endpoint", () => {
 
     const res = await fetch(`${DEV_WS_DO_URL}/broadcast/daemon/retired-test-daemon`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ type: "daemon.tasks", tasks: [] }),
     })
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(405)
   })
 })

@@ -24,6 +24,7 @@ export type ConnectionState =
     targetUserId?: string
     authenticated: boolean
     authDeadlineMs?: number
+    clientIpKey?: string
     sessionId?: string
     sessionValidUntil?: number
     name?: string

@@ -50,6 +50,7 @@ import {
 } from "./user-session-refresh"
 
 const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
+const MAX_UNAUTHENTICATED_PER_IP = 4
 const USER_AUTH_TIMEOUT_MS = 10_000
 const MAX_UNAUTH_USER_FRAME_BYTES = 4_096
 const MAX_AUTH_USER_FRAME_BYTES = 65_536
@@ -273,18 +274,49 @@ export async function handleUserAuthAlarm(context: WsDurableContext): Promise<bo
 export function acceptUserWebSocket(
   context: WsDurableContext,
   targetUserId?: string,
+  clientIpKey?: string,
 ): Response {
   if (context.userAuthAlarm) context.userAuthAlarm.isUserDo = true
-  let unauthenticatedCount = 0
+  const normalizedIpKey = clientIpKey?.trim().slice(0, 64) || undefined
+  const unauthenticated: Array<{ ws: WebSocket; ipKey?: string; authDeadlineMs: number }> = []
+  const countByIp = new Map<string, number>()
   for (const ws of context.ctx.getWebSockets()) {
+    if (typeof ws.readyState === "number" && ws.readyState > 1) continue
     const state = ws.deserializeAttachment() as ConnectionState | null | undefined
-    if (state?.type === "user" && !state.authenticated) unauthenticatedCount += 1
+    if (state?.type !== "user" || state.authenticated) continue
+    const ipKey = state.clientIpKey
+    unauthenticated.push({
+      ws,
+      ipKey,
+      authDeadlineMs: typeof state.authDeadlineMs === "number" ? state.authDeadlineMs : 0,
+    })
+    if (ipKey) countByIp.set(ipKey, (countByIp.get(ipKey) ?? 0) + 1)
   }
-  if (unauthenticatedCount >= MAX_UNAUTHENTICATED_USER_SOCKETS) {
+  if (normalizedIpKey && (countByIp.get(normalizedIpKey) ?? 0) >= MAX_UNAUTHENTICATED_PER_IP) {
     return new Response("Too many unauthenticated connections", {
       status: 429,
       headers: { "Retry-After": "5" },
     })
+  }
+  while (unauthenticated.length >= MAX_UNAUTHENTICATED_USER_SOCKETS) {
+    let victimIdx = -1
+    let victimMultiSlot = false
+    for (let i = 0; i < unauthenticated.length; i += 1) {
+      const entry = unauthenticated[i]!
+      const multiSlot = Boolean(entry.ipKey && (countByIp.get(entry.ipKey) ?? 0) > 1)
+      if (
+        victimIdx === -1
+        || (multiSlot && !victimMultiSlot)
+        || (multiSlot === victimMultiSlot && entry.authDeadlineMs < unauthenticated[victimIdx]!.authDeadlineMs)
+      ) {
+        victimIdx = i
+        victimMultiSlot = multiSlot
+      }
+    }
+    const [victim] = unauthenticated.splice(victimIdx, 1)
+    if (!victim) break
+    if (victim.ipKey) countByIp.set(victim.ipKey, Math.max(0, (countByIp.get(victim.ipKey) ?? 1) - 1))
+    try { victim.ws.close(1008, "Pre-auth slot reclaimed") } catch { }
   }
 
   const pair = new WebSocketPair()
@@ -299,6 +331,7 @@ export function acceptUserWebSocket(
     targetUserId,
     authenticated: false,
     authDeadlineMs,
+    ...(normalizedIpKey ? { clientIpKey: normalizedIpKey } : {}),
   } as ConnectionState)
   retainBackground(context, scheduleUserAuthAlarm(context, authDeadlineMs))
 

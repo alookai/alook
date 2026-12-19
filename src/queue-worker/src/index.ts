@@ -1,4 +1,14 @@
-import { createLogger, mapWithConcurrency, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
+import {
+  createLogger,
+  guardInternalWorkerHttpRequest,
+  isJsonContentType,
+  mapWithConcurrency,
+  parseQueueTask,
+  parseQueueTaskBatch,
+  queueTaskIdentity,
+  readBoundedJsonRequest,
+} from "@alook/shared"
+import { withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
 import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
@@ -9,7 +19,28 @@ import { executeQueueTask } from "./task-handler"
 const log = createLogger({ service: "queue-worker" })
 const DEV_HTTP_MAX_ATTEMPTS = 3
 const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
+const DEV_HTTP_MAX_BODY_BYTES = 512 * 1024
+const DEV_HTTP_MAX_BATCH_TASKS = 100
 const QUEUE_BATCH_CONCURRENCY = 6
+
+function isDevHttpEnabled(env: Env): boolean {
+  const environment = env.ENVIRONMENT?.trim().toLowerCase()
+  if (environment === "production" || environment === "staging") return false
+  const nodeEnv = env.NODE_ENV ?? (typeof process !== "undefined" ? process.env?.NODE_ENV : undefined)
+  return nodeEnv === "development"
+}
+
+function withAuthEnv(env: Env): Env {
+  const token = env.ALOOK_INTERNAL_TOKEN?.trim()
+  if (!token || !env.WS_DO_WORKER) return env
+  return {
+    ...env,
+    WS_DO_WORKER: withInternalTokenFetcher(
+      env.WS_DO_WORKER as unknown as { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> },
+      token,
+    ) as unknown as Fetcher,
+  }
+}
 const DLQ_QUEUE_NAME = "alook-queue-dlq"
 const DLQ_MAX_PAYLOAD_CHARS = 16 * 1024
 
@@ -194,9 +225,10 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
+    const runtimeEnv = withAuthEnv(env)
     const botWakeTasks = botWakeEntries.map((e) => e.task)
     const botWakeBatchContext = botWakeTasks.length > 1
-      ? createUnreadWakeBatchContext(db, env, botWakeTasks, waitUntil ? { waitUntil } : undefined)
+      ? createUnreadWakeBatchContext(db, runtimeEnv, botWakeTasks, waitUntil ? { waitUntil } : undefined)
       : undefined
     const mobilePushCounts = new Map<string, number>()
     const mobilePushTasks = otherEntries
@@ -223,7 +255,7 @@ export default {
               ...(wakeCtx ? { botWakeBatchContext: wakeCtx } : {}),
             }
           : undefined
-        await (opts ? executeQueueTask(db, env, task, undefined, opts) : executeQueueTask(db, env, task))
+        await (opts ? executeQueueTask(db, runtimeEnv, task, undefined, opts) : executeQueueTask(db, runtimeEnv, task))
         msg.ack()
       } catch (err) {
         log.warn("queue_task_failed_retrying", {
@@ -256,13 +288,30 @@ export default {
       return Response.json({ status: "ok" })
     }
 
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405 })
+    if (!isDevHttpEnabled(env)) {
+      return new Response("not found", { status: 404 })
+    }
 
-    let body: unknown
-    try {
-      body = await request.json()
-    } catch {
+    const blocked = await guardInternalWorkerHttpRequest(request, {
+      internalToken: env.ALOOK_INTERNAL_TOKEN,
+    })
+    if (blocked) return blocked
+
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405 })
+    if (!isJsonContentType(request.headers.get("Content-Type"))) {
+      return new Response("Unsupported Media Type", { status: 415 })
+    }
+
+    const bounded = await readBoundedJsonRequest(request, DEV_HTTP_MAX_BODY_BYTES)
+    if (!bounded.ok) {
+      if (bounded.reason === "oversized") {
+        return new Response("payload too large", { status: 413 })
+      }
       return new Response("invalid json body", { status: 400 })
+    }
+    const body = bounded.value
+    if (Array.isArray(body) && body.length > DEV_HTTP_MAX_BATCH_TASKS) {
+      return new Response("batch too large", { status: 400 })
     }
 
     const parsed = parseQueueTaskBatch(body)
@@ -270,6 +319,7 @@ export default {
     if (parsed.tasks.length === 0) return new Response(null, { status: 202 })
 
     const db = createPrimaryDb(env.DB)
+    const runtimeEnv = withAuthEnv(env)
     const uniqueTasks = dedupeQueueTasks(parsed.tasks)
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const results = await mapWithConcurrency(
@@ -277,7 +327,7 @@ export default {
       QUEUE_BATCH_CONCURRENCY,
       async (task) => ({
         task,
-        resolved: await resolveDevHttpTask(db, env, task, waitUntil),
+        resolved: await resolveDevHttpTask(db, runtimeEnv, task, waitUntil),
       }),
     )
     const failed = results.filter((result) => !result.resolved).map((result) => result.task)

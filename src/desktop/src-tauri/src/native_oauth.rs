@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::native_command_guard::{
+    has_control_char, is_denied_redirect_path, MAX_PERCENT_DECODE_PASSES,
+};
+
 pub const ATTEMPT_TTL: u64 = 10 * 60 * 1000;
 const CANDIDATE_TTL: u64 = 2 * 60 * 1000;
 const MAX_CANDIDATES: usize = 8;
@@ -39,11 +43,11 @@ fn safe_candidate(value: &str) -> bool {
     value.starts_with('/')
         && !value.starts_with("//")
         && !value.contains(['\\', '#'])
-        && !value.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
+        && !has_control_char(value)
 }
 
 fn decode(value: &str) -> Option<String> {
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(value.len());
     let mut bytes = value.bytes();
     while let Some(b) = bytes.next() {
         if b == b'%' {
@@ -57,28 +61,74 @@ fn decode(value: &str) -> Option<String> {
     String::from_utf8(result).ok()
 }
 
+fn decode_valid_ascii_percent(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                let decoded = (hi * 16 + lo) as u8;
+                if decoded.is_ascii() {
+                    out.push(decoded);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_string())
+}
+
+fn safe_query(query: &str) -> bool {
+    if query.contains(['\\', '#']) || has_control_char(query) {
+        return false;
+    }
+    let mut current = query.to_string();
+    for depth in 0..=MAX_PERCENT_DECODE_PASSES {
+        let next = match decode(&current) {
+            Some(decoded) => decoded,
+            None if depth == 0 => return false,
+            None => decode_valid_ascii_percent(&current),
+        };
+        if next == current {
+            return true;
+        }
+        if next.contains(['\\', '#']) || has_control_char(&next) {
+            return false;
+        }
+        current = next;
+    }
+    false
+}
+
 pub fn safe_redirect(value: &str) -> bool {
     if value.len() > 2048 || !safe_candidate(value) {
         return false;
     }
-    let mut current = value.to_string();
-    for depth in 0..8 {
-        let Some(next) = decode(&current) else {
-            return depth > 0;
-        };
-        if next == current {
-            break;
-        }
-        if !safe_candidate(&next) {
-            return false;
-        }
-        current = next;
-        if depth == 7 {
+    let (raw_path, raw_query) = match value.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (value, None),
+    };
+    if !safe_candidate(raw_path) || is_denied_redirect_path(raw_path) {
+        return false;
+    }
+    if let Some(query) = raw_query {
+        if !safe_query(query) {
             return false;
         }
     }
     let base = url::Url::parse("https://alook.invalid").unwrap();
-    base.join(value).is_ok_and(|u| u.origin() == base.origin())
+    base.join(value).is_ok_and(|u| {
+        u.origin() == base.origin()
+            && safe_candidate(u.path())
+            && !is_denied_redirect_path(u.path())
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -479,7 +529,16 @@ mod tests {
     }
     #[test]
     fn redirects_match_the_shared_nested_decode_contract() {
-        for path in ["/c/me", "/c/me?tab=hello%20world", "/c?x=%25", "/%E2%82%AC"] {
+        for path in [
+            "/c",
+            "/c/me",
+            "/settings",
+            "/c/me?tab=hello%20world",
+            "/c/me?next=%2Fpricing",
+            "/c?x=%25",
+            "/%E2%82%AC",
+            "/c/%2525256de",
+        ] {
             assert!(safe_redirect(path), "{path}");
         }
         for path in [
@@ -489,9 +548,27 @@ mod tests {
             "/a#b",
             "/%5cevil",
             "/%252f%252fevil",
+            "/%252f%252fevil.com%ZZ",
+            "/%252f%252fevil.com%25ZZ",
+            "/%2520%25ZZ",
+            "/c/%252525256de",
+            "/c/preview",
+            "/c/preview/channels/c1/attachments/a1?preview=html",
+            "/c/%70review/channels/c1",
+            "/p",
+            "/p/abc",
+            "/api",
+            "/api/community/servers",
+            "/auth/native",
+            "/auth/native/start?attempt=abc",
             "/x\n",
             "/%00",
+            "/%2500",
             "/%zz",
+            "/c?x=%ZZ",
+            "/c?x=%255c",
+            "/c?x=%2523",
+            "/c?x=%2500",
         ] {
             assert!(!safe_redirect(path), "{path}");
         }

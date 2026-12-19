@@ -102,7 +102,7 @@ describe("ws-do router", () => {
   describe("broadcast route", () => {
     it("does not route retired daemon broadcasts", async () => {
       const res = await handler.fetch(new Request("http://localhost/broadcast/daemon/retired", { method: "POST", body: "{}" }), env as any)
-      expect(res.status).toBe(400)
+      expect(res.status).toBe(405)
       expect(doMock.idFromName).not.toHaveBeenCalled()
     })
 

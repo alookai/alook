@@ -128,6 +128,28 @@ describe("thin edge Worker runtime", () => {
     expect(fetchedPaths.every((p) => !p.endsWith(".html"))).toBe(true)
   })
 
+  it.each([
+    "/c/invite/..%2F..%2Fservers%2Fs1%2Finvites%23?autojoin=1",
+    "/c/invite/foo%2Fbar",
+    "/c/invite/foo%5Cbar",
+    "/c/invite/bad.token",
+    "/c/invite/short",
+    `/c/invite/${"a".repeat(65)}`,
+  ])("returns 404 without serving invite-shell for invalid or traversal invite path %s", async (path) => {
+    const assets = makeAssets({
+      "/c/invite-shell": "<main>invite</main>",
+      "/404": "<main>404</main>",
+    })
+    const response = await handler.fetch!(
+      new Request(`https://alook.ai${path}`),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(response.status).toBe(404)
+    const fetchedPaths = vi.mocked(assets.fetch).mock.calls.map(([req]) => new URL((req as Request).url).pathname)
+    expect(fetchedPaths).toEqual(["/404"])
+  })
+
   it("merges live BLOG_WORKER discovery into /sitemap.xml and /llms.txt and fails closed with 503", async () => {
     const manifest = {
       version: 1,

@@ -1,5 +1,5 @@
 import { homedir } from "os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -64,6 +64,21 @@ export {
   type RunningDaemon,
 } from "./daemon-types.js";
 
+const SAFE_AGENT_WORKDIR_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+export function resolveAgentWorkdir(workingDirectoryBase: string, agentId: string): string {
+  if (!SAFE_AGENT_WORKDIR_SEGMENT_RE.test(agentId) || /^\.+$/.test(agentId)) {
+    throw new Error(`Invalid agentId for working directory: ${JSON.stringify(agentId)}`);
+  }
+  const base = resolve(workingDirectoryBase);
+  const target = resolve(base, agentId);
+  const basePrefix = base.endsWith(sep) ? base : `${base}${sep}`;
+  if (!target.startsWith(basePrefix)) {
+    throw new Error(`Resolved agent working directory escapes base: ${JSON.stringify(agentId)}`);
+  }
+  return join(workingDirectoryBase, agentId);
+}
+
 export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDaemon> {
   const log = opts.logger ?? createLogger({ header: "@alook/daemon" });
   const recentContextSdk = createBuiltinAgentDriverSdk();
@@ -72,7 +87,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   );
   const fallbackBase = (process.env.ALOOK_PROJECT_ROOT || `${homedir()}/.alook`) + "/daemon";
   const workingDirectoryBase = opts.workingDirectoryBase ?? fallbackBase;
-  const workdirFor = (agentId: string) => `${workingDirectoryBase}/${agentId}`;
+  const workdirFor = (agentId: string) => resolveAgentWorkdir(workingDirectoryBase, agentId);
 
   let stopping = false;
   const stopAbort = new AbortController();

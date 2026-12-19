@@ -4,6 +4,7 @@ export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
 export * from "./community/meme";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
+export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
 export {
   isUserWsConnectionPing,
   isUserWsConnectionPong,
@@ -637,7 +638,7 @@ export { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRA
 export * from "./community/resources";
 export * from "./models/runtime-models-contract";
 
-export { readBoundedJsonRequest } from "./http-json";
+export { readBoundedJsonRequest, readBoundedTextRequest } from "./http-json";
 export { channelReorderRequestSchema, type ChannelCategoryMove } from "./community/channel-order";
 
 export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./community/platform";

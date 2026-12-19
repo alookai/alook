@@ -22,7 +22,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
-const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[^/]+\/?$/
+const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[A-Za-z0-9_-]{6,64}\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
 const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/"] as const
 

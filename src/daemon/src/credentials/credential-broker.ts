@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
+import { sanitizePathSegment } from "../util/security.js";
 
 /** A capability token gating which actions a voucher may perform. */
 export type Capability = string;
@@ -65,10 +66,6 @@ function randomVoucher(prefix: string): string {
   return prefix + crypto.randomBytes(32).toString("base64url");
 }
 
-function sanitizeIdSegment(id: string): string {
-  return id.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
-}
-
 export function stripTrailingSlashes(value: string): string {
   let end = value.length;
   while (end > 0 && value[end - 1] === "/") end -= 1;
@@ -124,11 +121,11 @@ export class CredentialBroker {
     if (!runnerKey) throw new Error("CredentialBroker.mint: runnerKey is required (per-agent tier-2 credential)");
     const voucher = randomVoucher(this.voucherPrefix);
     ensurePrivateDir(this.voucherDir, VOUCHER_DIR_OPTS);
-    const dir = path.join(this.voucherDir, sanitizeIdSegment(agentId));
+    const dir = path.join(this.voucherDir, sanitizePathSegment(agentId, "identifier"));
     ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
     const voucherFile = path.join(
       dir,
-      `${sanitizeIdSegment(launchId)}-${crypto.randomBytes(6).toString("hex")}.token`,
+      `${sanitizePathSegment(launchId, "identifier")}-${crypto.randomBytes(6).toString("hex")}.token`,
     );
     writeVoucherFileStrict(voucherFile, voucher);
 
@@ -150,7 +147,7 @@ export class CredentialBroker {
   ): VoucherRegistration {
     if (!runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
     const voucher = randomVoucher(this.voucherPrefix);
-    const launchId = `clone-${sanitizeIdSegment(cloneHandle)}-${crypto.randomBytes(4).toString("hex")}`;
+    const launchId = `clone-${sanitizePathSegment(cloneHandle, "identifier")}-${crypto.randomBytes(4).toString("hex")}`;
     // Keep each clone voucher in its own isolated directory outside `<voucherDir>/<agentId>`
     // so `dirname(ALOOK_PROXY_TOKEN_FILE)` never exposes the main bot's or other bots' vouchers.
     const cloneRootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-clones`);
@@ -179,7 +176,7 @@ export class CredentialBroker {
   mintWorkThread(channelId: string, machineKey: string): VoucherRegistration {
     if (!machineKey) throw new Error("CredentialBroker.mintWorkThread: machineKey is required");
     const voucher = randomVoucher(this.voucherPrefix);
-    const launchId = `work-${sanitizeIdSegment(channelId)}-${crypto.randomBytes(4).toString("hex")}`;
+    const launchId = `work-${sanitizePathSegment(channelId, "identifier")}-${crypto.randomBytes(4).toString("hex")}`;
     const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
     ensurePrivateDir(rootDir, VOUCHER_DIR_OPTS);
     const dir = path.join(rootDir, launchId);
@@ -250,7 +247,7 @@ export class CredentialBroker {
       if (reg.workThread?.channelId === channelId && this.revoke(voucher)) n++;
     }
     const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
-    const prefix = `work-${sanitizeIdSegment(channelId)}-`;
+    const prefix = `work-${sanitizePathSegment(channelId, "identifier")}-`;
     try {
       for (const entry of fs.readdirSync(rootDir)) {
         if (!entry.startsWith(prefix)) continue;

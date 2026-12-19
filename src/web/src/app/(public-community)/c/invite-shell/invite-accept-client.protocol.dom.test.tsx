@@ -111,4 +111,15 @@ describe("actual public invite join caller", () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
     expect(mocks.push).not.toHaveBeenCalled()
   })
+
+  it("rejects non-invite /info JSON shapes safely and URL-encodes the token on requests", async () => {
+    mocks.autojoin = true
+    const fetchMock = vi.fn().mockResolvedValueOnce(current({ invites: [{ id: "inv-1" }] }))
+    vi.stubGlobal("fetch", fetchMock)
+    render(<InviteAcceptClient token="../servers/s1/invites#" />)
+    await waitFor(() => expect(screen.getByText("This invite isn't working")).toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/community/invites/..%2Fservers%2Fs1%2Finvites%23/info")
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
 })

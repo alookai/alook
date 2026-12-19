@@ -206,4 +206,35 @@ describe("ws-do workerd runtime", () => {
     expect(bulk.status).toBe(200)
     await expect(bulk.json()).resolves.toEqual({ sent: 0 })
   })
+
+  it("allows N-1 headerless bodyless POSTs to machine control routes in workerd while still rejecting text/plain and Origin", async () => {
+    const id = crypto.randomUUID()
+    for (const path of [
+      `/community-machine/do-${id}/force-close`,
+      `/community-machine/by-id/mach-${id}/forward-stop`,
+      `/community-machine/by-id/mach-${id}/forward-refresh`,
+      `/community-machine/by-id/mach-${id}/forward-update`,
+    ]) {
+      const res = await worker.fetch(new Request(`https://worker.test${path}`, { method: "POST" }))
+      expect(res.status).not.toBe(415)
+      expect(res.status).toBe(200)
+    }
+
+    const wrongType = await worker.fetch(new Request(`https://worker.test/broadcast/user/u-${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ type: "runtime.ping" }),
+    }))
+    expect(wrongType.status).toBe(415)
+
+    const crossOrigin = await worker.fetch(new Request(`https://worker.test/broadcast/user/u-${id}`, {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ type: "runtime.ping" }),
+    }))
+    expect(crossOrigin.status).toBe(403)
+  })
 })

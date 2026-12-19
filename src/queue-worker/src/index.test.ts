@@ -59,9 +59,13 @@ function makeMessage(body: unknown) {
   return { body, ack: vi.fn(), retry: vi.fn() }
 }
 
-function request(method: string, body?: unknown) {
+function request(method: string, body?: unknown, headers?: Record<string, string>) {
   return new Request("http://internal/", {
     method,
+    headers: {
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 }
@@ -299,7 +303,7 @@ describe("queue-worker queue consumer", () => {
 describe("queue-worker development HTTP entrypoint", () => {
   const primarySession = { session: "first-primary" }
   const mockWithSession = vi.fn(() => primarySession)
-  const env = { DB: { withSession: mockWithSession } } as unknown as Env
+  const env = { DB: { withSession: mockWithSession }, NODE_ENV: "development" } as unknown as Env
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -414,8 +418,85 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect((await handler.fetch!(request("GET"), env)).status).toBe(405)
     expect((await handler.fetch!(new Request("http://internal/", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: "not-json",
     }), env)).status).toBe(400)
+  })
+
+  it("enforces prod 404 guard, internal HTTP guard wiring, and payload caps", async () => {
+    for (const nonDevEnv of [
+      { DB: { withSession: mockWithSession }, NODE_ENV: "production" },
+      { DB: { withSession: mockWithSession } },
+      { DB: { withSession: mockWithSession }, NODE_ENV: "development", ENVIRONMENT: "production" },
+    ] as unknown as Env[]) {
+      expect((await handler.fetch!(new Request("http://internal/health"), nonDevEnv)).status).toBe(200)
+      expect((await handler.fetch!(request("POST", [botWake]), nonDevEnv)).status).toBe(404)
+      expect((await handler.fetch!(new Request("http://internal/deliver", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify([botWake]),
+      }), nonDevEnv)).status).toBe(404)
+    }
+
+    const tokenEnv = {
+      DB: { withSession: mockWithSession },
+      NODE_ENV: "development",
+      ALOOK_INTERNAL_TOKEN: "queue-secret",
+    } as unknown as Env
+    const auth = { Authorization: "Bearer queue-secret" }
+
+    expect((await handler.fetch!(request("POST", [botWake], { Origin: "https://evil.example", ...auth }), tokenEnv)).status).toBe(403)
+    expect((await handler.fetch!(request("POST", [botWake], { "Content-Type": "text/plain", ...auth }), tokenEnv)).status).toBe(415)
+    expect((await handler.fetch!(request("POST", [botWake]), tokenEnv)).status).toBe(401)
+    expect((await handler.fetch!(request("POST", [{ ...botWake, messageId: "m".repeat(520 * 1024) }], auth), tokenEnv)).status).toBe(413)
+    expect((await handler.fetch!(request("POST", Array.from({ length: 101 }, (_, idx) => ({ ...botWake, botUserId: `bot-${idx}` })), auth), tokenEnv)).status).toBe(400)
+    expect(mockExecuteQueueTask).not.toHaveBeenCalled()
+
+    expect((await handler.fetch!(request("POST", [botWake], auth), tokenEnv)).status).toBe(202)
+    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(1)
+  })
+
+  it("propagates ALOOK_INTERNAL_TOKEN on WS_DO_WORKER.fetch for both queue() and dev fetch() (P0-2)", async () => {
+    const { guardInternalWorkerHttpRequest } = await import("@alook/shared")
+    const wsDoFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const blocked = await guardInternalWorkerHttpRequest(req, {
+        internalToken: "shared-internal-secret",
+        requireJson: true,
+      })
+      if (blocked) return blocked
+      return Response.json({ sent: 1 })
+    })
+    const authedEnv = {
+      DB: { withSession: mockWithSession },
+      NODE_ENV: "development",
+      ALOOK_INTERNAL_TOKEN: "shared-internal-secret",
+      WS_DO_WORKER: { fetch: wsDoFetch },
+    } as unknown as Env
+
+    mockExecuteQueueTask.mockImplementation(async (_db, passedEnv) => {
+      const res = await (passedEnv as Env).WS_DO_WORKER.fetch("http://internal/internal/broadcast-bot-audit-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ok: true }),
+      })
+      expect(res.status).toBe(200)
+    })
+
+    const msg = makeMessage(botWake)
+    await handler.queue({ messages: [msg] } as never, authedEnv)
+    expect(msg.ack).toHaveBeenCalledTimes(1)
+
+    const httpRes = await handler.fetch!(
+      request("POST", [botWake], { Authorization: "Bearer shared-internal-secret" }),
+      authedEnv,
+    )
+    expect(httpRes.status).toBe(202)
+    expect(wsDoFetch).toHaveBeenCalledTimes(2)
+    for (const call of wsDoFetch.mock.calls) {
+      const headers = new Headers((call[1] as RequestInit | undefined)?.headers)
+      expect(headers.get("Authorization")).toBe("Bearer shared-internal-secret")
+    }
   })
 
   it("caps dev HTTP batch execution concurrency at six", async () => {

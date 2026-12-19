@@ -144,6 +144,8 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
         ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/wt_other_99", content: { text: "no" } })],
         ["/api/community/channels/resolve/messages?ref=/.work/wt_other_99", JSON.stringify({ channel: "/.work/wt_other_99", content: { text: "no" } })],
+        ["/api/community/channels/resolve/messages?ref=/Alook%235620/general&ref=/.work/wt_other_99", JSON.stringify({ content: { text: "no" } })],
+        ["/api/community/channels/resolve/messages?Ref=/.work/wt_other_99", JSON.stringify({ content: { text: "no" } })],
       ] as const) {
         const res = await fetch(`${proxy.url}${endpoint}`, {
           method: "POST",

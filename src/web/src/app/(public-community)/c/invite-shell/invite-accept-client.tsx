@@ -4,6 +4,7 @@ import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
 import { useQuery, useMutation } from "@tanstack/react-query"
+import { z } from "zod"
 import { useAutoReloadBlocker, useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
 import { PublicQueryProvider, applicationKey, runApplicationRequest } from "@/lib/application-owner"
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
@@ -32,16 +33,25 @@ import {
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
 
-type InviteInfo = {
-  serverId: string
-  serverName: string
-  serverIcon: string | null
-  serverDescription: string
-  serverTheme?: string | null
-  memberCount: number
-  memberPreview: { id: string; avatar: string }[]
-  inviter: { id: string; name: string; avatar: string } | null
-}
+const inviteInfoSchema = z.object({
+  serverId: z.string().min(1),
+  serverName: z.string(),
+  serverIcon: z.string().nullable(),
+  serverDescription: z.string(),
+  serverTheme: z.string().nullable().optional(),
+  memberCount: z.number().int().nonnegative(),
+  memberPreview: z.array(z.object({
+    id: z.string(),
+    avatar: z.string(),
+    avatarVersion: z.number().optional(),
+  })),
+  inviter: z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar: z.string(),
+    avatarVersion: z.number().optional(),
+  }).nullable(),
+})
 
 // The invite is dead (revoked / expired / used up) vs. merely unreachable. A
 // 404/410 is a definitively-gone link — worth its own "this has expired" copy
@@ -70,10 +80,16 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const canJoin = owner.userId !== "__pending__"
   useAutoReloadCleanlinessProbe()
   useEffect(() => { void captureProductAnalytics({ event: "invitation_link_visit", token }) }, [token])
+  const encodedToken = encodeURIComponent(token)
   const query = useQuery({ queryKey: applicationKey(owner, "community-invite", token), retry: false,
-    queryFn: ({ signal }) => runApplicationRequest(owner, (options) => apiFetch<InviteInfo>(`/api/community/invites/${token}/info`, {
-      ...options, onUnauthorized: async () => { options.assertActive?.(); return false },
-    }), signal),
+    queryFn: ({ signal }) => runApplicationRequest(owner, async (options) => {
+      const raw = await apiFetch<unknown>(`/api/community/invites/${encodedToken}/info`, {
+        ...options, onUnauthorized: async () => { options.assertActive?.(); return false },
+      })
+      const parsed = inviteInfoSchema.safeParse(raw)
+      if (!parsed.success) throw new CommunityResourceError(parsed.error, 200)
+      return parsed.data
+    }, signal),
   })
   const info = query.data
   const loading = query.isPending
@@ -102,7 +118,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     mutationFn: async (original: ReturnType<typeof source.capture>) => {
       original.assert()
       try {
-        const res = await fetch(`/api/community/invites/${token}/join`, {
+        const res = await fetch(`/api/community/invites/${encodedToken}/join`, {
           signal: original.signal,
           method: "POST", credentials: "include", headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
         })
@@ -138,7 +154,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       const result = await mutateJoin(original)
       original.assert()
       if (result.kind === "sign-in") {
-        const returnTo = `/c/invite/${token}?autojoin=1`
+        const returnTo = `/c/invite/${encodedToken}?autojoin=1`
         router.push(`/sign-in?redirect=${encodeURIComponent(returnTo)}`)
         return
       }
@@ -148,7 +164,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       try { original.assert() } catch { return }
       if (!(error instanceof DOMException && error.name === "AbortError")) toast(error instanceof Error ? error.message : "Couldn't join the server — try the invite again")
     }
-  }, [source, mutateJoin, router, token, canJoin, autojoinIntent])
+  }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"
   useEffect(() => {
     if (autojoin && info && canJoin && !autojoinIntent.get()) {

@@ -1,12 +1,10 @@
 import {
   createLogger,
-  DEV_EMAIL_WORKER_URL,
   resolveEnvRateLimitPolicy,
-  resolveMode,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { sendEmailWorkerOtp, type ApiEmailWorkerEnv } from "./email-worker-client"
 import { checkRateLimit, type ApiRateLimitEnv } from "./rate-limit"
-import type { ApiFetcherLike } from "./ws-do-client"
 
 const log = createLogger({ service: "api-account-deletion-challenge" })
 
@@ -15,10 +13,7 @@ const ACCOUNT_DELETION_OTP_MAX_ATTEMPTS = 3
 
 type RandomValues = (array: Uint32Array) => Uint32Array
 
-export interface ApiDeletionChallengeEnv extends ApiRateLimitEnv {
-  EMAIL_WORKER?: ApiFetcherLike
-  DEV_EMAIL_WORKER_URL?: string
-  NODE_ENV?: string
+export interface ApiDeletionChallengeEnv extends ApiRateLimitEnv, ApiEmailWorkerEnv {
   AUTH_OTP_RATE_LIMIT_MAX?: string
   AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
 }
@@ -70,28 +65,11 @@ async function sendAccountDeletionOtpEmail(
   env: ApiDeletionChallengeEnv,
   input: { email: string; otp: string },
 ): Promise<void> {
-  const fetchOptions: RequestInit = {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      to: input.email,
-      subject: "Your Alook account deletion code",
-      html: renderAccountDeletionOtpEmail(input.otp),
-    }),
-  }
-  const devUrl = env.DEV_EMAIL_WORKER_URL || DEV_EMAIL_WORKER_URL
-  let response: Response
-  if (env.EMAIL_WORKER) {
-    try {
-      response = await env.EMAIL_WORKER.fetch("http://internal/send/otp", fetchOptions)
-    } catch {
-      response = await fetch(`${devUrl}/send/otp`, fetchOptions)
-    }
-  } else if (resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV }) !== "production") {
-    response = await fetch(`${devUrl}/send/otp`, fetchOptions)
-  } else {
-    throw new Error("EMAIL_WORKER binding is unavailable")
-  }
+  const response = await sendEmailWorkerOtp(env, {
+    to: input.email,
+    subject: "Your Alook account deletion code",
+    html: renderAccountDeletionOtpEmail(input.otp),
+  })
   if (!response.ok) {
     const errorBody = await response.text()
     log.error("account_deletion_otp_email_failed", { status: response.status })

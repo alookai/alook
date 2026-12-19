@@ -720,7 +720,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       await expect(timeoutRes.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
       expect(handler).toHaveBeenCalledTimes(1)
 
-      // 5) Configured + APP_REVIEW_EMAIL -> exempt ONLY for type="sign-in", NOT for forget-password
+      // 5) Configured + APP_REVIEW_EMAIL -> exempt ONLY for type="sign-in", NOT for email-verification
       fetchSpy.mockClear()
       const reviewRes = await app.request(
         "https://alook.ai/api/auth/email-otp/send-verification-otp",
@@ -735,20 +735,20 @@ describe("auth, native OAuth, and ws/token routes", () => {
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(handler).toHaveBeenCalledTimes(2)
 
-      const reviewForgetRes = await app.request(
+      const reviewVerifyRes = await app.request(
         "https://alook.ai/api/auth/email-otp/send-verification-otp",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "review@alook.ai", type: "forget-password" }),
+          body: JSON.stringify({ email: "review@alook.ai", type: "email-verification" }),
         },
         turnstileEnv,
       )
-      expect(reviewForgetRes.status).toBe(400)
-      await expect(reviewForgetRes.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
+      expect(reviewVerifyRes.status).toBe(400)
+      await expect(reviewVerifyRes.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
       expect(handler).toHaveBeenCalledTimes(2)
 
-      // 5b) Unused password-reset OTP routes -> 404 in prod, gated by Turnstile in dev
+      // 5b) Unused password-reset OTP routes & send-verification-otp type="forget-password" -> 404 in prod, allowed in dev
       for (const path of [
         "/api/auth/email-otp/request-password-reset",
         "/api/auth/forget-password/email-otp",
@@ -776,7 +776,93 @@ describe("auth, native OAuth, and ws/token routes", () => {
         expect(devGated.status, path).toBe(400)
         await expect(devGated.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
       }
-      expect(handler).toHaveBeenCalledTimes(2)
+
+      const prodForgetSend = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alice@gmail.com", type: "forget-password" }),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(prodForgetSend.status).toBe(404)
+
+      const prodForgetFormSend = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "email=victim%40gmail.com&type=forget-password",
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(prodForgetFormSend.status).toBe(404)
+
+      const prodForgetDupFormSend = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "email=victim%40gmail.com&type=sign-in&type=forget-password",
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(prodForgetDupFormSend.status).toBe(404)
+
+      // Oversized chunked form-urlencoded body without Content-Length is rejected with 413 via bounded stream reader
+      const oversizedFormStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`email=a@gmail.com&pad=${"x".repeat(5000)}`))
+          controller.close()
+        },
+      })
+      const oversizedFormRes = await app.request(
+        new Request("https://alook.ai/api/auth/email-otp/send-verification-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: oversizedFormStream,
+          duplex: "half",
+        } as RequestInit),
+        undefined,
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(oversizedFormRes.status).toBe(413)
+
+      const devForgetSend = await app.request(
+        "https://alook.ai/api/auth/email-otp/send-verification-otp",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "review@alook.ai", type: "forget-password" }),
+        },
+        { ...turnstileEnv, NODE_ENV: "development" },
+      )
+      expect(devForgetSend.status).toBe(400)
+      await expect(devForgetSend.json()).resolves.toMatchObject({ code: "TURNSTILE_REQUIRED" })
+
+      const prodResetOtp = await app.request(
+        "https://alook.ai/api/auth/email-otp/reset-password",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alice@gmail.com", otp: "123456", password: "new-password-123" }),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(prodResetOtp.status).toBe(404)
+
+      const devResetOtp = await app.request(
+        "https://alook.ai/api/auth/email-otp/reset-password",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alice@gmail.com", otp: "123456", password: "new-password-123" }),
+        },
+        { ...testEnv, NODE_ENV: "development" },
+      )
+      expect(devResetOtp.status).toBe(200)
+      expect(handler).toHaveBeenCalledTimes(3)
 
       // 6) Configured + native OAuth route -> NOT gated by Turnstile
       mockRegisterAttempt.mockResolvedValueOnce(undefined)
@@ -821,7 +907,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
         expect(unconfiguredRes.status).toBe(200)
       }
       expect(fetchSpy).not.toHaveBeenCalled()
-      expect(handler).toHaveBeenCalledTimes(5)
+      expect(handler).toHaveBeenCalledTimes(6)
 
       // 8) Oversized OTP body (> 4096 bytes) rejected with 413 EVEN when Turnstile is unconfigured
       const oversizedBodyRes = await app.request(
@@ -835,7 +921,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       )
       expect(oversizedBodyRes.status).toBe(413)
       await expect(oversizedBodyRes.json()).resolves.toMatchObject({ code: "PAYLOAD_TOO_LARGE" })
-      expect(handler).toHaveBeenCalledTimes(5)
+      expect(handler).toHaveBeenCalledTimes(6)
     } finally {
       fetchSpy.mockRestore()
     }

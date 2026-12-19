@@ -20,6 +20,7 @@ export interface ApiQueueEnv {
   TASK_QUEUE?: Queue
   QUEUE_WORKER?: ApiFetcherLike
   DEV_QUEUE_WORKER_URL?: string
+  ALOOK_INTERNAL_TOKEN?: string
 }
 
 function isExactFailedCandidate(value: unknown): value is AlookQueueTask {
@@ -57,7 +58,12 @@ function createDevHttpQueueTransport(env: ApiQueueEnv): ApiQueueTransport {
           headers: { "content-type": "application/json" },
           body: JSON.stringify(tasks),
         },
-        { logPrefix: "queue_transport", log, label: `${tasks.length}_tasks` },
+        {
+          logPrefix: "queue_transport",
+          log,
+          label: `${tasks.length}_tasks`,
+          internalToken: env.ALOOK_INTERNAL_TOKEN,
+        },
       )
       if (res.status === 207) {
         let body: unknown

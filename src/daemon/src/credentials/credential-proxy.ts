@@ -233,7 +233,7 @@ export async function startCredentialProxy(
           matched?.spec.id === "channels.messages.send"
           && (
             (pathChannelId && pathChannelId !== "resolve" && pathChannelId === reg.workThread.channelId)
-            || isWorkThreadRef(requestUrl.searchParams.get("ref"))
+            || [...requestUrl.searchParams.entries()].some(([k, v]) => k.toLowerCase() === "ref" && isWorkThreadRef(v))
           )
         ) {
           writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);

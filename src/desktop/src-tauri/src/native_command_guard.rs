@@ -46,6 +46,11 @@ pub(crate) fn is_main_window_tainted() -> bool {
     MAIN_WINDOW_TAINT.is_tainted()
 }
 
+#[cfg(any(not(target_os = "android"), test))]
+pub(crate) fn main_window_taint() -> &'static MainWindowTaint {
+    &MAIN_WINDOW_TAINT
+}
+
 pub(crate) fn clear_main_window_taint() {
     MAIN_WINDOW_TAINT.clear();
 }
@@ -126,13 +131,22 @@ fn is_denied_normalized_navigation_path(path: &str) -> bool {
     matches_path_segment(path, "/c/preview") || matches_path_segment(path, "/p")
 }
 
-const MAX_PERCENT_DECODE_PASSES: usize = 4;
+fn is_denied_normalized_redirect_path(path: &str) -> bool {
+    is_denied_normalized_content_path(path) || matches_path_segment(path, "/auth/native")
+}
+
+pub(crate) const MAX_PERCENT_DECODE_PASSES: usize = 4;
+
+pub(crate) fn has_control_char(value: &str) -> bool {
+    value.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
+}
 
 fn has_denied_path(raw_path: &str, predicate: fn(&str) -> bool) -> bool {
     let mut current = raw_path.to_owned();
     for _ in 0..=MAX_PERCENT_DECODE_PASSES {
         let normalized = collapse_slashes_and_lower(&current);
         if has_encoded_separator_or_dot(&normalized)
+            || has_control_char(&normalized)
             || normalized.contains("/..")
             || normalized.contains("/./")
             || normalized.ends_with("/.")
@@ -157,6 +171,10 @@ pub(crate) fn is_denied_content_path(raw_path: &str) -> bool {
 
 pub(crate) fn is_denied_navigation_path(raw_path: &str) -> bool {
     has_denied_path(raw_path, is_denied_normalized_navigation_path)
+}
+
+pub(crate) fn is_denied_redirect_path(raw_path: &str) -> bool {
+    has_denied_path(raw_path, is_denied_normalized_redirect_path)
 }
 
 pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {

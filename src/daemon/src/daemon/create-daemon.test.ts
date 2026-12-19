@@ -20,6 +20,7 @@ import {
   createRuntimeRawLineTap,
   deriveAuditLogSubcommand,
   parseRuntimeRawTraceAgentIds,
+  resolveAgentWorkdir,
 } from "./create-daemon";
 import {
   AgentProcessManager,
@@ -5864,6 +5865,15 @@ describe("createDaemon — follow hydration", () => {
       await daemonA2?.stop();
       vi.useRealTimers();
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("resolveAgentWorkdir rejects path traversal, separators, dots, and NUL bytes while preserving safe bot IDs", () => {
+    const base = "/tmp/alook-daemon-base";
+    expect(resolveAgentWorkdir(base, "bot_1")).toBe(join(base, "bot_1"));
+    expect(resolveAgentWorkdir(base, "bot-abc.2")).toBe(join(base, "bot-abc.2"));
+    for (const bad of ["", ".", "..", "...", "../escape", "a/b", "a\\b", "bot\0id", "bot id"]) {
+      expect(() => resolveAgentWorkdir(base, bad), `agentId=${JSON.stringify(bad)}`).toThrow(/invalid agentId/i);
     }
   });
 });

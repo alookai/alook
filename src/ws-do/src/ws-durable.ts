@@ -85,6 +85,24 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
 
+    if (request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      // Community-machine connections carry `Authorization: Bearer cmk_...`.
+      // The router named this DO from `sha256(bearer).slice(0,32)` without
+      // hitting D1; the DO is the source of truth and runs the ONE D1 lookup
+      // by full 64-hex hash on first accept, then caches identity in
+      // ctx.storage for the rest of the connection's life.
+      const authHeader = request.headers.get("Authorization")
+      if (authHeader?.startsWith("Bearer cmk_")) {
+        return acceptCommunityMachineWebSocket(this.domainContext(), authHeader.slice(7).trim())
+      }
+
+      return acceptUserWebSocket(
+        this.domainContext(),
+        url.searchParams.get("userId") ?? undefined,
+        request.headers.get("X-Alook-Client-Ip-Key") ?? undefined,
+      )
+    }
+
     const roomResponse = await handleScopeRoomFetch(this.domainContext(), request, url)
     if (roomResponse) return roomResponse
 
@@ -104,24 +122,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
     )
     if (machineResponse) return machineResponse
 
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected WebSocket", { status: 426 })
-    }
-
-    // Community-machine connections carry `Authorization: Bearer cmk_...`.
-    // The router named this DO from `sha256(bearer).slice(0,32)` without
-    // hitting D1; the DO is the source of truth and runs the ONE D1 lookup
-    // by full 64-hex hash on first accept, then caches identity in
-    // ctx.storage for the rest of the connection's life.
-    const authHeader = request.headers.get("Authorization")
-    if (authHeader?.startsWith("Bearer cmk_")) {
-      return acceptCommunityMachineWebSocket(this.domainContext(), authHeader.slice(7).trim())
-    }
-
-    return acceptUserWebSocket(
-      this.domainContext(),
-      url.searchParams.get("userId") ?? undefined,
-    )
+    return new Response("Expected WebSocket", { status: 426 })
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

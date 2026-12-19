@@ -11,9 +11,11 @@ export async function handleOwnerSchedule({ request, env, url }: RouterContext):
   const doId = env.OWNER_SCHEDULE_DO.idFromName(`owner-schedule:${ownerUserId}`)
   const stub = env.OWNER_SCHEDULE_DO.get(doId)
   const targetUrl = new URL(`http://internal${innerPath}${url.search}`)
+  const headers = new Headers(request.headers)
+  headers.set("X-Alook-Schedule-Owner", ownerUserId)
   const init: RequestInit = {
     method: request.method,
-    headers: request.headers,
+    headers,
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     init.body = await request.text()

@@ -6,18 +6,12 @@ import { SignupTracker } from "@/components/runtime/signup-tracker"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { InviteAcceptClient } from "./invite-accept-client"
 
-const INVITE_PATH_PATTERN = /^\/c\/invite\/([^/]+)\/?$/
+const INVITE_PATH_PATTERN = /^\/c\/invite\/([A-Za-z0-9_-]{6,64})\/?$/
 
 function parseInviteTokenFromPathname(pathname: string | null): string | null {
   if (!pathname) return null
   const match = INVITE_PATH_PATTERN.exec(pathname)
-  if (!match?.[1]) return null
-  try {
-    const decoded = decodeURIComponent(match[1]).trim()
-    return decoded.length > 0 ? decoded : null
-  } catch {
-    return null
-  }
+  return match?.[1] ?? null
 }
 
 export function InviteShellClient() {

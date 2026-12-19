@@ -4,6 +4,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
@@ -293,7 +294,10 @@ export async function canBotReadWakeScope(
 ): Promise<boolean> {
   const ctx = await resolveChannelAccessContext(db, scope.channelId, botUserId);
   if (!ctx) return false;
-  if (ctx.channel.type === "dm") return true;
+  if (ctx.channel.type === "dm") {
+    const readable = await listReadableDmMemberUserIds(db, scope.channelId, [botUserId]);
+    return readable.has(botUserId);
+  }
 
   const accessible = !ctx.isPrivate || canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember });
   if (!accessible) return false;
@@ -313,6 +317,48 @@ export async function canBotReadWakeScope(
   return true;
 }
 
+async function listReadableDmMemberUserIds(
+  db: Database,
+  channelId: string,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const memberRows = await db
+    .select({ userId: communityChannelMember.userId, deletedAt: user.deletedAt })
+    .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+    ));
+  if (memberRows.length < 2) return new Set();
+  const candidateSet = new Set(userIds);
+  const activeCandidates = memberRows
+    .filter((member) => member.deletedAt === null && candidateSet.has(member.userId))
+    .map((member) => member.userId);
+  if (activeCandidates.length === 0) return new Set();
+  const memberIds = memberRows.map((member) => member.userId);
+  const blockRows = await db
+    .select({
+      requesterId: communityFriendship.requesterId,
+      addresseeId: communityFriendship.addresseeId,
+    })
+    .from(communityFriendship)
+    .where(and(
+      eq(communityFriendship.status, "blocked"),
+      inArray(communityFriendship.requesterId, jsonTextSet(db, memberIds)),
+      inArray(communityFriendship.addresseeId, jsonTextSet(db, memberIds)),
+    ));
+  const blockedPairs = new Set(blockRows.map((row) => `${row.requesterId}\0${row.addresseeId}`));
+  const isPairBlocked = (a: string, b: string) =>
+    blockedPairs.has(`${a}\0${b}`) || blockedPairs.has(`${b}\0${a}`);
+  return new Set(
+    activeCandidates.filter((id) =>
+      !memberIds.some((peerId) => peerId !== id && isPairBlocked(id, peerId)),
+    ),
+  );
+}
+
 async function listChannelMemberUserIdsByRelation(
   db: Database,
   channelId: string,
@@ -323,10 +369,12 @@ async function listChannelMemberUserIdsByRelation(
   const rows = await db
     .select({ userId: communityChannelMember.userId })
     .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
     .where(and(
       eq(communityChannelMember.channelId, channelId),
       eq(communityChannelMember.relation, relation),
       inArray(communityChannelMember.userId, jsonTextSet(db, userIds)),
+      isNull(user.deletedAt),
     ));
   return new Set(rows.map((r) => r.userId));
 }
@@ -408,7 +456,14 @@ export async function canBotsReadWakeScope(
     return result;
   }
 
-  if (visibilityIsDmParticipant(row.type) || visibilityIsGroupMember(row.type)) {
+  if (visibilityIsDmParticipant(row.type)) {
+    for (const uid of await listReadableDmMemberUserIds(db, row.id, uniqueIds)) {
+      result.set(uid, true);
+    }
+    return result;
+  }
+
+  if (visibilityIsGroupMember(row.type)) {
     for (const uid of await listChannelMemberUserIdsByRelation(db, row.id, "access", uniqueIds)) {
       result.set(uid, true);
     }
@@ -459,7 +514,7 @@ export async function canBotsReadWakeScope(
   const memberRows = await (needsNotify
     ? memberQuery.leftJoin(selfNotify, and(eq(selfNotify.channelId, row.id), eq(selfNotify.userId, user.id), eq(selfNotify.relation, "notify")))
     : memberQuery
-  ).where(inArray(user.id, jsonTextSet(db, uniqueIds)));
+  ).where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
 
   const candidates: string[] = [];
   for (const r of memberRows) {

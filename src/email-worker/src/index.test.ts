@@ -85,7 +85,9 @@ describe("POST /send/otp", () => {
 it("propagates an OTP send failure instead of claiming success", async () => {
   const send = vi.fn().mockRejectedValue(new Error("mail unavailable"))
   await expect(handler.fetch(new Request("https://worker.test/send/otp", {
-    method: "POST", body: JSON.stringify({ to: "owner@example.test", subject: "Code" }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to: "owner@example.test", subject: "Code" }),
   }), { SEND_EMAIL: { send } } as unknown as Parameters<typeof handler.fetch>[1])).rejects.toThrow("mail unavailable")
 })
 
@@ -99,4 +101,28 @@ it("rejects retired inbound agent mail without reading or archiving it", async (
   const setReject = vi.fn()
   handler.email({ setReject } as unknown as ForwardableEmailMessage)
   expect(setReject).toHaveBeenCalledWith("Agent email has been retired")
+})
+
+describe("internal HTTP control plane hardening", () => {
+  it("wires internal HTTP guard on /send/otp and retired routes while keeping /health accessible", async () => {
+    const send = vi.fn().mockResolvedValue({ messageId: "ok" })
+    const env = {
+      SEND_EMAIL: { send } as unknown as SendEmail,
+      ALOOK_INTERNAL_TOKEN: "secret-internal-token",
+    }
+    const postOtp = (headers: Record<string, string>) => handler.fetch(new Request("http://localhost/send/otp", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ to: "u@example.com", subject: "Code", html: "<p>123456</p>" }),
+    }), env)
+
+    expect((await handler.fetch(new Request("http://localhost/health"), env)).status).toBe(200)
+    expect((await postOtp({ Origin: "https://evil.example", "Content-Type": "application/json", Authorization: "Bearer secret-internal-token" })).status).toBe(403)
+    expect((await postOtp({ "Content-Type": "text/plain", Authorization: "Bearer secret-internal-token" })).status).toBe(415)
+    expect((await postOtp({ "Content-Type": "application/json" })).status).toBe(401)
+    expect(send).not.toHaveBeenCalled()
+
+    expect((await postOtp({ "Content-Type": "application/json", Authorization: "Bearer secret-internal-token" })).status).toBe(200)
+    expect(send).toHaveBeenCalledOnce()
+  })
 })

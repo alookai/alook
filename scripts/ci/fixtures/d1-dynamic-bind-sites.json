@@ -699,6 +699,12 @@
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listChannelMemberUserIdsByRelation:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listReadableDmMemberUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listReadableDmMemberUserIds:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:1"
   },
   {

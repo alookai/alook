@@ -61,7 +61,7 @@ describe("automation rolling limits in real workerd", () => {
   it("isolates code and permission shards through the real router", async () => {
     const key = crypto.randomUUID()
     const call = async (name: string, code: string) => (await worker.fetch(new Request("https://worker.test/rate-limit/automation", {
-      method: "POST", body: JSON.stringify({ name, key: code, max: 1, period: "day" }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, key: code, max: 1, period: "day" }),
     }))).json()
     expect(await call("bot.create", key)).toEqual({ allowed: true })
     expect(await call("bot.create", key)).toMatchObject({ allowed: false })
