@@ -49,29 +49,13 @@ import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-typ
 import { ComposerSendButton } from "./composer-send-button"
 import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { useComposerTrayExit } from "@/hooks/use-surface-continuity-motion"
+import { useComposerHeightMotion } from "@/hooks/use-surface-continuity-motion"
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
 
 const ATTACHMENT_CHIP_CLASS =
-  "group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:px-3 sm:py-2"
-
-function replyBarClassName(hasFiles: boolean, animated: boolean): string {
-  return `community-composer-tray ${animated ? "community-composer-tray-enter pointer-events-auto relative z-0 " : ""}flex items-center gap-2 border border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground ${
-    hasFiles
-      ? "community-composer-tray-stacked-top rounded-t-(--community-composer-top-radius) border-b-0"
-      : `community-composer-tray-bottom-edge ${animated ? "mb-1.5 " : ""}rounded-(--community-composer-top-radius) shadow-(--e1)`
-  }`
-}
-
-function attachmentsTrayClassName(hasReply: boolean, animated: boolean): string {
-  return `community-composer-tray community-composer-tray-bottom-edge ${animated ? "community-composer-tray-enter pointer-events-auto relative z-0 mb-1.5 " : ""}grid grid-cols-2 items-start gap-2 border border-border/40 bg-muted px-3 py-2 shadow-(--e1) sm:flex sm:flex-wrap sm:px-4 ${
-    hasReply
-      ? "community-composer-tray-stacked-bottom rounded-b-(--community-composer-top-radius)"
-      : "rounded-(--community-composer-top-radius)"
-  }`
-}
+  "group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-border/70 bg-background px-2 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:rounded-md sm:px-2.5 sm:py-2"
 
 function ReplyPreviewContent({ replyingTo }: { replyingTo: ComposerReplyTarget }) {
   return (
@@ -83,77 +67,6 @@ function ReplyPreviewContent({ replyingTo }: { replyingTo: ComposerReplyTarget }
       <span aria-hidden="true"> · </span>
       <span className="text-foreground/70">{replyingTo.text}</span>
     </>
-  )
-}
-
-function ComposerTrayExitOverlay({
-  scopeKey,
-  replyingTo,
-  pendingFiles,
-}: {
-  scopeKey?: string
-  replyingTo?: ComposerReplyTarget
-  pendingFiles: PendingFile[]
-}) {
-  const hasContextTray = Boolean(replyingTo) || pendingFiles.length > 0
-  const traySnapshotKey = hasContextTray
-    ? `${replyingTo?.authorName ?? ""}\0${replyingTo?.text ?? ""}\0${pendingFiles.map((f, i) => `${f.draftId ?? i}:${f.file.name}:${f.preparing ? 1 : 0}:${f.preparationFailed ? 1 : 0}`).join("\x1f")}`
-    : ""
-  const { exiting, exitingRef } = useComposerTrayExit({
-    scopeKey,
-    active: hasContextTray,
-    snapshotKey: traySnapshotKey,
-    snapshot: hasContextTray ? { replyingTo, pendingFiles } : null,
-  })
-  if (!exiting) return null
-  const hasFiles = exiting.pendingFiles.length > 0
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 bottom-full -mx-2 overflow-hidden px-2 pb-1.5"
-    >
-      <div ref={exitingRef} className="origin-bottom">
-        {exiting.replyingTo && (
-          <div data-slot="composer-reply-bar-exit" className={replyBarClassName(hasFiles, false)}>
-            <div className="min-w-0 flex-1 truncate">
-              <ReplyPreviewContent replyingTo={exiting.replyingTo} />
-            </div>
-            <span className="ml-auto grid size-6 shrink-0 place-items-center rounded-full sm:size-4">
-              <X className="size-3.5" />
-            </span>
-          </div>
-        )}
-        {hasFiles && (
-          <div
-            data-slot="composer-pending-attachments-exit"
-            className={attachmentsTrayClassName(Boolean(exiting.replyingTo), false)}
-          >
-            {exiting.pendingFiles.map((pendingFile, index) => (
-              <div key={pendingFile.draftId ?? index} className={ATTACHMENT_CHIP_CLASS}>
-                {pendingFile.preparing ? (
-                  <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
-                ) : pendingFile.file.type.startsWith("image/") ? (
-                  <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-foreground sm:max-w-30 sm:flex-none">
-                  {pendingFile.file.name}
-                </span>
-                <span className="grid size-6 shrink-0 place-items-center rounded-full sm:size-4">
-                  <X className="size-3" />
-                </span>
-                {pendingFile.preparationFailed && (
-                  <span className="basis-full text-destructive">
-                    Could not prepare. Remove this file and try again.
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
   )
 }
 
@@ -220,7 +133,7 @@ function PendingAttachmentChip({
           aria-hidden="true"
           data-slot="composer-pending-thumbnail"
           onError={() => setFailedThumbnailUrl(thumbnailUrl)}
-          className="size-5 shrink-0 rounded-xs object-cover"
+          className="size-5 shrink-0 rounded-xs object-cover ring-1 ring-foreground/8"
         />
       ) : isImage ? (
         <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -329,7 +242,7 @@ export type ComposerViewProps = {
   attachTestId?: string
   fileInputTestId?: string
   outerClassName?: string
-  trayScopeKey?: string
+  motionScopeKey?: string
   onSend: () => void
   onUploadFile: () => void
   onSelectMeme?: (meme: SelectedMeme) => void
@@ -369,7 +282,7 @@ export function ComposerView({
   attachTestId,
   fileInputTestId,
   outerClassName,
-  trayScopeKey,
+  motionScopeKey,
   onSend,
   onUploadFile,
   onSelectMeme,
@@ -383,6 +296,16 @@ export function ComposerView({
   const [memesOpen, setMemesOpen] = useState(false)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoLibraryInputRef = useRef<HTMLInputElement>(null)
+  const heightSlotRef = useRef<HTMLDivElement>(null)
+  const composerBaseRef = useRef<HTMLDivElement>(null)
+  const contentMeasureRef = useRef<HTMLDivElement>(null)
+  useComposerHeightMotion({
+    slotRef: heightSlotRef,
+    baseRef: composerBaseRef,
+    contentRef: contentMeasureRef,
+    scopeKey: motionScopeKey,
+    enabled: !isForumThreadBody,
+  })
   const showMemesSlot = showSend && Boolean(onSelectMeme) && memesTriggerVisible
   if (!showMemesSlot && memesOpen) setMemesOpen(false)
   const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
@@ -455,131 +378,136 @@ export function ComposerView({
         onRetry={channelRefRetry}
       />
 
-      {replyingTo && (
+      <div ref={heightSlotRef} className="relative flex flex-col justify-end">
         <div
-          data-slot="composer-reply-bar"
-          className={replyBarClassName(pendingFiles.length > 0, true)}
-        >
-          <div
-            data-slot="composer-reply-preview"
-            className="min-w-0 flex-1 truncate"
-          >
-            <ReplyPreviewContent replyingTo={replyingTo} />
-          </div>
-          <IconButton variant="ghost" size="icon"
-            onClick={onCancelReply}
-            className="ml-auto grid size-6 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground max-sm:after:-inset-y-2.5 sm:size-4"
-            tooltip="Cancel reply"
-          >
-            <X className="size-3.5" />
-          </IconButton>
-        </div>
-      )}
-
-      {pendingFiles.length > 0 && (
-        <div
-          data-slot="composer-pending-attachments"
-          className={attachmentsTrayClassName(Boolean(replyingTo), true)}
-        >
-          {pendingFiles.map((pendingFile, index) => (
-            <PendingAttachmentChip
-              key={pendingFile.draftId ?? index}
-              pendingFile={pendingFile}
-              hoverCapable={hoverCapable}
-              onRemove={() => removePendingFile(index)}
-            />
-          ))}
-        </div>
-      )}
-
-      <div
-        data-slot="community-composer-base"
-        className={`pointer-events-auto relative z-1 ${
-          isForumThreadBody
-            ? "bg-transparent ring-0"
-            : "bg-muted shadow-(--e1) ring-1 ring-border/40 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
-        } ${composerRadius}`}
-      >
-        <ComposerTrayExitOverlay
-          scopeKey={trayScopeKey}
-          replyingTo={replyingTo}
-          pendingFiles={pendingFiles}
-        />
-        {dragging && (
-          <div
-            className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
-          >
-            <p className="text-sm font-medium text-muted-foreground">
-              Drop files here
-            </p>
-          </div>
-        )}
-        <input
-          data-testid={fileInputTestId ?? tid.composerFileInput}
-          ref={fileInputRef}
-          type="file"
-          multiple
-          onChange={onFileSelect}
-          className="hidden"
-        />
-        {showAndroidAttachmentMenu && (
-          <>
-            <input
-              ref={cameraInputRef}
-              data-slot="composer-camera-input"
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleAttachmentInputChange}
-              className="hidden"
-            />
-            <input
-              ref={photoLibraryInputRef}
-              data-slot="composer-photo-library-input"
-              type="file"
-              accept="image/*,video/*"
-              multiple
-              onChange={handleAttachmentInputChange}
-              className="hidden"
-            />
-          </>
-        )}
-        <div
-          data-alook="composer"
-          className={`chat-composer relative py-3 ${
+          ref={composerBaseRef}
+          data-slot="community-composer-base"
+          className={`pointer-events-auto relative ${
             isForumThreadBody
-              ? "px-2"
-              : showSend ? (showMemesSlot ? "pl-12 pr-25 sm:pr-24" : "pl-12 pr-16 sm:pr-14") : "px-12"
-          }`}
-          data-testid={inputTestId ?? tid.composerInput}
-          onClick={(event) => {
-            if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
-            if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return
-            editor?.commands.focus()
-          }}
+              ? "bg-transparent ring-0"
+              : "bg-muted shadow-(--e1) ring-1 ring-border/40 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
+          } ${composerRadius}`}
         >
-          {editorContent ?? (
-            <div className="relative">
-              <ScrollArea
-                viewportClassName={`${isForumThreadBody ? "max-h-60" : "max-h-48"} min-h-6 text-base chat-input-line-height outline-none`}
-              >
-                <EditorContent
-                  editor={editor}
-                  className="min-h-6 outline-none"
-                />
-              </ScrollArea>
-              {placeholder && (
-                <div
-                  aria-hidden="true"
-                  data-slot="composer-placeholder"
-                  data-placeholder={placeholder}
-                  data-visible={showPlaceholder ? "true" : "false"}
-                  className="chat-placeholder-overlay text-base select-none"
-                />
-              )}
+          {dragging && (
+            <div
+              className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
+            >
+              <p className="text-sm font-medium text-muted-foreground">
+                Drop files here
+              </p>
             </div>
           )}
-        </div>
+          <input
+            data-testid={fileInputTestId ?? tid.composerFileInput}
+            ref={fileInputRef}
+            type="file"
+            multiple
+            onChange={onFileSelect}
+            className="hidden"
+          />
+          {showAndroidAttachmentMenu && (
+            <>
+              <input
+                ref={cameraInputRef}
+                data-slot="composer-camera-input"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleAttachmentInputChange}
+                className="hidden"
+              />
+              <input
+                ref={photoLibraryInputRef}
+                data-slot="composer-photo-library-input"
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                onChange={handleAttachmentInputChange}
+                className="hidden"
+              />
+            </>
+          )}
+          <div ref={contentMeasureRef} className="shrink-0">
+            {replyingTo && (
+              <div
+                data-slot="composer-reply-bar"
+                className={`flex items-center gap-2 px-3.5 pt-3 text-xs text-muted-foreground ${
+                  pendingFiles.length > 0 ? "pb-1" : "pb-1.5 sm:pb-0"
+                }`}
+              >
+                <div
+                  data-slot="composer-reply-preview"
+                  className="min-w-0 flex-1 truncate"
+                >
+                  <ReplyPreviewContent replyingTo={replyingTo} />
+                </div>
+                <IconButton
+                  variant="ghost"
+                  size="icon"
+                  onClick={onCancelReply}
+                  className="ml-auto grid size-6 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground max-sm:-mr-1 max-sm:after:-inset-y-2.5 sm:size-4"
+                  tooltip="Cancel reply"
+                >
+                  <X className="size-3.5" />
+                </IconButton>
+              </div>
+            )}
+            {pendingFiles.length > 0 && (
+              <div
+                data-slot="composer-pending-attachments"
+                className={`grid grid-cols-2 items-start gap-2 sm:flex sm:flex-wrap ${
+                  isForumThreadBody
+                    ? "px-2 pt-2 pb-1"
+                    : `${replyingTo ? "pt-1" : "pt-3"} px-3 pb-2 sm:pb-0.5`
+                }`}
+              >
+                {pendingFiles.map((pendingFile, index) => (
+                  <PendingAttachmentChip
+                    key={pendingFile.draftId ?? index}
+                    pendingFile={pendingFile}
+                    hoverCapable={hoverCapable}
+                    onRemove={() => removePendingFile(index)}
+                  />
+                ))}
+              </div>
+            )}
+            <div
+              data-alook="composer"
+              className={`chat-composer relative py-3 ${
+                isForumThreadBody
+                  ? "px-2"
+                  : showSend ? (showMemesSlot ? "pl-12 pr-25 sm:pr-24" : "pl-12 pr-16 sm:pr-14") : "px-12"
+              }`}
+              data-testid={inputTestId ?? tid.composerInput}
+              onClick={(event) => {
+                if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+                if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return
+                editor?.commands.focus()
+              }}
+            >
+              {editorContent ?? (
+                <div className="relative">
+                  <ScrollArea
+                    viewportClassName={`${isForumThreadBody ? "max-h-60" : "max-h-48"} min-h-6 text-base chat-input-line-height outline-none`}
+                  >
+                    <EditorContent
+                      editor={editor}
+                      className="min-h-6 outline-none"
+                    />
+                  </ScrollArea>
+                  {placeholder && (
+                    <div
+                      aria-hidden="true"
+                      data-slot="composer-placeholder"
+                      data-placeholder={placeholder}
+                      data-visible={showPlaceholder ? "true" : "false"}
+                      className="chat-placeholder-overlay text-base select-none"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         {!hideAttach && (
           showAndroidAttachmentMenu ? (
             <DropdownMenu
@@ -684,6 +612,7 @@ export function ComposerView({
             onClick={onSend}
           />
         )}
+        </div>
       </div>
     </div>
   )

@@ -256,3 +256,117 @@ function ComposerReplyAndAttachmentsPlayground() {
 export const ReplyAndAttachments: Story = {
   render: () => <ComposerReplyAndAttachmentsPlayground />,
 }
+
+function UnifiedCanvasShowcase() {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const sampleFiles = createSamplePendingFiles("ratios").slice(0, 2)
+  const sampleReply = {
+    authorName: "Gus",
+    text: "Walk through the composer spacing, concentric send button corners, and reply preview truncation",
+  }
+  const commonProps = {
+    isForumThreadBody: false,
+    dragging: false,
+    onDragEnter: fn(),
+    onDragLeave: fn(),
+    onDragOver: fn(),
+    onDrop: fn(),
+    mentionPopup: EMPTY_MENTION_STATE,
+    mentionPresentation: { status: "ready" as const },
+    channelRefPopup: EMPTY_CHANNEL_REF_STATE,
+    removePendingFile: fn(),
+    fileInputRef,
+    onFileSelect: fn(),
+    editor: null,
+    hideAttach: false,
+    showSend: true,
+    memesTriggerVisible: true,
+    onSelectMeme: fn(),
+    onSend: fn(),
+    onUploadFile: fn(),
+  }
+
+  return (
+    <BusinessFixtures>
+      <div
+        data-testid="composer-unified-showcase"
+        className="mx-auto flex max-w-2xl flex-col gap-5 py-4"
+      >
+        <section data-state="plain" className="flex flex-col gap-1.5">
+          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            a. Plain / Idle
+          </div>
+          <ComposerView
+            {...commonProps}
+            pendingFiles={[]}
+            sendDisabled={true}
+            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
+          />
+        </section>
+
+        <section data-state="reply-only" className="flex flex-col gap-1.5">
+          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            b. Reply only
+          </div>
+          <ComposerView
+            {...commonProps}
+            replyingTo={sampleReply}
+            onCancelReply={fn()}
+            pendingFiles={[]}
+            sendDisabled={true}
+            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
+          />
+        </section>
+
+        <section data-state="attachments-only" className="flex flex-col gap-1.5">
+          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            c. Attachments only (ready send)
+          </div>
+          <ComposerView
+            {...commonProps}
+            pendingFiles={sampleFiles}
+            sendDisabled={false}
+            editorContent={<div className="min-h-6 text-base chat-input-line-height text-muted-foreground">Message /general</div>}
+          />
+        </section>
+
+        <section data-state="reply-and-attachments" className="flex flex-col gap-1.5">
+          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            d. Reply + Attachments (ready send)
+          </div>
+          <ComposerView
+            {...commonProps}
+            replyingTo={sampleReply}
+            onCancelReply={fn()}
+            pendingFiles={sampleFiles}
+            sendDisabled={false}
+            editorContent={<div className="min-h-6 text-base chat-input-line-height">Ready to ship the unified composer canvas</div>}
+          />
+        </section>
+
+        <section data-state="reply-attachments-multiline" className="flex flex-col gap-1.5">
+          <div className="px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            e. Reply + Attachments (multiline, ready send)
+          </div>
+          <ComposerView
+            {...commonProps}
+            replyingTo={sampleReply}
+            onCancelReply={fn()}
+            pendingFiles={sampleFiles}
+            sendDisabled={false}
+            editorContent={
+              <div className="min-h-6 text-base chat-input-line-height">
+                <p>First line inside the unified canvas</p>
+                <p>Second line verifying bottom controls stay anchored cleanly</p>
+              </div>
+            }
+          />
+        </section>
+      </div>
+    </BusinessFixtures>
+  )
+}
+
+export const UnifiedCanvasStates: Story = {
+  render: () => <UnifiedCanvasShowcase />,
+}

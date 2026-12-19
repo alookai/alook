@@ -26,6 +26,7 @@ function trackAnimation(
   animation: Animation,
   element?: HTMLElement,
   willChange?: string,
+  onDetach?: () => void,
 ) {
   detachAndCancel(slot)
   const previousWillChange = element && willChange ? element.style.willChange : undefined
@@ -38,6 +39,7 @@ function trackAnimation(
     if (element && willChange) {
       element.style.willChange = previousWillChange ?? ""
     }
+    onDetach?.()
   }
   const onDone = () => {
     detach()
@@ -269,106 +271,128 @@ export function useSkeletonRevealMotion({
   }, [])
 }
 
+const COMPOSER_MORPH_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
+const COMPOSER_MORPH_RESET_STYLE = {
+  position: "",
+  left: "",
+  right: "",
+  bottom: "",
+  zIndex: "",
+  overflow: "",
+  display: "",
+  flexDirection: "",
+  justifyContent: "",
+} as const
+const COMPOSER_MORPH_BASE_STYLE = {
+  overflow: "hidden",
+  display: "flex",
+  flexDirection: "column",
+  justifyContent: "flex-end",
+} as const
+const COMPOSER_MORPH_SHRINK_STYLE = {
+  ...COMPOSER_MORPH_BASE_STYLE,
+  position: "absolute",
+  left: "0",
+  right: "0",
+  bottom: "0",
+  zIndex: "10",
+} as const
+
 /**
- * Retains a closing composer context tray snapshot (reply bar / pending
- * attachments) inside a non-layout GPU exit overlay while it tucks smoothly
- * behind the composer pill via WAAPI (`transform` + `opacity` only).
- * Skipped in non-WAAPI runtimes (JSDOM) and cancelled immediately if the tray
- * reopens or unmounts.
+ * Bottom-anchored height morph for the unified ChatComposer canvas.
+ * Observes the inner content wrapper via ResizeObserver (zero feedback loop,
+ * zero getBoundingClientRect/getComputedStyle) and locks the outer slot to the
+ * settled target height once while WAAPI morphs `community-composer-base`
+ * height smoothly with intact borders, rounded corners, and shadows.
  */
-export function useComposerTrayExit<T>({
-  active,
-  snapshotKey,
-  snapshot,
+export function useComposerHeightMotion({
+  slotRef,
+  baseRef,
+  contentRef,
   scopeKey,
-  durationMs = 140,
+  enabled = true,
+  growDurationMs = 220,
+  shrinkDurationMs = 190,
 }: {
-  active: boolean
-  snapshotKey: string
-  snapshot: T | null
+  slotRef: RefObject<HTMLDivElement | null>
+  baseRef: RefObject<HTMLDivElement | null>
+  contentRef: RefObject<HTMLDivElement | null>
   scopeKey?: string
-  durationMs?: number
-}): {
-  exiting: T | null
-  exitingRef: RefObject<HTMLDivElement | null>
-} {
-  const [trayState, setTrayState] = useState<{
-    scopeKey: string | undefined
-    active: boolean
-    key: string
-    lastSnapshot: T | null
-    exiting: T | null
-  }>({
-    scopeKey,
-    active,
-    key: snapshotKey,
-    lastSnapshot: active ? snapshot : null,
-    exiting: null,
-  })
-  const exitingRef = useRef<HTMLDivElement | null>(null)
+  enabled?: boolean
+  growDurationMs?: number
+  shrinkDurationMs?: number
+}) {
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
+  const prevSizeRef = useRef<{ width: number; height: number } | null>(null)
 
-  if (trayState.scopeKey !== scopeKey) {
-    setTrayState({
-      scopeKey,
-      active,
-      key: snapshotKey,
-      lastSnapshot: active ? snapshot : null,
-      exiting: null,
-    })
-  } else if (trayState.active !== active || (active && trayState.key !== snapshotKey)) {
-    const canAnimate = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
-    setTrayState({
-      scopeKey,
-      active,
-      key: snapshotKey,
-      lastSnapshot: active ? snapshot : null,
-      exiting: !active && trayState.active && canAnimate ? trayState.lastSnapshot : null,
-    })
-  }
+  useEffect(() => {
+    const slot = slotRef.current
+    const base = baseRef.current
+    const content = contentRef.current
 
-  const exiting = active || trayState.scopeKey !== scopeKey ? null : trayState.exiting
-
-  useLayoutEffect(() => {
-    if (active || !exiting) {
+    const resetStyles = () => {
+      if (slot) slot.style.height = ""
+      if (base) Object.assign(base.style, COMPOSER_MORPH_RESET_STYLE)
+    }
+    const stopActive = () => {
       detachAndCancel(activeAnimationRef)
+      resetStyles()
+    }
+
+    prevSizeRef.current = null
+    if (!enabled || !slot || !base || !content || typeof ResizeObserver === "undefined") {
+      stopActive()
       return
     }
-    const element = exitingRef.current
-    if (!element || typeof element.animate !== "function") return
-    const reduced = isReducedMotion()
-    const animation = reduced
-      ? element.animate(
-          [{ opacity: 1 }, { opacity: 0 }],
-          { duration: 110, easing: "ease-out", fill: "forwards" },
-        )
-      : element.animate(
-          [
-            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-            { opacity: 0, transform: "translate3d(0, 10px, 0) scale(0.985)" },
-          ],
-          { duration: durationMs, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
-        )
-    trackAnimation(activeAnimationRef, animation, element, reduced ? "opacity" : "transform, opacity")
-    const onDone = () => {
-      animation.removeEventListener?.("finish", onDone)
-      animation.removeEventListener?.("cancel", onDone)
-      setTrayState((current) => (current.exiting === exiting ? { ...current, exiting: null } : current))
-    }
-    animation.addEventListener?.("finish", onDone, { once: true })
-    animation.addEventListener?.("cancel", onDone, { once: true })
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      const box = entry.borderBoxSize?.[0]
+      const nextHeight = box ? box.blockSize : entry.contentRect.height
+      const nextWidth = box ? box.inlineSize : entry.contentRect.width
+      const prev = prevSizeRef.current
+      prevSizeRef.current = { width: nextWidth, height: nextHeight }
+
+      if (!prev || nextHeight <= 0) return
+      if (Math.abs(nextWidth - prev.width) > 1) {
+        stopActive()
+        return
+      }
+      if (Math.abs(nextHeight - prev.height) < 2) return
+      if (isReducedMotion() || typeof base.animate !== "function") {
+        stopActive()
+        return
+      }
+
+      const borderY = Math.max(0, base.offsetHeight - base.clientHeight)
+      const fromHeight = activeAnimationRef.current ? base.offsetHeight : prev.height + borderY
+      const toHeight = nextHeight + borderY
+      if (Math.abs(toHeight - fromHeight) < 2) {
+        stopActive()
+        return
+      }
+
+      stopActive()
+
+      const isShrink = toHeight < fromHeight
+      slot.style.height = `${toHeight}px`
+      Object.assign(base.style, isShrink ? COMPOSER_MORPH_SHRINK_STYLE : COMPOSER_MORPH_BASE_STYLE)
+
+      const animation = base.animate(
+        [{ height: `${fromHeight}px` }, { height: `${toHeight}px` }],
+        {
+          duration: isShrink ? shrinkDurationMs : growDurationMs,
+          easing: COMPOSER_MORPH_EASE,
+        },
+      )
+      trackAnimation(activeAnimationRef, animation, base, undefined, resetStyles)
+    })
+
+    observer.observe(content)
     return () => {
-      animation.removeEventListener?.("finish", onDone)
-      animation.removeEventListener?.("cancel", onDone)
+      observer.disconnect()
+      stopActive()
     }
-  }, [active, durationMs, exiting])
-
-  useEffect(() => () => {
-    detachAndCancel(activeAnimationRef)
-  }, [])
-
-  return {
-    exiting,
-    exitingRef,
-  }
+  }, [baseRef, contentRef, enabled, growDurationMs, scopeKey, shrinkDurationMs, slotRef])
 }

@@ -297,33 +297,13 @@
   box-shadow: 3px 3px 0 #050403;
 }
 
-.theme :global(.community-composer-tray) {
-  border-radius: 4px;
-  background-color: #16110c;
-  border: 2px solid rgba(246, 231, 200, 0.32);
-  box-shadow: 3px 3px 0 #050403;
-}
-
-.theme :global(.community-composer-tray-stacked-top) {
-  border-bottom-width: 0;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-  box-shadow: 3px 0 0 #050403;
-}
-
-.theme :global(.community-composer-tray-stacked-bottom) {
-  border-top-width: 1px;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
 .theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]):focus-within {
   border-color: var(--shipmas-gold);
   box-shadow: 3px 3px 0 var(--shipmas-vermilion);
 }
 
 /* Composer Attach (+) & Emoji Keys: Bold Neobrutalist Seafoam Teal Block Key */
-.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"] {
+.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"] {
   border-radius: 3px;
   background-color: var(--shipmas-teal);
   color: var(--shipmas-ink);
@@ -332,14 +312,14 @@
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
-.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
   background-color: var(--shipmas-gold);
   color: var(--shipmas-ink);
   transform: translate(-1px, -1px);
   box-shadow: 3px 3px 0 var(--shipmas-vermilion);
 }
 
-.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"]:active:not(:disabled) {
+.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]:active:not(:disabled) {
   transform: translate(2px, 2px);
   box-shadow: 0 0 0 var(--shipmas-vermilion);
 }

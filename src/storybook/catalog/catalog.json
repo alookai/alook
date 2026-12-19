@@ -4102,7 +4102,6 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
-        "ComposerTrayExitOverlay",
         "ComposerView",
         "MemesPopoverSkeleton",
         "PendingAttachmentChip",
@@ -12252,6 +12251,12 @@
       "id": "web-business-composer-attachments--reply-and-attachments",
       "title": "Web/Business/Composer attachments",
       "name": "Reply And Attachments",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--unified-canvas-states",
+      "title": "Web/Business/Composer attachments",
+      "name": "Unified Canvas States",
       "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {
