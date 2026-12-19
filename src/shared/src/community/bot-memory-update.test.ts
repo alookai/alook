@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOT_MEMORY_EMIT_LINE_MAX_LENGTH,
+  BOT_MEMORY_LINE_MAX_LENGTH,
   BOT_MEMORY_UPDATE_EMBED_KIND,
   BOT_MEMORY_UPDATE_MAX_BYTES,
   BotMemoryUpdatePayloadSchema,
@@ -7,6 +9,7 @@ import {
   extractBotMemoryUpdateFromEmbeds,
   formatBotMemoryUpdateCounts,
   formatBotMemoryUpdateFallbackContent,
+  truncateBotMemoryLine,
 } from "./bot-memory-update";
 import { messagePreviewText } from "../lib/message-preview";
 
@@ -105,5 +108,101 @@ describe("bot-memory-update shared contract", () => {
     expect(extracted.card).toEqual(valid);
     expect(extracted.otherEmbeds).toEqual([invalid, link]);
     expect(extractBotMemoryUpdateFromEmbeds(undefined)).toEqual({ card: undefined, otherEmbeds: [] });
+  });
+
+  it("truncates lines to <= 300 chars safely without splitting UTF-16 surrogate pairs or leaving trailing spaces", () => {
+    const exact = "a".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH);
+    expect(truncateBotMemoryLine(exact)).toBe(exact);
+
+    const over = `${"b".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH)}xyz`;
+    const truncated = truncateBotMemoryLine(over);
+    expect(truncated).toBe(`${"b".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 1)}…`);
+    expect(truncated.length).toBe(BOT_MEMORY_EMIT_LINE_MAX_LENGTH);
+
+    const withTrailingSpace = `${"c".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 4)}   tail`;
+    const trimmed = truncateBotMemoryLine(withTrailingSpace);
+    expect(trimmed).toBe(`${"c".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 4)}…`);
+    expect(trimmed.length).toBeLessThanOrEqual(BOT_MEMORY_EMIT_LINE_MAX_LENGTH);
+
+    // Surrogate-pair emoji straddling index 298..299 (split boundary) must back off instead of emitting a lone high surrogate.
+    const splitEmoji = `${"d".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 2)}🚀tail`;
+    const splitTruncated = truncateBotMemoryLine(splitEmoji);
+    expect(splitTruncated).toBe(`${"d".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 2)}…`);
+    expect(splitTruncated.length).toBe(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 1);
+    expect(() => encodeURIComponent(splitTruncated)).not.toThrow();
+
+    // Surrogate-pair emoji starting at index 299 (299 + emoji = 301 code units) drops cleanly before the emoji.
+    const boundaryEmoji = `${"e".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 1)}🚀`;
+    const boundaryTruncated = truncateBotMemoryLine(boundaryEmoji);
+    expect(boundaryTruncated).toBe(`${"e".repeat(BOT_MEMORY_EMIT_LINE_MAX_LENGTH - 1)}…`);
+    expect(boundaryTruncated.length).toBe(BOT_MEMORY_EMIT_LINE_MAX_LENGTH);
+    expect(() => encodeURIComponent(boundaryTruncated)).not.toThrow();
+  });
+
+  it("normalizes incoming > 300-char lines in buildBotMemoryUpdateEmbed for rolling older-daemon compatibility", () => {
+    const longLine = `- ${"x".repeat(500)}`;
+    const embed = buildBotMemoryUpdateEmbed({
+      botId: "bot_1",
+      eventId: "ev_mem_old_daemon",
+      occurredAt: "2026-12-19T08:30:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      sections: [{ section: "Rules", changes: [{ op: "added", text: longLine }] }],
+    });
+
+    const storedText = embed.sections?.[0]?.changes[0]?.text;
+    expect(storedText).toBe(truncateBotMemoryLine(longLine));
+    expect(storedText?.length).toBe(BOT_MEMORY_EMIT_LINE_MAX_LENGTH);
+    expect(storedText?.endsWith("…")).toBe(true);
+  });
+
+  it("keeps backward-compatible 2000-char read/wire parsing for legacy embeds while rejecting > 2000 chars", () => {
+    const legacy400 = "m".repeat(400);
+    const legacyMax = "n".repeat(BOT_MEMORY_LINE_MAX_LENGTH);
+    const overMax = "o".repeat(BOT_MEMORY_LINE_MAX_LENGTH + 1);
+
+    const legacyPayload = {
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 0,
+      sections: [
+        {
+          section: "Rules",
+          changes: [
+            { op: "added" as const, text: legacy400 },
+            { op: "added" as const, text: legacyMax },
+          ],
+        },
+      ],
+    };
+    expect(BotMemoryUpdatePayloadSchema.safeParse(legacyPayload).success).toBe(true);
+    expect(
+      BotMemoryUpdatePayloadSchema.safeParse({
+        ...legacyPayload,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: overMax }] }],
+      }).success,
+    ).toBe(false);
+
+    const legacyStoredEmbed = {
+      kind: BOT_MEMORY_UPDATE_EMBED_KIND,
+      version: 1,
+      botId: "bot_1",
+      eventId: "ev_legacy_1",
+      occurredAt: "2026-12-19T08:30:00.000Z",
+      ...legacyPayload,
+    };
+    const extracted = extractBotMemoryUpdateFromEmbeds([legacyStoredEmbed]);
+    expect(extracted.card?.sections?.[0]?.changes.map((c) => c.text)).toEqual([legacy400, legacyMax]);
+    expect(extracted.otherEmbeds).toEqual([]);
+
+    const rejectedEmbed = {
+      ...legacyStoredEmbed,
+      sections: [{ section: "Rules", changes: [{ op: "added", text: overMax }] }],
+    };
+    expect(extractBotMemoryUpdateFromEmbeds([rejectedEmbed])).toEqual({
+      card: undefined,
+      otherEmbeds: [rejectedEmbed],
+    });
   });
 });

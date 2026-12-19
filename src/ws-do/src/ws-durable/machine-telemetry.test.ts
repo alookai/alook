@@ -1388,6 +1388,33 @@ describe("WebSocketDurableObject", () => {
       expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_dup" }))
     })
+
+    it("accepts rolling older-daemon 500-char lines and stores them truncated to <= 300 chars in D1", async () => {
+      const { durable, ws } = setup()
+      const legacyLongLine = `- ${"z".repeat(498)}`
+      expect(legacyLongLine.length).toBe(500)
+
+      await sendMemoryAudit(
+        durable,
+        ws,
+        {
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          sections: [{ section: "Rules", changes: [{ op: "added", text: legacyLongLine }] }],
+        },
+        { eventId: "ev_mem_legacy_500", occurredAt: "2026-12-19T08:30:00.000Z" },
+      )
+
+      expect(mockCreateMessage).toHaveBeenCalledOnce()
+      const storedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds) as Array<{
+        sections?: Array<{ changes: Array<{ text: string }> }>
+      }>
+      const storedText = storedEmbeds[0]?.sections?.[0]?.changes[0]?.text
+      expect(storedText).toBe(`${legacyLongLine.slice(0, 299)}…`)
+      expect(storedText?.length).toBe(300)
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_legacy_500" }))
+    })
   })
 
   describe("community-machine — owner-only bot clone status routing", () => {

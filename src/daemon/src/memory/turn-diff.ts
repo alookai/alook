@@ -3,12 +3,12 @@ import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
   BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH,
-  BOT_MEMORY_LINE_MAX_LENGTH,
   BOT_MEMORY_MAX_EXPERIENCES,
   BOT_MEMORY_MAX_LINES_PER_SECTION,
   BOT_MEMORY_MAX_SECTIONS,
   BOT_MEMORY_SECTION_MAX_LENGTH,
   BOT_MEMORY_UPDATE_MAX_BYTES,
+  truncateBotMemoryLine,
   type BotMemoryExperienceChange,
   type BotMemoryLineChange,
   type BotMemorySectionChange,
@@ -185,12 +185,6 @@ function diffLines(
   return changes;
 }
 
-function truncateLine(text: string): string {
-  return text.length <= BOT_MEMORY_LINE_MAX_LENGTH
-    ? text
-    : `${text.slice(0, BOT_MEMORY_LINE_MAX_LENGTH - 1).trimEnd()}…`;
-}
-
 function diffMemorySnapshots(
   before: BotMemorySnapshot,
   after: BotMemorySnapshot,
@@ -284,7 +278,7 @@ function fitPayloadToByteBudget(base: {
         truncated = true;
         break;
       }
-      const cleaned = truncateLine(scrubAuditSecrets(change.text));
+      const cleaned = truncateBotMemoryLine(scrubAuditSecrets(change.text));
       if (!cleaned) continue;
       const item: BotMemoryLineChange = { op: change.op, text: cleaned };
       const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8") + (keptChanges.length > 0 ? 1 : 0);
