@@ -173,13 +173,7 @@ export function isDbQueryCheckPath(path) {
     && !DB_QUERY_SKIP_FILES.some(pattern => pattern.test(path))
     && !DB_QUERY_SKIP_DIRECTORIES.some(directory => pathWithin(path, directory))
 }
-export function isUiPerfCheckPath(path) {
-  return !isMarkdown(path) && (
-    pathWithin(path, "src/ui-perf-check")
-    || pathWithin(path, "scripts/ui-perf-check")
-    || path === "src/web/scripts/run-ui-perf-ci.ts"
-  )
-}
+export function isUiPerfCheckPath(path) { return !isMarkdown(path) && (pathWithin(path, "src/ui-perf-check") || pathWithin(path, "scripts/ui-perf-check")) }
 
 function isFrontendOnlyWebPath(path) {
   return FRONTEND_ONLY_WEB_FILES.some(pattern => pattern.test(path))

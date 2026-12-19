@@ -50,7 +50,7 @@ export const EXEMPTION_JSON_FILE_PATTERN =
   /^scripts\/(?:ci\/fixtures|db-query-check)\/.*(?:ratchet|allowlist|exempt|mirror|dynamic-bind-sites|deprecated-columns).*\.json$/
 
 export const EXEMPTION_CODE_FILE_PATTERN =
-  /^(?:scripts\/ci\/contracts\/.*\.[cm]?[jt]s|scripts\/ci\/runners\/check-pr-hygiene\.mjs|src\/web\/eslint\.config\.mjs|.*(?:allowlist|exempt).*\.[cm]?[jt]s)$/
+  /^(?:scripts\/ci\/contracts\/.*\.[cm]?[jt]s|scripts\/ci\/runners\/check-pr-hygiene\.mjs|src\/web\/eslint\.config\.mjs|src\/web\/src\/lib\/community\/account-local-storage\.ts|.*(?:allowlist|exempt).*\.[cm]?[jt]s)$/
 
 const JS_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 const RUST_INTEGRATION_TEST_PATTERN = /(?:^|\/)tests\/.*\.rs$/
@@ -62,7 +62,8 @@ const PROD_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".
 const EXEMPTION_CONST_DECL_PATTERN =
   /^(?:export\s+)?const\s+([A-Z0-9_]*(?:ALLOWLIST|EXEMPT|RATCHET)[A-Z0-9_]*)\s*(?::[^=]+)?=\s*(?:new\s+Set\s*\(\s*\[|\[|\{)/
 const TOP_LEVEL_CONST_DECL_PATTERN = /^(?:export\s+)?const\s+[A-Z][A-Z0-9_]*\b/
-const TOP_LEVEL_BLOCK_END_PATTERN = /^(?:\}\s*\)|\]\s*\)|\}|\])\s*;?\s*$/
+const TOP_LEVEL_BLOCK_END_PATTERN =
+  /^(?:\}\s*\)|\]\s*\)|\}|\])(?:\s+(?:as\s+const|satisfies)\b.*)?\s*;?\s*$/
 const JSON_NUMERIC_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:\s*(\d+)\s*,?\s*$/
 const JSON_KEY_ENTRY_PATTERN = /^\s*"([^"]+)"\s*:/
 const JSON_STRING_ITEM_PATTERN = /^\s*"[^"]+"\s*,?\s*$/
@@ -382,6 +383,12 @@ function isTestCaseLine(filePath, content) {
   return false
 }
 
+function nextDiffExemptionBlockState(content, current) {
+  if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) return true
+  if (TOP_LEVEL_BLOCK_END_PATTERN.test(content)) return false
+  return current
+}
+
 export function analyzeDiff(diffText, options = {}) {
   const { readFileLine, fileExists } = options
   const violations = []
@@ -510,15 +517,10 @@ export function analyzeDiff(diffText, options = {}) {
         recordJsonExemptionLine(getJsonExemptionStat(currentFile), content, true)
       } else if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
         const inside = isInsideCodeExemptionBlock(currentFile, currentLine, content, readFileLine, inDiffExemptionBlock)
-        if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) {
-          inDiffExemptionBlock = true
-        }
         if (inside && isCountedCodeExemptionLine(content)) {
           getCodeExemptionStat(currentFile).addedEntries += 1
         }
-        if (TOP_LEVEL_BLOCK_END_PATTERN.test(content)) {
-          inDiffExemptionBlock = false
-        }
+        inDiffExemptionBlock = nextDiffExemptionBlockState(content, inDiffExemptionBlock)
       }
 
       prevLineNumber = currentLine
@@ -550,11 +552,7 @@ export function analyzeDiff(diffText, options = {}) {
     if (isContext && currentFile) {
       const content = line.slice(1)
       if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
-        if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) {
-          inDiffExemptionBlock = true
-        } else if (TOP_LEVEL_BLOCK_END_PATTERN.test(content)) {
-          inDiffExemptionBlock = false
-        }
+        inDiffExemptionBlock = nextDiffExemptionBlockState(content, inDiffExemptionBlock)
       }
       prevLineNumber = currentLine
       prevLineText = content

@@ -811,5 +811,21 @@ describe("exemption-growth gate", () => {
     expect(
       validatePrHygiene({ title, body: VALID_BODY, diff: leadingKeywordConstDiff }).map((v) => v.rule),
     ).toEqual(["exemption-growth"])
+
+    const localStorageExemptionDiff = fileDiff(
+      "src/web/src/lib/community/account-local-storage.ts",
+      ['+  { key: "alook:extra", kind: "device-global", reason: "Extra" },'],
+      { hunk: "@@ -40,0 +41,1 @@" },
+    )
+    const readLsLine = (_file: string, ln: number) =>
+      ln === 17 ? "export const LOCAL_STORAGE_EXEMPTIONS = [" : ""
+    expect(
+      validatePrHygiene({
+        title,
+        body: VALID_BODY,
+        diff: localStorageExemptionDiff,
+        readFileLine: readLsLine,
+      }).map((v) => v.rule),
+    ).toEqual(["exemption-growth"])
   })
 })

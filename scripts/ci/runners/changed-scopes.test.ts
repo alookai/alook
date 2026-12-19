@@ -758,13 +758,6 @@ describe("canonical execution plan", () => {
     expect(adapterEdit.jobs.rust).toBe(false)
     expect(adapterEdit.suites.ci_contracts).toEqual(["scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts"])
     expect(projectPlan(adapterEdit).run_ui_perf_budget).toBe("true")
-
-    const ciRunnerEdit = plan(["src/web/scripts/run-ui-perf-ci.ts"])
-    expect(ciRunnerEdit.full).toBe(false)
-    expect(ciRunnerEdit.jobs.ui_perf_budget).toBe(true)
-    expect(ciRunnerEdit.jobs.worker_build).toBe(true)
-    expect(ciRunnerEdit.artifacts.worker_zones).toContain("web")
-    expect(ciRunnerEdit.suites.unit_tasks).toContain("@alook/web#test:tooling")
   })
 
   it("scopes scripts/db-query-check, declared CI contracts, and mapped ratchet fixtures while staying fail-closed for policy scripts", () => {

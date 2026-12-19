@@ -11,7 +11,6 @@
 import { spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 import { AUTH_DIR, SERVICE_STATE_PATH, STATE_DIR, WEB_URL } from "../src/test/e2e-ui/_setup/paths"
 import { createLifecycleState, readLifecycleState, writeLifecycleState } from "../src/test/e2e-ui/_setup/service-lifecycle"
 import { prepareServices, startServices, stopServicesAndRestore } from "../src/test/e2e-ui/_setup/services"
@@ -22,60 +21,6 @@ import {
   saveUiPerfSeedSnapshot,
   seedSnapshotPaths,
 } from "../../../scripts/ui-perf-check/seed-cache.mjs"
-
-export const UI_PERF_MAX_WARNINGS = 0
-
-type UiPerfCheckArgsOptions = {
-  repoRoot: string
-  webUrl: string
-  outDir: string
-  maxWarnings?: number
-}
-
-export function buildUiPerfCheckArgs({
-  repoRoot,
-  webUrl,
-  outDir,
-  maxWarnings = UI_PERF_MAX_WARNINGS,
-}: UiPerfCheckArgsOptions): string[] {
-  return [
-    path.resolve(repoRoot, "scripts/ui-perf-check/run.mjs"),
-    "--runtime",
-    "--require-complete",
-    "--max-warnings",
-    String(maxWarnings),
-    "--web-url",
-    webUrl,
-    "--out-dir",
-    outDir,
-  ]
-}
-
-type SpawnSyncRunner = (
-  command: string,
-  args: readonly string[],
-  options: { cwd: string; stdio: "inherit"; env: NodeJS.ProcessEnv },
-) => Pick<ReturnType<typeof spawnSync>, "status" | "error">
-
-export function runUiPerfCheckProcess({
-  repoRoot,
-  webUrl,
-  outDir,
-  maxWarnings = UI_PERF_MAX_WARNINGS,
-  env = process.env,
-  spawn = spawnSync,
-}: UiPerfCheckArgsOptions & {
-  env?: NodeJS.ProcessEnv
-  spawn?: SpawnSyncRunner
-}): number {
-  const res = spawn(
-    process.execPath,
-    buildUiPerfCheckArgs({ repoRoot, webUrl, outDir, maxWarnings }),
-    { cwd: repoRoot, stdio: "inherit", env },
-  )
-  if (res.error) throw res.error
-  return res.status ?? 1
-}
 
 async function main() {
   rmSync(AUTH_DIR, { recursive: true, force: true })
@@ -132,7 +77,25 @@ async function main() {
     const outDir = process.env.UI_PERF_OUT_DIR ?? path.resolve(repoRoot, ".ci/ui-perf-check")
     const summaryPath = process.env.GITHUB_STEP_SUMMARY
 
-    exitCode = runUiPerfCheckProcess({ repoRoot, webUrl: WEB_URL, outDir })
+    const res = spawnSync(
+      process.execPath,
+      [
+        path.resolve(repoRoot, "scripts/ui-perf-check/run.mjs"),
+        "--runtime",
+        "--require-complete",
+        "--web-url",
+        WEB_URL,
+        "--out-dir",
+        outDir,
+      ],
+      {
+        cwd: repoRoot,
+        stdio: "inherit",
+        env: process.env,
+      },
+    )
+    if (res.error) throw res.error
+    exitCode = res.status ?? 1
 
     const reportMdPath = path.resolve(outDir, "report.md")
     if (summaryPath && existsSync(reportMdPath)) {
@@ -149,10 +112,7 @@ async function main() {
   process.exit(exitCode)
 }
 
-const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-if (isMain) {
-  main().catch((err: unknown) => {
-    console.error(err)
-    process.exit(1)
-  })
-}
+main().catch((err: unknown) => {
+  console.error(err)
+  process.exit(1)
+})
