@@ -2005,6 +2005,48 @@ describe("useReplyInboxChannel", () => {
     expect(canonicalRegistry.collections.attentionItems.get("mention:m_opt_5")).toBeDefined()
     expect(toastMock).toHaveBeenCalledWith("You're sending messages too quickly — wait a moment and try again.")
   })
+
+  it("blocks auto-reload while an Inbox reply request is in flight and unblocks on settle", async () => {
+    const mod = await loadMod()
+    const { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } = await import("@/lib/service-worker/auto-reload-guard")
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    let resolvePost!: (value: unknown) => void
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path === "/api/community/channels/ch_guard/messages") {
+        return new Promise((resolve) => { resolvePost = resolve })
+      }
+      return Promise.resolve({ scopes: [], items: [] })
+    })
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      mountHook(() => mod.useReplyInboxChannel())
+      const pending = startMutation({
+        channelId: "ch_guard",
+        content: "Background reply",
+        nonce: "nonce-guard-1",
+      })
+      await waitFor(() => expect(resolvePost).toBeTypeOf("function"))
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      await act(async () => {
+        resolvePost({
+          message: {
+            id: "m_guard_1",
+            channelId: "ch_guard",
+            authorId: "u_me",
+            content: "Background reply",
+            seq: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          profiles: [],
+        })
+        await pending
+      })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      unregisterProbe()
+    }
+  })
 })
 
 describe("useSendScopedMessage — per-scope FIFO serialization", () => {

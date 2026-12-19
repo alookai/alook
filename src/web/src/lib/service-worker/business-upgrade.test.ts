@@ -7,6 +7,7 @@ import {
   isChunkLoadError,
   isValidReleaseVersion,
   isValidWebBuildId,
+  parseBusinessUpdateMarker,
   pickHigherReleaseVersion,
   probeBusinessIdentity,
 } from "./business-upgrade"
@@ -27,6 +28,26 @@ describe("business-upgrade helpers", () => {
     expect(new URL(later).searchParams.get("__alook_schema_update")).toBe(businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "a-build"))
     expect(businessUpdateUrl("https://alook.test/", BUSINESS_SCHEMA_VERSION)).toBeNull()
     expect(businessUpdateUrl("https://alook.test/c/invite/token", BUSINESS_SCHEMA_VERSION, "b1")).toContain("__alook_schema_update=")
+
+    // Retry attempt numbers guarantee a distinct URL even when the same marker and #hash remain in href
+    const attempt2 = businessUpdateUrl(first, BUSINESS_SCHEMA_VERSION, "z-build", 2)!
+    expect(attempt2).not.toBe(first)
+    expect(new URL(attempt2).hash).toBe("#target")
+    expect(new URL(attempt2).searchParams.get("__alook_schema_update")).toBe(`${BUSINESS_SCHEMA_VERSION}:z-build~2`)
+    const attempt3 = businessUpdateUrl(attempt2, BUSINESS_SCHEMA_VERSION, "z-build", 2)!
+    expect(attempt3).not.toBe(attempt2)
+    expect(new URL(attempt3).searchParams.get("__alook_schema_update")).toBe(`${BUSINESS_SCHEMA_VERSION}:z-build~3`)
+
+    expect(parseBusinessUpdateMarker(`${BUSINESS_SCHEMA_VERSION}:z-build`)).toEqual({
+      marker: `${BUSINESS_SCHEMA_VERSION}:z-build`,
+      attempt: 1,
+    })
+    expect(parseBusinessUpdateMarker(`${BUSINESS_SCHEMA_VERSION}:z-build~3`)).toEqual({
+      marker: `${BUSINESS_SCHEMA_VERSION}:z-build`,
+      attempt: 3,
+    })
+    expect(parseBusinessUpdateMarker("~2")).toBeNull()
+    expect(parseBusinessUpdateMarker(null)).toBeNull()
   })
 
   it("validates web build IDs and classifies chunk load errors including nested causes", () => {

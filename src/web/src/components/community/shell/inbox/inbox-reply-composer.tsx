@@ -9,6 +9,7 @@ import { useServer } from "@/hooks/community/use-servers"
 import { useServerMembers } from "@/hooks/community/use-server-members"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
+import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
 import type { InboxChannelReplyOptions, InboxMessageReplyTarget } from "@/lib/community/models/inbox"
 import type { SendAttachment } from "@/lib/community/models/message"
@@ -213,7 +214,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
         const previewUrls = attachments
           ?.map((attachment) => attachment.previewObjectUrl)
           .filter((url): url is string => Boolean(url))
-        void Promise.resolve(onSend(markdown, nonce, hasOptions ? options : undefined))
+        void runWithAutoReloadBlocker(() => onSend(markdown, nonce, hasOptions ? options : undefined))
           .catch((error) => {
             if (!isAbortError(error)) {
               setErrorMessage(formatInlineReplyError(error))

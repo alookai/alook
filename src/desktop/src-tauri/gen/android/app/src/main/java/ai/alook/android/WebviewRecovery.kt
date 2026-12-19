@@ -48,10 +48,11 @@ internal object WebviewRecovery {
         }
     }
 
-    fun recoveryUrl(target: String?): String? {
+    fun recoveryUrl(target: String?, reason: String? = null): String? {
         if (!isHttpTarget(target)) return null
         val attempt = attemptCounter.incrementAndGet()
-        return RECOVERY_URL + URLEncoder.encode(target, Charsets.UTF_8.name()) + "&attempt=$attempt"
+        val reasonSuffix = if (reason.isNullOrEmpty()) "" else "&reason=" + URLEncoder.encode(reason, Charsets.UTF_8.name())
+        return RECOVERY_URL + URLEncoder.encode(target, Charsets.UTF_8.name()) + "&attempt=$attempt$reasonSuffix"
     }
 
     fun recoveryUrlForMainDocument(currentUrl: String?, failingUrl: String?): String? {
@@ -109,7 +110,7 @@ internal object WebviewRecovery {
         return if (consecutiveCrashes <= 1) {
             CrashRecoveryAction.Reload(target)
         } else {
-            val recovery = recoveryUrl(target)
+            val recovery = recoveryUrl(target, reason = "crash")
                 ?: "http://$RECOVERY_ORIGIN/network-error#reason=initialization"
             CrashRecoveryAction.Recovery(recovery)
         }

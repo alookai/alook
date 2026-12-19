@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { CacheFirst, NavigationRoute, NetworkFirst, Serwist, Strategy } from "serwist"
 import { publicWorkerRuntimeCacheNames } from "../lib/service-worker/cache-identity"
-import { setImmediate as nextEventTurn } from "node:timers/promises"
 
 const shellUrl = `/community-shell/${"a".repeat(64)}`
 type WorkerListener = (event: MessageEvent & { waitUntil: (promise: Promise<unknown>) => void }) => unknown
@@ -206,75 +205,26 @@ describe("public worker activation", () => {
   })
 })
 
-it.each(["completed", "refused"] as const)("holds the actual forced-update completion reply until navigation is %s", async outcome => {
+it.each(["probe", "probe-no-port", "unrelated"] as const)("handles worker version probe and ignores unrelated messages: %s", async scenario => {
   const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
-  const { CURRENT_DOCUMENT_REQUEST } = await import("../lib/service-worker/business-upgrade")
-  const { WEB_BUILD_ID } = await import("../lib/web-build")
-  let started!: () => void
-  const navigationStarted = new Promise<void>(resolve => { started = resolve })
-  let finish!: (value: unknown) => void
-  const navigation = new Promise<unknown>(resolve => { finish = resolve })
-  const { client, listeners } = await workerWithLegacyWindow(() => { started(); return navigation })
-  const reply = vi.fn(), pending: Promise<unknown>[] = []
-  for (const listener of listeners.get("message") ?? []) listener({ data: { type: CURRENT_DOCUMENT_REQUEST,
-    schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }, source: { id: client.id },
-    ports: [{ postMessage: reply }], waitUntil: promise => { pending.push(promise) } } as never)
-  const processing = Promise.all(pending)
-  try {
-    await navigationStarted
-    await nextEventTurn()
-    expect(client.navigate).toHaveBeenCalledOnce()
-    expect(reply).not.toHaveBeenCalled()
-  } finally {
-    finish(outcome === "refused" ? null : { id: "new-document" })
-    await processing
-  }
-  expect(reply).toHaveBeenCalledExactlyOnceWith({ navigating: outcome === "completed" })
-})
-
-it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-without-id", "wrong-version", "wrong-build", "missing-shell", "missing-client", "public-client", "current-marker", "navigate", "legacy-request", "retry-marker", "navigation-refused", "navigation-rejected"])("handles the actual worker message lifecycle: %s", async scenario => {
-  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
-  const { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateUrl } = await import("../lib/service-worker/business-upgrade")
+  const { WORKER_VERSION_PROBE } = await import("../lib/service-worker/business-upgrade")
   const { WEB_BUILD_ID } = await import("../lib/web-build")
   const location = new URL("https://example.test/sw.js")
-  const match = vi.spyOn(Serwist.prototype, "matchPrecache").mockResolvedValue(scenario === "missing-shell" ? undefined : new Response("cached current shell"))
+  const match = vi.spyOn(Serwist.prototype, "matchPrecache").mockResolvedValue(new Response("cached current shell"))
   const handlers: Array<(event: MessageEvent & { waitUntil: (value: Promise<unknown>) => void }) => void> = []
-  const marker = scenario === "current-marker" || scenario === "retry-marker"
-    ? new URL(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)!).search : ""
-  const client = { id: "document", url: `https://example.test/${scenario === "public-client" ? "blog" : "c/me"}${marker}`, navigate: vi.fn(async () => {
-    if (scenario === "navigation-rejected") throw new TypeError("WebView navigation rejected")
-    return scenario === "navigation-refused" ? null : ({ id: "new-document" })
-  }), postMessage: vi.fn() }
-  const clients = { matchAll: vi.fn(async () => scenario === "missing-client" ? [] : [client]), claim: vi.fn() }
+  const clients = { matchAll: vi.fn(async () => []), claim: vi.fn() }
   vi.stubGlobal("location", location)
   vi.stubGlobal("self", { location, skipWaiting: vi.fn(async () => undefined), registration: { scope: "https://example.test/" }, clients, __SW_MANIFEST: [{ url: shellUrl, revision: null }], addEventListener: (type: string, handler: typeof handlers[number]) => { if (type === "message") handlers.push(handler) } })
   await import("./sw")
   const reply = vi.fn()
   const pending: Promise<unknown>[] = []
-  const data = { type: scenario.startsWith("probe") ? WORKER_VERSION_PROBE : scenario === "unrelated" ? "unrelated" : CURRENT_DOCUMENT_REQUEST, schemaVersion: scenario === "wrong-version" ? BUSINESS_SCHEMA_VERSION - 1 : BUSINESS_SCHEMA_VERSION,
-    ...(scenario === "legacy-request" ? {} : { buildId: scenario === "wrong-build" ? "another-build" : WEB_BUILD_ID }), explicitRetry: scenario === "retry-marker" }
-  const source = scenario === "missing-source" ? null : scenario === "source-without-id" ? {} : { id: "document" }
-  handlers.at(-1)!({ data, source, ports: scenario === "probe-no-port" ? [] : [{ postMessage: reply }], waitUntil: promise => { pending.push(promise) } } as never)
+  const data = { type: scenario.startsWith("probe") ? WORKER_VERSION_PROBE : "unrelated" }
+  handlers.at(-1)!({ data, source: { id: "document" }, ports: scenario === "probe-no-port" ? [] : [{ postMessage: reply }], waitUntil: promise => { pending.push(promise) } } as never)
   await Promise.all(pending)
-  if (scenario.startsWith("probe")) {
-    expect(pending).toHaveLength(0)
-    if (scenario === "probe") expect(reply).toHaveBeenCalledWith({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
-    else expect(reply).not.toHaveBeenCalled()
-    expect(match).not.toHaveBeenCalled()
-  } else if (scenario === "unrelated") {
-    expect(pending).toHaveLength(0)
-    expect(reply).not.toHaveBeenCalled()
-    expect(match).not.toHaveBeenCalled()
-  } else {
-    const navigates = scenario === "navigate" || scenario === "legacy-request" || scenario === "retry-marker"
-    expect(reply).toHaveBeenCalledWith({ navigating: navigates })
-    expect(pending).toHaveLength(1)
-    if (scenario !== "missing-source" && scenario !== "source-without-id" && scenario !== "wrong-version" && scenario !== "wrong-build" && scenario !== "missing-shell") {
-      expect(clients.matchAll).toHaveBeenCalledWith({ type: "window", includeUncontrolled: true })
-    }
-    expect(client.navigate).toHaveBeenCalledTimes(navigates || scenario === "navigation-refused" || scenario === "navigation-rejected" ? 1 : 0)
-    if (navigates) expect(client.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
-  }
+  expect(pending).toHaveLength(0)
+  expect(match).not.toHaveBeenCalled()
+  if (scenario === "probe") expect(reply).toHaveBeenCalledWith({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+  else expect(reply).not.toHaveBeenCalled()
 })
 
 it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cached hits and warming misses outside install/activate", async () => {

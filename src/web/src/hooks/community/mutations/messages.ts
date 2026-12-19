@@ -65,6 +65,7 @@ import {
   type DecisionCardResponderOptimisticSnapshot,
 } from "@/lib/community-db/sync"
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
+import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageStreamScope {
   if ("dmId" in input) return { kind: "dm", id: input.dmId }
@@ -297,7 +298,7 @@ export function useSubmitInboxDecisionCard() {
     { input: SubmitInboxDecisionCardArgs; original: Original },
     Context
   >({
-    mutationFn: async ({ input: { channelId, messageId, content, nonce }, original }) => {
+    mutationFn: ({ input: { channelId, messageId, content, nonce }, original }) => runWithAutoReloadBlocker(async () => {
       origin.assert(original)
       const result = await origin.request<SendMessageResult>(
         original,
@@ -324,7 +325,7 @@ export function useSubmitInboxDecisionCard() {
       })
       appendContiguousTailMessageToWindow(queryClient, channelId, message)
       return { replyToId: result.message.replyToId ?? null }
-    },
+    }),
     onMutate: async ({ input: { channelId, messageId }, original }) => {
       const registry = origin.registry
       await registry?.ready
@@ -433,7 +434,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
     { input: ReplyInboxChannelArgs; original: Original },
     Context
   >({
-    mutationFn: async ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => {
+    mutationFn: ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => runWithAutoReloadBlocker(async () => {
       origin.assert(original)
       return runScopedSendFifo(queryClient, channelId, undefined, async () => {
         origin.assert(original)
@@ -484,7 +485,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         appendContiguousTailMessageToWindow(queryClient, channelId, message)
         return { id: result.message.id, seq: result.message.seq ?? 0 }
       })
-    },
+    }),
     onMutate: async ({ input: { channelId }, original }) => {
       const registry = origin.registry
       await registry?.ready

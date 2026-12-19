@@ -1,8 +1,10 @@
 "use client"
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
+import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
 import { ApiError, isAbortError } from "@/lib/errors"
+import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import { cn } from "@/lib/utils"
 
 export function generateReplyNonce(): string {
@@ -44,7 +46,9 @@ export function InboxInlineReply({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const trimmed = value.trim()
-  const canSend = !disabled && trimmed.length > 0
+  const hasDraft = trimmed.length > 0
+  const canSend = !disabled && hasDraft
+  useAutoReloadBlocker(() => hasDraft, hasDraft)
 
   const submit = () => {
     if (!canSend) return
@@ -52,15 +56,18 @@ export function InboxInlineReply({
     const nonce = generateReplyNonce()
     setValue("")
     setErrorMessage(null)
-    void Promise.resolve(onSend(payload, nonce)).then((outcome) => {
-      if (outcome && outcome.accepted === false) {
+    void runWithAutoReloadBlocker(async () => {
+      try {
+        const outcome = await onSend(payload, nonce)
+        if (outcome && outcome.accepted === false) {
+          setValue((current) => (current.length === 0 ? payload : current))
+          setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+        }
+      } catch (error) {
+        if (isAbortError(error)) return
         setValue((current) => (current.length === 0 ? payload : current))
-        setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+        setErrorMessage(formatInlineReplyError(error))
       }
-    }).catch((error) => {
-      if (isAbortError(error)) return
-      setValue((current) => (current.length === 0 ? payload : current))
-      setErrorMessage(formatInlineReplyError(error))
     })
   }
 

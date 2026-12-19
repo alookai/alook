@@ -39,6 +39,19 @@ export function useAutoReloadBlocker(isBlocked: () => boolean, active = true): v
   const blockerRef = useRef(isBlocked)
   const prevBlockedRef = useRef(false)
   useLayoutEffect(() => {
+    if (!active) return
+    const unregister = registerAutoReloadBlocker(() => blockerRef.current())
+    return () => {
+      let wasBlocked = prevBlockedRef.current
+      if (!wasBlocked) {
+        try { wasBlocked = blockerRef.current() !== false } catch { wasBlocked = true }
+      }
+      unregister()
+      prevBlockedRef.current = false
+      if (wasBlocked) notifyAutoReloadBlockerChanged()
+    }
+  }, [active])
+  useLayoutEffect(() => {
     blockerRef.current = isBlocked
     if (!active) return
     let blocked = true
@@ -47,18 +60,6 @@ export function useAutoReloadBlocker(isBlocked: () => boolean, active = true): v
     prevBlockedRef.current = blocked
     if (blocked || changed) notifyAutoReloadBlockerChanged()
   }, [active, isBlocked])
-  useEffect(() => {
-    if (!active) return
-    const unregister = registerAutoReloadBlocker(() => blockerRef.current())
-    if (prevBlockedRef.current) notifyAutoReloadBlockerChanged()
-    return () => {
-      unregister()
-      if (prevBlockedRef.current) {
-        prevBlockedRef.current = false
-        notifyAutoReloadBlockerChanged()
-      }
-    }
-  }, [active])
 }
 
 export function useAutoReloadCleanlinessProbe(isClean: () => boolean = () => true): void {

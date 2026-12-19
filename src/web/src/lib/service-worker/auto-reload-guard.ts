@@ -35,6 +35,21 @@ export function subscribeAutoReloadBlockerChanges(listener: AutoReloadBlockerLis
   }
 }
 
+export function runWithAutoReloadBlocker<T>(work: () => Promise<T> | T): Promise<T> {
+  const unregister = registerAutoReloadBlocker(() => true)
+  notifyAutoReloadBlockerChanged()
+  const release = () => {
+    unregister()
+    notifyAutoReloadBlockerChanged()
+  }
+  try {
+    return Promise.resolve(work()).finally(release)
+  } catch (error) {
+    release()
+    return Promise.reject(error)
+  }
+}
+
 export function isDocumentCleanForAutoUpdate(): boolean {
   if (autoReloadCleanlinessProbes.size === 0) return false
   for (const probe of autoReloadCleanlinessProbes) {

@@ -9,7 +9,7 @@ import { createPublicWorkerScriptResponsePlugin } from "../lib/service-worker/wo
 import { clearOutdatedPublicWorkerCaches } from "../lib/service-worker/public-cache-storage"
 import { communityShellHash, isCommunityShellAssetRequest, isCommunityShellNavigation, isCommunityShellResponse } from "../lib/service-worker/community-shell"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { BUSINESS_UPDATE_MARKER, CURRENT_DOCUMENT_REQUEST, WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, businessUpdateUrl } from "../lib/service-worker/business-upgrade"
+import { WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE } from "../lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../lib/web-build"
 
 declare global {
@@ -112,25 +112,5 @@ self.addEventListener("message", event => {
   if (event.data?.type === WARM_COMMUNITY_ENTRY_ASSETS) {
     if (event.data.buildId !== WEB_BUILD_ID || !appAssetsHandler || communityEntryAssets.length === 0) return
     event.waitUntil(warmPublicAssets(self.location.origin, communityEntryAssets, appAssetsHandler, event))
-    return
   }
-  if (event.data?.type !== CURRENT_DOCUMENT_REQUEST) return
-  event.waitUntil((async () => {
-    try {
-      const source = event.source
-      if (!source || !("id" in source) || event.data.schemaVersion !== BUSINESS_SCHEMA_VERSION
-        || (event.data.buildId !== undefined && event.data.buildId !== WEB_BUILD_ID) || !await serwist.matchPrecache(shellUrl)) {
-        event.ports[0]?.postMessage({ navigating: false })
-        return
-      }
-      const client = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).find(c => c.id === source.id)
-      if (!client || new URL(client.url).origin !== self.location.origin) { event.ports[0]?.postMessage({ navigating: false }); return }
-      const url = new URL(client.url)
-      if (event.data.explicitRetry === true) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
-      const next = businessUpdateUrl(url.href, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
-      event.ports[0]?.postMessage({ navigating: next ? Boolean(await client.navigate(next)) : false })
-    } catch {
-      event.ports[0]?.postMessage({ navigating: false })
-    }
-  })())
 })

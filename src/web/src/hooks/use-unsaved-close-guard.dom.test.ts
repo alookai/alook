@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@/test/react-dom-harness"
-import { useUnsavedCloseGuard } from "./use-unsaved-close-guard"
+import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
+import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
+import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "./use-unsaved-close-guard"
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe("useUnsavedCloseGuard", () => {
   it("closes immediately without canceling swipe details when clean", () => {
@@ -77,5 +83,47 @@ describe("useUnsavedCloseGuard", () => {
     act(() => result.current.requestClose())
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(result.current.confirmOpen).toBe(false)
+  })
+
+  it("blocks auto-reload while dirty and open, and notifies when becoming clean, closed, or unmounted", () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const observedClean: boolean[] = []
+    const unsubChanges = subscribeAutoReloadBlockerChanges(() => {
+      observedClean.push(isDocumentCleanForAutoUpdate())
+    })
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      let props = { open: true, dirty: false, disabled: false, onClose: vi.fn() }
+      const { rerender, unmount } = renderHook(() => useUnsavedCloseGuard(props))
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      props = { ...props, dirty: true }
+      rerender()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      observedClean.length = 0
+      props = { ...props, dirty: false }
+      rerender()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      expect(observedClean).toContain(true)
+
+      props = { ...props, dirty: true }
+      rerender()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      observedClean.length = 0
+      unmount()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      expect(observedClean).toContain(true)
+
+      // useSyncUnsavedDirty also protects dirty sub-forms and releases on unmount
+      const synced = renderHook(() => useSyncUnsavedDirty(true))
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      synced.unmount()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      unsubChanges()
+      unregisterProbe()
+    }
   })
 })

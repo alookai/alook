@@ -107,7 +107,7 @@ impl CrashRecoveryState {
         if self.consecutive_crashes <= 1 {
             CrashRecoveryAction::Reload(target)
         } else {
-            let recovery = recovery_url_for(target.as_str(), http_transport)
+            let recovery = recovery_url_for_reason(target.as_str(), http_transport, Some("crash"))
                 .unwrap_or_else(initialization_error_url);
             CrashRecoveryAction::Recovery(recovery)
         }
@@ -482,6 +482,11 @@ fn is_mapped_bootstrap_url(url: &Url) -> bool {
 
 #[cfg(any(not(target_os = "android"), test))]
 fn recovery_url_for(target: &str, http_transport: bool) -> Option<Url> {
+    recovery_url_for_reason(target, http_transport, None)
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn recovery_url_for_reason(target: &str, http_transport: bool, reason: Option<&str>) -> Option<Url> {
     if !accepts_target(target) {
         return None;
     }
@@ -493,10 +498,14 @@ fn recovery_url_for(target: &str, http_transport: bool) -> Option<Url> {
     let mut recovery = Url::parse(&base).ok()?;
     let attempt = RECOVERY_ATTEMPT.fetch_add(1, Ordering::Relaxed) + 1;
     let attempt_str = attempt.to_string();
-    let fragment = url::form_urlencoded::Serializer::new(String::new())
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer
         .append_pair("target", target)
-        .append_pair("attempt", &attempt_str)
-        .finish();
+        .append_pair("attempt", &attempt_str);
+    if let Some(reason) = reason {
+        serializer.append_pair("reason", reason);
+    }
+    let fragment = serializer.finish();
     recovery.set_fragment(Some(&fragment));
     Some(recovery)
 }
@@ -1888,9 +1897,11 @@ fn recovery_html_for(development: bool) -> String {
     const message=document.querySelector('[data-testid="recovery-message"]');
     const defaultMessage="Network connection failed. Click to refresh";
     const retryDelays=[2000,5000,15000,30000];
+    const retryWindowMs=90000;
     const retryStorageKey="alook:recovery-retry-step";
     let originalMessage=defaultMessage;
     let target="";
+    let reason="";
     let retrying=false;
     let blurred=false;
     let hidden=document.hidden;
@@ -1902,23 +1913,24 @@ fn recovery_html_for(development: bool) -> String {
         const raw=sessionStorage.getItem(retryStorageKey);
         if(!raw)return 0;
         const parsed=JSON.parse(raw);
-        if(parsed&&parsed.target===nextTarget&&Number.isInteger(parsed.step)&&parsed.step>=0)return parsed.step;
+        if(parsed&&parsed.target===nextTarget&&Number.isInteger(parsed.step)&&parsed.step>=0&&(!parsed.at||Date.now()-parsed.at<=retryWindowMs))return parsed.step;
+        sessionStorage.removeItem(retryStorageKey);
       }catch(_error){}
       return 0;
     };
     const saveRetryStep=()=>{
       try{
         if(!target||retryStep<=0)sessionStorage.removeItem(retryStorageKey);
-        else sessionStorage.setItem(retryStorageKey,JSON.stringify({target,step:retryStep}));
+        else sessionStorage.setItem(retryStorageKey,JSON.stringify({target,step:retryStep,at:Date.now()}));
       }catch(_error){}
     };
     const scheduleAutoRetry=()=>{
       clearAutoRetry();
-      if(!target||retrying||document.visibilityState!=="visible"||retryStep>=retryDelays.length)return;
+      if(!target||retrying||reason==="crash"||document.visibilityState!=="visible"||retryStep>=retryDelays.length)return;
       const delay=retryDelays[retryStep];
       retryTimer=setTimeout(()=>{
         retryTimer=0;
-        if(!target||retrying||document.visibilityState!=="visible")return;
+        if(!target||retrying||reason==="crash"||document.visibilityState!=="visible")return;
         retryStep+=1;
         saveRetryStep();
         refresh();
@@ -1931,8 +1943,11 @@ fn recovery_html_for(development: bool) -> String {
       retrying=false;
       retryStep=0;
       target="";
-      if(params.get("reason")==="initialization"){
+      reason=params.get("reason")||"";
+      if(reason==="initialization"){
         originalMessage="App initialization failed. Close and reopen Alook";
+      }else if(reason==="crash"){
+        originalMessage="Page crashed. Click to reload";
       }else{
         originalMessage=defaultMessage;
       }
@@ -1947,15 +1962,16 @@ fn recovery_html_for(development: bool) -> String {
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
       if(!target)surface.setAttribute("aria-disabled","true");
-      else{retryStep=loadRetryStep(target);surface.setAttribute("aria-disabled","false");scheduleAutoRetry()}
+      else{retryStep=reason==="crash"?0:loadRetryStep(target);surface.setAttribute("aria-disabled","false");scheduleAutoRetry()}
     };
     const refresh=()=>{if(retrying||!target)return;clearAutoRetry();retrying=true;surface.setAttribute("aria-disabled","true");message.textContent="Retrying…";try{location.replace(target)}catch(_error){retrying=false;surface.setAttribute("aria-disabled","false");message.textContent=originalMessage;scheduleAutoRetry()}};
     const manualRefresh=()=>{retryStep=0;saveRetryStep();refresh()};
+    const autoRefresh=()=>{if(reason==="crash")return;manualRefresh()};
     syncHash();
     const onKeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();manualRefresh()}};
     const onBlur=()=>{blurred=true};
-    const onFocus=()=>{if(!blurred)return;blurred=false;manualRefresh()};
-    const onVisibilityChange=()=>{if(document.hidden||document.visibilityState!=="visible"){hidden=true;clearAutoRetry();return}if(!hidden){scheduleAutoRetry();return}hidden=false;manualRefresh()};
+    const onFocus=()=>{if(!blurred)return;blurred=false;autoRefresh()};
+    const onVisibilityChange=()=>{if(document.hidden||document.visibilityState!=="visible"){hidden=true;clearAutoRetry();return}if(!hidden){scheduleAutoRetry();return}hidden=false;autoRefresh()};
     const recoveryControls=typeof document.querySelector==="function"?document.querySelector('[data-alook-recovery-controls]'):null;
     if(window.__ALOOK_NATIVE_RUNTIME__?.platform==="windows"&&document.documentElement?.dataset){
       document.documentElement.dataset.alookRecoveryWinControls="true";
@@ -1978,7 +1994,7 @@ fn recovery_html_for(development: bool) -> String {
     listen(surface,"click",manualRefresh);
     listen(surface,"keydown",onKeydown);
     listen(window,"hashchange",syncHash);
-    listen(window,"online",manualRefresh);
+    listen(window,"online",autoRefresh);
     listen(window,"blur",onBlur);
     listen(window,"focus",onFocus);
     listen(document,"visibilitychange",onVisibilityChange);
@@ -3664,9 +3680,13 @@ for (const state of ['loading', 'complete']) {
                 r#"
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-function run(script, initialHash) {
+let nowMs = 1_000_000;
+const FakeDate = { now: () => nowMs };
+function run(script, initialHash, storageMap = new Map()) {
   const attrs = {};
   const listeners = new Map();
+  const timers = [];
+  let nextTimerId = 1;
   const add = (target, type, fn) => {
     const key = target + ':' + type;
     listeners.set(key, [...(listeners.get(key) || []), fn]);
@@ -3695,12 +3715,37 @@ function run(script, initialHash) {
   };
   const doc = {
     hidden: false,
+    visibilityState: 'visible',
     querySelector: sel => sel.includes('recovery-message') ? message : surface,
     addEventListener: (t, fn) => add('document', t, fn),
     removeEventListener: (t, fn) => remove('document', t, fn),
   };
-  vm.runInNewContext(script, { URL, URLSearchParams, location, window: win, document: doc });
-  return { attrs, message, replacements, location, emit };
+  const sessionStorage = {
+    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+    removeItem: k => { storageMap.delete(k); },
+  };
+  const setTimeoutMock = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.push({ id, fn, delay, cleared: false });
+    return id;
+  };
+  const clearTimeoutMock = id => {
+    const item = timers.find(t => t.id === id);
+    if (item) item.cleared = true;
+  };
+  vm.runInNewContext(script, {
+    URL,
+    URLSearchParams,
+    Date: FakeDate,
+    location,
+    window: win,
+    document: doc,
+    sessionStorage,
+    setTimeout: setTimeoutMock,
+    clearTimeout: clearTimeoutMock,
+  });
+  return { attrs, message, replacements, location, timers, emit, doc };
 }
 
 const prodScript = process.argv[1];
@@ -3757,6 +3802,48 @@ const dev = run(devScript, '#target=http%3A%2F%2Flocalhost%3A3000%2Fc&attempt=1'
 assert.equal(dev.attrs['aria-disabled'], 'false');
 dev.emit('surface', 'click');
 assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
+
+// 4. Crash recovery breaks the crash loop: shows crash copy, schedules zero auto-retries, ignores focus/visibility/online, reloads only on click
+const crash = run(prodScript, '#target=https%3A%2F%2Falook.ai%2Fc%2Fbad&attempt=1&reason=crash');
+assert.equal(crash.message.textContent, 'Page crashed. Click to reload');
+assert.equal(crash.attrs['aria-disabled'], 'false');
+assert.equal(crash.timers.length, 0);
+crash.emit('window', 'online');
+crash.emit('window', 'blur');
+crash.emit('window', 'focus');
+crash.doc.hidden = true;
+crash.doc.visibilityState = 'hidden';
+crash.emit('document', 'visibilitychange');
+crash.doc.hidden = false;
+crash.doc.visibilityState = 'visible';
+crash.emit('document', 'visibilitychange');
+assert.deepEqual(crash.replacements, []);
+assert.equal(crash.timers.length, 0);
+crash.emit('surface', 'click');
+assert.deepEqual(crash.replacements, ['https://alook.ai/c/bad']);
+
+// 5. Normal network outage stops after 4 bounded retries, then resets after the 90s TTL window or manual click
+const netStore = new Map();
+const netTarget = 'https://alook.ai/c';
+const expectedDelays = [2000, 5000, 15000, 30000];
+for (let step = 0; step < expectedDelays.length; step++) {
+  const s = run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=${step + 1}`, netStore);
+  assert.equal(s.timers.length, 1);
+  assert.equal(s.timers[0].delay, expectedDelays[step]);
+  nowMs += expectedDelays[step];
+  s.timers[0].fn();
+  assert.deepEqual(s.replacements, [netTarget]);
+}
+assert.equal(run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=5`, netStore).timers.length, 0);
+nowMs += 90_001;
+const nextOutage = run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=6`, netStore);
+assert.equal(nextOutage.timers.length, 1);
+assert.equal(nextOutage.timers[0].delay, 2000);
+assert.equal(netStore.has('alook:recovery-retry-step'), false);
+nextOutage.timers[0].fn();
+assert.equal(netStore.has('alook:recovery-retry-step'), true);
+run(prodScript, `#target=${encodeURIComponent(netTarget)}&attempt=7`, netStore).emit('surface', 'click');
+assert.equal(netStore.has('alook:recovery-retry-step'), false);
 "#,
             )
             .arg(&prod_script)
@@ -3822,10 +3909,12 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
             CrashRecoveryAction::Recovery(url) => {
                 assert_eq!(url.scheme(), SCHEME);
                 assert_eq!(url.path(), RECOVERY_PATH);
-                let target =
+                let params: std::collections::HashMap<String, String> =
                     url::form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes())
-                        .find_map(|(k, v)| (k == "target").then(|| v.into_owned()));
-                assert_eq!(target.as_deref(), Some("https://alook.ai/c/room"));
+                        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                        .collect();
+                assert_eq!(params.get("target").map(String::as_str), Some("https://alook.ai/c/room"));
+                assert_eq!(params.get("reason").map(String::as_str), Some("crash"));
             }
             other => panic!("expected recovery escalation, got {other:?}"),
         }

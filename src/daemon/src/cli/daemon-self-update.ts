@@ -32,7 +32,56 @@ const DEFAULT_HELPER_KILL_GRACE_MS = 5_000;
 
 const LAST_UPDATE_STATUS_MAX_AGE_MS = 5 * 60_000;
 
+const ALLOWED_INJECTED_PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]);
+
+const STRIPPED_SELF_UPDATE_NPM_EXACT = new Set([
+  "NPM_EXECPATH",
+  "NPM_NODE_EXECPATH",
+  "NPM_COMMAND",
+  "NPM_CONFIG_PREFER_ONLINE",
+  "NPM_CONFIG_YES",
+  "NPM_CONFIG_AUDIT",
+  "NPM_CONFIG_LOCAL_PREFIX",
+  "NPM_CONFIG_GLOBAL_PREFIX",
+  "INIT_CWD",
+]);
+
+const SELF_UPDATE_INJECTED_PROXY_KEYS_ENV = "ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS";
+
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+export function stripSelfUpdateInheritedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const injected = new Set<string>();
+  let npmNodeExecPath: string | undefined;
+  for (const [key, value] of Object.entries(env)) {
+    if (!value) continue;
+    const upper = key.toUpperCase();
+    if (upper === "NPM_NODE_EXECPATH") {
+      npmNodeExecPath = value;
+      continue;
+    }
+    if (upper !== SELF_UPDATE_INJECTED_PROXY_KEYS_ENV) continue;
+    for (const token of value.split(",")) {
+      const proxyKey = token.trim().toUpperCase();
+      if (ALLOWED_INJECTED_PROXY_KEYS.has(proxyKey)) injected.add(proxyKey);
+    }
+  }
+  const result: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (
+      upper === SELF_UPDATE_INJECTED_PROXY_KEYS_ENV
+      || injected.has(upper)
+      || STRIPPED_SELF_UPDATE_NPM_EXACT.has(upper)
+      || (upper === "NODE" && npmNodeExecPath !== undefined && value === npmNodeExecPath)
+      || upper.startsWith("NPM_LIFECYCLE_")
+      || upper.startsWith("NPM_PACKAGE_")
+    ) continue;
+    result[key] = value;
+  }
+  return result;
+}
 
 export interface DaemonUpdateStatusEvent {
   phase: DaemonUpdateStatusPhase;
@@ -487,7 +536,9 @@ function signalHelperProcess(
           windowsHide: true,
           stdio: "ignore",
         });
-        killer.once?.("error", () => {});
+        killer.once?.("error", () => {
+          try { child.kill("SIGKILL"); } catch {}
+        });
         killer.unref?.();
         return;
       } catch {}
@@ -559,10 +610,14 @@ export function createDaemonSelfUpdateHandler(
       deps.npmLaunchNodePath ?? process.execPath,
       platform,
     );
+    let injectedProxyKeys: string[] = [];
     if (detectedProxyEnv) {
-      try { applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
+      try { injectedProxyKeys = applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
     }
-    const childEnv = sanitizeChildEnv(rawEnv, { npm_config_prefer_online: "true" });
+    const childEnv = sanitizeChildEnv(rawEnv, {
+      npm_config_prefer_online: "true",
+      [SELF_UPDATE_INJECTED_PROXY_KEYS_ENV]: injectedProxyKeys.length > 0 ? injectedProxyKeys.join(",") : undefined,
+    });
     const spawnFn = deps.spawnProcess ?? spawn;
     const logFd = openUpdateLog(context.baseDir, context.machineId);
     const logStartOffset = fs.fstatSync(logFd).size;

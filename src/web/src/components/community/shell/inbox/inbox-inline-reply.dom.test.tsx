@@ -1,6 +1,8 @@
 import React from "react"
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
+import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
 import { COMPOSER_BASE_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 import { InboxInlineReply } from "./inbox-inline-reply"
 
@@ -67,5 +69,76 @@ describe("InboxInlineReply", () => {
     )
 
     view.unmount()
+  })
+
+  it("blocks auto-reload while unsent text is entered or a reply is in flight, and unblocks when settled or cleared", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const observedClean: boolean[] = []
+    const unsubChanges = subscribeAutoReloadBlockerChanges(() => {
+      observedClean.push(isDocumentCleanForAutoUpdate())
+    })
+    let resolveSend!: () => void
+    const onSend = vi.fn(() => new Promise<void>((resolve) => { resolveSend = resolve }))
+    const { view } = renderInlineReply(onSend)
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      const input = view.getByTestId("inline-input")
+      const sendButton = view.getByTestId("inline-send")
+
+      // Unsent draft blocks auto-reload and clearing unblocks
+      fireEvent.change(input, { target: { value: "Draft answer" } })
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      observedClean.length = 0
+      fireEvent.change(input, { target: { value: "" } })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      expect(observedClean).toContain(true)
+
+      // Sending keeps auto-reload blocked even after input clears and component unmounts, until onSend settles
+      fireEvent.change(input, { target: { value: "Ship it" } })
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      fireEvent.click(sendButton)
+      expect(onSend).toHaveBeenCalledOnce()
+      expect(input).toHaveValue("")
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      view.unmount()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      observedClean.length = 0
+      await act(async () => {
+        resolveSend()
+        await Promise.resolve()
+      })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      expect(observedClean).toContain(true)
+    } finally {
+      unsubChanges()
+      unregisterProbe()
+    }
+  })
+
+  it("restores draft and displays error when onSend throws synchronously without leaking blocker", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const onSend = vi.fn(() => {
+      throw new Error("Sync boom")
+    })
+    const { view } = renderInlineReply(onSend)
+    try {
+      const input = view.getByTestId("inline-input")
+      fireEvent.change(input, { target: { value: "Keep me" } })
+      fireEvent.click(view.getByTestId("inline-send"))
+
+      await waitFor(() => {
+        expect(view.getByRole("alert")).toHaveTextContent("Sync boom")
+      })
+      expect(input).toHaveValue("Keep me")
+      // Draft restored keeps blocker active until cleared; clearing unblocks (in-flight blocker did not leak)
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      fireEvent.change(input, { target: { value: "" } })
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      view.unmount()
+      unregisterProbe()
+    }
   })
 })

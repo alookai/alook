@@ -114,12 +114,26 @@ describe("Community daemon update controller helpers", () => {
     }), ["accepted", "failed", "pending"])).toEqual(["failed"])
   })
 
-  it("retries only failed Machines that remain eligible", () => {
+  it("retries only failed Machines that remain eligible, and targets online unattempted outdated Machines when all failed Machines are offline", () => {
     expect(daemonUpdateRequestMachineIds(update({
       phase: "retry",
       acceptedMachineIds: ["accepted"],
       failedMachineIds: ["failed", "completed"],
     }), ["accepted", "failed"])).toEqual(["failed"])
+
+    expect(daemonUpdateRequestMachineIds(update({
+      phase: "retry",
+      targetMachineIds: ["failed-offline", "online-unattempted"],
+      acceptedMachineIds: [],
+      failedMachineIds: ["failed-offline"],
+    }), ["online-unattempted"])).toEqual(["online-unattempted"])
+
+    expect(daemonUpdateRequestMachineIds(update({
+      phase: "retry",
+      targetMachineIds: ["failed-offline", "online-updating"],
+      acceptedMachineIds: ["online-updating"],
+      failedMachineIds: ["failed-offline"],
+    }), ["online-updating"])).toEqual([])
   })
 
   it("preserves accepted, failed, and scrubbed failure reasons including TimeoutError copy without short-circuiting", async () => {

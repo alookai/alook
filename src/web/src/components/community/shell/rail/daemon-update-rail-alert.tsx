@@ -30,9 +30,16 @@ export function DaemonUpdatePanel({
 }) {
   let updatingCount = 0
   let availableCount = 0
+  let hasOnlineAvailable = false
   for (const id of update.targetMachineIds) {
     if (update.acceptedMachineIds.includes(id) || update.pendingMachineIds.includes(id)) updatingCount++
-    else if (!update.failedMachineIds.includes(id)) availableCount++
+    else if (!update.failedMachineIds.includes(id)) {
+      availableCount++
+      if (!hasOnlineAvailable) {
+        const machine = eligibleMachines.find((item) => item.id === id)
+        if (machine && isPresenceOnline(machine.status)) hasOnlineAvailable = true
+      }
+    }
   }
   const retryCount = update.failedMachineIds.length
   const initialCount = update.targetMachineIds.length
@@ -85,10 +92,10 @@ export function DaemonUpdatePanel({
           size="sm"
           data-testid={tid.daemonUpdateAction}
           className="self-end px-3"
-          disabled={allFailedOffline}
+          disabled={allFailedOffline && !hasOnlineAvailable}
           onClick={onRequestUpdate}
         >
-          {retry ? "Retry" : "Update"}
+          {retry && !(allFailedOffline && hasOnlineAvailable) ? "Retry" : "Update"}
         </Button>
       )}
     </div>

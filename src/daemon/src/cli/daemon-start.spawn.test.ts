@@ -45,6 +45,66 @@ it.each(["0", "1"])("resumes with the current executable and an owned startup re
   expect(child.kill).not.toHaveBeenCalled();
 });
 
+it("strips injected self-update proxy keys, marker, and npm-exec lifecycle keys from the runner spawned by daemonResume while preserving explicit user proxy and npm_config_*", async () => {
+  const machineId = "cm_resume_strip_env";
+  const machineDir = join(baseDir, "daemons", machineId);
+  mkdirSync(machineDir, { recursive: true });
+  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
+    schemaVersion: 1,
+    credential: "cmk_resume_strip_env",
+    machineId,
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    daemonVersion: readDaemonVersion(),
+  }), { mode: 0o600 });
+  const child = new EventEmitter() as ChildProcess;
+  Object.assign(child, {
+    pid: 424244,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill: vi.fn(),
+    send: vi.fn((message, callback) => {
+      callback();
+      queueMicrotask(() => child.emit("message", {
+        pid: child.pid,
+        machineId,
+        startedAt: message.prepared.startedAt,
+        logPath: "fixture.log",
+      }));
+    }),
+  });
+  boundary.spawn.mockReturnValue(child);
+  vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
+  vi.stubEnv("http_proxy", "http://127.0.0.1:7890");
+  vi.stubEnv("HTTPS_PROXY", "http://explicit-proxy:8080");
+  vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY");
+  vi.stubEnv("npm_config_prefer_online", "true");
+  vi.stubEnv("npm_execpath", "/mock/npm-cli.js");
+  vi.stubEnv("npm_node_execpath", "/usr/bin/node");
+  vi.stubEnv("npm_command", "exec");
+  vi.stubEnv("npm_lifecycle_event", "exec");
+  vi.stubEnv("npm_package_name", "@alook/daemon");
+  vi.stubEnv("npm_config_registry", "https://registry.npmmirror.com");
+  vi.stubEnv("npm_config_proxy", "http://corp:8080");
+
+  await daemonResume({ id: machineId, baseDir, requestId: "resume_strip_env_1234" });
+
+  const spawnedEnv = (boundary.spawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
+  expect(spawnedEnv?.HTTP_PROXY).toBeUndefined();
+  expect(spawnedEnv?.http_proxy).toBeUndefined();
+  expect(spawnedEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBeUndefined();
+  expect(spawnedEnv?.npm_config_prefer_online).toBeUndefined();
+  expect(spawnedEnv?.npm_execpath).toBeUndefined();
+  expect(spawnedEnv?.npm_node_execpath).toBeUndefined();
+  expect(spawnedEnv?.npm_command).toBeUndefined();
+  expect(spawnedEnv?.npm_lifecycle_event).toBeUndefined();
+  expect(spawnedEnv?.npm_package_name).toBeUndefined();
+  expect(spawnedEnv?.HTTPS_PROXY).toBe("http://explicit-proxy:8080");
+  expect(spawnedEnv?.npm_config_registry ?? spawnedEnv?.NPM_CONFIG_REGISTRY).toBe("https://registry.npmmirror.com");
+  expect(spawnedEnv?.npm_config_proxy ?? spawnedEnv?.NPM_CONFIG_PROXY).toBe("http://corp:8080");
+});
+
 it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives", async () => {
   vi.useFakeTimers();
   vi.stubEnv("NODE_ENV", "test");

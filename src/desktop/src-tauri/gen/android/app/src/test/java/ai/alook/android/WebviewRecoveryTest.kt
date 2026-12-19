@@ -104,6 +104,7 @@ class WebviewRecoveryTest {
         assertTrue(second is WebviewRecovery.CrashRecoveryAction.Recovery)
         val expectedRecovery = (second as WebviewRecovery.CrashRecoveryAction.Recovery).recoveryUrl
         assertEquals("https://alook.ai/c/room", extractTarget(expectedRecovery))
+        assertTrue(expectedRecovery.substringAfter('#').split('&').contains("reason=crash"))
         assertEquals(expectedRecovery, WebviewRecovery.consumePendingCrashNavigationUrl())
         assertNull(WebviewRecovery.consumePendingCrashNavigationUrl())
 
