@@ -311,7 +311,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
             data-slot="memory-update-trigger"
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
-            className="group/mem relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
+            className="relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
           >
             <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
             {showSource ? (
@@ -324,19 +324,6 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
               aria-hidden
               className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
             />
-            {timeLabel ? (
-              <time
-                dateTime={event.createdAt}
-                className={
-                  expanded
-                    ? "shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-100 transition-opacity duration-150 motion-reduce:transition-none"
-                    : "shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/70 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/mem:opacity-100 group-focus-visible/mem:opacity-100"
-                }
-                suppressHydrationWarning
-              >
-                {timeLabel}
-              </time>
-            ) : null}
           </button>
           {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} /> : null}
         </div>
