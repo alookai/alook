@@ -247,3 +247,47 @@ test('collectLiveCssomSnapshot collects parameterized root :has() rules and leak
     globalThis.getComputedStyle = prevGetComputedStyle
   }
 })
+
+test('runSingleCdpTrace settles pending frames before resetting buffers, sampling totalDomNodes, and starting CDP trace', async () => {
+  const prevWindow = globalThis.window
+  const prevDoc = globalThis.document
+  const prevRaf = globalThis.requestAnimationFrame
+  const order = []
+  let rafCount = 0
+  let domCount = 878
+  const perfStore = { loafs: [{ duration: 99 }], shifts: [{ value: 0.05 }] }
+  globalThis.window = { __uiPerfCheck: perfStore }
+  globalThis.document = {
+    getElementsByTagName: () => {
+      order.push(`dom:${domCount}`)
+      return { length: domCount }
+    },
+  }
+  globalThis.requestAnimationFrame = cb => {
+    rafCount += 1
+    if (rafCount === 3) domCount = 1279
+    order.push(`raf:${rafCount}`)
+    cb()
+  }
+  const page = { async evaluate(fn, arg) { return fn(arg) } }
+  const cdp = createFakeCdp({ traceBatchesByRun: [[]] })
+  const origSend = cdp.send.bind(cdp)
+  cdp.send = async (method, params) => {
+    order.push(`cdp:${method}`)
+    return origSend(method, params)
+  }
+  try {
+    const { analysis } = await runSingleCdpTrace(cdp, page, 'thread_panel_toggle', async () => {
+      order.push('fn')
+      assert.equal(perfStore.loafs.length, 0)
+      assert.equal(perfStore.shifts.length, 0)
+    }, { settleFrameCount: 3 })
+    assert.equal(analysis.metrics.totalDomNodes, 1279)
+    assert.deepEqual(order.slice(0, 6), ['raf:1', 'raf:2', 'raf:3', 'dom:1279', 'cdp:Tracing.start', 'fn'])
+    assert.deepEqual(order.slice(6), ['raf:4', 'raf:5', 'raf:6', 'cdp:Tracing.end'])
+  } finally {
+    globalThis.window = prevWindow
+    globalThis.document = prevDoc
+    globalThis.requestAnimationFrame = prevRaf
+  }
+})
