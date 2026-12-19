@@ -1,10 +1,9 @@
 "use client"
 
 import { Component, type ReactNode } from "react"
-import { useSelector } from "@tanstack/react-store"
 import { Button } from "@/components/ui/button"
-import { businessSchemaLifecycle, discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "./business-schema-lifecycle"
-import { WEB_BUILD_ID } from "./web-build"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "./business-schema-lifecycle"
 import type { ViewRecovery } from "./view-recovery"
 
 export type LoadControl = {
@@ -31,9 +30,9 @@ type FeedbackProps = {
 
 export function LazyFeedback({ control, phase, retry, view: Recovery, compact, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
+  const hasDocumentUpdate = useHasDocumentUpdate()
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
-  const updateAvailable = phase === "failed" && Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID)
+  const updateAvailable = phase === "failed" && hasDocumentUpdate
   const message = phase === "render"
     ? "Couldn’t display this content."
     : updateAvailable

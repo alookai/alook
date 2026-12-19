@@ -2,16 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSelector } from "@tanstack/react-store";
 import { isTauri } from "@alook/shared/mode";
 import technostalgia from "@/components/brand/technostalgia";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
-import { useChunkErrorDiscovery } from "@/hooks/use-auto-reload-blocker";
+import { useChunkErrorDiscovery, useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker";
 import { useHydratedClient } from "@/hooks/use-hydrated-client";
-import { businessSchemaLifecycle, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle";
+import { isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle";
 import { resolveErrorHomeHref } from "@/lib/native-app-routes";
-import { WEB_BUILD_ID } from "@/lib/web-build";
 
 export function ErrorContent({
 	error,
@@ -27,8 +25,8 @@ export function ErrorContent({
 	const pathname = usePathname();
 	const hydrated = useHydratedClient();
 	const isChunk = isChunkLoadError(error);
-	const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId);
-	const shouldReload = isChunk || Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID);
+	const hasDocumentUpdate = useHasDocumentUpdate();
+	const shouldReload = isChunk || hasDocumentUpdate;
 	useChunkErrorDiscovery(isChunk);
 	const resolvedHomeHref = resolveErrorHomeHref(homeHref, pathname, hydrated && isTauri());
 	const homeClassName = buttonVariants({ variant: "secondary", size: "lg", className: "h-11 px-5" });

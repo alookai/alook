@@ -2,10 +2,9 @@
 
 import { createPreloadableResource } from "@/lib/preloadable-lazy"
 import { Fragment, memo } from "react"
-import { useSelector } from "@tanstack/react-store"
 import { Button } from "@/components/ui/button"
-import { businessSchemaLifecycle, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
-import { WEB_BUILD_ID } from "@/lib/web-build"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import type { OpenProfile } from "../../social/profile-types"
@@ -66,9 +65,9 @@ function RichMessageBody(props: MessageBodyProps) {
   const preview = useCommunityPreviewNavigation()
   const needsFull = !preview && needsFullMessageBodyPlugins(props.text)
   const { value: plugins, phase, retry } = fullPlugins.useResource(needsFull)
-  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
+  const hasDocumentUpdate = useHasDocumentUpdate()
   const failed = !plugins && phase === "failed"
-  const updateAvailable = failed && Boolean(availableBuildId && availableBuildId !== WEB_BUILD_ID)
+  const updateAvailable = failed && hasDocumentUpdate
   return <>
     <MessageBodyView
       {...props}

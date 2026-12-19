@@ -1001,4 +1001,118 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       removeProbe()
     }
   })
+
+  it("handles W3C SW controller-after-unregister without deadlock, prevents superseded Attempt 1 SW reregister, preserves offline deadline, and escalates in-flight build retirement", async () => {
+    // 1. Real W3C SW spec: unregister() sets registration to undefined while sw.controller stays non-null until unload
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-w3c-1" } })
+    let registered = true
+    const w3cUnregister = vi.fn(async () => { registered = false; return true })
+    const w3cRegister = vi.fn(async () => { registered = true; return { unregister: w3cUnregister } })
+    const w3cGetRegistration = vi.fn(async () => (registered ? { unregister: w3cUnregister } : undefined))
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: { controller: { state: "activated" }, getRegistration: w3cGetRegistration, register: w3cRegister },
+    })
+
+    let resolveAttempt1Owner!: () => void
+    const unsubOwner = registerBusinessSchemaOwner(() => new Promise<void>(resolve => { resolveAttempt1Owner = resolve }))
+    try {
+      // Attempt 1 unregisters SW (controller stays non-null, getRegistration() now returns undefined) and hangs in retireOwners
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(w3cUnregister).toHaveBeenCalledTimes(1)
+      expect(registered).toBe(false)
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", edgeReady: true })
+
+      // User clicks Reload now (Attempt 2): getRegistration() -> undefined with controller !== null must NOT fail or deadlock,
+      // and Attempt 1 settling while Attempt 2 is active must NOT re-register the old SW!
+      reloadBusinessSchemaUpdate()
+      await vi.advanceTimersByTimeAsync(0)
+      resolveAttempt1Owner()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(w3cRegister).not.toHaveBeenCalled()
+      expect(h.replace).toHaveBeenCalledOnce()
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+
+      // If Attempt 2 itself stalls (4.5s watchdog), SW IS restored once since Attempt 1 had unregistered it
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(w3cRegister).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+      expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    } finally {
+      unsubOwner()
+    }
+
+    // 2. Tab 2 (sw.controller !== null, getRegistration() === undefined because Tab 1 unregistered) still navigates on manual & hidden auto-update
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    registered = false
+    h.replace.mockClear()
+    h.storage.clear()
+    h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-w3c-tab2" })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      await reloadForLatestDocument()
+      expect(h.replace).toHaveBeenCalledTimes(1)
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      h.replace.mockClear()
+      h.storage.clear()
+      h.setVisibility("hidden")
+      noteAvailableDocumentBuild("build-w3c-tab2-hidden")
+      expect(maybeAutoUpdateHiddenDocument()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledTimes(1)
+      h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // 3. getRegistration() rejection/timeout with active controller STILL fails closed without poisoning ATTEMPT_KEY
+      h.replace.mockClear()
+      h.storage.clear()
+      w3cGetRegistration.mockRejectedValueOnce(new Error("SW storage error"))
+      h.setVisibility("visible")
+      h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-w3c-reject" })
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).not.toHaveBeenCalled()
+      expect(h.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
+    } finally {
+      removeProbe()
+    }
+
+    // 4. Offline reloadBusinessSchemaUpdate() preserves the remaining 5m deadline instead of resetting it
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const h2 = setupHarness({ initialVersion: "offline" })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+    reloadBusinessSchemaUpdate()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(h2.replace).not.toHaveBeenCalled()
+
+    // 5. Schema bump arriving mid-build-retirement escalates retiringSchema without being clobbered by startSchemaUpdate
+    businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    const h3 = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-escalate-retire" } })
+    let releaseBuildOwner!: () => void
+    const unsubBuild = registerBusinessSchemaOwner(
+      inv => (inv ? Promise.resolve() : new Promise<void>(resolve => { releaseBuildOwner = resolve })),
+    )
+    const lateSchemaOwner = vi.fn(async () => undefined)
+    let unsubLate = () => {}
+    const removeProbe3 = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      await discoverDocumentUpdate({ reloadIfClean: true })
+      await vi.advanceTimersByTimeAsync(0)
+      h3.windowEvents.dispatchEvent(new Event("pagehide"))
+      // Build retirement is now in flight (retiring === true, phase === "current")
+      h3.setVersion("offline")
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+      unsubLate = registerBusinessSchemaOwner(lateSchemaOwner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lateSchemaOwner).toHaveBeenCalledExactlyOnceWith(true)
+    } finally {
+      releaseBuildOwner?.()
+      unsubLate()
+      unsubBuild()
+      removeProbe3()
+    }
+  })
 })

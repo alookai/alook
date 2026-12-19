@@ -51,7 +51,7 @@ type SwUnregisterOutcome = "none" | "unregistered" | "failed"
 type BroadcastPayload = { type: "build"; buildId: string } | { type: "schema"; expectedVersion: number }
 
 const owners = new Set<Owner>()
-let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopActive = false, applying = false, explicitRetryActive = false, autoUpdateInFlight = false, manualReloadInFlight = false
+let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopActive = false, applying = false, explicitRetryActive = false, autoUpdateInFlight = false, manualReloadInFlight = false, schemaSwUnregistered = false
 let lastAutoRecoveredMarker: string | null = null
 let discoverInFlight: Promise<LiveWebVersion | null> | null = null
 let inFlightManualReload: Promise<void> | null = null
@@ -117,18 +117,19 @@ function restoreAttemptMarker(marker: string, previous: string | null): void {
 }
 
 async function unregisterServiceWorker(timeoutMs = SW_UNREGISTER_TIMEOUT_MS): Promise<SwUnregisterOutcome> {
+  let hasController = false, foundRegistration = false
   try {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return "none"
     const sw = navigator.serviceWorker
     if (!sw || typeof sw.getRegistration !== "function") return "none"
-    const hasController = Boolean(sw.controller)
-    const registration = await withDeadline(Promise.resolve(sw.getRegistration()), timeoutMs).catch(() => undefined)
-    if (!registration) return hasController ? "failed" : "none"
+    hasController = Boolean(sw.controller)
+    const registration = await withDeadline(Promise.resolve(sw.getRegistration()), timeoutMs)
+    if (!registration) return "none"
+    foundRegistration = true
     if (typeof registration.unregister !== "function") return hasController ? "failed" : "none"
-    const unregistered = Boolean(await withDeadline(Promise.resolve(registration.unregister()), timeoutMs).catch(() => false))
-    return unregistered ? "unregistered" : "failed"
+    return Boolean(await withDeadline(Promise.resolve(registration.unregister()), timeoutMs)) ? "unregistered" : "failed"
   } catch {
-    return "none"
+    return foundRegistration || hasController ? "failed" : "none"
   }
 }
 
@@ -139,11 +140,13 @@ function reregisterServiceWorker(): void {
   } catch {}
 }
 
+const restoreSchemaServiceWorker = () => { if (!schemaSwUnregistered) return; schemaSwUnregistered = false; reregisterServiceWorker() }
+
 const clearPoll = () => { if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined } }
 const clearDeadline = () => { if (deadlineTimer !== undefined) { clearTimeout(deadlineTimer); deadlineTimer = undefined } }
 const abortFetch = () => { pollToken += 1; inFlightController?.abort(); inFlightController = null }
 const clearSchemaWatchdog = () => { cancelSchemaWatchdog(); cancelSchemaWatchdog = () => {} }
-const stopLoop = () => { loopActive = false; deadlineStartedAt = null; clearPoll(); clearDeadline(); abortFetch(); removeLoopListeners(); removeLoopListeners = () => {} }
+const stopLoop = () => { loopActive = false; deadlineStartedAt = null; schemaSwUnregistered = false; clearPoll(); clearDeadline(); abortFetch(); removeLoopListeners(); removeLoopListeners = () => {} }
 const pauseLoop = () => {
   clearPoll(); abortFetch()
   if (deadlineStartedAt !== null) { remainingBudgetMs = Math.max(0, remainingBudgetMs - Math.max(0, Date.now() - deadlineStartedAt)); deadlineStartedAt = null }
@@ -265,30 +268,34 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
   const nextHref = businessUpdateUrl(url.href, live.schemaVersion, live.buildId)
   if (!nextHref || typeof window.location.replace !== "function") { setFailedState(live.schemaVersion); return }
   businessSchemaLifecycle.setState(current => ({ ...current, phase: "updating", expectedVersion: Math.max(current.expectedVersion, live.schemaVersion), edgeReady: true }))
-  let unregistered = false
+  const abortIfSuperseded = () => {
+    if (currentAttempt === attempt && isCurrentBusinessDocument()) return false
+    if (!applying || !isCurrentBusinessDocument()) restoreSchemaServiceWorker()
+    return true
+  }
   try {
     const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
-    unregistered = swStatus === "unregistered"
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) { if (unregistered) reregisterServiceWorker(); return }
+    if (swStatus === "unregistered") schemaSwUnregistered = true
+    if (abortIfSuperseded()) return
     if (swStatus === "failed") { setFailedState(live.schemaVersion); return }
-    if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { if (unregistered) reregisterServiceWorker(); resumePollingForEscalation(); return }
+    if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     if (escapeHungRetire) {
       await withDeadline(retireOwners(currentAttempt, true), EXPLICIT_RELOAD_RETIRE_CAP_MS).catch(() => undefined)
     } else {
       await withDeadline(retireOwners(currentAttempt, true), OWNER_RETIRE_TIMEOUT_MS)
     }
-    if (currentAttempt !== attempt || !isCurrentBusinessDocument()) { if (unregistered) reregisterServiceWorker(); return }
-    if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { if (unregistered) reregisterServiceWorker(); resumePollingForEscalation(); return }
+    if (abortIfSuperseded()) return
+    if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     businessSchemaLifecycle.setState(current => ({ ...current, phase: "updating", expectedVersion: Math.max(current.expectedVersion, live.schemaVersion), edgeReady: true, ready: true }))
     writeAttemptMarker(marker)
     window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
-      () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { if (unregistered) reregisterServiceWorker(); lastAutoRecoveredMarker = marker; setFailedState(live.schemaVersion) } },
+      () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { restoreSchemaServiceWorker(); lastAutoRecoveredMarker = marker; setFailedState(live.schemaVersion) } },
       event => {
         if ((event as PageTransitionEvent).persisted) {
           applying = false
           businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest)
-          if (unregistered) reregisterServiceWorker()
+          restoreSchemaServiceWorker()
           pauseLoop()
           return
         }
@@ -296,7 +303,7 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
       },
     )
   } catch {
-    if (unregistered) reregisterServiceWorker()
+    if (currentAttempt === attempt || !applying || !isCurrentBusinessDocument()) restoreSchemaServiceWorker()
     if (currentAttempt === attempt && isCurrentBusinessDocument()) { lastAutoRecoveredMarker = marker; setFailedState(live.schemaVersion) }
   }
 }
@@ -352,7 +359,7 @@ businessSchemaLifecycle.subscribe(() => {
   const previous = lastPhase
   lastPhase = phase
   if (phase === "current" && previous !== "current") {
-    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; lastAutoRecoveredMarker = null
+    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; schemaSwUnregistered = false; lastAutoRecoveredMarker = null
     for (const owner of owners) if (!owner.registered) owners.delete(owner)
     clearSchemaWatchdog(); stopLoop()
   }
@@ -382,8 +389,9 @@ export function requestBusinessSchemaUpdate(expectedVersion: number = BUSINESS_S
   const state = businessSchemaLifecycle.get()
   const escalated = expected > state.expectedVersion
   if (state.phase === "current") {
-    if (retiring) { retiringSchema = true; void retireOwners(attempt, true).catch(() => undefined) }
+    const wasRetiring = retiring
     startSchemaUpdate(expected, false)
+    if (wasRetiring) { retiring = true; retiringSchema = true; void retireOwners(attempt, true).catch(() => undefined) }
     if (!fromBroadcast && expected > BUSINESS_SCHEMA_VERSION) broadcastUpdate({ type: "schema", expectedVersion: expected })
   } else {
     if (escalated) {
@@ -418,13 +426,13 @@ export function reloadBusinessSchemaUpdate(): void {
         return
       }
       if (live !== null && live.schemaVersion < latest.expectedVersion) {
-        attempt += 1; applying = false
+        attempt += 1; applying = false; restoreSchemaServiceWorker()
         if (latest.edgeReady) businessSchemaLifecycle.setState(({ edgeReady: _e, ...rest }) => rest)
         if (latest.phase === "updating") { ensureLoop(); if (deadlineStartedAt === null) armDeadline(false); scheduleNextPoll() }
         return
       }
       if (latest.edgeReady && !applying) businessSchemaLifecycle.setState(({ edgeReady: _e, ...rest }) => rest)
-      if (latest.phase === "updating" && !applying) { ensureLoop(); armDeadline(false); scheduleNextPoll() }
+      if (latest.phase === "updating" && !applying) { ensureLoop(); if (deadlineStartedAt === null) armDeadline(false); scheduleNextPoll() }
     } finally {
       manualReloadInFlight = false
     }

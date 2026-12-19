@@ -682,4 +682,36 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
   })
+
+  it("notifies auto-reload listeners AFTER unregistering when useAutoReloadBlocker deactivates or unmounts", async () => {
+    const [{ useAutoReloadBlocker }, { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe, subscribeAutoReloadBlockerChanges }] = await Promise.all([
+      import("@/hooks/use-auto-reload-blocker"),
+      import("@/lib/service-worker/auto-reload-guard"),
+    ])
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const observedCleanStates: boolean[] = []
+    const unsub = subscribeAutoReloadBlockerChanges(() => {
+      observedCleanStates.push(isDocumentCleanForAutoUpdate())
+    })
+    function Blocker({ active, dirty }: { active: boolean; dirty: boolean }) {
+      useAutoReloadBlocker(() => dirty, active)
+      return null
+    }
+    const view = render(<Blocker active dirty />)
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      observedCleanStates.length = 0
+      view.rerender(<Blocker active={false} dirty />)
+      expect(observedCleanStates).toEqual([true])
+
+      view.rerender(<Blocker active dirty />)
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      observedCleanStates.length = 0
+      view.unmount()
+      expect(observedCleanStates).toEqual([true])
+    } finally {
+      unsub()
+      removeProbe()
+    }
+  })
 })

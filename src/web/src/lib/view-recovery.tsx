@@ -1,15 +1,14 @@
 "use client"
 
-import { useSelector } from "@tanstack/react-store"
 import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { businessSchemaLifecycle, reloadForLatestDocument } from "./business-schema-lifecycle"
-import { WEB_BUILD_ID } from "./web-build"
+import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { reloadForLatestDocument } from "./business-schema-lifecycle"
 
 export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chunk?: boolean; retry: () => void }) {
   const Element = compact ? "div" : "main"
-  const availableBuildId = useSelector(businessSchemaLifecycle, state => state.availableBuildId)
-  const updateAvailable = Boolean(chunk && availableBuildId && availableBuildId !== WEB_BUILD_ID)
+  const hasDocumentUpdate = useHasDocumentUpdate()
+  const updateAvailable = Boolean(chunk) && hasDocumentUpdate
   return (
     <Element
       data-slot="community-chunk-load-error"

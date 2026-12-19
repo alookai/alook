@@ -7,8 +7,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { businessSchemaLifecycle, discoverDocumentUpdate, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
-import { WEB_BUILD_ID } from "@/lib/web-build"
+import { discoverAndToastDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { toast } from "sonner"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
@@ -478,15 +477,7 @@ export function ShellFrame(props: ShellFrameProps) {
           loadControl={{
             onFailure: () => {
               setDesktopTabBridge(null)
-              void discoverDocumentUpdate({ reloadIfClean: true }).then(() => {
-                const available = businessSchemaLifecycle.get().availableBuildId
-                if (available && available !== WEB_BUILD_ID) {
-                  toast("A newer version is available.", {
-                    id: "alook-desktop-tabs-update",
-                    action: { label: "Reload", onClick: () => { void reloadForLatestDocument() } },
-                  })
-                }
-              })
+              discoverAndToastDocumentUpdate(toast, "alook-desktop-tabs-update")
             },
           }}
           accountId={currentUser.id}
