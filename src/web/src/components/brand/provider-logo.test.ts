@@ -28,4 +28,22 @@ describe("ProviderLogo", () => {
     expect(markup.match(/class="fill-current"/g)).toHaveLength(2);
     expect(markup.match(/<path/g)).toHaveLength(2);
   });
+
+  it("scopes GeminiLogo linearGradient IDs with useId so multiple instances never collide", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(ProviderLogo, { provider: "gemini", className: "size-4" }),
+        createElement(ProviderLogo, { provider: "gemini", className: "size-4" }),
+      ),
+    );
+
+    expect(markup.match(/data-provider-logo="gemini"/g)).toHaveLength(2);
+    const ids = [...markup.matchAll(/<linearGradient id="([^"]+)"/g)].map((m) => m[1]);
+    const refs = [...markup.matchAll(/fill="url\(#([^)]+)\)"/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(refs).toEqual(ids);
+  });
 });

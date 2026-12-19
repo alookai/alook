@@ -36,10 +36,9 @@ export function modelLogoProvider(model: string | null, backendId: string): stri
   return backendId
 }
 
-export function resolveKnownModelLogoProvider(
-  model: string | null | undefined,
-  backendId?: string | null,
+export function resolveKnownRuntimeLogoProvider(
+  runtime: string | null | undefined,
 ): string | null {
-  const resolved = modelLogoProvider(model ?? null, backendId?.trim().toLowerCase() ?? "")
-  return hasKnownProviderLogo(resolved) ? resolved : null
+  const normalized = runtime?.trim().toLowerCase() ?? ""
+  return hasKnownProviderLogo(normalized) ? normalized : null
 }
