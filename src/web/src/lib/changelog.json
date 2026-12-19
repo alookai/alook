@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.106",
+    "date": "2026-12-20",
+    "summary": "Desktop Release, Hardened Updates, Instant Composer, and Active Sessions Polish",
+    "highlights": [
+      "Shipped the v0.1.106 Desktop release (macOS, Windows, Linux) with zero-terminal automatic local daemon restart (including after clean reboots), one-click in-app Reconnect that respects explicit Disconnect, and bounded Desktop/Android/iOS webview recovery with crash-loop protection.",
+      "Hardened end-to-end Web, Desktop, and Daemon updates while preserving full 0ms Service Worker Cache-First opens: fixed cross-browser Reload and offline recovery, unified real-time machine update state across the Rail and Machines page, isolated daemon self-update environments without dropping user npm mirrors or explicit proxies, and protected unsaved forms, Inbox replies, focused drafts, attachments, and forum posts during background rollouts.",
+      "Eliminated Inbox card-swipe composer gray flashes with a lightweight static composer shell (matching light, dark, and Shipmas themes) and made multiline ChatComposer typing instant (0ms) with smooth height transitions reserved for reply and attachment trays.",
+      "Unified Active Sessions runtime icons, right-edge alignment, mobile toggles, and live idle clone rows; clamped Updated memory entries to 2 lines with a 300-character write cap and auto-expanded memory-only 1:1 bot DM Inbox cards.",
+      "Trimmed ~5,000 lines of redundant code and first-paint CSS while keeping predev cross-platform."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.106"
+  },
+  {
     "version": "v0.1.105",
     "date": "2026-12-19",
     "summary": "Seamless App Updates, Bot Memory Receipts, Multi-Agent Subtasks, and Smoother Chat",
