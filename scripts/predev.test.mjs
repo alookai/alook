@@ -104,6 +104,90 @@ test("runPredev preserves existing src/web/.dev.vars and syncs updated values on
   assert.equal(readEnvValue(queueVars, "ENCRYPTION_KEY"), "existing-enc-key")
 })
 
+test("runPredev fills empty secrets in an existing src/web/.dev.vars and syncs them", (t) => {
+  const root = createFixtureRepo(t)
+  writeFileSync(
+    join(root, "src/web/.dev.vars"),
+    readFileSync(join(root, "src/web/.dev.vars.example"), "utf8"),
+    "utf8",
+  )
+
+  const logs = []
+  const generated = ["filled-auth-secret", "filled-enc-key"]
+  let idx = 0
+
+  const secrets = runPredev(root, {
+    secretGenerator: () => generated[idx++],
+    log: (msg) => logs.push(msg),
+  })
+
+  assert.equal(idx, 2)
+  assert.equal(secrets.BETTER_AUTH_SECRET, "filled-auth-secret")
+  assert.equal(secrets.ENCRYPTION_KEY, "filled-enc-key")
+  assert.deepEqual(logs, ["✓ Synced dev secrets to email-worker, queue-worker, and api"])
+
+  const webVars = readFileSync(join(root, "src/web/.dev.vars"), "utf8")
+  const apiVars = readFileSync(join(root, "src/api/.dev.vars"), "utf8")
+  const emailVars = readFileSync(join(root, "src/email-worker/.dev.vars"), "utf8")
+  const queueVars = readFileSync(join(root, "src/queue-worker/.dev.vars"), "utf8")
+
+  assert.equal(readEnvValue(webVars, "BETTER_AUTH_SECRET"), "filled-auth-secret")
+  assert.equal(readEnvValue(webVars, "ENCRYPTION_KEY"), "filled-enc-key")
+  assert.equal(readEnvValue(apiVars, "BETTER_AUTH_SECRET"), "filled-auth-secret")
+  assert.equal(readEnvValue(apiVars, "ENCRYPTION_KEY"), "filled-enc-key")
+  assert.equal(readEnvValue(emailVars, "ENCRYPTION_KEY"), "filled-enc-key")
+  assert.equal(readEnvValue(queueVars, "ENCRYPTION_KEY"), "filled-enc-key")
+
+  // Re-running after fill is idempotent and never regenerates secrets.
+  const rerunSecrets = runPredev(root, {
+    secretGenerator: () => generated[idx++],
+    log: () => {},
+  })
+  assert.equal(idx, 2)
+  assert.equal(rerunSecrets.BETTER_AUTH_SECRET, "filled-auth-secret")
+  assert.equal(rerunSecrets.ENCRYPTION_KEY, "filled-enc-key")
+})
+
+test("runPredev fills only the missing secret when one secret already exists in src/web/.dev.vars", (t) => {
+  const root = createFixtureRepo(t)
+  writeFileSync(
+    join(root, "src/web/.dev.vars"),
+    [
+      "BETTER_AUTH_SECRET=keep-existing-auth",
+      "ENCRYPTION_KEY=",
+      "GITHUB_CLIENT_ID=keep-oauth-id",
+      "ALOOK_PAGE_SERVICE_KEY=svc-key-1",
+    ].join("\n") + "\n",
+    "utf8",
+  )
+
+  const generated = ["only-missing-enc-key"]
+  let calls = 0
+
+  const secrets = runPredev(root, {
+    secretGenerator: () => generated[calls++],
+    log: () => {},
+  })
+
+  assert.equal(calls, 1)
+  assert.equal(secrets.BETTER_AUTH_SECRET, "keep-existing-auth")
+  assert.equal(secrets.ENCRYPTION_KEY, "only-missing-enc-key")
+
+  const webVars = readFileSync(join(root, "src/web/.dev.vars"), "utf8")
+  const apiVars = readFileSync(join(root, "src/api/.dev.vars"), "utf8")
+  const emailVars = readFileSync(join(root, "src/email-worker/.dev.vars"), "utf8")
+  const queueVars = readFileSync(join(root, "src/queue-worker/.dev.vars"), "utf8")
+
+  assert.equal(readEnvValue(webVars, "BETTER_AUTH_SECRET"), "keep-existing-auth")
+  assert.equal(readEnvValue(webVars, "ENCRYPTION_KEY"), "only-missing-enc-key")
+  assert.equal(readEnvValue(webVars, "GITHUB_CLIENT_ID"), "keep-oauth-id")
+  assert.equal(readEnvValue(apiVars, "BETTER_AUTH_SECRET"), "keep-existing-auth")
+  assert.equal(readEnvValue(apiVars, "ENCRYPTION_KEY"), "only-missing-enc-key")
+  assert.equal(readEnvValue(apiVars, "ALOOK_PAGE_SERVICE_KEY"), "svc-key-1")
+  assert.equal(readEnvValue(emailVars, "ENCRYPTION_KEY"), "only-missing-enc-key")
+  assert.equal(readEnvValue(queueVars, "ENCRYPTION_KEY"), "only-missing-enc-key")
+})
+
 test("replaceEnvLine and readEnvValue handle CRLF line endings cleanly", () => {
   const crlf = "BETTER_AUTH_SECRET=\r\nENCRYPTION_KEY=old\r\n"
   const updated = replaceEnvLine(

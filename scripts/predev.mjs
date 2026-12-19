@@ -53,20 +53,27 @@ export function runPredev(
   const webVarsPath = resolve(rootDir, WEB_VARS)
   const webExamplePath = resolve(rootDir, WEB_EXAMPLE)
 
-  if (!existsSync(webVarsPath)) {
+  const created = !existsSync(webVarsPath)
+  if (created) {
     copyFileSync(webExamplePath, webVarsPath)
-    let webContent = readFileSync(webVarsPath, "utf8")
-    webContent = replaceEnvLine(webContent, "BETTER_AUTH_SECRET", secretGenerator(), {
-      onlyWhenEmpty: true,
-    })
-    webContent = replaceEnvLine(webContent, "ENCRYPTION_KEY", secretGenerator(), {
-      onlyWhenEmpty: true,
-    })
+  }
+
+  const original = readFileSync(webVarsPath, "utf8")
+  let webContent = original
+  for (const key of ["BETTER_AUTH_SECRET", "ENCRYPTION_KEY"]) {
+    if (!readEnvValue(webContent, key)) {
+      webContent = replaceEnvLine(webContent, key, secretGenerator(), {
+        onlyWhenEmpty: true,
+      })
+    }
+  }
+  if (webContent !== original) {
     writeFileSync(webVarsPath, webContent, "utf8")
+  }
+  if (created) {
     log("✓ Generated src/web/.dev.vars (fill in OAuth keys if needed)")
   }
 
-  const webContent = readFileSync(webVarsPath, "utf8")
   const secrets = {
     ENCRYPTION_KEY: readEnvValue(webContent, "ENCRYPTION_KEY"),
     BETTER_AUTH_SECRET: readEnvValue(webContent, "BETTER_AUTH_SECRET"),
