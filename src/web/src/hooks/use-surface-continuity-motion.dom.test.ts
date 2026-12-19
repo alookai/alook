@@ -1,4 +1,4 @@
-import { createElement, useLayoutEffect, useRef } from "react"
+import { createElement, useRef } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import {
@@ -425,29 +425,29 @@ describe("useComposerHeightMotion", () => {
     }
   }
 
-  function setBoxMetrics(el: HTMLElement, offsetHeight: number, clientHeight: number) {
+  function setBoxMetrics(el: HTMLElement, offsetHeight: number, clientHeight: number, offsetWidth?: number) {
     Object.defineProperty(el, "offsetHeight", { configurable: true, get: () => offsetHeight })
     Object.defineProperty(el, "clientHeight", { configurable: true, get: () => clientHeight })
+    if (offsetWidth !== undefined) {
+      Object.defineProperty(el, "offsetWidth", { configurable: true, get: () => offsetWidth })
+    }
   }
 
-  function renderProbe(props: { scopeKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void } = {}) {
+  function renderProbe(props: { scopeKey?: string; morphKey?: string; enabled?: boolean } = {}) {
     function Probe({
       scopeKey,
+      morphKey = "0:0:0",
       enabled = true,
-      onLayoutAfterScope,
     }: {
       scopeKey?: string
+      morphKey?: string
       enabled?: boolean
-      onLayoutAfterScope?: (content: HTMLElement) => void
     }) {
       const slotRef = useRef<HTMLDivElement>(null)
       const baseRef = useRef<HTMLDivElement>(null)
       const clipRef = useRef<HTMLDivElement>(null)
       const contentRef = useRef<HTMLDivElement>(null)
-      useComposerHeightMotion({ slotRef, baseRef, clipRef, contentRef, scopeKey, enabled })
-      useLayoutEffect(() => {
-        if (onLayoutAfterScope && contentRef.current) onLayoutAfterScope(contentRef.current)
-      }, [onLayoutAfterScope, scopeKey])
+      useComposerHeightMotion({ slotRef, baseRef, clipRef, contentRef, scopeKey, morphKey, enabled })
       return createElement(
         "div",
         { ref: slotRef, "data-testid": "slot" },
@@ -465,7 +465,7 @@ describe("useComposerHeightMotion", () => {
     const view = render(createElement(Probe, props))
     return {
       view,
-      rerender: (next: { scopeKey?: string; enabled?: boolean; onLayoutAfterScope?: (content: HTMLElement) => void }) =>
+      rerender: (next: { scopeKey?: string; morphKey?: string; enabled?: boolean }) =>
         view.rerender(createElement(Probe, next)),
       slot: () => view.getByTestId("slot"),
       base: () => view.getByTestId("base"),
@@ -474,36 +474,90 @@ describe("useComposerHeightMotion", () => {
     }
   }
 
-  it("morphs grow and shrink in normal flow with layout containment, inner clipRef only, and zero listener leaks", () => {
+  it("syncs multiline typing resizes in 0ms without WAAPI and cancels any in-flight tray morph", () => {
     const env = stubMotionEnvironment(false)
     const ro = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "ch-1" })
+      const probe = renderProbe({ scopeKey: "ch-1", morphKey: "0:0:0" })
       const slot = probe.slot()
       const base = probe.base()
       const clip = probe.clip()
       const content = probe.content()
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
 
       expect(ro.observe).toHaveBeenCalledWith(content)
 
-      // Initial observation records baseline and sets minHeight so subsequent shrinks never frame-0 bounce
+      // Initial ResizeObserver observation records baseline and sets resting minHeight
       ro.emit(content, 600, 48)
       expect(env.animate).not.toHaveBeenCalled()
       expect(slot.style.minHeight).toBe("48px")
 
-      // Sub-2px noise is ignored and updates resting minHeight
+      // Sub-2px noise updates resting minHeight without animating
       ro.emit(content, 600, 49)
       expect(env.animate).not.toHaveBeenCalled()
       expect(slot.style.minHeight).toBe("49px")
 
-      // Grow: 49 -> 124 (e.g. reply + attachments or multiline wrap)
+      // Multiline typing growth & shrink (morphKey unchanged) snaps in 0ms with zero animations
+      setBoxMetrics(base, 144, 144)
+      setBoxMetrics(content, 144, 144, 600)
+      ro.emit(content, 600, 144)
+      expect(env.animate).not.toHaveBeenCalled()
+      expect(slot.style.minHeight).toBe("144px")
+      expect(slot.getAttribute("data-composer-morphing")).toBeNull()
+      expect(clip.style.overflow).toBe("")
+
+      setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
+      ro.emit(content, 600, 48, true)
+      expect(env.animate).not.toHaveBeenCalled()
+      expect(slot.style.minHeight).toBe("48px")
+
+      // Mid-morph typing resize interrupts active tray animation immediately (0ms)
+      setBoxMetrics(base, 84, 84)
+      setBoxMetrics(content, 84, 84, 600)
+      probe.rerender({ scopeKey: "ch-1", morphKey: "1:0:0" })
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(slot.getAttribute("data-composer-morphing")).toBe("true")
+
+      setBoxMetrics(base, 132, 132)
+      setBoxMetrics(content, 132, 132, 600)
+      ro.emit(content, 600, 132)
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(slot.style.minHeight).toBe("132px")
+      expect(slot.getAttribute("data-composer-morphing")).toBeNull()
+      expect(clip.style.overflow).toBe("")
+
+      probe.view.unmount()
+      expect(ro.disconnect).toHaveBeenCalledTimes(1)
+    } finally {
+      ro.restore()
+      env.restore()
+    }
+  })
+
+  it("morphs structural morphKey grow (135ms) and shrink (115ms) pre-paint with strict inner clipRef containment and zero listener leaks", () => {
+    const env = stubMotionEnvironment(false)
+    const ro = stubResizeObserver()
+    try {
+      const probe = renderProbe({ scopeKey: "ch-1", morphKey: "0:0:0" })
+      const slot = probe.slot()
+      const base = probe.base()
+      const clip = probe.clip()
+      const content = probe.content()
+      setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
+      ro.emit(content, 600, 48)
+
+      // Structural tray grow (e.g. reply bar opened): 48 -> 124
       setBoxMetrics(base, 124, 124)
-      ro.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "ch-1", morphKey: "1:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(env.animate.mock.calls[0]).toEqual([
-        [{ height: "49px" }, { height: "124px" }],
-        { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        [{ height: "48px" }, { height: "124px" }],
+        { duration: 135, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       ])
       expect(slot.style.height).toBe("124px")
       expect(slot.style.contain).toBe("layout")
@@ -516,9 +570,18 @@ describe("useComposerHeightMotion", () => {
       expect(clip.style.overflow).toBe("hidden")
       expect(clip.style.display).toBe("flex")
       expect(clip.style.justifyContent).toBe("flex-end")
+      expect(clip.style.flex).toBe("1 1 0%")
+      expect(clip.style.height).toBe("100%")
+      expect(clip.style.maxHeight).toBe("100%")
       expect(clip.style.minHeight).toBe("0px")
+      expect(clip.style.borderRadius).toBe("inherit")
       expect(env.listeners.get("finish")?.size).toBe(1)
       expect(env.listeners.get("cancel")?.size).toBe(1)
+
+      // Same-frame ResizeObserver reporting the new 124px tray height does not cancel the active morph
+      ro.emit(content, 600, 124)
+      expect(env.cancel).not.toHaveBeenCalled()
+      expect(slot.getAttribute("data-composer-morphing")).toBe("true")
 
       env.emit("finish")
       expect(slot.style.height).toBe("")
@@ -530,17 +593,20 @@ describe("useComposerHeightMotion", () => {
       expect(clip.style.overflow).toBe("")
       expect(clip.style.display).toBe("")
       expect(clip.style.flex).toBe("")
+      expect(clip.style.height).toBe("")
+      expect(clip.style.maxHeight).toBe("")
       expect(clip.style.minHeight).toBe("")
       expect(env.listeners.get("finish")?.size).toBe(0)
       expect(env.listeners.get("cancel")?.size).toBe(0)
 
-      // Shrink: 124 -> 48 holds slot at max(from, to) = 124px with contain: layout and keeps base in normal flow
+      // Structural tray shrink: 124 -> 48 holds slot at max(from, to) = 124px with 115ms duration
       setBoxMetrics(base, 48, 48)
-      ro.emit(content, 600, 48, true)
+      setBoxMetrics(content, 48, 48, 600)
+      probe.rerender({ scopeKey: "ch-1", morphKey: "0:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(2)
       expect(env.animate.mock.calls[1]).toEqual([
         [{ height: "124px" }, { height: "48px" }],
-        { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        { duration: 115, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       ])
       expect(slot.style.height).toBe("124px")
       expect(slot.style.contain).toBe("layout")
@@ -569,21 +635,23 @@ describe("useComposerHeightMotion", () => {
     }
   })
 
-  it("retargets smoothly from active offsetHeight and accounts for themed borders", () => {
+  it("retargets smoothly from active offsetHeight, accounts for themed borders, and handles width-change/zero-size edges", () => {
     const env = stubMotionEnvironment(false)
     const ro = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "shipmas-ch" })
+      const probe = renderProbe({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
       const base = probe.base()
       const clip = probe.clip()
       const content = probe.content()
 
       // Shipmas 2px top + 2px bottom border => borderY = 4px
       setBoxMetrics(base, 52, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro.emit(content, 600, 48)
 
       setBoxMetrics(base, 128, 124)
-      ro.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:1:0" })
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(env.animate.mock.calls[0]?.[0]).toEqual([{ height: "52px" }, { height: "128px" }])
       expect(base.style.overflow).toBe("")
@@ -591,26 +659,45 @@ describe("useComposerHeightMotion", () => {
 
       // Mid-animation retarget when visual height is currently 90px (borderY = 4px)
       setBoxMetrics(base, 90, 86)
-      ro.emit(content, 600, 48)
+      setBoxMetrics(content, 48, 48, 600)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
       expect(env.cancel).toHaveBeenCalledTimes(1)
       expect(env.animate).toHaveBeenCalledTimes(2)
-      expect(env.animate.mock.calls[1]?.[0]).toEqual([{ height: "90px" }, { height: "52px" }])
+      expect(env.animate.mock.calls[1]).toEqual([
+        [{ height: "90px" }, { height: "52px" }],
+        { duration: 115, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      ])
 
       // Retarget when current visual height already equals target height (< 2px delta) cancels without re-animating
       setBoxMetrics(base, 90, 86)
-      ro.emit(content, 600, 86)
+      setBoxMetrics(content, 86, 86, 600)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:0:0" })
       expect(env.cancel).toHaveBeenCalledTimes(2)
       expect(env.animate).toHaveBeenCalledTimes(2)
 
-      // Width resize cancels active animation without animating
+      // Width resize via ResizeObserver cancels active animation without animating
       setBoxMetrics(base, 128, 124)
-      ro.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:1:0" })
       expect(env.animate).toHaveBeenCalledTimes(3)
       ro.emit(content, 480, 140)
       expect(env.cancel).toHaveBeenCalledTimes(3)
       expect(env.animate).toHaveBeenCalledTimes(3)
       expect(clip.style.overflow).toBe("")
       expect(probe.slot().style.contain).toBe("")
+
+      // Width change coinciding with morphKey change snaps without animating
+      setBoxMetrics(base, 92, 88)
+      setBoxMetrics(content, 88, 88, 360)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
+      expect(env.animate).toHaveBeenCalledTimes(3)
+      expect(probe.slot().style.minHeight).toBe("92px")
+
+      // Zero-size content on morphKey change clears baseline without animating
+      setBoxMetrics(content, 0, 0, 0)
+      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:0:0" })
+      expect(env.animate).toHaveBeenCalledTimes(3)
+      expect(probe.slot().style.minHeight).toBe("")
 
       probe.view.unmount()
     } finally {
@@ -623,35 +710,43 @@ describe("useComposerHeightMotion", () => {
     const env = stubMotionEnvironment(false)
     const ro = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "ch-a" })
+      const probe = renderProbe({ scopeKey: "ch-a", morphKey: "0:0:0" })
       const slot = probe.slot()
       const base = probe.base()
       const clip = probe.clip()
       const content = probe.content()
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro.emit(content, 600, 48)
       setBoxMetrics(base, 124, 124)
-      ro.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "ch-a", morphKey: "1:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(1)
 
-      // Simulates Blink ResizeObserver pre-paint delivery during layout phase on channel switch:
-      // useIsomorphicLayoutEffect has already disconnected the old observer and reset prevSizeRef.
+      // Channel switch (even with simultaneous morphKey change) resets synchronously without animating
+      // and performs zero synchronous layout reads (offsetWidth/offsetHeight) during commit/layout phase.
+      let syncLayoutReads = 0
+      Object.defineProperty(content, "offsetWidth", { configurable: true, get: () => { syncLayoutReads += 1; return 600 } })
+      Object.defineProperty(content, "offsetHeight", { configurable: true, get: () => { syncLayoutReads += 1; return 48 } })
       setBoxMetrics(base, 48, 48)
       probe.rerender({
         scopeKey: "ch-b",
-        onLayoutAfterScope: (el) => {
-          ro.emit(el, 600, 48)
-        },
+        morphKey: "0:0:0",
       })
+      expect(syncLayoutReads).toBe(0)
+      ro.emit(content, 600, 48)
+      setBoxMetrics(content, 48, 48, 600)
       expect(env.cancel).toHaveBeenCalledTimes(1)
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(slot.style.height).toBe("")
+      expect(slot.style.minHeight).toBe("48px")
       expect(slot.style.contain).toBe("")
       expect(clip.style.overflow).toBe("")
 
       // Start a new morph in ch-b, then hide pane (0x0): stops active animation and resets baseline
       setBoxMetrics(base, 124, 124)
-      ro.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "ch-b", morphKey: "1:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(2)
       expect(slot.style.contain).toBe("layout")
 
@@ -664,6 +759,7 @@ describe("useComposerHeightMotion", () => {
 
       // Unhiding pane to 48px records fresh baseline without triggering a 0 -> 48px morph
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro.emit(content, 600, 48)
       expect(env.animate).toHaveBeenCalledTimes(2)
 
@@ -683,13 +779,15 @@ describe("useComposerHeightMotion", () => {
     const reducedEnv = stubMotionEnvironment(true)
     const ro = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "ch-a" })
+      const probe = renderProbe({ scopeKey: "ch-a", morphKey: "0:0:0" })
       const base = probe.base()
       const content = probe.content()
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro.emit(content, 600, 48)
       setBoxMetrics(base, 120, 120)
-      ro.emit(content, 600, 120)
+      setBoxMetrics(content, 120, 120, 600)
+      probe.rerender({ scopeKey: "ch-a", morphKey: "1:0:0" })
       expect(reducedEnv.animate).not.toHaveBeenCalled()
       probe.view.unmount()
     } finally {
@@ -700,14 +798,16 @@ describe("useComposerHeightMotion", () => {
     const env = stubMotionEnvironment(false)
     const ro2 = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "ch-a", enabled: true })
+      const probe = renderProbe({ scopeKey: "ch-a", morphKey: "0:0:0", enabled: true })
       const base = probe.base()
       const content = probe.content()
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro2.emit(content, 600, 48)
-      probe.rerender({ scopeKey: "ch-a", enabled: false })
+      probe.rerender({ scopeKey: "ch-a", morphKey: "1:0:0", enabled: false })
       setBoxMetrics(base, 124, 124)
-      ro2.emit(content, 600, 124)
+      setBoxMetrics(content, 124, 124, 600)
+      probe.rerender({ scopeKey: "ch-a", morphKey: "1:1:0", enabled: false })
       expect(env.animate).not.toHaveBeenCalled()
       probe.view.unmount()
     } finally {
@@ -719,14 +819,16 @@ describe("useComposerHeightMotion", () => {
     const ro3 = stubResizeObserver()
     Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: undefined })
     try {
-      const probe = renderProbe({ scopeKey: "no-waapi" })
+      const probe = renderProbe({ scopeKey: "no-waapi", morphKey: "0:0:0" })
       const base = probe.base()
       const clip = probe.clip()
       const content = probe.content()
       setBoxMetrics(base, 48, 48)
+      setBoxMetrics(content, 48, 48, 600)
       ro3.emit(content, 600, 48)
       setBoxMetrics(base, 120, 120)
-      ro3.emit(content, 600, 120)
+      setBoxMetrics(content, 120, 120, 600)
+      probe.rerender({ scopeKey: "no-waapi", morphKey: "1:0:0" })
       expect(clip.style.overflow).toBe("")
       probe.view.unmount()
     } finally {
