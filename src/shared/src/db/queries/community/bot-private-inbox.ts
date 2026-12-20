@@ -69,7 +69,7 @@ function mapInboxRow(row: typeof communityBotPrivateInbox.$inferSelect): StoredB
   }
 }
 
-function buildPrivateInboxInsertRow(input: {
+export function buildPrivateInboxInsertRow(input: {
   id?: string
   ownerUserId: string
   botUserId: string

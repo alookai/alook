@@ -712,5 +712,42 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       limit: 20,
     })
     expect(afterAudit.length).toBe(beforeAudit.length)
+
+    // (c) Concurrent resync dispatches while a racing dispatch enters markRunOutcome("pending", "machine_offline") -> DB inbox row stays "dispatched"
+    const s3 = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Concurrent markRunOutcome race",
+      startAtMs: baseMs + 120_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+    })
+    expect(s3.ok).toBe(true)
+    if (!s3.ok) return
+    const [c3] = await communitySchedule.claimDueEventOccurrences(db, [s3.event], baseMs + 120_000)
+    expect(c3?.inboxEvent).not.toBeNull()
+
+    await dispatchBotPrivateInboxEvent(
+      db,
+      async () => {
+        // Simulate concurrent /resync-bots winning dispatch before this push returns { sent: 0 }
+        await resyncBotPrivateInboxForBots(db, async () => ({ sent: 1 }), "owner_1", ["bot_1"])
+        return { sent: 0 }
+      },
+      c3!.inboxEvent!,
+      { prefetchedEvent: c3!.event },
+    )
+    const inboxRowsS3 = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
+      db,
+      "owner_1",
+      "bot_1",
+      "schedule",
+      s3.event.id,
+      5,
+    )
+    expect(inboxRowsS3).toHaveLength(1)
+    expect(inboxRowsS3[0]?.status).toBe("dispatched")
   })
 })

@@ -4,10 +4,7 @@ const result = z.strictObject({ online: z.array(z.string().min(1)), offline: z.a
 const disjoint = (value: z.infer<typeof result>) => {
   if (value.online.length === 0 || value.offline.length === 0) return true
   const online = new Set(value.online)
-  for (const id of value.offline) {
-    if (online.has(id)) return false
-  }
-  return true
+  return !value.offline.some((id) => online.has(id))
 }
 
 export const CommunityPresenceResultSchema = result.refine(disjoint, "Conflicting user presence")

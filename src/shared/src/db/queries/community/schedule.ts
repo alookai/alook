@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, getTableColumns, gt, isNotNull, lt, lte, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
-import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { runBatch, runBatchDynamic } from "../../batch"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
+  buildPrivateInboxInsertRow,
   deletePendingPrivateInboxEventsForSource,
   deletePrivateInboxEventsForSource,
   enqueuePrivateInboxEvent,
@@ -594,6 +594,19 @@ export interface ClaimedScheduleOccurrence {
   inboxEvent: StoredBotPrivateInboxEvent | null
 }
 
+function isForeignKeyConstraintError(error: unknown): boolean {
+  let cur: unknown = error
+  for (let depth = 0; cur && depth < 4; depth += 1) {
+    const msg = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : ""
+    const code = typeof cur === "object" && "code" in cur ? String((cur as { code?: unknown }).code ?? "") : ""
+    if (code === "SQLITE_CONSTRAINT_FOREIGNKEY" || /foreign key constraint failed/i.test(msg)) {
+      return true
+    }
+    cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
+  }
+  return false
+}
+
 export interface ClaimDueEventOccurrencesOptions {
   withRetry?: <T>(op: () => Promise<T>, route: string) => Promise<T>
 }
@@ -649,26 +662,19 @@ export async function claimDueEventOccurrences(
   const claimed = candidates.flatMap(({ event, scheduledAtMs, advanced }, i) => {
     if ((updateResults[i]?.length ?? 0) === 0) return []
     const runId = `srun_${crypto.randomUUID()}`
-    const inboxRow: StoredBotPrivateInboxEvent = {
-      id: `bpi_${nanoid(16)}`,
+    const inboxRow = buildPrivateInboxInsertRow({
       ownerUserId: event.ownerUserId,
       botUserId: event.createdByUserId,
       sourceKind: "schedule",
       sourceId: event.id,
       sourceRefId: runId,
       dedupeKey: String(scheduledAtMs),
-      direction: "inbound",
-      senderId: null,
-      senderLabel: null,
-      chatLabel: null,
       eventType: "schedule.triggered",
       summary: event.title,
       promptText: "",
       status: "pending",
-      lastError: null,
-      createdAtMs: nowMs,
-      dispatchedAtMs: null,
-    }
+      nowMs,
+    })
     return [{
       event,
       updatedEvent: {
@@ -685,42 +691,62 @@ export async function claimDueEventOccurrences(
   })
   if (claimed.length === 0) return []
 
-  const insertResults = await runStep("owner-schedule:claim-due-insert", () =>
-    runBatchDynamic(
-      db,
-      claimed.flatMap((item): BatchItem<"sqlite">[] => [
-        db
-          .insert(communityScheduleRun)
-          .values({
-            id: item.runId,
-            ownerUserId: item.event.ownerUserId,
-            eventId: item.event.id,
-            eventVersion: item.event.version,
-            botUserId: item.event.createdByUserId,
-            scheduledAtMs: item.scheduledAtMs,
-            sourceMessageId: item.event.sourceMessageId,
-            sourceChannelId: item.event.sourceChannelId,
-            titleSnapshot: item.event.title,
-            descriptionSnapshot: item.event.description,
-            status: "pending",
-            lastError: null,
-            ackedAtMs: null,
-            ackResult: null,
-            createdAtMs: nowMs,
-            updatedAtMs: nowMs,
-          })
-          .onConflictDoNothing({
-            target: [communityScheduleRun.eventId, communityScheduleRun.scheduledAtMs],
-          })
-          .returning(),
-        db
-          .insert(communityBotPrivateInbox)
-          .values({ ...item.inboxRow })
-          .onConflictDoNothing()
-          .returning({ id: communityBotPrivateInbox.id }),
-      ]),
-    ),
-  )
+  const buildInsertPair = (item: (typeof claimed)[number]): BatchItem<"sqlite">[] => [
+    db
+      .insert(communityScheduleRun)
+      .values({
+        id: item.runId,
+        ownerUserId: item.event.ownerUserId,
+        eventId: item.event.id,
+        eventVersion: item.event.version,
+        botUserId: item.event.createdByUserId,
+        scheduledAtMs: item.scheduledAtMs,
+        sourceMessageId: item.event.sourceMessageId,
+        sourceChannelId: item.event.sourceChannelId,
+        titleSnapshot: item.event.title,
+        descriptionSnapshot: item.event.description,
+        status: "pending",
+        lastError: null,
+        ackedAtMs: null,
+        ackResult: null,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      })
+      .onConflictDoNothing({
+        target: [communityScheduleRun.eventId, communityScheduleRun.scheduledAtMs],
+      })
+      .returning(),
+    db
+      .insert(communityBotPrivateInbox)
+      .values({ ...item.inboxRow })
+      .onConflictDoNothing()
+      .returning({ id: communityBotPrivateInbox.id }),
+  ]
+
+  let insertResults: unknown[]
+  try {
+    insertResults = await runStep("owner-schedule:claim-due-insert", () =>
+      runBatchDynamic(db, claimed.flatMap(buildInsertPair)),
+    )
+  } catch (err) {
+    if (!isForeignKeyConstraintError(err)) throw err
+    insertResults = []
+    if (claimed.length === 1) {
+      insertResults.push([], [])
+    } else {
+      for (const item of claimed) {
+        try {
+          const pair = await runStep("owner-schedule:claim-due-insert-fallback", () =>
+            runBatchDynamic(db, buildInsertPair(item)),
+          )
+          insertResults.push(pair[0], pair[1])
+        } catch (itemErr) {
+          if (!isForeignKeyConstraintError(itemErr)) throw itemErr
+          insertResults.push([], [])
+        }
+      }
+    }
+  }
 
   const outcomes: ClaimedScheduleOccurrence[] = []
   for (let i = 0; i < claimed.length; i += 1) {

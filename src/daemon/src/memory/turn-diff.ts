@@ -186,16 +186,8 @@ function snapshotExperiences(
   return experiences;
 }
 
-function snapshotBotMemoryWithCache(
-  workdir: string,
-  cache?: Map<string, ExperienceStatCacheEntry>,
-): BotMemorySnapshot {
-  const { memoryHash, memoryText } = snapshotMemoryFile(workdir);
-  return { memoryHash, memoryText, experiences: snapshotExperiences(workdir, cache) };
-}
-
 export function snapshotBotMemory(workdir: string): BotMemorySnapshot {
-  return snapshotBotMemoryWithCache(workdir);
+  return { ...snapshotMemoryFile(workdir), experiences: snapshotExperiences(workdir) };
 }
 
 function parseSections(text: string): Map<string, string[]> {
@@ -505,15 +497,7 @@ export function createMemoryTurnTracker(deps: {
   const expCacheByAgent = new Map<string, Map<string, ExperienceStatCacheEntry>>();
   const generations = new Map<string, number>();
   const pendingByAgent = new Map<string, Promise<void>>();
-
-  function experienceCacheFor(agentId: string): Map<string, ExperienceStatCacheEntry> {
-    let cache = expCacheByAgent.get(agentId);
-    if (!cache) {
-      cache = new Map();
-      expCacheByAgent.set(agentId, cache);
-    }
-    return cache;
-  }
+  const expCacheFor = (agentId: string) => expCacheByAgent.get(agentId) ?? expCacheByAgent.set(agentId, new Map()).get(agentId)!;
 
   function flush(
     agentId: string,
@@ -535,7 +519,7 @@ export function createMemoryTurnTracker(deps: {
       after = {
         memoryHash,
         memoryText,
-        experiences: snapshotExperiences(workdir, experienceCacheFor(agentId)),
+        experiences: snapshotExperiences(workdir, expCacheFor(agentId)),
       };
     } catch (err) {
       if (clearBaseline) baselines.delete(agentId);
@@ -579,7 +563,8 @@ export function createMemoryTurnTracker(deps: {
     beginTurn(agentId) {
       if (baselines.has(agentId)) return;
       try {
-        baselines.set(agentId, snapshotBotMemoryWithCache(deps.workdirFor(agentId), experienceCacheFor(agentId)));
+        const workdir = deps.workdirFor(agentId);
+        baselines.set(agentId, { ...snapshotMemoryFile(workdir), experiences: snapshotExperiences(workdir, expCacheFor(agentId)) });
       } catch (err) {
         deps.log?.debug("memory baseline snapshot failed", { agentId, err: String(err) });
       }

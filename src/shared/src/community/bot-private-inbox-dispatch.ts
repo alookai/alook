@@ -381,7 +381,7 @@ async function dispatchSchedulePrivateInboxEvent(
     const tag = runStatus === "blocked_access" ? "blocked" : "pending"
     const [, updatedRow] = await Promise.all([
       withD1Retry(() => communitySchedule.updatePendingRunStatus(db, runId, { status: runStatus, lastError: reason, updatedAtMs: nowMs }), { route: `bot-private-inbox:schedule-mark-${tag}` }),
-      withD1Retry(() => communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, { status: inboxStatus, lastError: reason }), { route: `bot-private-inbox:schedule-inbox-${tag}` }),
+      withD1Retry(() => communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, { status: inboxStatus, lastError: reason, onlyIfStatus: "pending" }), { route: `bot-private-inbox:schedule-inbox-${tag}` }),
     ])
     await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
     return { outcome: runStatus, event: updatedRow ?? { ...event, status: inboxStatus, lastError: reason } }

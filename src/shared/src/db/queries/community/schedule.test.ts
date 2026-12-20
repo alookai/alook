@@ -550,4 +550,141 @@ describe("community schedule D1 queries", () => {
     expect(forEvent).toHaveLength(1)
     expect(forEvent[0]!.sourceRefId).toBe("srun_REAL")
   })
+
+  it("isolates Phase-2 FK failures when an event or bot is deleted between Phase 1 and Phase 2 so sibling occurrences are not dropped", async () => {
+    const baseMs = Date.parse("2026-12-02T09:00:00.000Z")
+    // Case A: 2-event batch (including one-shot e2) where e1 is deleted between Phase 1 and Phase 2
+    const e1 = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Deleted Mid-Claim",
+      startAtMs: baseMs,
+      timeZone: "UTC",
+      recurrence: { freq: "daily", interval: 1 },
+      sourceMessageId: "msg_fk_1",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs - 60_000,
+    })
+    const e2 = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Healthy One-Shot Sibling",
+      startAtMs: baseMs,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_fk_2",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs - 60_000,
+    })
+    expect(e1.ok && e2.ok).toBe(true)
+    if (!e1.ok || !e2.ok) return
+
+    // Transactional D1-like batch mock: deletes e1 immediately after Phase 1 commits
+    const makeTransactionalBatchDb = (onAfterBatch1: () => void) => {
+      let calls = 0
+      return Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+        $client: { batch: () => {} },
+        async batch(statements: readonly PromiseLike<unknown>[]) {
+          calls += 1
+          sqlite.exec("BEGIN")
+          const results: unknown[] = []
+          try {
+            for (const stmt of statements) results.push(await stmt)
+            sqlite.exec("COMMIT")
+          } catch (err) {
+            sqlite.exec("ROLLBACK")
+            throw err
+          }
+          if (calls === 1) onAfterBatch1()
+          return results
+        },
+      }) as Database
+    }
+
+    const batchDbA = makeTransactionalBatchDb(() => {
+      sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e1.event.id)
+    })
+    const claimedA = await claimDueEventOccurrences(batchDbA, [e1.event, e2.event], baseMs)
+    expect(claimedA).toHaveLength(1)
+    expect(claimedA[0]!.run.eventId).toBe(e2.event.id)
+    expect(claimedA[0]!.inboxEvent).toMatchObject({
+      sourceKind: "schedule",
+      sourceId: e2.event.id,
+      sourceRefId: claimedA[0]!.run.id,
+      status: "pending",
+    })
+
+    // Case B: bot user deleted between Phase 1 and Phase 2 -> sibling on healthy bot still persists
+    const nowIso = "2026-12-02T08:00:00.000Z"
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot) VALUES ('bot_temp', 'TempBot', 'tempbot@example.com', 1, 0, ?, ?, 1)",
+    ).run(nowIso, nowIso)
+    const e3 = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_temp",
+      title: "Bot Deleted Mid-Claim",
+      startAtMs: baseMs + 60_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_fk_3",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs,
+    })
+    const e4 = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Healthy Bot Sibling",
+      startAtMs: baseMs + 60_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_fk_4",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs,
+    })
+    expect(e3.ok && e4.ok).toBe(true)
+    if (!e3.ok || !e4.ok) return
+
+    const batchDbB = makeTransactionalBatchDb(() => {
+      sqlite.prepare("DELETE FROM user WHERE id = 'bot_temp'").run()
+    })
+    const claimedB = await claimDueEventOccurrences(batchDbB, [e3.event, e4.event], baseMs + 60_000)
+    expect(claimedB).toHaveLength(1)
+    expect(claimedB[0]!.run.eventId).toBe(e4.event.id)
+    expect(claimedB[0]!.inboxEvent?.sourceRefId).toBe(claimedB[0]!.run.id)
+
+    // Case C: single-item batch deleted between Phase 1 and Phase 2 returns [] cleanly without throwing
+    const e5 = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Solo Deleted Mid-Claim",
+      startAtMs: baseMs + 120_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_fk_5",
+      sourceChannelId: "ch_1",
+      nowMs: baseMs,
+    })
+    expect(e5.ok).toBe(true)
+    if (!e5.ok) return
+
+    const batchDbC = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      $client: { batch: () => {} },
+      async batch(statements: readonly PromiseLike<unknown>[]) {
+        // Phase 1 had 1 statement (direct await); delete e5 right before Phase 2 batch executes
+        sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e5.event.id)
+        sqlite.exec("BEGIN")
+        const results: unknown[] = []
+        try {
+          for (const stmt of statements) results.push(await stmt)
+          sqlite.exec("COMMIT")
+        } catch (err) {
+          sqlite.exec("ROLLBACK")
+          throw err
+        }
+        return results
+      },
+    }) as Database
+    const claimedC = await claimDueEventOccurrences(batchDbC, [e5.event], baseMs + 120_000)
+    expect(claimedC).toEqual([])
+  })
 })
