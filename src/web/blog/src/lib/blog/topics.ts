@@ -60,6 +60,7 @@ export const blogTopics = [
       { slug: "cursor-vs-claude-code", userJob: "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs" },
       { slug: "claude-cowork-vs-claude-code", userJob: "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff" },
       { slug: "claude-code-vs-codex", userJob: "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage" },
+      { slug: "claude-code-vs-antigravity-cli", userJob: "Compare Claude Code and Google Antigravity CLI (agy) by pricing, models, OS sandboxing, rules, and running both on one team" },
       { slug: "claude-code-vs-github-copilot", userJob: "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together" },
       { slug: "claude-code-codex-cursor-grok-which-to-choose", userJob: "Choose a coding or personal-agent harness for a concrete task using reported strengths and weaknesses" },
       {
