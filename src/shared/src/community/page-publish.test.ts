@@ -526,4 +526,25 @@ describe("registerPageArchive", () => {
     expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_hi")).toMatchObject({ ok: false, status: 409, code: "PAGE_LIMIT_REACHED" });
     expect(deleted.length).toBe(1);
   });
+
+  it("loads page-zip cleanly and matches native CRC32 when node:zlib omits crc32", async () => {
+    const sample = [{ path: "index.html", data: new TextEncoder().encode("<h1>CRC parity</h1>") }];
+    const nativeZip = createPageZip(sample, "page");
+    const realZlib = await import("node:zlib");
+    vi.resetModules();
+    vi.doMock("node:zlib", () => ({
+      deflateRawSync: realZlib.deflateRawSync,
+      inflateRawSync: realZlib.inflateRawSync,
+    }));
+    try {
+      const mod = await import("./page-zip");
+      const fallbackZip = mod.createPageZip(sample, "page");
+      expect(Buffer.from(fallbackZip)).toEqual(Buffer.from(nativeZip));
+      const inspected = mod.readPageZipEntries(fallbackZip);
+      expect(mod.extractPageZipEntry(fallbackZip, inspected.files[0]!).toString("utf8")).toBe("<h1>CRC parity</h1>");
+    } finally {
+      vi.doUnmock("node:zlib");
+      vi.resetModules();
+    }
+  });
 });

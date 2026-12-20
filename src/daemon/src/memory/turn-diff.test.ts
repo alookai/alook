@@ -1,4 +1,4 @@
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import type { PiiProxy } from "../pii/proxy.js";
 import {
   buildBotMemoryUpdatePayload,
   createMemoryTurnTracker,
+  isCacheableExperienceStat,
   snapshotBotMemory,
 } from "./turn-diff.js";
 
@@ -517,6 +518,135 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     expect(emitBotAuditEvent.mock.calls[1]?.[1]).toMatchObject({
       kind: "memory_updated",
       payload: { sections: [{ section: "Rules", changes: [{ op: "added", text: "- S2" }] }] },
+    });
+  });
+
+  it("reuses stat-cached hashes for aged experiences/*.md, skips experiences/ when memory.md is unchanged, and catches edits and symlink swaps", async () => {
+    const dir = makeWorkdir();
+    const expDir = path.join(dir, "experiences");
+    fs.mkdirSync(expDir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n", "utf8");
+    const agedPath = path.join(expDir, "aged.md");
+    fs.writeFileSync(agedPath, "aged v1\n", "utf8");
+
+    const emitBotAuditEvent = vi.fn();
+    const tracker = createMemoryTurnTracker({ workdirFor: () => dir, emitBotAuditEvent });
+
+    // Advance wall clock +10s so BOTH mtimeNs and ctimeNs on aged.md are genuinely aged (>= 10s old)
+    const realNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(realNow + 10_000);
+    const openSpy = vi.spyOn(fs, "openSync");
+    try {
+      // Turn 1 populates stat cache for aged.md (1 open on beginTurn, 0 opens on unchanged finishTurn)
+      tracker.beginTurn("bot_1");
+      await tracker.finishTurn("bot_1");
+      expect(emitBotAuditEvent).not.toHaveBeenCalled();
+      expect(openSpy.mock.calls.filter(([p]) => String(p) === agedPath)).toHaveLength(1);
+
+      // Turn 2 with unchanged memory.md must hit the stat cache on beginTurn and skip experiences/ on checkpointTurn+finishTurn (0 opens)
+      openSpy.mockClear();
+      tracker.beginTurn("bot_1");
+      await tracker.checkpointTurn("bot_1");
+      await tracker.finishTurn("bot_1");
+      expect(openSpy.mock.calls.filter(([p]) => String(p) === agedPath)).toHaveLength(0);
+    } finally {
+      openSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+
+    // Turn 2b: fresh same-tick edits are still detected (never cached while fresh)
+    const freshPath = path.join(expDir, "fresh.md");
+    fs.writeFileSync(freshPath, "aaaa\n", "utf8");
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(freshPath, "bbbb\n", "utf8");
+    await tracker.checkpointTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n- FreshSameTick\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        experiences: [{ path: "experiences/fresh.md", op: "modified" }],
+      },
+    });
+
+    // Turn 3: editing cached aged.md + memory.md invalidates cache and detects the modification
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(agedPath, "aged v2\n", "utf8");
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n- FreshSameTick\n- Updated\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
+    expect(emitBotAuditEvent.mock.calls[1]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        experiences: [{ path: "experiences/aged.md", op: "modified" }],
+      },
+    });
+
+    // Turn 4: replacing a cached file with a symlink invalidates cache and reports deletion
+    const laterSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+    try {
+      tracker.beginTurn("bot_1");
+    } finally {
+      laterSpy.mockRestore();
+    }
+    const targetPath = path.join(dir, "outside.txt");
+    fs.writeFileSync(targetPath, "outside\n", "utf8");
+    fs.rmSync(agedPath);
+    fs.symlinkSync(targetPath, agedPath);
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n- FreshSameTick\n- Updated\n- Symlink\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(3);
+    expect(emitBotAuditEvent.mock.calls[2]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        experiences: [{ path: "experiences/aged.md", op: "deleted" }],
+      },
+    });
+  });
+
+  it("refuses to cache experience stats with an old mtime but fresh ctime (cp -p / tar guard)", async () => {
+    const nowNs = 1_800_000_000_123_456_789n;
+    const oldSubsec = nowNs - 3_600_000_000_000n;
+    const freshSubsec = nowNs - 5_000_000n;
+
+    // Old mtime + fresh ctime must NOT be cached
+    expect(isCacheableExperienceStat({ mtimeNs: oldSubsec, ctimeNs: freshSubsec }, nowNs)).toBe(false);
+    // Fresh mtime + old ctime must NOT be cached
+    expect(isCacheableExperienceStat({ mtimeNs: freshSubsec, ctimeNs: oldSubsec }, nowNs)).toBe(false);
+    // Both old sub-second timestamps (>= 50ms) are cacheable
+    expect(isCacheableExperienceStat({ mtimeNs: oldSubsec, ctimeNs: oldSubsec }, nowNs)).toBe(true);
+    // Coarse 1s-aligned timestamps require >= 2s age on both mtime and ctime
+    const coarseNow = 1_800_000_000_500_000_000n;
+    const coarseHalfSec = 1_800_000_000_000_000_000n;
+    const coarseThreeSec = 1_799_999_997_000_000_000n;
+    expect(isCacheableExperienceStat({ mtimeNs: coarseThreeSec, ctimeNs: coarseHalfSec }, coarseNow)).toBe(false);
+    expect(isCacheableExperienceStat({ mtimeNs: coarseThreeSec, ctimeNs: coarseThreeSec }, coarseNow)).toBe(true);
+
+    // End-to-end: same-size overwrite preserving an old mtime (cp -p) with fresh ctime is detected
+    const dir = makeWorkdir();
+    const expDir = path.join(dir, "experiences");
+    fs.mkdirSync(expDir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n", "utf8");
+    const preservedPath = path.join(expDir, "preserved.md");
+    const oldTime = new Date(Date.now() - 3_600_000);
+    fs.writeFileSync(preservedPath, "aaaa\n", "utf8");
+    fs.utimesSync(preservedPath, oldTime, oldTime);
+
+    const emitBotAuditEvent = vi.fn();
+    const tracker = createMemoryTurnTracker({ workdirFor: () => dir, emitBotAuditEvent });
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(preservedPath, "bbbb\n", "utf8");
+    fs.utimesSync(preservedPath, oldTime, oldTime);
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Base\n- PreservedEdit\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        experiences: [{ path: "experiences/preserved.md", op: "modified" }],
+      },
     });
   });
 });

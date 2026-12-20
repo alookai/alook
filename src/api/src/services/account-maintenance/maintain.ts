@@ -186,17 +186,23 @@ async function maintainReliabilityStorage(
         let nextCursor: queries.reliability.OrphanAttachmentGcCursor | undefined
         let processedAll = true
         try {
-          for (const row of page) {
-            if (Date.now() >= deadline) {
-              processedAll = false
-              break
+          if (Date.now() >= deadline) {
+            processedAll = false
+          } else {
+            const unboundIds = page.filter((row) => !boundIds.has(row.id)).map((row) => row.id)
+            if (unboundIds.length > 0) {
+              const deletedRows = await queries.reliability.deleteUnboundOrphanAttachments(
+                db,
+                unboundIds,
+                cutoffIso,
+              )
+              for (const deleted of deletedRows) {
+                candidateR2Keys.push(deleted.r2Key)
+                if (deleted.thumbnailR2Key) candidateR2Keys.push(deleted.thumbnailR2Key)
+              }
             }
-            nextCursor = { createdAt: row.createdAt, id: row.id }
-            if (boundIds.has(row.id)) continue
-            const deleted = await queries.reliability.deleteUnboundOrphanAttachment(db, row.id, cutoffIso)
-            if (!deleted) continue
-            candidateR2Keys.push(deleted.r2Key)
-            if (deleted.thumbnailR2Key) candidateR2Keys.push(deleted.thumbnailR2Key)
+            const lastRow = page[page.length - 1]!
+            nextCursor = { createdAt: lastRow.createdAt, id: lastRow.id }
           }
         } finally {
           if (candidateR2Keys.length > 0) {

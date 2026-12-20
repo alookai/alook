@@ -546,9 +546,79 @@ describe("WebSocketDurableObject", () => {
         }))
 
         expect(storage.put.mock.calls).toEqual([
-          ["reset-pending:l_1", { kind: "session_reset", trigger: "reset_all", createdAt: expect.any(Number) }],
-          ["reset-pending:l_2", { kind: "session_reset", trigger: "reset_all", createdAt: expect.any(Number) }],
+          [{
+            "reset-pending:l_1": { kind: "session_reset", trigger: "reset_all", createdAt: expect.any(Number) },
+            "reset-pending:l_2": { kind: "session_reset", trigger: "reset_all", createdAt: expect.any(Number) },
+          }],
         ])
+
+        // Prune skips storage.list on subsequent idle alarms once empty, then resumes after a new pending write
+        const { durable: d2, storage: s2, getWebSockets: gws2 } = setup()
+        gws2.mockReturnValue([createMachineSocket()])
+        await d2.alarm()
+        const listCountAfterEmpty = s2.list.mock.calls.length
+        expect(listCountAfterEmpty).toBe(1)
+        await d2.alarm()
+        expect(s2.list.mock.calls.length).toBe(1)
+
+        await d2.fetch(new (globalThis.Request as any)("http://internal/push", {
+          method: "POST",
+          body: JSON.stringify({
+            type: "machine:reset_all",
+            resets: [
+              { agentId: "bot_1", launchId: "l_batch_a" },
+              { agentId: "bot_2", launchId: "l_batch_b" },
+            ],
+          }),
+        }))
+        s2.delete.mockClear()
+        await d2.fetch(new (globalThis.Request as any)("http://internal/force-close", { method: "POST" }))
+        expect(s2.delete).toHaveBeenCalledWith(["reset-pending:l_batch_a", "reset-pending:l_batch_b"])
+      })
+
+      it("does not poison presence cache to absent when clearAllPendingRestarts interleaves between >128-key chunks", async () => {
+        const { durable, storage, store, getWebSockets } = setup()
+        getWebSockets.mockReturnValue([createMachineSocket()])
+
+        let releaseChunk2!: () => void
+        const chunk2Gate = new Promise<void>((resolve) => { releaseChunk2 = resolve })
+        let chunk2Started!: () => void
+        const chunk2StartedPromise = new Promise<void>((resolve) => { chunk2Started = resolve })
+
+        const origPut = storage.put.getMockImplementation()!
+        let batchPutCount = 0
+        storage.put.mockImplementation(async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
+          if (typeof keyOrEntries === "object" && keyOrEntries !== null) {
+            batchPutCount += 1
+            if (batchPutCount === 2) {
+              chunk2Started()
+              await chunk2Gate
+            }
+          }
+          return origPut(keyOrEntries, value)
+        })
+
+        const resets = Array.from({ length: 130 }, (_, i) => ({ agentId: `bot_${i}`, launchId: `l_${i}` }))
+        const pushPromise = durable.fetch(
+          new (globalThis.Request as any)("http://internal/push", {
+            method: "POST",
+            body: JSON.stringify({ type: "machine:reset_all", resets }),
+          }),
+        )
+
+        await chunk2StartedPromise
+        // Interleave clearAllPendingRestarts between chunk 1 (128 keys) and chunk 2 (2 keys)
+        await durable.fetch(new (globalThis.Request as any)("http://internal/force-close", { method: "POST" }))
+        releaseChunk2()
+        await pushPromise
+
+        expect(store.has("reset-pending:l_128")).toBe(true)
+        expect(store.has("reset-pending:l_129")).toBe(true)
+
+        // Subsequent clear must NOT skip storage.list() due to poisoned "absent" cache
+        await durable.fetch(new (globalThis.Request as any)("http://internal/force-close", { method: "POST" }))
+        expect(store.has("reset-pending:l_128")).toBe(false)
+        expect(store.has("reset-pending:l_129")).toBe(false)
       })
     })
 })

@@ -637,6 +637,7 @@ async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly
 
 async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadlineMs: number): Promise<void> {
   if (text.length === 0) return;
+  if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
   if (text.length <= PII_SCAN_WINDOW_CHARS) {
     await scanSegmentBatch(pii, botId, [text], deadlineMs);
     return;
@@ -676,9 +677,9 @@ async function scanBytesForPii(
   archiveState?: ArchiveScanState,
   altFilename?: string | null,
 ): Promise<void> {
+  if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
   const archiveKind = detectArchiveKind(bytes, filename, contentType, altFilename);
   if (archiveKind !== null) {
-    if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
     const archiveName = [filename, altFilename].find((name) => name?.toLowerCase().endsWith(".gz")) ?? filename;
     await scanArchiveBytes(bytes, archiveKind, archiveName, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
       assertBudget: () => assertScanBudget(deadlineMs),

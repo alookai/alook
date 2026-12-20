@@ -69,6 +69,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
     pii: {
+      hasEnabledFilters: (botId) => deps.localPiiStore.hasEnabledFilters(botId),
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
       filterBatchWithResult: (botId, texts, options) => deps.localPiiStore.filterBatchWithResult(botId, texts, options),
       local: (botId, input) => deps.localPiiStore.local(botId, input),

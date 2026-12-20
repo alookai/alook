@@ -12,7 +12,7 @@ import {
   claimIdempotencyKey,
   completeIdempotencyKey,
   deletePendingMediaCleanupKeys,
-  deleteUnboundOrphanAttachment,
+  deleteUnboundOrphanAttachments,
   enqueuePendingMediaCleanupKeys,
   findBoundAttachmentIds,
   findReferencedAttachmentMediaKeys,
@@ -175,16 +175,15 @@ describe("reliability D1 queries (migration 0139)", () => {
     const bound = await findBoundAttachmentIds(db, allOldIds)
     expect([...bound].sort()).toEqual(["att-meme", "att-msg", "att-page"])
 
-    // Even if someone calls deleteUnboundOrphanAttachment on a message-bound, page-bound, or meme-bound row, atomic SQL refuses
-    expect(await deleteUnboundOrphanAttachment(db, "att-msg", cutoff)).toBeNull()
-    expect(await deleteUnboundOrphanAttachment(db, "att-page", cutoff)).toBeNull()
-    expect(await deleteUnboundOrphanAttachment(db, "att-meme", cutoff)).toBeNull()
-    expect(await deleteUnboundOrphanAttachment(db, "att-live-shared", cutoff)).toBeNull()
-
-    const del1 = await deleteUnboundOrphanAttachment(db, "att-orphan-shared", cutoff)
-    const del2 = await deleteUnboundOrphanAttachment(db, "att-orphan-unique", cutoff)
-    expect(del1?.id).toBe("att-orphan-shared")
-    expect(del2?.id).toBe("att-orphan-unique")
+    // Even if someone passes bound or newer rows alongside unbound orphans, atomic SQL refuses bound/newer rows and deletes only unbound orphans in 1 statement
+    const deleted = await deleteUnboundOrphanAttachments(
+      db,
+      ["att-msg", "att-page", "att-meme", "att-live-shared", "att-orphan-shared", "att-orphan-unique", "att-orphan-shared"],
+      cutoff,
+    )
+    expect(deleted.map((row) => row.id).sort()).toEqual(["att-orphan-shared", "att-orphan-unique"])
+    expect(await deleteUnboundOrphanAttachments(db, ["att-msg", "att-page", "att-meme", "att-live-shared"], cutoff)).toEqual([])
+    expect(await deleteUnboundOrphanAttachments(db, [], cutoff)).toEqual([])
 
     // att/shared-sha and att/live-thumb are still referenced by att-live-shared (main & thumbnail)
     const referenced = await findReferencedAttachmentMediaKeys(db, [

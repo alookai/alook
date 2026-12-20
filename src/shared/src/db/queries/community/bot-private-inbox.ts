@@ -220,6 +220,7 @@ export async function updatePrivateInboxEventStatus(
     dispatchedAtMs?: number | null
     summary?: string
     promptText?: string
+    onlyIfStatus?: BotPrivateInboxStatus
   },
 ): Promise<StoredBotPrivateInboxEvent | null> {
   const rows = await db
@@ -231,7 +232,14 @@ export async function updatePrivateInboxEventStatus(
       ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
       ...(patch.promptText !== undefined ? { promptText: patch.promptText } : {}),
     })
-    .where(eq(communityBotPrivateInbox.id, id))
+    .where(
+      patch.onlyIfStatus
+        ? and(
+            eq(communityBotPrivateInbox.id, id),
+            eq(communityBotPrivateInbox.status, patch.onlyIfStatus),
+          )
+        : eq(communityBotPrivateInbox.id, id),
+    )
     .returning()
   return rows[0] ? mapInboxRow(rows[0]) : null
 }
