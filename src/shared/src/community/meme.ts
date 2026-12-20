@@ -55,12 +55,30 @@ export const BUILTIN_MEMES = [
 export type BuiltinMemeResource = (typeof BUILTIN_MEMES)[number];
 export type BuiltinMemeSlug = BuiltinMemeResource["slug"];
 export const BUILTIN_MEME_SLUGS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.slug));
+export const BUILTIN_MEME_R2_KEY_PREFIX = "builtin-memes/";
 
+const BUILTIN_MEME_BY_SLUG: ReadonlyMap<string, BuiltinMemeResource> = new Map(
+  BUILTIN_MEMES.map((m) => [m.slug, m]),
+);
 const BUILTIN_MEME_BY_HASH: ReadonlyMap<string, BuiltinMemeResource> = new Map(
   BUILTIN_MEMES.map((m) => [m.sourceHash, m]),
 );
 const BUILTIN_MEME_URLS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.url));
+const BUILTIN_MEME_R2_KEY_RE = /^builtin-memes\/([a-z0-9-]+)\.gif$/;
 const CONTENT_ADDRESSED_ATTACHMENT_SHA256_RE = /^attachments\/sha256\/([a-f0-9]{64})$/;
+
+export function builtinMemeR2Key(slug: BuiltinMemeSlug): string {
+  return `${BUILTIN_MEME_R2_KEY_PREFIX}${slug}.gif`;
+}
+
+export function isProtectedBuiltinMemeR2Key(r2Key: string | null | undefined): boolean {
+  return typeof r2Key === "string" && r2Key.startsWith(BUILTIN_MEME_R2_KEY_PREFIX);
+}
+
+export function findBuiltinMemeBySlug(slug: string | null | undefined): BuiltinMemeResource | null {
+  if (!slug) return null;
+  return BUILTIN_MEME_BY_SLUG.get(slug) ?? null;
+}
 
 export function findBuiltinMemeByHash(sourceHash: string | null | undefined): BuiltinMemeResource | null {
   if (!sourceHash) return null;
@@ -69,6 +87,8 @@ export function findBuiltinMemeByHash(sourceHash: string | null | undefined): Bu
 
 export function findBuiltinMemeByR2Key(r2Key: string | null | undefined): BuiltinMemeResource | null {
   if (!r2Key) return null;
+  const builtinMatch = BUILTIN_MEME_R2_KEY_RE.exec(r2Key);
+  if (builtinMatch) return BUILTIN_MEME_BY_SLUG.get(builtinMatch[1]!) ?? null;
   const match = CONTENT_ADDRESSED_ATTACHMENT_SHA256_RE.exec(r2Key);
   return match ? (BUILTIN_MEME_BY_HASH.get(match[1]!) ?? null) : null;
 }
@@ -107,6 +127,10 @@ export function resolveAttachmentMediaUrls(
 
 export const CollectMemeBodySchema = z.strictObject({
   sourceAttachmentId: z.string().trim().min(1).max(128),
+});
+
+export const AttachBuiltinMemeBodySchema = z.strictObject({
+  builtinMemeSlug: z.string().trim().min(1).max(64),
 });
 
 const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;

@@ -473,6 +473,7 @@ describe("Composer committed send lifecycle", () => {
     expect(accept).toHaveBeenCalledWith("", [
       expect.objectContaining({
         previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+        builtinMemeSlug: "alook-cooking",
         sourceUrl: "/api/community/memes/builtin/alook-cooking",
         width: 320,
         height: 320,

@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, isProtectedBuiltinMemeR2Key } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 
@@ -59,7 +59,7 @@ export function communityMediaCleanupErrorCategory(error: unknown): ApiMediaClea
 }
 
 function normalizeCommunityMediaKeys(keys: string[]): string[] {
-  return [...new Set(keys.filter((key) => key.length > 0))]
+  return [...new Set(keys.filter((key) => key.length > 0 && !isProtectedBuiltinMemeR2Key(key)))]
 }
 
 export async function deleteCommunityMediaObjects(
@@ -132,13 +132,14 @@ export async function cleanupOrEnqueueCommunityMedia(
   executionContext: ApiExecutionContextLike | undefined,
   input: { keys: string[] | undefined; warning: ApiMediaCleanupWarning },
 ): Promise<void> {
-  if (!input.keys?.length || !bucket) return
+  const keys = normalizeCommunityMediaKeys(input.keys ?? [])
+  if (keys.length === 0 || !bucket) return
   if (executionContext) {
-    scheduleCommunityMediaCleanup(bucket, executionContext, { db, keys: input.keys, warning: input.warning })
+    scheduleCommunityMediaCleanup(bucket, executionContext, { db, keys, warning: input.warning })
     return
   }
   await queries.reliability
-    .enqueuePendingMediaCleanupKeys(db, input.keys, { lastError: "context_unavailable" })
+    .enqueuePendingMediaCleanupKeys(db, keys, { lastError: "context_unavailable" })
     .catch(() => undefined)
 }
 

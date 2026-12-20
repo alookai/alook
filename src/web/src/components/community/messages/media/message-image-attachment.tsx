@@ -51,6 +51,7 @@ export function MessageImageAttachment({
       alt={attachment.name}
       width={attachment.width}
       height={attachment.height}
+      draggable={isSticker ? false : undefined}
       loading={isSticker ? "eager" : "lazy"}
       fetchPriority={isSticker ? "high" : undefined}
       onActivate={handleActivate}
@@ -61,14 +62,19 @@ export function MessageImageAttachment({
           : "rounded-lg border border-border [--attachment-image-max-height:200px] transition-colors hover:border-primary/40 sm:[--attachment-image-max-height:240px]",
       )}
       frameStyle={frameStyle}
-      imageClassName={cn("block object-contain", !isSticker && "rounded-lg")}
+      imageClassName={cn(
+        "block object-contain",
+        isSticker
+          ? "pointer-events-none select-none [-webkit-user-drag:none] [-webkit-touch-callout:none]"
+          : "rounded-lg",
+      )}
       errorLabel={<ImageOff role="img" aria-label="Image unavailable" className="size-7" />}
       onReady={onReady}
       renderFrame={(frame) => (
         <AttachmentContextMenu
           attachmentName={attachment.name} trigger={frame}
           onOpen={!isSticker && onOpen ? () => onOpen(findLightboxSourceRect(sourceKey)) : undefined}
-          onDownload={isSticker ? undefined : () => { void download.start((r) => { if (r.status === "error") toast.error("Couldn’t save this attachment") }) }}
+          onDownload={!isSticker || !saveMeme.canSave ? () => { void download.start((r) => { if (r.status === "error") toast.error("Couldn’t save this attachment") }) } : undefined}
           downloading={download.state.status === "downloading"}
           onSaveToMemes={saveMeme.canSave ? saveMeme.save : undefined}
           savedToMemes={saveMeme.saved} savingToMemes={saveMeme.saving}

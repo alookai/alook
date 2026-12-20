@@ -716,7 +716,7 @@ export function useComposerController(
       previewObjectUrl: meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
-      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : { sourceUrl: meme.url }),
+      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : { builtinMemeSlug: meme.slug, sourceUrl: meme.url }),
       displayMode: "sticker",
     }
     const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current

@@ -7,6 +7,7 @@ import {
   communityMediaCleanupPending,
   communityQueueDlqRecord,
 } from "../../reliability-schema"
+import { isProtectedBuiltinMemeR2Key } from "../../../community/meme"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { jsonTextSet } from "../json-set"
 import { runBatch } from "../../batch"
@@ -124,7 +125,7 @@ export async function enqueuePendingMediaCleanupKeys(
   keys: readonly string[],
   input: { lastError?: string | null; nowIso?: string } = {},
 ): Promise<number> {
-  const uniqueKeys = [...new Set(keys.filter((key) => key.length > 0))]
+  const uniqueKeys = [...new Set(keys.filter((key) => key.length > 0 && !isProtectedBuiltinMemeR2Key(key)))]
   if (uniqueKeys.length === 0) return 0
   const nowIso = input.nowIso ?? new Date().toISOString()
   const lastError = input.lastError ?? null
@@ -192,19 +193,23 @@ export async function findReferencedAttachmentMediaKeys(
   db: Database,
   r2Keys: readonly string[],
 ): Promise<Set<string>> {
-  const uniqueKeys = [...new Set(r2Keys.filter((key) => key.length > 0))]
-  if (uniqueKeys.length === 0) return new Set()
+  const referenced = new Set<string>()
+  const queryKeys: string[] = []
+  for (const key of new Set(r2Keys.filter((k) => k.length > 0))) {
+    if (isProtectedBuiltinMemeR2Key(key)) referenced.add(key)
+    else queryKeys.push(key)
+  }
+  if (queryKeys.length === 0) return referenced
   const [byMain, byThumb] = await runBatch(db, [
     db
       .selectDistinct({ key: communityAttachment.r2Key })
       .from(communityAttachment)
-      .where(inArray(communityAttachment.r2Key, jsonTextSet(db, uniqueKeys))),
+      .where(inArray(communityAttachment.r2Key, jsonTextSet(db, queryKeys))),
     db
       .selectDistinct({ key: communityAttachment.thumbnailR2Key })
       .from(communityAttachment)
-      .where(inArray(communityAttachment.thumbnailR2Key, jsonTextSet(db, uniqueKeys))),
+      .where(inArray(communityAttachment.thumbnailR2Key, jsonTextSet(db, queryKeys))),
   ])
-  const referenced = new Set<string>()
   for (const row of byMain) referenced.add(row.key)
   for (const row of byThumb) {
     if (row.key !== null) referenced.add(row.key)

@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared"
+import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES, type BuiltinMemeSlug } from "@alook/shared"
 import { isInlineAttachmentContentType } from "./attachment-content-type"
 
 export type UploadTarget = {
@@ -13,6 +13,7 @@ export type UploadFileArgs = {
   assertCommand?: () => void
   target: UploadTarget
   file: File
+  builtinMemeSlug?: BuiltinMemeSlug
   thumbnailBlob?: Blob
   width?: number
   height?: number
