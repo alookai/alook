@@ -12,6 +12,8 @@ use url::Url;
 
 #[cfg(desktop)]
 mod cache_reset;
+#[cfg(all(desktop, debug_assertions))]
+pub(crate) mod cache_reset_smoke;
 #[cfg(all(debug_assertions, any(target_os = "ios", target_os = "macos")))]
 mod direct_probe;
 mod frame_handoff;
@@ -322,7 +324,7 @@ pub fn register_protocol(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                     if crate::windows_startup::consume_placeholder(url) {
                         return true;
                     }
-                    main_webview_navigation_allowed(url, tauri::is_dev())
+                    main_webview_navigation_allowed(url, allow_local_development())
                 })
                 .build(),
         )
@@ -427,6 +429,29 @@ fn is_allowed_app_path(path: &str) -> bool {
         || matches_path_segment(path, "/api/auth")
 }
 
+const DEFAULT_DEVELOPMENT_PORT: u16 = 3000;
+
+pub(super) fn allow_local_development() -> bool {
+    #[cfg(all(desktop, debug_assertions))]
+    if cache_reset_smoke::smoke_port().is_some() {
+        return true;
+    }
+    tauri::is_dev()
+}
+
+pub(super) fn development_port() -> u16 {
+    #[cfg(all(desktop, debug_assertions))]
+    if let Some(port) = cache_reset_smoke::smoke_port() {
+        return port;
+    }
+    DEFAULT_DEVELOPMENT_PORT
+}
+
+#[cfg(desktop)]
+pub(super) fn development_target_url() -> String {
+    format!("http://localhost:{}/c", development_port())
+}
+
 fn navigation_allowed_with_transports(
     url: &Url,
     development: bool,
@@ -454,7 +479,7 @@ fn navigation_allowed_with_transports(
     let local_development = development
         && url.scheme() == "http"
         && url.host_str() == Some("localhost")
-        && url.port() == Some(3000)
+        && url.port() == Some(development_port())
         && allowed_path;
 
     production || recovery || local_development || (windows_startup && is_mapped_bootstrap_url(url))
@@ -1080,8 +1105,9 @@ fn initial_replace_script(
     development_url: Option<&Url>,
 ) -> Result<String, &'static str> {
     let target = if development {
+        let expected = format!("http://localhost:{}/", development_port());
         let root = development_url
-            .filter(|url| url.as_str() == "http://localhost:3000/")
+            .filter(|url| url.as_str() == expected)
             .ok_or("untrusted_development_root")?;
         root.join("c")
             .expect("validated development root must accept the main route")
@@ -1095,7 +1121,10 @@ fn initial_replace_script(
 }
 
 fn execute_initial_replace_on_window(window: &tauri::WebviewWindow) {
-    let result = initial_replace_script(tauri::is_dev(), window.config().build.dev_url.as_ref())
+    let result = initial_replace_script(
+        allow_local_development(),
+        window.config().build.dev_url.as_ref(),
+    )
         .map_err(str::to_owned)
         .and_then(|script| window.eval(script).map_err(|error| error.to_string()));
     if let Err(error) = result {
@@ -1153,7 +1182,10 @@ fn replace_webview_with_initial_target(webview: &tauri::Webview<tauri::Wry>) {
         return;
     }
 
-    let result = initial_replace_script(tauri::is_dev(), webview.config().build.dev_url.as_ref())
+    let result = initial_replace_script(
+        allow_local_development(),
+        webview.config().build.dev_url.as_ref(),
+    )
         .map_err(str::to_owned)
         .and_then(|script| webview.eval(script).map_err(|error| error.to_string()));
     if let Err(error) = result {
