@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -15,6 +16,7 @@ vi.mock("./e2e-ui/_setup/paths", async (importOriginal) => {
   transport.root = fs.mkdtempSync(path.resolve(os.tmpdir(), "alook-service-startup-"))
   return {
     REPO_ROOT: transport.root,
+    AUTH_DIR: path.resolve(transport.root, "auth"),
     requiredE2EZones,
     PORT_OFFSET: 0,
     STATE_DIR: path.resolve(transport.root, "src/web/.wrangler/state"),
@@ -123,6 +125,44 @@ afterAll(() => {
   rmSync(transport.root, { recursive: true, force: true })
   vi.unstubAllEnvs()
 })
+
+function createPublicStaticManifestFixture(): string {
+  const controlDirectory = resolve(transport.root, "auth/public-static-control")
+  const manifestRoot = resolve(transport.root, "public-static-manifest")
+  mkdirSync(controlDirectory, { recursive: true })
+  mkdirSync(manifestRoot, { recursive: true })
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+  const makeRelease = (name: "N" | "Nplus1") => {
+    const buildId = `build_${name}`, swBody = `self.sw="${name}"`
+    const base = [
+      ["src/web/wrangler.toml", 'name = "alook-web"\n'], ["src/web/blog/wrangler.toml", 'name = "alook-blog"\n'],
+      ["src/web/custom-worker.ts", "export default {}\n"], ["src/web/blog/custom-worker.ts", "export default {}\n"],
+      ["src/web/blog/.open-next/worker.js", "export default {}\n"], ["src/web/out/index.html", "<!doctype html>\n"],
+      ["src/web/out/sw.js", swBody],
+    ] as const
+    const assets = (["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const).flatMap((helper) => [
+      { url: `/_next/static/${buildId}/${helper}`, zone: "main" as const, path: `src/web/out/_next/static/${buildId}/${helper}`, body: `// main ${helper}` },
+      { url: `/blog-static/_next/static/${buildId}/${helper}`, zone: "blog" as const, path: `src/web/blog/.open-next/assets/blog-static/_next/static/${buildId}/${helper}`, body: `// blog ${helper}` },
+    ])
+    const entry = (path: string, body: string) => ({ path, sha256: sha(body), bytes: Buffer.byteLength(body) })
+    return {
+      root: resolve(manifestRoot, name), head: "a".repeat(40), tree: "b".repeat(40), swSha256: sha(swBody),
+      mainBuildId: buildId, blogBuildId: buildId,
+      inputs: [...base.map(([path, body]) => entry(path, body)), ...assets.map((asset) => entry(asset.path, asset.body))],
+      assets: assets.map(({ url, zone, path, body }) => ({ url, zone, ...entry(path, body) })),
+    }
+  }
+  const manifestBody = JSON.stringify({
+    schema: 1, runId: "public_static_qa_test", controlDirectory, defaultRelease: "Nplus1",
+    releases: { N: makeRelease("N"), Nplus1: makeRelease("Nplus1") },
+  })
+  const manifestPath = resolve(manifestRoot, "manifest.json")
+  writeFileSync(manifestPath, manifestBody)
+  writeFileSync(resolve(controlDirectory, "receipt.json"), JSON.stringify({
+    schema: 1, runId: "public_static_qa_test", manifestDigest: sha(manifestBody), sequence: 1, release: "Nplus1", status: "ready",
+  }))
+  return manifestPath
+}
 
 describe("normal UI service startup", () => {
   it("preserves pre-build state bytes, types and modes after a failed build under umask077", async () => {
@@ -475,4 +515,89 @@ describe("normal UI service startup", () => {
     expect(existsSync(backupDir)).toBe(false)
     expect(readFileSync(priorFile, "utf8")).toBe("original local state")
   })
+
+  it.each(["stable-ws-queue", "blog"] as const)(
+    "applies 3-strike / 2s health-probe hysteresis to %s in public-static manifest mode",
+    async (target) => {
+      const manifestPath = createPublicStaticManifestFixture()
+      const previousEnv = {
+        ALOOK_PUBLIC_STATIC_QA: process.env.ALOOK_PUBLIC_STATIC_QA,
+        ALOOK_E2E_PREBUILT: process.env.ALOOK_E2E_PREBUILT,
+        ALOOK_E2E_RELEASE_MANIFEST: process.env.ALOOK_E2E_RELEASE_MANIFEST,
+      }
+      process.env.ALOOK_PUBLIC_STATIC_QA = "1"
+      process.env.ALOOK_E2E_PREBUILT = "1"
+      process.env.ALOOK_E2E_RELEASE_MANIFEST = manifestPath
+      let failTarget = false
+      const targetUrl = target === "stable-ws-queue" ? "http://127.0.0.1:8789/health" : "http://localhost:3000/blog"
+      const fetchMock = vi.fn((url: string) => {
+        if (url === targetUrl) {
+          if (failTarget) return Promise.reject(new Error(`${target} probe timed out`))
+          return Promise.resolve(
+            target === "blog"
+              ? new Response("<!doctype html><html>blog</html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })
+              : health(),
+          )
+        }
+        if (url === "http://localhost:3000/blog") {
+          return Promise.resolve(new Response("<!doctype html><html>blog</html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }))
+        }
+        return Promise.resolve(health())
+      })
+      vi.stubGlobal("fetch", fetchMock)
+      try {
+        const starting = runtime.startServices()
+        await vi.advanceTimersByTimeAsync(1_000)
+        await starting
+        expect(readLifecycleState(statePath)?.status).toBe("healthy")
+
+        failTarget = true
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(readLifecycleState(statePath)).toMatchObject({
+          status: "healthy",
+          health: { [target]: { consecutiveFailures: 1 } },
+        })
+        expect(readLifecycleState(statePath)?.failure).toBeUndefined()
+
+        failTarget = false
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(readLifecycleState(statePath)).toMatchObject({
+          status: "healthy",
+          health: { [target]: { consecutiveFailures: 0 } },
+        })
+
+        failTarget = true
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(readLifecycleState(statePath)).toMatchObject({
+          status: "healthy",
+          health: { [target]: { consecutiveFailures: 1 } },
+        })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(readLifecycleState(statePath)).toMatchObject({
+          status: "healthy",
+          health: { [target]: { consecutiveFailures: 2 } },
+        })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(readLifecycleState(statePath)).toMatchObject({
+          status: "failed",
+          failure: {
+            service: target,
+            kind: "health",
+            healthStatus: null,
+            detail: `${target} probe timed out`,
+          },
+        })
+
+        const callsAfterFailure = fetchMock.mock.calls.length
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(fetchMock.mock.calls.length).toBe(callsAfterFailure)
+      } finally {
+        runtime.stopHealthSupervisor()
+        for (const [key, value] of Object.entries(previousEnv)) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+      }
+    },
+  )
 })
