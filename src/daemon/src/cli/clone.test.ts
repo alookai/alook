@@ -28,9 +28,11 @@ async function setupMockProxy(handler: http.RequestListener) {
 
   const prevUrl = process.env.ALOOK_PROXY_URL;
   const prevToken = process.env.ALOOK_PROXY_TOKEN_FILE;
+  const prevConfig = process.env.ALOOK_PROXY_CONFIG;
   const prevAgentId = process.env.ALOOK_AGENT_ID;
   process.env.ALOOK_PROXY_URL = `http://127.0.0.1:${addr.port}`;
   process.env.ALOOK_PROXY_TOKEN_FILE = tokenFile;
+  delete process.env.ALOOK_PROXY_CONFIG;
   process.env.ALOOK_AGENT_ID = "agent_test_main";
 
   cleanups.push(async () => {
@@ -38,6 +40,8 @@ async function setupMockProxy(handler: http.RequestListener) {
     else process.env.ALOOK_PROXY_URL = prevUrl;
     if (prevToken === undefined) delete process.env.ALOOK_PROXY_TOKEN_FILE;
     else process.env.ALOOK_PROXY_TOKEN_FILE = prevToken;
+    if (prevConfig === undefined) delete process.env.ALOOK_PROXY_CONFIG;
+    else process.env.ALOOK_PROXY_CONFIG = prevConfig;
     if (prevAgentId === undefined) delete process.env.ALOOK_AGENT_ID;
     else process.env.ALOOK_AGENT_ID = prevAgentId;
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import { prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
 import type { ClaudeConfig } from "../contract.js";
 import type { AdapterLaunchContext } from "./adapter.js";
@@ -140,13 +146,257 @@ describe("prepareCliTransport", () => {
     expect(spawnEnv.GIT_AUTHOR_NAME).toBe("Melisa");
   });
 
-  it("creates a symlink when hostCliPath is set", async () => {
+  it("creates a symlink when hostCliPath is set without proxy credentials, and a 0o755 wrapper + 0o600 proxy-config.json when both are set", async () => {
     const wd = mkTmp();
     const host = path.join(wd, "real.js");
     fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
     const cli: CliTransportConfig = { cliName: "alook", envPrefix: "ALOOK", stateDirName: ".alook", hostCliPath: host };
-    const { stateDir } = await prepareCliTransport(baseCtx(wd), {}, cli, "linux");
-    expect(fs.lstatSync(path.join(stateDir, "bin", "alook")).isSymbolicLink()).toBe(true);
+
+    const withCreds = await prepareCliTransport(baseCtx(wd), {}, cli, "linux");
+    const wrapperPath = path.join(withCreds.stateDir, "bin", "alook");
+    const configPath = path.join(withCreds.stateDir, "proxy-config.json");
+    expect(fs.lstatSync(wrapperPath).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapperPath, "utf8")).toContain(`ALOOK_PROXY_CONFIG='${configPath}'`);
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8"))).toEqual({
+      proxyUrl: "http://127.0.0.1:9/proxy",
+      tokenFile: "/tmp/voucher",
+    });
+    if (process.platform !== "win32") {
+      expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(wrapperPath).mode & 0o777).toBe(0o755);
+    }
+    expect(withCreds.spawnEnv.ALOOK_CLI).toBe(wrapperPath);
+    expect(withCreds.injectedEnv.ALOOK_CLI).toBe(wrapperPath);
+    for (const env of [withCreds.spawnEnv, withCreds.injectedEnv]) {
+      expect(env).not.toHaveProperty("ALOOK_PROXY_URL");
+      expect(env).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+      expect(env).not.toHaveProperty("ALOOK_PROXY_CONFIG");
+    }
+
+    const withoutCreds = await prepareCliTransport(
+      baseCtx(wd, { prepared: fakePrepared({ base: { ALOOK_PROXY_CONFIG: "/stale.json", alook_proxy_config: "/stale2.json" } }) }),
+      {},
+      cli,
+      "linux",
+    );
+    expect(fs.lstatSync(path.join(withoutCreds.stateDir, "bin", "alook")).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(configPath)).toBe(false);
+    for (const env of [withoutCreds.spawnEnv, withoutCreds.injectedEnv]) {
+      expect(env).not.toHaveProperty("ALOOK_PROXY_CONFIG");
+      expect(env).not.toHaveProperty("alook_proxy_config");
+    }
+  });
+
+  it("strips case-insensitive proxy env vars from spawnEnv and injectedEnv on POSIX and win32 when hostCliPath + proxy creds are present", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host.js");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    for (const plat of ["linux", "win32"] as const) {
+      const ctx = baseCtx(wd, {
+        prepared: {
+          ...fakePrepared({
+            base: {
+              PATH: "/host/bin",
+              alook_proxy_url: "http://leaked-base",
+              alook_proxy_token_file: "/leaked-base",
+              alook_proxy_config: "/leaked-base.json",
+            },
+            platformProtected: { ALOOK_ID: "agent_1", ALOOK_CLI: host },
+            credentialSensitive: {
+              ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+              ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+            },
+          }),
+          executablePath: host,
+        },
+      });
+      const { stateDir, spawnEnv, injectedEnv } = await prepareCliTransport(
+        ctx,
+        { ALOOK_PROXY_CONFIG: "/driver-leaked.json" },
+        undefined,
+        plat,
+      );
+      const expectedCli = plat === "win32"
+        ? path.join(stateDir, "bin", "alook.cmd").replaceAll("\\", "/")
+        : path.join(stateDir, "bin", "alook");
+      expect(spawnEnv.ALOOK_CLI).toBe(expectedCli);
+      expect(injectedEnv.ALOOK_CLI).toBe(expectedCli);
+      for (const env of [spawnEnv, injectedEnv]) {
+        const proxyKeys = Object.keys(env).filter((k) => k.toUpperCase().startsWith("ALOOK_PROXY_"));
+        expect(proxyKeys).toEqual([]);
+      }
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("refuses to write proxy-config.json through a symlinked file or stateDir", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host.js");
+    const victim = path.join(wd, "victim.txt");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    fs.writeFileSync(victim, "untouched");
+    const stateDir = path.join(wd, ".alook");
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.symlinkSync(victim, path.join(stateDir, "proxy-config.json"));
+
+    const ctx = baseCtx(wd, {
+      prepared: {
+        ...fakePrepared({
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: host,
+      },
+    });
+    await expect(prepareCliTransport(ctx, {}, undefined, "linux")).rejects.toThrow(/non-regular|symlink/i);
+    expect(fs.readFileSync(victim, "utf8")).toBe("untouched");
+
+    const wd2 = mkTmp();
+    const realDir = mkTmp();
+    fs.symlinkSync(realDir, path.join(wd2, ".alook"));
+    await expect(prepareCliTransport(baseCtx(wd2, {
+      prepared: {
+        ...fakePrepared({
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: host,
+      },
+    }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+
+    const wd3 = mkTmp();
+    const outsideConfig = path.join(realDir, "proxy-config.json");
+    fs.writeFileSync(outsideConfig, '{"keep":true}\n');
+    fs.symlinkSync(realDir, path.join(wd3, ".alook"));
+    await expect(prepareCliTransport(baseCtx(wd3, { prepared: fakePrepared() }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+    expect(fs.readFileSync(outsideConfig, "utf8")).toBe('{"keep":true}\n');
+
+    const wd4 = mkTmp();
+    const outsideBin = mkTmp();
+    const outsideTarget = path.join(outsideBin, "alook");
+    fs.writeFileSync(outsideTarget, "untouched-bin");
+    fs.mkdirSync(path.join(wd4, ".alook"), { recursive: true });
+    fs.symlinkSync(outsideBin, path.join(wd4, ".alook", "bin"));
+    await expect(prepareCliTransport(baseCtx(wd4, {
+      prepared: {
+        ...fakePrepared({
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: host,
+      },
+    }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+    expect(fs.readFileSync(outsideTarget, "utf8")).toBe("untouched-bin");
+  });
+
+  it("falls back to networkProtected proxyUrl when credentialSensitive proxyUrl is whitespace-only and handles concurrent prepares atomically", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host.js");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const ctx = baseCtx(wd, {
+      prepared: {
+        ...fakePrepared({
+          networkProtected: { ALOOK_PROXY_URL: "http://127.0.0.1:7777/proxy" },
+          credentialSensitive: { ALOOK_PROXY_URL: "   ", ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1" },
+        }),
+        executablePath: host,
+      },
+    });
+    const results = await Promise.all(Array.from({ length: 12 }, () => prepareCliTransport(ctx, {}, undefined, "linux")));
+    const configPath = path.join(results[0]!.stateDir, "proxy-config.json");
+    const wrapperPath = path.join(results[0]!.stateDir, "bin", "alook");
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8"))).toEqual({
+      proxyUrl: "http://127.0.0.1:7777/proxy",
+      tokenFile: "/tmp/vch_1",
+    });
+    if (process.platform !== "win32") expect(fs.statSync(wrapperPath).mode & 0o777).toBe(0o755);
+  });
+
+  it.skipIf(process.platform === "win32")("proves end-to-end on POSIX: third-party subprocesses see 0 proxy env vars while alook and $ALOOK_CLI authenticate even under env -i", async () => {
+    const wd = mkTmp();
+    const hostDir = path.join(wd, "cli 'with' spaces");
+    fs.mkdirSync(hostDir, { recursive: true });
+    const hostCli = path.join(hostDir, "alook-host.mjs");
+    const voucherFile = path.join(wd, "voucher.token");
+    fs.writeFileSync(voucherFile, "vch_e2e_proof_token\n", { mode: 0o600 });
+    fs.writeFileSync(
+      hostCli,
+      [
+        `#!${process.execPath}`,
+        `import { readFileSync } from "node:fs";`,
+        `const cfgPath = process.env.ALOOK_PROXY_CONFIG;`,
+        `if (!cfgPath) { console.error("missing_cfg"); process.exit(2); }`,
+        `const { proxyUrl, tokenFile } = JSON.parse(readFileSync(cfgPath, "utf8"));`,
+        `const voucher = readFileSync(tokenFile, "utf8").trim();`,
+        `const res = await fetch(proxyUrl + "/ping", { headers: { authorization: "Bearer " + voucher } });`,
+        `console.log(JSON.stringify({ status: res.status, body: await res.json(), directEnv: Boolean(process.env.ALOOK_PROXY_URL || process.env.ALOOK_PROXY_TOKEN_FILE) }));`,
+      ].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/ping" && req.headers.authorization === "Bearer vch_e2e_proof_token") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") throw new Error("missing server port");
+      const ctx = baseCtx(wd, {
+        prepared: {
+          ...fakePrepared({
+            base: { PATH: process.env.PATH },
+            platformProtected: { ALOOK_ID: "agent_1", ALOOK_CLI: hostCli },
+            credentialSensitive: {
+              ALOOK_PROXY_URL: `http://127.0.0.1:${addr.port}`,
+              ALOOK_PROXY_TOKEN_FILE: voucherFile,
+            },
+          }),
+          executablePath: hostCli,
+        },
+      });
+      const { stateDir, spawnEnv } = await prepareCliTransport(ctx, {}, undefined, process.platform);
+      const binDir = path.join(stateDir, "bin");
+
+      const thirdPartyFromSpawnEnv = (await execFileAsync(
+        process.execPath,
+        ["-e", 'console.log(JSON.stringify(Object.keys(process.env).filter(k => k.toUpperCase().includes("ALOOK_PROXY"))))'],
+        { env: spawnEnv, encoding: "utf8" },
+      )).stdout.trim();
+      expect(JSON.parse(thirdPartyFromSpawnEnv)).toEqual([]);
+
+      const viaAlookCliVar = (await execFileAsync("/bin/sh", ["-c", '"$ALOOK_CLI"'], { env: spawnEnv, encoding: "utf8" })).stdout.trim();
+      expect(JSON.parse(viaAlookCliVar)).toEqual({ status: 200, body: { ok: true }, directEnv: false });
+
+      const strippedPath = `${binDir}:${path.dirname(process.execPath)}:/usr/bin:/bin`;
+      const thirdPartyStripped = (await execFileAsync(
+        "/usr/bin/env",
+        ["-i", `PATH=${strippedPath}`, process.execPath, "-e", 'console.log(JSON.stringify(Object.keys(process.env).filter(k => k.toUpperCase().includes("ALOOK_PROXY"))))'],
+        { encoding: "utf8" },
+      )).stdout.trim();
+      expect(JSON.parse(thirdPartyStripped)).toEqual([]);
+
+      const viaStrippedPath = (await execFileAsync(
+        "/usr/bin/env",
+        ["-i", `PATH=${strippedPath}`, "/bin/sh", "-c", "alook"],
+        { encoding: "utf8" },
+      )).stdout.trim();
+      expect(JSON.parse(viaStrippedPath)).toEqual({ status: 200, body: { ok: true }, directEnv: false });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("defaults hostCliPath from the prepared execution resource", async () => {

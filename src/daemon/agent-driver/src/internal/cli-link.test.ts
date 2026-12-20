@@ -88,3 +88,92 @@ describe("writeCliLink (Windows .cmd shim)", () => {
     expect(fs.existsSync(path.join(binDir, "alook.cmd"))).toBe(false);
   });
 });
+
+describe("writeCliLink (proxyConfigPath wrapper)", () => {
+  it("writes a 0o755 POSIX wrapper replacing prior symlinks and quoting spaces/quotes", () => {
+    const stateDir = mkTmp();
+    const host = path.join(stateDir, "host's cli.js");
+    const cfg = path.join(stateDir, "cfg's dir", "proxy-config.json");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+
+    writeCliLink(stateDir, "house", host, "linux");
+    expect(fs.lstatSync(path.join(stateDir, "bin", "house")).isSymbolicLink()).toBe(true);
+
+    const binDir = writeCliLink(stateDir, "house", host, "linux", { proxyConfigPath: cfg, envPrefix: "HOUSE" });
+    const wrapper = path.join(binDir, "house");
+    expect(fs.lstatSync(wrapper).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='${cfg.replaceAll("'", "'\\''")}' exec '${host.replaceAll("'", "'\\''")}' "$@"\n`,
+    );
+    if (process.platform !== "win32") expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
+  });
+
+  it("writes Windows .cmd with OEM-safe %~dp0 relative path inside stateDir, % escaping outside stateDir and in hostCliPath, and Git Bash launcher", () => {
+    const stateDir = mkTmp();
+    const host = "C:\\host%1\\index.js";
+    const escapedExec = process.execPath.replaceAll("%", "%%");
+
+    const relCfg = path.join(stateDir, "proxy-config.json");
+    const binDirRel = writeCliLink(stateDir, "house", host, "win32", { proxyConfigPath: relCfg, envPrefix: "HOUSE" });
+    expect(fs.readFileSync(path.join(binDirRel, "house.cmd"), "utf8")).toBe(
+      `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "HOUSE_PROXY_CONFIG=%~dp0..\\proxy-config.json"\r\n"${escapedExec}" "C:\\host%%1\\index.js" %*\r\nexit /b %ERRORLEVEL%\r\n`,
+    );
+
+    const extCfg = "C:\\Users\\dev\\cfg%1\\alook's\\proxy-config.json";
+    const binDir = writeCliLink(stateDir, "house", host, "win32", { proxyConfigPath: extCfg, envPrefix: "HOUSE" });
+    expect(fs.readFileSync(path.join(binDir, "house.cmd"), "utf8")).toBe(
+      `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "HOUSE_PROXY_CONFIG=C:\\Users\\dev\\cfg%%1\\alook's\\proxy-config.json"\r\n"${escapedExec}" "C:\\host%%1\\index.js" %*\r\nexit /b %ERRORLEVEL%\r\n`,
+    );
+    expect(fs.readFileSync(path.join(binDir, "house"), "utf8")).toBe(
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='C:/Users/dev/cfg%1/alook'\\''s/proxy-config.json' MSYS2_ARG_CONV_EXCL='*' exec '${process.execPath.replaceAll("\\", "/")}' 'C:/host%1/index.js' "$@"\n`,
+    );
+  });
+
+  it.each([
+    { label: "newline in proxyConfigPath on linux", platform: "linux" as const, host: "/opt/alook", cfg: "/tmp/a\nb", envPrefix: "ALOOK" },
+    { label: "CR in proxyConfigPath on win32", platform: "win32" as const, host: "C:\\a.exe", cfg: "C:\\a\rb", envPrefix: "ALOOK" },
+    { label: "quote in proxyConfigPath on win32", platform: "win32" as const, host: "C:\\a.exe", cfg: 'C:\\a"b', envPrefix: "ALOOK" },
+    { label: "quote in hostCliPath on win32", platform: "win32" as const, host: 'C:\\a"b.exe', cfg: undefined, envPrefix: "ALOOK" },
+    { label: "newline in hostCliPath on win32", platform: "win32" as const, host: "C:\\a\nb.exe", cfg: undefined, envPrefix: "ALOOK" },
+    { label: "invalid envPrefix", platform: "linux" as const, host: "/opt/alook", cfg: "/tmp/cfg.json", envPrefix: "BAD-PREFIX" },
+  ])("rejects $label", ({ platform, host, cfg, envPrefix }) => {
+    expect(() => writeCliLink(mkTmp(), "alook", host, platform, cfg ? { proxyConfigPath: cfg, envPrefix } : undefined)).toThrow();
+  });
+
+  it.skipIf(process.platform === "win32")("rejects symlinked binDir without modifying target outside stateDir", () => {
+    const stateDir = mkTmp();
+    const outsideDir = mkTmp();
+    const sentinel = path.join(outsideDir, "alook");
+    fs.writeFileSync(sentinel, "untouched");
+    fs.symlinkSync(outsideDir, path.join(stateDir, "bin"));
+    expect(() => writeCliLink(stateDir, "alook", "/opt/alook", "linux", { proxyConfigPath: path.join(stateDir, "proxy-config.json") })).toThrow(/symlink/i);
+    expect(fs.readFileSync(sentinel, "utf8")).toBe("untouched");
+  });
+
+  it("replaces wrapper and symlink atomically across repeated calls without EEXIST", () => {
+    const stateDir = mkTmp();
+    const host = path.join(stateDir, "host.js");
+    const cfg = path.join(stateDir, "proxy-config.json");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    for (let i = 0; i < 10; i++) {
+      const binDir = writeCliLink(stateDir, "alook", host, "linux", i % 2 === 0 ? { proxyConfigPath: cfg } : undefined);
+      const entry = path.join(binDir, "alook");
+      expect(fs.lstatSync(entry).isSymbolicLink()).toBe(i % 2 !== 0);
+      if (i % 2 === 0 && process.platform !== "win32") expect(fs.statSync(entry).mode & 0o777).toBe(0o755);
+    }
+  });
+
+  it("creates missing stateDir and uses pure-ASCII .cmd + UTF-8 .launcher.cjs for non-ASCII Windows hostCliPath", () => {
+    const stateDir = path.join(mkTmp(), "uncreated", "wrapper");
+    // cjk-fixture
+    const nonAsciiHost = "C:\\Users\\dev\\用户-测试\\index.cjs";
+    const relCfg = path.join(stateDir, "proxy-config.json");
+    const binDir = writeCliLink(stateDir, "alook", nonAsciiHost, "win32", { proxyConfigPath: relCfg });
+    const cmdBody = fs.readFileSync(path.join(binDir, "alook.cmd"), "utf8");
+    const launcherBody = fs.readFileSync(path.join(binDir, "alook.launcher.cjs"), "utf8");
+    expect(/^[\r\n\x20-\x7E]+$/.test(cmdBody)).toBe(true);
+    expect(cmdBody).toContain('set "ALOOK_PROXY_CONFIG=%~dp0..\\proxy-config.json"');
+    expect(cmdBody).toContain('"%~dp0alook.launcher.cjs" %*');
+    expect(launcherBody).toContain(JSON.stringify(nonAsciiHost));
+  });
+});

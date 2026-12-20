@@ -120,6 +120,7 @@ describe("owned SDK worker transport", () => {
           accessCode: process.env.ALOOK_ACCESS_CODE ?? null,
           bridgeToken: process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH ?? null,
           npmPkg: process.env.npm_config_package ?? null,
+          proxyConfig: process.env.ALOOK_PROXY_CONFIG ?? null,
           scopedVoucher: process.env.ALOOK_PROXY_TOKEN_FILE ?? null,
         }),
       }),
@@ -130,6 +131,7 @@ describe("owned SDK worker transport", () => {
         ALOOK_ACCESS_CODE: "access_sdk_secret",
         ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/sdk-bridge",
         npm_config_package: "@alook/daemon@latest",
+        ALOOK_PROXY_CONFIG: "/tmp/sdk-proxy-config.json",
         ALOOK_PROXY_TOKEN_FILE: "/tmp/scoped-sdk-voucher",
       },
     );
@@ -141,6 +143,7 @@ describe("owned SDK worker transport", () => {
       accessCode: null,
       bridgeToken: null,
       npmPkg: null,
+      proxyConfig: null,
       scopedVoucher: "/tmp/scoped-sdk-voucher",
     });
   });

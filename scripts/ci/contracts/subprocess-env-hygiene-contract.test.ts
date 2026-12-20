@@ -266,6 +266,7 @@ describe("subprocess env hygiene static CI contract", () => {
     const fixture: NodeJS.ProcessEnv = {
       ALOOK_MACHINE_KEY: "cmk", alook_machine_key: "cmt", ALOOK_ACCESS_CODE: "acc",
       ALOOK_PROXY_TOKEN: "raw", ALOOK_PROXY_TOKEN_FILE: "/tmp/v", alook_proxy_token_extra: "x",
+      ALOOK_PROXY_CONFIG: "/tmp/proxy-config.json", alook_proxy_config: "/tmp/proxy-config-lower.json",
       ALOOK_LOCAL_BRIDGE_TOKEN: "b", ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/b", ALOOK_PAGE_SERVICE_KEY: "pk",
       npm_config_package: "@alook/daemon@latest", NODE_OPTIONS: "--r", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib",
       CI: "true", PATH: "/usr/bin", ALOOK_DATA_DIR: "/home/.alook",
@@ -280,7 +281,7 @@ describe("subprocess env hygiene static CI contract", () => {
     expect(probe).toEqual({ PATH: "/usr/bin", CI: "1" })
     expect(probeOverrideCi).toEqual({ PATH: "/usr/bin", CI: "0" })
     expect(agent).toMatchObject({ PATH: "/usr/bin", ALOOK_DATA_DIR: "/home/.alook", ALOOK_PROXY_TOKEN_FILE: "/tmp/v" })
-    for (const k of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "ALOOK_PAGE_SERVICE_KEY", "npm_config_package"]) {
+    for (const k of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_PROXY_CONFIG", "alook_proxy_config", "ALOOK_LOCAL_BRIDGE_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "ALOOK_PAGE_SERVICE_KEY", "npm_config_package"]) {
       expect(agent).not.toHaveProperty(k)
     }
   })

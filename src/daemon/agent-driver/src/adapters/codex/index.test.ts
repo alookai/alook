@@ -478,25 +478,32 @@ describe("CodexDriver initialize payload", () => {
     async (backend) => {
       const codexHome = mkTmp();
       const wd = mkTmp();
-      const prepared = fakePrepared({
-        base: { CODEX_HOME: codexHome, PATH: "/usr/bin", MY_SECRET_KEY: "top-secret" },
-        identityProtected: { GIT_AUTHOR_NAME: "Claudette" },
-        platformProtected: { ALOOK_CLI: "/opt/alook", ALOOK_ID: "bot_1" },
-        runtimeProtected: { ALOOK_AGENT_ID: "bot_1" },
-        networkProtected: { NO_PROXY: "127.0.0.1,localhost" },
-        credentialSensitive: {
-          ALOOK_PROXY_URL: "http://127.0.0.1:8787/proxy",
-          ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
-        },
-      });
+      const prepared = {
+        ...fakePrepared({
+          base: { CODEX_HOME: codexHome, PATH: "/usr/bin", MY_SECRET_KEY: "top-secret", ALOOK_PROXY_CONFIG: "/leaked.json" },
+          identityProtected: { GIT_AUTHOR_NAME: "Claudette" },
+          platformProtected: { ALOOK_CLI: "/opt/alook", ALOOK_ID: "bot_1" },
+          runtimeProtected: { ALOOK_AGENT_ID: "bot_1" },
+          networkProtected: { NO_PROXY: "127.0.0.1,localhost" },
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:8787/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: "/opt/alook",
+      };
+      const expectedCli = process.platform === "win32"
+        ? path.join(wd, ".alook", "bin", "alook.cmd").replaceAll("\\", "/")
+        : path.join(wd, ".alook", "bin", "alook");
 
       const startDriver = new CodexDriver(backend);
       const { process: startProc } = await startDriver.spawn(fakeLaunchContext(backend, wd, { prepared }));
       await Promise.resolve();
       const startConfig = rpcWrites(startProc, "thread/start")[0]!.params.config as Record<string, unknown>;
-      expect(startConfig["shell_environment_policy.set.ALOOK_CLI"]).toBe("/opt/alook");
-      expect(startConfig["shell_environment_policy.set.ALOOK_PROXY_URL"]).toBe("http://127.0.0.1:8787/proxy");
-      expect(startConfig["shell_environment_policy.set.ALOOK_PROXY_TOKEN_FILE"]).toBe("/tmp/vch_1");
+      expect(startConfig["shell_environment_policy.set.ALOOK_CLI"]).toBe(expectedCli);
+      expect(startConfig["shell_environment_policy.set.ALOOK_PROXY_URL"]).toBeUndefined();
+      expect(startConfig["shell_environment_policy.set.ALOOK_PROXY_TOKEN_FILE"]).toBeUndefined();
+      expect(startConfig["shell_environment_policy.set.ALOOK_PROXY_CONFIG"]).toBeUndefined();
       expect(startConfig["shell_environment_policy.set.GIT_AUTHOR_NAME"]).toBe("Claudette");
       expect(startConfig["shell_environment_policy.set.NO_PROXY"]).toBe("127.0.0.1,localhost");
       expect(startConfig["shell_environment_policy.set.PATH"]).toContain("/usr/bin");
@@ -509,8 +516,10 @@ describe("CodexDriver initialize payload", () => {
       );
       await Promise.resolve();
       const resumeConfig = rpcWrites(resumeProc, "thread/resume")[0]!.params.config as Record<string, unknown>;
-      expect(resumeConfig["shell_environment_policy.set.ALOOK_CLI"]).toBe("/opt/alook");
-      expect(resumeConfig["shell_environment_policy.set.ALOOK_PROXY_TOKEN_FILE"]).toBe("/tmp/vch_1");
+      expect(resumeConfig["shell_environment_policy.set.ALOOK_CLI"]).toBe(expectedCli);
+      expect(resumeConfig["shell_environment_policy.set.ALOOK_PROXY_URL"]).toBeUndefined();
+      expect(resumeConfig["shell_environment_policy.set.ALOOK_PROXY_TOKEN_FILE"]).toBeUndefined();
+      expect(resumeConfig["shell_environment_policy.set.ALOOK_PROXY_CONFIG"]).toBeUndefined();
       expect(resumeConfig["shell_environment_policy.set.MY_SECRET_KEY"]).toBeUndefined();
     },
   );
@@ -547,24 +556,28 @@ describe("CodexDriver initialize payload", () => {
     fs.writeFileSync(path.join(codexHome, "config.toml"), toml);
     const { proc } = await spawnReadyCodex(undefined, {
       workingDirectory: wd,
-      prepared: fakePrepared({
-        base: { CODEX_HOME: codexHome, MY_SECRET_KEY: "hidden" },
-        platformProtected: { ALOOK_CLI: "/opt/alook" },
-        credentialSensitive: {
-          ALOOK_PROXY_URL: "http://127.0.0.1:8787/proxy",
-          ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
-        },
-      }),
+      prepared: {
+        ...fakePrepared({
+          base: { CODEX_HOME: codexHome, MY_SECRET_KEY: "hidden" },
+          platformProtected: { ALOOK_CLI: "/opt/alook" },
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:8787/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: "/opt/alook",
+      },
     });
     const config = rpcWrites(proc, "thread/start")[0]!.params.config as Record<string, unknown>;
     const includeOnly = config["shell_environment_policy.include_only"] as string[];
     expect(includeOnly).toEqual(expect.arrayContaining([
       ...expectedUser,
       "ALOOK_CLI",
-      "ALOOK_PROXY_URL",
-      "ALOOK_PROXY_TOKEN_FILE",
       "PATH",
     ]));
+    expect(includeOnly).not.toContain("ALOOK_PROXY_URL");
+    expect(includeOnly).not.toContain("ALOOK_PROXY_TOKEN_FILE");
+    expect(includeOnly).not.toContain("ALOOK_PROXY_CONFIG");
     expect(includeOnly).not.toContain("WRONG");
     expect(includeOnly).not.toContain("MY_SECRET_KEY");
   });

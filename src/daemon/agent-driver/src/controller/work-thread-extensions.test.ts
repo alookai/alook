@@ -409,6 +409,9 @@ describe("Work Thread agent-driver extensions", () => {
     } as unknown as AdapterLaunchContext<"claude", ClaudeConfig>);
     expect(fs.readdirSync(repoDir)).toEqual([]);
     expect(prepared.stateDir.startsWith(voucherDir)).toBe(true);
+    expect(prepared.spawnEnv).not.toHaveProperty("ALOOK_PROXY_URL");
+    expect(prepared.spawnEnv).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+    expect(fs.existsSync(path.join(prepared.stateDir, "proxy-config.json"))).toBe(true);
 
     // Claude args omit --disallowed-tools when explicitly empty and pass --append-system-prompt=...
     const args = buildClaudeArgs(

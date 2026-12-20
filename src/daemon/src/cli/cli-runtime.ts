@@ -43,7 +43,7 @@ export function getApi(): ServerApi {
   if (injectedApi) return injectedApi;
   const fromEnv = proxyServerApiFromEnv();
   if (fromEnv) return fromEnv;
-  throw new CliError("no ServerApi available — ALOOK_PROXY_URL + ALOOK_PROXY_TOKEN_FILE must be set");
+  throw new CliError("no ServerApi available — ALOOK_PROXY_CONFIG or ALOOK_PROXY_URL + ALOOK_PROXY_TOKEN_FILE must be set");
 }
 
 export function agentId(opts: Record<string, unknown>): string {

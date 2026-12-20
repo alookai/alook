@@ -13,6 +13,7 @@ import {
   probeCliRuntime,
   probeCommandOutput,
   probeCommandVersion,
+  scrubAgentSpawnEnv,
 } from "./probe.js";
 
 vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
@@ -250,6 +251,7 @@ describe("probeCommandVersion — version validation + non-interactive spawn", (
     vi.mocked(execFileSync).mockReturnValue("1.2.3\n");
     vi.stubEnv("ALOOK_MACHINE_KEY", "cmk_probe_secret");
     vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", "/tmp/probe-voucher");
+    vi.stubEnv("ALOOK_PROXY_CONFIG", "/tmp/probe-proxy-config.json");
     vi.stubEnv("npm_config_package", "@alook/daemon@latest");
 
     probeCommandVersion("opencode", [], {}, "darwin");
@@ -265,7 +267,22 @@ describe("probeCommandVersion — version validation + non-interactive spawn", (
       }),
     );
     const env = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
-    for (const k of ["ALOOK_MACHINE_KEY", "ALOOK_PROXY_TOKEN_FILE", "npm_config_package"]) expect(env).not.toHaveProperty(k);
+    for (const k of ["ALOOK_MACHINE_KEY", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_PROXY_CONFIG", "npm_config_package"]) expect(env).not.toHaveProperty(k);
+  });
+
+  it("scrubs ALOOK_PROXY_CONFIG case-insensitively in scrubAgentSpawnEnv for both explicit and default env", () => {
+    const scrubbed = scrubAgentSpawnEnv({
+      PATH: "/usr/bin",
+      ALOOK_PROXY_CONFIG: "/tmp/cfg.json",
+      alook_proxy_config: "/tmp/cfg2.json",
+      ALOOK_MACHINE_KEY: "cmk_secret",
+    });
+    expect(scrubbed).toEqual({ PATH: "/usr/bin" });
+
+    vi.stubEnv("ALOOK_PROXY_CONFIG", "/tmp/inherited-cfg.json");
+    const omitted = scrubAgentSpawnEnv();
+    vi.unstubAllEnvs();
+    expect(omitted).not.toHaveProperty("ALOOK_PROXY_CONFIG");
   });
 });
 

@@ -100,15 +100,32 @@ function fakeSdk(opts: {
 }
 
 describe("createPiSessionDependencies — buildSpawnEnv", () => {
-  it("delegates to prepareCliTransport: credential voucher present, PATH includes the link dir", async () => {
-    const ctx = baseCtx();
+  it("delegates to prepareCliTransport: writes proxy-config.json, strips proxy vars from child env, and prepends the wrapper bin dir to PATH", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host-alook.js");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const ctx = baseCtx({
+      workingDirectory: wd,
+      prepared: {
+        ...fakePrepared({
+          networkProtected: { ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy" },
+          credentialSensitive: { ALOOK_PROXY_TOKEN_FILE: "/tmp/voucher" },
+        }),
+        executablePath: host,
+      },
+    });
     const deps = createPiSessionDependencies(ctx, fakeSdk().loader);
 
     const env = await deps.buildSpawnEnv();
 
-    expect(env.ALOOK_PROXY_URL).toBe("http://127.0.0.1:9/proxy");
-    expect(env.ALOOK_PROXY_TOKEN_FILE).toBeTruthy();
+    expect(env).not.toHaveProperty("ALOOK_PROXY_URL");
+    expect(env).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+    expect(env).not.toHaveProperty("ALOOK_PROXY_CONFIG");
     expect((env.PATH ?? "").split(path.delimiter)[0]).toContain(path.join(".alook", "bin"));
+    expect(JSON.parse(fs.readFileSync(path.join(wd, ".alook", "proxy-config.json"), "utf8"))).toEqual({
+      proxyUrl: "http://127.0.0.1:9/proxy",
+      tokenFile: "/tmp/voucher",
+    });
   });
 });
 
@@ -321,6 +338,7 @@ describe("createPiSessionDependencies — createAgentSession", () => {
         ALOOK_PAGE_SERVICE_KEY: "secret-page-key",
         ALOOK_MACHINE_KEY: "cmk_parent_secret",
         ALOOK_PROXY_TOKEN: "raw-proxy-tok",
+        ALOOK_PROXY_CONFIG: "/tmp/parent-proxy-config.json",
       },
     });
     expect(result.env).toEqual({ PATH: "/usr/bin", ALOOK_PROXY_URL: "http://proxy" });
