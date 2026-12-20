@@ -186,7 +186,7 @@ export function serializeWebhookFilterDraft(
     if (winErr) return { ok: false, error: winErr }
     if (trimmedKeyPath) {
       const keyErr = pathValidationError(trimmedKeyPath)
-      if (keyErr) return { ok: false, error: `Group by path: ${keyErr}.` }
+      if (keyErr) return { ok: false, error: `Group by field: ${keyErr}.` }
     }
     const parsed = BotWebhookCoalesceSchema.safeParse({ windowSec: Number(trimmedWindow), keyPath: trimmedKeyPath || null })
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the duplicate alert settings." }

@@ -1,4 +1,11 @@
-import { DM_SERVER, GROUP_SERVER, formatRef, parseRef } from "@alook/shared/community-cli-contract"
+import {
+  DM_SERVER,
+  GROUP_SERVER,
+  LOCAL_SERVER,
+  WORK_SERVER,
+  formatRef,
+  parseRef,
+} from "@alook/shared/community-cli-contract"
 import { GROUP_DM_ID_RE } from "@alook/shared/constants/community"
 import { parseNameAndTag } from "@alook/shared/lib/discriminator"
 import type { CommunityChannelResource, CommunityServerResource } from "@alook/shared/community-resources"
@@ -82,29 +89,37 @@ export function parseDisplayRefParts(ref: string | null | undefined): {
         showIcon: false,
       }
     }
-    if (parsed.server === GROUP_SERVER) {
+    const containerMeta = parsed.server === GROUP_SERVER
+      ? { label: "Group chat", showIcon: true, icon: "group" as const }
+      : parsed.server === WORK_SERVER
+        ? { label: "Workbench", showIcon: false }
+        : parsed.server === LOCAL_SERVER
+          ? { label: "Background tasks", showIcon: false }
+          : null
+    if (containerMeta) {
+      const iconProp = containerMeta.icon ? { icon: containerMeta.icon } : {}
       if (parsed.threadRootSeq !== undefined) {
         if (parsed.seq !== undefined) {
           return {
-            serverPrefix: "Group chat",
+            serverPrefix: containerMeta.label,
             label: `#${parsed.threadRootSeq}`,
             seqSuffix: parsed.seq,
-            showIcon: true,
-            icon: "group",
+            showIcon: containerMeta.showIcon,
+            ...iconProp,
           }
         }
         return {
-          label: "Group chat",
+          label: containerMeta.label,
           seqSuffix: parsed.threadRootSeq,
-          showIcon: true,
-          icon: "group",
+          showIcon: containerMeta.showIcon,
+          ...iconProp,
         }
       }
       return {
-        label: "Group chat",
+        label: containerMeta.label,
         seqSuffix: parsed.seq,
-        showIcon: true,
-        icon: "group",
+        showIcon: containerMeta.showIcon,
+        ...iconProp,
       }
     }
     const serverHandle = parseNameAndTag(parsed.server)

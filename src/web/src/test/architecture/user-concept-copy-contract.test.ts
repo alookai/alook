@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { parseTsFixture } from "./ts-scan-utils"
+import { parseTsFixture, walkProductionTs } from "./ts-scan-utils"
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../../..", import.meta.url)))
 
@@ -53,25 +53,6 @@ const USER_FACING_TS_TARGETS = [
   "src/web/src/lib/agents.ts",
 ] as const
 
-function walkRepoProductionTs(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name !== "test" && entry.name !== "test-fixtures" && entry.name !== "__tests__") {
-        walkRepoProductionTs(full, out)
-      }
-      continue
-    }
-    if (
-      /\.(?:ts|tsx)$/.test(entry.name)
-      && !/\.(?:test|spec|stories)\./.test(entry.name)
-      && !entry.name.endsWith(".d.ts")
-    ) {
-      out.push(path.relative(REPO_ROOT, full).replaceAll("\\", "/"))
-    }
-  }
-}
-
 export function collectUserFacingTsFiles(): string[] {
   const files: string[] = []
   for (const target of USER_FACING_TS_TARGETS) {
@@ -80,7 +61,7 @@ export function collectUserFacingTsFiles(): string[] {
     if (statSync(full).isFile()) {
       files.push(target)
     } else {
-      walkRepoProductionTs(full, files)
+      walkProductionTs(full, files, REPO_ROOT)
     }
   }
   return files.sort()

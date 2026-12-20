@@ -179,6 +179,15 @@ describe("BotWebhookFilterFields", () => {
         payloadMatch: "all",
         payloadRules: [],
         coalesceWindowSec: "60",
+        coalesceKeyPath: "data.__proto__.id",
+      }),
+    ).toEqual({ ok: false, error: expect.stringMatching(/^Group by field: .*forbidden/i) })
+
+    expect(
+      serializeWebhookFilterDraft({
+        payloadMatch: "all",
+        payloadRules: [],
+        coalesceWindowSec: "60",
         coalesceKeyPath: "",
       }),
     ).toEqual({ ok: true, payloadFilter: null, coalesce: { windowSec: 60, keyPath: null } })

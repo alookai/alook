@@ -193,5 +193,31 @@ describe("navigateToChannelRefTarget & ref display helpers", () => {
       seqSuffix: 19,
       showIcon: true,
     })
+    expect(parseDisplayRefParts("/.work/wt_123")).toEqual({
+      label: "Workbench",
+      seqSuffix: undefined,
+      showIcon: false,
+    })
+    expect(parseDisplayRefParts("/.work/wt_123#5")).toEqual({
+      label: "Workbench",
+      seqSuffix: 5,
+      showIcon: false,
+    })
+    expect(parseDisplayRefParts("/.local/clones")).toEqual({
+      label: "Background tasks",
+      seqSuffix: undefined,
+      showIcon: false,
+    })
+    expect(parseDisplayRefParts("/.local/clones#9")).toEqual({
+      label: "Background tasks",
+      seqSuffix: 9,
+      showIcon: false,
+    })
+    expect(parseDisplayRefParts("/.local/clones/#4#9")).toEqual({
+      serverPrefix: "Background tasks",
+      label: "#4",
+      seqSuffix: 9,
+      showIcon: false,
+    })
   })
 })

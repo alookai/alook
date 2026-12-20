@@ -334,86 +334,27 @@ describe("BotActivityRow — wake_trigger", () => {
     opaqueRenderer.unmount()
   })
 
-  it("renders chat channel, side-thread, DM, and group wakes with #seq preserved", () => {
-    const channelRenderer = render({
-      id: "e-chat-1",
+  it.each([
+    ["channel", "mention", "/Alook#5620/gus-uiux", 4076, "@gus#1813", "Mentioned by @gus#1813 in Alook / #gus-uiux #4076"],
+    ["side thread", "mention", "/Alook#5620/gus-board/#3060", 3, "@gus#1813", "Mentioned by @gus#1813 in Alook / #gus-board / #3060 #3"],
+    ["DM", "unread", "/.dm/Alli#6011", 14, "@Alli#6011", "Woken by @Alli#6011 in DM / @Alli #14"],
+    ["group chat", "unread", "/.group/grp_123", 7, "@gus#1813", "Woken by @gus#1813 in Group chat #7"],
+    ["Workbench", "unread", "/.work/wt_123", 5, "@gus#1813", "Woken by @gus#1813 in Workbench #5"],
+    ["Background tasks", "unread", "/.local/clones", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks #9"],
+    ["Background tasks thread", "unread", "/.local/clones/#4", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks / #4 #9"],
+  ] as const)("renders %s wake with #seq preserved and no internal prefix leak", (_label, reason, channel, seq, senderHandle, expected) => {
+    const renderer = render({
+      id: `e-chat-${seq}`,
       kind: "wake_trigger",
-      payload: {
-        reason: "mention",
-        messageId: "m_1",
-        channel: "/Alook#5620/gus-uiux",
-        seq: 4076,
-        senderId: "u_1",
-        senderHandle: "@gus#1813",
-      },
+      payload: { reason, messageId: `m_${seq}`, channel, seq, senderId: "u_1", senderHandle },
       sessionId: null,
-      launchId: "l_1",
+      launchId: `l_${seq}`,
       createdAt: "2026-11-28T05:00:00.000Z",
     })
-    expect(rowText(channelRenderer, "bot-activity-event-wake_trigger")).toBe(
-      "Mentioned by @gus#1813 in Alook / #gus-uiux #4076",
-    )
-    channelRenderer.unmount()
-
-    const threadRenderer = render({
-      id: "e-chat-2",
-      kind: "wake_trigger",
-      payload: {
-        reason: "mention",
-        messageId: "m_2",
-        channel: "/Alook#5620/gus-board/#3060",
-        seq: 3,
-        senderId: "u_1",
-        senderHandle: "@gus#1813",
-      },
-      sessionId: null,
-      launchId: "l_2",
-      createdAt: "2026-11-28T05:01:00.000Z",
-    })
-    expect(rowText(threadRenderer, "bot-activity-event-wake_trigger")).toBe(
-      "Mentioned by @gus#1813 in Alook / #gus-board / #3060 #3",
-    )
-    threadRenderer.unmount()
-
-    const dmRenderer = render({
-      id: "e-chat-3",
-      kind: "wake_trigger",
-      payload: {
-        reason: "unread",
-        messageId: "m_3",
-        channel: "/.dm/Alli#6011",
-        seq: 14,
-        senderId: "u_2",
-        senderHandle: "@Alli#6011",
-      },
-      sessionId: null,
-      launchId: "l_3",
-      createdAt: "2026-11-28T05:02:00.000Z",
-    })
-    expect(rowText(dmRenderer, "bot-activity-event-wake_trigger")).toBe(
-      "Woken by @Alli#6011 in DM / @Alli #14",
-    )
-    dmRenderer.unmount()
-
-    const groupRenderer = render({
-      id: "e-chat-4",
-      kind: "wake_trigger",
-      payload: {
-        reason: "unread",
-        messageId: "m_4",
-        channel: "/.group/grp_123",
-        seq: 7,
-        senderId: "u_1",
-        senderHandle: "@gus#1813",
-      },
-      sessionId: null,
-      launchId: "l_4",
-      createdAt: "2026-11-28T05:03:00.000Z",
-    })
-    expect(rowText(groupRenderer, "bot-activity-event-wake_trigger")).toBe(
-      "Woken by @gus#1813 in Group chat #7",
-    )
-    groupRenderer.unmount()
+    const text = rowText(renderer, "bot-activity-event-wake_trigger")
+    expect(text).toBe(expected)
+    expect(text).not.toMatch(/\.local|\.work|\bclones\b|wt_123/i)
+    renderer.unmount()
   })
 })
 

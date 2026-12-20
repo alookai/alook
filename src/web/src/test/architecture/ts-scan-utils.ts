@@ -20,15 +20,15 @@ export function parseTs(relativeFile: string): ts.SourceFile {
   return sf
 }
 
-export function walkProductionTs(dir: string, out: string[] = []): string[] {
+export function walkProductionTs(dir: string, out: string[] = [], baseDir = SRC_ROOT): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (entry.name !== "test" && entry.name !== "test-fixtures" && entry.name !== "__tests__") walkProductionTs(full, out)
+      if (entry.name !== "test" && entry.name !== "test-fixtures" && entry.name !== "__tests__") walkProductionTs(full, out, baseDir)
       continue
     }
     if (/\.(?:ts|tsx)$/.test(entry.name) && !/\.(?:test|spec|stories)\./.test(entry.name) && !entry.name.endsWith(".d.ts")) {
-      out.push(path.relative(SRC_ROOT, full).replaceAll("\\", "/"))
+      out.push(path.relative(baseDir, full).replaceAll("\\", "/"))
     }
   }
   return out.sort()
