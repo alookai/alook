@@ -679,7 +679,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
+      "e2e", "desktop-web-bundles", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -993,12 +993,21 @@ describe("CI dependency setup", () => {
   })
 
   it("compiles Windows consumers through the existing scoped Rust gate without release credentials", () => {
+    const desktopBundles = ciJob("desktop-web-bundles")
+    expect(desktopBundles).toContain("if: needs.scope.outputs.run_rust == 'true'")
+    expect(desktopBundles).toContain("CI_PROJECTION_NAME: run_rust")
+    expect(desktopBundles).toContain("build-update-qa-releases.ts --web-only")
+    expect(desktopBundles).toContain("retention-days: 1")
+    expect(desktopBundles).not.toContain("actions/cache/save")
+    expect(desktopBundles).not.toContain("cache: pnpm")
+
     const desktopRust = ciJob("desktop-rust")
+    expect(desktopRust).toContain("needs: [scope, desktop-web-bundles]")
     expect(desktopRust).toContain("platform: [ubuntu-latest, windows-latest]")
     expect(desktopRust).toContain("if: needs.scope.outputs.run_rust == 'true'")
     expect(desktopRust).toContain("cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods")
     expect(desktopRust).toContain("cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop")
-    expect(desktopRust).toContain("node ../scripts/smoke-cache-reset.mjs")
+    expect(desktopRust).toContain('node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"')
     expect(desktopRust).toContain("run: cargo test --locked")
     expect(desktopRust).not.toContain("secrets.")
     expect(desktopRust).not.toContain("tauri-action")
@@ -1006,13 +1015,14 @@ describe("CI dependency setup", () => {
 
   it("checks macOS, unsigned iOS, and unsigned Android under run_rust without secrets and gates them in CI Gate", () => {
     const desktopApple = ciJob("desktop-apple")
+    expect(desktopApple).toContain("needs: [scope, desktop-web-bundles]")
     expect(desktopApple).toContain("runs-on: macos-latest")
     expect(desktopApple).toContain("if: needs.scope.outputs.run_rust == 'true'")
     expect(desktopApple).toContain("CI_PROJECTION_NAME: run_rust")
     expect(desktopApple).toContain("targets: aarch64-apple-ios")
     expect(desktopApple).toContain("run: cargo test --locked")
     expect(desktopApple).toContain("cargo build --locked --bin alook-desktop")
-    expect(desktopApple).toContain("node ../scripts/smoke-cache-reset.mjs")
+    expect(desktopApple).toContain('node ../scripts/smoke-cache-reset.mjs --bundles "$RUNNER_TEMP/desktop-web-bundles"')
     expect(desktopApple).toContain("pnpm tauri ios init --ci --skip-targets-install")
     expect(desktopApple).toContain("pnpm tauri ios build")
     expect(desktopApple).toContain("--no-sign")
@@ -1039,7 +1049,7 @@ describe("CI dependency setup", () => {
     expect(desktopAndroid).not.toContain("prepare-android-firebase")
 
     const gate = ciJob("ci-gate")
-    for (const job of ["desktop-rust", "desktop-apple", "desktop-android"]) {
+    for (const job of ["desktop-web-bundles", "desktop-rust", "desktop-apple", "desktop-android"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(
         `{"name":"${job}","expected":\${{ needs.scope.outputs.run_rust == 'true' }},"result":"\${{ needs.${job}.result }}"}`,
@@ -1190,6 +1200,7 @@ describe("Turbo CI execution", () => {
   const webNmCachedJobs = [
     "scope",
     "blog-build",
+    "desktop-web-bundles",
     "ui-e2e-build",
     "e2e-ui",
     "e2e-ui-mobile-webkit",

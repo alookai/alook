@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { describeRelease, overlayRelease, resolvePrevReleaseTag } from "./build-update-qa-releases"
+import { describeRelease, describeWebOnlyRelease, overlayRelease, resolvePrevReleaseTag } from "./build-update-qa-releases"
 import { assertPublicStaticInputs, validatePublicStaticManifest } from "./dev-zone-processes.mjs"
 
 const roots: string[] = []
@@ -70,5 +70,18 @@ describe("dual-build update QA release materialization", () => {
 
     expect(resolvePrevReleaseTag(repo)).toBe("v0.1.108")
     expect(resolvePrevReleaseTag(repo, "v0.1.107")).toBe("v0.1.107")
+  })
+
+  it("describes portable web-only static bundles without blog OpenNext artifacts", () => {
+    const { repo } = fixtureRepo()
+    const git = { head: "c".repeat(40), tree: "d".repeat(40) }
+    const entry = describeWebOnlyRelease(resolve(repo, "src/web/out"), "PrevRelease/out", git, { tag: "v0.1.108" })
+    expect(entry).toMatchObject({
+      dir: "PrevRelease/out",
+      tag: "v0.1.108",
+      mainBuildId: "main-build",
+      schemaVersion: 26,
+    })
+    expect(entry.swSha256).toMatch(/^[a-f0-9]{64}$/)
   })
 })

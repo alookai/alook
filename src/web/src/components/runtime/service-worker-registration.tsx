@@ -102,11 +102,19 @@ export function ServiceWorkerRegistration() {
             if (document.visibilityState !== "hidden" && typeof existing.update === "function"
               && (now < lastSwUpdateAtRef.current || now - lastSwUpdateAtRef.current >= SW_UPDATE_COOLDOWN_MS)) {
               lastSwUpdateAtRef.current = now
-              await Promise.resolve(existing.update()).catch(() => undefined)
+              try {
+                await Promise.resolve(existing.update())
+                return
+              } catch {
+                // An uninstalling registration still resolves from getRegistration("/") while
+                // update() rejects per W3C SW spec; fall through to register() to recover /sw.js.
+              }
+            } else {
+              return
             }
-            return
           }
         }
+        if (disposed) return
         await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       })()
         .catch(() => { console.warn("Public asset service worker registration unavailable") })

@@ -339,6 +339,52 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
+  it("falls through to container.register when existing.update() rejects on an uninstalling registration, while keeping cooldown and hidden early returns", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "hidden"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    stubLocation("https://alook.test/c/me")
+    const update = vi.fn().mockRejectedValueOnce(new TypeError("Failed to update a ServiceWorker: registration is uninstalling"))
+    const existing = { scope: "https://alook.test/", update }
+    const getRegistration = vi.fn(async () => existing)
+    const register = vi.fn(async () => existing)
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      // Hidden mount with existing registration returns early without calling update() or register()
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(getRegistration).toHaveBeenCalledWith("/")
+      expect(update).not.toHaveBeenCalled()
+      expect(register).not.toHaveBeenCalled()
+
+      // Visible focus calls existing.update(); W3C uninstalling rejection falls through to register()
+      visibility = "visible"
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(update).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+
+      // Subsequent focus within cooldown returns early without calling update() or register() again
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(update).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledTimes(1)
+    } finally {
+      view.unmount()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
+  })
+
   it("discovers /version.json on mount, focus, 10m visible interval, and auto-updates only when hidden and clean", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
