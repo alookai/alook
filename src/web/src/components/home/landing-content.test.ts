@@ -33,6 +33,7 @@ import {
   LANDING_PROVIDERS,
   LANDING_SECTION_ORDER,
 } from "./landing-content"
+import { DEMO_MESSAGES } from "./landing-interactive-shell-data"
 
 
 describe("landing content contract", () => {
@@ -223,5 +224,11 @@ describe("landing content contract", () => {
     }
     expect(staticContractInput35).toContain("width: 1280px")
     expect(staticContractInput36).toContain("width: 1500px")
+  })
+
+  it("describes local privacy filters accurately in the interactive workspace demo", () => {
+    const demoText = Object.values(DEMO_MESSAGES).flat().map((msg) => msg.content).join("\n")
+    expect(demoText).toContain("local privacy filters block secrets locally")
+    expect(demoText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
   })
 })

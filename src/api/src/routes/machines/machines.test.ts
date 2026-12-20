@@ -295,6 +295,13 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(refresh.status).toBe(200)
     await expect(refresh.json()).resolves.toEqual({ dispatched: true })
 
+    m.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_1", status: "offline", daemonVersion: "0.1.24", availableRuntimes: [] })
+    const offlineRefresh = await req.human("POST", "/api/community/machines/m_1/refresh", { env })
+    expect(offlineRefresh.status).toBe(409)
+    await expect(offlineRefresh.json()).resolves.toMatchObject({
+      error: { message: "This machine is offline." },
+    })
+
     m.listBotsForMachine.mockResolvedValueOnce([sampleBotRow])
     const resetAgents = await req.human("POST", "/api/community/machines/m_1/reset-agents", { env })
     expect(resetAgents.status).toBe(200)

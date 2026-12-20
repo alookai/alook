@@ -63,7 +63,7 @@ const ALOOK_ACTION_BY_SUBCOMMAND: Record<string, string> = {
   profileAvatarUpdate: "Updated profile",
   commit: "Saved a note",
   memoryCommit: "Saved a note",
-  pageWrite: "Saved a note",
+  pageWrite: "Updated a page",
   pageUpload: "Uploaded a page",
   pageRead: "Read a page",
   pageList: "Checked pages",

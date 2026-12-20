@@ -1,9 +1,14 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
+import {
+  BOT_WEBHOOK_PROVIDER_META,
+  formatCanonicalMessageRef,
+  type BotWebhookProvider,
+} from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -73,21 +78,16 @@ const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>
   nap: { lead: "Started a fresh chat", detail: "— will begin clean on the next message." },
 }
 
-function formatReadableChannelLabel(rawChannel: string): string {
-  const trimmed = rawChannel.trim()
-  if (!trimmed) return ""
-  if (trimmed.startsWith("/.dm/")) {
-    const peer = trimmed.slice("/.dm/".length).replace(/#\d+$/, "")
-    return peer ? `DM with @${peer}` : "Direct message"
-  }
-  if (trimmed.startsWith("/.group/")) return "Group chat"
-  if (trimmed.startsWith("/.work/")) return "Workbench"
-  if (trimmed.startsWith("/.local/")) return "Background tasks"
-  const serverChannelMatch = /^\/[^/]+\/([^/#]+)(?:\/#\d+(?:#\d+)?)?(?:#\d+)?$/.exec(trimmed)
-  if (serverChannelMatch?.[1]) {
-    return `#${serverChannelMatch[1]}`
-  }
-  return trimmed
+function formatWakeChannelRef(rawChannel: string, seq?: number | null): string {
+  const canonical = typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0
+    ? formatCanonicalMessageRef(rawChannel, seq)
+    : rawChannel
+  const parts = parseDisplayRefParts(canonical)
+  const label = parts.showIcon && parts.icon !== "group" && parts.serverPrefix
+    ? `#${parts.label}`
+    : parts.label
+  const base = parts.serverPrefix ? `${parts.serverPrefix} / ${label}` : label
+  return parts.seqSuffix !== undefined ? `${base} #${parts.seqSuffix}` : base
 }
 
 function RowBody({ event }: { event: AuditEvent }) {
@@ -253,7 +253,7 @@ function RowBody({ event }: { event: AuditEvent }) {
     if (p?.reason === "schedule") {
       const title = p.title?.trim() || "Scheduled task"
       const rawChannel = p.channel?.trim() || null
-      const channelLabel = rawChannel ? formatReadableChannelLabel(rawChannel) : null
+      const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p.seq) : null
       const detail = channelLabel
         ? `Scheduled · ${title} in ${channelLabel}`
         : `Scheduled · ${title}`
@@ -272,7 +272,7 @@ function RowBody({ event }: { event: AuditEvent }) {
     }
     const sender = p?.senderHandle ?? "Sender unavailable"
     const rawChannel = p?.channel?.trim() || null
-    const channelLabel = rawChannel ? formatReadableChannelLabel(rawChannel) : "Conversation unavailable"
+    const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p?.seq) : "Conversation unavailable"
     const verb = p?.reason === "mention" ? "Mentioned by" : "Woken by"
     const detail = `${verb} ${sender} in ${channelLabel}`
     return (

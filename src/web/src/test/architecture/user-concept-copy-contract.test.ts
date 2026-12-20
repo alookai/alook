@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { parseTs, parseTsFixture, SRC_ROOT, walkProductionTs } from "./ts-scan-utils"
+import { parseTsFixture } from "./ts-scan-utils"
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../../..", import.meta.url)))
 
@@ -13,7 +13,7 @@ interface BannedPhraseRule {
   readonly scopePrefix?: string
 }
 
-const GLOBAL_WEB_BANNED_PHRASES: readonly BannedPhraseRule[] = [
+const GLOBAL_USER_FACING_BANNED_PHRASES: readonly BannedPhraseRule[] = [
   { label: "clones in usage copy", pattern: /\b(?:bots and clones|and its clones|including clones)\b/i },
   { label: "daemon in user-facing copy", pattern: /\b(?:updated daemon|running the alook daemon|through the Alook daemon|into the Alook daemon|Alook[’']s daemon)\b/i },
   { label: "Low CLI quota", pattern: /\b(?:Low CLI quota|CLIs under 5%)\b/i },
@@ -23,9 +23,10 @@ const GLOBAL_WEB_BANNED_PHRASES: readonly BannedPhraseRule[] = [
   { label: "internal main session label", pattern: /\bWorking in the main session\b/i },
   { label: "webhook backend jargon", pattern: /\b(?:Storm coalescing|Disable coalescing|Payload rules|Filtered · payload)\b/i },
   { label: "quota snapshot jargon", pattern: /\bNo quota snapshot\b/i },
-  { label: "CLI barrier on public pages", pattern: /\bno CLI needed to join\b/i },
-  { label: "raw alook CLI in audit summary", pattern: /\balook (?:inbox pull|message send|channel history|message property)\b/i, scopePrefix: "lib/community/bots/audit-event-summary.ts" },
-  { label: "removed onboarding internals", pattern: /(?:context 0%|~\/\.alook\/agent)/i, scopePrefix: "components/community/onboarding-tiles/" },
+  { label: "CLI barrier on public pages", pattern: /\bno (?:IDE or )?CLI needed to join\b/i },
+  { label: "inaccurate local privacy filter scrub wording", pattern: /\blocal (?:privacy|PII) filters?\s+scrub\b/i },
+  { label: "raw alook CLI in audit summary", pattern: /\balook (?:inbox pull|message send|channel history|message property)\b/i, scopePrefix: "src/web/src/lib/community/bots/audit-event-summary.ts" },
+  { label: "removed onboarding internals", pattern: /(?:context 0%|~\/\.alook\/agent)/i, scopePrefix: "src/web/src/components/community/onboarding-tiles/" },
 ]
 
 const DESKTOP_RUST_TARGETS = [
@@ -41,24 +42,45 @@ const DESKTOP_RUST_BANNED_PHRASES: readonly BannedPhraseRule[] = [
   { label: "raw updater error interpolation", pattern: /Alook couldn[’']t (?:check for updates|install the update)[^"]*\{error\}/i },
 ]
 
-const WEB_SCAN_TARGETS = [
-  "components/community",
-  "components/home",
-  "components/download",
-  "hooks/community",
-  "lib/community",
-  "lib/agents.ts",
+const USER_FACING_TS_TARGETS = [
+  "src/shared/src/community",
+  "src/web/src/app",
+  "src/web/src/components/community",
+  "src/web/src/components/home",
+  "src/web/src/components/download",
+  "src/web/src/hooks/community",
+  "src/web/src/lib/community",
+  "src/web/src/lib/agents.ts",
 ] as const
 
-function collectWebTargetFiles(): string[] {
+function walkRepoProductionTs(dir: string, out: string[]): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (entry.name !== "test" && entry.name !== "test-fixtures" && entry.name !== "__tests__") {
+        walkRepoProductionTs(full, out)
+      }
+      continue
+    }
+    if (
+      /\.(?:ts|tsx)$/.test(entry.name)
+      && !/\.(?:test|spec|stories)\./.test(entry.name)
+      && !entry.name.endsWith(".d.ts")
+    ) {
+      out.push(path.relative(REPO_ROOT, full).replaceAll("\\", "/"))
+    }
+  }
+}
+
+export function collectUserFacingTsFiles(): string[] {
   const files: string[] = []
-  for (const target of WEB_SCAN_TARGETS) {
-    const full = path.join(SRC_ROOT, target)
+  for (const target of USER_FACING_TS_TARGETS) {
+    const full = path.join(REPO_ROOT, target)
     if (!existsSync(full)) throw new Error(`Missing user-concept copy target: ${target}`)
     if (statSync(full).isFile()) {
       files.push(target)
     } else {
-      walkProductionTs(full, files)
+      walkRepoProductionTs(full, files)
     }
   }
   return files.sort()
@@ -96,7 +118,7 @@ export function findWebUserConceptViolations(relativeFile: string, sf: ts.Source
   const spans = collectAstTextSpans(sf)
   const violations: string[] = []
   for (const span of spans) {
-    for (const rule of GLOBAL_WEB_BANNED_PHRASES) {
+    for (const rule of GLOBAL_USER_FACING_BANNED_PHRASES) {
       if (rule.scopePrefix && !relativeFile.startsWith(rule.scopePrefix)) continue
       if (rule.pattern.test(span.text)) {
         violations.push(`${relativeFile}:${span.line} [${rule.label}] "${span.text.slice(0, 120)}"`)
@@ -106,33 +128,106 @@ export function findWebUserConceptViolations(relativeFile: string, sf: ts.Source
   return violations
 }
 
-function extractRustProductionStringLiterals(source: string): Array<{ text: string; line: number }> {
+function isRustIdentChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_]/.test(ch)
+}
+
+export function extractRustProductionStringLiterals(source: string): Array<{ text: string; line: number }> {
   const testModIdx = source.search(/#\[cfg\([^)]*test[^)]*\)\]\s*mod\s+tests\b/)
   const prod = testModIdx >= 0 ? source.slice(0, testModIdx) : source
   const out: Array<{ text: string; line: number }> = []
   let line = 1
   let i = 0
+
   while (i < prod.length) {
     const ch = prod[i]!
     const next = prod[i + 1]
+
     if (ch === "\n") {
       line += 1
       i += 1
       continue
     }
+
+    // Line comment
     if (ch === "/" && next === "/") {
       while (i < prod.length && prod[i] !== "\n") i += 1
       continue
     }
+
+    // Nested block comment
     if (ch === "/" && next === "*") {
+      let depth = 1
       i += 2
-      while (i < prod.length && !(prod[i] === "*" && prod[i + 1] === "/")) {
-        if (prod[i] === "\n") line += 1
-        i += 1
+      while (i < prod.length && depth > 0) {
+        if (prod[i] === "\n") {
+          line += 1
+          i += 1
+        } else if (prod[i] === "/" && prod[i + 1] === "*") {
+          depth += 1
+          i += 2
+        } else if (prod[i] === "*" && prod[i + 1] === "/") {
+          depth -= 1
+          i += 2
+        } else {
+          i += 1
+        }
       }
-      i += 2
       continue
     }
+
+    // Raw string literals: r"...", r#"..."#, br#"..."#, cr#"..."#
+    const prev = i > 0 ? prod[i - 1] : undefined
+    if (
+      !isRustIdentChar(prev)
+      && (ch === "r" || ((ch === "b" || ch === "c") && next === "r"))
+    ) {
+      const rPos = ch === "r" ? i : i + 1
+      let j = rPos + 1
+      while (j < prod.length && prod[j] === "#") j += 1
+      const hashCount = j - (rPos + 1)
+      if (prod[j] === "\"") {
+        const startLine = line
+        j += 1
+        let buf = ""
+        while (j < prod.length) {
+          if (prod[j] === "\"") {
+            let k = 0
+            while (k < hashCount && prod[j + 1 + k] === "#") k += 1
+            if (k === hashCount) {
+              j += 1 + hashCount
+              break
+            }
+          }
+          if (prod[j] === "\n") line += 1
+          buf += prod[j]!
+          j += 1
+        }
+        out.push({ text: buf, line: startLine })
+        i = j
+        continue
+      }
+    }
+
+    // Char / byte char literals (e.g. '"', '\'', '\u{22}', b'"') without breaking lifetimes ('a, 'static)
+    if (ch === "'") {
+      if (next === "\\") {
+        let j = i + 2
+        if (j < prod.length) j += 1 // skip escaped char
+        while (j < prod.length && prod[j] !== "'" && prod[j] !== "\n") j += 1
+        if (prod[j] === "'") {
+          i = j + 1
+          continue
+        }
+      } else if (next !== undefined && next !== "'" && next !== "\n" && prod[i + 2] === "'") {
+        i += 3
+        continue
+      }
+      i += 1
+      continue
+    }
+
+    // Standard / byte / C string literals
     if (ch === "\"") {
       const startLine = line
       i += 1
@@ -152,8 +247,10 @@ function extractRustProductionStringLiterals(source: string): Array<{ text: stri
       out.push({ text: buf, line: startLine })
       continue
     }
+
     i += 1
   }
+
   return out
 }
 
@@ -168,16 +265,54 @@ describe("user-concept copy anti-regression contract", () => {
       `,
       "fixture.tsx",
     )
-    const hits = findWebUserConceptViolations("components/community/demo.tsx", sf)
+    const hits = findWebUserConceptViolations("src/web/src/components/community/demo.tsx", sf)
     expect(hits).toHaveLength(2)
     expect(hits.some((h) => h.includes("clones in usage copy"))).toBe(true)
     expect(hits.some((h) => h.includes("connector in machine UI"))).toBe(true)
   })
 
-  it("keeps internal daemon, clone, turn, CLI, and connector jargon out of Web UI and public pages", () => {
+  it("scans expected files across src/shared/src/community and src/web/src/app", () => {
+    const files = collectUserFacingTsFiles()
+    expect(files).toContain("src/shared/src/community/bot-error-card.ts")
+    expect(files).toContain("src/shared/src/community/bot-memory-update.ts")
+    expect(files).toContain("src/web/src/app/download/page.tsx")
+    expect(files).toContain("src/web/src/lib/agents.ts")
+  })
+
+  it("lexes Rust char literals, lifetimes, and raw strings accurately without quote desync", () => {
+    const literals = extractRustProductionStringLiterals(`
+      fn sample<'a>(input: &'a str) -> (&'a str, &'static str, &'static str) {
+        let quote_char = '"';
+        let escaped_quote = '\\'';
+        let byte_quote = b'"';
+        let after_char = "Confirm Alook Daemon Pairing";
+        let raw_plain = r"plain raw string";
+        let raw_hash = r#"raw with "inner quotes" and Pair Daemon"#;
+        let raw_double = r##"raw with "# inside"##;
+        let raw_bytes = br#"byte raw "text""#;
+        /* nested /* comment with "fake string" */ still comment */
+        (after_char, raw_plain, raw_hash)
+      }
+      #[cfg(test)]
+      mod tests {
+        const IGNORED: &str = "Confirm Alook Daemon Pairing";
+      }
+    `)
+    expect(literals.map((entry) => entry.text)).toEqual([
+      "Confirm Alook Daemon Pairing",
+      "plain raw string",
+      "raw with \"inner quotes\" and Pair Daemon",
+      "raw with \"# inside",
+      "byte raw \"text\"",
+    ])
+  })
+
+  it("keeps internal daemon, clone, turn, CLI, and connector jargon out of Web UI, shared community, and public pages", () => {
     const violations: string[] = []
-    for (const rel of collectWebTargetFiles()) {
-      violations.push(...findWebUserConceptViolations(rel, parseTs(rel)))
+    for (const rel of collectUserFacingTsFiles()) {
+      const full = path.join(REPO_ROOT, rel)
+      const sf = parseTsFixture(readFileSync(full, "utf8"), full)
+      violations.push(...findWebUserConceptViolations(rel, sf))
     }
     expect(violations).toEqual([])
   })

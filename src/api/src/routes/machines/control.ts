@@ -27,7 +27,7 @@ type OwnedMachine = NonNullable<
 
 async function resolveOnlineMachine(
   c: Context<AppEnv>,
-  offlineMessage = "machine is offline",
+  offlineMessage = "This machine is offline.",
 ): Promise<{ machine: OwnedMachine; machineId: string } | { response: Response }> {
   const human = c.get("humanAuth")!
   const machineId = c.req.param("id")

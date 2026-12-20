@@ -288,7 +288,6 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
       : failedSubagentsCount > 0
         ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${failedSubagentsCount} failed`
         : `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} done`
-  const mobileSubagentSummary = subagentSummary
 
   const hasScrollableTrays = Boolean(
     activePendingInput
@@ -358,8 +357,7 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
                   <Check className="size-3 text-(--status-online)" aria-hidden="true" />
                 )}
               </span>
-              <span className="font-mono tabular-nums sm:hidden">{mobileSubagentSummary}</span>
-              <span className="hidden font-mono tabular-nums sm:inline">{subagentSummary}</span>
+              <span className="font-mono tabular-nums">{subagentSummary}</span>
               <ChevronDown
                 className={cn(
                   "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",

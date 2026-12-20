@@ -171,7 +171,7 @@ export function serializeWebhookFilterDraft(
       }
     }
     const parsed = BotWebhookPayloadFilterSchema.safeParse({ match: draft.payloadMatch, rules })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the payload filter rules and try again." }
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the match rules and try again." }
     payloadFilter = parsed.data
   }
 

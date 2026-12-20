@@ -287,7 +287,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no IDE or CLI needed to join.",
+        description: "Unlimited free servers and people — no IDE or setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",

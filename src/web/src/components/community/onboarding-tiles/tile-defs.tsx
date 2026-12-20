@@ -1,5 +1,5 @@
 // Shared SVG assets for the onboarding motion tiles (Connect / Create / Memory /
-// Workspace / Nap). Defined once and referenced by <use> inside each tile's SVG.
+// Workspace / Fresh start). Defined once and referenced by <use> inside each tile's SVG.
 // Real Alook assets: lucide icon paths (exact, from lucide-react@1.25.0), the app's
 // alook logo mark, beam faces from renderFaceSvg, and the circular avatar disc clip.
 //
@@ -13,7 +13,6 @@ export function tileIds(p: string) {
     disc: `${p}-disc`,
     monitor: `${p}-ic-monitor`,
     file: `${p}-ic-file`,
-    moon: `${p}-ic-moon`,
     refresh: `${p}-ic-refresh`,
     book: `${p}-ic-book`,
     layers: `${p}-ic-layers`,
@@ -45,9 +44,6 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
         <path className="ot-art" d="M10 9H8" />
         <path className="ot-art" d="M16 13H8" />
         <path className="ot-art" d="M16 17H8" />
-      </g>
-      <g id={id.moon}>
-        <path className="ot-art" d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
       </g>
       <g id={id.refresh}>
         <path className="ot-art" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />

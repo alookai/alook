@@ -46,6 +46,10 @@ describe("summarizeAuditEvent", () => {
     })).toBe("Uploaded a file")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
+      payload: { subcommand: "pageWrite" },
+    })).toBe("Updated a page")
+    expect(summarizeAuditEvent({
+      kind: "cli_invocation",
       payload: { subcommand: "messagePropertySet", propertyType: "mark" },
     })).toBe("Marked a message")
     expect(summarizeAuditEvent({

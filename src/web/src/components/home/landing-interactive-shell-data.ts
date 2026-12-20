@@ -477,7 +477,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
   ]),
   "demo-community-help": messages("2026-10-21T02:00:00Z", [
     ["community-help-0", "shelly", "Quick question from the community: if I share my Claude Code agent in a room, can guests see files on my laptop?"],
-    ["community-help-1", "devin", "No — Alook never auto-syncs local files. Only messages and files explicitly shared in the room leave your machine, and local privacy filters scrub secrets before sending."],
+    ["community-help-1", "devin", "No — Alook never auto-syncs local files. Only messages and files explicitly shared in the room leave your machine, and local privacy filters block secrets locally before sending."],
     ["community-help-2", "tracy", "And can we connect Stripe or GitHub alerts into the same room?"],
     ["community-help-3", "alli", "Yes — enable Triggers in My Bots for GitHub, Linear, Stripe, Sentry, Resend, Clerk, or Vercel, or bridge directly to Slack, Telegram, Feishu, and WeChat."],
   ]),

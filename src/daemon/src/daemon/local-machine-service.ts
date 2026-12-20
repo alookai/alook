@@ -311,7 +311,7 @@ export class LocalMachineService {
     if (!this.getRuntime(runtimeId)) {
       return {
         status: 400,
-        body: { error: "runtime not found", code: "BACKEND_NOT_FOUND", machineId },
+        body: { error: "AI agent not found on this machine.", code: "BACKEND_NOT_FOUND", machineId },
       };
     }
     const forceRefresh = "refresh" in parsed.data && parsed.data.refresh === true;
