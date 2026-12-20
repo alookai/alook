@@ -50,10 +50,10 @@ describe("BotErrorCard", () => {
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("aria-label")).toBe("Copy fix prompt")
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("title")).toBeNull()
 
-    expect(screen.getByText("Provider overloaded")).toBeTruthy()
-    expect(screen.getByText("provider_overloaded")).toBeTruthy()
+    expect(screen.getByText("AI service is busy")).toBeTruthy()
+    expect(screen.queryByText("provider_overloaded")).toBeNull()
     expect(screen.getByText("Model overloaded (529): upstream provider temporarily unavailable.")).toBeTruthy()
-    expect(screen.getByText("runtime")).toBeTruthy()
+    expect(screen.queryByText("runtime")).toBeNull()
     expect(screen.getByText("claude-sonnet-4-6")).toBeTruthy()
 
     const timeEl = root.querySelector("time")

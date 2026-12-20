@@ -104,8 +104,8 @@ export function MachineUpdateDialog({
       alert
       open={!!machine}
       onOpenChange={onOpenChange}
-      title={`Update connector on ${machine ? machineName(machine) : "this machine"}?`}
-      description="The connector will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes."
+      title={`Update ${machine ? machineName(machine) : "this machine"}?`}
+      description="Alook on this machine will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes."
       confirmLabel="Install update"
       confirmTestId={tid.machineUpdateConfirm}
       onConfirm={() => { if (machine) onConfirm(machine) }}
@@ -577,7 +577,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           : `Delete ${confirmDelete?.hostname || "machine"}?`}
         description={botsToDelete.length > 0
           ? `This machine still has ${botsToDelete.length === 1 ? `a bot ("${botsToDelete[0].name}")` : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`} running on it. Delete ${botsToDelete.length === 1 ? "it" : "them"} from the My Bots page first — machines can't be deleted while they still have bots on them.`
-          : "The connector on this machine will disconnect right away. You'll need to connect it again if you want to use it later."}
+          : "Alook on this machine will disconnect right away. You'll need to connect it again if you want to use it later."}
         cancelLabel={botsToDelete.length > 0 ? "Close" : "Cancel"}
         confirmLabel={botsToDelete.length > 0 ? "Manage bots" : "Delete"}
         confirmVariant={botsToDelete.length > 0 ? "default" : "destructive"}

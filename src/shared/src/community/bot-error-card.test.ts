@@ -74,9 +74,9 @@ describe("community-bot-error-card", () => {
       model: null,
       occurredAt: "2026-12-01T16:24:12.000Z",
     });
-    expect(formatBotErrorFallbackContent(embed)).toBe("[provider_overloaded] Line 1 Line 2 details");
+    expect(formatBotErrorFallbackContent(embed)).toBe("AI service is busy: Line 1 Line 2 details");
     expect(messagePreviewText({ content: "ignored raw", embeds: [embed] })).toBe(
-      "[provider_overloaded] Line 1 Line 2 details",
+      "AI service is busy: Line 1 Line 2 details",
     );
 
     const longEmbed = buildBotErrorEmbed({

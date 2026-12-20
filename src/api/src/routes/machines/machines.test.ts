@@ -378,7 +378,7 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(malformedReset.status).toBe(409)
     await expect(malformedReset.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: { code: "idempotency_conflict", message: "machine is offline — bring its daemon online before resetting" },
+      error: { code: "idempotency_conflict", message: "This machine is offline — reconnect it before resetting bots." },
     })
   })
 

@@ -144,7 +144,7 @@ export class WorkThreadManager {
     channelId: string,
     requestedCwd: string | null | undefined,
   ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-    if (this.closing) return { ok: false, status: 503, error: "Daemon is shutting down" };
+    if (this.closing) return { ok: false, status: 503, error: "Alook on this machine is shutting down." };
     const normalizedRequested = requestedCwd?.trim() || null;
     const cached = this.authorizedThreads.get(channelId);
     if (

@@ -46,8 +46,8 @@ const machines = [{
 
 describe("DaemonUpdatePanel", () => {
   it.each([
-    [["machine-1"], "Update the connector on your machine to get the latest improvements."],
-    [["machine-1", "machine-2"], "Update the connector on your machines to get the latest improvements."],
+    [["machine-1"], "Update Alook on your machine to get the latest improvements."],
+    [["machine-1", "machine-2"], "Update Alook on your machines to get the latest improvements."],
   ])("renders exact initial update copy for %o", (targetMachineIds, description) => {
     render(
       <DaemonUpdatePanel
@@ -57,7 +57,7 @@ describe("DaemonUpdatePanel", () => {
       />,
     )
 
-    expect(screen.getByText("Connector update available")).toBeInTheDocument()
+    expect(screen.getByText("Machine update available")).toBeInTheDocument()
     expect(screen.getByText(description)).toBeInTheDocument()
     expect(screen.getByText("Studio Mac")).toBeInTheDocument()
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeEnabled()
@@ -72,7 +72,7 @@ describe("DaemonUpdatePanel", () => {
       />,
     )
 
-    expect(screen.getByText("Updating connectors")).toBeInTheDocument()
+    expect(screen.getByText("Updating machines")).toBeInTheDocument()
     expect(screen.getByText(/disappear once finished/)).toBeInTheDocument()
     expect(screen.queryByTestId(tid.daemonUpdateAction)).not.toBeInTheDocument()
   })
@@ -339,7 +339,7 @@ describe("DaemonUpdateRailAlert", () => {
     )
     expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute("aria-label", "App & machine update available")
     expect(screen.getByText("App update available")).toBeVisible()
-    expect(screen.getByText("Connector update available")).toBeVisible()
+    expect(screen.getByText("Machine update available")).toBeVisible()
     await user.click(screen.getByTestId(tid.daemonUpdateAction))
     expect(onRequestUpdate).toHaveBeenCalledOnce()
 

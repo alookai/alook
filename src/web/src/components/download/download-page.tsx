@@ -54,7 +54,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         <div className={landing.siteContainer}>
           <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Host local agents on your <HandAccent>computer</HandAccent></h2><p>Connect Claude Code, Codex, Cursor &amp; more locally — zero markup.</p></div>
           <div className={styles.desktopBody}>
-            <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><LandingPoster poster="/landing/posters/machine.webp" darkPoster="/landing/posters/machine-dark.webp" width={1120} height={660} /></div>
+            <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and local AI agents"><LandingPoster poster="/landing/posters/machine.webp" darkPoster="/landing/posters/machine-dark.webp" width={1120} height={660} /></div>
             <div className={styles.platformList}>
               <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} loading={loading} /></details>
               <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
@@ -80,7 +80,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         </div>
       </section>
 
-      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">Invite anyone in any browser — <HandAccent>free</HandAccent></h2><p>Unlimited servers and members free — no CLI needed to join.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
+      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">Invite anyone in any browser — <HandAccent>free</HandAccent></h2><p>Unlimited servers and members free — no setup needed to join.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
     </main>
     <LandingFooter />
   </div>

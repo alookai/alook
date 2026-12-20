@@ -20,15 +20,15 @@ const UPDATE_TIMEOUT_REASON = "Update didn’t finish."
 const REQUEST_TIMEOUT_REASON = "Couldn’t confirm the update started. Check the machine before retrying."
 
 const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, string>> = {
-  permission_denied: "Permission denied — check npm permissions or update manually on this machine.",
-  not_newer: "The new version is still propagating on npm. Wait a minute and try again.",
-  npm_not_found: "npm was not found on this machine. Install Node/npm or update manually.",
-  network_error: "Network error while downloading the update. Check connectivity and try again.",
+  permission_denied: "Permission denied — check folder permissions or update manually on this machine.",
+  not_newer: "The update isn’t ready yet. Wait a minute and try again.",
+  npm_not_found: "Required tools weren’t found on this machine. Install Node.js or update manually.",
+  network_error: "Network error while downloading the update. Check your connection and try again.",
   helper_timeout: "Update didn’t finish in time. Try again or update manually on this machine.",
-  ownership_mismatch: "Connector restarted before the update started. Try again.",
-  node_unsupported: "This machine’s Node.js version is unsupported for this update.",
+  ownership_mismatch: "Alook on this machine restarted before the update started. Try again.",
+  node_unsupported: "This machine’s Node.js version is too old for this update.",
   rollback_ready: "Update failed to start and rolled back to the previous version.",
-  replacement_failed: "The updated connector couldn’t start. Check logs or update manually.",
+  replacement_failed: "Alook couldn’t restart after updating. Try again or update manually on this machine.",
   helper_started: "Update started.",
   update_failed: "Update didn’t finish. Try again or update manually on this machine.",
 }

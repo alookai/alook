@@ -128,8 +128,8 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
 
   if (reason === "webhook") {
     const provider = cleanText(payload.provider, 40) || undefined
-    const source = formatProviderSource(provider, cleanText(payload.triggerName, 48), "Webhook")
-    const summary = cleanText(payload.summary, 180) || cleanText(payload.eventType, 120) || "Webhook triggered"
+    const source = formatProviderSource(provider, cleanText(payload.triggerName, 48), "App trigger")
+    const summary = cleanText(payload.summary, 180) || cleanText(payload.eventType, 120) || "Trigger ran"
     return {
       id: event.id,
       eventKind: "webhook",
@@ -191,7 +191,7 @@ export function mutedSystemEventFromMessage(
     const source = rawActor && rawActor.toLowerCase() !== "unknown" ? rawActor : ""
     const summary = m.botMemoryUpdate.memoryChanged
       ? "Updated memory"
-      : "Updated experiences"
+      : "Updated notes"
     return {
       id: m.id,
       eventKind: "system",

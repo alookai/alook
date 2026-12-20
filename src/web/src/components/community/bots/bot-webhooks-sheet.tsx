@@ -828,7 +828,7 @@ function TriggerForm({
           <DisclosureToggle
             open={eventFilterOpen}
             onToggle={() => setEventFilterOpen((open) => !open)}
-            label="Filters & storm coalescing (optional)"
+            label="Filters & duplicate limits (optional)"
             testId={tid.botWebhookEventFilterToggle}
           />
           {eventFilterOpen ? (

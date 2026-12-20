@@ -201,7 +201,7 @@ describe("BotAuditPreview", () => {
     const text = [...container.querySelectorAll("span")]
       .map((node) => node.textContent)
       .join(" ")
-    expect(text).toContain("alook inbox pull")
+    expect(text).toContain("Checked inbox")
     expect(text).toContain("tool 2")
     expect(text).not.toContain("/private/")
   })

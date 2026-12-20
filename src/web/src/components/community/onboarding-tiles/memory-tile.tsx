@@ -69,9 +69,9 @@ export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
   )
 
   const srcData = [
-    { cls: "ot-src0", icon: id.book, label: "memory.md" },
-    { cls: "ot-src1", icon: id.layers, label: "experiences" },
-    { cls: "ot-src2", icon: id.clock, label: "timeline" },
+    { cls: "ot-src0", icon: id.book, label: "Preferences" },
+    { cls: "ot-src1", icon: id.layers, label: "Notes" },
+    { cls: "ot-src2", icon: id.clock, label: "History" },
   ]
 
   return (
@@ -96,7 +96,7 @@ export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
           <svg className="ot-ic ot-accent" x="-8" y="-8" width="16" height="16" viewBox="0 0 24 24">
             <use href={`#${s.icon}`} />
           </svg>
-          <text className="ot-lbl" x="16" y="4" textAnchor="start" fontFamily="DM Mono, monospace" fontSize="8.5" fill="var(--foreground)" opacity="0">
+          <text className="ot-lbl" x="16" y="4" textAnchor="start" fontFamily="DM Sans, sans-serif" fontSize="9" fontWeight="500" fill="var(--foreground)" opacity="0">
             {s.label}
           </text>
         </g>

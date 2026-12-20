@@ -552,7 +552,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
               <AlertCircle className="size-3" />
             </span>
             <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">
-              {error || "Turn failed"}
+              {error || "Reply failed"}
             </span>
           </div>
           {effectiveOnRetry && (

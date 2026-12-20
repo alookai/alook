@@ -66,7 +66,7 @@ export function DaemonUpdatePanel({
       ? availableCount > 0
         ? `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(availableCount, "machine is", "machines are")} ready to update.`
         : `${plural(updatingCount || initialCount, "machine is", "machines are")} updating. This notice will disappear once finished.`
-      : `Update the connector on your ${initialCount === 1 ? "machine" : "machines"} to get the latest improvements.`
+      : `Update Alook on your ${initialCount === 1 ? "machine" : "machines"} to get the latest improvements.`
 
   return (
     <div data-testid={tid.daemonUpdateNotice} className="flex flex-col gap-4 p-4">
@@ -76,7 +76,7 @@ export function DaemonUpdatePanel({
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold leading-snug text-foreground">
-            {retry ? "Connector update needs attention" : updating ? "Updating connectors" : "Connector update available"}
+            {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
           {eligibleMachines.length > 0 && (

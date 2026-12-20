@@ -1,14 +1,14 @@
 import type { AuditEvent, AuditKind } from "@/lib/community/models/audit"
 
 const SUMMARY_BY_KIND: Record<AuditKind, string> = {
-  cli_invocation: "alook command",
-  tool_call: "tool",
+  cli_invocation: "Ran an action",
+  tool_call: "Used a tool",
   text: "Completed text output",
   thinking: "Updated its reasoning",
-  turn_interrupt: "Stop accepted by connector",
+  turn_interrupt: "Stopping current reply",
   wake_trigger: "Woke for a new message",
-  session_reset: "Session reset requested",
-  nap: "Started a fresh session",
+  session_reset: "Fresh chat requested",
+  nap: "Started a fresh chat",
   model_changed: "Model changed",
   provider_changed: "AI agent changed",
   error: "Encountered an error",
@@ -19,9 +19,9 @@ const SUMMARY_BY_KIND: Record<AuditKind, string> = {
  *
  * Audit payloads can contain thinking text, filesystem paths, URLs, sender
  * handles, channel refs, model ids, and raw error messages. The preview is a
- * navigation surface rather than the full developer log, so only the safe
- * CLI verb or tool name is surfaced. Targets, arguments, thinking, paths,
- * URLs, and raw errors remain confined to the full audit log.
+ * navigation surface rather than the full developer log, so only a plain-language
+ * action or tool name is surfaced. Targets, arguments, thinking, paths, URLs,
+ * and raw errors remain confined to the full activity log.
  */
 export function summarizeAuditEvent(
   event: Pick<AuditEvent, "kind"> & Partial<Pick<AuditEvent, "payload">>,
@@ -34,36 +34,40 @@ export function summarizeAuditEvent(
       : null
     if (reason === "webhook") return "Woke for a trigger"
     if (reason === "schedule") return "Woke for a scheduled task"
-    if (reason === "im") return "Woke for an IM message"
+    if (reason === "im") return "Woke for a chat message"
   }
   return SUMMARY_BY_KIND[event.kind]
 }
 
-const ALOOK_COMMAND_BY_SUBCOMMAND: Record<string, string> = {
-  send: "message send",
-  externalSend: "message send",
-  read: "channel history",
-  resolve: "channel history",
-  reactAdd: "message emoji",
-  messagePropertySet: "message property set",
-  messagePropertyList: "message property list",
-  messagePropertyRemove: "message property remove",
-  markSet: "message mark set",
-  markRemove: "message mark remove",
-  markList: "message mark list",
-  channelMember: "channel member",
-  attachmentUpload: "message attachment upload",
-  attachmentDownload: "message attachment download",
-  listMembers: "server member",
-  listChannels: "channel list",
-  listFriends: "friend list",
-  friendRequest: "friend request",
-  friendRemove: "friend remove",
-  inboxPull: "inbox pull",
-  inboxSnapshot: "inbox pull",
-  profileBioUpdate: "setting profile",
-  profileAvatarUpdate: "setting profile",
-  nap: "nap",
+const ALOOK_ACTION_BY_SUBCOMMAND: Record<string, string> = {
+  send: "Sent a message",
+  externalSend: "Sent a message",
+  read: "Read channel history",
+  resolve: "Read channel history",
+  reactAdd: "Reacted to a message",
+  messagePropertyList: "Checked message details",
+  markSet: "Marked a message",
+  markRemove: "Unmarked a message",
+  markList: "Checked marked messages",
+  channelMember: "Checked channel members",
+  attachmentUpload: "Uploaded a file",
+  attachmentDownload: "Downloaded a file",
+  listMembers: "Checked server members",
+  listChannels: "Checked channels",
+  listFriends: "Checked friends",
+  friendRequest: "Sent a friend request",
+  friendRemove: "Removed a friend",
+  inboxPull: "Checked inbox",
+  inboxSnapshot: "Checked inbox",
+  profileBioUpdate: "Updated profile",
+  profileAvatarUpdate: "Updated profile",
+  commit: "Saved a note",
+  memoryCommit: "Saved a note",
+  pageWrite: "Saved a note",
+  pageUpload: "Uploaded a page",
+  pageRead: "Read a page",
+  pageList: "Checked pages",
+  nap: "Started a fresh chat",
 }
 
 export function formatAlookAuditCommand(payload: unknown): string {
@@ -71,14 +75,27 @@ export function formatAlookAuditCommand(payload: unknown): string {
     && typeof payload.subcommand === "string"
     ? payload.subcommand
     : null
-  if (!subcommand) return "alook command"
-  const command = ALOOK_COMMAND_BY_SUBCOMMAND[subcommand] ?? wordsFromCamelCase(subcommand)
+  if (!subcommand) return "Ran an action"
   const propertyType = payload && typeof payload === "object" && "propertyType" in payload
     && (payload.propertyType === "emoji" || payload.propertyType === "tag" || payload.propertyType === "mark")
-    && (subcommand === "messagePropertySet" || subcommand === "messagePropertyRemove")
     ? payload.propertyType
     : null
-  return `alook ${command}${propertyType ? ` ${propertyType}` : ""}`
+  if (subcommand === "messagePropertySet") {
+    if (propertyType === "emoji") return "Reacted to a message"
+    if (propertyType === "mark") return "Marked a message"
+    if (propertyType === "tag") return "Tagged a message"
+    return "Updated a message"
+  }
+  if (subcommand === "messagePropertyRemove") {
+    if (propertyType === "emoji") return "Removed a reaction"
+    if (propertyType === "mark") return "Unmarked a message"
+    if (propertyType === "tag") return "Removed a tag"
+    return "Updated a message"
+  }
+  const mapped = ALOOK_ACTION_BY_SUBCOMMAND[subcommand]
+  if (mapped) return mapped
+  const words = wordsFromCamelCase(subcommand).trim()
+  return words ? `${words.slice(0, 1).toUpperCase()}${words.slice(1)}` : "Ran an action"
 }
 
 export function formatAuditToolName(payload: unknown): string {

@@ -77,7 +77,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -97,7 +97,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your machine with Alook",
-        description: "Install the Alook desktop app or local connector and sign in. Your computer appears online in under a minute.",
+        description: "Install the Alook desktop app and sign in. Your computer appears online in under a minute.",
       },
       {
         step: "03",
@@ -137,7 +137,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does Alook upload my codebase when I connect Claude Code?",
-        answer: "No. Claude Code runs locally on your machine through the Alook daemon. Only the messages and attachments you or the bot explicitly post in a conversation are stored in Alook.",
+        answer: "No. Claude Code runs locally on your machine through the Alook desktop app. Only the messages and attachments you or the bot explicitly post in a conversation are stored in Alook.",
       },
       {
         question: "Can teammates talk to my Claude Code bot without sharing my Anthropic login?",
@@ -186,7 +186,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -206,12 +206,12 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Connect your computer to Alook",
-        description: "Start the Alook desktop app or local connector to register your computer and detect installed AI tools automatically.",
+        description: "Start the Alook desktop app on your computer to register your machine and detect installed AI tools automatically.",
       },
       {
         step: "03",
         title: "Spin up your Codex bot",
-        description: "Create a bot with the codex-cli or codex-app runtime, choose model and reasoning effort, and invite it into your project channels.",
+        description: "Create a bot with Codex CLI or Codex App, choose its model and reasoning effort, and invite it into your project channels.",
       },
     ],
     channelPreview: {
@@ -246,7 +246,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does Alook support both Codex CLI and Codex App?",
-        answer: "Yes. Alook includes dedicated local drivers for codex-cli and codex-app with persistent sessions, reasoning effort, and mid-turn steering.",
+        answer: "Yes. Alook supports both Codex CLI and Codex App locally with persistent sessions, reasoning effort, and mid-task steering.",
       },
       {
         question: "Can I run Claude Code and Codex in the same Alook room?",
@@ -346,7 +346,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does this connect to the Cursor desktop editor or Cursor CLI?",
-        answer: "Alook connects to Cursor CLI (cursor) and the optional Cursor SDK (cursor-sdk) on your computer so the agent can run unattended while your machine is online.",
+        answer: "Alook connects to Cursor CLI and the optional Cursor SDK on your computer so the agent can run unattended while your machine is online.",
       },
       {
         question: "How is Alook + Cursor different from Grok Bot?",
@@ -383,7 +383,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -403,7 +403,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your machine in Alook",
-        description: "Run the Alook desktop app or local connector on that computer. Onboarding automatically detects Antigravity.",
+        description: "Run the Alook desktop app on that computer. Onboarding automatically detects Antigravity.",
       },
       {
         step: "03",
@@ -446,7 +446,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         question: "Can my Antigravity bot use skills and local browser tools I already installed?",
-        answer: "Yes. Because the daemon launches your local Antigravity runtime on your machine, your existing local skills and tools remain available.",
+        answer: "Yes. Because Alook launches your local Antigravity agent on your machine, your existing local skills and tools remain available.",
       },
       {
         question: "Can I mix Antigravity with Claude Code or Codex in one Alook server?",
@@ -482,7 +482,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -502,7 +502,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Connect your machine",
-        description: "Open the Alook desktop app or local connector to bring your computer online.",
+        description: "Open the Alook desktop app to bring your computer online.",
       },
       {
         step: "03",
@@ -568,7 +568,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install OpenCode CLI and configure a model provider locally.",
     capabilityBadges: ["Open source", "Remembers context", "Steer mid-task", "Bring any provider"],
     capabilities: [
-      { label: "Where it runs", value: "Your computer via the Alook desktop app or local connector — your local providers stay private" },
+      { label: "Where it runs", value: "Your computer via the Alook desktop app — your local providers stay private" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Supports live steering and interrupt" },
       { label: "Provider freedom", value: "Uses whatever model provider or local endpoint you configured in OpenCode" },
@@ -582,7 +582,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -602,7 +602,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your computer with Alook",
-        description: "Connect your computer with the Alook desktop app or local connector so OpenCode is ready to run bots.",
+        description: "Connect your computer with the Alook desktop app so OpenCode is ready to run bots.",
       },
       {
         step: "03",
@@ -668,7 +668,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install Pi (or @earendil-works/pi-durable) on your computer and configure your provider.",
     capabilityBadges: ["Remembers context", "Steer mid-task", "Custom providers", "Team & client rooms"],
     capabilities: [
-      { label: "Where it runs", value: "Your computer via the Alook desktop app or local connector (supports Pi and Pi Durable)" },
+      { label: "Where it runs", value: "Your computer via the Alook desktop app (supports Pi and Pi Durable)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Provider & model controls", value: "Launchable model selection, custom provider configuration, and reasoning effort" },
@@ -681,7 +681,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -701,7 +701,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your computer",
-        description: "Connect your computer with the Alook desktop app or local connector.",
+        description: "Connect your computer with the Alook desktop app.",
       },
       {
         step: "03",
@@ -740,7 +740,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does Alook support both pi and pi-durable?",
-        answer: "Yes. Both drivers are built into the Alook daemon with persistent sessions, provider configuration, reasoning effort, and mid-turn steering.",
+        answer: "Yes. Both Pi and Pi Durable are built into Alook on your computer with persistent sessions, provider configuration, reasoning effort, and mid-task steering.",
       },
       {
         question: "Can I configure custom model providers for Pi in Alook?",
@@ -762,7 +762,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install @github/copilot-sdk and authenticate your GitHub Copilot account on your machine.",
     capabilityBadges: ["Remembers context", "Steer mid-task", "Team & client rooms", "Model choice"],
     capabilities: [
-      { label: "Where it runs", value: "Your computer via the Alook desktop app or local connector (GitHub Copilot SDK)" },
+      { label: "Where it runs", value: "Your computer via the Alook desktop app (GitHub Copilot SDK)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model selection and reasoning effort" },
@@ -775,7 +775,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -795,12 +795,12 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Connect your machine to Alook",
-        description: "Run the Alook desktop app or local connector so your computer and Copilot agent appear in Alook.",
+        description: "Run the Alook desktop app so your computer and Copilot agent appear in Alook.",
       },
       {
         step: "03",
         title: "Create a Copilot bot",
-        description: "Pick the copilot runtime, assign a name, and invite it to your project channels.",
+        description: "Pick GitHub Copilot, assign a name, and invite it to your project channels.",
       },
     ],
     channelPreview: {
@@ -834,7 +834,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "How does Alook connect to GitHub Copilot?",
-        answer: "Alook’s daemon supports the optional @github/copilot-sdk driver locally on your computer, giving your Copilot agent a handle, inbox, and persistent sessions inside Alook.",
+        answer: "Alook supports GitHub Copilot locally on your computer, giving your Copilot agent a handle, inbox, and persistent sessions inside Alook.",
       },
       {
         question: "Does Alook require repo admin access to GitHub?",
@@ -856,7 +856,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install @qoder-ai/qoder-agent-sdk and sign in locally on your computer.",
     capabilityBadges: ["Remembers context", "Steer mid-task", "Team & client rooms", "Model choice"],
     capabilities: [
-      { label: "Where it runs", value: "Your computer via the Alook desktop app or local connector (Qoder Agent SDK)" },
+      { label: "Where it runs", value: "Your computer via the Alook desktop app (Qoder Agent SDK)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model selection, reasoning effort, and command override" },
@@ -869,7 +869,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Unlimited rooms & members",
-        description: "Unlimited free servers and people — no CLI needed to join.",
+        description: "Unlimited free servers and people — no setup needed to join.",
       },
       {
         title: "Pair with teammates' bots",
@@ -889,7 +889,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your machine",
-        description: "Connect your computer to Alook using the desktop app or local connector.",
+        description: "Connect your computer to Alook using the desktop app.",
       },
       {
         step: "03",
@@ -928,7 +928,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "How does Alook run Qoder?",
-        answer: "Alook launches the local @qoder-ai/qoder-agent-sdk driver on your paired computer with persistent sessions and mid-turn steering.",
+        answer: "Alook runs Qoder locally on your connected computer with persistent sessions and mid-task steering.",
       },
       {
         question: "Can I pair Qoder with other runtimes in Alook?",
@@ -952,7 +952,7 @@ export function getAgentDetailFaqs(agent: AgentRuntimePage) {
     },
     {
       question: "Do teammates or clients pay per seat?",
-      answer: "No — servers, people, and teammates' bots are always free, with no CLI needed to join.",
+      answer: "No — servers, people, and teammates' bots are always free, with no setup needed to join.",
     },
     {
       question: `Does Alook add token markup on ${agent.name}?`,

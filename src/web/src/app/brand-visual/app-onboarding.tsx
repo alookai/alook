@@ -129,8 +129,8 @@ function TileSpecimens() {
     ["Connect", "Machine empty state", <ConnectTile key="c" idPrefix="bv-connect" />],
     ["Create", "Bot empty state", <CreateTile key="cr" idPrefix="bv-create" />],
     ["Memory", "Help gallery slide", <MemoryTile key="m" idPrefix="bv-memory" />],
-    ["Workspace", "Help gallery slide", <WorkspaceTile key="w" idPrefix="bv-workspace" />],
-    ["Nap", "Help gallery slide", <NapTile key="n" idPrefix="bv-nap" />],
+    ["Local folder", "Help gallery slide", <WorkspaceTile key="w" idPrefix="bv-workspace" />],
+    ["Fresh start", "Help gallery slide", <NapTile key="n" idPrefix="bv-fresh-start" />],
   ] as const
   return (
     <div style={grid}>

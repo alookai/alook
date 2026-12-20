@@ -66,10 +66,10 @@ export class BotCreationError extends Error {
 export function resolveBotCreationConfiguration(machine: { id: string; status: string }, runtime: CommunityMachineRuntime | undefined, bot: Pick<BotCreationProposal, "backendId" | "model" | "reasoningEffort">) {
   if (machine.status !== "online") throw new BotCreationError("MACHINE_OFFLINE", "Target machine is offline", 409, { machineId: machine.id })
   if (bot.backendId === "codex") throw new BotCreationError("BACKEND_RETIRED", "Choose Codex App or Codex CLI before creating a bot")
-  if (!runtime) throw new BotCreationError("BACKEND_NOT_FOUND", `runtime ${bot.backendId} not available on this machine`)
-  if (runtime.status === "unhealthy") throw new BotCreationError("BACKEND_UNHEALTHY", `runtime ${bot.backendId} is currently unavailable on this machine — check the daemon logs`)
+  if (!runtime) throw new BotCreationError("BACKEND_NOT_FOUND", "This AI agent isn't available on that machine.")
+  if (runtime.status === "unhealthy") throw new BotCreationError("BACKEND_UNHEALTHY", "This AI agent isn't available on that machine right now.")
   if (requiresExplicitModel(bot.backendId) && !bot.model?.trim()) throw new BotCreationError("MODEL_REQUIRED", "Choose a model before saving")
   const effort = resolveReasoningEffort(runtime, bot.model ?? null, bot.reasoningEffort ?? null)
-  if (!effort.supported) throw new BotCreationError("INVALID_REASONING_EFFORT", `reasoning effort ${bot.reasoningEffort} is not supported by this runtime/model`, 400, { allowedValues: effort.options.map((option) => option.value) })
+  if (!effort.supported) throw new BotCreationError("INVALID_REASONING_EFFORT", `Reasoning effort "${bot.reasoningEffort}" isn't supported by this AI agent and model.`, 400, { allowedValues: effort.options.map((option) => option.value) })
   return effort
 }

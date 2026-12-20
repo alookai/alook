@@ -68,12 +68,52 @@ export function buildBotErrorEmbed(input: BuildBotErrorEmbedInput): BotErrorEmbe
   });
 }
 
+const KNOWN_BOT_ERROR_TITLES: Record<string, string> = {
+  abnormal_exit: "Session ended unexpectedly",
+  runtime_not_available: "AI agent unavailable",
+  incompatible_configuration: "Incompatible configuration",
+  handshake_timeout: "Connection timed out",
+  reset_required: "Fresh chat required",
+  provider_overloaded: "AI service is busy",
+  server_overloaded: "AI service is busy",
+  rate_limited: "Rate limited",
+  model_not_found: "Model not found",
+  usage_limit_exceeded: "Usage limit exceeded",
+  unauthorized: "Authentication required",
+  prompt_failed: "Prompt failed",
+  native_execution_failed: "Execution failed",
+  http_connection_failed: "Connection failed",
+  response_too_many_failed_attempts: "Too many failed attempts",
+  missing_outcome: "Incomplete response",
+  turn_completed_before_command_acceptance: "Reply ended unexpectedly",
+  duplicate_conflict: "Duplicate message skipped",
+  enospc: "Disk space full",
+  exit: "AI agent stopped unexpectedly",
+  failed_to_start: "Failed to start",
+  error: "Request failed",
+};
+
+export function formatBotErrorTitle(code: string): string {
+  const trimmed = code.trim();
+  if (!trimmed) return "Request failed";
+  const lower = trimmed.toLowerCase();
+  const direct = KNOWN_BOT_ERROR_TITLES[lower];
+  if (direct) return direct;
+  const dotIdx = lower.lastIndexOf(".");
+  const tail = dotIdx >= 0 && dotIdx < lower.length - 1 ? lower.slice(dotIdx + 1) : lower;
+  const mapped = KNOWN_BOT_ERROR_TITLES[tail];
+  if (mapped) return mapped;
+  const words = tail.replace(/[_-]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!words) return "Request failed";
+  return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
+}
+
 export function formatBotErrorFallbackContent(
   embed: Pick<BotErrorEmbed, "code" | "scope" | "message">,
 ): string {
-  const label = embed.code.trim() || embed.scope?.trim() || "error";
+  const title = formatBotErrorTitle(embed.code.trim() || embed.scope?.trim() || "error");
   const singleLineMessage = embed.message.replace(/\s+/gu, " ").trim();
-  const full = singleLineMessage ? `[${label}] ${singleLineMessage}` : `[${label}]`;
+  const full = singleLineMessage ? `${title}: ${singleLineMessage}` : title;
   return truncateCodepoints(full, BOT_ERROR_FALLBACK_MAX_LENGTH);
 }
 

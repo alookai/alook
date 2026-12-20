@@ -42,7 +42,7 @@ export function MachinePairMessageDiagram() {
         ref={scope}
         viewBox="0 0 360 184"
         role="img"
-        aria-label="Your CLI agent and local files stay on your computer. Messages and replies travel between the agent and Alook. Alook does not automatically upload local file contents."
+        aria-label="Your AI agent and local files stay on your computer. Messages and replies travel between the agent and Alook. Alook does not automatically upload local file contents."
         className="ot-svg w-full font-sans"
       >
         <TileDefs idPrefix={idPrefix} />

@@ -88,9 +88,9 @@ export const machineControlRoutes = new Hono<AppEnv>()
     if ("response" in resolved) return resolved.response
     const result = await pushMachineRefresh(c.env, resolved.machineId)
     return lifecycleCommandResponse(c, result, {
-      deliveryError: "could not deliver the daemon refresh command",
-      unsupported: { error: "update this daemon before remote Refresh is available" },
-      offline: "machine is offline",
+      deliveryError: "Couldn't restart Alook on this machine. Try again.",
+      unsupported: { error: "Update Alook on this machine before using remote restart." },
+      offline: "This machine is offline.",
     })
   })
   .post("/:id/reset-agents", requireHumanAuth(), async (c) => {
@@ -125,7 +125,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
     const { sent } = await pushBatchResetToMachine(c.env, machineId, resets)
     if (sent === 0) {
       return c.json(
-        { error: "machine is offline — bring its daemon online before resetting" },
+        { error: "This machine is offline — reconnect it before resetting bots." },
         409,
       )
     }
@@ -136,23 +136,23 @@ export const machineControlRoutes = new Hono<AppEnv>()
     if ("response" in resolved) return resolved.response
     const result = await pushMachineStop(c.env, resolved.machineId)
     return lifecycleCommandResponse(c, result, {
-      deliveryError: "could not deliver the daemon stop command",
-      unsupported: { error: "update this daemon before remote Stop is available" },
-      offline: "machine is offline",
+      deliveryError: "Couldn't disconnect this machine. Try again.",
+      unsupported: { error: "Update Alook on this machine before disconnecting remotely." },
+      offline: "This machine is offline.",
     })
   })
   .post("/:id/update", requireHumanAuth(), async (c) => {
-    const offlineMessage = "machine is offline — bring its daemon online before updating"
+    const offlineMessage = "This machine is offline — reconnect it before updating."
     const resolved = await resolveOnlineMachine(c, offlineMessage)
     if ("response" in resolved) return resolved.response
     if (!releaseVersionGte(resolved.machine.daemonVersion, SELF_UPDATE_MIN_DAEMON_VERSION)) {
       return c.json(
-        { error: "daemon must be updated manually before remote updates are available" },
+        { error: "Update Alook on this machine manually before using remote updates." },
         409,
       )
     }
     const result = await pushMachineUpdate(c.env, resolved.machineId)
-    if (result.deliveryError) return c.json({ error: "could not deliver the daemon update" }, 503)
+    if (result.deliveryError) return c.json({ error: "Couldn't start the update on this machine. Try again." }, 503)
     if (result.sent === 0) return c.json({ error: offlineMessage }, 409)
     return c.json({ dispatched: true }, 200)
   })
@@ -169,33 +169,33 @@ export const machineControlRoutes = new Hono<AppEnv>()
     async (c) => {
       const human = c.get("humanAuth")!
       if (human.user.isBot) {
-        return c.json({ error: "forbidden: bots cannot update runtimes" }, 403)
+        return c.json({ error: "Bots can't update AI agents." }, 403)
       }
       const runtimeId = c.req.param("runtimeId")
       if (!c.req.param("id")) return c.json({ error: "machine id is required" }, 400)
       if (!runtimeId || !isKnownRuntimeId(runtimeId)) {
-        return c.json({ error: "unsupported runtime", code: "UNSUPPORTED_RUNTIME" }, 400)
+        return c.json({ error: "Unsupported AI agent.", code: "UNSUPPORTED_RUNTIME" }, 400)
       }
 
-      const offlineMessage = "machine is offline — bring its daemon online before updating"
+      const offlineMessage = "This machine is offline — reconnect it before updating."
       const resolved = await resolveOnlineMachine(c, offlineMessage)
       if ("response" in resolved) return resolved.response
       const runtime = resolved.machine.availableRuntimes.find((entry) => entry.id === runtimeId)
       if (!runtime) {
-        return c.json({ error: "runtime not found on machine", code: "RUNTIME_NOT_FOUND" }, 404)
+        return c.json({ error: "This AI agent isn't installed on this machine.", code: "RUNTIME_NOT_FOUND" }, 404)
       }
       if (runtime.updateCapability && runtime.updateCapability !== "supported") {
         return c.json(
-          { error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" },
+          { error: "This AI agent can't be updated automatically.", code: "RUNTIME_UPDATE_UNSUPPORTED" },
           409,
         )
       }
 
       const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId)
       return lifecycleCommandResponse(c, result, {
-        deliveryError: "could not deliver the runtime update command",
+        deliveryError: "Couldn't start the AI agent update. Try again.",
         unsupported: {
-          error: "update this daemon before remote runtime updates are available",
+          error: "Update Alook on this machine before updating AI agents remotely.",
           code: "DAEMON_UPDATE_REQUIRED",
         },
         offline: offlineMessage,

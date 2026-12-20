@@ -35,7 +35,7 @@ export function executeLocalWorkSend(
   localWin: LocalWinCoordinator,
   req: LocalBridgeWorkSendRequest,
 ): { ok: true; turnId: string; deduped?: true } | { ok: false; status: number; error: string } {
-  if (host.isClosing()) return { ok: false, status: 503, error: "Daemon is shutting down" };
+  if (host.isClosing()) return { ok: false, status: 503, error: "Alook on this machine is shutting down." };
   if (!req.prompt.trim() && !(req.attachments?.length)) {
     return { ok: false, status: 400, error: "Message content or attachment is required" };
   }
@@ -50,10 +50,10 @@ export function executeLocalWorkSend(
     return { ok: true, turnId: req.turnId, deduped: true };
   }
   if ((existingActive && !existingActive.settled) || (pendingSet?.size ?? 0) > 0) {
-    return { ok: false, status: 409, error: "A turn is already running in this work thread" };
+    return { ok: false, status: 409, error: "This thread is already working on a request." };
   }
   if (!isBuiltinBackendId(req.runtime) || !host.isRuntimeHealthy(req.runtime)) {
-    return { ok: false, status: 409, error: `Runtime "${req.runtime}" is not available on this machine` };
+    return { ok: false, status: 409, error: "This AI agent isn't available on this machine." };
   }
   localWin.registerLocalTurn(
     req.channelId,
@@ -93,7 +93,7 @@ export function executeLocalWorkSteer(
   localWin: LocalWinCoordinator,
   req: LocalBridgeWorkSteerRequest,
 ): { ok: true; steerId: string; deduped?: true } | { ok: false; status: number; error: string } {
-  if (host.isClosing()) return { ok: false, status: 503, error: "Daemon is shutting down" };
+  if (host.isClosing()) return { ok: false, status: 503, error: "Alook on this machine is shutting down." };
   if (!formatWorkPrompt(req.prompt, req.attachments).trim()) {
     return { ok: false, status: 400, error: "Steer content or attachment is required" };
   }
@@ -103,7 +103,7 @@ export function executeLocalWorkSteer(
     host.getPendingStartTurnIds(req.channelId)?.has(req.turnId)
     && !host.hasPendingStop(req.channelId, req.turnId),
   );
-  if (!isActive && !isPending) return { ok: false, status: 409, error: "Turn is no longer active" };
+  if (!isActive && !isPending) return { ok: false, status: 409, error: "This task has already finished." };
   if (!localWin.markSteerFirstSeen(req.channelId, req.turnId, req.steerId)) {
     return { ok: true, steerId: req.steerId, deduped: true };
   }
@@ -123,13 +123,13 @@ export function executeLocalWorkRespond(
   localWin: LocalWinCoordinator,
   req: LocalBridgeWorkRespondRequest,
 ): { ok: true; requestId: string; deduped?: true } | { ok: false; status: number; error: string } {
-  if (host.isClosing()) return { ok: false, status: 503, error: "Daemon is shutting down" };
+  if (host.isClosing()) return { ok: false, status: 503, error: "Alook on this machine is shutting down." };
   if (localWin.hasSeenRespond(req.channelId, req.turnId, req.requestId)) {
     return { ok: true, requestId: req.requestId, deduped: true };
   }
   const active = host.getActiveTurnState(req.channelId);
   if (!active || active.settled || active.turnId !== req.turnId) {
-    return { ok: false, status: 409, error: "Turn is no longer active" };
+    return { ok: false, status: 409, error: "This task has already finished." };
   }
   if (!active.hasPendingInput(req.requestId)) {
     return { ok: false, status: 404, error: "Pending input not found" };

@@ -808,10 +808,10 @@ describe("BotTriggerRequestCard", () => {
     const { rerender } = render(
       <BotTriggerRequestCard request={createReq} messageId="msg-pf-c" viewerUserId="owner-1" />,
     )
-    expect(screen.getByText("Payload filter · All")).toBeInTheDocument()
+    expect(screen.getByText("Match rules · All")).toBeInTheDocument()
     expect(screen.getByText('workflow_run.name neq "Cache Cleanup"')).toBeInTheDocument()
     expect(screen.getByText("workflow_run.conclusion in [failure, timed_out]")).toBeInTheDocument()
-    expect(screen.getByText("Storm coalescing")).toBeInTheDocument()
+    expect(screen.getByText("Limit duplicate alerts")).toBeInTheDocument()
     expect(screen.getByText("60s cooldown · by workflow_run.name")).toBeInTheDocument()
 
     const updateClearReq = requestFixture({
@@ -835,8 +835,8 @@ describe("BotTriggerRequestCard", () => {
     rerender(
       <BotTriggerRequestCard request={updateClearReq} messageId="msg-pf-u" viewerUserId="owner-1" />,
     )
-    expect(screen.getByText("Clear payload filter")).toBeInTheDocument()
-    expect(screen.getByText("Disable coalescing")).toBeInTheDocument()
+    expect(screen.getByText("Clear match rules")).toBeInTheDocument()
+    expect(screen.getByText("Turn off duplicate limit")).toBeInTheDocument()
 
     // hasOtherUpdateFields() includes payloadFilter & coalesce, so owner can approve without entering a new secret
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
@@ -860,7 +860,7 @@ describe("BotTriggerRequestCard", () => {
     rerender(
       <BotTriggerRequestCard request={updateSetReq} messageId="msg-pf-us" viewerUserId="owner-1" />,
     )
-    expect(screen.getByText("Payload filter · Any")).toBeInTheDocument()
+    expect(screen.getByText("Match rules · Any")).toBeInTheDocument()
     expect(screen.getByText('data.issue.level eq "fatal"')).toBeInTheDocument()
     expect(screen.getByText("120s cooldown · per event type")).toBeInTheDocument()
   })

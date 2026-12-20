@@ -155,7 +155,7 @@ export async function listLocalDaemonMachines(): Promise<readonly LocalDaemonMac
 
 export async function startLocalDaemon(machineId: string): Promise<LocalDaemonStartResult> {
   if (!isDesktopLocalDaemonSupported()) {
-    return { success: false, alreadyRunning: false, message: "Local daemon restart is unavailable on this client." }
+    return { success: false, alreadyRunning: false, message: "Local reconnection is unavailable on this client." }
   }
   try {
     const result = await tauriInvoke<{ success?: unknown; alreadyRunning?: unknown; message?: unknown }>(
@@ -169,7 +169,7 @@ export async function startLocalDaemon(machineId: string): Promise<LocalDaemonSt
     }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
-    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Failed to start local daemon"
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Couldn't reconnect this computer."
     return { success: false, alreadyRunning: false, message }
   }
 }

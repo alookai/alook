@@ -380,7 +380,7 @@ export class AgentRouter {
           }
           reply.call(this.opts.channel, { ...identity, result: { status: "complete", runtimeReport: outcome.runtimeReport } });
         } catch {
-          reply.call(this.opts.channel, { ...identity, result: { status: "error", code: "model_discovery_failed", message: "Could not discover models for this runtime" } });
+          reply.call(this.opts.channel, { ...identity, result: { status: "error", code: "model_discovery_failed", message: "Couldn't load models for this AI agent." } });
         }
         return;
       }

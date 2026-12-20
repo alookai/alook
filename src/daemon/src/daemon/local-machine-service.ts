@@ -325,7 +325,7 @@ export class LocalMachineService {
           this.emitRuntimeModelsSync(requestId, runtimeId, {
             status: "error",
             code: "model_discovery_failed",
-            message: "Could not discover models for this runtime",
+            message: "Couldn't load models for this AI agent.",
           });
         });
       return { status: 202, body: { dispatched: true, requestId } };
@@ -338,14 +338,14 @@ export class LocalMachineService {
       outcome = {
         status: "error",
         code: "model_discovery_failed",
-        message: "Could not discover models for this runtime",
+        message: "Couldn't load models for this AI agent.",
       };
     }
 
     if (outcome.status === "not_found") {
       return {
         status: 400,
-        body: { error: "runtime not found", code: "BACKEND_NOT_FOUND", machineId },
+        body: { error: "AI agent not found on this machine.", code: "BACKEND_NOT_FOUND", machineId },
       };
     }
     if (outcome.status === "timeout") {

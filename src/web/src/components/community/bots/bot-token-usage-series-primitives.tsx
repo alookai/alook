@@ -264,7 +264,7 @@ export function ActiveTimeFooterBar({
 }) {
   const emptyMessage = selected
     ? (selected.activeUnavailable ? "No agent time recorded on this day." : null)
-    : (!hasActiveTimeData ? "Agent time starts counting as your bots and clones work." : null)
+    : (!hasActiveTimeData ? "Active time starts counting as your bots work." : null)
 
   if (emptyMessage) {
     return (

@@ -289,7 +289,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       expect(view.container.querySelector('[data-slot="work-failed-tools"]')).toBeTruthy()
       expect(view.getByTestId("work-tool-call-c_err")).toHaveTextContent("Failed")
       // Default failed banner message when error prop is omitted
-      expect(view.container.querySelector('[data-slot="work-turn-failed"]')).toHaveTextContent("Turn failed")
+      expect(view.container.querySelector('[data-slot="work-turn-failed"]')).toHaveTextContent("Reply failed")
 
       // Diff preview was NOT split while fold & row are collapsed
       const callsBeforeOpen = splitSpy.mock.instances.filter((v) => v === diffPreview).length

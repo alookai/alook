@@ -274,7 +274,7 @@ describe("MachineQuotaSummary", () => {
     const renderer = render([quotaEntry([limit({ usedPercent: 37.5 })], "stale")])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("62.5%")
-    expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("Codex (automatic) 62.5% left, stale"))
+    expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("Codex (automatic) 62.5% left, outdated"))
   })
 
   it("formats multi-decimal provider telemetry to at most one decimal place in summary and popover", () => {
@@ -524,7 +524,7 @@ it("renders 30-day daily quota history bars in Manage quota cards and lets users
   expect(text(detail)).toContain("30d daily history")
 
   // Prefers Weekly (84% left) over 5-hour (15% left) on the historical bar
-  const pastBar = detail.querySelector('button[aria-label*="84% quota left"]') as HTMLButtonElement
+  const pastBar = detail.querySelector('button[aria-label*="84% usage left"]') as HTMLButtonElement
   expect(pastBar).not.toBeNull()
   fireEvent.click(pastBar)
   expect(pastBar).toHaveAttribute("aria-pressed", "true")

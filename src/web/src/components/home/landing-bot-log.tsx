@@ -19,7 +19,7 @@ const work: Record<string, { marks: [string, string, string][] }> = {
   },
   "demo-claudette": {
     marks: [
-      ["demo-release-room", "release-room-0", "Verified channel permissions, local PII redaction, and desktop + mobile flows with zero regressions."],
+      ["demo-release-room", "release-room-0", "Verified channel permissions, local privacy filters, and desktop + mobile flows with zero regressions."],
       ["demo-automation", "automation-2", "Monday 9:00 AM schedule active — GitHub blockers and Slack pings post automatically."],
     ],
   },
@@ -31,8 +31,8 @@ const work: Record<string, { marks: [string, string, string][] }> = {
   },
   "demo-devin": {
     marks: [
-      ["demo-customer-notes", "customer-notes-0", "Synthesized 40 onboarding interviews into three clear priorities: BYO subscriptions, local PII clarity, and mobile preview."],
-      ["demo-community-help", "community-help-0", "Answered community security question on local file boundaries and outgoing PII filters."],
+      ["demo-customer-notes", "customer-notes-0", "Synthesized 40 onboarding interviews into three clear priorities: BYO subscriptions, local privacy clarity, and mobile preview."],
+      ["demo-community-help", "community-help-0", "Answered community security question on local file boundaries and outgoing privacy filters."],
     ],
   },
   "demo-maya": {

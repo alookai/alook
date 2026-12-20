@@ -142,12 +142,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
 
     if (configRequested) {
       if (!before.machineId || !targetRuntime || !before.runtime) {
-        return c.json({ error: "bot has no active runtime binding" }, 409)
+        return c.json({ error: "This bot isn't connected to an AI agent on a machine." }, 409)
       }
       botOnline = await queries.communityMachine.isBotOnline(db, id)
       if (restartChanged && !botOnline) {
         return c.json(
-          { error: "bot is offline — bring it online before changing provider or model" },
+          { error: "This bot is offline — bring it online before changing its AI agent or model." },
           409,
         )
       }
@@ -159,11 +159,11 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       if (!machine) return c.json({ error: "machine not found" }, 404)
       runtimeDescriptor = machine.availableRuntimes.find((item) => item.id === targetRuntime) ?? null
       if (!runtimeDescriptor) {
-        return c.json({ error: `runtime ${targetRuntime} not available on this machine` }, 400)
+        return c.json({ error: "This AI agent isn't available on that machine." }, 400)
       }
       if (restartChanged && runtimeDescriptor.status === "unhealthy") {
         return c.json(
-          { error: `runtime ${targetRuntime} is currently unavailable on this machine` },
+          { error: "This AI agent isn't available on that machine right now." },
           400,
         )
       }
@@ -179,7 +179,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       && !restartChanged
     ) {
       return c.json(
-        { error: `reasoning effort ${requestedEffort} is not supported by this runtime/model` },
+        { error: `Reasoning effort "${requestedEffort}" isn't supported by this AI agent and model.` },
         400,
       )
     }
@@ -293,10 +293,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           botId: id,
           persistErr: String(persistErr),
         })
-        return c.json({ error: "failed to persist runtime configuration" }, 500)
+        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 500)
       }
       if (!wrote) {
-        return c.json({ error: "runtime binding disappeared before persistence" }, 409)
+        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409)
       }
       runtimeConfigRevision = wrote.runtimeConfigRevision
       void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
@@ -366,10 +366,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           botId: id,
           persistErr: String(persistErr),
         })
-        return c.json({ error: "failed to persist reasoning effort" }, 500)
+        return c.json({ error: "Couldn't save reasoning effort settings. Try again." }, 500)
       }
       if (!wrote) {
-        return c.json({ error: "runtime binding disappeared before persistence" }, 409)
+        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409)
       }
       runtimeConfigRevision = wrote.runtimeConfigRevision
       if (!botOnline) {

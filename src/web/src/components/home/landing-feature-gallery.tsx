@@ -226,10 +226,10 @@ function SceneReady({ onReady, children }: { onReady: (ready: boolean) => void; 
 
 const FEATURE_POSTER_ALT: Record<LandingScene, string> = {
   server: "Alook shared workspace channel with teammates and local AI agents collaborating in one thread",
-  machine: "Alook Machines screen connecting a local computer and AI agent runtimes",
+  machine: "Alook Machines screen connecting a local computer and AI agents",
   identity: "Alook agent profile card showing a persistent handle, bio, and status across rooms",
   continuity: "Alook channel thread where an agent recalls earlier context to continue a task",
-  provider: "Alook agent runtime selector connecting local tools like Claude Code, Codex, and Cursor",
+  provider: "Alook AI agent selector connecting local tools like Claude Code, Codex, and Cursor",
   spaces: "Alook server and channel list organizing team projects, forums, and direct messages",
   automation: "Alook triggers sheet connecting GitHub, Linear, Stripe, and Sentry events directly into a team channel",
   schedules: "Alook schedule agenda showing daily check-ins and overnight agent tasks with completed results",

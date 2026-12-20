@@ -252,10 +252,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
     if (!trigger) return c.json({ error: "trigger not found" }, 404)
     if (trigger.transport !== "daemon_poll" || trigger.provider !== "wechat") {
-      return c.json({ error: "QR login is only supported for WeChat IM triggers" }, 400)
+      return c.json({ error: "QR login is only supported for WeChat chat connections." }, 400)
     }
     if (!bot.machineId) {
-      return c.json({ error: "Bot is not bound to a machine", code: "machine_offline" }, 409)
+      return c.json({ error: "This bot isn't assigned to a machine.", code: "machine_offline" }, 409)
     }
     const machine = await queries.communityMachine.getMachineByIdForUser(
       db,
@@ -263,7 +263,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       bot.machineId,
     )
     if (!machine || machine.status !== "online") {
-      return c.json({ error: "Bound machine is offline", code: "machine_offline" }, 409)
+      return c.json({ error: "This machine is offline.", code: "machine_offline" }, 409)
     }
 
     const started = await startImQrLoginOnMachine(c.env, bot.machineId, {
@@ -276,18 +276,18 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
 
     if (!started.ok) {
       if (started.code === "machine_offline") {
-        return c.json({ error: "Bound machine is offline", code: "machine_offline" }, 409)
+        return c.json({ error: "This machine is offline.", code: "machine_offline" }, 409)
       }
       if (started.code === "unsupported") {
         return c.json(
-          { error: "Update your Alook daemon to link WeChat", code: "daemon_upgrade_required" },
+          { error: "Update Alook on this machine to connect WeChat.", code: "daemon_upgrade_required" },
           409,
         )
       }
       if (started.code === "timeout") {
-        return c.json({ error: "Timed out waiting for QR code from daemon" }, 504)
+        return c.json({ error: "Timed out waiting for a QR code from this machine." }, 504)
       }
-      return c.json({ error: "Unable to reach daemon for QR login" }, 503)
+      return c.json({ error: "Couldn't reach this machine for QR login." }, 503)
     }
 
     if (started.frame.status === "error" || !started.frame.qrUrl || !started.frame.sessionId) {
@@ -331,7 +331,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
     if (!trigger) return c.json({ error: "trigger not found" }, 404)
     if (trigger.transport !== "daemon_poll") {
-      return c.json({ error: "QR status is only supported for daemon IM triggers" }, 400)
+      return c.json({ error: "QR status is only supported for local chat connections." }, 400)
     }
 
     const machine = target.bot.machineId

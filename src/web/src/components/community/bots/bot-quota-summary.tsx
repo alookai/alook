@@ -334,8 +334,8 @@ function QuotaHistoryBarStrip({
             const barHeight = pct !== null ? Math.max(10, Math.round(pct)) : 0
             const observed = formatObservedClock(point.entry?.observedAt)
             const ariaLabel = pct !== null
-              ? `${formatDayShort(point.day)}: ${pct}% quota left`
-              : `${formatDayShort(point.day)}: No quota snapshot`
+              ? `${formatDayShort(point.day)}: ${pct}% usage left`
+              : `${formatDayShort(point.day)}: No data`
 
             return (
               <Tooltip key={point.day}>
@@ -386,7 +386,7 @@ function QuotaHistoryBarStrip({
                       {point.entry?.planName && <span className="opacity-75">{point.entry.planName}</span>}
                     </div>
                     {!point.entry || point.entry.limits.length === 0 ? (
-                      <span className="opacity-75">No quota snapshot recorded</span>
+                      <span className="opacity-75">No data</span>
                     ) : (
                       <div className="flex flex-col gap-0.5 opacity-90">
                         {point.entry.limits.map((limit, idx) => (
@@ -503,7 +503,7 @@ export function MachineQuotaCard({
               </Badge>
             )}
             {snapshot.status === "stale" && (
-              <span className="shrink-0 text-xs font-medium text-warning">Stale</span>
+              <span className="shrink-0 text-xs font-medium text-warning">Outdated</span>
             )}
           </div>
 
@@ -513,7 +513,7 @@ export function MachineQuotaCard({
                 {headlinePct}% left
               </span>
             ) : (
-              <span className="text-xs text-muted-foreground">No snapshot</span>
+              <span className="text-xs text-muted-foreground">No data</span>
             )}
           </div>
         </div>
@@ -556,7 +556,7 @@ export function MachineQuotaCard({
       {selectedPoint ? (
         <div className="flex min-w-0 flex-col gap-1 border-t border-border/50 pt-2 text-xs">
           {!selectedPoint.entry || selectedPoint.entry.limits.length === 0 ? (
-            <span className="text-muted-foreground">No quota snapshot recorded for this day</span>
+            <span className="text-muted-foreground">No usage recorded for this day</span>
           ) : (
             selectedPoint.entry.limits.map((limit, idx) => (
               <div key={`${backendId}-hist-${limit.bucket.limitId}-${idx}`} className="flex min-w-0 items-baseline justify-between gap-3">
@@ -646,7 +646,7 @@ export function MachineQuotaSummary({
       : count
   ), 0)
   const summary = backendSummaries.map(({ entry, limit }) => {
-    const stale = entry.snapshot.status === "stale" ? ", stale" : ""
+    const stale = entry.snapshot.status === "stale" ? ", outdated" : ""
     return `${backendLabel(entry.scope.agentBackendId)} ${percentLabel(limit)}${stale}`
   }).join("; ")
   const providerSummaries = placeholder
@@ -660,7 +660,7 @@ export function MachineQuotaSummary({
         const stale = entry.snapshot.status === "stale"
         return {
           id: entry.scope.agentBackendId,
-          title: `${backendLabel(entry.scope.agentBackendId)}: ${percentLabel(limit)}${stale ? " (stale)" : ""}`,
+          title: `${backendLabel(entry.scope.agentBackendId)}: ${percentLabel(limit)}${stale ? " (outdated)" : ""}`,
           remaining: remainingPercent(limit),
           stale,
         }

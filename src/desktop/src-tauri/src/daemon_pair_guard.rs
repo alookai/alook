@@ -136,22 +136,22 @@ pub(crate) async fn confirm_additional_daemon_pairing(
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
     let detail = if existing_count == 1 {
-        "An Alook daemon is already paired on this computer."
+        "This computer is already connected to Alook."
     } else {
-        "Alook daemons are already paired on this computer."
+        "This computer already has multiple Alook connections."
     };
     let message = format!(
-        "{detail} Only continue if you intentionally started pairing a new machine.\n\nPair and start a new daemon anyway?"
+        "{detail} Only continue if you want to connect it as a new machine.\n\nConnect as a new machine anyway?"
     );
     let (tx, rx) = tokio::sync::oneshot::channel();
     window
         .app_handle()
         .dialog()
         .message(message)
-        .title("Confirm Alook Daemon Pairing")
+        .title("Connect This Computer Again?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Pair Daemon".into(),
+            "Connect Anyway".into(),
             "Cancel".into(),
         ))
         .parent(window)

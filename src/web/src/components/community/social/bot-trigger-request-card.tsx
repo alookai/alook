@@ -45,8 +45,8 @@ function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string)
   switch (request.action) {
     case "create":
       return pending
-        ? `New ${providerLabel} ${isIm ? "IM trigger" : "webhook"}`
-        : `${providerLabel} ${isIm ? "IM trigger" : "webhook"}`
+        ? `New ${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
+        : `${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
     case "update":
       return pending ? `Update ${providerLabel} trigger` : `${providerLabel} trigger update`
     case "allow_sender":
@@ -239,7 +239,7 @@ function ProposalDetails({
       rows.push({ key: "rotate", label: "Credentials", value: "Rotate URL & verification key" })
     }
     if (u.updateCredentials) {
-      rows.push({ key: "updateCreds", label: "Credentials", value: "Update provider secret (owner input)" })
+      rows.push({ key: "updateCreds", label: "Credentials", value: "Update secret (owner input)" })
     }
     if (u.regeneratePairingCode) {
       rows.push({ key: "pairing", label: "Pairing", value: "Generate new 6-digit code" })

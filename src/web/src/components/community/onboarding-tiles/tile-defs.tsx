@@ -14,6 +14,7 @@ export function tileIds(p: string) {
     monitor: `${p}-ic-monitor`,
     file: `${p}-ic-file`,
     moon: `${p}-ic-moon`,
+    refresh: `${p}-ic-refresh`,
     book: `${p}-ic-book`,
     layers: `${p}-ic-layers`,
     clock: `${p}-ic-clock`,
@@ -47,6 +48,10 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
       </g>
       <g id={id.moon}>
         <path className="ot-art" d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+      </g>
+      <g id={id.refresh}>
+        <path className="ot-art" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path className="ot-art" d="M3 3v5h5" />
       </g>
       <g id={id.phone}>
         <rect className="ot-art" width="14" height="20" x="5" y="2" rx="2" ry="2" />

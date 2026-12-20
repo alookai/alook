@@ -31,7 +31,7 @@ export function WorkspaceTile({ idPrefix = "ot-workspace" }: { idPrefix?: string
   )
 
   const files = [
-    { cls: "ot-f0", ty: "65.5", name: "memory.md" },
+    { cls: "ot-f0", ty: "65.5", name: "notes.md" },
     { cls: "ot-f1", ty: "83.5", name: "work.pdf" },
     { cls: "ot-f2", ty: "101.5", name: "todo.md" },
   ]
@@ -50,7 +50,7 @@ export function WorkspaceTile({ idPrefix = "ot-workspace" }: { idPrefix?: string
         <circle cx="48" cy="49" r="4" fill="var(--card)" />
         <circle cx="48" cy="49" r="2.5" fill="var(--status-online)" />
       </g>
-      <text x="60" y="45" fontFamily="DM Mono, monospace" fontSize="10" fill="var(--foreground)">~/.alook/agent</text>
+      <text x="60" y="45" fontFamily="DM Sans, sans-serif" fontSize="10" fontWeight="500" fill="var(--foreground)">Local folder</text>
       <line className="ot-art" x1="20" y1="58" x2="180" y2="58" opacity="0.35" />
       {files.map((f) => (
         <g key={f.cls} className={`ot-wfile ${f.cls}`} transform={`translate(34.5 ${f.ty})`}>

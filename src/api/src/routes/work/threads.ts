@@ -100,7 +100,7 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         return c.json({ error: "Cannot change agent after a thread has started" }, 400)
       }
       if (result.reason === "turn_active") {
-        return c.json({ error: "Cannot change runtime while a turn is active" }, 409)
+        return c.json({ error: "Wait for the current reply to finish before switching AI agents." }, 409)
       }
       return c.json({ error: "work thread not found" }, 404)
     }

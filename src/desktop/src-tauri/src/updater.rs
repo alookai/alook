@@ -577,11 +577,10 @@ fn respond_to_update_prompt(
 }
 
 fn show_check_error(handle: &AppHandle, error: &str) {
+    eprintln!("[alook-updater] update check failed: {error}");
     handle
         .dialog()
-        .message(format!(
-            "Alook couldn’t check for updates. Check your connection and try again.\n\n{error}"
-        ))
+        .message("Alook couldn’t check for updates. Check your connection and try again.")
         .title("Update Check Failed")
         .buttons(MessageDialogButtons::OkCustom("Close".into()))
         .show(|_| {});
@@ -641,13 +640,12 @@ async fn download_and_install(
                 });
         }
         Err(error) => {
+            eprintln!("[alook-updater] update install failed: {error}");
             clear_automatic_deferred();
             set_update_available(&version);
             handle
                 .dialog()
-                .message(format!(
-                    "Alook couldn’t install the update. Try again from the Alook menu.\n\n{error}"
-                ))
+                .message("Alook couldn’t install the update. Try again from the Alook menu.")
                 .title("Update Failed")
                 .buttons(MessageDialogButtons::OkCustom("Close".into()))
                 .show(|_| {});

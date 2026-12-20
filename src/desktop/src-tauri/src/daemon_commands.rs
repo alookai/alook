@@ -323,7 +323,7 @@ fn parse_shell_environment(
     is_windows: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let invalid =
-        || "Could not read the shell environment. The daemon was not changed.".to_string();
+        || "Couldn't read your shell environment. Check your setup and try again.".to_string();
     if stdout.len() > 1024 * 1024 {
         return Err(invalid());
     }
@@ -515,7 +515,8 @@ async fn configured_login_shell(environment: &[(String, String)]) -> Result<Stri
 
 #[cfg(desktop)]
 async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
-    let failure = "Could not read the shell environment. The daemon was not changed.".to_string();
+    let failure =
+        "Couldn't read your shell environment. Check your setup and try again.".to_string();
     let mut environment: Vec<_> = std::env::vars().collect();
     if !cfg!(windows)
         && !environment
@@ -555,7 +556,8 @@ pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, St
     run_process(
         command,
         DAEMON_PAIR_TIMEOUT,
-        "The daemon didn't start within 60 seconds. Check your network and try again.".to_string(),
+        "Couldn't connect this computer within 60 seconds. Check your network and try again."
+            .to_string(),
     )
     .await
 }
@@ -848,21 +850,15 @@ fn truncate_chars(input: &str, max_chars: usize) -> String {
 
 #[cfg(desktop)]
 fn runtime_version_failure_detail(detail: &str) -> Option<String> {
-    if let Some(line) = detail
-        .lines()
-        .map(str::trim)
-        .find(|line| line.contains("@alook/daemon requires Node.js"))
-    {
-        return Some(line.strip_prefix("Error: ").unwrap_or(line).to_string());
-    }
     let lower = detail.to_ascii_lowercase();
-    let is_engine_mismatch = detail.contains("EBADENGINE")
+    let is_engine_mismatch = detail.contains("@alook/daemon requires Node.js")
+        || detail.contains("EBADENGINE")
         || lower.contains("unsupported engine")
         || (detail.contains("ERR_UNKNOWN_BUILTIN_MODULE") && detail.contains("node:sqlite"));
     if is_engine_mismatch {
-        return Some(format!(
-            "Node.js 22.12+ and npm 10.0.0+ are required. Upgrade Node.js/npm or switch your default shell version (e.g. nvm, fnm, or volta). ({detail})"
-        ));
+        return Some(
+            "Node.js 22.12 or newer is required. Update Node.js and try again.".to_string(),
+        );
     }
     None
 }
@@ -874,19 +870,24 @@ pub(crate) fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     } else if !stdout.trim().is_empty() {
         stdout.trim()
     } else {
-        "The daemon process exited before it reported a reason."
+        ""
     };
     let sanitized = redact_sensitive_text(&strip_ansi_sequences(raw));
     let trimmed = sanitized.trim();
-    let detail = if trimmed.is_empty() {
-        "The daemon process exited before it reported a reason.".to_string()
-    } else {
-        runtime_version_failure_detail(trimmed).unwrap_or_else(|| trimmed.to_string())
-    };
-    truncate_chars(
-        &format!("The daemon couldn't start: {detail}"),
-        MAX_FAILURE_MESSAGE_CHARS,
-    )
+    if trimmed.is_empty() {
+        return "This computer's connection stopped unexpectedly. Try again.".to_string();
+    }
+    if let Some(version_detail) = runtime_version_failure_detail(trimmed) {
+        return truncate_chars(
+            &format!("Couldn't connect this computer: {version_detail}"),
+            MAX_FAILURE_MESSAGE_CHARS,
+        );
+    }
+    eprintln!(
+        "[alook-desktop] local connection failed: {}",
+        truncate_chars(trimmed, MAX_FAILURE_MESSAGE_CHARS)
+    );
+    "Couldn't connect this computer. Check your connection and try again.".to_string()
 }
 
 #[cfg(desktop)]
@@ -952,7 +953,7 @@ pub async fn daemon_pair(
 ) -> Result<CommandResult, String> {
     crate::native_command_guard::guard(&window)?;
     let _pair_guard = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT)
-        .ok_or_else(|| "A daemon pairing request is already in progress.".to_string())?;
+        .ok_or_else(|| "A connection request is already in progress.".to_string())?;
     let args = daemon_pair_args(&machine_key, machine_id.as_deref(), tauri::is_dev())?;
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
     let existing = crate::daemon_pair_guard::resolve_existing_paired_daemons(data_dir.as_deref());
@@ -965,7 +966,7 @@ pub async fn daemon_pair(
         {
             return Ok(CommandResult {
                 success: false,
-                message: "Daemon pairing cancelled".to_string(),
+                message: "Connection cancelled.".to_string(),
             });
         }
     }
@@ -973,7 +974,7 @@ pub async fn daemon_pair(
     if output.success {
         Ok(CommandResult {
             success: true,
-            message: "Daemon paired and started".to_string(),
+            message: "This computer is connected.".to_string(),
         })
     } else {
         Ok(CommandResult {
@@ -1076,58 +1077,63 @@ mod tests {
 
     #[test]
     fn daemon_failure_surfaces_actionable_version_guidance() {
+        let expected =
+            "Couldn't connect this computer: Node.js 22.12 or newer is required. Update Node.js and try again.";
         let noisy_ebadengine = format!(
             "{}\nnpm ERR! code EBADENGINE\nnpm ERR! engine Unsupported engine\nnpm ERR! engine Not compatible with your version of node/npm",
             "x".repeat(600)
         );
         let ebadengine_message = daemon_failure_message("", &noisy_ebadengine);
-        assert!(ebadengine_message.contains("Node.js 22.12+ and npm 10.0.0+ are required"));
+        assert_eq!(ebadengine_message, expected);
+        assert!(!ebadengine_message.contains("EBADENGINE"));
         assert!(ebadengine_message.chars().count() <= MAX_FAILURE_MESSAGE_CHARS);
 
         let wrapped_cli_guard = "npm warn exec The following package was not found\nError: @alook/daemon requires Node.js >= 22.12 (detected v18.19.0). Upgrade Node.js to 22.12 or newer (or switch your active version with nvm/fnm/volta) and try again.\nnpm error A complete log of this run can be found in /tmp/npm.log";
-        assert_eq!(
-            daemon_failure_message("", wrapped_cli_guard),
-            "The daemon couldn't start: @alook/daemon requires Node.js >= 22.12 (detected v18.19.0). Upgrade Node.js to 22.12 or newer (or switch your active version with nvm/fnm/volta) and try again."
-        );
+        let cli_guard_message = daemon_failure_message("", wrapped_cli_guard);
+        assert_eq!(cli_guard_message, expected);
+        assert!(!cli_guard_message.contains("@alook/daemon"));
 
         let missing_sqlite = "Error [ERR_UNKNOWN_BUILTIN_MODULE]: No such built-in module: node:sqlite";
-        assert!(
-            daemon_failure_message("", missing_sqlite)
-                .contains("Node.js 22.12+ and npm 10.0.0+ are required")
-        );
+        assert_eq!(daemon_failure_message("", missing_sqlite), expected);
     }
 
     #[test]
-    fn daemon_failure_prefers_stderr_and_falls_back_to_stdout() {
+    fn daemon_failure_hides_raw_stderr_and_handles_empty_output() {
         assert_eq!(
             daemon_failure_message("less useful stdout", "Node.js 20.9 or newer is required"),
-            "The daemon couldn't start: Node.js 20.9 or newer is required"
+            "Couldn't connect this computer. Check your connection and try again."
         );
         assert_eq!(
             daemon_failure_message("npm failed", ""),
-            "The daemon couldn't start: npm failed"
+            "Couldn't connect this computer. Check your connection and try again."
         );
         assert_eq!(
             daemon_failure_message("", ""),
-            "The daemon couldn't start: The daemon process exited before it reported a reason."
+            "This computer's connection stopped unexpectedly. Try again."
         );
     }
 
     #[test]
     fn daemon_failure_strips_ansi_redacts_tokens_and_truncates() {
         let noisy = "\x1b[31mError:\x1b[0m failed with --machine-key cmt_abcdefghijklmnopqrstuvwxyz012345 and Bearer secret.token.123 and cmk_1234567890abcdef1234567890abcdef and crk_abcdef123456";
+        let sanitized_log = redact_sensitive_text(&strip_ansi_sequences(noisy));
+        assert!(!sanitized_log.contains('\x1b'));
+        assert!(!sanitized_log.contains("cmt_"));
+        assert!(!sanitized_log.contains("cmk_"));
+        assert!(!sanitized_log.contains("crk_"));
+        assert!(!sanitized_log.contains("secret.token.123"));
+        assert!(sanitized_log.contains("[REDACTED]"));
+
         let message = daemon_failure_message("", noisy);
-        assert!(!message.contains('\x1b'));
-        assert!(!message.contains("cmt_"));
-        assert!(!message.contains("cmk_"));
-        assert!(!message.contains("crk_"));
-        assert!(!message.contains("secret.token.123"));
-        assert!(message.contains("[REDACTED]"));
+        assert_eq!(
+            message,
+            "Couldn't connect this computer. Check your connection and try again."
+        );
 
         let long = "x".repeat(900);
-        let truncated = daemon_failure_message("", &long);
-        assert!(truncated.chars().count() <= MAX_FAILURE_MESSAGE_CHARS);
-        assert!(truncated.ends_with('…'));
+        let truncated_log = truncate_chars(&long, MAX_FAILURE_MESSAGE_CHARS);
+        assert!(truncated_log.chars().count() <= MAX_FAILURE_MESSAGE_CHARS);
+        assert!(truncated_log.ends_with('…'));
     }
 
     #[test]

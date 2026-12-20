@@ -352,7 +352,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
 
     // 42% < 60% -> auto-hidden for calm bar
     expect(view.queryByTestId("work-usage-indicator")).toBeNull()
-    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Summarizing context…")
     expect(view.queryByTestId("work-send-mode-select")).toBeNull()
     expect(view.queryByTestId("work-thread-stop-button")).toBeNull()
 
@@ -498,7 +498,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
       })
     })
 
-    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Summarizing context…")
     expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("75%")
   })
 
@@ -517,7 +517,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
         contextPercent: -12,
       }),
     ).toMatchObject({
-      compact: "0% ctx",
+      compact: "0% context",
       contextPercent: 0,
       highContext: false,
     })
@@ -529,7 +529,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline tr
         contextWindow: 0,
       }),
     ).toMatchObject({
-      compact: "1.0k tok",
+      compact: "1.0k tokens",
       contextPercent: null,
       highContext: false,
     })

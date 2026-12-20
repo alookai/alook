@@ -83,7 +83,7 @@ describe("BotActivityRow — model_changed", () => {
 })
 
 describe("BotActivityRow — concrete command copy", () => {
-  it("renders the actual short CLI command", () => {
+  it("renders plain-language action copy", () => {
     const renderer = render({
       id: "e-cli",
       kind: "cli_invocation",
@@ -92,7 +92,7 @@ describe("BotActivityRow — concrete command copy", () => {
       launchId: null,
       createdAt: "2026-07-26T00:00:00.000Z",
     })
-    expect(renderer.container).toHaveTextContent("alook inbox pull")
+    expect(renderer.container).toHaveTextContent("Checked inbox")
   })
 
   it("renders the normalized tool name", () => {
@@ -119,8 +119,8 @@ describe("BotActivityRow — turn_interrupt", () => {
       createdAt: "2026-09-01T14:00:00.000Z",
     })
     const text = rowText(renderer, "bot-activity-event-turn_interrupt")
-    expect(text).toContain("Stop accepted by connector")
-    expect(text).toContain("waiting for the active turn to become idle")
+    expect(text).toContain("Stopping")
+    expect(text).toContain("waiting for the current reply to finish")
   })
 })
 
@@ -129,7 +129,7 @@ describe("BotActivityRow — provider_changed", () => {
     return rowText(renderer, "bot-activity-event-provider_changed")
   }
 
-  it("renders runtime ids from → to", () => {
+  it("renders readable AI agent labels from → to", () => {
     const renderer = render({
       id: "e5",
       kind: "provider_changed",
@@ -138,9 +138,9 @@ describe("BotActivityRow — provider_changed", () => {
       launchId: null,
       createdAt: "2026-07-26T00:00:00.000Z",
     })
-    expect(providerRowText(renderer)).toContain("claude")
+    expect(providerRowText(renderer)).toContain("Claude")
     expect(providerRowText(renderer)).toContain("→")
-    expect(providerRowText(renderer)).toContain("codex")
+    expect(providerRowText(renderer)).toContain("Codex")
   })
 })
 
@@ -239,7 +239,7 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:00:00.000Z",
     })
     expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Scheduled · Daily triage in /Alook#5620/general#42",
+      "Scheduled · Daily triage in #general",
     )
   })
 
@@ -351,7 +351,7 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:00:00.000Z",
     })
     expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Mentioned by @gus#1813 in /Alook#5620/gus-uiux#4076",
+      "Mentioned by @gus#1813 in #gus-uiux",
     )
   })
 })
