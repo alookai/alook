@@ -216,7 +216,7 @@ describe("BotWebhookFilterFields", () => {
 
     const badges = view.getByTestId(tid.botWebhookEventFilters("wh_1"))
     expect(within(badges).getByText("issue.created")).toBeInTheDocument()
-    expect(within(badges).getByText("2 payload rules")).toBeInTheDocument()
+    expect(within(badges).getByText("2 match rules")).toBeInTheDocument()
     expect(within(badges).getByText("60s cooldown")).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookEventFilters("im_1"))).toBeNull()
   })

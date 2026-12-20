@@ -106,14 +106,14 @@ describe("DaemonUpdatePanel", () => {
           targetMachineIds: ["machine-1", "machine-2"],
           acceptedMachineIds: ["machine-1"],
           failedMachineIds: ["machine-2"],
-          failureReasons: { "machine-2": "Permission denied — check npm permissions or update manually on this machine." },
+          failureReasons: { "machine-2": "Permission denied — check folder permissions or update manually on this machine." },
         })}
         eligibleMachines={machines}
         onRequestUpdate={onRequestUpdate}
       />,
     )
     expect(
-      screen.getByText("1 machine is updating. Permission denied — check npm permissions or update manually on this machine."),
+      screen.getByText("1 machine is updating. Permission denied — check folder permissions or update manually on this machine."),
     ).toBeInTheDocument()
   })
 

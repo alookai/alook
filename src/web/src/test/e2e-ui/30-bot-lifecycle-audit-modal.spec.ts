@@ -217,7 +217,7 @@ let caseJourneyFailure2Present = false
     await expect(sticker.getByTestId(tid.botAuditPreviewActive)).toBeVisible()
     await attachPageScreenshot(testInfo, "bot-work-sticker-marked-running-desktop", alice.page)
     await sticker.getByTestId(tid.botMarkStickerTabTasks).click()
-    await expectEmptyTasksToFit("Working in the main session.")
+    await expectEmptyTasksToFit("Working on its current task.")
     await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(markedBody).toBeVisible()
     const interruptFrame = new Promise<unknown>((resolveFrame) => {
