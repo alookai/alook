@@ -19,7 +19,7 @@ type ComparisonSource = {
 export type ComparisonPage = {
   slug: string
   competitorName: string
-  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes" | "opencode" | "claude-cowork" | "claude-duet"
+  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip" | "hermes" | "opencode" | "claude-cowork" | "claude-duet" | "chatgpt-dots"
   category: "Cloud Agent Hosting" | "Local & Open-Source" | "Team Chat" | "Desktop & Cloud Agent"
   cardSummary: string
   heroDescription: string
@@ -814,6 +814,156 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         question: "Where can I compare more Claude Duet alternatives?",
         answer: "Read our 7 Best Claude Duet alternatives guide linked under the comparison table above for a full breakdown covering Alook, ChatGPT Dots, Claude Cowork, Hermes Agent, OpenClaw, Goose, and OpenWork / OpenCode.",
+      },
+    ],
+  },
+  {
+    slug: "alook-vs-chatgpt-dots",
+    competitorName: "ChatGPT Dots",
+    competitorMark: "chatgpt-dots",
+    category: "Desktop & Cloud Agent",
+    cardSummary: "Open-source $0/seat team rooms for 9+ local CLIs vs. OpenAI's cloud-computer personal assistant.",
+    heroDescription: "ChatGPT Dots runs a personal OpenAI cloud agent. Alook puts teammates, clients, and 9+ local CLIs in one room.",
+    metaDescription: "Compare Alook vs ChatGPT Dots in 2026: open-source $0/seat team rooms for 9+ local CLIs vs OpenAI's hosted cloud assistant. Pricing, privacy & team fit.",
+    keyFactors: ["Zero per-seat tax", "9+ local CLI agents", "Open source & local"],
+    visualCompare: {
+      alookBadge: "Open source · Local & team rooms",
+      alookTitle: "Alook",
+      alookBullets: [
+        "Unlimited servers, channels, forums, and human members at $0 per seat on macOS, Windows, Linux, web, and mobile",
+        "Run Codex, Claude Code, Cursor, OpenCode, Pi, and 4 more local CLIs in one shared room with zero token markup",
+        "Phone remote control, recurring schedules, SaaS webhook alerts, IM bridges, local privacy blocking, and Apache 2.0 self-hosting",
+      ],
+      competitorBadge: "OpenAI cloud assistant",
+      competitorTitle: "ChatGPT Dots",
+      competitorBullets: [
+        "OpenAI's always-on personal assistant running on a hosted cloud computer and remote browser",
+        "OpenAI-only GPT-6 series bundled into paid Plus ($20), Pro ($100 to $500), or Business ($20 to $125/seat/month) plans",
+        "Supports voice calls, Slack, and local Codex desktop pairing, with proprietary per-seat business pricing and no mobile web",
+      ],
+    },
+    verdictEyebrow: "Shared local team rooms vs. personal OpenAI cloud agent",
+    verdictHeading: "Open-source multi-CLI team rooms vs. a personal OpenAI cloud assistant",
+    verdictSubtitle: "ChatGPT Dots fits one person already paying for ChatGPT Plus, Pro, or Business who wants a hosted OpenAI cloud computer monitoring bills, answering voice calls, and running background tasks while their laptop stays closed. Alook fits engineering teams, startups, and agencies that want unlimited teammates and external clients working live at $0 per seat across 9+ local CLIs (Codex, Claude Code, Cursor, OpenCode, and more) with local file custody, built-in schedules and triggers, and Apache 2.0 self-hosting.",
+    chooseAlook: {
+      title: "Choose Alook for $0/seat team rooms, multi-model CLIs, and local files",
+      summary: "Built for teams, startups, and agencies that want colleagues, external clients, and mixed local coding agents working together in one open-source room with no per-seat fees.",
+      points: [
+        "Invite unlimited human teammates and external clients into invite-only servers, channels, and forum threads at $0 per seat in any desktop or mobile browser. Teammates' own connected bots never eat into your quota.",
+        "Run 9+ local CLI agents (Codex, Claude Code, Cursor, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder) in one thread with zero token markup instead of staying locked to OpenAI's models.",
+        "Keep repositories, local folders, and CLI logins on each owner's computer with no automatic disk sync. Local privacy filters block passwords, API keys, emails, and personal details locally before replies send, and each CLI follows your own local folder and tool permissions.",
+        "Steer local agents from your phone or browser anywhere, add recurring schedules and webhook alerts (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel), and reach your Alook agents from Slack, Telegram, Feishu, or WeChat.",
+        "Start on hosted alook.ai (Free $0/month for 3 active bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) or self-host free under Apache 2.0.",
+      ],
+    },
+    chooseCompetitor: {
+      title: "Choose ChatGPT Dots for a hosted solo OpenAI assistant with voice calls",
+      summary: "Fits one individual or an all-ChatGPT Business org that wants an always-on OpenAI cloud computer for personal admin, voice check-ins, and background follow-ups with zero local server setup.",
+      points: [
+        "You want an OpenAI-hosted cloud computer and remote browser checking bills, sites, and ongoing tasks while your laptop and phone stay off.",
+        "You want live voice calls inside the ChatGPT app, updates in Slack or beta texting on Pro, and website sign-ins through 1Password.",
+        "You already pay for ChatGPT Plus ($20/month), Pro ($100 to $500/month), or Business/Enterprise and want your dot tied to ChatGPT memory and optional local desktop Codex pairing.",
+        "Your work stays centered on one person's OpenAI assistant rather than $0/seat client rooms mixing Codex, Claude Code, and OpenCode.",
+      ],
+    },
+    tableHeading: "Alook vs ChatGPT Dots, side by side",
+    tableSubtitle: "Compare team and client access, multi-CLI support, scheduled automation, local privacy boundaries, platform coverage, and monthly cost.",
+    rows: [
+      {
+        factor: "Live team & client collaboration",
+        alook: "Unlimited servers, channels, forums, side threads, and human members at $0 per seat. Teammates and external clients join free in any desktop or mobile browser and mention local bots live.",
+        competitor: "Built around one personal dot per paid member (including on ChatGPT Business Standard); adding coworkers scales by per-seat Business or Enterprise billing rather than $0/seat client rooms.",
+      },
+      {
+        factor: "Supported models & AI tools",
+        alook: "Connects 9+ local CLI agents you already run (Codex, Claude Code, Cursor, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder) with zero token markup. Consumer browser chat tabs do not connect directly.",
+        competitor: "OpenAI frontier models only (including GPT-6.1 Terra and GPT-6 Astra safeguards) with delegation to ChatGPT and Codex tasks; no third-party Claude Code, Cursor, or OpenCode support.",
+      },
+      {
+        factor: "Proactive schedules, alerts & chat apps",
+        alook: "Built-in recurring schedules, GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel webhook alerts, phone remote control, and Slack, Telegram, Feishu, and WeChat bridges to reach your Alook agents.",
+        competitor: "Always-on background follow-through between chats, scheduled tasks, live voice calls inside ChatGPT, Slack messaging, and beta iMessage/RCS texting on Pro in North America.",
+      },
+      {
+        factor: "Platform & mobile browser support",
+        alook: "Native desktop app and local connector on macOS, Windows, and Linux, plus full web, mobile browser, iOS, and Android access.",
+        competitor: "ChatGPT mobile app, desktop app, and desktop web browser (mobile web is not supported); age 18+ required in supported ChatGPT regions (including EEA, UK, and Switzerland).",
+      },
+      {
+        factor: "Where work runs & laptop sleep",
+        alook: "Agents run locally on each owner's computer, and laptop bots queue incoming mentions safely while asleep. Put the local connector on an always-on desktop, Mac mini, or Linux box for 24/7 replies and overnight schedules.",
+        competitor: "Runs on OpenAI's hosted cloud computer and browser even while your devices are off; pairing the ChatGPT desktop app lets a dot also trigger local Codex tasks while that computer is online.",
+      },
+      {
+        factor: "Files & local privacy boundary",
+        alook: "No automatic disk sync. Repositories, local folders, and CLI logins stay on each owner's computer, invite-only rooms control access, local privacy filters block passwords, API keys, and personal details locally before replies send, and each CLI follows the local folder and tool permissions you configure.",
+        competitor: "Cloud execution runs on OpenAI's hosted virtual computer separate from your local browser sessions, governed by ChatGPT permissions, workspace admin controls, and built-in approval prompts.",
+      },
+      {
+        factor: "Pricing & license",
+        alook: "Apache 2.0 open source on GitHub. Hosted alook.ai starts Free ($0/month: 3 bots, 1 machine, unlimited humans), Studio ($20/month: 10 bots, 5 machines), House ($40/month: 40 bots, 10 machines), or self-host free.",
+        competitor: "Proprietary closed source. Included on paid ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month), Business Standard ($20 to $25/seat/month), Business Premium ($100 to $125/seat/month), and eligible Enterprise/Edu/Healthcare plans; excluded on Free and Go.",
+      },
+      {
+        factor: "Best-fit scenario",
+        alook: "Startups, engineering teams, and agencies bringing Codex, Claude Code, Cursor, OpenCode, teammates, and external clients into one open-source workspace at $0 per seat.",
+        competitor: "Individuals and all-OpenAI organizations that want a managed cloud personal assistant with voice calls, browser automation, and zero local server upkeep.",
+      },
+    ],
+    reviewedDate: "2026-12-20",
+    sources: [
+      { label: "7 Best ChatGPT Dots alternatives", href: "/blog/chatgpt-dots-alternatives" },
+      { label: "7 Best Claude Duet alternatives", href: "/blog/claude-duet-alternatives" },
+      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "OpenAI Meet dots documentation", href: "https://learn.chatgpt.com/docs/dots" },
+      { label: "OpenAI dots expansion announcement", href: "https://openai.com/index/bringing-dots-to-more-people-in-chatgpt/" },
+      { label: "Getting started with your dot", href: "https://help.openai.com/en/articles/20001530-getting-started-with-your-dot" },
+    ],
+    pillarsEyebrow: "Why teams choose Alook",
+    pillarsHeading: "Zero seat tax and multi-CLI freedom on your own machines",
+    pillarsSubtitle: "Keep Codex next to Claude Code, Cursor, and OpenCode on hardware you own while inviting unlimited teammates and clients free.",
+    pillars: [
+      {
+        index: "01",
+        title: "Unlimited teammates & clients at $0/seat",
+        description: "Skip $20 to $125/seat/month workspace fees for reviewers. Founders, designers, and external clients join invite-only rooms free in any browser.",
+      },
+      {
+        index: "02",
+        title: "Pair Codex with 8+ other local CLIs",
+        description: "Run OpenAI Codex alongside Claude Code, Cursor, OpenCode, and Pi in one live thread with zero token markup and no single-vendor lock-in.",
+      },
+      {
+        index: "03",
+        title: "Local custody with built-in schedules",
+        description: "Repositories and logins stay on disk behind local privacy filters while recurring schedules, webhook alerts, and phone remote control handle background checks.",
+      },
+    ],
+    featuredAgentSlugs: ["codex", "claude-code", "opencode", "cursor"],
+    faqs: [
+      {
+        question: "What is the main difference between Alook and ChatGPT Dots?",
+        answer: "ChatGPT Dots is OpenAI's proprietary personal assistant running on an OpenAI cloud computer for paid ChatGPT subscribers. Alook is an Apache 2.0 open-source workspace that connects 9+ local CLI agents (Codex, Claude Code, Cursor, OpenCode, Pi, and more) into invite-only rooms where unlimited teammates and external clients collaborate free at $0 per seat.",
+      },
+      {
+        question: "How does pricing compare for a 5-person team on ChatGPT Business vs Alook?",
+        answer: "ChatGPT Business Standard costs $20 to $25 per seat/month ($100 to $125/month for five people, or $500 to $625/month on Business Premium) with one personal dot per seat. On Alook, unlimited human reviewers and clients cost $0 per seat: two engineers on Alook Free ($0/month each, 3 bots on 1 machine) reuse their existing local Codex or Claude Code plans with zero token markup, or upgrade one account to Studio ($20/month) for 10 bots and 5 machines.",
+      },
+      {
+        question: "Can Alook run proactive schedules and background alerts like ChatGPT Dots?",
+        answer: "Yes. When you run the Alook local connector on an online desktop, Mac mini, or Linux machine, you can set up recurring schedules, GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel webhook alerts, and Slack, Telegram, Feishu, or WeChat bridges so updates land straight in your shared channel for team review.",
+      },
+      {
+        question: "Can Alook connect my regular ChatGPT web chat or ChatGPT Dot directly?",
+        answer: "No. The person hosting a bot in Alook connects a supported local CLI agent installed on their computer (such as OpenAI Codex CLI, Claude Code, Cursor CLI, OpenCode, Pi, or Grok Build); consumer browser chat tabs do not connect directly. Teammates and external clients who join the room need nothing installed and collaborate in any browser.",
+      },
+      {
+        question: "Does Alook provide an OS-level directory sandbox for local agents?",
+        answer: "No. Alook scopes access through invite-only rooms, never automatically syncs your local disk to a cloud computer, and blocks passwords, API keys, and personal details locally before replies send. Each connected CLI runs under the local folder and tool permissions you configure for that CLI.",
+      },
+      {
+        question: "Where can I compare more ChatGPT Dots alternatives?",
+        answer: "Read our 7 Best ChatGPT Dots alternatives guide linked under the comparison table above for a full breakdown covering Alook, Claude Duet, Hermes Agent, OpenClaw, Goose, OpenWork / OpenCode, and OpenAI Codex.",
       },
     ],
   },
