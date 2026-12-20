@@ -377,6 +377,93 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it("attaches built-in stickers via builtinMemeSlug with zero client fetch(sourceUrl) calls and omits assertActive.signal on sourceUrl fetch when assertCommand is present", async () => {
+    const owner = await createCommunityQueryOwner()
+    const runtime = owner.registry.runtime
+    const scope = { kind: "channel" as const, id: "cha_1", serverId: "srv_1" }
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+
+    const uploadFileAsync = vi.fn(async () => ({
+      id: "att_builtin_direct",
+      filename: "alook-cooking.gif",
+      contentType: "image/gif",
+      size: 419646,
+      width: 320,
+      height: 320,
+      displayMode: "sticker" as const,
+    }))
+
+    let nonce: string | undefined
+    act(() => {
+      nonce = acceptMessageIntent(runtime, scope, {
+        content: "",
+        author: { id: "u_1", name: "Alli", avatar: "A" },
+        attachments: [{
+          file: new File([], "alook-cooking.gif", { type: "image/gif" }),
+          previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+          builtinMemeSlug: "alook-cooking",
+          sourceUrl: "/api/community/memes/builtin/alook-cooking",
+          width: 320,
+          height: 320,
+          displayMode: "sticker",
+        }],
+      })
+    })
+
+    const prepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: nonce!,
+      assertOwner: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(uploadFileAsync).toHaveBeenCalledWith(expect.objectContaining({
+      builtinMemeSlug: "alook-cooking",
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+    }))
+    expect(prepared.ok).toBe(true)
+
+    // When assertCommand is present, fallback sourceUrl fetch must not bind assertActive.signal.
+    const ac = new AbortController()
+    const assertActive = Object.assign(() => {}, { signal: ac.signal })
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]), {
+      status: 200,
+      headers: { "Content-Type": "image/gif" },
+    }))
+    let fallbackNonce: string | undefined
+    act(() => {
+      fallbackNonce = acceptMessageIntent(runtime, scope, {
+        content: "",
+        author: { id: "u_1", name: "Alli", avatar: "A" },
+        attachments: [{
+          file: new File([], "legacy.gif", { type: "image/gif" }),
+          previewObjectUrl: "/api/community/memes/builtin/alook-lgtm",
+          sourceUrl: "/api/community/memes/builtin/alook-lgtm",
+          width: 320,
+          height: 320,
+          displayMode: "sticker",
+        }],
+      })
+    })
+    const fallbackPrepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: fallbackNonce!,
+      assertOwner: () => {},
+      assertActive,
+      assertCommand: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(fallbackPrepared.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith("/api/community/memes/builtin/alook-lgtm", { signal: undefined })
+  })
+
   it("renders built-in stickers optimistically at 0ms while fetching in background, preserves canonical URL on uploadSettled, and marks failed on fetch error", async () => {
     const owner = await createCommunityQueryOwner()
     const runtime = owner.registry.runtime

@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto"
 import {
+  AttachBuiltinMemeBodySchema,
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  builtinMemeR2Key,
   COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   createLogger,
   findBuiltinMemeByHash,
+  findBuiltinMemeBySlug,
   isThread,
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
@@ -317,6 +320,49 @@ export async function handleAttachmentUpload(
   }
 }
 
+async function attachBuiltinMeme(
+  req: Request,
+  db: Database,
+  bucket: R2Bucket,
+  uploaderId: string,
+): Promise<Response> {
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return Response.json({ error: "invalid JSON body" }, { status: 400 })
+  }
+  const parsed = AttachBuiltinMemeBodySchema.safeParse(body)
+  if (!parsed.success) return Response.json({ error: "invalid builtin meme payload" }, { status: 400 })
+  const builtin = findBuiltinMemeBySlug(parsed.data.builtinMemeSlug)
+  if (!builtin) return Response.json({ error: "builtin meme not found" }, { status: 400 })
+  const r2Key = builtinMemeR2Key(builtin.slug)
+  const stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  if (!stored) return Response.json({ error: "builtin meme storage unavailable" }, { status: 502 })
+  const filename = `${builtin.slug}.gif`
+  const row = await queries.communityAttachment.createAttachment(db, {
+    uploaderId,
+    r2Key,
+    thumbnailR2Key: null,
+    filename,
+    contentType: builtin.contentType,
+    size: stored.size,
+    width: builtin.width,
+    height: builtin.height,
+    displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
+  })
+  return Response.json({
+    id: row.id,
+    filename: row.filename,
+    contentType: builtin.contentType,
+    size: stored.size,
+    hasThumbnail: false,
+    width: builtin.width,
+    height: builtin.height,
+    displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
+  })
+}
+
 export async function uploadAndPersistAttachment(
   req: Request,
   db: Database,
@@ -324,6 +370,9 @@ export async function uploadAndPersistAttachment(
   uploaderId: string,
   fallbackContentType?: string,
 ): Promise<Response> {
+  if ((req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+    return attachBuiltinMeme(req, db, bucket, uploaderId)
+  }
   const result = await handleAttachmentUpload(req, bucket)
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
   const row = await queries.communityAttachment.createAttachment(db, {

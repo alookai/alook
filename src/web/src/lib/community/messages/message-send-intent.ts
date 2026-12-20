@@ -40,6 +40,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
         width: attachment.width,
         height: attachment.height,
         ...(attachment.existingAttachmentId ? { existingAttachmentId: attachment.existingAttachmentId } : {}),
+        ...(attachment.builtinMemeSlug ? { builtinMemeSlug: attachment.builtinMemeSlug } : {}),
         ...(attachment.sourceUrl ? { sourceUrl: attachment.sourceUrl } : {}),
         ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
       }
@@ -106,10 +107,25 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
           })
         }
+        if (upload.builtinMemeSlug) {
+          return uploadFileAsync({
+            assertActive,
+            assertCommand,
+            target,
+            file: upload.file,
+            builtinMemeSlug: upload.builtinMemeSlug,
+            width: upload.width,
+            height: upload.height,
+            ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
+          }).catch((error) => {
+            toastApiError(error, "Failed to attach file", assertUi)
+            return null
+          })
+        }
         return (async () => {
           let file = upload.file
           if (upload.sourceUrl && file.size === 0) {
-            const res = await fetch(upload.sourceUrl, { signal: assertActive?.signal })
+            const res = await fetch(upload.sourceUrl, { signal: assertCommand ? undefined : assertActive?.signal })
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
             const bytes = await res.arrayBuffer()
             if (bytes.byteLength === 0) throw new Error("Empty attachment")

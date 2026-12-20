@@ -83,10 +83,12 @@ export function AttachmentContextMenu({
       {!menuDisabled && <ContextMenuContent aria-label={`Attachment actions for ${attachmentName}`}>
         {onDownload && (
           <>
-            <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
-              <FolderOpen aria-hidden className="size-4" />
-              Open
-            </ContextMenuItem>
+            {!allowTouchMenu && (
+              <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
+                <FolderOpen aria-hidden className="size-4" />
+                Open
+              </ContextMenuItem>
+            )}
             <ContextMenuItem disabled={downloading} onClick={onDownload}>
               <Download aria-hidden className="size-4" />
               Download

@@ -106,6 +106,10 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 import { app } from "../../app"
+import {
+  cleanupOrEnqueueCommunityMedia,
+  deleteCommunityMediaObjects,
+} from "../../services/media-cleanup"
 
 const SECRET = "channels-members-secret"
 
@@ -352,5 +356,112 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     await expect(pinOwner.json()).resolves.toMatchObject({
       error: { message: "this surface does not support pinning" },
     })
+  })
+
+  it("attaches a built-in meme via JSON { builtinMemeSlug } with zero R2 put, enforces validation/access, and never deletes builtin-memes/* R2 keys", async () => {
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    mockCreateAttachment.mockResolvedValueOnce({
+      id: "att_builtin_1",
+      uploaderId: "human_1",
+      r2Key: "builtin-memes/alook-cooking.gif",
+      thumbnailR2Key: null,
+      filename: "alook-cooking.gif",
+      contentType: "image/gif",
+      size: 419646,
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+
+    const env = makeEnv()
+    const r2Put = env.COMMUNITY_MEDIA!.put as ReturnType<typeof vi.fn>
+    const r2Head = env.COMMUNITY_MEDIA!.head as ReturnType<typeof vi.fn>
+    const r2Delete = env.COMMUNITY_MEDIA!.delete as ReturnType<typeof vi.fn>
+    r2Head.mockResolvedValueOnce({ size: 419646, httpEtag: '"etag-builtin"' })
+
+    const okRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "alook-cooking" },
+      env,
+    })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({
+      id: "att_builtin_1",
+      filename: "alook-cooking.gif",
+      contentType: "image/gif",
+      size: 419646,
+      hasThumbnail: false,
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+    })
+    expect(r2Head).toHaveBeenCalledWith("builtin-memes/alook-cooking.gif")
+    expect(r2Put).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        uploaderId: "human_1",
+        r2Key: "builtin-memes/alook-cooking.gif",
+        thumbnailR2Key: null,
+        filename: "alook-cooking.gif",
+        contentType: "image/gif",
+        size: 419646,
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      }),
+    )
+
+    const invalidSlugRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "not-a-builtin" },
+      env,
+    })
+    expect(invalidSlugRes.status).toBe(400)
+
+    const invalidJsonRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad-json",
+      env,
+    })
+    expect(invalidJsonRes.status).toBe(400)
+
+    r2Head.mockResolvedValueOnce(null)
+    const missingStorageRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "alook-cooking" },
+      env,
+    })
+    expect(missingStorageRes.status).toBe(502)
+
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const missingChannelRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "alook-cooking" },
+      env,
+    })
+    expect(missingChannelRes.status).toBe(404)
+
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ serverMemberId: null }),
+    )
+    const forbiddenRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "alook-cooking" },
+      env,
+    })
+    expect(forbiddenRes.status).toBe(403)
+
+    // Deleting/cleaning media keys never deletes or enqueues shared builtin-memes/* objects.
+    await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA!, [
+      "builtin-memes/alook-cooking.gif",
+      "attachments/sha256/abc",
+    ])
+    expect(r2Delete).toHaveBeenCalledExactlyOnceWith(["attachments/sha256/abc"])
+
+    r2Delete.mockClear()
+    await cleanupOrEnqueueCommunityMedia(
+      {} as never,
+      env.COMMUNITY_MEDIA!,
+      undefined,
+      { keys: ["builtin-memes/alook-cooking.gif"], warning: { event: "test", fields: {} } },
+    )
+    expect(r2Delete).not.toHaveBeenCalled()
   })
 })

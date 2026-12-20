@@ -155,6 +155,27 @@ describe("Native DM sender", () => {
     expect(mocks.post.mock.calls.map(([body]) => body)).toEqual(Array(2).fill({ content: "file", attachments: ["att_x"], nonce: "fresh_nonce" }))
   })
 
+  it("sends built-in stickers as JSON { builtinMemeSlug } via useUploadFile without client fetch", async () => {
+    mocks.upload.mockResolvedValueOnce({ id: "att_builtin", filename: "alook-cooking.gif", contentType: "image/gif", size: 419646, width: 320, height: 320, displayMode: "sticker" })
+    mocks.post.mockResolvedValueOnce(posted("server_builtin", 12, ""))
+    const owner = await setup()
+    const receipt = owner.accept({
+      content: "",
+      attachments: [{
+        file: new File([], "alook-cooking.gif", { type: "image/gif" }),
+        previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+        builtinMemeSlug: "alook-cooking",
+        sourceUrl: "/api/community/memes/builtin/alook-cooking",
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      }],
+    })
+    expect(await owner.settle(receipt)).toMatchObject({ ok: true, message: { id: "server_builtin", seq: 12 } })
+    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ builtinMemeSlug: "alook-cooking" }))
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith({ content: "", attachments: ["att_builtin"], nonce: "fresh_nonce" })
+  })
+
   it("materializes one row after an out-of-view ACK and later base arrival", async () => {
     mocks.post.mockResolvedValueOnce(posted("server_1", 11, "out of view"))
     const owner = await setup()

@@ -165,12 +165,25 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(screen.queryByRole("menuitem", { name: "Download" })).toBeNull()
   })
 
-  it("hides the hover Save pill on touch-only mobile devices (zero occlusion at rest)", () => {
+  it("hides the hover Save pill on touch-only mobile devices, blocks iOS image drag on stickers, and opens Save to Memes on touch long-press", async () => {
     mocks.hoverCapable = false
     const view = renderCommunity(
       createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "sticker-mobile" }),
     )
     expect(view.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
+
+    const img = view.getByTestId("sticker-mobile")
+    expect(img.getAttribute("draggable")).toBe("false")
+    expect(img.className).toContain("pointer-events-none")
+    expect(img.className).toContain("select-none")
+    expect(img.className).toContain("[-webkit-user-drag:none]")
+    expect(img.className).toContain("[-webkit-touch-callout:none]")
+
+    const frame = view.container.querySelector<HTMLElement>("[data-remote-image-frame]")!
+    fireEvent.pointerDown(frame, { pointerType: "touch" })
+    fireEvent.touchStart(frame, { touches: [{ clientX: 40, clientY: 40 }] })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy(), { timeout: 1500 })
+    fireEvent.touchEnd(frame, { touches: [] })
   })
 
   it("exposes 1-click Save to Memes in ImageLightbox toolbar for mobile and desktop", async () => {
@@ -281,7 +294,9 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(view.queryByTestId(tid.lightboxSaveMeme)).toBeNull()
 
     fireEvent.contextMenu(view.getByTestId("builtin-sticker-img"), { button: 2 })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Download" })).toBeTruthy())
     expect(screen.queryByRole("menuitem", { name: /Save.*Memes/i })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: "Open" })).toBeNull()
 
     // Legacy non-canonical URL whose bytes match a built-in meme on server still settles cleanly without throwing
     mocks.apiFetch.mockResolvedValueOnce({ meme: null, deduped: true, builtin: true, builtinSlug: "alook-cooking" })

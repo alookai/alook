@@ -185,14 +185,26 @@ describe("reliability D1 queries (migration 0139)", () => {
     expect(await deleteUnboundOrphanAttachments(db, ["att-msg", "att-page", "att-meme", "att-live-shared"], cutoff)).toEqual([])
     expect(await deleteUnboundOrphanAttachments(db, [], cutoff)).toEqual([])
 
-    // att/shared-sha and att/live-thumb are still referenced by att-live-shared (main & thumbnail)
+    // att/shared-sha and att/live-thumb are still referenced by att-live-shared (main & thumbnail);
+    // protected builtin-memes/* keys are always treated as referenced and never enqueued for deletion.
     const referenced = await findReferencedAttachmentMediaKeys(db, [
       "att/shared-sha",
       "att/orphan-thumb",
       "att/unique-key",
       "att/live-thumb",
+      "builtin-memes/alook-cooking.gif",
     ])
-    expect([...referenced].sort()).toEqual(["att/live-thumb", "att/shared-sha"])
+    expect([...referenced].sort()).toEqual([
+      "att/live-thumb",
+      "att/shared-sha",
+      "builtin-memes/alook-cooking.gif",
+    ])
+    expect(
+      await enqueuePendingMediaCleanupKeys(db, ["builtin-memes/alook-cooking.gif"], {
+        lastError: "Error",
+        nowIso: oldTime,
+      }),
+    ).toBe(0)
   })
 
   it("handles Idempotency-Key claim, lease fencing, completion, release, takeover, and pruning", async () => {
