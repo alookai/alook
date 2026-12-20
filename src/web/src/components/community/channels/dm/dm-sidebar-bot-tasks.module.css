@@ -17,16 +17,16 @@
 .row {
   display: flex;
   min-height: 24px;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--dm-bot-task-gap);
-  padding: 2px var(--dm-bot-task-px);
+  padding: 3px var(--dm-bot-task-px);
   border-radius: 6px;
 }
 
 .indicator {
   display: flex;
   width: var(--dm-bot-task-leading);
-  height: 16px;
+  height: 16.5px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -45,9 +45,16 @@
   background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
 }
 
-.purpose {
+.body {
+  display: flex;
   min-width: 0;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1.5px;
+}
+
+.purpose {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -66,17 +73,36 @@
   color: var(--muted-foreground);
 }
 
-.modelIcon {
-  display: inline-grid;
-  height: 16px;
-  margin-left: -4px;
-  flex-shrink: 0;
-  place-items: center;
-  color: color-mix(in oklab, var(--foreground) 75%, transparent);
+.meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+  color: var(--muted-foreground);
 }
 
-.modelIconIdle {
-  opacity: 0.5;
+.metaIdle {
+  opacity: 0.55;
+}
+
+.metaIcon {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+
+.metaLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .showMore {

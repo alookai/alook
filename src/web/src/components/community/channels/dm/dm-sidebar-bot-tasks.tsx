@@ -3,8 +3,7 @@
 import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { modelLogoProvider, resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { resolveTaskModelDisplay } from "@/lib/community/bots/model-logo-provider"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./dm-sidebar-bot-tasks.module.css"
@@ -16,7 +15,6 @@ export function DmSidebarBotTasksFolder({
   tasks,
   expanded,
   defaultShowAll = false,
-  showModelIcon = false,
   fallbackModelProvider = null,
   fallbackModelLabel = null,
   testIds,
@@ -26,7 +24,6 @@ export function DmSidebarBotTasksFolder({
   tasks: readonly BotCloneSummary[]
   expanded: boolean
   defaultShowAll?: boolean
-  showModelIcon?: boolean
   fallbackModelProvider?: string | null
   fallbackModelLabel?: string | null
   testIds?: {
@@ -57,13 +54,11 @@ export function DmSidebarBotTasksFolder({
       <ul className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
-          const taskBackend = task.backend?.trim() || null
-          const modelProvider = showModelIcon
-            ? (taskBackend
-                ? resolveKnownRuntimeLogoProvider(taskBackend)
-                : resolveKnownRuntimeLogoProvider(modelLogoProvider(task.model ?? null, fallbackModelProvider ?? "")))
-            : null
-          const modelTitle = task.model?.trim() || (taskBackend ? runtimeLabel(taskBackend) : null) || fallbackModelLabel || undefined
+          const { modelProvider, displayModelLabel, modelTitle } = resolveTaskModelDisplay(
+            task,
+            fallbackModelProvider,
+            fallbackModelLabel,
+          )
           return (
             <li
               key={task.id}
@@ -104,26 +99,40 @@ export function DmSidebarBotTasksFolder({
                 )}
               </span>
               <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
-              <span
-                data-slot="dm-bot-tasks-purpose"
-                className={cn(
-                  styles.purpose,
-                  working ? styles.purposeWorking : styles.purposeIdle,
-                )}
-              >
-                {task.purpose}
-              </span>
-              {modelProvider && (
+              <div className={styles.body}>
                 <span
-                  data-slot="dm-bot-task-model-icon"
-                  data-provider={modelProvider}
-                  title={modelTitle}
-                  aria-hidden="true"
-                  className={cn(styles.modelIcon, !working && styles.modelIconIdle, "w-7 sm:w-6")}
+                  data-slot="dm-bot-tasks-purpose"
+                  className={cn(
+                    styles.purpose,
+                    working ? styles.purposeWorking : styles.purposeIdle,
+                  )}
                 >
-                  <ProviderLogo provider={modelProvider} className="size-3.5 shrink-0" />
+                  {task.purpose}
                 </span>
-              )}
+                {(modelProvider || displayModelLabel) && (
+                  <span
+                    data-slot="dm-bot-task-meta"
+                    title={modelTitle}
+                    className={cn(styles.meta, !working && styles.metaIdle)}
+                  >
+                    {modelProvider && (
+                      <span
+                        data-slot="dm-bot-task-model-icon"
+                        data-provider={modelProvider}
+                        aria-hidden="true"
+                        className={styles.metaIcon}
+                      >
+                        <ProviderLogo provider={modelProvider} className="size-3 shrink-0" />
+                      </span>
+                    )}
+                    {displayModelLabel && (
+                      <span data-slot="dm-bot-task-model-label" className={styles.metaLabel}>
+                        {displayModelLabel}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
             </li>
           )
         })}

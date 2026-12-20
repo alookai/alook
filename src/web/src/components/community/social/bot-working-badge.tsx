@@ -3,7 +3,7 @@
 import type { BotCloneSummary } from "@alook/shared"
 import { ChevronRight } from "@/components/icons/lucide"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { useBotWorkingBadgeState, useCachedOwnedBotModelMeta } from "@/hooks/community/use-bot-clones"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
@@ -18,6 +18,8 @@ export type BotWorkingBadgeViewProps = {
   statusLabel?: string
   tasks: readonly BotCloneSummary[]
   ownedByViewer: boolean
+  fallbackModelProvider?: string | null
+  fallbackModelLabel?: string | null
   nowMs?: number
   interactive?: boolean
   compact?: boolean
@@ -34,6 +36,8 @@ export function BotWorkingBadgeView({
   statusLabel = "Working",
   tasks,
   ownedByViewer,
+  fallbackModelProvider = null,
+  fallbackModelLabel = null,
   nowMs,
   interactive: allowInteractive = true,
   compact = false,
@@ -168,6 +172,8 @@ export function BotWorkingBadgeView({
         <BotParallelTasksList
           tasks={tasks}
           nowMs={nowMs}
+          fallbackModelProvider={fallbackModelProvider}
+          fallbackModelLabel={fallbackModelLabel}
           compact
           viewportClassName="max-h-64"
         />
@@ -195,7 +201,8 @@ export function BotWorkingBadge({
   align?: "start" | "center" | "end"
   className?: string
 }) {
-  const { isWorking, statusEmoji, statusLabel, ownedByViewer, tasks } = useBotWorkingBadgeState(userId, viewerUserId)
+  const { isWorking, statusEmoji, statusLabel, ownedByViewer, tasks, botRuntime } = useBotWorkingBadgeState(userId, viewerUserId)
+  const botModelMeta = useCachedOwnedBotModelMeta(ownedByViewer && tasks.length > 0 ? userId : null, botRuntime)
   if (!userId || !isWorking) return null
   return (
     <BotWorkingBadgeView
@@ -206,6 +213,8 @@ export function BotWorkingBadge({
       statusLabel={statusLabel}
       tasks={tasks}
       ownedByViewer={ownedByViewer}
+      fallbackModelProvider={botModelMeta.modelProvider}
+      fallbackModelLabel={botModelMeta.modelLabel}
       interactive={interactive}
       compact={compact}
       side={side}

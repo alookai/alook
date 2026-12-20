@@ -1,3 +1,8 @@
+import { formatModelLabel } from "@alook/shared"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+
+const SNAPSHOT_DATE_SUFFIX_RE = /-\d{8}$/
+
 const KNOWN_PROVIDER_LOGOS = new Set([
   "claude",
   "openai",
@@ -41,4 +46,37 @@ export function resolveKnownRuntimeLogoProvider(
 ): string | null {
   const normalized = runtime?.trim().toLowerCase() ?? ""
   return hasKnownProviderLogo(normalized) ? normalized : null
+}
+
+export function formatSessionModelLabel(
+  runtime: string | null | undefined,
+  model: string | null | undefined,
+): string | null {
+  const normalizedRuntime = runtime?.trim().toLowerCase() || null
+  const formatted = formatModelLabel(normalizedRuntime, model ?? null)
+  if (formatted) {
+    const stripped = formatted.replace(SNAPSHOT_DATE_SUFFIX_RE, "")
+    return stripped || formatted
+  }
+  return normalizedRuntime ? runtimeLabel(normalizedRuntime) : null
+}
+
+export function resolveTaskModelDisplay(
+  task: { backend?: string | null; model?: string | null },
+  fallbackModelProvider?: string | null,
+  fallbackModelLabel?: string | null,
+): { modelProvider: string | null; displayModelLabel: string | null; modelTitle: string | undefined } {
+  const taskBackend = task.backend?.trim() || null
+  const rawTaskModel = task.model?.trim() || null
+  const modelProvider = taskBackend
+    ? resolveKnownRuntimeLogoProvider(taskBackend)
+    : resolveKnownRuntimeLogoProvider(modelLogoProvider(rawTaskModel, fallbackModelProvider ?? ""))
+  const effectiveRuntime = taskBackend ?? modelProvider ?? fallbackModelProvider ?? null
+  const displayModelLabel = rawTaskModel
+    ? formatSessionModelLabel(effectiveRuntime, rawTaskModel)
+    : (taskBackend
+        ? formatSessionModelLabel(taskBackend, null)
+        : formatSessionModelLabel(fallbackModelProvider, fallbackModelLabel))
+  const modelTitle = rawTaskModel || (taskBackend ? runtimeLabel(taskBackend) : null) || fallbackModelLabel || undefined
+  return { modelProvider, displayModelLabel, modelTitle }
 }

@@ -1199,7 +1199,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")
   })
 
-  it("resolves bot, parallel task, and Workbench Agent Runtime icons, aligns right-column slots with isolated collapse toggle, and keeps DmSidebarBotTasksFolder untouched by default", async () => {
+  it("resolves line-2 bot, parallel task, and Workbench Agent Runtime icons + compact model names, aligns right-edge toggle/count axis, and unifies DmSidebarBotTasksFolder", async () => {
     const { DmSidebarBotTasksFolder } = await import("@/components/community/channels/dm/dm-sidebar-bot-tasks")
     const observed = {
       agentId: "bot-observed",
@@ -1232,7 +1232,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           makeTask({ id: "task-fallback", purpose: "Task inheriting bot label", status: "working", model: null }),
         ] }],
         ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [
-          makeTask({ id: "task-codex-1", purpose: "Codex sub-task", status: "working", model: "gpt-5.4" }),
+          makeTask({ id: "task-codex-1", purpose: "Codex sub-task", status: "working", backend: "codex-cli", model: "gpt-5.4" }),
         ] }],
         ["bot-preview", { botId: "bot-preview", machineId: "m1", online: true, state: "working", clones: [] }],
         ["bot-unknown", { botId: "bot-unknown", machineId: "m1", online: true, state: "working", clones: [] }],
@@ -1267,85 +1267,91 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(popover.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
     expect(popover.querySelector('[data-slot="active-sessions-main-row"]')).toBeNull()
 
-    // Agy bot running Gemini renders AntigravityLogo in right-column w-7 sm:w-6 slot with concrete model tooltip
+    // Agy bot renders AntigravityLogo + model label + task count on line 2 inside active-sessions-bot-meta
     const agyGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-observed"))
-    const agyBotIcon = agyGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')
+    const agyBotMeta = agyGroup.querySelector('[data-slot="active-sessions-bot-meta"]')
+    const agyBotIcon = agyBotMeta?.querySelector('[data-slot="active-sessions-model-icon"]')
     expect(agyBotIcon).toHaveAttribute("data-provider", "agy")
-    expect(agyBotIcon).toHaveAttribute("title", "Gemini Neon (High)")
     expect(agyBotIcon?.querySelector('svg[data-provider-logo="antigravity"]')).not.toBeNull()
-    expect(agyBotIcon?.className).toContain("w-7")
-    expect(agyBotIcon?.className).toContain("sm:w-6")
+    expect(agyBotMeta?.querySelector('[data-slot="active-sessions-bot-model"]')).toHaveTextContent("Gemini Neon (High)")
     expect(agyGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("2 tasks")
 
-    // Codex bot with 1 sub-task renders CodexLogo & singular "1 task"
+    // Codex bot with 1 sub-task renders CodexLogo + gpt-5.4 & singular "1 task"
     const codexGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-stale"))
-    const codexBotIcon = codexGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')
+    const codexBotIcon = codexGroup.querySelector('[data-slot="active-sessions-bot-meta"] [data-slot="active-sessions-model-icon"]')
     expect(codexBotIcon).toHaveAttribute("data-provider", "codex-cli")
     expect(codexBotIcon?.querySelector('svg[data-provider-logo="codex"]')).not.toBeNull()
+    expect(codexGroup.querySelector('[data-slot="active-sessions-bot-model"]')).toHaveTextContent("gpt-5.4")
     expect(codexGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
 
-    // Bot with 0 sub-tasks omits subline and collapse toggle cleanly
+    // Solo bot with 0 sub-tasks renders line-2 model meta cleanly while omitting task count and collapse toggle
     const previewGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-preview"))
+    expect(previewGroup.querySelector('[data-slot="active-sessions-bot-model"]')).toHaveTextContent("Cursor")
     expect(previewGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toBeNull()
     expect(previewGroup.querySelector('[data-slot="dm-bot-tasks-toggle"]')).toBeNull()
 
-    // Unknown runtime omits icon cleanly
+    // Unknown runtime omits icon cleanly while preserving fallback runtime label
     const unknownGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-unknown"))
     expect(unknownGroup.querySelector('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]')).toBeNull()
+    expect(unknownGroup.querySelector('[data-slot="active-sessions-bot-model"]')).toHaveTextContent("unknown-runtime")
 
-    // Isolated sibling collapse toggle (non-nested button with mobile 44x44 ::after inset) does NOT trigger onOpenBot
-    // Main overlay button exposes the concrete model tooltip cleanly (reachable over pointer-events-none icon)
+    // Isolated sibling collapse toggle (non-nested button with mobile 44x44 ::after inset) aligns on right edge & does NOT trigger onOpenBot
     const botRowBtn = getByTestId(tid.serverRailActiveSessionsBotRow("bot-observed"))
     const botToggleBtn = getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-observed"))
     expect(botRowBtn).toHaveAttribute("title", "Gemini Neon (High)")
     expect(botRowBtn.contains(botToggleBtn)).toBe(false)
-    expect(botToggleBtn.className).toContain("max-sm:after:-inset-1.5")
-    expect(agyBotIcon?.parentElement?.className).toContain("pointer-events-none")
+    expect(botToggleBtn.className).toContain("max-sm:after:-inset-2")
+    expect(botToggleBtn.className).toContain("sm:size-6")
     fireEvent.click(botToggleBtn)
     expect(onOpenBot).not.toHaveBeenCalled()
     expect(botToggleBtn).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(botToggleBtn)
     expect(botToggleBtn).toHaveAttribute("aria-expanded", "true")
 
-    // Sub-tasks inherit parent Agent Runtime logo (agy -> AntigravityLogo) while keeping concrete model tooltip
-    const explicitTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-explicit")).querySelector('[data-slot="dm-bot-task-model-icon"]')
-    const fallbackTaskIcon = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-fallback")).querySelector('[data-slot="dm-bot-task-model-icon"]')
-    expect(explicitTaskIcon).toHaveAttribute("data-provider", "agy")
-    expect(explicitTaskIcon).toHaveAttribute("title", "claude-sonnet-4-6")
-    expect(fallbackTaskIcon).toHaveAttribute("data-provider", "agy")
-    expect(fallbackTaskIcon).toHaveAttribute("title", "Gemini Neon (High)")
-    expect(explicitTaskIcon?.className).toContain("w-7")
-    expect(explicitTaskIcon?.className).toContain("sm:w-6")
+    // Sub-tasks render line-2 [ProviderLogo] <modelLabel> with full raw model tooltip on dm-bot-task-meta
+    const explicitTaskRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-explicit"))
+    const fallbackTaskRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-fallback"))
+    expect(explicitTaskRow.querySelector('[data-slot="dm-bot-task-model-icon"]')).toHaveAttribute("data-provider", "agy")
+    expect(explicitTaskRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("claude-sonnet-4-6")
+    expect(explicitTaskRow.querySelector('[data-slot="dm-bot-task-meta"]')).toHaveAttribute("title", "claude-sonnet-4-6")
+    expect(fallbackTaskRow.querySelector('[data-slot="dm-bot-task-model-icon"]')).toHaveAttribute("data-provider", "agy")
+    expect(fallbackTaskRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("Gemini Neon (High)")
+    expect(fallbackTaskRow.querySelector('[data-slot="dm-bot-task-meta"]')).toHaveAttribute("title", "Gemini Neon (High)")
 
-    // Workbench threads render Agent Runtime logos (codex-cli -> CodexLogo, agy -> AntigravityLogo)
-    const codexThreadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-codex")).querySelector('[data-slot="active-sessions-model-icon"]')
-    expect(codexThreadIcon).toHaveAttribute("data-provider", "codex-cli")
-    expect(codexThreadIcon?.className).toContain("w-7")
-    expect(codexThreadIcon?.className).toContain("sm:w-6")
-    const agyThreadIcon = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-agy")).querySelector('[data-slot="active-sessions-model-icon"]')
-    expect(agyThreadIcon).toHaveAttribute("data-provider", "agy")
+    // Workbench threads render line-2 Agent Runtime logos + compact model labels with full raw title on button
+    const codexThreadRow = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-codex"))
+    expect(codexThreadRow).toHaveAttribute("title", "gpt-5.4")
+    expect(codexThreadRow.querySelector('[data-slot="active-sessions-thread-meta"] [data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "codex-cli")
+    expect(codexThreadRow.querySelector('[data-slot="active-sessions-thread-model"]')).toHaveTextContent("gpt-5.4")
+    const agyThreadRow = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-agy"))
+    expect(agyThreadRow.querySelector('[data-slot="active-sessions-thread-meta"] [data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "agy")
+    expect(agyThreadRow.querySelector('[data-slot="active-sessions-thread-model"]')).toHaveTextContent("Gemini Neon (High)")
     expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
 
     const projectCount = popover.querySelector('[data-slot="active-sessions-project-count"]')
     expect(projectCount?.className).toContain("w-7")
     expect(projectCount?.className).toContain("sm:w-6")
 
-    // Clicking the overlay button (including pointer pass-through from the icon region) navigates to Bot DM
+    // Clicking the overlay button navigates to Bot DM
     fireEvent.click(botRowBtn)
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-observed")
     unmount()
 
+    // DmSidebarBotTasksFolder uses the same unified line-2 task meta layout
     const dmRender = render(
       <DmSidebarBotTasksFolder
         botId="bot-observed"
-        tasks={[makeTask({ id: "dm-task-1", purpose: "Quiet DM sidebar task", status: "working", model: "claude-opus-4-6" })]}
+        tasks={[makeTask({ id: "dm-task-1", purpose: "Unified DM sidebar task", status: "working", backend: "claude", model: "claude-opus-4-6" })]}
         expanded
+        fallbackModelProvider="agy"
+        fallbackModelLabel="gemini-4-neon"
       />,
     )
-    expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-icon"]')).toBeNull()
+    expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-icon"]')).toHaveAttribute("data-provider", "claude")
+    expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("opus-4-6")
   })
 
-  it("resolves clone backend icons with strict backend precedence, legacy daemon model fallback, and backend-label hover titles", async () => {
+  it("resolves clone backend icons with strict backend precedence, legacy daemon model fallback, and compact formatted labels + raw hover titles", async () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [
         { id: "bot-parent-agy", isActive: true, runtime: "agy", modelName: "Gemini Neon (High)" },
@@ -1377,26 +1383,33 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-parent-agy"))).toBeInTheDocument()
     })
 
-    const iconFor = (taskId: string) =>
-      getByTestId(tid.serverRailActiveSessionsBotTasksRow(taskId)).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    const rowFor = (taskId: string) => getByTestId(tid.serverRailActiveSessionsBotTasksRow(taskId))
+    const iconFor = (taskId: string) => rowFor(taskId).querySelector('[data-slot="dm-bot-task-model-icon"]')
+    const metaFor = (taskId: string) => rowFor(taskId).querySelector('[data-slot="dm-bot-task-meta"]')
+    const labelFor = (taskId: string) => rowFor(taskId).querySelector('[data-slot="dm-bot-task-model-label"]')
 
-    // a) agy parent + claude clone (working & idle) -> Claude logo
+    // a) agy parent + claude task (working & idle) -> Claude logo + stripped sonnet-4-5 + raw title
     expect(iconFor("t-claude-work")).toHaveAttribute("data-provider", "claude")
-    expect(iconFor("t-claude-work")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+    expect(labelFor("t-claude-work")).toHaveTextContent("sonnet-4-5")
+    expect(metaFor("t-claude-work")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
     expect(iconFor("t-claude-idle")).toHaveAttribute("data-provider", "claude")
-    expect(iconFor("t-claude-idle")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+    expect(labelFor("t-claude-idle")).toHaveTextContent("sonnet-4-5")
+    expect(metaFor("t-claude-idle")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
 
-    // b) agy parent + agy clone running claude-sonnet-4-5 -> agy logo (strict backend precedence)
+    // b) agy parent + agy task running claude-sonnet-4-5 -> agy logo (strict backend precedence)
     expect(iconFor("t-agy-sonnet")).toHaveAttribute("data-provider", "agy")
-    expect(iconFor("t-agy-sonnet")).toHaveAttribute("title", "claude-sonnet-4-5")
+    expect(labelFor("t-agy-sonnet")).toHaveTextContent("claude-sonnet-4-5")
+    expect(metaFor("t-agy-sonnet")).toHaveAttribute("title", "claude-sonnet-4-5")
 
-    // c) legacy daemon clone (no backend, claude model) -> Claude logo via model fallback
+    // c) legacy task (no backend, claude model) -> Claude logo via model fallback + stripped sonnet-4-5
     expect(iconFor("t-legacy-claude")).toHaveAttribute("data-provider", "claude")
-    expect(iconFor("t-legacy-claude")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+    expect(labelFor("t-legacy-claude")).toHaveTextContent("sonnet-4-5")
+    expect(metaFor("t-legacy-claude")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
 
-    // d) clone with backend: "claude" and model: null -> hover title uses runtimeLabel("claude"), not parent AGY model
+    // d) task with backend: "claude" and model: null -> runtimeLabel("claude"), not parent AGY model
     expect(iconFor("t-claude-no-model")).toHaveAttribute("data-provider", "claude")
-    expect(iconFor("t-claude-no-model")).toHaveAttribute("title", "Claude")
+    expect(labelFor("t-claude-no-model")).toHaveTextContent("Claude")
+    expect(metaFor("t-claude-no-model")).toHaveAttribute("title", "Claude")
   })
 
   it("renders working clones above idle clones with idle dot + dimmed icon, shows idle-clone-only bots cleanly, and keeps counter strictly running-only", async () => {
@@ -1455,8 +1468,8 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     const idleRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-idle"))
     expect(workRow.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
     expect(idleRow.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
-    expect(workRow.querySelector('[data-slot="dm-bot-task-model-icon"]')?.className).not.toContain("modelIconIdle")
-    expect(idleRow.querySelector('[data-slot="dm-bot-task-model-icon"]')?.className).toContain("modelIconIdle")
+    expect(workRow.querySelector('[data-slot="dm-bot-task-meta"]')?.className).not.toContain("metaIdle")
+    expect(idleRow.querySelector('[data-slot="dm-bot-task-meta"]')?.className).toContain("metaIdle")
 
     // Idle-clone-only bot Maia renders 1 task subline, toggle, icon, idle row, and opens Bot DM on row click
     const maiaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))

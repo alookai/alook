@@ -14,6 +14,7 @@ import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
+import { formatSessionModelLabel } from "@/lib/community/bots/model-logo-provider"
 import { dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
 import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
@@ -35,17 +36,16 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
   </div>
 )
 
-function SessionModelIcon({ provider, label }: { provider?: string | null; label?: string | null }) {
+function InlineModelIcon({ provider }: { provider?: string | null }) {
   if (!provider) return null
   return (
     <span
       data-slot="active-sessions-model-icon"
       data-provider={provider}
-      title={label ?? undefined}
       aria-hidden="true"
-      className="inline-grid h-4 w-7 shrink-0 place-items-center text-foreground/75 sm:w-6"
+      className="inline-flex size-3 shrink-0 items-center justify-center text-foreground/75"
     >
-      <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
+      <ProviderLogo provider={provider} className="size-3 shrink-0" />
     </span>
   )
 }
@@ -73,6 +73,8 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                   const key = `bot:${group.botId}`
                   const isExpanded = !collapsed.has(key)
                   const folderId = tid.serverRailActiveSessionsBotTasksFolder(group.botId)
+                  const displayModel = formatSessionModelLabel(group.modelProvider, group.modelLabel)
+                  const showMetaLine = Boolean(group.modelProvider || displayModel || hasTasks)
                   return (
                     <li key={group.botId} data-testid={tid.serverRailActiveSessionsBotGroup(group.botId)} className="flex min-w-0 flex-col">
                       <div
@@ -92,31 +94,44 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                         </span>
                         <div className="pointer-events-none relative z-10 ml-3 min-w-0 flex-1 text-left">
                           <div className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</div>
-                          {hasTasks && (
-                            <div data-slot="active-sessions-bot-task-count" className="mt-0.5 truncate text-xs leading-tight text-muted-foreground tabular-nums">
-                              {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
+                          {showMetaLine && (
+                            <div
+                              data-slot="active-sessions-bot-meta"
+                              className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground"
+                            >
+                              <InlineModelIcon provider={group.modelProvider} />
+                              {displayModel && (
+                                <span data-slot="active-sessions-bot-model" className="min-w-0 truncate font-mono">
+                                  {displayModel}
+                                </span>
+                              )}
+                              {(group.modelProvider || displayModel) && hasTasks && (
+                                <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">·</span>
+                              )}
+                              {hasTasks && (
+                                <span data-slot="active-sessions-bot-task-count" className="shrink-0 tabular-nums">
+                                  {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
-                        <span className="pointer-events-none relative z-10 ml-2 flex shrink-0 items-center gap-1.5 sm:gap-1">
-                          {hasTasks && (
-                            <IconButton
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              data-slot="dm-bot-tasks-toggle"
-                              data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
-                              tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
-                              aria-expanded={isExpanded}
-                              aria-controls={isExpanded ? folderId : undefined}
-                              className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-1.5 sm:size-6"
-                              onClick={(e) => { e.stopPropagation(); toggle(key) }}
-                            >
-                              <ChevronRight className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isExpanded && "rotate-90")} />
-                            </IconButton>
-                          )}
-                          <SessionModelIcon provider={group.modelProvider} label={group.modelLabel} />
-                        </span>
+                        {hasTasks && (
+                          <IconButton
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            data-slot="dm-bot-tasks-toggle"
+                            data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
+                            tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
+                            aria-expanded={isExpanded}
+                            aria-controls={isExpanded ? folderId : undefined}
+                            className="relative z-10 ml-2 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
+                            onClick={(e) => { e.stopPropagation(); toggle(key) }}
+                          >
+                            <ChevronRight className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isExpanded && "rotate-90")} />
+                          </IconButton>
+                        )}
                       </div>
                       {hasTasks && (
                         <DmSidebarBotTasksFolder
@@ -124,7 +139,6 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           tasks={group.tasks}
                           expanded={isExpanded}
                           defaultShowAll
-                          showModelIcon
                           fallbackModelProvider={group.modelProvider}
                           fallbackModelLabel={group.modelLabel}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
@@ -167,17 +181,37 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           <span data-slot="active-sessions-project-count" className="inline-grid w-7 shrink-0 place-items-center font-mono text-xs text-muted-foreground/65 tabular-nums sm:w-6">{project.threads.length}</span>
                         </span>
                       </button>
-                      {!isCollapsed && project.threads.map((thread, index) => (
-                        <div key={thread.channelId} data-slot="active-sessions-wb-thread-wrap" data-first={index === 0 ? "true" : undefined} data-last={index === project.threads.length - 1 ? "true" : undefined} className="relative pb-0.5 pl-5.5">
-                          <button type="button" data-slot="active-sessions-thread-row" data-testid={tid.serverRailActiveSessionsThreadRow(thread.channelId)} onClick={() => openThread(thread.channelId)} className="flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-                            <span data-slot="active-sessions-thread-bars" className="flex size-3.5 shrink-0 items-center justify-center">
-                              <WorkRunningBars size="sm" align="center" />
-                            </span>
-                            <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
-                            <SessionModelIcon provider={thread.modelProvider} label={thread.modelLabel} />
-                          </button>
-                        </div>
-                      ))}
+                      {!isCollapsed && project.threads.map((thread, index) => {
+                        const displayThreadModel = formatSessionModelLabel(thread.modelProvider, thread.modelLabel)
+                        const showThreadMeta = Boolean(thread.modelProvider || displayThreadModel)
+                        return (
+                          <div key={thread.channelId} data-slot="active-sessions-wb-thread-wrap" data-first={index === 0 ? "true" : undefined} data-last={index === project.threads.length - 1 ? "true" : undefined} className="relative pb-0.5 pl-5.5">
+                            <button
+                              type="button"
+                              data-slot="active-sessions-thread-row"
+                              data-testid={tid.serverRailActiveSessionsThreadRow(thread.channelId)}
+                              title={thread.modelLabel ?? undefined}
+                              onClick={() => openThread(thread.channelId)}
+                              className="flex min-h-7.5 w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                              <span data-slot="active-sessions-thread-bars" className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+                                <WorkRunningBars size="sm" align="center" />
+                              </span>
+                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
+                                {showThreadMeta && (
+                                  <span data-slot="active-sessions-thread-meta" className="flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground">
+                                    <InlineModelIcon provider={thread.modelProvider} />
+                                    {displayThreadModel && (
+                                      <span data-slot="active-sessions-thread-model" className="min-w-0 truncate font-mono">{displayThreadModel}</span>
+                                    )}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          </div>
+                        )
+                      })}
                     </li>
                   )
                 })}

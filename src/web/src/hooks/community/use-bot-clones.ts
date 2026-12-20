@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
 import type { BotCloneSummary, OwnedBotRuntimeEntry } from "@alook/shared"
@@ -9,7 +10,10 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState, isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
+import type { BotsResourceResponse } from "@/lib/community/bots/bots"
+import { resolveOwnedBotSessionModelMeta } from "@/lib/community/rail/active-sessions-model"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { communityKeys } from "@/lib/query-keys"
 
 const EMPTY_BOT_CLONES: readonly BotCloneSummary[] = Object.freeze([])
 
@@ -36,6 +40,7 @@ export function useBotWorkingBadgeState(
   ownedByViewer: boolean
   activeTaskCount: number
   tasks: readonly BotCloneSummary[]
+  botRuntime: string | null
 } {
   const registry = useOptionalCommunityDbRegistry()
   const profile = useCanonicalCommunityProfile(userId)
@@ -58,6 +63,7 @@ export function useBotWorkingBadgeState(
       ownedByViewer: false,
       activeTaskCount: 0,
       tasks: EMPTY_BOT_CLONES,
+      botRuntime: null,
     }
   }
 
@@ -77,7 +83,33 @@ export function useBotWorkingBadgeState(
     ownedByViewer,
     activeTaskCount,
     tasks,
+    botRuntime: profile?.botRuntime ?? null,
   }
+}
+
+export function useCachedOwnedBotModelMeta(
+  botId: string | null | undefined,
+  fallbackRuntime?: string | null,
+): { modelProvider: string | null; modelLabel: string | null } {
+  const queryClient = useContext(QueryClientContext)
+  const bots = useSyncExternalStore(
+    useCallback(
+      (onStoreChange) => {
+        if (!queryClient || !botId) return () => {}
+        const botsKey = communityKeys.bots()[0]
+        return queryClient.getQueryCache().subscribe((event) => {
+          if (event.query.queryKey[0] === botsKey) onStoreChange()
+        })
+      },
+      [botId, queryClient],
+    ),
+    () => (queryClient && botId ? queryClient.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots : undefined),
+    () => undefined,
+  )
+  return useMemo(() => {
+    const ownedBot = botId ? bots?.find((entry) => entry.id === botId) : undefined
+    return resolveOwnedBotSessionModelMeta(ownedBot, fallbackRuntime)
+  }, [botId, bots, fallbackRuntime])
 }
 
 export function useParallelTaskClockMs(active: boolean): number {

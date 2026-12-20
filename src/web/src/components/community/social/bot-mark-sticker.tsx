@@ -3,8 +3,9 @@
 import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { Bookmark, CircleStop, LoaderCircle } from "@/components/icons/lucide"
-import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
+import { useCanonicalBotClones, useCachedOwnedBotModelMeta } from "@/hooks/community/use-bot-clones"
 import { useBotMarks } from "@/hooks/community/use-bot-marks"
+import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
@@ -38,11 +39,15 @@ type BotMarkStickerProps = {
 export function BotMarkSticker(props: BotMarkStickerProps) {
   const marks = useBotMarks(props.botId)
   const parallelTasks = useCanonicalBotClones(props.botId)
+  const profile = useCanonicalCommunityProfile(props.botId)
+  const botModelMeta = useCachedOwnedBotModelMeta(parallelTasks.length > 0 ? props.botId : null, profile?.botRuntime)
   return (
     <BotMarkStickerView
       {...props}
       marks={marks.marks}
       parallelTasks={parallelTasks}
+      fallbackModelProvider={botModelMeta.modelProvider}
+      fallbackModelLabel={botModelMeta.modelLabel}
       isLoading={marks.isLoading}
       isError={marks.isError}
       isNotFound={marks.isNotFound}
@@ -63,6 +68,8 @@ export function BotMarkStickerView({
   onStop,
   marks,
   parallelTasks,
+  fallbackModelProvider = null,
+  fallbackModelLabel = null,
   nowMs,
   isLoading,
   isError,
@@ -74,6 +81,8 @@ export function BotMarkStickerView({
   botId?: string
   marks: ReturnType<typeof useBotMarks>["marks"]
   parallelTasks?: readonly BotCloneSummary[]
+  fallbackModelProvider?: string | null
+  fallbackModelLabel?: string | null
   nowMs?: number
   isLoading: boolean
   isError: boolean
@@ -329,6 +338,8 @@ export function BotMarkStickerView({
             <BotParallelTasksList
               tasks={orderedTasks}
               nowMs={nowMs}
+              fallbackModelProvider={fallbackModelProvider}
+              fallbackModelLabel={fallbackModelLabel}
               emptyLabel="No parallel tasks"
               emptyDescription={active ? "Working on its current task." : "Ready when you are."}
               className={styles.bodySurface}

@@ -88,6 +88,27 @@ const resolveModelMeta = (model: string | null | undefined, runtime: string | nu
   modelLabel: model?.trim() || (runtime ? runtimeLabel(runtime) : null),
 })
 
+export function resolveOwnedBotSessionModelMeta(
+  bot: OwnedBotSessionInput | null | undefined,
+  fallbackRuntime?: string | null,
+): { modelProvider: string | null; modelLabel: string | null } {
+  const botRuntime = bot?.runtime ?? fallbackRuntime ?? null
+  const observedModel = bot?.machineId && bot.runtime && bot.runtimeConfigRevision !== undefined
+    ? currentModelObservation(
+        {
+          id: bot.id,
+          machineId: bot.machineId,
+          runtime: bot.runtime,
+          runtimeConfigRevision: bot.runtimeConfigRevision,
+          modelName: bot.modelName ?? null,
+          ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
+        },
+        bot.modelObservation,
+      )?.model
+    : undefined
+  return resolveModelMeta(observedModel ?? bot?.modelName ?? null, botRuntime)
+}
+
 const countWorkingTasks = (tasks: readonly BotCloneSummary[]): number =>
   tasks.reduce((sum, task) => sum + Number(task.status === "working"), 0)
 
@@ -117,28 +138,13 @@ export function buildActiveSessionsSnapshot(input: {
     if (!isWorking && tasks.length === 0) continue
 
     const profile = input.profilesByUserId.get(bot.id)
-    const botRuntime = bot.runtime ?? profile?.botRuntime ?? null
-    const observedModel = bot.machineId && bot.runtime && bot.runtimeConfigRevision !== undefined
-      ? currentModelObservation(
-          {
-            id: bot.id,
-            machineId: bot.machineId,
-            runtime: bot.runtime,
-            runtimeConfigRevision: bot.runtimeConfigRevision,
-            modelName: bot.modelName ?? null,
-            ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
-          },
-          bot.modelObservation,
-        )?.model
-      : undefined
-    const activeModel = observedModel ?? bot.modelName ?? null
     total += countWorkingTasks(tasks) + Number(isWorking)
     botGroups.push({
       botId: bot.id,
       name: profile?.name?.trim() || "Bot",
       avatar: profile?.avatar ?? null,
       isWorking,
-      ...resolveModelMeta(activeModel, botRuntime),
+      ...resolveOwnedBotSessionModelMeta(bot, profile?.botRuntime),
       tasks,
     })
   }

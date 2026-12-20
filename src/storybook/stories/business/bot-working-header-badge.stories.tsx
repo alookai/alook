@@ -4,6 +4,8 @@ import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CommunityPreviewNavigation } from "../../../web/src/components/community/shell/community-preview-navigation"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
+import { communityKeys } from "../../../web/src/lib/query-keys"
+import type { BotsResourceResponse } from "../../../web/src/lib/community/bots/bots"
 import { CommunityPreviewProfileOwner } from "../../../web/src/stores/community/profile-preview"
 import { Message } from "../../../web/src/components/community/messages/message"
 import { DmSidebar } from "../../../web/src/components/community/channels/dm/dm-sidebar"
@@ -26,15 +28,17 @@ const SAMPLE_PARALLEL_TASKS = [
     status: "working" as const,
     createdAt: minsAgo(6),
     workingSince: minsAgo(4),
-    model: null,
+    backend: "claude",
+    model: "claude-sonnet-4-5-20250929",
   },
   {
     id: "c_1122334455667788",
-    purpose: "Verify WS-DO owner-only clone isolation & auth hydration",
+    purpose: "Verify owner-only parallel task isolation & auth hydration",
     status: "working" as const,
     createdAt: minsAgo(4),
     workingSince: minsAgo(2),
-    model: null,
+    backend: "agy",
+    model: "gemini-4-neon",
   },
   {
     id: "c_2233445566778899",
@@ -42,7 +46,8 @@ const SAMPLE_PARALLEL_TASKS = [
     status: "working" as const,
     createdAt: minsAgo(2),
     workingSince: minsAgo(1),
-    model: null,
+    backend: "codex-cli",
+    model: "gpt-5.4",
   },
   {
     id: "c_fedcba9876543210",
@@ -58,7 +63,8 @@ const SAMPLE_PARALLEL_TASKS = [
     status: "idle" as const,
     createdAt: minsAgo(38),
     workingSince: null,
-    model: null,
+    backend: "claude",
+    model: "claude-opus-4-6",
   },
   {
     id: "c_4455667788990011",
@@ -336,6 +342,13 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
 function SeedBotClones({ children }: { children: ReactNode }) {
   const registry = useOptionalCommunityDbRegistry()
   useEffect(() => {
+    registry?.queryClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+      bots: [
+        { id: "bot_evan", machineId: "m_story", runtime: "agy", modelName: "gemini-4-neon", reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
+        { id: "bot_no_emoji", machineId: "m_story", runtime: "codex-cli", modelName: "gpt-5.4", reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
+        { id: "bot_idle", machineId: "m_story", runtime: "codex-cli", modelName: "gpt-5.4", reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
+      ],
+    })
     registry?.runtime.ws.actions.applyBotRuntimeSnapshot([
       { botId: "bot_evan", machineId: "m_story", online: true, state: "working", clones: SAMPLE_PARALLEL_TASKS },
       { botId: "bot_no_emoji", machineId: "m_story", online: true, state: "working", clones: NO_EMOJI_BOT_TASKS },
@@ -377,6 +390,8 @@ const meta = {
     statusLabel: "Thinking",
     tasks: SAMPLE_PARALLEL_TASKS,
     ownedByViewer: true,
+    fallbackModelProvider: "agy",
+    fallbackModelLabel: "gemini-4-neon",
     nowMs: SHOWCASE_NOW_MS,
   },
 } satisfies Meta<typeof BotWorkingBadgeView>
@@ -407,7 +422,9 @@ export const ParallelTasksListSpecimen: Story = {
   render: () => (
     <div className="max-w-sm overflow-hidden rounded-2xl bg-popover shadow-(--e2) ring-1 ring-foreground/10">
       <BotParallelTasksList
-        tasks={SAMPLE_PARALLEL_TASKS.slice(0, 3)}
+        tasks={SAMPLE_PARALLEL_TASKS.slice(0, 5)}
+        fallbackModelProvider="agy"
+        fallbackModelLabel="gemini-4-neon"
         nowMs={SHOWCASE_NOW_MS}
         compact
       />
@@ -422,6 +439,8 @@ export const DmSidebarFolderSpecimen: Story = {
         botId="bot_evan"
         tasks={SAMPLE_PARALLEL_TASKS}
         expanded={true}
+        fallbackModelProvider="agy"
+        fallbackModelLabel="gemini-4-neon"
       />
     </div>
   ),
