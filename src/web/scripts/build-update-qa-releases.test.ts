@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process"
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { describeRelease, overlayRelease } from "./build-update-qa-releases"
+import { describeRelease, overlayRelease, resolvePrevReleaseTag } from "./build-update-qa-releases"
 import { assertPublicStaticInputs, validatePublicStaticManifest } from "./dev-zone-processes.mjs"
 
 const roots: string[] = []
@@ -13,7 +14,7 @@ function fixtureRepo() {
   roots.push(root)
   const write = (path: string, body = path) => { mkdirSync(dirname(resolve(root, "repo", path)), { recursive: true }); writeFileSync(resolve(root, "repo", path), body) }
   for (const path of ["src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/out/index.html", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next/worker.js", "src/web/blog/.open-next/assets/favicon.ico", "src/web/src/lib/shared.ts", ".git/HEAD", "node_modules/pkg/index.js"]) write(path)
-  write("src/web/out/version.json", JSON.stringify({ buildId: "main-build" }))
+  write("src/web/out/version.json", JSON.stringify({ buildId: "main-build", schemaVersion: 26 }))
   write("src/web/out/sw.js", 'new Serwist({ precacheEntries: [{ url: "/_next/static/main-build/_buildManifest.js", revision: null }] })')
   write("src/web/blog/.open-next/assets/BUILD_ID", "blog-build\n")
   for (const helper of ["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"]) {
@@ -34,14 +35,40 @@ describe("dual-build update QA release materialization", () => {
 
     const git = { head: "a".repeat(40), tree: "b".repeat(40) }
     const N = describeRelease(release, git)
-    expect(N).toMatchObject({ mainBuildId: "main-build", blogBuildId: "blog-build" })
+    const PrevRelease = describeRelease(release, git, { tag: "v0.1.108" })
+    expect(N).toMatchObject({ mainBuildId: "main-build", blogBuildId: "blog-build", schemaVersion: 26 })
+    expect(PrevRelease).toMatchObject({ tag: "v0.1.108", mainBuildId: "main-build", schemaVersion: 26 })
     expect(N.assets.find(asset => asset.url === "/_next/static/main-build/_buildManifest.js")).toMatchObject({ zone: "main", precache: true, revision: null })
     expect(N.assets.some(asset => asset.url === "/favicon.ico" && asset.zone === "blog")).toBe(false)
     const owner = resolve(root, "owner")
     mkdirSync(owner)
-    const manifest = validatePublicStaticManifest({ schema: 1, runId: "update-qa-fixture", controlDirectory: "phase", defaultRelease: "Nplus1", releases: { N, Nplus1: describeRelease(repo, git) } }, owner)
+    const manifest = validatePublicStaticManifest({ schema: 1, runId: "update-qa-fixture", controlDirectory: "phase", defaultRelease: "Nplus1", releases: { PrevRelease, N, Nplus1: describeRelease(repo, git) } }, owner)
     expect(() => assertPublicStaticInputs(manifest)).not.toThrow()
     writeFileSync(resolve(release, "src/web/out/index.html"), "changed after sealing")
     expect(() => assertPublicStaticInputs(manifest)).toThrow("Public static QA input changed: src/web/out/index.html")
+  })
+
+  it("auto-resolves the newest previous v*.*.* ancestor tag while skipping a tag at HEAD", () => {
+    const repo = mkdtempSync(resolve(tmpdir(), "update-qa-tags-"))
+    roots.push(repo)
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
+    git("init")
+    git("config", "user.name", "QA")
+    git("config", "user.email", "qa@alook.invalid")
+    writeFileSync(resolve(repo, "a.txt"), "1\n")
+    git("add", "a.txt")
+    git("commit", "-m", "v1")
+    git("tag", "v0.1.107")
+    writeFileSync(resolve(repo, "a.txt"), "2\n")
+    git("add", "a.txt")
+    git("commit", "-m", "v2")
+    git("tag", "v0.1.108")
+    writeFileSync(resolve(repo, "a.txt"), "3\n")
+    git("add", "a.txt")
+    git("commit", "-m", "v3")
+    git("tag", "v0.1.109")
+
+    expect(resolvePrevReleaseTag(repo)).toBe("v0.1.108")
+    expect(resolvePrevReleaseTag(repo, "v0.1.107")).toBe("v0.1.107")
   })
 })

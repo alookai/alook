@@ -1204,7 +1204,7 @@ describe("Turbo CI execution", () => {
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, and merge CLIs", () => {
-    // 4 chromium + 1 webkit + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
+    // 3 chromium + 1 chromium-webkit + 1 webkit + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 5)
     // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
@@ -1299,9 +1299,21 @@ describe("Turbo CI execution", () => {
       const definition = ciJob(job)
       expect(definition).toContain("path: ~/.cache/ms-playwright")
       expect(definition).toContain(
-        "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
+        job === "update-gate"
+          ? "key: playwright-chromium-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}"
+          : "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
       )
     }
+    const updateGate = ciJob("update-gate")
+    expect(updateGate).toContain("playwright install chromium webkit")
+    const webkitDepsStep = updateGate.match(
+      /- name: Install Playwright WebKit system dependencies\n[\s\S]*?(?=\n      - |\n  [a-z]|$)/,
+    )?.[0]
+    expect(webkitDepsStep).toBeDefined()
+    expect(webkitDepsStep).toContain("pnpm --filter @alook/web exec playwright install-deps webkit")
+    expect(webkitDepsStep).not.toContain("cache-hit")
+    expect(updateGate).toContain("Fetch latest previous release tag")
+    expect(updateGate).toContain("git ls-remote --tags origin 'refs/tags/v*.*.*'")
     const storybookPkg = JSON.parse(readFileSync(resolve(repositoryRoot, "src/storybook/package.json"), "utf8")) as { devDependencies?: Record<string, string> }
     expect(storybookPkg.devDependencies?.playwright?.replace(/^[^\d]*/, "")).toBe(resolvePlaywrightVersion())
     const uiPerfJob = ciJob("ui-perf-budget")

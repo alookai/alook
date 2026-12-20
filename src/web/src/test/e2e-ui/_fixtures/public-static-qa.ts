@@ -14,7 +14,7 @@ import { communityFrameEvents, proxyCommunityWebSockets } from "./community-ws-p
 import { gotoAfterUserWsAuth } from "./actions"
 import { tid } from "./testids"
 
-export type ReleaseName = "N" | "Nplus1"
+export type ReleaseName = "N" | "Nplus1" | "PrevRelease"
 export type QaAsset = { url: string; path: string; zone: "main" | "blog"; bytes: number; sha256: string; kind?: "code" | "fonts" | "images"; precache?: boolean; revision?: string | null }
 export type NativeResource = { url: string; bytes: number; sha256: string; fromServiceWorker: boolean }
 export type ExpirationRow = { id: string; cacheName: string; url: string; timestamp: number }

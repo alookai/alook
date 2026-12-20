@@ -253,7 +253,7 @@ export function exactWorkerDevArgs(wranglerEntry, configPaths, endpoint) {
 }
 
 
-export const PUBLIC_STATIC_RELEASES = Object.freeze(["N", "Nplus1"])
+export const PUBLIC_STATIC_RELEASES = Object.freeze(["N", "Nplus1", "PrevRelease"])
 
 export function publicStaticParserIdentity() {
   const parserRequire = createRequire(resolve(process.cwd(), "package.json"))
@@ -314,11 +314,12 @@ export function validatePublicStaticManifest(value, ownedRoot) {
   const owner = canonicalPhasePath(ownedRoot)
   const controlDirectory = canonicalPhasePath(containedPath(resolve(ownedRoot), requireString(value.controlDirectory, "control directory")))
   containedPath(owner, controlDirectory)
-  if (!PUBLIC_STATIC_RELEASES.includes(value.defaultRelease)) throw new Error("Invalid default QA release")
-  if (!value.releases || Object.keys(value.releases).sort().join(",") !== "N,Nplus1") {
-    throw new Error("Public static QA requires exactly N and Nplus1")
+  if (!value.releases || !value.releases.N || !value.releases.Nplus1 || Object.keys(value.releases).some(key => !PUBLIC_STATIC_RELEASES.includes(key))) {
+    throw new Error("Public static QA requires N and Nplus1 (and optional PrevRelease)")
   }
-  const releases = Object.fromEntries(PUBLIC_STATIC_RELEASES.map(name => {
+  if (!PUBLIC_STATIC_RELEASES.includes(value.defaultRelease) || !value.releases[value.defaultRelease]) throw new Error("Invalid default QA release")
+  const releaseNames = PUBLIC_STATIC_RELEASES.filter(name => name in value.releases)
+  const releases = Object.fromEntries(releaseNames.map(name => {
     const release = value.releases[name]
     const root = requireString(release?.root, `${name} root`)
     if (!isAbsolute(root)) throw new Error("Release root must be absolute")
@@ -606,7 +607,7 @@ export function readPhaseFile(path) {
 export function validatePhaseCommand(command, manifest, receipt, now = Date.now()) {
   if (!command || command.runId !== manifest.runId || command.manifestDigest !== manifest.digest
     || !Number.isSafeInteger(command.sequence) || command.sequence !== receipt.sequence + 1
-    || command.from !== receipt.release || !PUBLIC_STATIC_RELEASES.includes(command.to)
+    || command.from !== receipt.release || !(command.to in manifest.releases)
     || !["switch", "release"].includes(command.action) || typeof command.caseId !== "string" || !command.caseId
     || (receipt.caseId !== undefined && command.caseId !== receipt.caseId)
     || (command.action === "switch" && command.to === command.from)
@@ -653,7 +654,7 @@ export function resolveZoneIngressBackends({ workerMode, devZoneRouter, manifest
 }
 
 export function phaseWorkerDefinitions(manifest, releaseName, wranglerEntry, runtimeRoot, endpoints = LOCAL_WORKER_ENDPOINTS) {
-  if (!PUBLIC_STATIC_RELEASES.includes(releaseName)) throw new Error("Unknown public static QA release")
+  if (!manifest.releases?.[releaseName]) throw new Error("Unknown public static QA release")
   const release = manifest.releases[releaseName]
   return ["main", "blog"].map(zone => ({
     label: zone === "main" ? "main backend" : "Blog backend",

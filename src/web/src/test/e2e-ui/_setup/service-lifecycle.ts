@@ -44,7 +44,7 @@ export interface PublicStaticPhaseReceipt {
   manifestDigest: string
   commandDigest?: string
   sequence: number
-  release: "N" | "Nplus1"
+  release: "N" | "Nplus1" | "PrevRelease"
   status: "ready" | "switching" | "failed" | "stopped"
   caseId?: string
   deadline?: number

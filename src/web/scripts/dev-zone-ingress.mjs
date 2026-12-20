@@ -1,5 +1,7 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { STATUS_CODES } from "node:http"
+import { resolve } from "node:path"
 
 export const DEV_ZONE_HEADER = "x-alook-dev-zone"
 
@@ -113,10 +115,28 @@ export function createZoneIngress({
   backends = ZONE_BACKENDS,
   phaseGate,
   wsBackend,
+  qaFaultControlDir,
 } = {}) {
   const upgrades = createUpgradeSocketOwner()
   let closing = false
   let pendingListen
+  let faultState = {
+    id: null,
+    schemaBumpActive: false,
+    upgradeConsumed: false,
+    returned426: 0,
+    returnedBumpedVersion: 0,
+    slowUpgradeNavigations: 0,
+    slowUpgradeDelayMs: 0,
+    observedHits: [],
+  }
+  const writeFaultReceipt = () => {
+    if (!qaFaultControlDir || !faultState.id) return
+    const receiptPath = resolve(qaFaultControlDir, "fault-receipt.json")
+    const tmp = `${receiptPath}.${process.pid}.tmp`
+    writeFileSync(tmp, `${JSON.stringify(faultState)}\n`, { mode: 0o600 })
+    renameSync(tmp, receiptPath)
+  }
   const server = http.createServer((request, response) => {
     void (async () => {
     if (phaseGate) {
@@ -127,6 +147,69 @@ export function createZoneIngress({
       }
     }
     if (request.destroyed || response.destroyed) return
+    if (qaFaultControlDir) {
+      const faultsPath = resolve(qaFaultControlDir, "faults.json")
+      if (!existsSync(faultsPath)) {
+        faultState.id = null
+      } else {
+        const faults = JSON.parse(readFileSync(faultsPath, "utf8"))
+        if (faults.id !== faultState.id) {
+          faultState = {
+            id: faults.id,
+            schemaBumpActive: Boolean(faults.schemaBump426),
+            upgradeConsumed: false,
+            returned426: 0,
+            returnedBumpedVersion: 0,
+            slowUpgradeNavigations: 0,
+            slowUpgradeDelayMs: 0,
+            observedHits: [],
+          }
+          writeFaultReceipt()
+        }
+        const url = new URL(request.url ?? "/", "http://dev.alook.local")
+        if (Array.isArray(faults.observePrefixes) && faults.observePrefixes.some(prefix => url.pathname.startsWith(prefix))) {
+          faultState.observedHits.push(`${request.method ?? "GET"} ${url.pathname}${url.search}`)
+          writeFaultReceipt()
+        }
+        if (faultState.schemaBumpActive && faults.schemaBump426) {
+          const bump = faults.schemaBump426
+          if (request.method === bump.method && url.pathname === bump.pathname) {
+            faultState.returned426 += 1
+            writeFaultReceipt()
+            response.writeHead(426, {
+              "content-type": "application/json",
+              [bump.contractHeader]: String(bump.schemaVersion),
+              "cache-control": "private, no-store, max-age=0",
+            })
+            response.end(JSON.stringify({
+              contractVersion: bump.schemaVersion,
+              error: { code: "upgrade_required", message: "Schema upgrade required", retryable: false },
+            }))
+            return
+          }
+          if (url.pathname === "/version.json") {
+            faultState.returnedBumpedVersion += 1
+            writeFaultReceipt()
+            response.writeHead(200, {
+              "content-type": "application/json",
+              "cache-control": "no-store",
+            })
+            response.end(JSON.stringify({ schemaVersion: bump.schemaVersion, buildId: bump.buildId }))
+            return
+          }
+        }
+        if (faults.upgradeDelayMs > 0 && !faultState.upgradeConsumed && url.pathname.startsWith("/c/") && url.searchParams.has("__alook_schema_update")) {
+          faultState.upgradeConsumed = true
+          const startedAt = Date.now()
+          await new Promise(resolveDelay => setTimeout(resolveDelay, faults.upgradeDelayMs))
+          faultState.slowUpgradeNavigations += 1
+          faultState.slowUpgradeDelayMs = Math.max(faultState.slowUpgradeDelayMs, Date.now() - startedAt)
+          faultState.schemaBumpActive = false
+          writeFaultReceipt()
+          if (request.destroyed || response.destroyed) return
+        }
+      }
+    }
     const target = targetForRequest(request, backends)
     const proxy = http.request({
       hostname: target.hostname,
