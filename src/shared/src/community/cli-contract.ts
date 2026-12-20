@@ -25,6 +25,7 @@ import {
 } from "../contracts/im-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
+import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
 import type {
@@ -249,6 +250,8 @@ export interface MessageContent {
    * `--ask` input with public `@handle` mentions (no internal user IDs).
    */
   question?: DecisionCardAgentPayload;
+  /** Present on `bot_memory_updated` messages: structured memory diff & timestamp. */
+  memoryUpdate?: BotMemoryUpdateAgentPayload;
   /** Populated only on the read side (`inboxPull`, `send` response, `resolve`). */
   attachments?: AgentAttachmentRef[];
   /**

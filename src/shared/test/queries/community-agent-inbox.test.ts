@@ -7,6 +7,7 @@ import * as marks from "../../src/db/queries/community/mark";
 import { loadNotificationSettingLookupsForUsers } from "../../src/db/queries/community/notification-eligibility";
 import { createMessage } from "../../src/db/queries/community/message";
 import { buildBotErrorEmbed, formatBotErrorFallbackContent } from "../../src/community/bot-error-card";
+import { buildBotMemoryUpdateEmbed } from "../../src/community/bot-memory-update";
 import { formatRef, formatSeq, DM_SERVER } from "../../src/community/cli-contract";
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community/decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -593,6 +594,95 @@ describe("toAgentMessages", () => {
     expect(fromParsedArray!.content).not.toHaveProperty("text");
 
     expect(malformedFallback!.content).toEqual({ text: "fallback summary" });
+  });
+
+  it("read/memoryUpdate: unwraps bot_memory_updated embeds into content.memoryUpdate (no text, no internal IDs), handles piiFiltered/legacy rows, and falls back to text when malformed", async () => {
+    const sections = [{ section: "Red Lines", changes: [{ op: "removed" as const, text: "- Old rule." }, { op: "added" as const, text: "- Keep PRs minimal." }] }];
+    const fullEmbed = buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_9",
+      eventId: "ev_mem_9",
+      occurredAt: "2026-12-20T07:38:00.000Z",
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 1,
+      truncated: true,
+      sections,
+      experiences: [{ path: "experiences/pr-delivery.md", op: "modified" }],
+    });
+    const piiEmbed = buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_9",
+      occurredAt: "2026-12-20T07:40:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/owner-prefs.md", op: "added" }],
+    });
+    const legacyEmbed = buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_9",
+      occurredAt: "2026-12-19T12:00:00.000Z",
+      memoryChanged: false,
+      addedLines: 0,
+      removedLines: 0,
+      experiences: [{ path: "experiences/ci.md", op: "modified" }],
+    });
+
+    const db = createMessageHydrationDb({
+      replies: [{ id: "m_prev", channelId: "ch_1", seq: 9, authorName: "Gus", discriminator: "1813" }],
+    });
+
+    const [fromJsonString, fromPiiArray, fromLegacyRow, malformedEmbed, missingEmbed] = await agentInbox.toAgentMessages(
+      db,
+      [
+        rawMsg({ id: "m_mem_1", seq: 10, type: "chat", content: "Updated memory (3 lines, 1 note)", replyToId: "m_prev", embeds: JSON.stringify([fullEmbed]) }),
+        rawMsg({ id: "m_mem_2", seq: 11, type: "chat", content: "Updated memory (1 line, 1 note, hidden by privacy filter)", embeds: [piiEmbed] }),
+        rawMsg({ id: "m_mem_3", seq: 12, type: "chat", content: "Updated memory (1 note)", embeds: JSON.stringify([legacyEmbed]) }),
+        rawMsg({ id: "m_mem_bad", seq: 13, type: "chat", content: "Updated memory (2 lines)", embeds: JSON.stringify([{ kind: "bot_memory_updated", version: 1, botId: "" }]) }),
+        rawMsg({ id: "m_mem_none", seq: 14, type: "chat", content: "Updated memory (1 line)", embeds: null }),
+      ],
+      "viewer_1",
+    );
+
+    expect(fromJsonString!.content).toEqual({
+      memoryUpdate: {
+        occurredAt: "2026-12-20T07:38:00.000Z",
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 1,
+        truncated: true,
+        sections,
+        experiences: [{ path: "experiences/pr-delivery.md", op: "modified" }],
+      },
+      replyTo: { seq: "#9", sender: "@Gus#1813" },
+    });
+    expect(fromJsonString!.content).not.toHaveProperty("text");
+    expect(JSON.stringify(fromJsonString!.content)).not.toContain("u_internal_bot_9");
+    expect(JSON.stringify(fromJsonString!.content)).not.toContain("ev_mem_9");
+
+    expect(fromPiiArray!.content).toEqual({
+      memoryUpdate: {
+        occurredAt: "2026-12-20T07:40:00.000Z",
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 0,
+        piiFiltered: true,
+        experiences: [{ path: "experiences/owner-prefs.md", op: "added" }],
+      },
+    });
+    expect(fromPiiArray!.content).not.toHaveProperty("text");
+
+    expect(fromLegacyRow!.content).toEqual({
+      memoryUpdate: {
+        occurredAt: "2026-12-19T12:00:00.000Z",
+        memoryChanged: false,
+        addedLines: 0,
+        removedLines: 0,
+        experiences: [{ path: "experiences/ci.md", op: "modified" }],
+      },
+    });
+
+    expect(malformedEmbed!.content).toEqual({ text: "Updated memory (2 lines)" });
+    expect(missingEmbed!.content).toEqual({ text: "Updated memory (1 line)" });
   });
 });
 

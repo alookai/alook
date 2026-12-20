@@ -25,6 +25,10 @@ import {
   type Seq,
 } from "../../../community/cli-contract";
 import {
+  extractBotMemoryUpdateFromEmbeds,
+  toBotMemoryUpdateAgentPayload,
+} from "../../../community/bot-memory-update";
+import {
   DECISION_CARD_MESSAGE_TYPE,
   extractDecisionCardFromEmbeds,
   parseRawEmbedsArray,
@@ -299,11 +303,14 @@ export async function toAgentMessages(
     const sender = formatAgentSender(userById.get(r.authorId), rawEmbeds);
     const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE ? extractDecisionCardFromEmbeds(rawEmbeds).card : undefined;
     const forwardedCard = !decisionCard ? extractForwardedMessageFromEmbeds(rawEmbeds).card : undefined;
+    const memoryUpdate = !decisionCard && !forwardedCard ? extractBotMemoryUpdateFromEmbeds(rawEmbeds).card : undefined;
     const content: MessageContent = decisionCard
       ? { question: toDecisionCardAgentPayload(decisionCard) }
       : forwardedCard
         ? { text: formatForwardedMessageAgentText(forwardedCard, r.content) }
-        : { text: r.content };
+        : memoryUpdate
+          ? { memoryUpdate: toBotMemoryUpdateAgentPayload(memoryUpdate) }
+          : { text: r.content };
     if (atts && atts.length > 0) content.attachments = atts;
     const pages = mergeForwardedPageEmbeds(getAlookPageEmbeds(rawEmbeds), forwardedCard);
     if (pages.length > 0) content.pages = pages;
