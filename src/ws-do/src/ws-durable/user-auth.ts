@@ -457,13 +457,6 @@ export async function handleWebSocketMessage(
     const { userId, name, discriminator } = identity
     const targetUserId = state?.type === "user" ? state.targetUserId : undefined
     if (!targetUserId || userId !== targetUserId) {
-      if (
-        state?.type === "user"
-        && state.authenticated
-        && (!state.targetUserId || state.userId !== state.targetUserId)
-      ) {
-        ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
-      }
       context.log.warn("user websocket target mismatch", {
         source: "auth",
         targetUserId: targetUserId ?? null,
@@ -474,8 +467,7 @@ export async function handleWebSocketMessage(
     }
     const now = Date.now()
     const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
-    if (msg.communityContract !== BUSINESS_SCHEMA_VERSION
-      || (state?.type === "user" && state.authenticated && state.communityContract !== BUSINESS_SCHEMA_VERSION)) {
+    if (msg.communityContract !== BUSINESS_SCHEMA_VERSION) {
       ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
       ws.close(1008, "Unsupported community contract")
       return

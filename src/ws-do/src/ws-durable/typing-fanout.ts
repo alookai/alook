@@ -173,7 +173,6 @@ export function handleClientTypingStart(
   if (typeof scopeKey !== "string" || scopeKey.length === 0) return Promise.resolve()
 
   const now = Date.now()
-  markActiveTyping(context, state.userId, scopeKey, now)
   let scopeMap = context.typingDedup.get(scopeKey)
   if (!scopeMap) {
     scopeMap = new Map()
@@ -182,6 +181,7 @@ export function handleClientTypingStart(
   const lastTs = scopeMap.get(state.userId) || 0
   if (now - lastTs < context.typingDedupMs) return Promise.resolve()
   scopeMap.set(state.userId, now)
+  markActiveTyping(context, state.userId, scopeKey, now)
 
   const MAX_TYPING_DEDUP_SCOPES = 200
   if (context.typingDedup.size > MAX_TYPING_DEDUP_SCOPES) {

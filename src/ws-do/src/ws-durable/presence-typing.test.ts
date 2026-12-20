@@ -1096,6 +1096,11 @@ describe("WebSocketDurableObject", () => {
 
       await sendTyping(durable, ws, "chan-1", "start")
       await sendTyping(durable, ws, "chan-1", "stop")
+      // Rapid alternating start/stop inside typingDedupMs must not re-arm active typing
+      for (let i = 0; i < 5; i += 1) {
+        await sendTyping(durable, ws, "chan-1", "start")
+        await sendTyping(durable, ws, "chan-1", "stop")
+      }
       await flushAsyncWork()
       const frames = await readStubFetchBodies<{ event: { type: string } }>()
       expect(frames.map((frame) => frame.event.type)).toEqual([

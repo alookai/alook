@@ -735,7 +735,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const lowerContentType = contentType.toLowerCase();
   const isHtml = lowerContentType.includes("text/html");
   const isSvg = lowerContentType.includes("image/svg+xml");
-  const isXml = lowerContentType.includes("application/xml") || lowerContentType.includes("text/xml");
+  const isXml = !isSvg && /\b(?:application|text)\/xml\b|\+xml\b/.test(lowerContentType);
   const headers = new Headers({
     "content-type": contentType,
     "x-content-type-options": "nosniff",
