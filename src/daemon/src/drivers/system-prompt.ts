@@ -180,14 +180,15 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "| When / Capability | Read first / Command |",
     "|---|---|",
-    "| One-off Inline HTML snippet, decision card (`--ask`), living/full-screen/shareable Page, Slides deck, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
-    "| Ref syntax table, visibility rules, `/c/invite/...` join, Alook product/UI instructions, unsupported Alook gap / owner product feedback, or external alerts (GitHub/Sentry/Stripe/CI) & IM (Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
-    "| Spawning, steering, or coordinating local or remote-machine clones (`/.local/clones`, `/.local/<machineId>`) | `@alook-local-clones.md` + `clone -h` |",
+    "| Inline HTML snippet, decision card (`--ask`), living/shareable Page, Slides, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
+    "| Refs, visibility, `/c/invite/...` join, UI/feedback, or external alerts (GitHub/Sentry/Stripe/CI) & IM (Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
+    "| Multi-agent / multi-backend parallel work under one bot, or tasks needing another online machine's OS/GPU/local repo (cross-machine) | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
+    "| Hands-off Workbench thread supervision (act as owner proxy until done) | Suggest `@mention` in `/.work/<id>` (`setting notification -h`) |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
-    "| Recurring specialist role / distinct backend / heavy parallel track (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
-    "| Keeping specific sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
-    "| Parallel topics tangling a busy channel or a discrete long-lived topic in a forum | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
+    "| Standing specialist role / separate backend (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
+    "| Blocking sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
+    "| Parallel topics in a busy channel or a long-lived forum topic | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
   ].join("\n");
 }
 

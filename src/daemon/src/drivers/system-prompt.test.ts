@@ -214,4 +214,13 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("Prefer **Inline HTML** for one-off visuals/widgets in chat");
     expect(mainRendered).toContain("reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs");
   });
+
+  it("proactively surfaces multi-agent orchestration, cross-machine execution, and Workbench owner-proxy in Guides & capabilities", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
+    expect(guidesSection).toContain("Multi-agent / multi-backend parallel work under one bot");
+    expect(guidesSection).toContain("another online machine's OS/GPU/local repo (cross-machine)");
+    expect(guidesSection).toContain("Hands-off Workbench thread supervision (act as owner proxy until done)");
+    expect(guidesSection).toContain("platform machine -h");
+  });
 });
