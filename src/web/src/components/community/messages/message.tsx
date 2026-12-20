@@ -526,7 +526,7 @@ function useMessageRowView({
             ) : isWorkAgentRow ? (
               <div
                 data-slot="work-turn-avatar"
-                className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform active:translate-y-0.5 ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
+                className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
               >
                 {resolvedWorkAgentRuntime ? (
                   <ProviderLogo provider={resolvedWorkAgentRuntime} className={avatarSize <= 32 ? "size-4" : "size-5"} />

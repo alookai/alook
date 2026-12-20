@@ -1,7 +1,10 @@
 import { render } from "@testing-library/react"
 import { Hash } from "@/components/icons/lucide"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
+import { Kbd } from "@/components/ui/kbd"
+import { ViewRecovery } from "@/lib/view-recovery"
 import { EmptyState } from "./empty-state"
+import { ScheduleEmptyCatalog } from "./schedule/schedule-empty-catalog"
 
 beforeAll(() => {
   if (!window.matchMedia) {
@@ -51,7 +54,29 @@ describe("EmptyState", () => {
     )
     const root = view.container.querySelector("[data-slot='empty-state']")
     expect(root).toHaveAttribute("data-compact", "")
+    expect(view.container.querySelector("[data-slot='empty-state-icon']")).not.toBeNull()
     expect(view.container.querySelector("[data-slot='empty-state-action']")).not.toBeNull()
     expect(view.getByRole("button", { name: "Create channel" })).toBeInTheDocument()
+  })
+
+  it("exposes empty-state-icon keycap slots on standalone ScheduleEmptyCatalog and ViewRecovery, and keeps standalone Kbd pressable", () => {
+    const schedule = render(
+      <ScheduleEmptyCatalog
+        bots={[{ id: "bot-1", name: "Helper", handle: "@helper#1001", kind: "bot" }]}
+        selectedBot={null}
+        onAskBot={vi.fn()}
+      />,
+    )
+    expect(schedule.container.querySelector("[data-slot='schedule-empty-catalog'] [data-slot='empty-state-icon']")).not.toBeNull()
+
+    const recovery = render(<ViewRecovery retry={vi.fn()} />)
+    expect(recovery.container.querySelector("[data-slot='community-chunk-load-error'] [data-slot='empty-state-icon']")).not.toBeNull()
+
+    const kbd = render(<Kbd>⌘K</Kbd>)
+    const kbdEl = kbd.container.querySelector("[data-slot='kbd']")
+    expect(kbdEl).not.toBeNull()
+    const tokens = (kbdEl?.getAttribute("class") ?? "").split(/\s+/)
+    expect(tokens).not.toContain("pointer-events-none")
+    expect(tokens).toContain("in-data-[slot=tooltip-content]:pointer-events-none")
   })
 })

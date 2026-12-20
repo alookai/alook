@@ -265,7 +265,7 @@
   text-shadow: 0 1px 0 rgb(15 30 70 / 45%);
 }
 
-.alook-tn :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"], :disabled):active {
+.alook-tn :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 30%),
     inset 0 -1px 0 rgb(20 40 80 / 18%),
@@ -413,11 +413,11 @@
 }
 
 /* Baseline clickable press response */
-.alook-tn :is(button, [role="button"], a[href], summary, label:has(> input)):not([data-variant], [data-slot="tabs-trigger"], [data-slot$="menu-item"], [data-slot="select-item"], [data-page-swipe-reply-row], [data-shell], [data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-server-icon-"], :disabled):active {
+.alook-tn :is(button, [role="button"], a[href], summary, label:has(> input)):not([data-variant], [data-slot="tabs-trigger"], [data-slot$="menu-item"], [data-slot="select-item"], [data-page-swipe-reply-row], [data-shell], [data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-server-icon-"], [data-slot="work-empty-icon"], [data-slot="empty-state-icon"], [data-channel-header-icon], :disabled):active {
   transform: translateY(1px);
 }
 
-.alook-tn :is(button, [role="button"], a[href], summary):not([data-variant]) {
+.alook-tn :is(button, [role="button"], a[href], summary):not([data-variant], [data-slot="work-empty-icon"], [data-slot="empty-state-icon"], [data-channel-header-icon]) {
   transition-property: color, background-color, border-color, box-shadow, opacity, translate, transform;
 }
 
@@ -751,6 +751,12 @@
   border-radius: 6px;
   background: var(--tn-plastic-top);
   box-shadow: 0 2px 0 var(--tn-plastic-side);
+  transition: transform 90ms ease-out;
+}
+
+.alook-tn [data-slot="kbd"]:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 var(--tn-plastic-side);
 }
 
 .alook-tn :is([data-slot="skeleton"], [data-skeleton-shimmer="true"]) {
@@ -874,7 +880,7 @@ body[data-landing-page] {
 
 @media (prefers-reduced-motion: reduce) {
   .alook-tn :is(button, a)[data-variant],
-  .alook-tn :is([data-slot="tabs-trigger"], [data-slot="tabs-indicator"]),
+  .alook-tn :is([data-slot="tabs-trigger"], [data-slot="tabs-indicator"], [data-slot="kbd"]),
   .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]) {
     transition: none;
   }

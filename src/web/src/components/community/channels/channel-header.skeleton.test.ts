@@ -38,5 +38,6 @@ describe("ChannelHeaderSkeleton", () => {
     const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, props))
     expect(html.match(/data-slot="skeleton"/g)).toHaveLength(skeletonCount)
     expect(html.includes('data-slot="separator"')).toBe(false)
+    expect(html.includes("data-channel-header-icon")).toBe(false)
   })
 })
