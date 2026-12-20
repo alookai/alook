@@ -2,14 +2,12 @@
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { z } from "zod"
 import {
   AccountAttentionSnapshotSchema,
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_INBOX_CONTEXT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   type AccountAttentionSnapshot,
-  type AccountReadStateSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
@@ -34,17 +32,6 @@ import {
 import { projectReadCoordinatorSnapshot } from "./read-coordinator-snapshot-projection"
 import { prefetchCommunityMessage, prefetchCommunityLatestMessage } from "./use-message"
 
-const EmbeddedReadStateSchema = z.object({
-  revision: z.number().int().nonnegative(),
-  mode: z.enum(["full", "delta"]).optional(),
-  readStates: z.array(z.object({
-    channelId: z.string().min(1),
-    lastReadMessageId: z.string().nullable(),
-    lastReadAt: z.string().nullable().optional().transform((v) => v ?? ""),
-    lastReadSeq: z.number().int().nonnegative(),
-  })),
-})
-
 class StaleAttentionReadError extends Error {
   constructor(readonly reason: "stale" | "revision" = "stale") {
     super("stale D1 attention read")
@@ -68,18 +55,17 @@ function attentionRequestUrl(sinceReadRevision: number | undefined): string {
 async function fetchAccountAttention(
   options: ApiRequestOptions,
   sinceReadRevision?: number,
-): Promise<{ snapshot: AccountAttentionSnapshot; readState?: AccountReadStateSnapshot }> {
+): Promise<AccountAttentionSnapshot> {
   const headers = new Headers(options.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
-  const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean; readState?: unknown }>(
+  const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
     attentionRequestUrl(sinceReadRevision),
     { ...options, headers },
   )
   if (response.stale) throw new StaleAttentionReadError("stale")
-  const { stale: _stale, readState: rawReadState, ...payload } = response
-  const readState = rawReadState === undefined ? undefined : EmbeddedReadStateSchema.parse(rawReadState)
-  return { snapshot: AccountAttentionSnapshotSchema.parse(payload), readState }
+  const { stale: _stale, ...payload } = response
+  return AccountAttentionSnapshotSchema.parse(payload)
 }
 
 function currentReadRevision(registry: CommunityDbRegistry | null) {
@@ -160,10 +146,11 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     const sinceReadRevision = token.registry?.collections.readStateClock.get("account")?.revision
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
     if (meta) meta.attentionReadRevision = readRevision
-    const { snapshot, readState } = await fetchAccountAttention(
+    const snapshot = await fetchAccountAttention(
       communityRequestOptions(queryClient, requestToken, signal),
       sinceReadRevision,
     )
+    const readState = snapshot.readState
     assertCommunityLiveSnapshotTokenCurrent(queryClient, liveToken, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
     const currentRevision = currentReadRevision(token.registry)
@@ -171,7 +158,13 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     if (readState) {
       if (readState.revision < currentRevision) throw new StaleAttentionReadError("revision")
       const readStatePublication = await publishCommunityLiveSnapshot(queryClient, {
-        snapshot: { kind: "read-state", data: readState },
+        snapshot: {
+          kind: "read-state",
+          data: {
+            ...readState,
+            readStates: readState.readStates.map((row) => ({ ...row, lastReadAt: row.lastReadAt ?? "" })),
+          },
+        },
         proof: { kind: "read-state", token: requestToken, signal, requestGeneration: 0, currentRequestGeneration: 0, targetRevision: null },
       })
       if (readStatePublication === "superseded") throw new StaleAttentionReadError("revision")
