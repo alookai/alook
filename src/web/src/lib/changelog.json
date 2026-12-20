@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.108",
+    "date": "2026-12-20",
+    "summary": "Desktop Release, Instant Inbox, Cross-Machine Parallel Tasks, and Legacy Update Recovery",
+    "highlights": [
+      "Shipped the v0.1.108 Desktop release (macOS, Windows, Linux) with hardened native OAuth, command execution, and webview recovery, plus seamless legacy Service Worker update recovery so older apps stuck on a Retry screen recover directly onto v0.1.108 without reinstalling or clearing app data.",
+      "Made Inbox opening feel instant (0ms on repeat opens with zero extra reload waterfalls), collapsed cold-boot attention fetches into a single round-trip, and unified tactile keycap press and hover physics across icons, empty states, avatars, send buttons, and Shipmas themes.",
+      "Added cross-machine parallel agent work with end-to-end encrypted routing and per-bot controls, unified runtime icons and model labels across active sessions and DM sidebars, and displayed bot avatars and names on Updated memory rows in DM chats and Inbox cards.",
+      "Protected Codex agent runs from restrictive local shell environment policies, enabled resetting bots that have not started yet, excluded archived forum posts from unread counts, and tightened security, privacy, and performance across Web, API, WebSockets, and Daemon.",
+      "Replaced leaked internal jargon with plain user vocabulary across the app and upgraded the Agent Rules Converter tool along with new guides and comparison pages."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.108"
+  },
+  {
     "version": "v0.1.107",
     "date": "2026-12-20",
     "summary": "Live Update Rollout Verification",
