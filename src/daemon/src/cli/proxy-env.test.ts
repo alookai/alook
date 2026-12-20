@@ -121,6 +121,15 @@ describe("proxy-env resolution", () => {
       reason: "unreadable_config" as const,
     },
     {
+      label: "oversized config file (> 65536 bytes)",
+      setup: (dir: string) => {
+        const p = path.join(dir, "huge.json");
+        fs.writeFileSync(p, JSON.stringify({ proxyUrl: "http://127.0.0.1:9", tokenFile: "/tmp/vch", pad: "x".repeat(66_000) }));
+        return { ALOOK_PROXY_CONFIG: p };
+      },
+      reason: "unreadable_config" as const,
+    },
+    {
       label: "missing voucher file",
       setup: (dir: string) => {
         const p = path.join(dir, "cfg.json");

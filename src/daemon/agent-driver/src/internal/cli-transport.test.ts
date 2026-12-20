@@ -266,6 +266,55 @@ describe("prepareCliTransport", () => {
         executablePath: host,
       },
     }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+
+    const wd3 = mkTmp();
+    const outsideConfig = path.join(realDir, "proxy-config.json");
+    fs.writeFileSync(outsideConfig, '{"keep":true}\n');
+    fs.symlinkSync(realDir, path.join(wd3, ".alook"));
+    await expect(prepareCliTransport(baseCtx(wd3, { prepared: fakePrepared() }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+    expect(fs.readFileSync(outsideConfig, "utf8")).toBe('{"keep":true}\n');
+
+    const wd4 = mkTmp();
+    const outsideBin = mkTmp();
+    const outsideTarget = path.join(outsideBin, "alook");
+    fs.writeFileSync(outsideTarget, "untouched-bin");
+    fs.mkdirSync(path.join(wd4, ".alook"), { recursive: true });
+    fs.symlinkSync(outsideBin, path.join(wd4, ".alook", "bin"));
+    await expect(prepareCliTransport(baseCtx(wd4, {
+      prepared: {
+        ...fakePrepared({
+          credentialSensitive: {
+            ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+            ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+          },
+        }),
+        executablePath: host,
+      },
+    }), {}, undefined, "linux")).rejects.toThrow(/symlink/i);
+    expect(fs.readFileSync(outsideTarget, "utf8")).toBe("untouched-bin");
+  });
+
+  it("falls back to networkProtected proxyUrl when credentialSensitive proxyUrl is whitespace-only and handles concurrent prepares atomically", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host.js");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const ctx = baseCtx(wd, {
+      prepared: {
+        ...fakePrepared({
+          networkProtected: { ALOOK_PROXY_URL: "http://127.0.0.1:7777/proxy" },
+          credentialSensitive: { ALOOK_PROXY_URL: "   ", ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1" },
+        }),
+        executablePath: host,
+      },
+    });
+    const results = await Promise.all(Array.from({ length: 12 }, () => prepareCliTransport(ctx, {}, undefined, "linux")));
+    const configPath = path.join(results[0]!.stateDir, "proxy-config.json");
+    const wrapperPath = path.join(results[0]!.stateDir, "bin", "alook");
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8"))).toEqual({
+      proxyUrl: "http://127.0.0.1:7777/proxy",
+      tokenFile: "/tmp/vch_1",
+    });
+    if (process.platform !== "win32") expect(fs.statSync(wrapperPath).mode & 0o777).toBe(0o755);
   });
 
   it.skipIf(process.platform === "win32")("proves end-to-end on POSIX: third-party subprocesses see 0 proxy env vars while alook and $ALOOK_CLI authenticate even under env -i", async () => {

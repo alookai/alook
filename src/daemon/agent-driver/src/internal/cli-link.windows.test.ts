@@ -101,7 +101,42 @@ describe.skipIf(process.platform !== "win32")("native Windows injected Node CLI"
     }
   }, 120_000);
 
-
+  it("resolves OEM-safe %~dp0 proxy-config.json through cmd.exe in a non-ASCII directory without leaking proxy env", async () => {
+    // cjk-fixture
+    const directory = mkdtempSync(join(tmpdir(), "alook-用户-测试-"));
+    const host = join(directory, "index.cjs");
+    const tokenFile = join(directory, "voucher.token");
+    writeFileSync(tokenFile, "vch_win_cjk\n", { mode: 0o600 });
+    writeFileSync(
+      host,
+      "const fs=require('node:fs');const cfg=JSON.parse(fs.readFileSync(process.env.ALOOK_PROXY_CONFIG,'utf8'));console.log(JSON.stringify({cfg,direct:Boolean(process.env.ALOOK_PROXY_URL||process.env.ALOOK_PROXY_TOKEN_FILE)}));\n",
+    );
+    try {
+      const ctx = fakeLaunchContext("codex-cli", directory, {
+        prepared: {
+          ...fakePrepared({
+            base: process.env,
+            platformProtected: { ALOOK_CLI: host },
+            credentialSensitive: { ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy", ALOOK_PROXY_TOKEN_FILE: tokenFile },
+          }),
+          executablePath: host,
+        },
+      });
+      const { stateDir, spawnEnv } = await prepareCliTransport(ctx);
+      expect(readFileSync(join(stateDir, "bin", "alook.cmd"), "utf8")).toContain('set "ALOOK_PROXY_CONFIG=%~dp0..\\proxy-config.json"');
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_URL");
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_CONFIG");
+      const res = await invoke(spawnEnv.ALOOK_CLI!, [], directory, true, { env: spawnEnv });
+      expect(res.code).toBe(0);
+      expect(JSON.parse(res.stdout)).toEqual({
+        cfg: { proxyUrl: "http://127.0.0.1:9/proxy", tokenFile },
+        direct: false,
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  }, 120_000);
 });
 
 describe.skipIf(process.platform === "win32")("Windows Bash launcher logic on POSIX", () => {
@@ -128,6 +163,7 @@ describe.skipIf(process.platform === "win32")("Windows Bash launcher logic on PO
         },
       });
       const { stateDir, spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
+      expect(readFileSync(join(stateDir, "bin", "alook.cmd"), "utf8")).toContain('set "ALOOK_PROXY_CONFIG=%~dp0..\\proxy-config.json"');
       expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_URL");
       expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
       expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_CONFIG");

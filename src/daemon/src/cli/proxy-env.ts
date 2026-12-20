@@ -15,27 +15,27 @@ export function normalizeProxyBaseUrl(proxyUrl: string): string {
   return proxyUrl.replace(/\/+$/, "");
 }
 
+const MAX_PROXY_CONFIG_BYTES = 65_536;
+
 function readProxyConfigFile(configPath: string): { proxyUrl: string; tokenFile: string } | null {
   let fd: number | undefined;
   try {
     const stat = lstatSync(configPath);
     if (stat.isSymbolicLink() || !stat.isFile()) return null;
     fd = openSync(configPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    if (!fstatSync(fd).isFile()) return null;
+    const fstat = fstatSync(fd);
+    if (!fstat.isFile() || fstat.size > MAX_PROXY_CONFIG_BYTES) return null;
     const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const { proxyUrl, tokenFile } = parsed as { proxyUrl?: unknown; tokenFile?: unknown };
     if (typeof proxyUrl !== "string" || typeof tokenFile !== "string") return null;
     const cleanUrl = proxyUrl.trim();
     const cleanTokenFile = tokenFile.trim();
-    if (!cleanUrl || !cleanTokenFile) return null;
-    return { proxyUrl: cleanUrl, tokenFile: cleanTokenFile };
+    return cleanUrl && cleanTokenFile ? { proxyUrl: cleanUrl, tokenFile: cleanTokenFile } : null;
   } catch {
     return null;
   } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd); } catch {}
-    }
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
   }
 }
 

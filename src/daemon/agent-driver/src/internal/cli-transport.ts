@@ -3,13 +3,12 @@
  * layer; this transport merges it at the highest precedence. The real key must
  * not enter the child environment or require a credential-broker dependency.
  */
-import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import type { AdapterLaunchContext } from "./adapter.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
-import { unlinkIfExists, writeCliLink, writeWindowsBashEnv } from "./cli-link.js";
+import { assertNonSymlinkDir, writeCliLink, writeFileAtomicNoFollow, writeWindowsBashEnv } from "./cli-link.js";
 import { mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
 
 interface PreparedCliTransport {
@@ -51,38 +50,6 @@ function deleteEnvCaseInsensitive(env: Record<string, string | undefined>, name:
   }
 }
 
-function writePrivateProxyConfig(filePath: string, payload: string): void {
-  const parentDir = path.dirname(filePath);
-  if (fs.lstatSync(parentDir).isSymbolicLink()) {
-    throw new Error(`Refusing to write proxy config inside symlinked directory: ${parentDir}`);
-  }
-  try {
-    const existing = fs.lstatSync(filePath);
-    if (existing.isSymbolicLink() || !existing.isFile()) {
-      throw new Error(`Refusing to overwrite non-regular proxy config path: ${filePath}`);
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
-  const tmpPath = path.join(parentDir, `.proxy-config.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
-  let fd: number | undefined;
-  try {
-    fd = fs.openSync(tmpPath, flags, 0o600);
-    if (process.platform !== "win32") fs.fchmodSync(fd, 0o600);
-    fs.writeFileSync(fd, payload, "utf8");
-    fs.closeSync(fd);
-    fd = undefined;
-    fs.renameSync(tmpPath, filePath);
-  } catch (err) {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch {}
-    }
-    try { fs.unlinkSync(tmpPath); } catch {}
-    throw err;
-  }
-}
-
 export interface CliTransportConfig {
   /** Stable command name the agent invokes (the link's filename). */
   cliName: string;
@@ -112,10 +79,10 @@ const DEFAULT_CLI_CONFIG: CliTransportConfig = {
 /**
  * Prepare the launch transport for a runtime child process.
  *
- * Creates a per-launch state dir + token file + a `bin/<cliName>` link (POSIX
- * symlink / Windows `.cmd` shim) prepended to PATH, so the agent always invokes
- * the stable `cliName` while the host's real `hostCliPath` stays decoupled behind
- * it. `spawnEnv` is assembled from explicit, precedence-ordered layers (see
+ * Creates a per-launch state dir, writes `0o600` `proxy-config.json` + a
+ * `bin/<cliName>` wrapper (or symlink when proxy creds are absent) prepended
+ * to PATH, and strips `<PREFIX>_PROXY_*` from child shell env when wrapped.
+ * `spawnEnv` is assembled from explicit, precedence-ordered layers (see
  * `spawnEnv.ts`): base → host static → user env → driver → platform contract →
  * runtime context → network → provider-protected → credential (sensitive).
  *
@@ -146,27 +113,23 @@ export async function prepareCliTransport(
 ): Promise<PreparedCliTransport> {
   const stateDir = resolveTransportStateDir(ctx, cli);
   await fs.promises.mkdir(stateDir, { recursive: true });
+  assertNonSymlinkDir(stateDir);
   const hostCliPath = cli.hostCliPath ?? ctx.prepared.executablePath;
   const resource = ctx.prepared.environmentLayers;
-  const proxyUrl = (
-    readEnvCaseInsensitive(resource.credentialSensitive, `${cli.envPrefix}_PROXY_URL`)
-    ?? readEnvCaseInsensitive(resource.networkProtected, `${cli.envPrefix}_PROXY_URL`)
-  )?.trim();
+  const proxyUrlKey = `${cli.envPrefix}_PROXY_URL`;
+  const proxyUrl =
+    readEnvCaseInsensitive(resource.credentialSensitive, proxyUrlKey)?.trim()
+    || readEnvCaseInsensitive(resource.networkProtected, proxyUrlKey)?.trim()
+    || "";
   const tokenFile = readEnvCaseInsensitive(resource.credentialSensitive, `${cli.envPrefix}_PROXY_TOKEN_FILE`)?.trim() ?? "";
   const proxyConfigPath = path.join(stateDir, "proxy-config.json");
   const useProxyConfig = Boolean(hostCliPath && proxyUrl && tokenFile);
   if (useProxyConfig) {
-    writePrivateProxyConfig(proxyConfigPath, JSON.stringify({ proxyUrl, tokenFile }) + "\n");
+    writeFileAtomicNoFollow(proxyConfigPath, JSON.stringify({ proxyUrl, tokenFile }) + "\n", 0o600);
   } else {
-    unlinkIfExists(proxyConfigPath);
+    try { fs.unlinkSync(proxyConfigPath); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
   }
-  const binDir = writeCliLink(
-    stateDir,
-    cli.cliName,
-    hostCliPath,
-    platform,
-    useProxyConfig ? { proxyConfigPath, envPrefix: cli.envPrefix } : undefined,
-  );
+  const binDir = writeCliLink(stateDir, cli.cliName, hostCliPath, platform, useProxyConfig ? { proxyConfigPath, envPrefix: cli.envPrefix } : undefined);
   const resolved = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
   const pathDelimiter = platform === "win32" ? ";" : ":";
   const networkPath = readEnvCaseInsensitive(resource.networkProtected, "PATH");
@@ -181,13 +144,12 @@ export async function prepareCliTransport(
     networkVars[key] = value;
   }
   networkVars.PATH = pathValue;
-  const cliWrapperOverride = hostCliPath
+  const cliWrapperPath = hostCliPath
     ? platform === "win32"
-      ? { [`${cli.envPrefix}_CLI`]: path.join(binDir, `${cli.cliName}.cmd`).replaceAll("\\", "/") }
-      : useProxyConfig
-        ? { [`${cli.envPrefix}_CLI`]: path.join(binDir, cli.cliName) }
-        : {}
-    : {};
+      ? path.join(binDir, `${cli.cliName}.cmd`).replaceAll("\\", "/")
+      : useProxyConfig ? path.join(binDir, cli.cliName) : undefined
+    : undefined;
+  const cliWrapperOverride = cliWrapperPath ? { [`${cli.envPrefix}_CLI`]: cliWrapperPath } : {};
   const layers: EnvLayer[] = [
     {
       name: "hostStatic",

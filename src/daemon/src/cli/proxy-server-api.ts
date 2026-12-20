@@ -17,9 +17,10 @@ import type {
  * Proxy-routed `ServerApi` client — the agent's REAL data-plane path.
  *
  * A spawned agent never gets the server's real credential. Instead `cliTransport`
- * injects, into the agent's env:
- *   - `<PREFIX>_PROXY_URL`         — the local credential proxy's URL
- *   - `<PREFIX>_PROXY_TOKEN_FILE`  — a 0600 file holding the per-launch `vch_` voucher
+ * writes a per-launch `0o600` `proxy-config.json` (`{ proxyUrl, tokenFile }`)
+ * injected solely into the `alook` CLI wrapper via `<PREFIX>_PROXY_CONFIG` (with
+ * direct `<PREFIX>_PROXY_URL` + `<PREFIX>_PROXY_TOKEN_FILE` kept for direct CLI
+ * invocations and scripts).
  *
  * This client reads those, then calls canonical `/api/community/*` REST doors
  * carrying `Authorization: Bearer <voucher>`. The proxy validates the voucher, swaps in
