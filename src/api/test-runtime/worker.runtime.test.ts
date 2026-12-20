@@ -1867,35 +1867,13 @@ describe("alook-api workerd runtime", () => {
         }),
       }),
     )
-    expect(extBotRepubRes.status).toBe(200)
+    expect(extBotRepubRes.status).toBe(404)
     const extRepubRow = await runtimeEnv.DB.prepare(
       "SELECT id FROM community_message WHERE channel_id = ? AND author_id = ? AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1",
     ).bind(targetB.id, extBot.botId).first<{ id: string }>()
-    expect(extRepubRow?.id).toBeTruthy()
-    const extRepubMsgId = extRepubRow!.id
+    expect(extRepubRow).toBeNull()
 
     for (const actorHeaders of [recipient.headers, extBotHeaders]) {
-      const repubGet = await worker.fetch(
-        new Request(
-          `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(extRepubMsgId)}`,
-          { headers: actorHeaders },
-        ),
-      )
-      expect(repubGet.status).toBe(200)
-      await expect(repubGet.json()).resolves.toMatchObject({ canEdit: false, canManageShare: false })
-
-      const repubPutScoped = await worker.fetch(
-        new Request(
-          `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(extRepubMsgId)}`,
-          {
-            method: "PUT",
-            headers: { ...actorHeaders, "Content-Type": "application/json" },
-            body: JSON.stringify({ markdown: "# Laundered write", ifMatch: "any-etag" }),
-          },
-        ),
-      )
-      expect(repubPutScoped.status).toBe(403)
-
       const repubPutUnscoped = await worker.fetch(
         new Request(`https://alook.ai/api/community/pages/${docPageId}/doc`, {
           method: "PUT",
@@ -1905,14 +1883,6 @@ describe("alook-api workerd runtime", () => {
       )
       expect(repubPutUnscoped.status).toBe(403)
     }
-
-    const delRepub = await worker.fetch(
-      new Request(`https://alook.ai/api/community/messages/${extRepubMsgId}`, {
-        method: "DELETE",
-        headers: owner.headers,
-      }),
-    )
-    expect(delRepub.status).toBe(204)
 
     const coverRes = await worker.fetch(
       new Request(

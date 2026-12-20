@@ -1,12 +1,12 @@
 import { SELF_HOSTED_SERVICES } from "./service-topology.js";
 import type { DevPortProfile } from "@alook/shared";
-import { spawn, execSync, type ChildProcess } from "child_process";
+import { spawn, execFileSync, type ChildProcess } from "child_process";
 import { join } from "path";
 import { openSync, closeSync } from "fs";
 import { resolveMode, sanitizeChildEnv } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { ensurePrivateDir } from "./secrets.js";
-import { writePids, readPids, isAlive, clearPids } from "./pid.js";
+import { writePids, readPids, isAlive, isValidServicePid, clearPids } from "./pid.js";
 import { wranglerProcess } from "./wrangler.js";
 
 interface StartOptions {
@@ -54,9 +54,13 @@ function spawnService(name: string, cmd: string, args: string[], cwd: string, fo
 }
 
 function killProcess(pid: number): boolean {
+  if (!isValidServicePid(pid)) return false;
   try {
     if (process.platform === "win32") {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: "ignore", env: sanitizeChildEnv(process.env) });
+      execFileSync("taskkill", ["/F", "/T", "/PID", String(pid)], {
+        stdio: "ignore",
+        env: sanitizeChildEnv(process.env),
+      });
     } else {
       try {
         process.kill(-pid, "SIGTERM");

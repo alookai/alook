@@ -1216,7 +1216,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       }
       const byRef = new Map(chanRefsBody.refs?.resolvedRefs.map((r) => [r.ref, r]))
       expect(byRef.get("/refhub#4242/lobby")).toMatchObject({ status: "ready", serverId: "srv-ref", channelId: "ch-ref-pub" })
-      expect(byRef.get("/refhub#4242/vault")).toMatchObject({ status: "forbidden" })
+      expect(byRef.get("/refhub#4242/vault")).toMatchObject({ status: "missing" })
       expect(byRef.get("/refhub#4242/blocked")).toMatchObject({ status: "missing" })
       expect(byRef.get("/nosuch#9999/ch")).toMatchObject({ status: "missing" })
       expect(byRef.get("/.group/grp12345")).toMatchObject({ status: "ready", serverId: null, channelId: "grp12345" })

@@ -4,6 +4,7 @@ import { Hono } from "hono"
 import { requireCommunityActor, requireCookieHumanAuth } from "../middleware/auth"
 import { validateJson } from "../middleware/validation"
 import { getPrimaryDb } from "../services/db"
+import { checkRateLimit } from "../services/rate-limit"
 import {
   hashProviderToken,
   notificationDeviceInstallationIdSchema,
@@ -20,6 +21,12 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     validateJson(notificationDeviceRegistrationSchema),
     async (c) => {
       const auth = c.get("humanAuth")!
+      const rate = await checkRateLimit(c.env, "community:pushDeviceRegister", auth.userId)
+      if (!rate.allowed) {
+        return c.json({ error: "rate limit exceeded" }, 429, {
+          "Retry-After": String(rate.retryAfterSec),
+        })
+      }
       const body = c.req.valid("json")
 
       const encryptionKey = c.env.ENCRYPTION_KEY

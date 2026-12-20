@@ -324,4 +324,48 @@ describe("community push device queries", () => {
       migrated.sqlite.close();
     }
   });
+
+  it("deduplicates identical providerTokenHash for the same user and caps active devices at 16 LRU", async () => {
+    const migrated = createMigratedDb();
+    try {
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, deletedAt) VALUES
+          ('user_cap', 'CapUser', 'cap@push.test', '0010', 0, NULL);
+      `);
+      const sharedHash = "f".repeat(64);
+      await registerPushDevice(migrated.db, registration({
+        userId: "user_cap",
+        installationId: "inst-dup-old",
+        providerTokenHash: sharedHash,
+        now: "2026-09-12T00:00:00.000Z",
+      }));
+      await registerPushDevice(migrated.db, registration({
+        userId: "user_cap",
+        installationId: "inst-dup-new",
+        providerTokenHash: sharedHash,
+        now: "2026-09-12T00:01:00.000Z",
+      }));
+      expect((await listActivePushDevices(migrated.db, "user_cap")).map((d) => d.installationId)).toEqual([
+        "inst-dup-new",
+      ]);
+
+      for (let i = 0; i < 20; i += 1) {
+        const res = await registerPushDevice(migrated.db, registration({
+          userId: "user_cap",
+          installationId: `inst-cap-${String(i).padStart(2, "0")}`,
+          providerTokenHash: `${i.toString(16).padStart(2, "0")}`.repeat(32),
+          now: `2026-09-12T01:${String(i).padStart(2, "0")}:00.000Z`,
+        }));
+        expect(res.ok).toBe(true);
+      }
+
+      const active = await listActivePushDevices(migrated.db, "user_cap");
+      expect(active).toHaveLength(16);
+      const ids = active.map((d) => d.installationId).sort();
+      expect(ids[0]).toBe("inst-cap-04");
+      expect(ids[ids.length - 1]).toBe("inst-cap-19");
+    } finally {
+      migrated.sqlite.close();
+    }
+  });
 });

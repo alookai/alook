@@ -46,7 +46,7 @@ export async function preparePagePublication(
   pageId: string,
   env?: Pick<ApiMessageSendEnv, "COMMUNITY_MEDIA">,
 ) {
-  const page = await queries.communityPage.getReadableResource(db, pageId, botId)
+  const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
   if (!page) return { ok: false as const, status: 404, error: "Page not found" }
   const docMeta = page.type === "docs" && env ? await headDocMetadataFromR2(env, page.id) : null
   const embed = {

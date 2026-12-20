@@ -76,7 +76,7 @@ function parseIpv6Groups(raw: string): number[] | null {
  * Normalizes a client IP for rate-limit bucketing:
  * - IPv4 -> exact `/32` dotted decimal
  * - IPv4-mapped IPv6 (`::ffff:a.b.c.d` or hex `::ffff:xxxx:yyyy`) -> unwrapped IPv4 `/32`
- * - IPv6 -> canonical `/64` network prefix (first 4 zero-padded 16-bit groups)
+ * - IPv6 -> canonical `/48` network prefix (first 3 zero-padded 16-bit groups)
  */
 export function normalizeRateLimitClientIp(rawIp: string | null | undefined): string | null {
   if (!rawIp) return null
@@ -120,10 +120,10 @@ export function normalizeRateLimitClientIp(rawIp: string | null | undefined): st
   }
 
   const prefix = ipv6
-    .slice(0, 4)
+    .slice(0, 3)
     .map((group) => group.toString(16).padStart(4, "0"))
     .join(":")
-  return `${prefix}::/64`
+  return `${prefix}::/48`
 }
 
 export async function resolveAuthRateLimitIpKey(

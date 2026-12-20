@@ -1,6 +1,8 @@
 import { Hono } from "hono"
 import { verifyGitHubOidcToken } from "../services/github-oidc"
 import { fetchLatestDaemonVersion } from "../services/npm"
+import { checkRateLimit } from "../services/rate-limit"
+import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import { compareVersions, parseStableSemver } from "@alook/shared"
 import {
   RELEASE_CACHE_SECONDS as API_RELEASE_CACHE_SECONDS,
@@ -196,6 +198,15 @@ export const releasesSyncRoutes = new Hono<AppEnv>()
     const token = extractBearerToken(c.req.raw)
     if (!token) {
       return syncJsonError("Missing or invalid Authorization header", 401)
+    }
+
+    const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
+    const rate = await checkRateLimit(c.env, "releases:syncIp", ipKey)
+    if (!rate.allowed) {
+      return Response.json(
+        { error: "Too many requests" },
+        { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(rate.retryAfterSec) } },
+      )
     }
 
     const auth = await verifyGitHubOidcToken(token)

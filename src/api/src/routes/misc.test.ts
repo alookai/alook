@@ -152,6 +152,15 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     )
     expect(unauthRes.status).toBe(401)
 
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 33 })
+    const limitedRes = await app.request(
+      "https://alook.ai/api/releases/sync",
+      { method: "POST", headers: { Authorization: "Bearer anything" }, body: "{}" },
+      env,
+    )
+    expect(limitedRes.status).toBe(429)
+    expect(limitedRes.headers.get("Retry-After")).toBe("33")
+
     const jwt = await new SignJWT({
       repository: API_GITHUB_OIDC_REPOSITORY,
       repository_owner: API_GITHUB_OIDC_REPOSITORY_OWNER,

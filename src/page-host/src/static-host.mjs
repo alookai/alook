@@ -156,7 +156,8 @@ async function readBodyJson(request, limit = 4096, { allowEmpty = false } = {}) 
 function isAllowedDirectFrameRequest(request, origins, selfOrigin) {
   const dest = request.headers.get("sec-fetch-dest");
   const site = request.headers.get("sec-fetch-site");
-  if (dest === "document" || site === "same-origin") return true;
+  if (dest === "document") return false;
+  if (site === "same-origin") return true;
   const referer = request.headers.get("referer");
   if (!referer) return dest === null && site === null;
   try {
@@ -731,8 +732,10 @@ async function handleContentHost(request, url, env, ctx, origins) {
   }
 
   const contentType = object.httpMetadata?.contentType || contentTypeForPath(normalized);
-  const isHtml = contentType.includes("text/html");
-  const isSvg = contentType.toLowerCase().includes("image/svg+xml");
+  const lowerContentType = contentType.toLowerCase();
+  const isHtml = lowerContentType.includes("text/html");
+  const isSvg = lowerContentType.includes("image/svg+xml");
+  const isXml = !isSvg && /\b(?:application|text)\/xml\b|\+xml\b/.test(lowerContentType);
   const headers = new Headers({
     "content-type": contentType,
     "x-content-type-options": "nosniff",
@@ -744,6 +747,8 @@ async function handleContentHost(request, url, env, ctx, origins) {
     headers.set("content-security-policy", `frame-ancestors ${origins.join(" ")}`);
   } else if (isSvg) {
     headers.set("content-security-policy", `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${origins.join(" ")}`);
+  } else if (isXml) {
+    headers.set("content-security-policy", `sandbox; default-src 'none'; frame-ancestors ${origins.join(" ")}`);
   }
 
   if (cache && cacheKeyUrl && request.method === "GET") {

@@ -50,7 +50,7 @@ export async function handleRateLimit(
   const doName = automation
     ? `automation:${name}:${key}`
     : useSharded
-      ? resolveRateLimitShardName(name, key)
+      ? resolveRateLimitShardName(name, key, env.ALOOK_INTERNAL_TOKEN?.trim() || "")
       : `wnam:${name}:${key}`
   const doId = env.RATE_LIMIT_DO.idFromName(doName)
   const stub = env.RATE_LIMIT_DO.get(doId, { locationHint: "wnam" })

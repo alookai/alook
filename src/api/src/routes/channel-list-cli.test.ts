@@ -173,12 +173,12 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
     expect((await req("/servers/channels?view=recent&limit=500", BOT_HDRS)).status).toBe(400)
     expect((await req("/servers/resolve/channels?server=Unknown%239999", BOT_HDRS)).status).toBe(404)
 
-    // Private category channel: Bot without access receives 403 on --channel and does not see it in --server
+    // Private category channel: Bot without access receives 404 (anti-oracle) on --channel and does not see it in --server
     handle.sqlite.exec(`
       INSERT INTO community_category (id, server_id, name, position, private) VALUES ('cat_priv', 'srv_1', 'Secret', 2, 1);
       INSERT INTO community_channel (id, server_id, category_id, name, type, position, created_at) VALUES ('ch_secret', 'srv_1', 'cat_priv', 'secret', 'forum', 2, '2026-01-01T00:00:00.000Z');
     `)
-    expect((await req(`/servers/resolve/channels?channel=${encodeURIComponent("/Alook#5620/secret")}`, BOT_HDRS)).status).toBe(403)
+    expect((await req(`/servers/resolve/channels?channel=${encodeURIComponent("/Alook#5620/secret")}`, BOT_HDRS)).status).toBe(404)
     const botSrv = (await (await req("/servers/resolve/channels?server=Alook%235620", BOT_HDRS)).json()) as { groups: CommunityCliChannelGroup[] }
     expect(botSrv.groups.flatMap((g) => g.channels).map((c) => c.name)).not.toContain("secret")
   })

@@ -18,7 +18,10 @@ import {
   cleanupUnreferencedCommunityMediaKeys,
   deleteCommunityMediaObjects,
 } from "./media-cleanup"
-import type { ApiWsDoEnv } from "./ws-do-client"
+import {
+  revokeUserSessionsInWsDo,
+  type ApiWsDoEnv,
+} from "./ws-do-client"
 
 const log = createLogger({ service: "api-account-deletion" })
 
@@ -183,6 +186,7 @@ export async function executeAccountDeletion(
       reason: "machine_deleted",
       deletedBotIds: () => (allOwnerBotIds.length > 0 ? allOwnerBotIds : undefined),
     })
+    await revokeUserSessionsInWsDo(env, userId)
     await closeAccountBilling(finalDb, env, userId)
     const finalSnapshot = await queries.accountDeletion.getAccountDeletionSnapshot(finalDb, userId)
     if (!finalSnapshot) {

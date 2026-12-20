@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useMemo, useState } from "react"
 import { Check, Copy } from "@/components/icons/lucide"
+import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
@@ -71,16 +72,19 @@ function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: str
     if (marks.some((m) => m.type === "italic")) element = <em>{element}</em>
     if (marks.some((m) => m.type === "strike")) element = <del>{element}</del>
     const linkMark = marks.find((m) => m.type === "link")
-    const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href : ""
+    const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href.trim() : ""
     if (href && isSafeDocUrl(href, true)) {
-      const external = href.startsWith("http://") || href.startsWith("https://")
-      element = (
-        <a
-          href={href}
-          {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      const external = /^https?:\/\//i.test(href)
+      element = external ? (
+        <MessageExternalLink
+          href={href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
+          target="_blank"
+          rel="noopener noreferrer"
         >
           {element}
-        </a>
+        </MessageExternalLink>
+      ) : (
+        <a href={href}>{element}</a>
       )
     }
     return <Fragment key={key}>{element}</Fragment>

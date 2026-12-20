@@ -201,6 +201,19 @@ describe("Alook Docs Markdown engine", () => {
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
     expect(html).not.toContain("javascript:")
     expect(html).not.toContain("<img")
+
+    expect(isSafeDocUrl("/api/auth/signout", true)).toBe(false)
+    expect(isSafeDocUrl("/pricing", true)).toBe(false)
+    const upperUrl = "HTTPS://art-test.alook.page/_pub/abc12345/hash/sig/index.html"
+    const upperHtml = renderDocJsonToHtml({
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        content: [{ type: "text", text: "Open", marks: [{ type: "link", attrs: { href: upperUrl } }] }],
+      }],
+    })
+    expect(upperHtml).toContain('target="_blank" rel="noopener noreferrer"')
+    expect(upperHtml).toContain('href="https://art-test.alook.page/_pub/abc12345/hash/sig/index.html"')
   })
 
   it("builds a zero-dependency paragraph AST fallback when server AST is omitted", () => {

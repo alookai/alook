@@ -179,7 +179,7 @@ test.describe("bot memberships", () => {
     expect(after).toEqual(before.filter(r=>r.userId===second.id))
     await testInfo.attach("received-community-events",{body:JSON.stringify(events),contentType:"application/json"})
     await expect.poll(()=>events.some(e=>e.type===WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE&&e.userId===first.id&&e.channelId===studio.privateId&&e.relation==="access"&&e.present===false)).toBe(true)
-    expect((await call(leavePath,"DELETE",undefined,actorHeader)).status).toBe(403)
+    expect((await call(leavePath,"DELETE",undefined,actorHeader)).status).toBe(404)
     expect((await call(`/api/community/bots/${first.id}/active`,"PATCH",{active:false})).status).toBe(200)
     expect((await call("/api/community/servers/channels","GET",undefined,actorHeader)).status).toBe(200)
     expect((await call("/api/community/channels/resolve/messages","POST",{channel:`/${release.handle}/announcements`,content:{text:"must not send"}},actorHeader)).status).toBe(403)

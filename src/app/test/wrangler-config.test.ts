@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
@@ -62,6 +62,12 @@ describe("real self-hosted config file patching", () => {
     expect(tokenMatch?.[1]).toBeTruthy();
     for (const service of ["ws-do", "queue-worker", "email-worker"] as const) {
       expect(result[service]).toContain(`ALOOK_INTERNAL_TOKEN = "${tokenMatch![1]}"`);
+    }
+    if (process.platform !== "win32") {
+      const root = roots.at(-1)!;
+      for (const service of ["api", "ws-do", "queue-worker", "email-worker"] as const) {
+        expect(statSync(join(root, service, "wrangler.toml")).mode & 0o777).toBe(0o600);
+      }
     }
     expect(result["queue-worker"]).toContain('NODE_ENV = "development"');
     for (const [directory, port, inspector] of [['web', 3000, 19229], ['email-worker', 8788, 19231], ['ws-do', 8789, 19230], ['queue-worker', 8790, 19232]] as const) {

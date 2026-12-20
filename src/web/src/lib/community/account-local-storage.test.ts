@@ -19,6 +19,7 @@ import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-messag
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>
+  let sessionBacking: Map<string, string>
 
   afterEach(() => {
     vi.useRealTimers()
@@ -27,6 +28,7 @@ describe("account-local-storage", () => {
   beforeEach(() => {
     vi.useFakeTimers()
     backing = new Map()
+    sessionBacking = new Map()
     vi.unstubAllGlobals()
     vi.stubGlobal("window", new EventTarget())
     vi.stubGlobal("localStorage", {
@@ -40,6 +42,19 @@ describe("account-local-storage", () => {
       }),
       removeItem: vi.fn((key: string) => {
         backing.delete(key)
+      }),
+    })
+    vi.stubGlobal("sessionStorage", {
+      get length() {
+        return sessionBacking.size
+      },
+      key: vi.fn((index: number) => Array.from(sessionBacking.keys())[index] ?? null),
+      getItem: vi.fn((key: string) => sessionBacking.get(key) ?? null),
+      setItem: vi.fn((key: string, value: string) => {
+        sessionBacking.set(key, value)
+      }),
+      removeItem: vi.fn((key: string) => {
+        sessionBacking.delete(key)
       }),
     })
   })
@@ -166,5 +181,19 @@ describe("account-local-storage", () => {
     backing.set("alook:first-human-message-pending", "{not-json")
     clearAccountLocalStorage("user-a")
     expect(backing.has("alook:first-human-message-pending")).toBe(false)
+  })
+
+  it("clears account-scoped sessionStorage keys without disturbing unrelated keys", () => {
+    sessionBacking.set("c-forum-title:ch_1", "Secret Draft Title")
+    sessionBacking.set("alook:community:scroll:ch_1", "420")
+    sessionBacking.set("alook:native-system-notification:last", "msg_1")
+    sessionBacking.set("unrelated-tab-key", "keep")
+
+    clearAccountLocalStorage("user-a")
+
+    expect(sessionBacking.has("c-forum-title:ch_1")).toBe(false)
+    expect(sessionBacking.has("alook:community:scroll:ch_1")).toBe(false)
+    expect(sessionBacking.has("alook:native-system-notification:last")).toBe(false)
+    expect(sessionBacking.get("unrelated-tab-key")).toBe("keep")
   })
 })

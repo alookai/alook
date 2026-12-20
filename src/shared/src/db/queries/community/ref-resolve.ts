@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { formatCanonicalRef, type ChannelRef } from "../../../community/cli-contract";
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator";
 import {
+  communityCategory,
   communityChannel,
   communityChannelMember,
   communityMessage,
@@ -50,6 +51,8 @@ export async function resolveServerRefTargetForMember(
 
   const selfUser = alias(user, "ref_self_user");
   const botOwnerMember = alias(communityServerMember, "ref_bot_owner");
+  const selfAccess = alias(communityChannelMember, "ref_self_access");
+  const botOwnerAccess = alias(communityChannelMember, "ref_bot_owner_access");
   const permNone = alias(communityChannelMember, "ref_perm_none");
   const permPoster = alias(communityChannelMember, "ref_perm_poster");
   const permRead = alias(communityChannelMember, "ref_perm_read");
@@ -67,10 +70,16 @@ export async function resolveServerRefTargetForMember(
         memberRole: string | null;
         userFoundId: string | null;
         userIsBot: boolean | null;
+        userOwnerUserId: string | null;
         ownerHideMyBots: boolean | null;
+        ownerAllowBotInPrivateWithoutOwner: boolean | null;
         channelId: string | null;
         channelName: string | null;
         channelParentId: string | null;
+        channelCreatorId: string | null;
+        categoryPrivate: number | null;
+        selfAccessId: string | null;
+        botOwnerAccessId: string | null;
         botDefaultPermission: string | null;
         permNoneId: string | null;
         permPosterId: string | null;
@@ -87,10 +96,16 @@ export async function resolveServerRefTargetForMember(
     memberRole: communityServerMember.role,
     userFoundId: selfUser.id,
     userIsBot: selfUser.isBot,
+    userOwnerUserId: selfUser.ownerUserId,
     ownerHideMyBots: botOwnerMember.hideMyBots,
+    ownerAllowBotInPrivateWithoutOwner: botOwnerMember.allowBotInPrivateWithoutOwner,
     channelId: communityChannel.id,
     channelName: communityChannel.name,
     channelParentId: communityChannel.parentChannelId,
+    channelCreatorId: communityChannel.creatorId,
+    categoryPrivate: communityCategory.private,
+    selfAccessId: selfAccess.id,
+    botOwnerAccessId: botOwnerAccess.id,
     botDefaultPermission: communityChannel.botDefaultPermission,
     permNoneId: permNone.id,
     permPosterId: permPoster.id,
@@ -119,6 +134,26 @@ export async function resolveServerRefTargetForMember(
           eq(communityChannel.serverId, communityServer.id),
           eq(communityChannel.name, input.channelName),
           isNull(communityChannel.parentChannelId),
+        ),
+      )
+      .leftJoin(
+        communityCategory,
+        eq(communityCategory.id, communityChannel.categoryId),
+      )
+      .leftJoin(
+        selfAccess,
+        and(
+          eq(selfAccess.channelId, communityChannel.id),
+          eq(selfAccess.userId, userId),
+          eq(selfAccess.relation, "access"),
+        ),
+      )
+      .leftJoin(
+        botOwnerAccess,
+        and(
+          eq(botOwnerAccess.channelId, communityChannel.id),
+          eq(botOwnerAccess.userId, selfUser.ownerUserId),
+          eq(botOwnerAccess.relation, "access"),
         ),
       )
       .leftJoin(
@@ -194,6 +229,18 @@ export async function resolveServerRefTargetForMember(
   if (!row.channelId || !row.userFoundId) return { kind: "channel_not_found" };
 
   const isBot = Boolean(row.userIsBot);
+  const isPrivate = Boolean(row.categoryPrivate);
+  if (isPrivate) {
+    const hasPrivateAccess = row.channelCreatorId === userId || row.selfAccessId !== null;
+    if (!hasPrivateAccess) return { kind: "channel_not_found" };
+    if (isBot && row.userOwnerUserId !== null) {
+      const botAllowedInPrivate =
+        Boolean(row.ownerAllowBotInPrivateWithoutOwner)
+        || row.channelCreatorId === row.userOwnerUserId
+        || row.botOwnerAccessId !== null;
+      if (!botAllowedInPrivate) return { kind: "channel_not_found" };
+    }
+  }
   const isHiddenBot = isBot && row.ownerHideMyBots !== false;
   const isHumanServerAdmin =
     !isBot && (row.memberRole === "owner" || row.memberRole === "admin");

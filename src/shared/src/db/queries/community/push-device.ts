@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { communityPushDevice } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 
 export type PushDevicePlatform = "ios" | "android";
@@ -39,6 +40,8 @@ export interface RegisterPushDeviceInput {
 export type RegisterPushDeviceResult =
   | { ok: true; device: PushDeviceMetadata }
   | { ok: false; reason: "ownership-conflict" };
+
+const MAX_ACTIVE_PUSH_DEVICES_PER_USER = 16;
 
 const metadataProjection = {
   installationId: communityPushDevice.installationId,
@@ -97,6 +100,63 @@ export async function registerPushDevice(
 
   const device = rows[0];
   if (!device) return { ok: false, reason: "ownership-conflict" };
+
+  await db
+    .update(communityPushDevice)
+    .set({ disabledAt: input.now, updatedAt: input.now })
+    .where(
+      and(
+        eq(communityPushDevice.providerTokenHash, input.providerTokenHash),
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+        ne(communityPushDevice.installationId, input.installationId),
+      ),
+    );
+
+  const activeRows = await db
+    .select({
+      id: communityPushDevice.id,
+      installationId: communityPushDevice.installationId,
+    })
+    .from(communityPushDevice)
+    .where(
+      and(
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+      ),
+    )
+    .orderBy(
+      desc(communityPushDevice.lastSeenAt),
+      desc(communityPushDevice.updatedAt),
+      desc(communityPushDevice.id),
+    );
+
+  if (activeRows.length > MAX_ACTIVE_PUSH_DEVICES_PER_USER) {
+    const keepCount = activeRows.some((row) => row.installationId === input.installationId)
+      ? MAX_ACTIVE_PUSH_DEVICES_PER_USER - 1
+      : MAX_ACTIVE_PUSH_DEVICES_PER_USER;
+    const overflowIds = activeRows
+      .filter((row) => row.installationId !== input.installationId)
+      .slice(keepCount)
+      .map((row) => row.id);
+    if (overflowIds.length > 0) {
+      await runBatchDynamic(
+        db,
+        overflowIds.map((id) =>
+          db
+            .update(communityPushDevice)
+            .set({ disabledAt: input.now, updatedAt: input.now })
+            .where(
+              and(
+                eq(communityPushDevice.id, id),
+                sql`+${communityPushDevice.userId} = ${input.userId}`,
+                isNull(communityPushDevice.disabledAt),
+              ),
+            ),
+        ),
+      );
+    }
+  }
 
   return {
     ok: true,

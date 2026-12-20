@@ -72,6 +72,12 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:first-touch-v1",
 ] as const
 
+const ACCOUNT_SCOPED_SESSION_PREFIXES = [
+  "c-forum-title:",
+  "alook:community:",
+  "alook:native-system-notification:",
+] as const
+
 function clearBoundFirstHumanMessageActivation(storage: Storage, key: string): void {
   const raw = storage.getItem(key)
   if (raw === null) return
@@ -90,42 +96,63 @@ const PRE_AUTH_CLEARED_HANDLERS: Readonly<Record<PreAuthClearedKey, (storage: St
   "alook:first-human-message-pending": clearBoundFirstHumanMessageActivation,
 }
 
+function removeKeysByPrefixes(storage: Storage, prefixes: readonly string[]): void {
+  if (typeof storage.length !== "number" || typeof storage.key !== "function") return
+  const keysToRemove: string[] = []
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i)
+    if (key && prefixes.some((prefix) => key.startsWith(prefix))) {
+      keysToRemove.push(key)
+    }
+  }
+  for (const key of keysToRemove) {
+    storage.removeItem(key)
+  }
+}
+
 function readLocalStorage(): Storage | null {
   if (typeof window === "undefined" || typeof localStorage === "undefined") return null
   return localStorage
 }
 
+function readSessionStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined" || typeof sessionStorage === "undefined") return null
+    return sessionStorage
+  } catch {
+    return null
+  }
+}
+
 export function clearAccountLocalStorage(accountId?: string | null): void {
   clearPendingComposerDrafts()
   const storage = readLocalStorage()
-  if (!storage) return
-  try {
-    if (typeof storage.length === "number" && typeof storage.key === "function") {
-      const keysToRemove: string[] = []
-      for (let i = 0; i < storage.length; i += 1) {
-        const key = storage.key(i)
-        if (!key) continue
-        if (ACCOUNT_SCOPED_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-          keysToRemove.push(key)
+  const session = readSessionStorage()
+  if (!storage && !session) return
+  if (storage) {
+    try {
+      removeKeysByPrefixes(storage, ACCOUNT_SCOPED_PREFIXES)
+      for (const [key, clear] of Object.entries(PRE_AUTH_CLEARED_HANDLERS)) {
+        clear(storage, key)
+      }
+      if (accountId) {
+        storage.removeItem(lastCommunityRouteKey(accountId))
+        if (storage.getItem(LOCAL_STORAGE_OWNER_KEY) === accountId) {
+          storage.removeItem(LOCAL_STORAGE_OWNER_KEY)
         }
-      }
-      for (const key of keysToRemove) {
-        storage.removeItem(key)
-      }
-    }
-    for (const [key, clear] of Object.entries(PRE_AUTH_CLEARED_HANDLERS)) {
-      clear(storage, key)
-    }
-    if (accountId) {
-      storage.removeItem(lastCommunityRouteKey(accountId))
-      if (storage.getItem(LOCAL_STORAGE_OWNER_KEY) === accountId) {
+      } else {
         storage.removeItem(LOCAL_STORAGE_OWNER_KEY)
       }
-    } else {
-      storage.removeItem(LOCAL_STORAGE_OWNER_KEY)
+    } catch {
+      // Best-effort cleanup; privacy mode or restricted storage must never throw.
     }
-  } catch {
-    // Best-effort cleanup; privacy mode or restricted storage must never throw.
+  }
+  if (session) {
+    try {
+      removeKeysByPrefixes(session, ACCOUNT_SCOPED_SESSION_PREFIXES)
+    } catch {
+      // Best-effort cleanup; privacy mode or restricted storage must never throw.
+    }
   }
   resetNavigationMemoryCache()
   runWorkPrefsInvalidateHooks()

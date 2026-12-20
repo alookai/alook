@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { readFileSync, existsSync, unlinkSync, mkdirSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -36,9 +36,23 @@ describe("pid", () => {
     });
 
     it("returns empty record for corrupted file", () => {
-      const { writeFileSync } = require("fs");
       writeFileSync(PID_FILE, "not json");
       expect(readPids()).toEqual({});
+    });
+
+    it("rejects non-positive, PID 1, and non-integer pids in readPids and isAlive without calling process.kill", () => {
+      writeFileSync(PID_FILE, JSON.stringify({ web: -1, api: 0, wsDo: 1, emailWorker: 1.5, queueWorker: 4242 }));
+      expect(readPids()).toEqual({ queueWorker: 4242 });
+
+      const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+      try {
+        expect(isAlive(-1)).toBe(false);
+        expect(isAlive(0)).toBe(false);
+        expect(isAlive(1)).toBe(false);
+        expect(killSpy).not.toHaveBeenCalled();
+      } finally {
+        killSpy.mockRestore();
+      }
     });
   });
 

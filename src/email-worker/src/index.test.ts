@@ -79,6 +79,16 @@ describe("POST /send/otp", () => {
     expect(res.status).toBe(400)
     expect(send).not.toHaveBeenCalled()
   })
+
+  it("returns 413 when POST /send/otp body exceeds 64 KiB", async () => {
+    const { env, send } = otpEnv()
+    const res = await handler.fetch(
+      makeOtpRequest({ to: "user@example.com", subject: "Code", html: "a".repeat(65 * 1024) }),
+      env,
+    )
+    expect(res.status).toBe(413)
+    expect(send).not.toHaveBeenCalled()
+  })
 })
 
 

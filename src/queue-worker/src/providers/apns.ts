@@ -143,7 +143,11 @@ export async function sendApnsNotification(
 
   const body = await response.json().catch(() => null) as { reason?: unknown } | null
   const reason = typeof body?.reason === "string" ? body.reason : "unknown"
-  if (["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"].includes(reason)) {
+  if (
+    response.status === 410
+    || response.status === 414
+    || ["BadDeviceToken", "BadPath", "DeviceTokenNotForTopic", "Unregistered"].includes(reason)
+  ) {
     return { outcome: "invalid-token" }
   }
   throw new PushProviderError("apns", "provider_send", response.status, reason)

@@ -15,11 +15,13 @@ const ALLOWED_WORKFLOW_REFS = new Set([
 
 const CLOCK_SKEW_SECONDS = 60
 const JWKS_CACHE_TTL_MS = 60 * 60 * 1000
+const JWKS_REFRESH_COOLDOWN_MS = 60_000
 const JWKS_FETCH_TIMEOUT_MS = 10_000
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
 
 interface JwksCacheEntry {
   keysByKid: Map<string, CryptoKey>
+  fetchedAt: number
   expiresAt: number
 }
 
@@ -144,6 +146,7 @@ async function fetchJwksKeys(fetchFn: typeof fetch, nowMs: number): Promise<Map<
 
   jwksCache = {
     keysByKid,
+    fetchedAt: nowMs,
     expiresAt: nowMs + JWKS_CACHE_TTL_MS,
   }
   return keysByKid
@@ -157,6 +160,9 @@ async function resolveSigningKey(
   if (jwksCache && nowMs < jwksCache.expiresAt) {
     const cached = jwksCache.keysByKid.get(kid)
     if (cached) return { status: "found", key: cached }
+    if (nowMs - jwksCache.fetchedAt < JWKS_REFRESH_COOLDOWN_MS) {
+      return { status: "missing" }
+    }
   }
 
   const refreshed = await fetchJwksKeys(fetchFn, nowMs)

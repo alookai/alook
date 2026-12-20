@@ -111,7 +111,7 @@ describe("APNs adapter", () => {
     })
   })
 
-  it.each(["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"])(
+  it.each(["BadDeviceToken", "BadPath", "DeviceTokenNotForTopic", "Unregistered"])(
     "classifies %s as an invalid device token",
     async (reason) => {
       const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
@@ -123,6 +123,16 @@ describe("APNs adapter", () => {
       })).resolves.toEqual({ outcome: "invalid-token" })
     },
   )
+
+  it.each([410, 414])("classifies HTTP %s as an invalid device token without throwing", async (status) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response(null, { status })
+    ))
+    await expect(sendApnsNotification(input(), {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "invalid-token" })
+  })
 
   it("throws a token-free provider error for other failures", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (

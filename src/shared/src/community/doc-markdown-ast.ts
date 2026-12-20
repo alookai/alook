@@ -95,7 +95,7 @@ export function isSafeDocUrl(
     const pathname = normalizeDocPathname(trimmed)
     if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
     if (isImage) return pathname.startsWith("/api/community/")
-    return true
+    return pathname === "/c" || pathname.startsWith("/c/")
   }
   try {
     const parsed = new URL(trimmed)

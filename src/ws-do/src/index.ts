@@ -9,6 +9,7 @@ import {
   handleCommunityUserBroadcast,
   handleCommunityUsersBroadcast,
   handleUserBroadcast,
+  handleUserRevokeSession,
   handleUsersBroadcast,
 } from "./routes/broadcast"
 import { handleMachinePush, handleMachineWake, handleMachineWakeBatch } from "./routes/community-machine-delivery"
@@ -98,6 +99,8 @@ export default {
     response = await handleMessageDelivery(context)
     if (response) return response
     response = await handleUserBroadcast(context)
+    if (response) return response
+    response = await handleUserRevokeSession(context)
     if (response) return response
     response = await handleUsersBroadcast(context)
     if (response) return response

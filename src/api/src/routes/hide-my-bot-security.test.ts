@@ -1737,4 +1737,48 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(serverProjected.find((p) => p.id === "bot_missing_sm")?.ownerUserId).toBeUndefined()
     expect(serverProjected.find((p) => p.id === "bot_open_sm")).toMatchObject({ id: "bot_open_sm", kind: "bot" })
   })
+
+  it("skips hidden-bot cascade eviction and membership WS events on private-channel removal", async () => {
+    const wsPayloads = (env as unknown as {
+      __wsPayloads: Array<{ url: string; body: unknown }>
+    }).__wsPayloads
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_channel (
+        id, server_id, category_id, name, type, topic, position,
+        parent_channel_id, creator_id, message_count, archived,
+        bot_default_permission, last_message_at, created_at
+      ) VALUES (
+        'ch_priv_nocasc', 'srv_hidden', 'cat_priv', 'no-cascade-room', 'text', '', 11,
+        NULL, 'admin_u', 0, 0, 'write', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z'
+      );
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+        ('cm_nc_admin', 'ch_priv_nocasc', 'admin_u', 'access', 'added', '2026-12-20T00:00:00Z'),
+        ('cm_nc_owner', 'ch_priv_nocasc', 'owner_u', 'access', 'added', '2026-12-20T00:00:00Z'),
+        ('cm_nc_bot', 'ch_priv_nocasc', 'bot_stealth', 'access', 'added', '2026-12-20T00:00:00Z');
+    `)
+    wsPayloads.length = 0
+
+    const removeRes = await callApi("/api/community/channels/ch_priv_nocasc/members/owner_u", {
+      method: "DELETE",
+      headers: headersFor("tok-admin"),
+    })
+    expect(removeRes.status).toBe(204)
+
+    const botRow = sqlite
+      .prepare(
+        "SELECT id FROM community_channel_member WHERE channel_id = 'ch_priv_nocasc' AND user_id = 'bot_stealth' AND relation = 'access'",
+      )
+      .get()
+    expect(botRow).toBeTruthy()
+    type MembershipMsg = { type?: string; userId?: string }
+    const membershipEvents = wsPayloads
+      .map((p) => (typeof p.body === "string" ? JSON.parse(p.body) : p.body) as {
+        payload?: MembershipMsg
+        message?: MembershipMsg
+      } & MembershipMsg)
+      .map((b) => b.payload ?? b.message ?? b)
+      .filter((e) => e?.type === WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE)
+    expect(membershipEvents.some((e) => e.userId === "owner_u")).toBe(true)
+    expect(membershipEvents.some((e) => e.userId === "bot_stealth")).toBe(false)
+  })
 })

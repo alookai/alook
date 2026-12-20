@@ -139,6 +139,29 @@ async function fanOutClientTyping(
   })).catch(() => { })
 }
 
+const ACTIVE_TYPING_TTL_MS = 15_000
+const MAX_ACTIVE_TYPING_KEYS = 500
+const activeTypingByCtx = new WeakMap<DurableObjectState, Map<string, number>>()
+
+function markActiveTyping(context: WsDurableContext, userId: string, channelId: string, now: number): void {
+  let map = activeTypingByCtx.get(context.ctx)
+  if (!map) {
+    map = new Map()
+    activeTypingByCtx.set(context.ctx, map)
+  }
+  const key = `${userId}\u0000${channelId}`
+  map.set(key, now + ACTIVE_TYPING_TTL_MS)
+  if (map.size > MAX_ACTIVE_TYPING_KEYS) {
+    for (const [entryKey, expiresAt] of map) {
+      if (expiresAt <= now) map.delete(entryKey)
+    }
+    for (const entryKey of map.keys()) {
+      if (map.size <= MAX_ACTIVE_TYPING_KEYS) break
+      if (entryKey !== key) map.delete(entryKey)
+    }
+  }
+}
+
 export function handleClientTypingStart(
   context: WsDurableContext,
   state: UserConnectionState,
@@ -158,6 +181,7 @@ export function handleClientTypingStart(
   const lastTs = scopeMap.get(state.userId) || 0
   if (now - lastTs < context.typingDedupMs) return Promise.resolve()
   scopeMap.set(state.userId, now)
+  markActiveTyping(context, state.userId, scopeKey, now)
 
   const MAX_TYPING_DEDUP_SCOPES = 200
   if (context.typingDedup.size > MAX_TYPING_DEDUP_SCOPES) {
@@ -203,6 +227,12 @@ export function handleClientTypingStop(
   if (msg.type !== WS_EVENTS.TYPING_STOP) return false
   const scopeKey = msg.channelId
   if (typeof scopeKey !== "string" || scopeKey.length === 0) return Promise.resolve()
+
+  const activeMap = activeTypingByCtx.get(context.ctx)
+  const activeKey = `${state.userId}\u0000${scopeKey}`
+  const expiresAt = activeMap?.get(activeKey)
+  activeMap?.delete(activeKey)
+  if (expiresAt === undefined || expiresAt <= Date.now()) return Promise.resolve()
 
   // Preserve typingDedup timestamp across typing.stop so rapid start/stop
   // cycles cannot bypass the per-channel typing throttle window.

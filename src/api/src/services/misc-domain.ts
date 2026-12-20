@@ -22,24 +22,43 @@ export const notificationDeviceUnregistrationSchema = z
   })
   .strict()
 
+const IOS_PUSH_TOKEN_PATTERN = /^[0-9a-fA-F]{64,256}$/
+const ANDROID_PUSH_TOKEN_PATTERN = /^[A-Za-z0-9:_-]{16,512}$/
+
 export const notificationDeviceRegistrationSchema = z
   .object({
     installationId: notificationDeviceInstallationIdSchema,
     platform: z.enum(["ios", "android"]),
     providerEnvironment: z.enum(["sandbox", "production"]),
-    providerToken: z.string().min(16).max(4096),
-    previousProviderToken: z.string().min(16).max(4096).optional(),
+    providerToken: z.string().min(16).max(512),
+    previousProviderToken: z.string().min(16).max(512).optional(),
     appVersion: z.string().min(1).max(128).optional(),
   })
   .strict()
-  .refine(
-    ({ platform, providerEnvironment }) =>
-      platform === "ios" || providerEnvironment === "production",
-    {
-      path: ["providerEnvironment"],
-      error: "Android devices require the production environment",
-    },
-  )
+  .superRefine(({ platform, providerEnvironment, providerToken, previousProviderToken }, ctx) => {
+    if (platform === "android" && providerEnvironment !== "production") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providerEnvironment"],
+        message: "Android devices require the production environment",
+      })
+    }
+    const tokenPattern = platform === "ios" ? IOS_PUSH_TOKEN_PATTERN : ANDROID_PUSH_TOKEN_PATTERN
+    if (!tokenPattern.test(providerToken)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providerToken"],
+        message: "Invalid push provider token format",
+      })
+    }
+    if (previousProviderToken !== undefined && !tokenPattern.test(previousProviderToken)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["previousProviderToken"],
+        message: "Invalid previous push provider token format",
+      })
+    }
+  })
 
 export async function hashProviderToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))

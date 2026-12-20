@@ -6,13 +6,13 @@ import { tmpdir } from "os";
 
 const testDir = join(tmpdir(), `alook-test-services-${process.pid}`);
 const childMocks = vi.hoisted(() => ({
-  execSync: vi.fn(),
+  execFileSync: vi.fn(),
   spawn: vi.fn(),
   wranglerProcess: vi.fn((args: string[]) => ({ command: "wrangler", args })),
 }));
 
 vi.mock("child_process", () => ({
-  execSync: childMocks.execSync,
+  execFileSync: childMocks.execFileSync,
   spawn: childMocks.spawn,
 }));
 
@@ -49,18 +49,19 @@ describe("services", () => {
   function expectTerminatedPids(pids: number[], platform: "linux" | "win32") {
     if (platform === "win32") {
       expect(process.kill).not.toHaveBeenCalled();
-      expect(childMocks.execSync).toHaveBeenCalledTimes(pids.length);
+      expect(childMocks.execFileSync).toHaveBeenCalledTimes(pids.length);
       for (const [index, pid] of pids.entries()) {
-        expect(childMocks.execSync).toHaveBeenNthCalledWith(
+        expect(childMocks.execFileSync).toHaveBeenNthCalledWith(
           index + 1,
-          `taskkill /F /T /PID ${pid}`,
+          "taskkill",
+          ["/F", "/T", "/PID", String(pid)],
           expect.objectContaining({ stdio: "ignore", env: expect.any(Object) }),
         );
       }
       return;
     }
 
-    expect(childMocks.execSync).not.toHaveBeenCalled();
+    expect(childMocks.execFileSync).not.toHaveBeenCalled();
     expect(process.kill).toHaveBeenCalledTimes(pids.length);
     for (const [index, pid] of pids.entries()) {
       expect(process.kill).toHaveBeenNthCalledWith(index + 1, -pid, "SIGTERM");
@@ -134,6 +135,21 @@ describe("services", () => {
 
       stopServices();
       expect(existsSync(PID_FILE)).toBe(false);
+    });
+
+    it("ignores invalid pids (-1, 0, 1) in .pids.json without invoking process.kill", async () => {
+      const { writeFileSync } = await import("fs");
+      const { PID_FILE } = await import("../src/lib/constants.js");
+      const { stopServices } = await import("../src/lib/services.js");
+      writeFileSync(PID_FILE, JSON.stringify({ web: -1, api: 0, wsDo: 1 }));
+      const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+      try {
+        stopServices();
+        expect(killSpy).not.toHaveBeenCalled();
+        expect(childMocks.execFileSync).not.toHaveBeenCalled();
+      } finally {
+        killSpy.mockRestore();
+      }
     });
   });
 

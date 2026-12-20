@@ -310,4 +310,25 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       expect(calls.find((c) => c.name === "auth:otpSendIp")?.overrides).toEqual(expectedIp)
     }
   })
+
+  it("revokes user WS session best-effort in session.delete.after and tolerates 404 from older ws-do", async () => {
+    const wsFetch = vi.fn(async () => new Response("Not Found", { status: 404 }))
+    const capture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher }), {
+      betterAuth: capture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    })
+    const opts = capture.mock.calls[0]?.[0] as {
+      databaseHooks: {
+        session: { delete: { after: (s: { id: string; userId: string }, ctx?: unknown) => Promise<void> } }
+      }
+    }
+    await expect(opts.databaseHooks.session.delete.after({ id: "sess-1", userId: "u_1" }, undefined)).resolves.toBeUndefined()
+    expect(wsFetch).toHaveBeenCalledOnce()
+    const [urlOrReq, init] = wsFetch.mock.calls[0] as unknown as [string | Request, RequestInit | undefined]
+    const url = typeof urlOrReq === "string" ? urlOrReq : urlOrReq.url
+    const body = typeof urlOrReq === "string" ? JSON.parse(String(init?.body ?? "{}")) : await urlOrReq.json()
+    expect(url).toContain("/user/u_1/revoke-session")
+    expect(body).toEqual({ sessionId: "sess-1" })
+  })
 })
