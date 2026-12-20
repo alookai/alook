@@ -190,24 +190,26 @@ function diffMemorySnapshots(
   after: BotMemorySnapshot,
   maxLcsCells?: number,
 ) {
+  if (before.memoryHash === after.memoryHash) return null;
   const sections: BotMemorySectionChange[] = [];
   let addedLines = 0;
   let removedLines = 0;
 
-  if (before.memoryHash !== after.memoryHash) {
-    const beforeSections = parseSections(before.memoryText);
-    const afterSections = parseSections(after.memoryText);
-    const sectionOrder = [...new Set([...afterSections.keys(), ...beforeSections.keys()])];
-    for (const section of sectionOrder) {
-      const changes = diffLines(beforeSections.get(section) ?? [], afterSections.get(section) ?? [], maxLcsCells);
-      if (changes.length === 0) continue;
-      for (const change of changes) {
-        if (change.op === "added") addedLines += 1;
-        else removedLines += 1;
-      }
-      sections.push({ section, changes });
+  const beforeSections = parseSections(before.memoryText);
+  const afterSections = parseSections(after.memoryText);
+  const sectionOrder = [...new Set([...afterSections.keys(), ...beforeSections.keys()])];
+  for (const section of sectionOrder) {
+    const changes = diffLines(beforeSections.get(section) ?? [], afterSections.get(section) ?? [], maxLcsCells);
+    if (changes.length === 0) continue;
+    for (const change of changes) {
+      if (change.op === "added") addedLines += 1;
+      else removedLines += 1;
     }
+    sections.push({ section, changes });
   }
+
+  const memoryChanged = addedLines > 0 || removedLines > 0;
+  if (!memoryChanged) return null;
 
   const experiences: BotMemoryExperienceChange[] = [];
   for (const expPath of [...new Set([...before.experiences.keys(), ...after.experiences.keys()])].sort()) {
@@ -222,8 +224,6 @@ function diffMemorySnapshots(
     });
   }
 
-  const memoryChanged = addedLines > 0 || removedLines > 0;
-  if (!memoryChanged && experiences.length === 0) return null;
   return {
     memoryChanged,
     addedLines,
@@ -386,14 +386,6 @@ export async function buildBotMemoryUpdatePayload(args: {
   });
 }
 
-function sameExperienceMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [key, val] of a) {
-    if (b.get(key) !== val) return false;
-  }
-  return true;
-}
-
 export interface MemoryTurnTracker {
   beginTurn(agentId: string): void;
   checkpointTurn(agentId: string, context?: Pick<BotAuditContext, "sessionId" | "launchId">): Promise<void>;
@@ -429,11 +421,12 @@ export function createMemoryTurnTracker(deps: {
       deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
       return prev;
     }
-    if (clearBaseline) baselines.delete(agentId);
-    else baselines.set(agentId, after);
-    if (before.memoryHash === after.memoryHash && sameExperienceMap(before.experiences, after.experiences)) {
+    if (before.memoryHash === after.memoryHash) {
+      if (clearBaseline) baselines.delete(agentId);
       return prev;
     }
+    if (clearBaseline) baselines.delete(agentId);
+    else baselines.set(agentId, after);
     const task = prev
       .then(async () => {
         if (deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;

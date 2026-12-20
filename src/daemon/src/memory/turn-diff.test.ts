@@ -32,6 +32,65 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     expect(await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after })).toBeNull();
   });
 
+  it("skips standalone experiences/*.md and whitespace-only memory.md edits while preserving combined memory + experience turns", async () => {
+    const dir = makeWorkdir();
+    fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Keep it simple.\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "existing.md"), "v1\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "remove.md"), "bye\n", "utf8");
+
+    const filterWithResult = vi.fn();
+    const pii: PiiProxy = { hasEnabledFilters: () => true, filterWithResult, local: vi.fn() };
+    const before = snapshotBotMemory(dir);
+
+    // Standalone add, modify, and delete in experiences/*.md must return null without calling PII.
+    fs.writeFileSync(path.join(dir, "experiences", "added.md"), "new\n", "utf8");
+    fs.writeFileSync(path.join(dir, "experiences", "existing.md"), "v2\n", "utf8");
+    fs.rmSync(path.join(dir, "experiences", "remove.md"));
+    const afterExpOnly = snapshotBotMemory(dir);
+    expect(await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after: afterExpOnly, pii })).toBeNull();
+    expect(filterWithResult).not.toHaveBeenCalled();
+
+    // Whitespace-only memory.md edit + experience edits must also return null without calling PII.
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n\n  - Keep it simple.  \n\n", "utf8");
+    const afterWhitespace = snapshotBotMemory(dir);
+    expect(await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after: afterWhitespace, pii })).toBeNull();
+    expect(filterWithResult).not.toHaveBeenCalled();
+
+    // Tracker: standalone experience-only edits emit 0 across checkpointTurn/finishTurn and clear baseline on finishTurn.
+    const emitBotAuditEvent = vi.fn();
+    const tracker = createMemoryTurnTracker({ workdirFor: () => dir, emitBotAuditEvent });
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "experiences", "solo.md"), "only exp\n", "utf8");
+    await tracker.checkpointTurn("bot_1");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    // Baseline was cleared by finishTurn so an out-of-turn memory.md edit without beginTurn emits nothing.
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Keep it simple.\n- Out of turn\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+
+    // Mid-turn experience edit before checkpointTurn + later memory.md edit before finishTurn emits both together.
+    tracker.beginTurn("bot_1");
+    fs.writeFileSync(path.join(dir, "experiences", "combo.md"), "with memory\n", "utf8");
+    await tracker.checkpointTurn("bot_1");
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Keep it simple.\n- Out of turn\n- Combined\n", "utf8");
+    await tracker.finishTurn("bot_1");
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent.mock.calls[0]?.[1]).toMatchObject({
+      kind: "memory_updated",
+      payload: {
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 0,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: "- Combined" }] }],
+        experiences: [{ path: "experiences/combo.md", op: "added" }],
+      },
+    });
+  });
+
   it("diffs memory.md by section and reports experiences/*.md filenames + op only (never experience body)", async () => {
     const dir = makeWorkdir();
     fs.mkdirSync(path.join(dir, "experiences"), { recursive: true });
@@ -233,7 +292,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     expect(emitBotAuditEvent).toHaveBeenCalledTimes(2);
   });
 
-  it("ignores symlinked memory.md and handles experience-only PII filename filtering fail-closed", async () => {
+  it("ignores symlinked memory.md and suppresses standalone experience-only changes without calling PII", async () => {
     const dir = makeWorkdir();
     const outsideFile = path.join(makeWorkdir(), "secret.md");
     fs.writeFileSync(outsideFile, "## Facts\n\n- Outside secret\n", "utf8");
@@ -246,25 +305,14 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     fs.writeFileSync(path.join(dir, "experiences", "client-13800138000.md"), "private\n", "utf8");
     fs.writeFileSync(path.join(dir, "experiences", "public-guide.md"), "safe\n", "utf8");
     const after = snapshotBotMemory(dir);
+    expect(after.memoryHash).toBeNull();
 
-    const pii: PiiProxy = {
-      hasEnabledFilters: () => true,
-      filterWithResult: async (_botId, text) => ({
-        text,
-        triggeredFilters: text.includes("13800138000") ? [{ id: "phone", name: "Phone" }] : [],
-      }),
-      local: vi.fn(),
-    };
+    const filterWithResult = vi.fn();
+    const pii: PiiProxy = { hasEnabledFilters: () => true, filterWithResult, local: vi.fn() };
 
     const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after, pii });
-    expect(payload).toEqual({
-      memoryChanged: false,
-      addedLines: 0,
-      removedLines: 0,
-      piiFiltered: true,
-      experiences: [{ path: "experiences/public-guide.md", op: "added" }],
-    });
-    expect(JSON.stringify(payload)).not.toContain("13800138000");
+    expect(payload).toBeNull();
+    expect(filterWithResult).not.toHaveBeenCalled();
   });
 
   it("scrubs secrets from experiences/*.md filenames and closes all 3 PII fail-open gaps", async () => {
@@ -334,13 +382,19 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     fs.writeFileSync(path.join(expDir, "item-000-new.md"), "brand new\n", "utf8");
     // Binary NUL memory.md must be ignored cleanly rather than emitting corrupt diff.
     fs.writeFileSync(path.join(dir, "memory.md"), Buffer.from([0x23, 0x23, 0x20, 0x00, 0xff]));
-    const after = snapshotBotMemory(dir);
+    const afterBinary = snapshotBotMemory(dir);
+    expect(afterBinary.memoryHash).toBeNull();
+    expect(await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after: afterBinary })).toBeNull();
 
+    // Real memory.md edit with >=65 experiences reports only the newly added experience (no false deletions).
+    fs.writeFileSync(path.join(dir, "memory.md"), "## Rules\n\n- Added rule\n", "utf8");
+    const after = snapshotBotMemory(dir);
     const payload = await buildBotMemoryUpdatePayload({ botId: "bot_1", before, after });
     expect(payload).toEqual({
-      memoryChanged: false,
-      addedLines: 0,
+      memoryChanged: true,
+      addedLines: 1,
       removedLines: 0,
+      sections: [{ section: "Rules", changes: [{ op: "added", text: "- Added rule" }] }],
       experiences: [{ path: "experiences/item-000-new.md", op: "added" }],
     });
 
