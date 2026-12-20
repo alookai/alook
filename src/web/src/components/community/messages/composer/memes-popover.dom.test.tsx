@@ -289,6 +289,42 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         }),
       ])
     }
+
+    // Static personal sticker with hasThumbnail preserves thumbnailUrl across uploadSettled without full-res fetch.
+    let staticNonce: string | undefined
+    act(() => {
+      staticNonce = acceptMessageIntent(runtime, scope, {
+        content: "",
+        author: { id: "u_1", name: "Alli", avatar: "A" },
+        attachments: [{
+          file: new File([], "sticker.png", { type: "image/png" }),
+          previewObjectUrl: "/api/community/channels/memes/attachments/att_png_1/thumbnail",
+          width: 1024,
+          height: 1024,
+          existingAttachmentId: "att_png_1",
+          hasThumbnail: true,
+          displayMode: "sticker",
+        }],
+      })
+    })
+    const staticPrepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: staticNonce!,
+      assertOwner: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(staticPrepared.ok).toBe(true)
+    const settledStatic = runtime.messageStream.actions.getRetryPayload(scope, staticNonce!)
+    expect(settledStatic?.message.attachments).toEqual([
+      expect.objectContaining({
+        id: "att_png_1",
+        url: "/api/community/channels/memes/attachments/att_png_1",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_png_1/thumbnail",
+        displayMode: "sticker",
+      }),
+    ])
   })
 
   it("renders all 6 built-in Alook stickers with zero personal memes, disallows deletion, and selects built-in stickers synchronously at 0ms", async () => {
@@ -320,10 +356,10 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({
       slug: "alook-cooking",
-      url: "/api/community/memes/builtin/alook-cooking",
+      url: "/api/community/memes/builtin/alook-cooking?v=2",
       width: 320,
       height: 320,
-      contentType: "image/gif",
+      contentType: "image/webp",
     }))
   })
 
@@ -722,5 +758,48 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     fireEvent.click(cookingTile)
     expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({ slug: "alook-cooking" }))
     await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+  })
+
+  it("keeps static PNG personal memes on thumbnailUrl on hover and pointer-down without warming full-res url", async () => {
+    const staticPngMeme: CommunityMemeResource = {
+      id: "meme_png_big",
+      attachmentId: "att_png_big",
+      sourceHash: "hash_png_big",
+      contentType: "image/png",
+      size: 1_050_000,
+      width: 1024,
+      height: 1024,
+      url: "https://cdn.alook.test/bruce-raw-face-v6.png",
+      thumbnailUrl: "https://cdn.alook.test/bruce-raw-face-v6-thumb.jpg",
+      displayMode: "sticker",
+      lastUsedAt: 1765792900000,
+      createdAt: 1765706400000,
+    }
+    mocks.apiFetch.mockResolvedValue({ memes: [staticPngMeme] })
+
+    const warmedSrcs: string[] = []
+    class SpyImage {
+      decoding = ""
+      set src(value: string) { warmedSrcs.push(value) }
+      decode() { return Promise.resolve() }
+    }
+    vi.stubGlobal("Image", SpyImage)
+
+    const queryClient = createQueryClient()
+    const view = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
+    )
+
+    const tile = await view.findByTestId(tid.memeTile("meme_png_big"))
+    const img = tile.querySelector("img")!
+    expect(img.getAttribute("src")).toBe(staticPngMeme.thumbnailUrl)
+    expect(tile.parentElement?.querySelector('[data-slot="meme-gif-badge"]')).toBeNull()
+
+    warmedSrcs.length = 0
+    fireEvent.pointerEnter(tile.parentElement!)
+    expect(img.getAttribute("src")).toBe(staticPngMeme.thumbnailUrl)
+    fireEvent.pointerDown(tile)
+    expect(warmedSrcs).not.toContain(staticPngMeme.url)
   })
 })

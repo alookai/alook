@@ -71,9 +71,8 @@ export async function prepareMemeUpload(file: File): Promise<PreparedMemeUpload>
         thumbnailBlob: thumb && thumb.size <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES ? thumb : undefined,
       }
     }
-    const needsResize = bitmap.width > MEME_MAX_DIMENSION || bitmap.height > MEME_MAX_DIMENSION
     const encoded = await renderStaticBlob(bitmap, target.width, target.height)
-    if (encoded && (needsResize || encoded.size < file.size)) {
+    if (encoded && (encoded.size < file.size || file.size > MAX_MEME_SIZE_BYTES)) {
       if (encoded.size > MAX_MEME_SIZE_BYTES) throw new Error("Sticker is still over 2 MB after compression.")
       const dot = file.name.lastIndexOf(".")
       const ext = encoded.type === "image/jpeg" ? "jpg" : encoded.type === "image/png" ? "png" : "webp"

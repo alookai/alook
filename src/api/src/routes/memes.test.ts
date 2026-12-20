@@ -547,7 +547,7 @@ describe("community/memes routes", () => {
     )
   })
 
-  it("serves allowlisted builtin Alook GIFs with immutable public cache, 304 ETag, and rejects unknown slugs", async () => {
+  it("serves allowlisted builtin Alook WebP with immutable public cache, 304 ETag, falls back to legacy GIF with short cache, and rejects unknown slugs", async () => {
     const unknown = await app.request(
       "https://alook.ai/api/community/memes/builtin/not-real",
       { method: "GET" },
@@ -556,35 +556,62 @@ describe("community/memes routes", () => {
     expect(unknown.status).toBe(404)
     expect(mockR2Get).not.toHaveBeenCalled()
 
-    const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x16, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])
     mockR2Get.mockResolvedValueOnce({
-      body: new Response(gif).body,
-      httpEtag: '"etag-cooking"',
-      httpMetadata: { contentType: "image/gif" },
+      body: new Response(webp).body,
+      httpEtag: '"etag-cooking-webp"',
+      httpMetadata: { contentType: "image/webp" },
     })
     const okRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking",
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
       { method: "GET" },
       makeEnv(),
     )
     expect(okRes.status).toBe(200)
-    expect(okRes.headers.get("content-type")).toBe("image/gif")
+    expect(okRes.headers.get("content-type")).toBe("image/webp")
     expect(okRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(okRes.headers.get("vary")).toBeNull()
-    expect(okRes.headers.get("etag")).toBe('"etag-cooking"')
+    expect(okRes.headers.get("etag")).toBe('"etag-cooking-webp"')
     expect(okRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
     expect(okRes.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(mockR2Get).toHaveBeenCalledWith("builtin-memes/alook-cooking.gif")
+    expect(mockR2Get).toHaveBeenCalledWith("builtin-memes/alook-cooking.webp")
 
-    mockR2Get.mockResolvedValueOnce({ httpEtag: '"etag-cooking"' })
+    mockR2Get.mockResolvedValueOnce({ httpEtag: '"etag-cooking-webp"' })
     const notMod = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking",
-      { method: "GET", headers: { "if-none-match": '"etag-cooking"' } },
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
+      { method: "GET", headers: { "if-none-match": '"etag-cooking-webp"' } },
       makeEnv(),
     )
     expect(notMod.status).toBe(304)
     expect(notMod.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(notMod.headers.get("vary")).toBeNull()
+
+    // Fallback: when .webp is not yet uploaded to R2, serve legacy .gif with short 60s cache (never immutable)
+    const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      body: new Response(gif).body,
+      httpEtag: '"etag-cooking-gif"',
+      httpMetadata: { contentType: "image/gif" },
+    })
+    const fallbackRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(fallbackRes.status).toBe(200)
+    expect(fallbackRes.headers.get("content-type")).toBe("image/gif")
+    expect(fallbackRes.headers.get("cache-control")).toBe("public, max-age=60")
+    expect(fallbackRes.headers.get("etag")).toBe('"etag-cooking-gif"')
+    expect(mockR2Get).toHaveBeenLastCalledWith("builtin-memes/alook-cooking.gif")
+
+    // Missing both .webp and .gif returns 404
+    mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    const missingRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(missingRes.status).toBe(404)
   })
 
   it("blocks saving or uploading built-in memes as duplicate personal memes and rewrites built-in sticker URLs", async () => {

@@ -119,7 +119,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                     onFocus={hoverCapable ? () => setHover(true) : undefined}
                     onBlur={hoverCapable ? () => setHover(false) : undefined}
                     onPointerDown={(e) => {
-                      if (meme.thumbnailUrl && meme.thumbnailUrl !== meme.url) warmMemeImage(meme.url)
+                      if (animated && meme.thumbnailUrl && meme.thumbnailUrl !== meme.url) warmMemeImage(meme.url)
                       if (!hoverCapable && e.pointerType !== "mouse") {
                         const anchor = e.currentTarget
                         longPress.start(() => setTouchSelected({ meme, anchor }))

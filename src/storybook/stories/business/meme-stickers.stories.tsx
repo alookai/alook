@@ -400,7 +400,8 @@ export const ComposerOptionALight: Story = {
     await waitFor(async () => {
       await expect(document.querySelector(`[data-testid="${tid.memesGrid}"]`)).toBeNull()
     })
-    await expect(canvasElement.querySelectorAll('img[src="/api/community/memes/builtin/alook-lgtm"]').length).toBe(1)
+    const lgtmUrl = BUILTIN_MEMES.find((m) => m.slug === "alook-lgtm")!.url
+    await expect(canvasElement.querySelectorAll(`img[src="${lgtmUrl}"]`).length).toBe(1)
   },
 }
 export const ComposerOptionADark: Story = { globals: { theme: "dark" }, render: () => <ComposerOptionAWorkbench /> }

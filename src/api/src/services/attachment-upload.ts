@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import {
   AttachBuiltinMemeBodySchema,
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  builtinMemeLegacyR2Key,
   builtinMemeR2Key,
   COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   createLogger,
@@ -336,16 +337,23 @@ async function attachBuiltinMeme(
   if (!parsed.success) return Response.json({ error: "invalid builtin meme payload" }, { status: 400 })
   const builtin = findBuiltinMemeBySlug(parsed.data.builtinMemeSlug)
   if (!builtin) return Response.json({ error: "builtin meme not found" }, { status: 400 })
-  const r2Key = builtinMemeR2Key(builtin.slug)
-  const stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  let r2Key = builtinMemeR2Key(builtin.slug)
+  let contentType: string = builtin.contentType
+  let filename = `${builtin.slug}.webp`
+  let stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  if (!stored) {
+    r2Key = builtinMemeLegacyR2Key(builtin.slug)
+    contentType = "image/gif"
+    filename = `${builtin.slug}.gif`
+    stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  }
   if (!stored) return Response.json({ error: "builtin meme storage unavailable" }, { status: 502 })
-  const filename = `${builtin.slug}.gif`
   const row = await queries.communityAttachment.createAttachment(db, {
     uploaderId,
     r2Key,
     thumbnailR2Key: null,
     filename,
-    contentType: builtin.contentType,
+    contentType,
     size: stored.size,
     width: builtin.width,
     height: builtin.height,
@@ -354,7 +362,7 @@ async function attachBuiltinMeme(
   return Response.json({
     id: row.id,
     filename: row.filename,
-    contentType: builtin.contentType,
+    contentType,
     size: stored.size,
     hasThumbnail: false,
     width: builtin.width,

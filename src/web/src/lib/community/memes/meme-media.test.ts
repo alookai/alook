@@ -66,20 +66,38 @@ describe("meme-media", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
-  it("keeps original static file when encoded WebP is larger and dimensions fit", async () => {
-    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 256, height: 256, close: vi.fn() })))
-    const largerWebp = new Blob([new Uint8Array(800)], { type: "image/webp" })
+  it("keeps original static file when encoded output is larger, even if dimensions exceed 512px (no bloat)", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 800, height: 800, close: vi.fn() })))
+    const largerPng = new Blob([new Uint8Array(800)], { type: "image/png" })
     class FakeOffscreenCanvas {
       getContext() { return { drawImage: vi.fn(), clearRect: vi.fn() } }
-      convertToBlob() { return Promise.resolve(largerWebp) }
+      convertToBlob() { return Promise.resolve(largerPng) }
     }
     vi.stubGlobal("OffscreenCanvas", FakeOffscreenCanvas)
 
     const smallPng = makeFileWithBytes(new Uint8Array(200), "tiny.png", "image/png")
     const prepared = await prepareMemeUpload(smallPng)
     expect(prepared.file).toBe(smallPng)
-    expect(prepared.width).toBe(256)
-    expect(prepared.height).toBe(256)
+    expect(prepared.width).toBe(800)
+    expect(prepared.height).toBe(800)
+  })
+
+  it("skips re-encoding animated WebP and extracts a static first-frame thumbnail", async () => {
+    const close = vi.fn()
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 320, height: 320, close })))
+    const thumbBlob = new Blob([new Uint8Array(64)], { type: "image/webp" })
+    class FakeOffscreenCanvas {
+      getContext() { return { drawImage: vi.fn(), clearRect: vi.fn() } }
+      convertToBlob() { return Promise.resolve(thumbBlob) }
+    }
+    vi.stubGlobal("OffscreenCanvas", FakeOffscreenCanvas)
+
+    const animWebp = makeFileWithBytes(makeWebpHeader({ animated: true }), "loop.webp", "image/webp")
+    const prepared = await prepareMemeUpload(animWebp)
+    expect(prepared.isAnimated).toBe(true)
+    expect(prepared.file).toBe(animWebp)
+    expect(prepared.thumbnailBlob).toBe(thumbBlob)
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it("preserves animated GIFs <= 2 MiB and extracts a first-frame WebP thumbnail", async () => {

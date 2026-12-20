@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_MEMES,
+  builtinMemeLegacyR2Key,
   builtinMemeR2Key,
   findBuiltinMemeByHash,
   findBuiltinMemeByR2Key,
@@ -189,22 +190,34 @@ describe("meme image sniffing", () => {
     expect(sniffMemeThumbnailImage(makeGif(120, 90))).toBeNull();
   });
 
-  it("identifies built-in memes by slug, canonical sha256 hash, protected builtin-memes/ and content-addressed r2Keys, and URL", () => {
+  it("identifies built-in memes by slug, webp + legacy gif sha256 hashes, protected builtin-memes/ and content-addressed r2Keys, and versioned/legacy URLs", () => {
     for (const builtin of BUILTIN_MEMES) {
       const r2Key = builtinMemeR2Key(builtin.slug);
-      expect(r2Key).toBe(`builtin-memes/${builtin.slug}.gif`);
+      const legacyKey = builtinMemeLegacyR2Key(builtin.slug);
+      expect(r2Key).toBe(`builtin-memes/${builtin.slug}.webp`);
+      expect(legacyKey).toBe(`builtin-memes/${builtin.slug}.gif`);
+      expect(builtin.contentType).toBe("image/webp");
+      expect(builtin.url).toBe(`/api/community/memes/builtin/${builtin.slug}?v=2`);
       expect(isProtectedBuiltinMemeR2Key(r2Key)).toBe(true);
+      expect(isProtectedBuiltinMemeR2Key(legacyKey)).toBe(true);
       expect(findBuiltinMemeBySlug(builtin.slug)?.slug).toBe(builtin.slug);
       expect(findBuiltinMemeByHash(builtin.sourceHash)?.slug).toBe(builtin.slug);
       expect(findBuiltinMemeByHash(builtin.sourceHash.toUpperCase())?.slug).toBe(builtin.slug);
+      expect(findBuiltinMemeByHash(builtin.legacySourceHash)?.slug).toBe(builtin.slug);
+      expect(findBuiltinMemeByHash(builtin.legacySourceHash.toUpperCase())?.slug).toBe(builtin.slug);
       expect(findBuiltinMemeByR2Key(r2Key)?.slug).toBe(builtin.slug);
+      expect(findBuiltinMemeByR2Key(legacyKey)?.slug).toBe(builtin.slug);
       expect(findBuiltinMemeByR2Key(`attachments/sha256/${builtin.sourceHash}`)?.slug).toBe(builtin.slug);
-      expect(resolveAttachmentMediaUrls(
-        { id: "att_1", targetId: "ch_1", r2Key, displayMode: "sticker" },
-        (t, id) => `/api/community/channels/${t}/attachments/${id}`,
-        (t, id) => `/api/community/channels/${t}/attachments/${id}/thumbnail`,
-      )).toEqual({ url: builtin.url, thumbnailUrl: null, isSticker: true });
+      expect(findBuiltinMemeByR2Key(`attachments/sha256/${builtin.legacySourceHash}`)?.slug).toBe(builtin.slug);
+      for (const candidateKey of [r2Key, legacyKey]) {
+        expect(resolveAttachmentMediaUrls(
+          { id: "att_1", targetId: "ch_1", r2Key: candidateKey, displayMode: "sticker" },
+          (t, id) => `/api/community/channels/${t}/attachments/${id}`,
+          (t, id) => `/api/community/channels/${t}/attachments/${id}/thumbnail`,
+        )).toEqual({ url: builtin.url, thumbnailUrl: null, isSticker: true });
+      }
       expect(isBuiltinMemeUrl(builtin.url)).toBe(true);
+      expect(isBuiltinMemeUrl(`/api/community/memes/builtin/${builtin.slug}`)).toBe(true);
       expect(isBuiltinMemeUrl(`https://alook.ai${builtin.url}`)).toBe(true);
     }
     expect(isProtectedBuiltinMemeR2Key("attachments/sha256/abc")).toBe(false);
@@ -214,6 +227,7 @@ describe("meme image sniffing", () => {
     expect(findBuiltinMemeByHash(null)).toBeNull();
     expect(findBuiltinMemeByR2Key("attachments/sha256/not-a-hash")).toBeNull();
     expect(findBuiltinMemeByR2Key("builtin-memes/unknown.gif")).toBeNull();
+    expect(findBuiltinMemeByR2Key("builtin-memes/unknown.webp")).toBeNull();
     expect(isBuiltinMemeUrl("/api/community/channels/memes/attachments/att_1")).toBe(false);
     expect(isBuiltinMemeUrl("https://cdn.alook.test/alook-cooking.gif")).toBe(false);
     expect(isBuiltinMemeUrl(undefined)).toBe(false);

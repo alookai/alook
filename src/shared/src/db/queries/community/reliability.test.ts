@@ -192,18 +192,24 @@ describe("reliability D1 queries (migration 0139)", () => {
       "att/orphan-thumb",
       "att/unique-key",
       "att/live-thumb",
+      "builtin-memes/alook-cooking.webp",
       "builtin-memes/alook-cooking.gif",
     ])
     expect([...referenced].sort()).toEqual([
       "att/live-thumb",
       "att/shared-sha",
       "builtin-memes/alook-cooking.gif",
+      "builtin-memes/alook-cooking.webp",
     ])
     expect(
-      await enqueuePendingMediaCleanupKeys(db, ["builtin-memes/alook-cooking.gif"], {
-        lastError: "Error",
-        nowIso: oldTime,
-      }),
+      await enqueuePendingMediaCleanupKeys(
+        db,
+        ["builtin-memes/alook-cooking.webp", "builtin-memes/alook-cooking.gif"],
+        {
+          lastError: "Error",
+          nowIso: oldTime,
+        },
+      ),
     ).toBe(0)
   })
 
