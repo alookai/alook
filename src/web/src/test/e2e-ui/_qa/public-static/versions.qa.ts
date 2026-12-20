@@ -365,7 +365,8 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
   await cold.bringToFront()
   await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden")
   await gate.phase.switchTo("Nplus1")
-  await updateRoot(page)
+  const isNavigationContextError = (error: unknown) => /Execution context was destroyed|Cannot find context/i.test(String(error))
+  await updateRoot(page).catch(error => { if (!isNavigationContextError(error)) throw error })
   const settledWorkerBuild = () => page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration()
     const active = registration?.active
@@ -376,6 +377,9 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
       channel.port1.onmessage = event => resolve(event.data?.buildId ?? null)
       active.postMessage({ type: "alook:worker-version" }, [channel.port2])
     })
+  }).catch(error => {
+    if (!isNavigationContextError(error)) throw error
+    return null
   })
   await expect.poll(settledWorkerBuild, { timeout: 15_000 }).toBe(gate.to.mainBuildId)
 
