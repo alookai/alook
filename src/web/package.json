@@ -35,7 +35,6 @@
     "test:e2e-ui:headed": "playwright test --headed",
     "knip": "knip",
     "seed:stress": "tsx scripts/seed-stress.ts",
-    "perf:switch": "tsx scripts/perf-report.ts --clear && playwright test --config playwright.perf.config.ts && tsx scripts/perf-report.ts",
     "perf:ui": "node ../../scripts/ui-perf-check/run.mjs",
     "perf:ui:ci": "tsx scripts/run-ui-perf-ci.ts",
     "typecheck": "tsc --noEmit",

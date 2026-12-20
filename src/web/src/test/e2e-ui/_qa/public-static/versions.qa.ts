@@ -296,6 +296,47 @@ async function updateGateCase(caseActors: (roles: ["alice"]) => Promise<CaseActo
 test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs land on Nplus1 with the leftover draft byte-identical", async ({ caseActors, caseResources }, testInfo) => {
   const gate = await updateGateCase(caseActors, caseResources, testInfo)
   const { page, context } = await gate.open(true)
+  let warmInFlight = 0
+  let lastWarmAssetAt = Date.now()
+  const isStaticPath = (url: string) => {
+    try { return /^\/(?:_next\/static|community-shell)\//.test(new URL(url).pathname) } catch { return false }
+  }
+  const onWarmReq = (request: Request) => {
+    if (!isStaticPath(request.url())) return
+    warmInFlight += 1
+    lastWarmAssetAt = Date.now()
+  }
+  const onWarmDone = (request: Request) => {
+    if (!isStaticPath(request.url())) return
+    warmInFlight = Math.max(0, warmInFlight - 1)
+    lastWarmAssetAt = Date.now()
+  }
+  context.on("request", onWarmReq)
+  context.on("requestfinished", onWarmDone)
+  context.on("requestfailed", onWarmDone)
+  try {
+    await page.goto(gate.channelUrl(0), { waitUntil: "load" })
+    await expect(composerEditable(page)).toBeVisible({ timeout: 15_000 })
+    await expect.poll(async () => {
+      if (warmInFlight > 0 || Date.now() - lastWarmAssetAt < 500) return ["warming"]
+      return page.evaluate(async () => {
+        const urls = new Set(
+          performance.getEntriesByType("resource")
+            .map(entry => entry.name)
+            .filter(url => /^\/(?:_next\/static|community-shell)\//.test(new URL(url).pathname)),
+        )
+        const missing: string[] = []
+        for (const url of urls) {
+          if (!(await caches.match(url, { ignoreSearch: true }))) missing.push(url)
+        }
+        return missing
+      })
+    }, { timeout: 15_000 }).toEqual([])
+  } finally {
+    context.off("request", onWarmReq)
+    context.off("requestfinished", onWarmDone)
+    context.off("requestfailed", onWarmDone)
+  }
   const requests: Array<{ request: Request; beforeDcl: boolean }> = []
   let domContentLoaded = false
   const onRequest = (request: Request) => { requests.push({ request, beforeDcl: !domContentLoaded }) }
@@ -324,6 +365,7 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
   await cold.bringToFront()
   await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden")
   await gate.phase.switchTo("Nplus1")
+  await updateRoot(page)
   const settledWorkerBuild = () => page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration()
     const active = registration?.active

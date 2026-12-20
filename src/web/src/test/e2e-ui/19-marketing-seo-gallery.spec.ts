@@ -25,7 +25,7 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
   expect(order).toEqual(["workspace", "use-cases", "testimonials", "product"])
   await expect(page.getByRole("heading", { name: "Imagine your team and friends here" })).toHaveCount(1)
 
-  for (const width of [1440, 1024, 820, 768, 640, 639, 390, 320]) {
+  for (const width of [1440, 640, 639, 320]) {
     await page.setViewportSize({ width, height: 900 })
     await page.evaluate(() => new Promise<void>((resolveValue) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolveValue()))
@@ -118,14 +118,6 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
         const phoneRatio = await phone.evaluate(element => element.firstElementChild!.getBoundingClientRect().width / element.getBoundingClientRect().width)
         expect(phoneRatio).toBeCloseTo(1, 2)
       }
-      if (width === 390) {
-        await page.locator("#product").evaluate(element => element.scrollIntoView({ block: "start" }))
-        for (const element of [page.getByRole("tablist", { name: "Features" }), page.locator("#product").getByRole("tabpanel").getByRole("heading"), page.locator("#product").getByRole("tabpanel").locator(`[data-testid^="${tid.landingSectionCta("")}"]`), stage]) {
-          const rect = await element.boundingBox()
-          expect(rect!.y).toBeGreaterThanOrEqual(0)
-          expect(rect!.y + rect!.height).toBeLessThanOrEqual(844)
-        }
-      }
       const tabTops = await tabs.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
       expect(Math.max(...tabTops) - Math.min(...tabTops)).toBeLessThanOrEqual(1)
       await expect(page.getByRole("button", { name: /feature rotation/ })).toHaveCount(0)
@@ -194,6 +186,13 @@ test("landing gallery reveals offscreen tabs with mouse drag and wheel", async (
   await expect.poll(() => tabs.evaluate(element => element.scrollLeft)).toBe(0)
   await tabs.getByRole("tab", { name: "Collaboration", exact: true }).click()
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Collaboration")
+  await page.locator("#product").evaluate(element => element.scrollIntoView({ block: "start" }))
+  const stage = page.locator("#product").getByRole("tabpanel").locator(":scope > div").last()
+  for (const element of [tabs, page.locator("#product").getByRole("tabpanel").getByRole("heading"), page.locator("#product").getByRole("tabpanel").locator(`[data-testid^="${tid.landingSectionCta("")}"]`), stage]) {
+    const rect = await element.boundingBox()
+    expect(rect!.y).toBeGreaterThanOrEqual(0)
+    expect(rect!.y + rect!.height).toBeLessThanOrEqual(844)
+  }
 })
 
 

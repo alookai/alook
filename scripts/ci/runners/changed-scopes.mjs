@@ -361,7 +361,6 @@ function emptyJobs() {
     db_query_check: false,
     e2e: false,
     merge_reports: false,
-    resizable_panels_compat: false,
     rust: false,
     static_checks: false,
     storybook_audit: false,
@@ -539,6 +538,10 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     && paths.some((path) => isBlogMultizonePath(path) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) {
     uiSpecs = sorted([...uiSpecs, ...manifest.ui.contracts.blog])
   }
+  const resizablePanelsCompat = options.resizablePanelsChanged === true && !mainSmoke
+  if (resizablePanelsCompat && !uiSpecs.includes(manifest.ui.all)) {
+    uiSpecs = sorted([...uiSpecs, ...manifest.ui.contracts.resizable_panels])
+  }
   const rust = full
     || paths.some((path) => RUST_SCOPED_FIXTURE_PATHS.has(path))
     || [...affectedPackages, ...direct.map((name) => byName.get(name))].some((entry) => entry.rust)
@@ -585,7 +588,6 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   const workerZones = ["web", "blog"].filter(zone => browserZones.includes(zone)
     || (zone === "web" ? (suites.build_tasks.includes("@alook/web#build") || jobs.ui_perf_budget) : blogBuild))
   jobs.worker_build = workerZones.length > 0
-  jobs.resizable_panels_compat = options.resizablePanelsChanged === true && !mainSmoke
   jobs.update_gate = !mainSmoke && (full || paths.some((path) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path)
     && manifest.ui.update_gate_prefixes.some((prefix) => path.startsWith(prefix))))
 
@@ -606,7 +608,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     auth_only: authPathsOnly && !full,
     blog_only: blogContentOnly && !full,
     compatibility: {
-      resizable_panels: options.resizablePanelsChanged === true && !mainSmoke,
+      resizable_panels: resizablePanelsCompat,
     },
     workflow_changed: paths.some((path) => WORKFLOW.test(path)),
     native_tasks: nativeTasks || null,
@@ -666,7 +668,7 @@ export function validateExecutionPlan(plan, options = {}) {
     if (JSON.stringify(plan.ui.specs) !== JSON.stringify(expectedUi)
       || sourcePlan.full || stablePlanJson(plan.packages) !== stablePlanJson(sourcePlan.packages)
       || !plan.jobs.test_linux || plan.jobs.static_checks || plan.jobs.storybook_audit || plan.jobs.test_windows
-      || plan.jobs.e2e || plan.jobs.resizable_panels_compat || plan.jobs.update_gate
+      || plan.jobs.e2e || plan.jobs.update_gate
       || plan.jobs.ui_e2e !== (expectedUi.length > 0) || plan.jobs.ui_perf_budget !== (expectedUi.length > 0) || plan.jobs.merge_reports !== (expectedUi.length > 0)) {
       throw new Error("main smoke jobs must execute the complete selected behavior checks")
     }
@@ -674,8 +676,9 @@ export function validateExecutionPlan(plan, options = {}) {
   if (typeof plan.compatibility?.resizable_panels !== "boolean") {
     throw new Error("execution plan resizable-panels compatibility flag is required")
   }
-  if (plan.jobs.resizable_panels_compat !== plan.compatibility.resizable_panels) {
-    throw new Error("execution plan resizable-panels job does not match its compatibility flag")
+  if (plan.compatibility.resizable_panels && !plan.ui.specs.includes(manifest.ui.all)
+    && !manifest.ui.contracts.resizable_panels.every((spec) => plan.ui.specs.includes(spec))) {
+    throw new Error("execution plan resizable-panels specs do not match its compatibility flag")
   }
 
   const packageNames = new Set(manifest.packages.map((entry) => entry.name))
@@ -794,7 +797,6 @@ export function projectPlan(plan) {
     run_e2e: String(plan.jobs.e2e),
     run_ui_e2e: String(plan.jobs.ui_e2e),
     run_ui_perf_budget: String(plan.jobs.ui_perf_budget),
-    run_resizable_panels_compat: String(plan.jobs.resizable_panels_compat),
     run_update_gate: String(plan.jobs.update_gate),
     run_rust: String(plan.jobs.rust),
     run_knip: String(plan.suites.knip.length > 0),

@@ -39,8 +39,21 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     ...extra,
   })
 
+  const waitUntilPromises: Promise<unknown>[] = []
+  const execCtx = {
+    waitUntil: (promise: Promise<unknown>) => {
+      waitUntilPromises.push(promise)
+    },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext
+
+  const flushWaitUntil = async () => {
+    const pending = waitUntilPromises.splice(0, waitUntilPromises.length)
+    await Promise.allSettled(pending)
+  }
+
   const callApi = (path: string, init?: RequestInit) =>
-    app.fetch(new Request(`http://localhost:3000${path}`, init), env)
+    app.fetch(new Request(`http://localhost:3000${path}`, init), env, execCtx)
 
   beforeAll(async () => {
     sqlite = createMigratedBudgetSqlite()
@@ -207,6 +220,32 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       DB: budgeted.d1,
       BETTER_AUTH_SECRET: TEST_SECRET,
       BETTER_AUTH_URL: "http://localhost:3000",
+      WS_INTERNAL_SECRET: "ws-secret",
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          if (url.includes("/broadcast/community/message-delivery")) {
+            return new Response(JSON.stringify({ failedUserIds: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              delivered: true,
+              attempted: 1,
+              sent: 1,
+              allowed: true,
+              remaining: 99,
+              resetAt: Date.now() + 60_000,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        }),
+      },
+      TASK_QUEUE: {
+        sendBatch: vi.fn(async () => undefined),
+      },
     } as unknown as ApiEnv
 
     const db = createDb(budgeted.d1)
@@ -224,11 +263,13 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     emptyBotBearer = issuedEmpty.runnerKey
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await flushWaitUntil()
     budgeted.reset()
   })
 
-  afterAll(() => {
+  afterAll(async () => {
+    await flushWaitUntil()
     sqlite.close()
   })
 
@@ -1119,6 +1160,201 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     } finally {
       preflightSpy.mockRestore()
       sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-bot-nonce'`).run()
+    }
+  })
+
+  it("core-journey-19: POST /api/community/channels/:id/messages (human send) obeys tight D1-wave / RPC / burst budget", async () => {
+    let createdMessageId: string | null = null
+    try {
+      budgeted.reset()
+      const res = await callApi("/api/community/channels/ch-text/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+        }),
+        body: JSON.stringify({
+          content: "Core journey #19 human message send",
+          nonce: "core-journey-19-nonce",
+        }),
+      })
+      const syncWaves = budgeted.counters.d1Waves
+      const syncRpcs = budgeted.counters.d1Rpcs
+      const syncBurst = budgeted.counters.maxParallelD1Burst
+      expect(res.status).toBe(201)
+      const body = (await res.json()) as {
+        channelId: string
+        deduped: boolean
+        message: { id: string; seq: number; content: string; authorId: string }
+        profiles: Array<{ id: string }>
+      }
+      createdMessageId = body.message.id
+      expect(body.channelId).toBe("ch-text")
+      expect(body.deduped).toBe(false)
+      expect(body.message.id).toBeTruthy()
+      expect(body.message.seq).toBe(26)
+      expect(body.message.content).toBe("Core journey #19 human message send")
+      expect(body.message.authorId).toBe("alice")
+      expect(body.profiles.some((p) => p.id === "alice")).toBe(true)
+      expect(syncWaves).toBeLessThanOrEqual(6)
+      expect(syncRpcs).toBeLessThanOrEqual(10)
+      expect(syncBurst).toBeLessThanOrEqual(3)
+    } finally {
+      await flushWaitUntil()
+      if (createdMessageId) {
+        sqlite.prepare(`DELETE FROM community_message WHERE id = ?`).run(createdMessageId)
+      }
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_channel SET message_count = 25, last_message_at = ? WHERE id = 'ch-text'`).run(nowIso)
+      sqlite.prepare(`UPDATE community_mention SET read = 0 WHERE id = 'men-1'`).run()
+      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice' AND channel_id = 'ch-text'`).run()
+    }
+  })
+
+  it("core-journey-12: PUT /api/community/channels/:id/read obeys tight D1-wave / RPC / burst budget", async () => {
+    sqlite
+      .prepare(
+        `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
+         VALUES ('rs-floor-alice-ch-text', 'alice', 'ch-text', 'msg-20', ?, 20)`,
+      )
+      .run(oldIso)
+    try {
+      budgeted.reset()
+      const res = await callApi("/api/community/channels/ch-text/read", {
+        method: "PUT",
+        headers: humanHeaders("tok-alice", {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+        }),
+        body: JSON.stringify({ lastReadMessageId: "msg-25" }),
+      })
+      const syncWaves = budgeted.counters.d1Waves
+      const syncRpcs = budgeted.counters.d1Rpcs
+      const syncBurst = budgeted.counters.maxParallelD1Burst
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        channelId: string
+        changed: boolean
+        targetSeq: number
+        revision: number
+      }
+      expect(body.channelId).toBe("ch-text")
+      expect(body.changed).toBe(true)
+      expect(body.targetSeq).toBe(25)
+      expect(body.revision).toBeGreaterThan(0)
+      expect(syncWaves).toBeLessThanOrEqual(3)
+      expect(syncRpcs).toBeLessThanOrEqual(4)
+      expect(syncBurst).toBeLessThanOrEqual(2)
+    } finally {
+      await flushWaitUntil()
+      sqlite.prepare(`UPDATE community_mention SET read = 0 WHERE id = 'men-1'`).run()
+      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice' AND channel_id = 'ch-text'`).run()
+    }
+  })
+
+  it("core-journey-24: GET /api/work/threads obeys tight D1-wave / RPC / burst budget on seeded projects and threads", async () => {
+    sqlite
+      .prepare(
+        `INSERT INTO work_project (id, owner_user_id, machine_id, name, cwd, git_branch, default_runtime, default_model, default_effort, created_at, updated_at)
+         VALUES ('wp-floor-1', 'alice', 'm-1', 'alook', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', ?, ?)`,
+      )
+      .run(oldIso, nowIso)
+    sqlite
+      .prepare(
+        `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, last_message_at, created_at)
+         VALUES ('wt-floor-active', NULL, NULL, 'Workbench active task', 'work_thread', '', 0, NULL, 'alice', 2, 0, ?, ?),
+                ('wt-floor-archived', NULL, NULL, 'Workbench archived task', 'work_thread', '', 0, NULL, 'alice', 1, 0, ?, ?)`,
+      )
+      .run(nowIso, oldIso, oldIso, oldIso)
+    sqlite
+      .prepare(
+        `INSERT INTO work_thread_meta (channel_id, owner_user_id, project_id, machine_id, cwd, git_branch, runtime, model, effort, status, archived_at, meta_message_ids_json, created_at, updated_at)
+         VALUES ('wt-floor-active', 'alice', 'wp-floor-1', 'm-1', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', 'idle', NULL, '[]', ?, ?),
+                ('wt-floor-archived', 'alice', 'wp-floor-1', 'm-1', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', 'idle', ?, '[]', ?, ?)`,
+      )
+      .run(oldIso, nowIso, nowIso, oldIso, oldIso)
+    try {
+      budgeted.reset()
+      const res = await callApi("/api/work/threads", {
+        headers: humanHeaders("tok-alice"),
+      })
+      const syncWaves = budgeted.counters.d1Waves
+      const syncRpcs = budgeted.counters.d1Rpcs
+      const syncBurst = budgeted.counters.maxParallelD1Burst
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        projects: Array<{ id: string; name: string }>
+        threads: Array<{ channelId: string; projectId: string | null }>
+      }
+      expect(body.projects.some((p) => p.id === "wp-floor-1" && p.name === "alook")).toBe(true)
+      expect(body.threads.some((t) => t.channelId === "wt-floor-active" && t.projectId === "wp-floor-1")).toBe(true)
+      expect(body.threads.some((t) => t.channelId === "wt-floor-archived")).toBe(false)
+      expect(syncWaves).toBeLessThanOrEqual(2)
+      expect(syncRpcs).toBeLessThanOrEqual(3)
+      expect(syncBurst).toBeLessThanOrEqual(2)
+    } finally {
+      sqlite.prepare(`DELETE FROM work_thread_meta WHERE channel_id IN ('wt-floor-active', 'wt-floor-archived')`).run()
+      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('wt-floor-active', 'wt-floor-archived')`).run()
+      sqlite.prepare(`DELETE FROM work_project WHERE id = 'wp-floor-1'`).run()
+    }
+  })
+
+  it("core-journey-28: GET /api/community/schedule/events obeys tight D1-wave / RPC / burst budget on seeded events and runs", async () => {
+    const start1Ms = nowMs + 3_600_000
+    const start2Ms = nowMs + 7_200_000
+    const fromIso = new Date(nowMs - 86_400_000).toISOString()
+    const toIso = new Date(nowMs + 7 * 86_400_000).toISOString()
+    sqlite
+      .prepare(
+        `INSERT INTO community_schedule_event (id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes, time_zone, recurrence_json, occurrence_count, next_run_at_ms, source_message_id, source_channel_id, version, created_at_ms, updated_at_ms)
+         VALUES ('sch-floor-1', 'alice', 'bot-1', 'Daily standup check', 'Check infra status', ?, 30, 'UTC', '{"frequency":"daily","interval":1}', 1, ?, 'msg-24', 'ch-text', 1, ?, ?),
+                ('sch-floor-2', 'alice', 'bot-1', 'Thread triage sync', 'Review thread replies', ?, 15, 'UTC', NULL, 1, ?, 'tmsg-1', 'th-1', 1, ?, ?)`,
+      )
+      .run(start1Ms, start1Ms, nowMs, nowMs, start2Ms, start2Ms, nowMs, nowMs)
+    sqlite
+      .prepare(
+        `INSERT INTO community_schedule_run (id, owner_user_id, event_id, event_version, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, last_error, acked_at_ms, ack_result, created_at_ms, updated_at_ms)
+         VALUES ('srun-floor-1', 'alice', 'sch-floor-1', 1, 'bot-1', ?, 'msg-24', 'ch-text', 'Daily standup check', 'Check infra status', 'completed', NULL, ?, 'ok', ?, ?),
+                ('srun-floor-2', 'alice', 'sch-floor-2', 1, 'bot-1', ?, 'tmsg-1', 'th-1', 'Thread triage sync', 'Review thread replies', 'dispatched', NULL, NULL, NULL, ?, ?)`,
+      )
+      .run(start1Ms, nowMs, nowMs, nowMs, start2Ms, nowMs, nowMs)
+    try {
+      budgeted.reset()
+      const res = await callApi(
+        `/api/community/schedule/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`,
+        { headers: humanHeaders("tok-alice") },
+      )
+      const syncWaves = budgeted.counters.d1Waves
+      const syncRpcs = budgeted.counters.d1Rpcs
+      const syncBurst = budgeted.counters.maxParallelD1Burst
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        events: Array<{
+          id: string
+          sourceMessage: { status: string; ref: string | null }
+          lastExecution: { status: string } | null
+        }>
+        occurrences: Array<{ eventId: string }>
+        creators: Array<{ id: string }>
+      }
+      expect(body.events).toHaveLength(2)
+      const byId = new Map(body.events.map((e) => [e.id, e]))
+      expect(byId.get("sch-floor-1")).toMatchObject({
+        sourceMessage: { status: "accessible", ref: "/Wave2 Server#0001/general#24" },
+        lastExecution: { status: "completed" },
+      })
+      expect(byId.get("sch-floor-2")).toMatchObject({
+        sourceMessage: { status: "accessible", ref: "/Wave2 Server#0001/ideas/#1#1" },
+        lastExecution: { status: "dispatched" },
+      })
+      expect(body.occurrences.length).toBeGreaterThanOrEqual(2)
+      expect(body.creators.some((c) => c.id === "bot-1")).toBe(true)
+      expect(syncWaves).toBeLessThanOrEqual(6)
+      expect(syncRpcs).toBeLessThanOrEqual(7)
+      expect(syncBurst).toBeLessThanOrEqual(2)
+    } finally {
+      sqlite.prepare(`DELETE FROM community_schedule_run WHERE id IN ('srun-floor-1', 'srun-floor-2')`).run()
+      sqlite.prepare(`DELETE FROM community_schedule_event WHERE id IN ('sch-floor-1', 'sch-floor-2')`).run()
     }
   })
 })

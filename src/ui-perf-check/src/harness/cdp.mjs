@@ -103,7 +103,13 @@ export async function runSingleCdpTrace(cdp, page, scenario, fn, options = {}) {
   await settleFrames(page, settleFrameCount)
   await resetPerfBuffers(page)
 
-  const totalDomNodes = await page.evaluate(() => document.getElementsByTagName('*').length)
+  const beforeDomNodes = await page.evaluate(() => document.getElementsByTagName('*').length)
+  let peakDomNodes = beforeDomNodes
+  const sampleDomNodes = async () => {
+    const count = await page.evaluate(() => document.getElementsByTagName('*').length)
+    if (count > peakDomNodes) peakDomNodes = count
+    return count
+  }
   const events = []
   const onData = ({ value }) => { if (Array.isArray(value)) events.push(...value) }
   cdp.on('Tracing.dataCollected', onData)
@@ -120,7 +126,7 @@ export async function runSingleCdpTrace(cdp, page, scenario, fn, options = {}) {
 
   let result
   try {
-    result = await fn()
+    result = await fn({ sampleDomNodes })
     await settleFrames(page, settleFrameCount)
   } finally {
     const done = new Promise(resolveDone => cdp.once('Tracing.tracingComplete', resolveDone))
@@ -129,6 +135,8 @@ export async function runSingleCdpTrace(cdp, page, scenario, fn, options = {}) {
     cdp.off('Tracing.dataCollected', onData)
   }
 
+  const afterDomNodes = await sampleDomNodes()
+  const totalDomNodes = Math.max(beforeDomNodes, peakDomNodes, afterDomNodes)
   const { loafs, shifts } = await drainPerfBuffers(page)
   const analysis = analyzeScenarioTrace({
     scenario,

@@ -104,7 +104,7 @@ describe("verify-landing-budget", () => {
     ).toThrow(/Initial JS raw size[\s\S]*Initial CSS raw size/)
   })
 
-  it("enforces /download, /pricing, /sign-in client-reference manifest, and optional /security budgets and blocks vendor leaks", () => {
+  it("enforces /download, /pricing, /sign-in client-reference manifest, optional /security, and /tools budgets and blocks vendor leaks", () => {
     const webRoot = mkdtempSync(join(tmpdir(), "public-routes-budget-"))
     tempDirs.push(webRoot)
     const nextDir = join(webRoot, ".next")
@@ -116,10 +116,14 @@ describe("verify-landing-budget", () => {
     const downloadHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body><main>Download</main><script src="/_next/static/chunks/download.js"></script></body></html>`
+    const toolsHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><main>Tools</main><script src="/_next/static/chunks/tools.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/tools.html"), toolsHtml, "utf8")
     writeFileSync(
       join(nextDir, "server/app/(auth)/sign-in/page_client-reference-manifest.js"),
       `globalThis.__RSC_MANIFEST={"/sign-in":["static/chunks/sign-in.js","static/chunks/app.css"]}`,
@@ -129,9 +133,10 @@ describe("verify-landing-budget", () => {
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/download.js"), "console.log('download')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/tools.js"), "console.log('tools')", "utf8")
 
     const metrics = verifyLandingBudget(webRoot)
-    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/download", "/pricing", "/sign-in", "/security"])
+    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/download", "/pricing", "/sign-in", "/security", "/tools"])
 
     for (const marker of ["tiptap", "ProseMirror", "katex", "mermaid", "Community read protocol confirmation mismatch"]) {
       writeFileSync(join(nextDir, "static/chunks/download.js"), `console.log(${JSON.stringify(marker)})`, "utf8")
@@ -160,9 +165,13 @@ describe("verify-landing-budget", () => {
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Forbidden vendor marker "auxiliary-window"/)
 
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/tools.js"), "console.log('tiptap')", "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/tools\] Forbidden vendor marker "tiptap"/)
+    writeFileSync(join(nextDir, "static/chunks/tools.js"), "console.log('tools')", "utf8")
+
     writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}.tiptap{color:red}.katex{font-size:1em}html[data-tn-page-mode]{color:red}", "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(
-      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "\.tiptap"[\s\S]*\[\/download\] Forbidden CSS marker "\.katex"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
+      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "\.tiptap"[\s\S]*\[\/download\] Forbidden CSS marker "\.katex"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/tools\] Forbidden CSS marker "--tn-sticker-mask"/,
     )
   })
 
@@ -178,6 +187,7 @@ describe("verify-landing-budget", () => {
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/tools.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")

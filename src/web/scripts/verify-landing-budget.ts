@@ -105,6 +105,7 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 //   /pricing (prerendered HTML): CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
 //   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
 //   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
+//   /tools (prerendered HTML): JS 16ch 1,353.1 KiB raw / 418.4 KiB gz | CSS 5f 476.4 KiB raw / 77.4 KiB gz
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
@@ -160,6 +161,19 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxCssFileCount: 7,
     maxCssRawBytes: 440 * 1024,
     maxCssGzipBytes: 74 * 1024,
+    forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
+  },
+  {
+    route: "/tools",
+    kind: "html",
+    relPaths: ["server/app/tools.html"],
+    maxJsChunkCount: 20,
+    maxJsRawBytes: 1500 * 1024,
+    maxJsGzipBytes: 465 * 1024,
+    maxCssFileCount: 7,
+    maxCssRawBytes: 525 * 1024,
+    maxCssGzipBytes: 86 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },

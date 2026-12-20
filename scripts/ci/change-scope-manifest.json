@@ -548,7 +548,6 @@
           "55-history-reading-continuity-recovery.spec.ts",
           "55-history-reading-continuity-media.spec.ts",
           "55-mobile-keyboard-viewport.spec.ts",
-          "55-mobile-keyboard-inset.spec.ts",
           "67-chat-composer-dark-interactions.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts",
           "69-offline-machine-rail-alert-and-mention-offline.spec.ts",

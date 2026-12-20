@@ -13,12 +13,19 @@ import {
 import {
   ALL_DECLARED_SURFACES,
   alookConfig,
+  COLD_SWITCH_WATERFALL_BUDGET,
   COMMUNITY_BOOT_API_BUDGET,
   COMMUNITY_BOOT_API_RULE_IDS,
   COMMUNITY_BOOT_BUNDLE_RULE_ID,
   COMMUNITY_BOOT_JS_BUDGET,
+  INBOX_TOGGLE_FLOOR_BUDGET,
   LEAK_PROBE_STEADY_BUDGET,
 } from '../config.mjs'
+import {
+  analyzeComposerAutocompleteFloor,
+  analyzeInboxToggleFloor,
+  analyzeWarmSwitchFloor,
+} from '../probes/shell-and-channel-probes.mjs'
 import {
   analyzeSurfaceCoverage,
   LEGACY_BACKLOG_HARD_CEILING,
@@ -207,6 +214,93 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
   assert.deepEqual(leakedApis.hazards.map(h => h.ruleId), [
     'runtime-community-boot-api-forbidden',
     'runtime-community-boot-api-forbidden',
+  ])
+
+  const accountWave1Boot = analyzeBootApis({
+    route: '/c/channels/*',
+    apiLabel: '/api/community/*',
+    budget: COMMUNITY_BOOT_API_BUDGET,
+    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
+    requests: [
+      { method: 'GET', pathname: '/api/community/users/me/read-state', search: '', status: 200, startTime: 10, responseEnd: 20 },
+      { method: 'GET', pathname: '/api/community/users/me/profile', search: '', status: 200, startTime: 10, responseEnd: 75 },
+      { method: 'GET', pathname: '/api/community/channels/ch1/messages', search: '', status: 200, startTime: 80, responseEnd: 120 },
+    ],
+  })
+  assert.equal(accountWave1Boot.hazards.length, 0)
+
+  const coldSwitchWaterfall = analyzeBootApis({
+    route: '/c/channels/* (cold switch)',
+    apiLabel: '/api/community/*',
+    budget: COLD_SWITCH_WATERFALL_BUDGET,
+    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
+    requests: [
+      { method: 'GET', pathname: '/api/community/users/me/read-state', search: '', status: 200, startTime: 10, responseEnd: 50 },
+      { method: 'GET', pathname: '/api/community/channels/ch2/messages', search: '', status: 200, startTime: 55, responseEnd: 110 },
+    ],
+  })
+  assert.deepEqual(coldSwitchWaterfall.hazards.map(h => h.ruleId), [
+    'runtime-community-boot-api-serial-waterfall',
+  ])
+
+  const serialAndError = analyzeBootApis({
+    route: '/c/channels/*',
+    apiLabel: '/api/community/*',
+    budget: COMMUNITY_BOOT_API_BUDGET,
+    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
+    requests: [
+      { method: 'GET', pathname: '/api/community/channels/ch1/read-state', search: '', status: 200, startTime: 10, responseEnd: 60 },
+      { method: 'GET', pathname: '/api/community/channels/ch1/messages', search: '', status: 503, startTime: 65, responseEnd: 120 },
+    ],
+  })
+  assert.deepEqual(serialAndError.hazards.map(h => h.ruleId), [
+    'runtime-community-boot-api-error-status',
+    'runtime-community-boot-api-serial-waterfall',
+  ])
+
+  const warmClean = analyzeWarmSwitchFloor({ scenario: 'warm_channel_switch', skeletonCount: 0, blockingMessageRequests: [] })
+  assert.equal(warmClean.hazards.length, 0)
+  const warmBad = analyzeWarmSwitchFloor({
+    scenario: 'warm_channel_switch',
+    skeletonCount: 2,
+    blockingMessageRequests: ['/api/community/channels/ch1/messages?entry=1'],
+  })
+  assert.deepEqual(warmBad.hazards.map(h => h.ruleId), [
+    'runtime-warm-switch-skeleton-flash',
+    'runtime-warm-switch-blocking-messages',
+  ])
+
+  const mentionClean = analyzeComposerAutocompleteFloor({ suggestionCount: 2, networkRequests: [] })
+  assert.equal(mentionClean.hazards.length, 0)
+  const mentionBad = analyzeComposerAutocompleteFloor({
+    suggestionCount: 0,
+    networkRequests: ['GET /api/community/servers/s1/members/search?q='],
+  })
+  assert.deepEqual(mentionBad.hazards.map(h => h.ruleId), [
+    'runtime-composer-mention-missing-suggestions',
+    'runtime-composer-mention-network-fetch',
+  ])
+
+  assert.equal(INBOX_TOGGLE_FLOOR_BUDGET.forbidMessagesWaterfall, false)
+  const inboxClean = analyzeInboxToggleFloor({
+    loadErrorCount: 0,
+    skeletonCount: 0,
+    attentionRequests: [],
+    messageRequests: ['/api/community/channels/ch1/messages'],
+  })
+  assert.equal(inboxClean.hazards.length, 0)
+  const inboxBad = analyzeInboxToggleFloor({
+    loadErrorCount: 1,
+    skeletonCount: 1,
+    attentionRequests: ['/api/community/users/me/attention'],
+    messageRequests: ['/api/community/channels/ch1/messages'],
+    budget: { ...INBOX_TOGGLE_FLOOR_BUDGET, forbidMessagesWaterfall: true },
+  })
+  assert.deepEqual(inboxBad.hazards.map(h => h.ruleId), [
+    'runtime-inbox-load-error-flash',
+    'runtime-inbox-skeleton-flash',
+    'runtime-inbox-cached-reopen-attention-fetch',
+    'runtime-inbox-messages-waterfall',
   ])
 })
 

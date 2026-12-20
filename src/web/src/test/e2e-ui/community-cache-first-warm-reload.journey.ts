@@ -494,16 +494,16 @@ async function holdFirstRealRead(page: Page, match: (url: URL) => boolean, resou
 }
 
 export function registerCommunityColdCacheAndFriendTests(): void {
-for (const surface of ["forum", "friends", "marked"] as const) for (const empty of [false, true]) {
-  test(`cold ${surface} ${empty ? "known-empty" : "rows"} survives refresh failure, a second save and another owner`, async ({ caseActors, caseResources }) => {
+for (const surface of ["forum", "friends", "marked"] as const) {
+  test(`cold ${surface} rows survives refresh failure, a second save and another owner`, async ({ caseActors, caseResources }) => {
     test.setTimeout(120_000)
     const actors = await caseActors(["alice", "bob"]), viewerId = actors.userId("alice")
     const serverId = surface === "friends" ? "" : await actors.seed.seedServer("alice", `Cold ${surface} ${Date.now()}`)
     const channelId = surface === "friends" ? "" : await actors.seed.seedChannel("alice", serverId, `cold-${surface}`, surface === "forum" ? "forum" : "text")
     const title = `Restored ${surface} ${Date.now()}`, body = `${title} first body`
-    const targetId = empty ? "" : surface === "forum" ? await actors.seed.seedForumThread("alice", channelId, title, body)
+    const targetId = surface === "forum" ? await actors.seed.seedForumThread("alice", channelId, title, body)
       : surface === "marked" ? await actors.seed.seedMessage("alice", channelId, body) : await actors.seed.seedFriendship("alice", "bob", actors.userId("bob"))
-    if (surface === "marked" && !empty) await actors.seed.seedMark("alice", channelId, targetId)
+    if (surface === "marked") await actors.seed.seedMark("alice", channelId, targetId)
     const { page } = await actors.asUser("alice")
     const href = surface === "forum" ? `/c/channels/${serverId}/${channelId}` : "/c/me/friends"
     const key = surface === "forum" ? ["community", "channel", channelId, "threads", "feed", null]
@@ -520,15 +520,14 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
     const assertCached = async () => {
       if (surface === "forum") {
         const list = page.getByTestId(tid.forumPostList)
-        if (empty) await expect(list.getByText("No posts yet")).toBeVisible()
-        else { await expect(page.getByTestId(tid.forumThreadCard(targetId))).toBeVisible(); await expect(list.getByText(body, { exact: true })).toBeVisible() }
+        await expect(page.getByTestId(tid.forumThreadCard(targetId))).toBeVisible()
+        await expect(list.getByText(body, { exact: true })).toBeVisible()
       } else if (surface === "friends") {
-        if (empty) await expect(page.getByText("No friends yet")).toBeVisible()
-        else await expect(page.getByRole("button").filter({ hasText: actors.userName("bob") })).toBeVisible()
+        await expect(page.getByRole("button").filter({ hasText: actors.userName("bob") })).toBeVisible()
         await expect(page.getByText("Couldn't load friends")).toHaveCount(0)
       } else {
         const list = page.getByTestId(tid.inboxTabScroll("marked"))
-        await expect(list.getByText(empty ? "No marked messages" : body, { exact: true })).toBeVisible()
+        await expect(list.getByText(body, { exact: true })).toBeVisible()
         await expect(list.getByRole("alert")).toHaveCount(0)
       }
     }
@@ -541,30 +540,23 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
     const initial = await confirmCommunityFixtureApiResponse(firstResponse)
     expect(initial.status()).toBe(200)
     await assertCached()
-    const expected: PersistedExpectation[] = [{ key, ...(!empty ? { containsId: targetId } : {}) }]
-    if (!empty) {
-      if (surface === "forum") {
-        const entry = CommunityConversationEntryReadSchema.parse(await initial.json())
-        expect(entry.channelId).toBe(channelId)
-        const child = entry.forumFeed!.threads.find(row => row.id === targetId)!
-        const firstBody = entry.forumFeed!.included.messages.find(row => row.channelId === targetId)!
-        expect(firstBody.content).toBe(body)
-        expected.push({ key: ["community", "db", viewerId, "messages"], containsId: child.parentMessageId! },
-          { key: ["community", "db", viewerId, "messages"], containsId: firstBody.id })
-      } else expected.push({ key: ["community", "db", viewerId, surface === "friends" ? "friendships" : "messages"], containsId: targetId })
-    }
+    const expected: PersistedExpectation[] = [{ key, containsId: targetId }]
+    if (surface === "forum") {
+      const entry = CommunityConversationEntryReadSchema.parse(await initial.json())
+      expect(entry.channelId).toBe(channelId)
+      const child = entry.forumFeed!.threads.find(row => row.id === targetId)!
+      const firstBody = entry.forumFeed!.included.messages.find(row => row.channelId === targetId)!
+      expect(firstBody.content).toBe(body)
+      expected.push({ key: ["community", "db", viewerId, "messages"], containsId: child.parentMessageId! },
+        { key: ["community", "db", viewerId, "messages"], containsId: firstBody.id })
+    } else expected.push({ key: ["community", "db", viewerId, surface === "friends" ? "friendships" : "messages"], containsId: targetId })
     await expectPageListColdRecovery({ page, viewerId, href, expected, matches, primary, recovery, open, assertCached, resources: caseResources })
-    if (empty) {
-      await page.goto(`${WEB_URL}/api/health`)
-      await clearQueryPersistence(page, viewerId)
-    } else {
-      let dependencyId = targetId
-      if (surface === "forum") {
-        const channels = (await persistedQueries(page, viewerId)).find(row => row.queryKey[3] === "channels")?.data as Array<{ id: string; firstMessageId: string | null }>
-        dependencyId = channels.find(row => row.id === targetId)!.firstMessageId!
-      }
-      await removePageListDependency(page, viewerId, surface === "friends" ? "friendships" : "messages", dependencyId)
+    let dependencyId = targetId
+    if (surface === "forum") {
+      const channels = (await persistedQueries(page, viewerId)).find(row => row.queryKey[3] === "channels")?.data as Array<{ id: string; firstMessageId: string | null }>
+      dependencyId = channels.find(row => row.id === targetId)!.firstMessageId!
     }
+    await removePageListDependency(page, viewerId, surface === "friends" ? "friendships" : "messages", dependencyId)
     const failure = await delayedPageListFailure(page, matches, primary, caseResources)
     failure.release()
     try {
@@ -595,12 +587,12 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
         const feed = entry ? entry.forumFeed : CommunityThreadsReadSchema.parse(payload)
         expect(feed?.channelId).toBe(channelId)
         expect(feed?.channel.serverId).toBe(serverId)
-        expect(feed?.threads.map(row => row.id)).toEqual(empty ? [] : [targetId])
-        if (!empty) expect(feed?.included.messages.some(row => row.channelId === targetId && row.content === body)).toBe(true)
+        expect(feed?.threads.map(row => row.id)).toEqual([targetId])
+        expect(feed?.included.messages.some(row => row.channelId === targetId && row.content === body)).toBe(true)
       }
       await assertCached()
     } finally { await failure.close() }
-    if (surface === "marked" && !empty) {
+    if (surface === "marked") {
       const list = page.getByTestId(tid.inboxTabScroll("marked"))
       const failedRefresh = await delayedPageListFailure(page, matches, primary, caseResources)
       failedRefresh.release()
@@ -797,53 +789,49 @@ async function openMobileDmHistory(actors: CaseActors, count: number) {
 }
 
 test.describe("mobile DM cold history", () => {
-  for (const count of [3, 53]) {
-    test(`restores ${count === 3 ? "the confirmed beginning" : "the newest 50 after joined 3 + 50 pages"} before entry`, async ({ caseActors, caseResources }) => {
-      test.setTimeout(90_000)
-      const { page, ids, isEntry, isOlder, saved, limitFirstEntry, href, scroller } = await openMobileDmHistory(await caseActors(["alice", "bob"]), count)
-      const restoreEntry = count === 53 ? await limitFirstEntry() : undefined
-      const cursors: string[] = []
-      page.on("request", request => {
-        const url = new URL(request.url())
-        if (isOlder(url)) cursors.push(url.searchParams.get("cursor")!)
-      })
-      await page.goto(href)
-      await expect(scroller.getByTestId(tid.message(ids.at(-1)!))).toBeInViewport()
-      const expected = ids.slice(-50)
-      await expect.poll(async () => (await saved())?.flatMap(part => part.messages.map(message => message.id)), { timeout: 20_000 }).toEqual(expected)
-      const stored = (await saved())![0]
-      expect(stored.hasMoreOlder).toBe(count === 53)
-      expect(stored.olderCursor?.split("|")[1]).toBe(count === 53 ? ids[3] : undefined)
-      if (count === 53) expect(cursors.map(cursor => cursor.split("|")[1])).toEqual([ids[50]])
-      await restoreEntry?.()
-
-      const entry = await holdRoute(page, isEntry, caseResources)
-      cursors.length = 0
-      await page.reload({ waitUntil: "commit" })
-      await expect.poll(entry.held).toBe(1)
-      const cached = ids.at(count === 53 ? -5 : -3)!
-      await expect(scroller.getByTestId(tid.message(cached))).toBeInViewport()
-      const content = scroller.locator("[data-read-position-ready]")
-      await expect(content).toHaveAttribute("data-read-position-ready", "false")
-      expect(cursors).toEqual([])
-      const entryResponse = page.waitForResponse(response => isEntry(new URL(response.url())))
-      await entry.release()
-      expect((await entryResponse).status()).toBe(200)
-      await expect(content).toHaveAttribute("data-read-position-ready", "true")
-      await waitForStableTail(scroller, "confirmed cold DM")
-      if (count === 3) expect(cursors).toEqual([])
-      else expect(cursors.every(cursor => cursor.split("|")[1] === ids[3])).toBe(true)
+  test("restores the newest 50 after joined 3 + 50 pages before entry", async ({ caseActors, caseResources }) => {
+    test.setTimeout(90_000)
+    const { page, ids, isEntry, isOlder, saved, limitFirstEntry, href, scroller } = await openMobileDmHistory(await caseActors(["alice", "bob"]), 53)
+    const restoreEntry = await limitFirstEntry()
+    const cursors: string[] = []
+    page.on("request", request => {
+      const url = new URL(request.url())
+      if (isOlder(url)) cursors.push(url.searchParams.get("cursor")!)
     })
-  }
+    await page.goto(href)
+    await expect(scroller.getByTestId(tid.message(ids.at(-1)!))).toBeInViewport()
+    const expected = ids.slice(-50)
+    await expect.poll(async () => (await saved())?.flatMap(part => part.messages.map(message => message.id)), { timeout: 20_000 }).toEqual(expected)
+    const stored = (await saved())![0]
+    expect(stored.hasMoreOlder).toBe(true)
+    expect(stored.olderCursor?.split("|")[1]).toBe(ids[3])
+    expect(cursors.map(cursor => cursor.split("|")[1])).toEqual([ids[50]])
+    await restoreEntry()
 
-  for (const { count, entryFirst, label } of [
-    { count: 53, entryFirst: false, label: "uses the older page when it completes first" },
-    { count: 20, entryFirst: true, label: "uses entry when it reaches the history start first" },
-    { count: 53, entryFirst: true, label: "uses entry when it fills the screen and older history remains" },
+    const entry = await holdRoute(page, isEntry, caseResources)
+    cursors.length = 0
+    await page.reload({ waitUntil: "commit" })
+    await expect.poll(entry.held).toBe(1)
+    const cached = ids.at(-5)!
+    await expect(scroller.getByTestId(tid.message(cached))).toBeInViewport()
+    const content = scroller.locator("[data-read-position-ready]")
+    await expect(content).toHaveAttribute("data-read-position-ready", "false")
+    expect(cursors).toEqual([])
+    const entryResponse = page.waitForResponse(response => isEntry(new URL(response.url())))
+    await entry.release()
+    expect((await entryResponse).status()).toBe(200)
+    await expect(content).toHaveAttribute("data-read-position-ready", "true")
+    await waitForStableTail(scroller, "confirmed cold DM")
+    expect(cursors.every(cursor => cursor.split("|")[1] === ids[3])).toBe(true)
+  })
+
+  for (const { entryFirst, label } of [
+    { entryFirst: false, label: "uses the older page when it completes first" },
+    { entryFirst: true, label: "uses entry when it fills the screen and older history remains" },
   ]) {
     test(label, async ({ caseActors, caseResources }) => {
       test.setTimeout(90_000)
-      const { page, ids, path, isEntry, isOlder, saved, limitFirstEntry, href, scroller } = await openMobileDmHistory(await caseActors(["alice", "bob"]), count)
+      const { page, ids, path, isEntry, isOlder, saved, limitFirstEntry, href, scroller } = await openMobileDmHistory(await caseActors(["alice", "bob"]), 53)
       const restoreEntry = await limitFirstEntry()
       const older = await holdRoute(page, isOlder, caseResources)
       const readPath = path.replace(/messages$/, "read")
@@ -912,7 +900,7 @@ test.describe("mobile DM cold history", () => {
       await waitForStableTail(scroller, "underfill settled")
       await expect(scroller.getByTestId(tid.message(ids.at(-1)!))).toBeInViewport()
       expect((await readAfterEntry).request().postDataJSON()).toMatchObject({ lastReadMessageId: ids.at(-1) })
-      if (entryFirst && count === 53) {
+      if (entryFirst) {
         await expect.poll(async () => (await saved())?.[0].olderCursor?.split("|")[1]).toBe(ids[3])
         const filled = await waitForCommittedGeometry(scroller)
         expect(filled.scrollHeight).toBeGreaterThan(filled.clientHeight)

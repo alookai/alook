@@ -365,13 +365,17 @@ export function analyzeBootApis({
   const effectiveBudget = {
     maxApiRequests: Number.POSITIVE_INFINITY,
     maxDuplicateRequestCount: Number.POSITIVE_INFINITY,
+    maxErrorStatusCount: Number.POSITIVE_INFINITY,
     forbiddenBootApiPatterns: [],
+    serialWaterfallPairs: [],
     ...budget,
   }
   const effectiveRuleIds = {
     budget: ruleIds.budget ?? 'runtime-boot-api-budget',
     duplicate: ruleIds.duplicate ?? 'runtime-boot-api-duplicate',
     forbidden: ruleIds.forbidden ?? 'runtime-boot-api-forbidden',
+    errorStatus: ruleIds.errorStatus ?? 'runtime-boot-api-error-status',
+    serialWaterfall: ruleIds.serialWaterfall ?? 'runtime-boot-api-serial-waterfall',
   }
 
   const normalized = []
@@ -382,7 +386,11 @@ export function analyzeBootApis({
     const pathname = String(r.pathname)
     const search = String(r.search ?? '')
     const key = `${method} ${pathname}${search}`
-    normalized.push({ method, pathname, search, key })
+    const status = typeof r.status === 'number' && Number.isFinite(r.status) ? r.status : null
+    const failed = Boolean(r.failed)
+    const startTime = typeof r.startTime === 'number' && Number.isFinite(r.startTime) ? r.startTime : null
+    const responseEnd = typeof r.responseEnd === 'number' && Number.isFinite(r.responseEnd) ? r.responseEnd : null
+    normalized.push({ method, pathname, search, key, status, failed, startTime, responseEnd })
     byKey.set(key, (byKey.get(key) ?? 0) + 1)
   }
 
@@ -397,6 +405,33 @@ export function analyzeBootApis({
       if (rule.pattern.test(req.pathname)) {
         forbidden.push({ key: req.key, label: rule.label })
       }
+    }
+  }
+
+  const errorResponses = normalized
+    .filter(req => req.failed || (req.status !== null && req.status >= 400))
+    .map(req => ({ key: req.key, status: req.status, failed: req.failed }))
+
+  const serialWaterfalls = []
+  const waterfallPairs = effectiveBudget.serialWaterfallPairs ?? []
+  for (const pair of waterfallPairs) {
+    const reqMethod = pair.method ? String(pair.method).toUpperCase() : null
+    const toleranceMs = typeof pair.toleranceMs === 'number' && Number.isFinite(pair.toleranceMs)
+      ? pair.toleranceMs
+      : 1
+    const predecessor = normalized.find(
+      req => (!reqMethod || req.method === reqMethod) && pair.predecessorPattern.test(req.pathname) && req.responseEnd !== null,
+    )
+    const successor = normalized.find(
+      req => (!reqMethod || req.method === reqMethod) && pair.successorPattern.test(req.pathname) && req.startTime !== null,
+    )
+    if (predecessor && successor && predecessor.responseEnd <= successor.startTime + toleranceMs) {
+      serialWaterfalls.push({
+        label: pair.label,
+        predecessor: predecessor.key,
+        successor: successor.key,
+        gapMs: round2(successor.startTime - predecessor.responseEnd),
+      })
     }
   }
 
@@ -428,6 +463,27 @@ export function analyzeBootApis({
       reason: `Authenticated "${route}" cold boot fired forbidden request "${hit.key}" (${hit.label}).`,
     })
   }
+  if (errorResponses.length > effectiveBudget.maxErrorStatusCount) {
+    const detail = errorResponses.map(e => `${e.key} (${e.failed ? 'network-error' : e.status})`).join(', ')
+    hazards.push({
+      ruleId: effectiveRuleIds.errorStatus,
+      category: 'network-reliability',
+      severity: 'error',
+      route,
+      errorResponses,
+      reason: `Authenticated "${route}" cold boot observed ${errorResponses.length} 4xx/5xx or failed ${apiLabel} response(s) (budget: ≤ ${effectiveBudget.maxErrorStatusCount}): ${detail}.`,
+    })
+  }
+  for (const wf of serialWaterfalls) {
+    hazards.push({
+      ruleId: effectiveRuleIds.serialWaterfall,
+      category: 'network-waterfall',
+      severity: 'error',
+      route,
+      ...wf,
+      reason: `Authenticated "${route}" cold boot serialized "${wf.predecessor}" before "${wf.successor}" (${wf.label}; gap=${wf.gapMs}ms).`,
+    })
+  }
 
   return {
     route,
@@ -436,10 +492,14 @@ export function analyzeBootApis({
     requestCounts: [...byKey.entries()].map(([key, count]) => ({ key, count })),
     duplicates,
     forbidden,
+    errorResponses,
+    serialWaterfalls,
     budget: {
       maxApiRequests: effectiveBudget.maxApiRequests,
       maxDuplicateRequestCount: effectiveBudget.maxDuplicateRequestCount,
+      maxErrorStatusCount: effectiveBudget.maxErrorStatusCount,
       forbiddenCount: patterns.length,
+      serialWaterfallPairCount: waterfallPairs.length,
     },
     hazards,
   }

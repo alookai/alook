@@ -1,0 +1,303 @@
+import { INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
+
+export const WARM_SWITCH_SKELETON_SELECTOR =
+  '[data-message-list-skeleton], [data-slot="community-conversation-surface"] [data-slot="skeleton"]'
+export const INBOX_ERROR_SELECTOR =
+  '[role="dialog"][aria-label="Inbox"] [role="alert"]'
+export const INBOX_SKELETON_SELECTOR =
+  '[data-slot="inbox-pinned-skeleton"], [data-slot="inbox-work-thread-card-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
+export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-"]'
+
+export function analyzeWarmSwitchFloor({
+  scenario,
+  skeletonCount = 0,
+  blockingMessageRequests = [],
+}) {
+  const hazards = []
+  if (skeletonCount > 0) {
+    hazards.push({
+      ruleId: 'runtime-warm-switch-skeleton-flash',
+      category: 'warm-switch-floor',
+      severity: 'error',
+      scenario,
+      skeletonCount,
+      reason: `Warm switch "${scenario}" flashed ${skeletonCount} message/conversation skeleton node(s) (budget: 0).`,
+    })
+  }
+  if (blockingMessageRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-warm-switch-blocking-messages',
+      category: 'warm-switch-floor',
+      severity: 'error',
+      scenario,
+      blockingMessageRequests,
+      reason: `Warm switch "${scenario}" fired ${blockingMessageRequests.length} blocking /messages request(s) before paint (budget: 0): ${blockingMessageRequests.join(', ')}.`,
+    })
+  }
+  return {
+    scenario,
+    skeletonCount,
+    blockingMessageRequests,
+    hazards,
+  }
+}
+
+export function analyzeComposerAutocompleteFloor({
+  scenario = 'composer_typing',
+  suggestionCount = 0,
+  networkRequests = [],
+}) {
+  const hazards = []
+  if (suggestionCount < 1) {
+    hazards.push({
+      ruleId: 'runtime-composer-mention-missing-suggestions',
+      category: 'autocomplete-floor',
+      severity: 'error',
+      scenario,
+      suggestionCount,
+      reason: `Composer "@" autocomplete during "${scenario}" rendered ${suggestionCount} suggestion(s) (expected ≥ 1).`,
+    })
+  }
+  if (networkRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-composer-mention-network-fetch',
+      category: 'autocomplete-floor',
+      severity: 'error',
+      scenario,
+      networkRequests,
+      reason: `Composer "@" autocomplete during "${scenario}" triggered ${networkRequests.length} network request(s) (budget: 0): ${networkRequests.join(', ')}.`,
+    })
+  }
+  return {
+    scenario,
+    suggestionCount,
+    networkRequests,
+    hazards,
+  }
+}
+
+export function analyzeInboxToggleFloor({
+  scenario = 'popover_inbox_toggle',
+  loadErrorCount = 0,
+  skeletonCount = 0,
+  attentionRequests = [],
+  messageRequests = [],
+  budget = INBOX_TOGGLE_FLOOR_BUDGET,
+}) {
+  const hazards = []
+  if (loadErrorCount > budget.maxLoadErrors) {
+    hazards.push({
+      ruleId: 'runtime-inbox-load-error-flash',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      loadErrorCount,
+      reason: `Cached Inbox reopen "${scenario}" rendered ${loadErrorCount} <AttentionLoadError /> alert(s) (budget: ≤ ${budget.maxLoadErrors}).`,
+    })
+  }
+  if (skeletonCount > budget.maxSkeletonFlashes) {
+    hazards.push({
+      ruleId: 'runtime-inbox-skeleton-flash',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      skeletonCount,
+      reason: `Cached Inbox reopen "${scenario}" flashed ${skeletonCount} skeleton node(s) (budget: ≤ ${budget.maxSkeletonFlashes}).`,
+    })
+  }
+  if (attentionRequests.length > budget.maxAttentionRequestsOnCachedReopen) {
+    hazards.push({
+      ruleId: 'runtime-inbox-cached-reopen-attention-fetch',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      attentionRequests,
+      reason: `Cached Inbox reopen "${scenario}" fired ${attentionRequests.length} /users/me/attention request(s) (budget: ≤ ${budget.maxAttentionRequestsOnCachedReopen}).`,
+    })
+  }
+  if (budget.forbidMessagesWaterfall && messageRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-inbox-messages-waterfall',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      messageRequests,
+      reason: `Cached Inbox reopen "${scenario}" triggered ${messageRequests.length} /messages waterfall request(s) (budget: 0): ${messageRequests.join(', ')}.`,
+    })
+  }
+  return {
+    scenario,
+    loadErrorCount,
+    skeletonCount,
+    attentionRequests,
+    messageRequests,
+    hazards,
+  }
+}
+
+export async function startDomSelectorObserver(page, key, selector) {
+  await page.evaluate(({ observerKey, targetSelector }) => {
+    const store = (window.__uiPerfDomObservers ??= {})
+    store[observerKey]?.disconnect?.()
+    let seen = 0
+    const check = () => {
+      const count = document.querySelectorAll(targetSelector).length
+      if (count > seen) seen = count
+    }
+    const observer = new MutationObserver(check)
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true })
+    check()
+    store[observerKey] = {
+      disconnect: () => {
+        check()
+        observer.disconnect()
+        delete store[observerKey]
+        return seen
+      },
+    }
+  }, { observerKey: key, targetSelector: selector })
+}
+
+export async function stopDomSelectorObserver(page, key) {
+  return page.evaluate((observerKey) => {
+    const store = window.__uiPerfDomObservers
+    return store?.[observerKey]?.disconnect?.() ?? 0
+  }, key)
+}
+
+export async function collectApiRequestsDuring(page, baseOrigin, fn, { slicePreviousEntries = false } = {}) {
+  const prevCount = slicePreviousEntries
+    ? await page.evaluate(() => performance.getEntriesByType('resource').length)
+    : 0
+  const records = []
+  const reqMap = new Map()
+  const onRequest = req => {
+    try {
+      const parsed = new URL(req.url())
+      if (parsed.origin !== baseOrigin) return
+      if (!parsed.pathname.startsWith('/api/community/') && !parsed.pathname.startsWith('/api/work/')) return
+      if (/\/(?:avatar|icon|attachments)(?:\/|$)/.test(parsed.pathname)) return
+      const record = {
+        method: req.method(),
+        pathname: parsed.pathname,
+        search: parsed.search,
+        url: parsed.href,
+        status: null,
+        failed: false,
+        startTime: performance.now(),
+        responseEnd: null,
+      }
+      records.push(record)
+      reqMap.set(req, record)
+    } catch {}
+  }
+  const onResponse = res => {
+    const record = reqMap.get(res.request())
+    if (record) record.status = res.status()
+  }
+  const onFinished = req => {
+    const record = reqMap.get(req)
+    if (record) record.responseEnd = performance.now()
+  }
+  const onFailed = req => {
+    const record = reqMap.get(req)
+    if (record) {
+      record.failed = true
+      record.responseEnd = performance.now()
+    }
+  }
+  page.on('request', onRequest)
+  page.on('response', onResponse)
+  page.on('requestfinished', onFinished)
+  page.on('requestfailed', onFailed)
+  try {
+    await fn()
+  } finally {
+    page.off('request', onRequest)
+    page.off('response', onResponse)
+    page.off('requestfinished', onFinished)
+    page.off('requestfailed', onFailed)
+  }
+  const resourceTimings = await page.evaluate(offset =>
+    performance.getEntriesByType('resource').slice(offset).map(entry => ({
+      name: entry.name,
+      startTime: entry.startTime,
+      responseEnd: entry.responseEnd,
+    })),
+  prevCount)
+  const timingByUrl = new Map()
+  for (const entry of resourceTimings) {
+    const queue = timingByUrl.get(entry.name) ?? []
+    queue.push(entry)
+    timingByUrl.set(entry.name, queue)
+  }
+  for (const record of records) {
+    const matched = timingByUrl.get(record.url)?.shift()
+    if (matched) {
+      record.startTime = matched.startTime
+      record.responseEnd = matched.responseEnd
+    }
+  }
+  return records
+}
+
+export async function settleChannelWarmVisit(
+  page,
+  channelId,
+  triggerFn,
+  waitForPaintedFn,
+  { expectReadAck = false } = {},
+) {
+  let inflight = 0
+  let readAckSeen = false
+  let resolveIdle = null
+  let resolveReadAck = null
+  const matchPath = url => {
+    try {
+      const { pathname } = new URL(url)
+      if (pathname === `/api/community/channels/${channelId}/messages`) return 'messages'
+      if (pathname === `/api/community/channels/${channelId}/read`) return 'read'
+    } catch {}
+    return null
+  }
+  const onReq = req => {
+    const kind = matchPath(req.url())
+    if (!kind) return
+    inflight++
+    if (kind === 'read') {
+      readAckSeen = true
+      resolveReadAck?.()
+    }
+  }
+  const onDone = req => {
+    if (!matchPath(req.url())) return
+    inflight = Math.max(0, inflight - 1)
+    if (inflight === 0 && resolveIdle) resolveIdle()
+  }
+  page.on('request', onReq)
+  page.on('requestfinished', onDone)
+  page.on('requestfailed', onDone)
+  try {
+    await triggerFn()
+    await waitForPaintedFn(page, channelId, 5)
+    if (expectReadAck && !readAckSeen) {
+      await Promise.race([
+        new Promise(r => { resolveReadAck = r }),
+        page.waitForTimeout(900),
+      ])
+    } else {
+      await page.waitForTimeout(150)
+    }
+    if (inflight > 0) {
+      await Promise.race([
+        new Promise(r => { resolveIdle = r }),
+        page.waitForTimeout(3000),
+      ])
+    }
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  } finally {
+    page.off('request', onReq)
+    page.off('requestfinished', onDone)
+    page.off('requestfailed', onDone)
+  }
+}

@@ -1026,21 +1026,26 @@ describe("canonical execution plan", () => {
     expect(() => validateExecutionPlan(resignPlan(altered))).toThrow("projections do not match")
   })
 
-  it("projects the resizable-panels compatibility gate from the dependency diff", () => {
+  it("routes resizable-panels compatibility specs into e2e-ui from the dependency diff", () => {
     const unchanged = plan(["src/web/package.json"])
     expect(unchanged.compatibility.resizable_panels).toBe(false)
-    expect(unchanged.jobs.resizable_panels_compat).toBe(false)
-    expect(projectPlan(unchanged).run_resizable_panels_compat).toBe("false")
 
     const changed = plan(["src/web/package.json"], { resizablePanelsChanged: true })
     expect(changed.compatibility.resizable_panels).toBe(true)
-    expect(changed.jobs.resizable_panels_compat).toBe(true)
-    expect(projectPlan(changed).run_resizable_panels_compat).toBe("true")
+    expect(changed.jobs.ui_e2e).toBe(true)
+    expect(
+      changed.ui.specs.includes("all") || changed.ui.specs.includes("53-mobile-inbox-surface.spec.ts"),
+    ).toBe(true)
+    expect(projectPlan(changed).run_ui_e2e).toBe("true")
 
-    const altered = structuredClone(changed)
-    altered.jobs.resizable_panels_compat = false
+    const scopedChanged = plan(["src/web/src/components/home/landing-footer.tsx"], { resizablePanelsChanged: true })
+    expect(scopedChanged.compatibility.resizable_panels).toBe(true)
+    expect(scopedChanged.ui.specs).toContain("53-mobile-inbox-surface.spec.ts")
+
+    const altered = structuredClone(scopedChanged)
+    altered.ui.specs = altered.ui.specs.filter((spec) => spec !== "53-mobile-inbox-surface.spec.ts")
     expect(() => validateExecutionPlan(resignPlan(altered)))
-      .toThrow("does not match")
+      .toThrow("do not match")
 
     const missingFlag = structuredClone(changed)
     delete missingFlag.compatibility.resizable_panels
@@ -2001,7 +2006,6 @@ describe("compatibility and CLI fail-closed behavior", () => {
       const writtenPlan = JSON.parse(readFileSync(planFile, "utf8"))
       expect(values).toContain("full=true")
       expect(values).toContain("run_ui_e2e=true")
-      expect(values).toContain("run_resizable_panels_compat=true")
       expect(writtenPlan.full).toBe(true)
       expect(writtenPlan.full_reason).toBe("classifier_error")
       expect(writtenPlan.suites.static_tasks.length).toBeGreaterThan(0)
@@ -2093,8 +2097,9 @@ describe("compatibility and CLI fail-closed behavior", () => {
       })
       const result = JSON.parse(readFileSync(planFile, "utf8"))
       expect(result.compatibility.resizable_panels).toBe(true)
-      expect(result.jobs.resizable_panels_compat).toBe(true)
-      expect(readFileSync(output, "utf8")).toContain("run_resizable_panels_compat=true")
+      expect(result.jobs.ui_e2e).toBe(true)
+      expect(result.ui.specs.includes("all") || result.ui.specs.includes("53-mobile-inbox-surface.spec.ts")).toBe(true)
+      expect(readFileSync(output, "utf8")).toContain("run_ui_e2e=true")
     })
   })
 

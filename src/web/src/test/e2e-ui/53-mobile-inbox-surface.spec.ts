@@ -71,7 +71,6 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await seedJoinServer("alice", "bob", serverId)
     const bob = await asUser("bob", {
       viewport: { width: 390, height: 844 },
-      recordVideo: { dir: testInfo.outputPath("inbox-digits-video"), size: { width: 390, height: 844 } },
     })
     const alice = await asUser("alice")
     const ws = await proxyCommunityWebSockets(bob.context)
@@ -80,7 +79,6 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const flow = indicator.locator('[data-slot="number-ticker"]')
     const overlay = bob.page.locator('[data-slot="community-user-bar-overlay"]')
     const snapshots: Array<{ stage: string; count: number; digits: unknown }> = []
-    const video = bob.page.video()
 
     const readDigits = () => flow.evaluate((element) => {
       const circle = element.closest('[data-slot="inbox-unread-circle"]')!
@@ -220,13 +218,12 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await trigger.click()
       await expectDigits("closed-again", targetCount)
     } finally {
-      await testInfo.attach("inbox-digit-stages.json", {
-        body: JSON.stringify(snapshots, null, 2), contentType: "application/json",
-      })
+      if (testInfo.status !== testInfo.expectedStatus) {
+        await testInfo.attach("inbox-digit-stages.json", {
+          body: JSON.stringify(snapshots, null, 2), contentType: "application/json",
+        })
+      }
       await bob.context.close()
-      if (video) await testInfo.attach("inbox-hidden-message-return-video", {
-        path: await video.path(), contentType: "video/webm",
-      })
     }
   })
 

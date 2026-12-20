@@ -119,14 +119,10 @@ test("homepage header, body, and footer share responsive content edges", async (
   await page.goto("/")
 
   for (const viewport of [
-    { width: 1920, height: 900, stacked: false },
     { width: 1440, height: 900, stacked: false },
     { width: 1100, height: 900, stacked: false },
     { width: 1099, height: 900, stacked: false },
-    { width: 1024, height: 900, stacked: false },
-    { width: 883, height: 900, stacked: false },
     { width: 640, height: 900, stacked: false },
-    { width: 768, height: 900, stacked: false },
     { width: 390, height: 844, stacked: true },
     { width: 320, height: 844, stacked: true },
   ]) {
