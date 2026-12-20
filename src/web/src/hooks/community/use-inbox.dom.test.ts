@@ -18,6 +18,7 @@ import {
 import {
   clearAttentionScopeOptimistically,
   ingestAttentionSnapshot,
+  ingestReadStateSnapshot,
   captureCommunityLiveSnapshotToken,
   publishAccountAttentionSnapshot,
   projectCommunityWsEventToDb,
@@ -1306,6 +1307,50 @@ describe("useInboxAttention", () => {
       expect(markedFilterCalls).toBe(0)
     } finally {
       filterSpy.mockRestore()
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("opens Inbox display-ready at 0ms from restored readStateClock (not empty offline collections) and ignores AbortError", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    const view = renderHook(() => useInboxAttention(), { wrapper })
+    try {
+      // Cold empty account without restored readStateClock stays in initial loading
+      expect(view.result.current.isLoading).toBe(true)
+      expect(view.result.current.isInitialError).toBe(false)
+
+      // Empty [] offline persistence without a real readStateClock row must NOT falsely show "All caught up"
+      act(() => {
+        registry.captureRestoredCollections({ attentionScopes: { rows: [] }, readStateClock: { rows: [] } })
+      })
+      expect(view.result.current.isLoading).toBe(true)
+
+      // Restoring a real readStateClock row (even revision: 0 for an empty account) makes Inbox display-ready at 0ms
+      act(() => {
+        ingestReadStateSnapshot(registry, { revision: 0, readStates: [] })
+      })
+      expect(view.result.current.isLoading).toBe(false)
+      expect(view.result.current.isInitialError).toBe(false)
+
+      // AbortError on the attention query must never surface as isInitialError
+      const abortErr = new DOMException("aborted", "AbortError")
+      act(() => {
+        client.getQueryCache().build(client, { queryKey: communityKeys.accountAttention() }).setState({
+          status: "error",
+          error: abortErr,
+          fetchStatus: "idle",
+        })
+      })
+      expect(view.result.current.isInitialError).toBe(false)
+    } finally {
       view.unmount()
       await registry.cleanup()
       client.clear()

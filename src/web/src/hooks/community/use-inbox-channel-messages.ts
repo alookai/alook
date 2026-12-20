@@ -11,9 +11,9 @@ import { useCommunityWsStore } from "@/stores/community/ws"
 import { apiFetch } from "@/lib/api/client"
 import { isConversationAccessError, isConversationAnchorMissingError, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
-import { messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
-import { useCommunityMutationOrigin } from "./community-origin"
+import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { getReadCoordinator } from "./read-coordinator"
 import type { RequestNativeConversationDismissal } from "./use-native-system-notifications"
 
@@ -30,13 +30,14 @@ export function useInboxChannelMessages(
   const client = useQueryClient()
   const restoring = useIsRestoring()
   const registry = useOptionalCommunityDbRegistry()
+  const onlineAccount = useCommunityOnlineAccount()
   const channel = useRouteChannelProjection(channelId)
   const retiringServers = useMutationState({ filters: { mutationKey: communityServerRetirementKey, status: "pending" }, select: mutation => communityServerRetirementId(mutation, registry) })
   const accessAllowed = useCommunityWsStore(state => state.profileViewerId === registry?.accountId && communityScopeAllowsAccess(state, { channelId, serverId: channel?.serverId ?? undefined }))
     && !(channel?.serverId && retiringServers.includes(channel.serverId))
   const { readState, hasSnapshot } = useChannelReadStateProjection(channelId)
   const afterSeq = readState?.lastReadSeq ?? 0
-  const enabled = fetchEnabled && hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
+  const enabled = fetchEnabled && onlineAccount && hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
   const options = messageWindowOptions(client, channelId, { mode: "newest" })
   const query = useInfiniteQuery({
     ...options,
@@ -71,11 +72,7 @@ export function useInboxChannelMessages(
   const first = query.data?.pages[0]
   const oldest = query.data?.pages.at(-1)?.messages[0]
   const oldestSeq = oldest && (oldest.seq ?? canonical?.get(oldest.id)?.seq)
-  const newerId = first?.hasMoreNewer ? first.newerCursor?.split("|").at(-1) : undefined
-  const newestSeq = newerId
-    ? first?.messages.find(message => message.id === newerId)?.seq ?? canonical?.get(newerId)?.seq ?? 0
-    : first?.messages.reduce((latest, message) => Math.max(latest, message.seq ?? canonical?.get(message.id)?.seq ?? 0),
-      first.hasMoreNewer ? 0 : first.latestSeq ?? 0) ?? 0
+  const newestSeq = messageWindowNewestSeq(first, canonical)
   const [reachedTail, setReachedTail] = useState<{ client: typeof client; channelId: string; throughSeq: number; page: MessageWindowData["pages"][number] } | null>(null)
   const checkedTail = reachedTail?.client === client && reachedTail.channelId === channelId
     && reachedTail.throughSeq === throughSeq && reachedTail.page === first

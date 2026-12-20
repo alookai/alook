@@ -23,30 +23,51 @@ import {
   assertCommunityLiveSnapshotOwnerCurrent,
   assertCommunityLiveSnapshotTokenCurrent,
   publishAccountAttentionSnapshot,
+  publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
 import {
   getCommunityDbRegistry,
   type CommunityDbRegistry,
 } from "@/lib/community-db/collections"
+import { projectReadCoordinatorSnapshot } from "./read-coordinator-snapshot-projection"
 import { prefetchCommunityMessage, prefetchCommunityLatestMessage } from "./use-message"
 
 class StaleAttentionReadError extends Error {
-  constructor() {
+  constructor(readonly reason: "stale" | "revision" = "stale") {
     super("stale D1 attention read")
     this.name = "StaleAttentionReadError"
   }
 }
 
-async function fetchAccountAttention(options: ApiRequestOptions): Promise<AccountAttentionSnapshot> {
+const attentionReadRetryDelay = (attemptIndex: number, error: Error) =>
+  error instanceof StaleAttentionReadError
+    ? (error.reason === "revision" ? 0 : 50)
+    : Math.min(1_000 * 2 ** attemptIndex, 30_000)
+
+function attentionRequestUrl(includeReadState: boolean, sinceReadRevision: number | undefined): string {
+  if (!includeReadState) return "/api/community/users/me/attention"
+  const params = new URLSearchParams({ includeReadState: "1" })
+  if (typeof sinceReadRevision === "number" && sinceReadRevision > 0) {
+    params.set("sinceReadRevision", String(sinceReadRevision))
+  }
+  return `/api/community/users/me/attention?${params.toString()}`
+}
+
+async function fetchAccountAttention(
+  options: ApiRequestOptions,
+  includeReadState: boolean,
+  sinceReadRevision?: number,
+): Promise<AccountAttentionSnapshot> {
   const headers = new Headers(options.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
   const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
-    "/api/community/users/me/attention",
+    attentionRequestUrl(includeReadState, sinceReadRevision),
     { ...options, headers },
   )
-  if (response.stale) throw new StaleAttentionReadError()
-  return AccountAttentionSnapshotSchema.parse(response)
+  if (response.stale) throw new StaleAttentionReadError("stale")
+  const { stale: _stale, ...payload } = response
+  return AccountAttentionSnapshotSchema.parse(payload)
 }
 
 function currentReadRevision(registry: CommunityDbRegistry | null) {
@@ -116,7 +137,7 @@ export function advanceAccountAttentionReadRevisionIfContiguous(
   return true
 }
 
-const accountAttentionQueryFn = (queryClient: QueryClient) => {
+const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = false) => {
   const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
   return async ({ signal, meta }: { signal?: AbortSignal; meta?: Record<string, unknown> } = {}) => {
     if (!token) throw new DOMException("Attention owner retired", "AbortError")
@@ -124,39 +145,73 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     const liveToken = captureCommunityLiveSnapshotToken(queryClient)
     const requestToken = beginCommunityCommandRevision(queryClient, liveToken)
     const readRevision = currentReadRevision(token.registry)
+    const requestReadState = includeReadState
+      && queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) === undefined
+    const sinceReadRevision = requestReadState
+      ? token.registry?.collections.readStateClock.get("account")?.revision
+      : undefined
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
     if (meta) meta.attentionReadRevision = readRevision
-    const snapshot = await fetchAccountAttention(communityRequestOptions(queryClient, requestToken, signal))
+    const snapshot = await fetchAccountAttention(
+      communityRequestOptions(queryClient, requestToken, signal),
+      requestReadState,
+      sinceReadRevision,
+    )
+    const readState = snapshot.readState
     assertCommunityLiveSnapshotTokenCurrent(queryClient, liveToken, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
-    if (!readRevisionMatches(readRevision, currentReadRevision(token.registry), token.registry)) throw new StaleAttentionReadError()
-    if (meta) meta.attentionTruncated = Boolean(snapshot.truncated)
+    const currentRevision = currentReadRevision(token.registry)
+    let effectiveRevision = readRevision
+    if (readState) {
+      if (readState.revision < currentRevision) throw new StaleAttentionReadError("revision")
+      const readStatePublication = await publishCommunityLiveSnapshot(queryClient, {
+        snapshot: {
+          kind: "read-state",
+          data: {
+            ...readState,
+            readStates: readState.readStates.map((row) => ({ ...row, lastReadAt: row.lastReadAt ?? "" })),
+          },
+        },
+        proof: { kind: "read-state", token: requestToken, signal, requestGeneration: 0, currentRequestGeneration: 0, targetRevision: null },
+      })
+      if (readStatePublication === "superseded") throw new StaleAttentionReadError("revision")
+      projectReadCoordinatorSnapshot(queryClient, { readStates: [...token.registry!.collections.readStates.values()] })
+      effectiveRevision = token.registry!.collections.readStateClock.get("account")?.revision ?? readState.revision
+      queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision: effectiveRevision })
+    } else if (!readRevisionMatches(readRevision, currentRevision, token.registry)) {
+      throw new StaleAttentionReadError("revision")
+    }
+    if (meta) {
+      meta.attentionTruncated = Boolean(snapshot.truncated)
+      if (requestReadState) meta.embeddedReadState = Boolean(readState)
+    }
     await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal }, alreadyValidated: true })
     return {
       loaded: true,
-      readRevision,
+      readRevision: effectiveRevision,
       todosTruncated: Boolean(snapshot.todosTruncated),
     }
   }
 }
 
-function accountAttentionOptions(queryClient: QueryClient) {
+function accountAttentionOptions(queryClient: QueryClient, includeReadState = false) {
   const meta = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta ?? {}
   return {
     queryKey: communityKeys.accountAttention(),
-    queryFn: accountAttentionQueryFn(queryClient),
+    queryFn: accountAttentionQueryFn(queryClient, includeReadState),
     meta,
     retry: attentionReadRetryPolicy(queryClient),
+    retryDelay: attentionReadRetryDelay,
     staleTime: 0,
   }
 }
 
-export function useAccountAttention(options?: { enabled?: boolean }) {
+export function useAccountAttention(options?: { enabled?: boolean; includeReadState?: boolean }) {
   const queryClient = useQueryClient()
   const scopes = useAttentionScopes()
   const items = useAttentionItems()
   const query = useQuery({
-    ...accountAttentionOptions(queryClient),
+    ...accountAttentionOptions(queryClient, options?.includeReadState ?? false),
     staleTime: () => {
       const registry = getCommunityDbRegistry(queryClient)
       return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0
@@ -168,7 +223,11 @@ export function useAccountAttention(options?: { enabled?: boolean }) {
     },
     refetchInterval: query => query.state.status === "error" && !isAbortError(query.state.error) ? 5_000 : false,
   })
-  return { ...query, scopes, items }
+  const hasEmbeddedReadState = Boolean(
+    queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined
+    || queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta?.embeddedReadState,
+  )
+  return { ...query, scopes, items, hasEmbeddedReadState }
 }
 
 /**

@@ -16,7 +16,7 @@ type WindowWithIdleCallback = Window & {
 
 const warmedWorkers = new WeakSet<ServiceWorker>()
 
-function isDataSaverEnabled(): boolean {
+export function isDataSaverEnabled(): boolean {
   try {
     return (navigator as NavigatorWithConnection).connection?.saveData === true
   } catch {
@@ -24,17 +24,18 @@ function isDataSaverEnabled(): boolean {
   }
 }
 
-function scheduleIdleTask(callback: () => void): () => void {
+export function scheduleIdleTask(callback: () => void, timeout = 4_000): () => void {
+  if (typeof window === "undefined") return () => {}
   const win = window as WindowWithIdleCallback
   if (typeof win.requestIdleCallback === "function") {
-    const handle = win.requestIdleCallback(callback, { timeout: 4_000 })
+    const handle = win.requestIdleCallback(callback, { timeout })
     return () => {
       if (typeof win.cancelIdleCallback === "function") {
         win.cancelIdleCallback(handle)
       }
     }
   }
-  const timer = window.setTimeout(callback, 1_500)
+  const timer = window.setTimeout(callback, Math.min(timeout, 1_500))
   return () => window.clearTimeout(timer)
 }
 

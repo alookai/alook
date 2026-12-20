@@ -1,11 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  buildDecisionCardEmbed,
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_CONVERSATION_ANCHOR_MISSING,
   COMMUNITY_INBOX_CONTEXT_HEADER,
   CommunityForumSidebarEnvelopeSchema,
+  DECISION_CARD_MESSAGE_TYPE,
   FORUM_SIDEBAR_ACTIVE_WITHIN,
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -302,17 +304,243 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
   })
 
-  it("2B-3: GET /api/community/users/me/attention keeps burst<=6 and avoids redundant channel re-reads", async () => {
+  it("2B-3: GET /api/community/users/me/attention keeps burst<=6, trims hydration waves, and omits readState by default", async () => {
     const res = await callApi("/api/community/users/me/attention?limit=50", {
       headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
     })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { scopes: unknown[]; items: unknown[]; resources: { channels: unknown[] } }
+    const body = (await res.json()) as {
+      scopes: unknown[]
+      items: unknown[]
+      resources: { channels: unknown[] }
+    }
     expect(body.scopes.length).toBeGreaterThan(0)
     expect(body.items.length).toBeGreaterThan(0)
     expect(body.resources.channels.length).toBeGreaterThan(0)
+    expect(Object.hasOwn(body, "readState")).toBe(false)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(8)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(17)
+  })
+
+  it("2B-3c: GET /api/community/users/me/attention?includeReadState=1 piggybacks full, delta, and fallback readState cleanly", async () => {
+    const db = createDb(budgeted.d1)
+    const msg1 = { id: "msg-1", channelId: "ch-text", createdAt: new Date(nowMs - 29_000).toISOString(), seq: 1 }
+    const msg2 = { id: "msg-2", channelId: "ch-text", createdAt: new Date(nowMs - 28_000).toISOString(), seq: 2 }
+    try {
+      const r1 = await queries.communityReadState.markReadToMessageWithRevision(db, {
+        userId: "alice",
+        channelId: "ch-text",
+        message: msg1,
+      })
+      expect(r1.changed).toBe(true)
+
+      budgeted.reset()
+      const legacyRes = await callApi("/api/community/users/me/attention?limit=50", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+      })
+      expect(legacyRes.status).toBe(200)
+      const legacyWaves = budgeted.counters.d1Waves
+      const legacyRpcs = budgeted.counters.d1Rpcs
+
+      budgeted.reset()
+      const standaloneRes = await callApi("/api/community/users/me/read-state", {
+        headers: humanHeaders(),
+      })
+      expect(standaloneRes.status).toBe(200)
+      const standaloneBody = await standaloneRes.json()
+
+      budgeted.reset()
+      const fullRes = await callApi("/api/community/users/me/attention?limit=50&includeReadState=1", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+      })
+      expect(fullRes.status).toBe(200)
+      const fullBody = (await fullRes.json()) as {
+        readState?: { revision: number; readStates: Array<{ channelId: string; lastReadSeq: number }>; mode?: string }
+      }
+      expect(fullBody.readState).toEqual(standaloneBody)
+      expect(budgeted.counters.d1Waves).toBe(legacyWaves)
+      expect(budgeted.counters.d1Rpcs).toBe(legacyRpcs)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+
+      // Advance read state to verify delta mode returns only changed rows with 0 extra waves/RPCs.
+      const r2 = await queries.communityReadState.markReadToMessageWithRevision(db, {
+        userId: "alice",
+        channelId: "ch-text",
+        message: msg2,
+      })
+      expect(r2.revision).toBeGreaterThan(r1.revision)
+      sqlite.prepare(
+        `UPDATE community_read_state SET revision = ? WHERE user_id = 'alice' AND channel_id = 'ch-text'`,
+      ).run(r2.revision)
+
+      budgeted.reset()
+      const deltaRes = await callApi(
+        `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r1.revision}`,
+        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+      )
+      expect(deltaRes.status).toBe(200)
+      const deltaBody = (await deltaRes.json()) as {
+        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
+      }
+      expect(deltaBody.readState).toEqual({
+        revision: r2.revision,
+        mode: "delta",
+        readStates: [expect.objectContaining({ channelId: "ch-text", lastReadSeq: 2 })],
+      })
+      expect(budgeted.counters.d1Waves).toBe(legacyWaves)
+      expect(budgeted.counters.d1Rpcs).toBe(legacyRpcs)
+
+      // Future sinceReadRevision (> revision) falls back to mode="full".
+      budgeted.reset()
+      const futureRes = await callApi(
+        `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r2.revision + 99}`,
+        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+      )
+      expect(futureRes.status).toBe(200)
+      const futureBody = (await futureRes.json()) as {
+        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
+      }
+      expect(futureBody.readState?.mode).toBe("full")
+      expect(futureBody.readState?.revision).toBe(r2.revision)
+      expect(futureBody.readState?.readStates).toEqual([
+        expect.objectContaining({ channelId: "ch-text", lastReadSeq: 2 }),
+      ])
+
+      // Stale sinceReadRevision (< fullSyncRevision) falls back to mode="full".
+      sqlite.prepare(
+        `UPDATE community_read_state_revision SET full_sync_revision = ? WHERE user_id = 'alice'`,
+      ).run(r2.revision)
+      budgeted.reset()
+      const staleRes = await callApi(
+        `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r1.revision}`,
+        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+      )
+      expect(staleRes.status).toBe(200)
+      const staleBody = (await staleRes.json()) as {
+        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
+      }
+      expect(staleBody.readState?.mode).toBe("full")
+      expect(staleBody.readState?.revision).toBe(r2.revision)
+      expect(staleBody.readState?.readStates).toHaveLength(1)
+    } finally {
+      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice'`).run()
+      sqlite.prepare(`DELETE FROM community_read_state_revision WHERE user_id = 'alice'`).run()
+    }
+  })
+
+  it("2B-3d: GET /api/community/users/me/attention keeps pending Decision Cards in already-READ channels/DMs returning 200", async () => {
+    const qEmbed = JSON.stringify([buildDecisionCardEmbed(
+      {
+        summary: "Ship minimal backend?",
+        questions: [{
+          id: "q1",
+          question: "Ship now?",
+          multiSelect: false,
+          allowOther: false,
+          options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }],
+        }],
+      },
+      [{ userId: "alice", handle: "Alice#0001" }],
+    )])
+    try {
+      sqlite.prepare(
+        `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
+         VALUES ('q-ch-1', 'bob', 'Channel decision', 'ch-text', ?, NULL, NULL, ?, 26, ?),
+                ('q-dm-1', 'bob', 'DM decision', 'dm-ab', ?, NULL, NULL, ?, 2, ?)`,
+      ).run(DECISION_CARD_MESSAGE_TYPE, qEmbed, nowIso, DECISION_CARD_MESSAGE_TYPE, qEmbed, nowIso)
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 26 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 2 WHERE channel_id = 'dm-ab'`).run()
+      sqlite.prepare(
+        `INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at)
+         VALUES ('alice', 'q-ch-1', 'ch-text', ?), ('alice', 'q-dm-1', 'dm-ab', ?)`,
+      ).run(nowIso, nowIso)
+      // Mark BOTH ch-text and dm-ab fully READ through the question messages.
+      sqlite.prepare(
+        `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
+         VALUES ('rs-q-ch', 'alice', 'ch-text', 'q-ch-1', ?, 26),
+                ('rs-q-dm', 'alice', 'dm-ab', 'q-dm-1', ?, 2)`,
+      ).run(nowIso, nowIso)
+
+      budgeted.reset()
+      const res = await callApi("/api/community/users/me/attention?limit=50&includeReadState=1", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        items: Array<{ id: string; kind: string; scopeId: string | null; messageId: string | null }>
+        resources: { messages: Array<{ id: string; type: string; embeds?: unknown[] }> }
+      }
+      expect(body.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "question:q-ch-1", kind: "question", scopeId: "ch-text", messageId: "q-ch-1" }),
+        expect.objectContaining({ id: "question:q-dm-1", kind: "question", scopeId: "dm-ab", messageId: "q-dm-1" }),
+      ]))
+      expect(body.resources.messages.find((m) => m.id === "q-ch-1")?.type).toBe("question")
+      expect(body.resources.messages.find((m) => m.id === "q-dm-1")?.type).toBe("question")
+    } finally {
+      sqlite.prepare(`DELETE FROM community_read_state WHERE id IN ('rs-q-ch', 'rs-q-dm')`).run()
+      sqlite.prepare(`DELETE FROM community_question_todo WHERE message_id IN ('q-ch-1', 'q-dm-1')`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('q-ch-1', 'q-dm-1')`).run()
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 1 WHERE channel_id = 'dm-ab'`).run()
+    }
+  })
+
+  it("2B-3e: GET /api/community/users/me/attention threads preloadedViewerServerIds for 1-batch bot masking with exact visibility parity", async () => {
+    try {
+      sqlite.prepare(
+        `INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt)
+         VALUES ('bot-vis', 'VisBot', 'bot-vis@bot.alook.internal', 1, NULL, ?, ?, '2001', 1, 'bob', NULL),
+                ('bot-hid', 'HidBot', 'bot-hid@bot.alook.internal', 1, NULL, ?, ?, '2002', 1, 'carol', NULL)`,
+      ).run(oldIso, oldIso, oldIso, oldIso)
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'bob'`,
+      ).run()
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'carol'`,
+      ).run()
+      sqlite.prepare(
+        `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+         VALUES ('sm-bv', 'srv-1', 'bot-vis', 'member', ?), ('sm-bh', 'srv-1', 'bot-hid', 'member', ?)`,
+      ).run(oldIso, oldIso)
+      sqlite.prepare(
+        `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
+         VALUES ('msg-bv', 'bot-vis', 'Hello from visible bot', 'ch-text', 'default', NULL, NULL, NULL, 26, ?),
+                ('msg-bh', 'bot-hid', 'Hello from hidden bot', 'ch-text', 'default', NULL, NULL, NULL, 27, ?)`,
+      ).run(nowIso, nowIso)
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 27 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(
+        `INSERT INTO community_mention (id, user_id, message_id, kind, read, created_at)
+         VALUES ('men-bv', 'alice', 'msg-bv', 'mention', 0, ?), ('men-bh', 'alice', 'msg-bh', 'mention', 0, ?)`,
+      ).run(nowIso, nowIso)
+
+      budgeted.reset()
+      const res = await callApi("/api/community/users/me/attention?limit=50", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        resources: { profiles: Array<{ id: string; kind: string }> }
+      }
+      expect(body.resources.profiles.find((p) => p.id === "bot-vis")?.kind).toBe("bot")
+      expect(body.resources.profiles.find((p) => p.id === "bot-hid")?.kind).toBe("human")
+      // 1-batch bot masking skips redundant viewer-server SELECT and adds only +1 wave vs non-bot baseline.
+      expect(budgeted.counters.sqlLog.some((sqlText) =>
+        /select "server_id" from "community_server_member" where "community_server_member"\."user_id" = \?/i.test(sqlText),
+      )).toBe(false)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(9)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(18)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    } finally {
+      sqlite.prepare(`DELETE FROM community_mention WHERE id IN ('men-bv', 'men-bh')`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-bv', 'msg-bh')`).run()
+      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`DELETE FROM community_server_member WHERE id IN ('sm-bv', 'sm-bh')`).run()
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id IN ('bob', 'carol')`,
+      ).run()
+      sqlite.prepare(`DELETE FROM user WHERE id IN ('bot-vis', 'bot-hid')`).run()
+    }
   })
 
   it("2B-3b: GET /api/community/users/me/attention includes unread + waiting_input work_threads with 0 extra D1 waves", async () => {

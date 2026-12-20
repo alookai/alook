@@ -9,6 +9,7 @@ export type { CommunityWsSubscription } from "@/lib/community/ws/ws-connection-t
 export type UseCommunityWsOptions = {
   communityContract?: CommunityContract
   viewerUserId?: string | null
+  deferInitialReadStateToAttention?: boolean
 }
 
 export type CommunityWsDispatchContext = {

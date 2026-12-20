@@ -337,6 +337,19 @@ export type AccountReadStateRevisionByUser = {
   revision: number;
 };
 
+export function resolveDeltaReadStateOrNull(
+  revisionRows: ReadonlyArray<{ revision: number; fullSyncRevision: number }>,
+  deltaRows: AccountReadState[],
+  sinceRevision: number,
+): AccountReadStateSnapshot | null {
+  const revision = revisionRows[0]?.revision ?? 0;
+  const fullSyncRevision = revisionRows[0]?.fullSyncRevision ?? 0;
+  if (sinceRevision <= revision && sinceRevision >= fullSyncRevision) {
+    return { revision, mode: "delta", readStates: deltaRows };
+  }
+  return null;
+}
+
 export async function getAccountReadStateSnapshot(
   db: Database,
   userId: string,
@@ -355,11 +368,8 @@ export async function getAccountReadStateSnapshot(
       Array<{ revision: number; fullSyncRevision: number }>,
       AccountReadState[],
     ];
-    const revision = revisionRows[0]?.revision ?? 0;
-    const fullSyncRevision = revisionRows[0]?.fullSyncRevision ?? 0;
-    if (sinceRevision <= revision && sinceRevision >= fullSyncRevision) {
-      return { revision, mode: "delta", readStates: deltaRows };
-    }
+    const delta = resolveDeltaReadStateOrNull(revisionRows, deltaRows, sinceRevision);
+    if (delta) return delta;
     const full = await getAccountReadStateSnapshot(db, userId);
     return { ...full, mode: "full" };
   }

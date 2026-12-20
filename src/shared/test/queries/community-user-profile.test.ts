@@ -2,7 +2,9 @@ import Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/d1";
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import * as profileQueries from "../../src/db/queries/community/user-profile";
+import { createDb } from "../../src/db";
 import type { Database } from "../../src/db";
+import { createBudgetedD1, createMigratedBudgetSqlite } from "../helpers/budget-d1";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 function createDatabase() {
@@ -344,5 +346,81 @@ describe("getResourceProfiles", () => {
       });
       expect(profiles.find((p) => p.id === "human_1")).not.toHaveProperty("aboutMe");
     });
+  });
+});
+
+describe("resolveHiddenBotIdsForViewer preloadedViewerServerIds", () => {
+  it("collapses friendship and shared-server lookups into 1 D1 batch wave with exact visibility parity", async () => {
+    const sqlite = createMigratedBudgetSqlite();
+    try {
+      const now = "2026-09-27T00:00:00.000Z";
+      const insertUser = sqlite.prepare(`
+        INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt)
+        VALUES (?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, NULL)
+      `);
+      insertUser.run("viewer", "Viewer", "viewer@p.test", now, now, "0001", 0, null);
+      insertUser.run("owner_vis", "OwnerVis", "ov@p.test", now, now, "0002", 0, null);
+      insertUser.run("owner_hid", "OwnerHid", "oh@p.test", now, now, "0003", 0, null);
+      insertUser.run("owner_other", "OwnerOther", "oo@p.test", now, now, "0004", 0, null);
+      insertUser.run("bot_own", "OwnBot", "bo@bot.test", now, now, "1001", 1, "viewer");
+      insertUser.run("bot_friend", "FriendBot", "bf@bot.test", now, now, "1002", 1, "owner_other");
+      insertUser.run("bot_vis", "VisBot", "bv@bot.test", now, now, "1003", 1, "owner_vis");
+      insertUser.run("bot_hid", "HidBot", "bh@bot.test", now, now, "1004", 1, "owner_hid");
+      insertUser.run("bot_other", "OtherBot", "bot@bot.test", now, now, "1005", 1, "owner_other");
+
+      sqlite.prepare(`
+        INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at)
+        VALUES ('s1', 'Shared', '0001', '', 'viewer', ?), ('s2', 'Other', '0002', '', 'owner_other', ?)
+      `).run(now, now);
+      sqlite.prepare(`
+        INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+        VALUES ('m1', 's1', 'viewer', 'owner', 0, ?),
+               ('m2', 's1', 'owner_vis', 'member', 0, ?),
+               ('m3', 's1', 'bot_vis', 'member', 0, ?),
+               ('m4', 's1', 'owner_hid', 'member', 1, ?),
+               ('m5', 's1', 'bot_hid', 'member', 0, ?),
+               ('m6', 's2', 'owner_other', 'owner', 0, ?),
+               ('m7', 's2', 'bot_other', 'member', 0, ?)
+      `).run(now, now, now, now, now, now, now);
+      sqlite.prepare(`
+        INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+        VALUES ('fr1', 'viewer', 'bot_friend', 'accepted', ?, ?)
+      `).run(now, now);
+
+      const candidates: profileQueries.BotMaskCandidate[] = [
+        { id: "bot_own", isBot: true, ownerUserId: "viewer" },
+        { id: "bot_friend", isBot: true, ownerUserId: "owner_other" },
+        { id: "bot_vis", isBot: true, ownerUserId: "owner_vis" },
+        { id: "bot_hid", isBot: true, ownerUserId: "owner_hid" },
+        { id: "bot_other", isBot: true, ownerUserId: "owner_other" },
+      ];
+
+      const budgeted = createBudgetedD1(sqlite);
+      const db = createDb(budgeted.d1);
+
+      const unpreloaded = await profileQueries.resolveHiddenBotIdsForViewer(db, "viewer", candidates);
+      expect([...unpreloaded].sort()).toEqual(["bot_hid", "bot_other"]);
+      expect(budgeted.counters.d1Waves).toBe(3);
+
+      budgeted.reset();
+      const preloaded = await profileQueries.resolveHiddenBotIdsForViewer(db, "viewer", candidates, {
+        preloadedViewerServerIds: ["s1"],
+      });
+      expect(budgeted.counters.d1Waves).toBe(1);
+      expect(budgeted.counters.d1Batches).toBe(1);
+      expect(budgeted.counters.d1Rpcs).toBe(1);
+      expect([...preloaded].sort()).toEqual([...unpreloaded].sort());
+
+      budgeted.reset();
+      const emptyServers = await profileQueries.resolveHiddenBotIdsForViewer(db, "viewer", candidates, {
+        preloadedViewerServerIds: [],
+      });
+      expect(budgeted.counters.d1Waves).toBe(1);
+      expect(budgeted.counters.d1Batches).toBe(1);
+      expect(budgeted.counters.d1Rpcs).toBe(1);
+      expect([...emptyServers].sort()).toEqual(["bot_hid", "bot_other", "bot_vis"]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

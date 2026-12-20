@@ -7,8 +7,8 @@ import { bindCommunityTransport, useCommunityRuntime, type CommunityRuntime } fr
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useSelector } from "@tanstack/react-store"
 import { cancelMessageRepairs } from "@/lib/community/messages/message-reconcile"
+import { useCommunityOnlineAccount } from "./community-origin"
 import {
   useUserWs,
   type UserWsConnectionPhase,
@@ -143,8 +143,7 @@ export function communityWsEndTyping(runtime: CommunityRuntime, target: { channe
 export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const runtime = useCommunityRuntime()
   const queryClient = useQueryClient()
-  const registry = getCommunityDbRegistry(queryClient)!
-  const onlineAccount = useSelector(registry.authenticationBindings, registry.isOnlineAccount)
+  const onlineAccount = useCommunityOnlineAccount()
   const reconnectTransportRef = useRef<() => void>(() => undefined)
   const connectionControllerRef = useRef<CommunityWsConnectionStatusController | null>(null)
   const getConnectionController = useCallback(() => {
@@ -172,14 +171,19 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const activeViewRef = useRef<typeof viewToken | null>(null)
   const firstAgentReplyDrainedRef = useRef(false)
   const firstAgentReplyEpochRef = useRef(0)
+  const hasDisconnectedRef = useRef(false)
+  const deferInitialReadState = Boolean(options?.deferInitialReadStateToAttention)
+  const deferInitialReadStateRef = useRef(deferInitialReadState)
 
   useLayoutEffect(() => {
     viewerUserIdRef.current = viewerUserId
     activeViewRef.current = viewToken
+    deferInitialReadStateRef.current = deferInitialReadState
     firstAgentReplyDrainedRef.current = false
     firstAgentReplyEpochRef.current += 1
+    hasDisconnectedRef.current = false
     return () => { if (activeViewRef.current === viewToken) activeViewRef.current = null }
-  }, [viewerUserId, viewToken])
+  }, [deferInitialReadState, viewerUserId, viewToken])
 
   const handleMessage = useCallback(
     async (msg: { type: string;[key: string]: unknown }, assertAdmissionCurrent?: () => void, contract: CommunityContract = COMMUNITY_CONTRACT_VERSION) => {
@@ -384,6 +388,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
 
   const handleDisconnect = useCallback(() => {
     authenticatedRef.current = false
+    hasDisconnectedRef.current = true
     lastSentFocusKeyRef.current = null
     noteCommunityWsDisconnect(queryClient)
     runtime.ws.actions.markAccessDisconnected()
@@ -397,6 +402,8 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const handleAuthenticated = useCallback(async () => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active) return
     authenticatedRef.current = true
+    const isReconnect = hasDisconnectedRef.current
+    hasDisconnectedRef.current = false
     lastSentFocusKeyRef.current = null
     publishFocus(true)
     void drainCommunityFunnelEvents(runtime.lifecycle)
@@ -408,7 +415,9 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     if (viewerId && registry) {
       await withCommunityCollectionWrites(registry, () => runtime.ws.actions.setPresence(viewerId, "online"))
     }
-    await reconcileAccountReadState(queryClient)
+    if (isReconnect || !deferInitialReadStateRef.current) {
+      await reconcileAccountReadState(queryClient)
+    }
   }, [publishFocus, queryClient, runtime.ws.actions, runtime.lifecycle, viewToken])
   const isCurrentActiveViewer = useCallback(
     () => activeViewRef.current === viewToken && runtime.lifecycle.get().active

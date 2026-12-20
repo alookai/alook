@@ -119,19 +119,19 @@ test.describe("Inbox/read refresh ownership", () => {
     await seed.seedMessage("alice", siblingId, `Other ${stamp}`)
 
     const { page } = await asUser("bob")
-    await gotoAfterUserWsAuth(page, "/c/me/friends")
     const fail = deferred()
     const previewGate = deferred()
     onCleanup(async () => {
       fail.resolve()
       previewGate.resolve()
     })
-    const sentIds: string[] = []
     const previewPattern = (url: URL) => url.pathname === `/api/community/channels/${channelId}/messages`
     await page.route(previewPattern, async route => {
       if (route.request().method() === "GET") await previewGate.promise
       await route.continue()
     })
+    await gotoAfterUserWsAuth(page, "/c/me/friends")
+    const sentIds: string[] = []
     const routePattern = `**/api/community/channels/${channelId}/read`
     await page.route(routePattern, async (route) => {
       if (route.request().method() !== "PUT") return route.continue()
@@ -696,5 +696,103 @@ test.describe("Inbox/read refresh ownership", () => {
     expect(putStarts[1]! - secondAcceptedAt).toBeGreaterThanOrEqual(400)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
     expect(await stopWatching()).toBe(false)
+  })
+
+  test("opens Inbox at 0ms from warm IDB on reload and folds boot read-state into /me/attention", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox instant ${stamp}`)
+    const channelName = `instant-${stamp}`
+    const channelId = await seedChannel("alice", serverId, channelName)
+    await seedJoinServer("alice", "bob", serverId)
+    const body = `instant unread body ${stamp}`
+    await seedMessage("alice", channelId, body)
+
+    const { page } = await asUser("bob")
+    const bootRequests: string[] = []
+    let channelMsgGetsBeforeHover = 0
+    let hovered = false
+    page.on("request", (request) => {
+      if (request.method() !== "GET") return
+      const url = new URL(request.url())
+      if (url.pathname === "/api/community/users/me/attention" || url.pathname === "/api/community/users/me/read-state") {
+        bootRequests.push(`${url.pathname}${url.search}`)
+      }
+      if (!hovered && url.pathname === `/api/community/channels/${channelId}/messages`) {
+        channelMsgGetsBeforeHover += 1
+      }
+    })
+
+    const initialAttention = page.waitForResponse((response) => (
+      response.request().method() === "GET"
+      && new URL(response.url()).pathname === "/api/community/users/me/attention"
+    ))
+    await gotoAfterUserWsAuth(page, "/c/me")
+    expect((await initialAttention).status()).toBe(200)
+    // Single boot /me/attention?includeReadState=1 with 0 separate boot /me/read-state
+    expect(bootRequests.some((req) => req.startsWith("/api/community/users/me/attention?includeReadState=1"))).toBe(true)
+    expect(bootRequests.filter((req) => req.startsWith("/api/community/users/me/read-state"))).toHaveLength(0)
+    // Zero unsolicited background /channels/:id/messages before user intent
+    await page.waitForTimeout(300)
+    expect(channelMsgGetsBeforeHover).toBe(0)
+
+    // Hovering the Inbox trigger pre-populates the top unread channel window on user intent
+    const hoverWarmup = page.waitForResponse((response) => (
+      response.request().method() === "GET"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    hovered = true
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).hover()
+    expect((await hoverWarmup).status()).toBe(200)
+
+    // Allow throttled IDB persistence (PERSIST_THROTTLE_MS = 2,500ms) to flush cached attention + warmed message window
+    await page.waitForTimeout(3_000)
+
+    // Reload with /me/attention HELD: Inbox must open immediately from restored IDB
+    const attentionGate = deferred()
+    actors.onCleanup(async () => { attentionGate.resolve() })
+    const reloadRequests: string[] = []
+    await page.route("**/api/community/users/me/attention*", async (route) => {
+      if (route.request().method() !== "GET") return route.continue()
+      const url = new URL(route.request().url())
+      reloadRequests.push(`${url.pathname}${url.search}`)
+      await attentionGate.promise
+      await route.continue()
+    })
+    await page.route("**/api/community/users/me/read-state*", async (route) => {
+      if (route.request().method() === "GET") {
+        const url = new URL(route.request().url())
+        reloadRequests.push(`${url.pathname}${url.search}`)
+      }
+      await route.continue()
+    })
+    const reloadChannelMessages: string[] = []
+    await page.route(`**/api/community/channels/${channelId}/messages*`, async (route) => {
+      if (route.request().method() === "GET") reloadChannelMessages.push(route.request().url())
+      await route.continue()
+    })
+
+    await page.reload({ waitUntil: "domcontentloaded" })
+    const inboxButton = page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ })
+    await expect(inboxButton).toBeVisible({ timeout: 20_000 })
+    await inboxButton.click()
+
+    await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible({ timeout: 5_000 })
+    await expect(page.getByText(body, { exact: true })).toBeVisible({ timeout: 5_000 })
+    await expect(page.getByText("Loading unread channels")).toHaveCount(0)
+    await expect(page.getByText("Couldn't load your inbox")).toHaveCount(0)
+    expect(reloadRequests.filter((req) => req.startsWith("/api/community/users/me/read-state"))).toHaveLength(0)
+    expect(reloadChannelMessages).toHaveLength(0)
+
+    const liveAttention = page.waitForResponse((response) => (
+      response.request().method() === "GET"
+      && new URL(response.url()).pathname === "/api/community/users/me/attention"
+    ))
+    attentionGate.resolve()
+    expect((await liveAttention).status()).toBe(200)
+    await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
   })
 })

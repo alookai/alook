@@ -115,6 +115,31 @@ export function buildInboxUnreadEntries({
   return entries
 }
 
+export function selectInboxWarmupTargets(
+  input: Omit<Parameters<typeof buildInboxUnreadEntries>[0], "todosByChannel">,
+  limit = 2,
+): Array<{ channelId: string; throughSeq: number; serverId?: string }> {
+  const out: Array<{ channelId: string; throughSeq: number; serverId?: string }> = []
+  const { todosByChannel } = groupInboxTodos(input.todos)
+  for (const entry of buildInboxUnreadEntries({ ...input, todosByChannel })) {
+    if (out.length >= limit) break
+    const item = entry.kind === "dm"
+      ? entry.dm
+      : entry.kind === "channel" && entry.channel.type !== "forum"
+        ? entry.channel
+        : entry.kind === "child"
+          ? entry.child
+          : null
+    if (!item || item.mentionsOnly || !item.lastUnreadSeq) continue
+    out.push({
+      channelId: item.channelId,
+      throughSeq: item.lastUnreadSeq,
+      ...("server" in entry ? { serverId: entry.server.serverId } : {}),
+    })
+  }
+  return out
+}
+
 export function buildForumUnreadOpeners(
   server: UnreadServer,
   channel: UnreadChannel,

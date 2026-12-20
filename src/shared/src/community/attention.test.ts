@@ -596,3 +596,35 @@ describe("account attention wire schemas", () => {
 it("requires a resource bundle on the HTTP snapshot even for an empty projection", () => {
   expect(AccountAttentionSnapshotSchema.safeParse({ scopes: [], items: [], limit: 100, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }).success).toBe(false)
 })
+
+it("accepts optional readState (full/delta) and strictly rejects unknown fields inside readState", () => {
+  const base = {
+    resources: currentResources,
+    scopes: [scope],
+    items: [item],
+    limit: 100,
+    truncated: false,
+    included,
+  }
+  const withoutReadState = AccountAttentionSnapshotSchema.parse(base)
+  expect(Object.hasOwn(withoutReadState, "readState")).toBe(false)
+
+  const fullReadState = {
+    revision: 7,
+    readStates: [{
+      channelId: "c1",
+      lastReadMessageId: "m7",
+      lastReadAt: "2026-09-27T00:00:00.000Z",
+      lastReadSeq: 7,
+    }],
+  }
+  expect(AccountAttentionSnapshotSchema.parse({ ...base, readState: fullReadState }).readState).toEqual(fullReadState)
+  expect(AccountAttentionSnapshotSchema.parse({
+    ...base,
+    readState: { ...fullReadState, mode: "delta" as const },
+  }).readState?.mode).toBe("delta")
+  expect(AccountAttentionSnapshotSchema.safeParse({
+    ...base,
+    readState: { ...fullReadState, unexpected: true },
+  }).success).toBe(false)
+})

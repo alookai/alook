@@ -9,6 +9,7 @@ type QueryClient,
 type QueryFunctionContext,
 type UseQueryResult,
 } from "@tanstack/react-query"
+import { isAbortError } from "@/lib/errors"
 
 import { apiFetch } from "@/lib/api/client"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
@@ -29,6 +30,7 @@ import { communityServerRetirementId, communityServerRetirementKey } from "@/lib
 import { useCommunityWsStore } from "@/stores/community/ws"
 import {
 materializeCanonicalMessage,
+useChannelReadStateProjection,
 useOptionalCommunityDbRegistry,
 useChannelsByIds,
 useCanonicalIdentitiesByUserId,
@@ -68,6 +70,7 @@ export function useInboxAttention() {
   const query = useAccountAttentionProjection()
   const registry = useOptionalCommunityDbRegistry()
   const viewerId = registry?.accountId ?? null
+  const { hasSnapshot: hasRestoredReadState } = useChannelReadStateProjection(null)
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
     for (const scope of query.scopes) {
@@ -355,18 +358,24 @@ export function useInboxAttention() {
     viewerId,
   ])
 
+  const hasProjectedUnread = projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0
+  const hasProjectedMention = projected.mentions.length > 0
+  const hasOutstandingFriendRequest = projected.friendRequests.length > 0
+  const isDisplayReady = query.data !== undefined || hasRestoredReadState || hasProjectedUnread || hasProjectedMention || hasOutstandingFriendRequest
+  const isInitialError = !isDisplayReady && query.isError && !isAbortError(query.error)
+
   return {
     ...query,
     ...projected,
-    hasUnread: projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0,
-    hasMention: projected.mentions.length > 0,
+    hasUnread: hasProjectedUnread,
+    hasMention: hasProjectedMention,
     hasTodo: projected.todos.length > 0,
     todosTruncated: Boolean(query.data?.todosTruncated),
-    hasProjectedUnread: projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0,
-    hasProjectedMention: projected.mentions.length > 0,
-    hasOutstandingFriendRequest: projected.friendRequests.length > 0,
-    isLoading: query.data === undefined && !query.isError,
-    isInitialError: query.data === undefined && query.isError,
+    hasProjectedUnread,
+    hasProjectedMention,
+    hasOutstandingFriendRequest,
+    isLoading: !isDisplayReady && !isInitialError,
+    isInitialError,
   }
 }
 

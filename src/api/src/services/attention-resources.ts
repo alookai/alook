@@ -1,4 +1,10 @@
-import { AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema, CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema, communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner, type AccountAttentionProjection, type AccountAttentionSnapshot, type ActorVisibilityScope, type CommunityResourceBundle } from "@alook/shared"
+import {
+  AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema,
+  CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema,
+  communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner,
+  type AccountAttentionProjection, type AccountAttentionSnapshot, type ActorVisibilityScope,
+  type CommunityReadStateSnapshot, type CommunityResourceBundle,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { serverIconUrl } from "./list-channels"
 import {
@@ -20,6 +26,11 @@ export async function hydrateAttentionResources(
   projection: AccountAttentionProjection,
   includeCategories = false,
   prefetchedChannels?: readonly ApiPrefetchedBundleChannel[],
+  opts?: {
+    prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
+    preloadedViewerServerIds?: readonly string[]
+    readState?: CommunityReadStateSnapshot
+  },
 ): Promise<AccountAttentionSnapshot> {
   const resources = await readCommunityResourceBundle(db, viewerId, {
     channelIds: [
@@ -34,6 +45,10 @@ export async function hydrateAttentionResources(
     serverIds: projection.included.servers.map((row) => row.id),
     includeCategories,
     ...(prefetchedChannels ? { prefetchedChannels } : {}),
+    ...(opts?.prefetchedMessages ? { prefetchedMessages: opts.prefetchedMessages } : {}),
+    ...(opts?.preloadedViewerServerIds
+      ? { preloadedViewerServerIds: opts.preloadedViewerServerIds }
+      : {}),
   })
   return AccountAttentionSnapshotSchema.parse({
     ...projection,
@@ -41,6 +56,7 @@ export async function hydrateAttentionResources(
       ...resources,
       memberships: resources.memberships.filter((row) => row.relation === "access"),
     },
+    ...(opts?.readState ? { readState: opts.readState } : {}),
   })
 }
 
@@ -56,6 +72,7 @@ export async function readCommunityResourceBundle(
     includeDmPeers?: boolean
     prefetchedChannels?: readonly ApiPrefetchedBundleChannel[]
     prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
+    preloadedViewerServerIds?: readonly string[]
     sidebarHydration?: {
       serverId: string
       threadIds: readonly string[]
@@ -168,7 +185,7 @@ export async function readCommunityResourceBundle(
       ? { kind: "work_thread", viewerId }
       : effectiveAlwaysHideNonFriends
         ? { kind: "group_dm", viewerId }
-        : { kind: "viewer", viewerId }
+        : { kind: "viewer", viewerId, preloadedViewerServerIds: input.preloadedViewerServerIds }
 
   if (canSidebarBatch && input.sidebarHydration) {
     const batched = await withD1Retry(
@@ -200,6 +217,8 @@ export async function readCommunityResourceBundle(
       reactionsByMessage: batched.contextReactionsByMessage,
     }
   } else if (canBatch) {
+    const batchRootMedia =
+      requestedMessageIds.length > 0 && (allMessagesPrefetched || !input.allowMissingMessages)
     const batched = await queries.communityBatchReads.batchReadResourceBundle(db, {
       viewerId,
       allowedChannelIds: allowedIds,
@@ -211,9 +230,9 @@ export async function readCommunityResourceBundle(
       profileServerId,
       alwaysHideNonFriendBots: effectiveAlwaysHideNonFriends,
       profileScope,
+      ...(batchRootMedia ? { contextMessageIds: requestedMessageIds } : {}),
       ...(allMessagesPrefetched
         ? {
-            contextMessageIds: prefetchedRequestedMessages.map((row) => row.id),
             contextReplyToIds: prefetchedRequestedMessages.flatMap((row) =>
               row.replyToId ? [row.replyToId] : [],
             ),
@@ -237,6 +256,11 @@ export async function readCommunityResourceBundle(
         attachments: batched.contextAttachments,
         reactionsByMessage: batched.contextReactionsByMessage,
         replyRows: batched.contextReplyRows,
+      }
+    } else if (batchRootMedia) {
+      prefetchedRootMedia = {
+        attachments: batched.contextAttachments,
+        reactionsByMessage: batched.contextReactionsByMessage,
       }
     }
   } else {

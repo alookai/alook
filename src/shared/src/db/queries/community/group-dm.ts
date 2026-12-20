@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import {
   communityChannel,
@@ -15,6 +16,7 @@ import {
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { isUniqueConstraintError } from "../../../lib/db-errors";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { chunk, maxRowsPerInsert } from "../chunk";
 import { listChannelMemberUserIds } from "./channel";
@@ -263,16 +265,20 @@ export async function listGroupDmChannelIdsForUser(
 async function hydrateGroupDmSummaries(
   db: Database,
   channels: Array<typeof communityChannel.$inferSelect>,
+  batchInput?: {
+    channelIds: readonly string[];
+    channelsQuery: BatchItem<"sqlite">;
+  },
 ) {
-  if (channels.length === 0) return [];
+  const groupIds = batchInput ? batchInput.channelIds : channels.map((ch) => ch.id);
+  if (groupIds.length === 0) return [];
 
-  const groupIds = channels.map((ch) => ch.id);
-  const memberRows = await db
+  const memberQuery = db
     .select({
-      memberRowId: communityChannelMember.id,
+      memberRowId: sql<string>`${communityChannelMember.id}`.as("member_row_id"),
       channelId: communityChannelMember.channelId,
       addedAt: communityChannelMember.addedAt,
-      userId: user.id,
+      userId: sql<string>`${user.id}`.as("user_id"),
       name: user.name,
       discriminator: user.discriminator,
       image: user.image,
@@ -293,6 +299,13 @@ async function hydrateGroupDmSummaries(
         isNull(user.deletedAt),
       ),
     );
+  const [resolvedChannels, memberRows] = batchInput
+    ? (await runBatch(db, [batchInput.channelsQuery, memberQuery])) as [
+        Array<typeof communityChannel.$inferSelect>,
+        Awaited<typeof memberQuery>,
+      ]
+    : [channels, await memberQuery];
+  if (resolvedChannels.length === 0) return [];
 
   const membersByGroup = new Map<string, typeof memberRows>();
   for (const row of memberRows) {
@@ -310,7 +323,7 @@ async function hydrateGroupDmSummaries(
     );
   }
 
-  return channels
+  return resolvedChannels
     .map((channel) => {
       const members = membersByGroup.get(channel.id) ?? [];
       return {
@@ -335,16 +348,18 @@ export async function listGroupDmSummariesByChannelIds(
 ) {
   const uniqueIds = [...new Set(channelIds)];
   if (uniqueIds.length === 0) return [];
-  const channels = await db
-    .select()
-    .from(communityChannel)
-    .where(
-      and(
-        inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
-        eq(communityChannel.type, "group_dm"),
+  return hydrateGroupDmSummaries(db, [], {
+    channelIds: uniqueIds,
+    channelsQuery: db
+      .select()
+      .from(communityChannel)
+      .where(
+        and(
+          inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
+          eq(communityChannel.type, "group_dm"),
+        ),
       ),
-    );
-  return hydrateGroupDmSummaries(db, channels);
+  });
 }
 
 export async function listGroupDMs(db: Database, userId: string) {
