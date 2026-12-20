@@ -141,147 +141,39 @@ const DMS: DM[] = [
   { id: "dm-alli", userId: "alli", name: "Alli", discriminator: "8145", avatar: "avatar:beam:alli", avatarVersion: 0, status: "online", preview: "Available" },
 ]
 
+function chatMsg(
+  id: string,
+  authorId: string,
+  authorName: string,
+  authorAvatar: string,
+  content: string,
+  createdAt: string,
+  seq: number,
+): RenderMsg {
+  return { id, type: "chat", authorId, authorName, authorAvatar, content, createdAt, seq, grouped: false }
+}
+
 const MESSAGES: RenderMsg[] = [
-  {
-    id: "m-gus",
-    type: "chat",
-    authorId: "gus",
-    authorName: "Gus",
-    authorAvatar: LANDING_HUMAN_AVATARS.gus,
-    content: LANDING_DEMO_REQUESTS.server,
-    createdAt: "2026-08-06T04:20:00.000Z",
-    seq: 425,
-    grouped: false,
-  },
-  {
-    id: "m-alli",
-    type: "chat",
-    authorId: "alli",
-    authorName: "Alli",
-    authorAvatar: "avatar:beam:alli",
-    content: "I’ve made it larger and checked the phone layout. The updated preview is ready for review.",
-    createdAt: "2026-08-06T04:21:00.000Z",
-    seq: 426,
-    grouped: false,
-  },
-  {
-    id: "m-ruth",
-    type: "chat",
-    authorId: "ruth",
-    authorName: "Ruthann",
-    authorAvatar: LANDING_HUMAN_AVATARS.ruth,
-    content: "The headline is clearer. Can you update the button text to match?",
-    createdAt: "2026-08-06T04:22:00.000Z",
-    seq: 427,
-    grouped: false,
-  },
-  {
-    id: "m-shelly",
-    type: "chat",
-    authorId: "shelly",
-    authorName: "Shelly",
-    authorAvatar: LANDING_HUMAN_AVATARS.shelly,
-    content: "I’ve reviewed the updated page. It’s ready to use.",
-    createdAt: "2026-08-06T04:23:00.000Z",
-    seq: 428,
-    grouped: false,
-  },
+  chatMsg("m-gus", "gus", "Gus", LANDING_HUMAN_AVATARS.gus, LANDING_DEMO_REQUESTS.server, "2026-08-06T04:20:00.000Z", 425),
+  chatMsg("m-alli", "alli", "Alli", "avatar:beam:alli", "I’ve made it larger and checked the phone layout. The updated preview is ready for review.", "2026-08-06T04:21:00.000Z", 426),
+  chatMsg("m-ruth", "ruth", "Ruthann", LANDING_HUMAN_AVATARS.ruth, "The headline is clearer. Can you update the button text to match?", "2026-08-06T04:22:00.000Z", 427),
+  chatMsg("m-shelly", "shelly", "Shelly", LANDING_HUMAN_AVATARS.shelly, "I’ve reviewed the updated page. It’s ready to use.", "2026-08-06T04:23:00.000Z", 428),
 ]
 
 const SPACE_MESSAGES: Record<LandingRoom, RenderMsg[]> = {
   work: [
-    {
-      id: "space-work-gus",
-      type: "chat",
-      authorId: "gus",
-      authorName: "Gus",
-      authorAvatar: LANDING_HUMAN_AVATARS.gus,
-      content: "The new gallery story is ready.",
-      createdAt: "2026-08-06T06:00:00.000Z",
-      seq: 501,
-      grouped: false,
-    },
-    {
-      id: "space-work-shelly",
-      type: "chat",
-      authorId: "shelly",
-      authorName: "Shelly",
-      authorAvatar: LANDING_HUMAN_AVATARS.shelly,
-      content: "I’ll ship it after review.",
-      createdAt: "2026-08-06T06:00:05.000Z",
-      seq: 502,
-      grouped: false,
-    },
+    chatMsg("space-work-gus", "gus", "Gus", LANDING_HUMAN_AVATARS.gus, "The new gallery story is ready.", "2026-08-06T06:00:00.000Z", 501),
+    chatMsg("space-work-shelly", "shelly", "Shelly", LANDING_HUMAN_AVATARS.shelly, "I’ll ship it after review.", "2026-08-06T06:00:05.000Z", 502),
   ],
   life: [
-    {
-      id: "space-life-gus",
-      type: "chat",
-      authorId: "gus-life",
-      authorName: "Gus",
-      authorAvatar: LANDING_HUMAN_AVATARS.gus,
-      content: "Dinner at seven?",
-      createdAt: "2026-08-06T06:01:00.000Z",
-      seq: 503,
-      grouped: false,
-    },
-    {
-      id: "space-life-alli",
-      type: "chat",
-      authorId: "alli-life",
-      authorName: "Alli",
-      authorAvatar: "avatar:beam:alli",
-      content: "I’ll remind everyone.",
-      createdAt: "2026-08-06T06:01:04.000Z",
-      seq: 504,
-      grouped: false,
-    },
-    {
-      id: "space-life-maya",
-      type: "chat",
-      authorId: "maya",
-      authorName: "Maya",
-      authorAvatar: "avatar:beam:maya",
-      content: "I’m in — I’ll bring dessert.",
-      createdAt: "2026-08-06T06:01:08.000Z",
-      seq: 505,
-      grouped: false,
-    },
+    chatMsg("space-life-gus", "gus-life", "Gus", LANDING_HUMAN_AVATARS.gus, "Dinner at seven?", "2026-08-06T06:01:00.000Z", 503),
+    chatMsg("space-life-alli", "alli-life", "Alli", "avatar:beam:alli", "I’ll remind everyone.", "2026-08-06T06:01:04.000Z", 504),
+    chatMsg("space-life-maya", "maya", "Maya", "avatar:beam:maya", "I’m in — I’ll bring dessert.", "2026-08-06T06:01:08.000Z", 505),
   ],
   play: [
-    {
-      id: "space-play-noah",
-      type: "chat",
-      authorId: "noah",
-      authorName: "Noah",
-      authorAvatar: LANDING_HUMAN_AVATARS.noah,
-      content: "Game night at eight.",
-      createdAt: "2026-08-06T06:02:00.000Z",
-      seq: 506,
-      grouped: false,
-    },
-    {
-      id: "space-play-quest",
-      type: "chat",
-      authorId: "quest",
-      authorName: "Quest Bot",
-      authorAvatar: "avatar:beam:quest",
-      content: "The room and teams are ready.",
-      createdAt: "2026-08-06T06:02:04.000Z",
-      seq: 507,
-      grouped: false,
-    },
-    {
-      id: "space-play-gus",
-      type: "chat",
-      authorId: "gus-play",
-      authorName: "Gus",
-      authorAvatar: LANDING_HUMAN_AVATARS.gus,
-      content: "Let’s go.",
-      createdAt: "2026-08-06T06:02:08.000Z",
-      seq: 508,
-      grouped: false,
-    },
+    chatMsg("space-play-noah", "noah", "Noah", LANDING_HUMAN_AVATARS.noah, "Game night at eight.", "2026-08-06T06:02:00.000Z", 506),
+    chatMsg("space-play-quest", "quest", "Quest Bot", "avatar:beam:quest", "The room and teams are ready.", "2026-08-06T06:02:04.000Z", 507),
+    chatMsg("space-play-gus", "gus-play", "Gus", LANDING_HUMAN_AVATARS.gus, "Let’s go.", "2026-08-06T06:02:08.000Z", 508),
   ],
 }
 
@@ -300,103 +192,23 @@ const IDENTITY_MESSAGES: Record<LandingRoom, RenderMsg[]> = Object.fromEntries(
 ) as Record<LandingRoom, RenderMsg[]>
 
 const DM_MESSAGES: RenderMsg[] = [
-  {
-    id: "dm-message-gus",
-    type: "chat",
-    authorId: "gus",
-    authorName: "Gus",
-    authorAvatar: LANDING_HUMAN_AVATARS.gus,
-    content: LANDING_DEMO_REQUESTS.provider,
-    createdAt: "2026-08-06T04:21:00.000Z",
-    seq: 429,
-    grouped: false,
-  },
-  {
-    id: "dm-message-alli",
-    type: "chat",
-    authorId: "alli",
-    authorName: "Alli",
-    authorAvatar: "avatar:beam:alli",
-    content: "Hi Gus — I’m running on Codex.",
-    createdAt: "2026-08-06T04:21:04.000Z",
-    seq: 430,
-    grouped: false,
-  },
+  chatMsg("dm-message-gus", "gus", "Gus", LANDING_HUMAN_AVATARS.gus, LANDING_DEMO_REQUESTS.provider, "2026-08-06T04:21:00.000Z", 429),
+  chatMsg("dm-message-alli", "alli", "Alli", "avatar:beam:alli", "Hi Gus — I’m running on Codex.", "2026-08-06T04:21:04.000Z", 430),
 ]
 
 const CONTINUITY_DM_MESSAGES: RenderMsg[] = [
-  {
-    id: "continuity-dm-gus",
-    type: "chat",
-    authorId: "gus",
-    authorName: "Gus",
-    authorAvatar: LANDING_HUMAN_AVATARS.gus,
-    content: LANDING_DEMO_REQUESTS.continuity,
-    createdAt: "2026-08-07T08:30:00.000Z",
-    seq: 610,
-    grouped: false,
-  },
-  {
-    id: "continuity-dm-alli",
-    type: "chat",
-    authorId: "alli",
-    authorName: "Alli",
-    authorAvatar: "avatar:beam:alli",
-    content: "I’ll check the page with Shelly, then ask Tracy about the weekend plan.",
-    createdAt: "2026-08-07T08:30:04.000Z",
-    seq: 611,
-    grouped: false,
-  },
+  chatMsg("continuity-dm-gus", "gus", "Gus", LANDING_HUMAN_AVATARS.gus, LANDING_DEMO_REQUESTS.continuity, "2026-08-07T08:30:00.000Z", 610),
+  chatMsg("continuity-dm-alli", "alli", "Alli", "avatar:beam:alli", "I’ll check the page with Shelly, then ask Tracy about the weekend plan.", "2026-08-07T08:30:04.000Z", 611),
 ]
 
 export const CONTINUITY_WORK_MESSAGES: RenderMsg[] = [
-  {
-    id: "continuity-work-alli",
-    type: "chat",
-    authorId: "alli",
-    authorName: "Alli",
-    authorAvatar: "avatar:beam:alli",
-    content: "@Shelly#3863 Have you checked the updated page on your phone?",
-    createdAt: "2026-08-07T08:31:00.000Z",
-    seq: 612,
-    grouped: false,
-  },
-  {
-    id: "continuity-work-shelly",
-    type: "chat",
-    authorId: "shelly",
-    authorName: "Shelly",
-    authorAvatar: LANDING_HUMAN_AVATARS.shelly,
-    content: "Yes. The headline is clearer. The button text still needs an update.",
-    createdAt: "2026-08-07T08:31:05.000Z",
-    seq: 613,
-    grouped: false,
-  },
+  chatMsg("continuity-work-alli", "alli", "Alli", "avatar:beam:alli", "@Shelly#3863 Have you checked the updated page on your phone?", "2026-08-07T08:31:00.000Z", 612),
+  chatMsg("continuity-work-shelly", "shelly", "Shelly", LANDING_HUMAN_AVATARS.shelly, "Yes. The headline is clearer. The button text still needs an update.", "2026-08-07T08:31:05.000Z", 613),
 ]
 
 const CONTINUITY_LIFE_MESSAGES: RenderMsg[] = [
-  {
-    id: "continuity-life-alli",
-    type: "chat",
-    authorId: "alli",
-    authorName: "Alli",
-    authorAvatar: "avatar:beam:alli",
-    content: "@Tracy#2048 Can we confirm the Saturday plan we discussed?",
-    createdAt: "2026-08-07T08:32:00.000Z",
-    seq: 614,
-    grouped: false,
-  },
-  {
-    id: "continuity-life-tracy",
-    type: "chat",
-    authorId: "tracy",
-    authorName: "Tracy",
-    authorAvatar: LANDING_HUMAN_AVATARS.tracy,
-    content: "Saturday at six works. I’ve added the address to our plan.",
-    createdAt: "2026-08-07T08:32:05.000Z",
-    seq: 615,
-    grouped: false,
-  },
+  chatMsg("continuity-life-alli", "alli", "Alli", "avatar:beam:alli", "@Tracy#2048 Can we confirm the Saturday plan we discussed?", "2026-08-07T08:32:00.000Z", 614),
+  chatMsg("continuity-life-tracy", "tracy", "Tracy", LANDING_HUMAN_AVATARS.tracy, "Saturday at six works. I’ve added the address to our plan.", "2026-08-07T08:32:05.000Z", 615),
 ]
 
 export const LANDING_PREVIEW_PROFILES = new Map<string, CommunityProfile>(
@@ -595,6 +407,56 @@ function usePreviewDbLifetime(registry: CommunityDbRegistry, queryClient: QueryC
   }, [registry, queryClient])
 }
 
+function LandingPreviewProvider({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } }),
+  )
+  const [registry] = useState(() => createCommunityDbRegistry(queryClient, null))
+  usePreviewDbLifetime(registry, queryClient)
+
+  return (
+    <CommunityPreviewProfileOwner profiles={LANDING_PREVIEW_PROFILES}>
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>{children}</CommunityDbProvider>
+      </QueryClientProvider>
+    </CommunityPreviewProfileOwner>
+  )
+}
+
+function PrototypeMessageFeed({
+  messages,
+  snapshot,
+  targetFor,
+  containerClassName = "flex-1 overflow-hidden px-4 py-3",
+  slotClassName = styles.messageSlot,
+  attachMotionTarget = true,
+}: {
+  messages: readonly RenderMsg[]
+  snapshot: SceneSnapshot
+  targetFor: (message: RenderMsg) => string
+  containerClassName?: string
+  slotClassName?: string
+  attachMotionTarget?: boolean
+}) {
+  return (
+    <div className={containerClassName}>
+      {messages.map((message, index) => {
+        const target = targetFor(message)
+        return (
+          <div key={message.id} data-visible={index < snapshot.visibleMessages} className={slotClassName}>
+            <div
+              data-motion-target={attachMotionTarget ? target : undefined}
+              className={targetClass(snapshot, target)}
+            >
+              <Message m={message} onOpenThread={() => {}} />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function LandingShellMotion({
   scene,
   machineIntroDescription,
@@ -628,11 +490,6 @@ export function LandingShellMotion({
   const cameraRef = useRef<HTMLDivElement>(null)
   const stageScale = useElementScale(stageRef, 1120)
   const reducedMotion = useReducedMotion()
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } }),
-  )
-  const [registry] = useState(() => createCommunityDbRegistry(queryClient, null))
-  usePreviewDbLifetime(registry, queryClient)
   const maxBeat = SCENE_MAX_BEAT[scene]
   const beat = controlledBeat ?? localBeat
 
@@ -699,23 +556,19 @@ export function LandingShellMotion({
               } as CSSProperties
             }
           >
-            <CommunityPreviewProfileOwner profiles={LANDING_PREVIEW_PROFILES}>
-              <QueryClientProvider client={queryClient}>
-                <CommunityDbProvider registry={registry}>
-                <PrototypeShell
-                  scene={scene}
-                  userAvatar={userAvatar}
-                  previewServers={previewServers}
-                  previewChannels={previewChannels}
-                  dms={dms}
-                  activeDm={activeDm}
-                  snapshot={visualSnapshot}
-                  machineIntroDescription={machineIntroDescription}
-                  overviewDetails={overviewDetails}
-                >{children}</PrototypeShell>
-                </CommunityDbProvider>
-              </QueryClientProvider>
-            </CommunityPreviewProfileOwner>
+            <LandingPreviewProvider>
+              <PrototypeShell
+                scene={scene}
+                userAvatar={userAvatar}
+                previewServers={previewServers}
+                previewChannels={previewChannels}
+                dms={dms}
+                activeDm={activeDm}
+                snapshot={visualSnapshot}
+                machineIntroDescription={machineIntroDescription}
+                overviewDetails={overviewDetails}
+              >{children}</PrototypeShell>
+            </LandingPreviewProvider>
             <MousePointer2
               aria-hidden
               data-testid="landing-motion-cursor"
@@ -736,11 +589,6 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
   const snapshot = sceneSnapshot("server", beat)
   const stageRef = useRef<HTMLDivElement>(null)
   const stageScale = useElementScale(stageRef, 390)
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } }),
-  )
-  const [registry] = useState(() => createCommunityDbRegistry(queryClient, null))
-  usePreviewDbLifetime(registry, queryClient)
 
   return (
     <div
@@ -759,45 +607,33 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
           <span>9:41</span>
           <span>Phone</span>
         </div>
-        <CommunityPreviewProfileOwner profiles={LANDING_PREVIEW_PROFILES}>
-          <QueryClientProvider client={queryClient}>
-            <CommunityDbProvider registry={registry}>
-            <div className={styles.mobileSurface}>
-              <ChannelHeader
-                channel="general"
-                kind="text"
-                rightPanel={null}
-                onToggle={() => {}}
-                mobileBack={() => {}}
-                mobileBackDisplay="always"
-                tools={{ threads: false, pinned: false, members: false }}
+        <LandingPreviewProvider>
+          <div className={styles.mobileSurface}>
+            <ChannelHeader
+              channel="general"
+              kind="text"
+              rightPanel={null}
+              onToggle={() => {}}
+              mobileBack={() => {}}
+              mobileBackDisplay="always"
+              tools={{ threads: false, pinned: false, members: false }}
+            />
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <PrototypeMessageFeed
+                messages={MESSAGES}
+                snapshot={snapshot}
+                targetFor={(message) => `message-${message.authorId}`}
+                containerClassName={`${styles.mobileMessages} flex-1 overflow-hidden px-2 py-2`}
+                attachMotionTarget={false}
               />
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className={`${styles.mobileMessages} flex-1 overflow-hidden px-2 py-2`}>
-                  {MESSAGES.map((message, index) => (
-                    <div
-                      key={message.id}
-                      data-visible={index < snapshot.visibleMessages}
-                      className={styles.messageSlot}
-                    >
-                      <div
-                        className={targetClass(snapshot, `message-${message.authorId}`)}
-                      >
-                        <Message m={message} onOpenThread={() => {}} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <PrototypeComposer
-                  snapshot={snapshot}
-                  target="composer"
-                  placeholder="Message /general"
-                />
-              </div>
+              <PrototypeComposer
+                snapshot={snapshot}
+                target="composer"
+                placeholder="Message /general"
+              />
             </div>
-            </CommunityDbProvider>
-          </QueryClientProvider>
-        </CommunityPreviewProfileOwner>
+          </div>
+        </LandingPreviewProvider>
       </div>
     </div>
   )
@@ -1229,22 +1065,13 @@ function ServerScene({
         onToggle={() => {}}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="relative flex-1 overflow-hidden px-4 py-3">
-          {MESSAGES.map((message, index) => (
-            <div
-              key={message.id}
-              data-visible={index < snapshot.visibleMessages}
-              className={`${styles.messageSlot} max-w-lg`}
-            >
-              <div
-                data-motion-target={`message-${message.authorId}`}
-                className={targetClass(snapshot, `message-${message.authorId}`)}
-              >
-                <Message m={message} onOpenThread={() => {}} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <PrototypeMessageFeed
+          messages={MESSAGES}
+          snapshot={snapshot}
+          targetFor={(message) => `message-${message.authorId}`}
+          containerClassName="relative flex-1 overflow-hidden px-4 py-3"
+          slotClassName={`${styles.messageSlot} max-w-lg`}
+        />
         {showTypingPill ? <OverviewComposer snapshot={snapshot} /> : (
           <PrototypeComposer
             snapshot={snapshot}
@@ -1295,25 +1122,11 @@ function SpacesScene({ snapshot }: { snapshot: SceneSnapshot }) {
         onToggle={() => {}}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-hidden px-4 py-3">
-          {messages.map((message, index) => {
-            const target = `space-message-${message.authorId}`
-            return (
-              <div
-                key={message.id}
-                data-visible={index < snapshot.visibleMessages}
-                className={styles.messageSlot}
-              >
-                <div
-                  data-motion-target={target}
-                  className={targetClass(snapshot, target)}
-                >
-                  <Message m={message} onOpenThread={() => {}} />
-                </div>
-              </div>
-            )
-          })}
-        </div>
+        <PrototypeMessageFeed
+          messages={messages}
+          snapshot={snapshot}
+          targetFor={(message) => `space-message-${message.authorId}`}
+        />
         <PrototypeComposer
           snapshot={snapshot}
           target="spaces-composer"
@@ -1338,22 +1151,11 @@ function IdentityScene({ snapshot }: { snapshot: SceneSnapshot }) {
         onToggle={() => {}}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-hidden px-4 py-3">
-          {IDENTITY_MESSAGES[room].map((message, index) => (
-            <div
-              key={message.id}
-              data-visible={index < snapshot.visibleMessages}
-              className={styles.messageSlot}
-            >
-              <div
-                data-motion-target="identity-message-maya"
-                className={targetClass(snapshot, "identity-message-maya")}
-              >
-                <Message m={message} onOpenThread={() => {}} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <PrototypeMessageFeed
+          messages={IDENTITY_MESSAGES[room]}
+          snapshot={snapshot}
+          targetFor={() => "identity-message-maya"}
+        />
         <PrototypeComposer
           snapshot={snapshot}
           target="identity-composer"
@@ -1370,22 +1172,11 @@ function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
       <>
         <DmHeader dm={DMS[0]} titleAs="div" />
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-hidden px-4 py-3">
-            {CONTINUITY_DM_MESSAGES.map((message, index) => (
-              <div
-                key={message.id}
-                data-visible={index < snapshot.visibleMessages}
-                className={styles.messageSlot}
-              >
-                <div
-                  data-motion-target={message.id}
-                  className={targetClass(snapshot, message.id)}
-                >
-                  <Message m={message} onOpenThread={() => {}} />
-                </div>
-              </div>
-            ))}
-          </div>
+          <PrototypeMessageFeed
+            messages={CONTINUITY_DM_MESSAGES}
+            snapshot={snapshot}
+            targetFor={(message) => message.id}
+          />
           <PrototypeComposer
             snapshot={snapshot}
             target="continuity-dm-composer"
@@ -1411,22 +1202,11 @@ function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
         onToggle={() => {}}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-hidden px-4 py-3">
-          {messages.map((message, index) => (
-            <div
-              key={message.id}
-              data-visible={index < snapshot.visibleMessages}
-              className={styles.messageSlot}
-            >
-              <div
-                data-motion-target={message.id}
-                className={targetClass(snapshot, message.id)}
-              >
-                <Message m={message} onOpenThread={() => {}} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <PrototypeMessageFeed
+          messages={messages}
+          snapshot={snapshot}
+          targetFor={(message) => message.id}
+        />
       </div>
     </>
   )
@@ -1704,22 +1484,11 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
         >
           <DmHeader dm={DMS[0]} titleAs="div" />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex-1 overflow-hidden px-4 py-3">
-              {DM_MESSAGES.map((message, index) => (
-                <div
-                  key={message.id}
-                  data-visible={index < snapshot.visibleMessages}
-                  className={styles.messageSlot}
-                >
-                  <div
-                    data-motion-target={`dm-message-${message.authorId}`}
-                    className={targetClass(snapshot, `dm-message-${message.authorId}`)}
-                  >
-                    <Message m={message} onOpenThread={() => {}} />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <PrototypeMessageFeed
+              messages={DM_MESSAGES}
+              snapshot={snapshot}
+              targetFor={(message) => `dm-message-${message.authorId}`}
+            />
             <PrototypeComposer
               snapshot={snapshot}
               target="dm-composer"

@@ -1,10 +1,15 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { channelResourceFixture, categoryResourceFixture, serverResourceFixture, messageSeedFixture } from "@/test/community-resource-fixtures"
-import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
-import { serverDirectoryFixture } from "@/test/community-resource-fixtures"
+import {
+  categoryResourceFixture,
+  channelResourceFixture,
+  messageSeedFixture,
+  serverDirectoryFixture,
+  serverRailResponseFixture,
+  serverResourceFixture,
+} from "@/test/community-resource-fixtures"
 import { dehydrate, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query"
 import React, { type ReactNode } from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -44,28 +49,102 @@ import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema, serv
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { writeCommunityCollectionRows } from "./write"
 
+const cleanups: Array<() => void | Promise<void>> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!()
+  }
+})
+
+function makeWrapper(
+  client: QueryClient,
+  registry?: ReturnType<typeof createCommunityDbRegistry>,
+  strict = false,
+) {
+  return function ProjectionWrapper({ children }: { children: ReactNode }) {
+    const content = registry ? React.createElement(CommunityDbProvider, { registry }, children) : children
+    const tree = React.createElement(QueryClientProvider, { client }, content)
+    return strict ? React.createElement(React.StrictMode, null, tree) : tree
+  }
+}
+
+async function createProjectionHarness(options: {
+  accountId?: string
+  preload?: boolean
+  waitForRestore?: Promise<void>
+  strict?: boolean
+} = {}) {
+  const accountId = options.accountId ?? "viewer"
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = createCommunityDbRegistry(
+    client,
+    accountId,
+    options.waitForRestore ? { waitForRestore: options.waitForRestore } : undefined,
+  )
+  cleanups.push(async () => {
+    await registry.cleanup()
+    client.clear()
+  })
+  if (options.preload !== false) {
+    await registry.preload()
+  }
+  const wrapper = makeWrapper(client, registry, options.strict)
+  return {
+    client,
+    registry,
+    wrapper,
+    renderHook<TResult, TProps = unknown>(
+      callback: (props: TProps) => TResult,
+      hookOptions?: { initialProps?: TProps },
+    ) {
+      const view = renderHook(callback, { wrapper, ...hookOptions })
+      cleanups.push(() => view.unmount())
+      return view
+    },
+    render(element: React.ReactElement) {
+      const view = render(element, { wrapper })
+      cleanups.push(() => view.unmount())
+      return view
+    },
+    seedServers(servers: Array<{ id: string; name: string; initial?: string; position?: number; ownerId?: string }>) {
+      ingestServers(registry, serverRailResponseFixture({
+        servers: servers.map((server) => ({
+          id: server.id,
+          name: server.name,
+          initial: server.initial ?? server.name[0] ?? "S",
+          active: false,
+          unread: false,
+          mentions: 0,
+          ownerId: server.ownerId ?? accountId,
+          ...(server.position !== undefined ? { position: server.position } : {}),
+        })),
+      }, accountId))
+    },
+    seedMessages(channelId: string, rows: Parameters<typeof messageSeedFixture>[1]) {
+      return ingestMessages(registry, channelId, messageSeedFixture(channelId, rows))
+    },
+  }
+}
+
 describe("community DB projections", () => {
   it("updates attention without rebuilding rail order or unrelated tree categories", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    ingestServers(registry, serverRailResponseFixture({ servers: [{ id: "s1", name: "Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer" }] }, "viewer"))
-    ingestServerDetail(registry, serverDirectoryFixture({ id: "s1", name: "Server", categories: [
+    const h = await createProjectionHarness()
+    h.seedServers([{ id: "s1", name: "Server" }])
+    ingestServerDetail(h.registry, serverDirectoryFixture({ id: "s1", name: "Server", categories: [
       { id: "a", name: "A", channels: [{ id: "c1", name: "One", active: false, unread: false }] },
       { id: "b", name: "B", channels: [{ id: "c2", name: "Two", active: false, unread: false }] },
     ] }))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => ({ rail: useServerRailProjection(), tree: useServerTreeProjection("s1") }), { wrapper })
-    try {
-      await waitFor(() => expect(view.result.current.tree?.categories).toHaveLength(2))
-      const order = view.result.current.rail!.topOrder, folders = view.result.current.rail!.folders
-      const unrelated = view.result.current.tree!.categories.find(row => row.id === "b")
-      await act(async () => { await writeCommunityCollectionRows(registry, "attentionScopes", [{ scopeId: "c1", channelId: "c1", serverId: "s1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 1, lastAttentionSeq: 1, attentionCount: 2 }], row => row.scopeId) })
-      await waitFor(() => expect(view.result.current.rail?.servers[0]).toMatchObject({ unread: true, mentions: 2 }))
-      expect(view.result.current.tree?.categories[0].channels[0].unread).toBe(true)
-      expect(view.result.current.rail!.topOrder).toBe(order)
-      expect(view.result.current.rail!.folders).toBe(folders)
-      expect(view.result.current.tree!.categories.find(row => row.id === "b")).toBe(unrelated)
-    } finally { view.unmount(); await registry.cleanup() }
+    const view = h.renderHook(() => ({ rail: useServerRailProjection(), tree: useServerTreeProjection("s1") }))
+    await waitFor(() => expect(view.result.current.tree?.categories).toHaveLength(2))
+    const order = view.result.current.rail!.topOrder, folders = view.result.current.rail!.folders
+    const unrelated = view.result.current.tree!.categories.find(row => row.id === "b")
+    await act(async () => { await writeCommunityCollectionRows(h.registry, "attentionScopes", [{ scopeId: "c1", channelId: "c1", serverId: "s1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 1, lastAttentionSeq: 1, attentionCount: 2 }], row => row.scopeId) })
+    await waitFor(() => expect(view.result.current.rail?.servers[0]).toMatchObject({ unread: true, mentions: 2 }))
+    expect(view.result.current.tree?.categories[0].channels[0].unread).toBe(true)
+    expect(view.result.current.rail!.topOrder).toBe(order)
+    expect(view.result.current.rail!.folders).toBe(folders)
+    expect(view.result.current.tree!.categories.find(row => row.id === "b")).toBe(unrelated)
   })
 
   it("preserves the real fetcher when a passive tree mounts after a read and the key is invalidated", async () => {
@@ -74,224 +153,173 @@ describe("community DB projections", () => {
     const queryFn = vi.fn().mockResolvedValue({ schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "viewer", serverId: "srv", categoryIds: [], channelIds: [] })
     const owner = new QueryObserver(client, { queryKey: key, queryFn, staleTime: Infinity })
     const release = owner.subscribe(() => {})
+    cleanups.push(() => { release(); client.clear() })
     await owner.refetch()
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, children)
-    const view = renderHook(() => useServerTreeProjection("srv"), { wrapper })
-    try {
-      await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }) })
-      expect(queryFn).toHaveBeenCalledTimes(2)
-      expect(client.getQueryState(key)?.status).toBe("success")
-    } finally { view.unmount(); release(); client.clear() }
+    const view = renderHook(() => useServerTreeProjection("srv"), { wrapper: makeWrapper(client) })
+    cleanups.push(() => view.unmount())
+    await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }) })
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    expect(client.getQueryState(key)?.status).toBe("success")
   })
   it("subscribes to an empty server cache without a missing query function warning", async () => {
     const client = new QueryClient()
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, children)
-    const view = renderHook(() => useServerTreeProjection(null), { wrapper })
-    try {
-      await act(async () => {})
-      expect(error.mock.calls.flat().join(" ")).not.toContain("queryFn")
-      expect(view.result.current).toBeUndefined()
-    } finally { view.unmount(); client.clear(); error.mockRestore() }
+    cleanups.push(() => { client.clear(); error.mockRestore() })
+    const view = renderHook(() => useServerTreeProjection(null), { wrapper: makeWrapper(client) })
+    cleanups.push(() => view.unmount())
+    await act(async () => {})
+    expect(error.mock.calls.flat().join(" ")).not.toContain("queryFn")
+    expect(view.result.current).toBeUndefined()
   })
   it("carries native preparation and failure through member reads and recovers from actual canonical data", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     let reject!: (error: Error) => void
-    const registry = createCommunityDbRegistry(client, "viewer", { waitForRestore: new Promise<void>((_resolve, rejectPromise) => { reject = rejectPromise }) })
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const rendered = renderHook(() => {
+    const h = await createProjectionHarness({
+      preload: false,
+      waitForRestore: new Promise<void>((_resolve, rejectPromise) => { reject = rejectPromise }),
+    })
+    const rendered = h.renderHook(() => {
       const profiles = useCanonicalProfilesProjection(["peer"])
       const disabled = useServerMemberProjection(null, [])
       return { profiles, disabled, state: getMemberReadState(true, { pending: false, failed: false }, [profiles], ["peer"], profiles.resourceProfiles) }
-    }, { wrapper })
-    try {
-      await waitFor(() => expect(rendered.result.current.profiles.isLoading).toBe(true))
-      expect(rendered.result.current.state).toEqual({ loading: true, failed: false })
-      expect(rendered.result.current.disabled).toMatchObject({ isEnabled: false, isReady: true })
-      await act(async () => reject(new Error("controlled profile restore failure")))
-      await waitFor(() => expect(rendered.result.current.profiles.isError).toBe(true))
-      expect(rendered.result.current.state).toEqual({ loading: false, failed: true })
-      await act(async () => writeCommunityCollectionRows(registry, "profiles", [profileSchema.parse({ id: "peer", name: "Peer", discriminator: "0042", avatar: "P", avatarVersion: 1 })], row => row.id))
-      await waitFor(() => expect(rendered.result.current.state).toEqual({ loading: false, failed: false }))
-      expect(rendered.result.current.profiles.data.get("peer")?.discriminator).toBe("0042")
-    } finally { rendered.unmount(); await registry.cleanup(); client.clear() }
+    })
+    await waitFor(() => expect(rendered.result.current.profiles.isLoading).toBe(true))
+    expect(rendered.result.current.state).toEqual({ loading: true, failed: false })
+    expect(rendered.result.current.disabled).toMatchObject({ isEnabled: false, isReady: true })
+    await act(async () => reject(new Error("controlled profile restore failure")))
+    await waitFor(() => expect(rendered.result.current.profiles.isError).toBe(true))
+    expect(rendered.result.current.state).toEqual({ loading: false, failed: true })
+    await act(async () => writeCommunityCollectionRows(h.registry, "profiles", [profileSchema.parse({ id: "peer", name: "Peer", discriminator: "0042", avatar: "P", avatarVersion: 1 })], row => row.id))
+    await waitFor(() => expect(rendered.result.current.state).toEqual({ loading: false, failed: false }))
+    expect(rendered.result.current.profiles.data.get("peer")?.discriminator).toBe("0042")
   })
 
   it("keeps ready profile rows visible through native sync failure and clears the problem on canonical recovery", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    const key = communityKeys.communityDbCollection(registry.scopeId, "profiles")
+    const h = await createProjectionHarness({ preload: false })
+    const key = communityKeys.communityDbCollection(h.registry.scopeId, "profiles")
     const profile = profileSchema.parse({ id: "peer", name: "Peer", discriminator: "0042", avatar: "P", avatarVersion: 1 })
-    client.setQueryData(key, [profile])
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => {
+    h.client.setQueryData(key, [profile])
+    const view = h.renderHook(() => {
       const profiles = useCanonicalProfilesProjection(["peer"])
       return { profiles, state: getMemberReadState(true, { pending: false, failed: false }, [profiles], ["peer"], profiles.resourceProfiles) }
-    }, { wrapper })
-    try {
-      await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: false }))
-      await act(async () => {
-        await expect(client.query({ queryKey: key, queryFn: async () => { throw new Error("controlled profile sync failure") }, staleTime: 0 })).rejects.toThrow("controlled profile sync failure")
-      })
-      await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: true }))
-      expect(view.result.current.profiles).toMatchObject({ isReady: true, isSyncError: true, isLoadingError: false, isCrashed: false })
-      expect(view.result.current.profiles.data.get("peer")).toMatchObject({ name: "Peer", discriminator: "0042" })
-      await act(async () => client.setQueryData(key, [{ ...profile, name: "Recovered" }]))
-      await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: false }))
-      expect(view.result.current.profiles.data.get("peer")?.name).toBe("Recovered")
-    } finally { view.unmount(); await registry.cleanup(); client.clear() }
+    })
+    await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: false }))
+    await act(async () => {
+      await expect(h.client.query({ queryKey: key, queryFn: async () => { throw new Error("controlled profile sync failure") }, staleTime: 0 })).rejects.toThrow("controlled profile sync failure")
+    })
+    await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: true }))
+    expect(view.result.current.profiles).toMatchObject({ isReady: true, isSyncError: true, isLoadingError: false, isCrashed: false })
+    expect(view.result.current.profiles.data.get("peer")).toMatchObject({ name: "Peer", discriminator: "0042" })
+    await act(async () => h.client.setQueryData(key, [{ ...profile, name: "Recovered" }]))
+    await waitFor(() => expect(view.result.current.state).toEqual({ loading: false, failed: false }))
+    expect(view.result.current.profiles.data.get("peer")?.name).toBe("Recovered")
   })
 
   it("recovers the native message join after every required source receives canonical data", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     let reject!: (error: Error) => void
-    const registry = createCommunityDbRegistry(client, "viewer", { waitForRestore: new Promise<void>((_resolve, fail) => { reject = fail }) })
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => useMessageWindowProjection("c1", ["selected"], []), { wrapper })
-    try {
-      await act(async () => reject(new Error("controlled joined restore failure")))
-      await waitFor(() => expect(view.result.current.status).toBe("error"))
-      await act(async () => ingestMessages(registry, "c1", messageSeedFixture("c1", [{ id: "selected", type: "chat", content: "Recovered" }])))
-      expect(view.result.current.status).toBe("error")
-      await act(async () => ingestServerDetail(registry, serverDirectoryFixture({ id: "srv", name: "Server", categories: [
-        { id: "cat", name: "Category", channels: [{ id: "c1", name: "Text", active: false, unread: false }] },
-      ] })))
-      await waitFor(() => expect(view.result.current.status).toBe("ready"))
-      expect(view.result.current.canonicalMessages).toMatchObject([{ id: "selected", content: "Recovered" }])
-    } finally { view.unmount(); await registry.cleanup(); client.clear() }
+    const h = await createProjectionHarness({
+      preload: false,
+      waitForRestore: new Promise<void>((_resolve, fail) => { reject = fail }),
+    })
+    const view = h.renderHook(() => useMessageWindowProjection("c1", ["selected"], []))
+    await act(async () => reject(new Error("controlled joined restore failure")))
+    await waitFor(() => expect(view.result.current.status).toBe("error"))
+    await act(async () => h.seedMessages("c1", [{ id: "selected", type: "chat", content: "Recovered" }]))
+    expect(view.result.current.status).toBe("error")
+    await act(async () => ingestServerDetail(h.registry, serverDirectoryFixture({ id: "srv", name: "Server", categories: [
+      { id: "cat", name: "Category", channels: [{ id: "c1", name: "Text", active: false, unread: false }] },
+    ] })))
+    await waitFor(() => expect(view.result.current.status).toBe("ready"))
+    expect(view.result.current.canonicalMessages).toMatchObject([{ id: "selected", content: "Recovered" }])
   })
 
   it("does not turn presence-only or disabled snapshots into complete member handles", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    registry.runtime.ws.setState((state) => ({ ...state, presenceByUserId: new Map([["peer", "online"]]) }))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const rendered = renderHook(() => ({ profiles: useCanonicalProfilesProjection(["peer"]), disabled: useServerMemberProjection(null, []) }), { wrapper })
-    try {
-      await waitFor(() => expect(rendered.result.current.profiles.isReady).toBe(true))
-      const { profiles, disabled } = rendered.result.current
-      expect(profiles.data.get("peer")).toMatchObject({ id: "peer", presence: "online" })
-      expect(getMemberReadState(true, { pending: false, failed: false }, [profiles], ["peer"], profiles.resourceProfiles)).toEqual({ loading: false, failed: true })
-      expect(getMemberReadState(true, { pending: false, failed: false }, [profiles], [], profiles.resourceProfiles)).toEqual({ loading: false, failed: false })
-      expect(getMemberReadState(true, { pending: false, failed: false }, [disabled], [], profiles.resourceProfiles)).toEqual({ loading: true, failed: false })
-      expect(getMemberReadState(false, { pending: true, failed: true }, [disabled], ["peer"], profiles.resourceProfiles)).toEqual({ loading: false, failed: false })
-    } finally { rendered.unmount(); await registry.cleanup(); client.clear() }
+    const h = await createProjectionHarness()
+    h.registry.runtime.ws.setState((state) => ({ ...state, presenceByUserId: new Map([["peer", "online"]]) }))
+    const rendered = h.renderHook(() => ({ profiles: useCanonicalProfilesProjection(["peer"]), disabled: useServerMemberProjection(null, []) }))
+    await waitFor(() => expect(rendered.result.current.profiles.isReady).toBe(true))
+    const { profiles, disabled } = rendered.result.current
+    expect(profiles.data.get("peer")).toMatchObject({ id: "peer", presence: "online" })
+    expect(getMemberReadState(true, { pending: false, failed: false }, [profiles], ["peer"], profiles.resourceProfiles)).toEqual({ loading: false, failed: true })
+    expect(getMemberReadState(true, { pending: false, failed: false }, [profiles], [], profiles.resourceProfiles)).toEqual({ loading: false, failed: false })
+    expect(getMemberReadState(true, { pending: false, failed: false }, [disabled], [], profiles.resourceProfiles)).toEqual({ loading: true, failed: false })
+    expect(getMemberReadState(false, { pending: true, failed: true }, [disabled], ["peer"], profiles.resourceProfiles)).toEqual({ loading: false, failed: false })
   })
   it("keeps disabled channel arrays unresolved and active empty selections empty while restore is pending", async () => {
-    const client = new QueryClient()
     let release!: () => void
-    const registry = createCommunityDbRegistry(client, "viewer", { waitForRestore: new Promise<void>((resolve) => { release = resolve }) })
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children),
-    )
+    const h = await createProjectionHarness({
+      preload: false,
+      waitForRestore: new Promise<void>((resolve) => { release = resolve }),
+    })
+    cleanups.push(() => release())
     const observations: Array<{ array: ReturnType<typeof useMessageWindowProjection>["canonicalMessages"]; map: ReturnType<typeof useCanonicalMessagesById> }> = []
-    const rendered = renderHook(() => {
+    const rendered = h.renderHook(() => {
       const array = useMessageWindowProjection("c1", ["selected"], []).canonicalMessages, map = useCanonicalMessagesById(["selected"])
       observations.push({ array, map })
       return { array, map, nullScope: useMessageWindowProjection(null, [], []).canonicalMessages, emptyScope: useMessageWindowProjection("", [], []).canonicalMessages }
-    }, { wrapper })
-    try {
-      expect(observations[0]?.array).toEqual([])
-      expect(observations[0]?.map?.size).toBe(0)
-      await act(async () => { release(); await registry.preload() })
-      await waitFor(() => expect(rendered.result.current.array).toEqual([]))
-      expect(rendered.result.current.map?.size).toBe(0)
-      expect(rendered.result.current.nullScope).toBeUndefined()
-      expect(rendered.result.current.emptyScope).toBeUndefined()
-    } finally { release(); rendered.unmount(); await registry.cleanup(); client.clear() }
+    })
+    expect(observations[0]?.array).toEqual([])
+    expect(observations[0]?.map?.size).toBe(0)
+    await act(async () => { release(); await h.registry.preload() })
+    await waitFor(() => expect(rendered.result.current.array).toEqual([]))
+    expect(rendered.result.current.map?.size).toBe(0)
+    expect(rendered.result.current.nullScope).toBeUndefined()
+    expect(rendered.result.current.emptyScope).toBeUndefined()
   })
   it("projects only selected message IDs, observes their updates and selects none for an empty window", async () => {
-    const client = new QueryClient()
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    ingestMessages(registry, "c1", messageSeedFixture("c1", [{ id: "selected", type: "chat", content: "Before" }]))
-    ingestMessages(registry, "other", messageSeedFixture("other", [{ id: "unrelated", type: "chat", content: "Foreign" }]))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const rendered = renderHook(({ ids }: { ids: readonly string[] }) => useCanonicalMessagesById(ids), {
-      wrapper, initialProps: { ids: ["selected"] },
+    const h = await createProjectionHarness()
+    h.seedMessages("c1", [{ id: "selected", type: "chat", content: "Before" }])
+    h.seedMessages("other", [{ id: "unrelated", type: "chat", content: "Foreign" }])
+    const rendered = h.renderHook(({ ids }: { ids: readonly string[] }) => useCanonicalMessagesById(ids), {
+      initialProps: { ids: ["selected"] },
     })
-    try {
-      await waitFor(() => expect([...rendered.result.current?.keys() ?? []]).toEqual(["selected"]))
-      act(() => ingestMessages(registry, "c1", messageSeedFixture("c1", [{ id: "selected", type: "chat", content: "After" }])))
-      await waitFor(() => expect(rendered.result.current?.get("selected")?.content).toBe("After"))
-      expect(registry.collections.messages.get("unrelated")?.content).toBe("Foreign")
-      rendered.rerender({ ids: [] })
-      await waitFor(() => expect(rendered.result.current?.size).toBe(0))
-    } finally { rendered.unmount(); await registry.cleanup(); client.clear() }
+    await waitFor(() => expect([...rendered.result.current?.keys() ?? []]).toEqual(["selected"]))
+    act(() => h.seedMessages("c1", [{ id: "selected", type: "chat", content: "After" }]))
+    await waitFor(() => expect(rendered.result.current?.get("selected")?.content).toBe("After"))
+    expect(h.registry.collections.messages.get("unrelated")?.content).toBe("Foreign")
+    rendered.rerender({ ids: [] })
+    await waitFor(() => expect(rendered.result.current?.size).toBe(0))
   })
   it("keeps a surviving StrictMode consumer live and cleans derived queries before their owner facts", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    const seed = (name: string) => ingestServers(registry, serverRailResponseFixture({ servers: [{ id: "s1", name, initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer" }] }, (registry)!.accountId))
-    seed("Before")
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(React.StrictMode, null,
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children)))
-    const first = renderHook(useServerRailProjection, { wrapper })
-    const survivor = renderHook(useServerRailProjection, { wrapper })
+    const h = await createProjectionHarness({ strict: true })
+    h.seedServers([{ id: "s1", name: "Before" }])
+    const first = h.renderHook(useServerRailProjection)
+    const survivor = h.renderHook(useServerRailProjection)
     const errors = vi.spyOn(console, "error")
-    try {
-      await waitFor(() => expect(survivor.result.current?.servers[0]?.name).toBe("Before"))
-      first.unmount()
-      act(() => seed("After"))
-      await waitFor(() => expect(survivor.result.current?.servers[0]?.name).toBe("After"))
-      survivor.unmount()
-      await registry.cleanup()
-      expect(registry.collections.servers.size).toBe(0)
-      expect(errors.mock.calls.filter(([message]) => String(message).includes("Live Query Error"))).toEqual([])
-    } finally {
-      first.unmount()
-      survivor.unmount()
-      await registry.cleanup()
-      client.clear()
-      errors.mockRestore()
-    }
+    cleanups.push(() => errors.mockRestore())
+    await waitFor(() => expect(survivor.result.current?.servers[0]?.name).toBe("Before"))
+    first.unmount()
+    act(() => h.seedServers([{ id: "s1", name: "After" }]))
+    await waitFor(() => expect(survivor.result.current?.servers[0]?.name).toBe("After"))
+    survivor.unmount()
+    await h.registry.cleanup()
+    expect(h.registry.collections.servers.size).toBe(0)
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("Live Query Error"))).toEqual([])
   })
   it("does not subscribe the server rail to message bodies but still observes server changes", async () => {
-    const queryClient = new QueryClient()
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    await registry.preload()
-    const servers = (name: string) => ({ servers: [{
-      id: "s1", name, initial: "S", active: false, unread: false,
-      mentions: 0, ownerId: "viewer",
-    }] })
-    ingestServers(registry, serverRailResponseFixture(servers("Server"), (registry)!.accountId))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
+    const h = await createProjectionHarness()
+    h.seedServers([{ id: "s1", name: "Server" }])
     let renders = 0
-    const rendered = renderHook(() => {
+    const rendered = h.renderHook(() => {
       renders += 1
       return useServerRailProjection()
-    }, { wrapper })
-    try {
-      await waitFor(() => expect(rendered.result.current?.servers[0]?.name).toBe("Server"))
-      const before = rendered.result.current
-      const beforeRenders = renders
-      await act(async () => {
-        ingestMessages(registry, "unrelated-channel", messageSeedFixture("unrelated-channel", [{ id: "m1", type: "chat", content: "First" }]))
-        ingestMessages(registry, "unrelated-channel", messageSeedFixture("unrelated-channel", [{ id: "m1", type: "chat", content: "Changed" }]))
-      })
-      expect(registry.collections.messages.get("m1")?.content).toBe("Changed")
-      expect(rendered.result.current).toBe(before)
-      expect(renders).toBe(beforeRenders)
+    })
+    await waitFor(() => expect(rendered.result.current?.servers[0]?.name).toBe("Server"))
+    const before = rendered.result.current
+    const beforeRenders = renders
+    await act(async () => {
+      h.seedMessages("unrelated-channel", [{ id: "m1", type: "chat", content: "First" }])
+      h.seedMessages("unrelated-channel", [{ id: "m1", type: "chat", content: "Changed" }])
+    })
+    expect(h.registry.collections.messages.get("m1")?.content).toBe("Changed")
+    expect(rendered.result.current).toBe(before)
+    expect(renders).toBe(beforeRenders)
 
-      await act(async () => ingestServers(registry, serverRailResponseFixture(servers("Renamed"), (registry)!.accountId)))
-      await waitFor(() => expect(rendered.result.current?.servers[0]?.name).toBe("Renamed"))
-    } finally {
-      rendered.unmount()
-      await registry.cleanup()
-    }
+    await act(async () => h.seedServers([{ id: "s1", name: "Renamed" }]))
+    await waitFor(() => expect(rendered.result.current?.servers[0]?.name).toBe("Renamed"))
   })
 
   it("keeps every projection unresolved without a registry owner", () => {
     const client = new QueryClient()
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, children)
     const rendered = renderHook(() => ({
       rail: useServerRailProjection(),
       tree: useServerTreeProjection("s1"),
@@ -301,7 +329,8 @@ describe("community DB projections", () => {
       messagesById: useCanonicalMessagesById(),
       notifications: useNotificationSettingsProjection(),
       directory: useChannelRefDirectoryProjection(),
-    }), { wrapper })
+    }), { wrapper: makeWrapper(client) })
+    cleanups.push(() => { rendered.unmount(); client.clear() })
 
     expect(rendered.result.current).toEqual({
       rail: undefined,
@@ -313,7 +342,6 @@ describe("community DB projections", () => {
       notifications: undefined,
       directory: undefined,
     })
-    rendered.unmount()
   })
 
   it("uses an explicit preview profile map instead of canonical presence", () => {
@@ -332,29 +360,12 @@ describe("community DB projections", () => {
   })
 
   it("requires completed detail before projecting a rail server tree", async () => {
-    const queryClient = new QueryClient()
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    await registry.preload()
-    ingestServers(registry, serverRailResponseFixture({
-      servers: [{
-        id: "s1",
-        name: "Server",
-        initial: "S",
-        active: false,
-        unread: false,
-        mentions: 0,
-        ownerId: "viewer",
-      }],
-    }, (registry)!.accountId))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const rendered = renderHook(() => useServerTreeProjection("s1"), { wrapper })
+    const h = await createProjectionHarness()
+    h.seedServers([{ id: "s1", name: "Server" }])
+    const rendered = h.renderHook(() => useServerTreeProjection("s1"))
 
     expect(rendered.result.current).toBeUndefined()
-    act(() => ingestServerDetail(registry, serverDirectoryFixture({
+    act(() => ingestServerDetail(h.registry, serverDirectoryFixture({
       id: "s1",
       name: "Server",
       discriminator: "0001",
@@ -368,109 +379,49 @@ describe("community DB projections", () => {
       categories: [],
     }))
 
-    act(() => ingestServers(registry, serverRailResponseFixture({
-      servers: [{
-        id: "s1",
-        name: "Server renamed",
-        initial: "S",
-        active: false,
-        unread: false,
-        mentions: 0,
-        ownerId: "viewer",
-      }],
-    }, (registry)!.accountId)))
+    act(() => h.seedServers([{ id: "s1", name: "Server renamed" }]))
     await waitFor(() => expect(rendered.result.current?.name).toBe("Server renamed"))
-
-    rendered.unmount()
-    await registry["cleanup"]()
   })
 
   it("keeps the canonical rail in server-list order instead of collection-key order", async () => {
-    const queryClient = new QueryClient()
+    const h = await createProjectionHarness({ preload: false })
     const legacyServers = [
-      {
-        id: "z-first", position: 0,
-        name: "First",
-        discriminator: "0001",
-        description: "",
-        ownerId: "viewer",
-        icon: null,
-        official: false,
-        isOwner: true,
-      },
-      {
-        id: "a-second", position: 1,
-        name: "Second",
-        discriminator: "0001",
-        description: "",
-        ownerId: "viewer",
-        icon: null,
-        official: false,
-        isOwner: true,
-      },
+      { id: "z-first", position: 0, name: "First", discriminator: "0001", description: "", ownerId: "viewer", icon: null, official: false, isOwner: true },
+      { id: "a-second", position: 1, name: "Second", discriminator: "0001", description: "", ownerId: "viewer", icon: null, official: false, isOwner: true },
     ]
-    queryClient.setQueryData(
-      communityKeys.communityDbCollection("viewer", "servers"),
-      legacyServers,
-    )
-    queryClient.setQueryData(
+    h.client.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), legacyServers)
+    h.client.setQueryData(
       communityKeys.communityDbCollection("viewer", "serverMemberships"),
       legacyServers.map((server) => ({
         id: `${server.id}:viewer`,
         serverId: server.id,
         userId: "viewer",
-        role: "owner", memberId: `member-${server.id}`,
+        role: "owner",
+        memberId: `member-${server.id}`,
         viewer: true,
       })),
     )
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(queryClient) }, "viewer")
-    await restoreCommunityCollections(registry, input)
-    registry.captureRestoredCollections(input)
-    await registry.preload()
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const rendered = renderHook(useServerRailProjection, { wrapper })
+    const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(h.client) }, "viewer")
+    await restoreCommunityCollections(h.registry, input)
+    h.registry.captureRestoredCollections(input)
+    await h.registry.preload()
+    const rendered = h.renderHook(useServerRailProjection)
 
     await waitFor(() => expect(rendered.result.current?.servers.map((server) => server.id))
       .toEqual(["z-first", "a-second"]))
 
-    act(() => ingestServers(registry, serverRailResponseFixture({
-      servers: [
-        {
-          id: "z-first", position: 0,
-          name: "First",
-          initial: "F",
-          active: false,
-          unread: false,
-          mentions: 0,
-          ownerId: "viewer",
-        },
-        {
-          id: "a-second", position: 1,
-          name: "Second",
-          initial: "S",
-          active: false,
-          unread: false,
-          mentions: 0,
-          ownerId: "viewer",
-        },
-      ],
-    }, (registry)!.accountId)))
+    act(() => h.seedServers([
+      { id: "z-first", position: 0, name: "First", initial: "F" },
+      { id: "a-second", position: 1, name: "Second", initial: "S" },
+    ]))
 
     await waitFor(() => expect(rendered.result.current?.servers.map((server) => server.id))
       .toEqual(["z-first", "a-second"]))
-
-    rendered.unmount()
-    await registry["cleanup"]()
   })
 
   it("projects the complete canonical graph through every read model", async () => {
-    const queryClient = new QueryClient()
-    const collection = (name: string, rows: unknown[]) => queryClient.setQueryData(
+    const h = await createProjectionHarness({ preload: false })
+    const collection = (name: string, rows: unknown[]) => h.client.setQueryData(
       communityKeys.communityDbCollection("viewer", name),
       rows,
     )
@@ -538,20 +489,14 @@ describe("community DB projections", () => {
       { id: "server:s1", serverId: "s1", level: "all" },
       { id: "channel:c1", channelId: "c1", level: "mentions" },
     ])
-    queryClient.setQueryData(communityKeys.server("s1"), {
+    h.client.setQueryData(communityKeys.server("s1"), {
       schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "viewer", serverId: "s1", categoryIds: ["cat1", "cat2"], channelIds: ["c1", "c2", "forum1", "forum2"],
     })
-    const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(queryClient) }, "viewer")
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    await registry.preload()
-    registry.runtime.ws.setState((state) => ({ ...state, ...{ presenceByUserId: new Map([["peer", "online"]]) } }))
-    registry.captureRestoredCollections(input)
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const rendered = renderHook(() => ({
+    const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(h.client) }, "viewer")
+    await h.registry.preload()
+    h.registry.runtime.ws.setState((state) => ({ ...state, ...{ presenceByUserId: new Map([["peer", "online"]]) } }))
+    h.registry.captureRestoredCollections(input)
+    const rendered = h.renderHook(() => ({
       rail: useServerRailProjection(),
       tree: useServerTreeProjection("s1"),
       dms: useDmProjection(),
@@ -562,7 +507,7 @@ describe("community DB projections", () => {
       profiles: useCanonicalProfilesByUserId(),
       profile: useCanonicalCommunityProfile("peer"),
       directory: useChannelRefDirectoryProjection(),
-    }), { wrapper })
+    }))
     expect(rendered.result.current.rail?.servers).toEqual([
       expect.objectContaining({ id: "s1", name: "Server", unread: true, mentions: 2 }),
     ])
@@ -595,7 +540,7 @@ describe("community DB projections", () => {
       server: { s1: "All Messages" },
       channel: { c1: "Only @mentions" },
     })
-    expect(registry.collections.readStates.get("c1")).toMatchObject({
+    expect(h.registry.collections.readStates.get("c1")).toMatchObject({
       lastReadMessageId: "m1",
       lastReadAt: "2026-09-25T00:00:01.000Z",
       lastReadSeq: 1,
@@ -611,20 +556,17 @@ describe("community DB projections", () => {
     ])
 
     rendered.unmount()
-    registry.runtime.ws.actions.reset()
-    expect(registry.hasRestoredCollection("channels")).toBe(true)
-    await registry["cleanup"]()
+    h.registry.runtime.ws.actions.reset()
+    expect(h.registry.hasRestoredCollection("channels")).toBe(true)
   })
 
   it("preserves thread participants when joining a child channel onto a forum opener message", async () => {
-    const client = new QueryClient()
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
+    const h = await createProjectionHarness()
     const participants = [
       { id: "usr_alice", name: "Alice", avatar: null, avatarVersion: 1 },
       { id: "usr_bob", name: "Bob", avatar: "https://cdn.example.com/bob.png", avatarVersion: 2 },
     ]
-    await writeCommunityCollectionRows(registry, "channels", [
+    await writeCommunityCollectionRows(h.registry, "channels", [
       canonicalChannelRow(channelResourceFixture({ id: "forum", type: "forum", creatorId: "usr_alice" })),
       canonicalChannelRow({
         ...channelResourceFixture({
@@ -641,7 +583,7 @@ describe("community DB projections", () => {
         participantCount: 4,
       }),
     ], row => row.id)
-    ingestMessages(registry, "forum", messageSeedFixture("forum", [{
+    h.seedMessages("forum", [{
       id: "opener-1",
       seq: 1,
       type: "chat",
@@ -656,35 +598,28 @@ describe("community DB projections", () => {
         participants,
         participantCount: 4,
       },
-    }]))
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => ({
+    }])
+    const view = h.renderHook(() => ({
       window: useMessageWindowProjection("forum", ["opener-1"], []),
       byId: useCanonicalMessagesById(["opener-1"]),
-    }), { wrapper })
-    try {
-      await waitFor(() => expect(view.result.current.window.canonicalMessages).toHaveLength(1))
-      expect(view.result.current.window.canonicalMessages?.[0]?.thread).toMatchObject({
-        id: "post-1",
-        messageCount: 3,
-        tags: ["bug"],
-        firstMessageId: "reply-1",
-        participantCount: 4,
-        participants,
-      })
-      expect(view.result.current.byId?.get("opener-1")?.thread?.participants).toEqual([
-        { id: "usr_alice", name: "Alice", avatar: "A", avatarVersion: 1 },
-        { id: "usr_bob", name: "Bob", avatar: "https://cdn.example.com/bob.png", avatarVersion: 2 },
-      ])
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-    }
+    }))
+    await waitFor(() => expect(view.result.current.window.canonicalMessages).toHaveLength(1))
+    expect(view.result.current.window.canonicalMessages?.[0]?.thread).toMatchObject({
+      id: "post-1",
+      messageCount: 3,
+      tags: ["bug"],
+      firstMessageId: "reply-1",
+      participantCount: 4,
+      participants,
+    })
+    expect(view.result.current.byId?.get("opener-1")?.thread?.participants).toEqual([
+      { id: "usr_alice", name: "Alice", avatar: "A", avatarVersion: 1 },
+      { id: "usr_bob", name: "Bob", avatar: "https://cdn.example.com/bob.png", avatarVersion: 2 },
+    ])
   })
 
   it("keeps DM projections stable across unrelated presence updates and server attention changes", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
+    const h = await createProjectionHarness()
 
     const profiles = [
       profileSchema.parse({ id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 }),
@@ -716,58 +651,40 @@ describe("community DB projections", () => {
       attentionCount: 0,
     }))
 
-    await writeCommunityCollectionRows(registry, "profiles", profiles, (r) => r.id)
-    await writeCommunityCollectionRows(registry, "channels", dmChannels, (r) => r.id)
-    await writeCommunityCollectionRows(registry, "channelMemberships", dmMemberships, (r) => r.id)
-    await writeCommunityCollectionRows(registry, "attentionScopes", attentionScopes, (r) => r.scopeId)
+    await writeCommunityCollectionRows(h.registry, "profiles", profiles, (r) => r.id)
+    await writeCommunityCollectionRows(h.registry, "channels", dmChannels, (r) => r.id)
+    await writeCommunityCollectionRows(h.registry, "channelMemberships", dmMemberships, (r) => r.id)
+    await writeCommunityCollectionRows(h.registry, "attentionScopes", attentionScopes, (r) => r.scopeId)
 
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => useDmProjection(), { wrapper })
+    const view = h.renderHook(() => useDmProjection())
     const localeCompareSpy = vi.spyOn(String.prototype, "localeCompare")
-    try {
-      await waitFor(() => expect(view.result.current?.length).toBe(300))
-      const before = view.result.current
-      localeCompareSpy.mockClear()
+    cleanups.push(() => localeCompareSpy.mockRestore())
+    await waitFor(() => expect(view.result.current?.length).toBe(300))
+    const before = view.result.current
+    localeCompareSpy.mockClear()
 
-      await act(async () => {
-        registry.runtime.ws.actions.setPresence("u-499", "online")
-        await Promise.resolve()
-      })
-      expect(view.result.current).toBe(before)
-      expect(localeCompareSpy).not.toHaveBeenCalled()
+    await act(async () => {
+      h.registry.runtime.ws.actions.setPresence("u-499", "online")
+      await Promise.resolve()
+    })
+    expect(view.result.current).toBe(before)
+    expect(localeCompareSpy).not.toHaveBeenCalled()
 
-      await act(async () => {
-        const nextAttention = attentionScopes.map((s, i) =>
-          i === 0 ? { ...s, ordinaryUnread: true, lastUnreadSeq: 5 } : s,
-        )
-        await writeCommunityCollectionRows(registry, "attentionScopes", nextAttention, (r) => r.scopeId)
-      })
-      expect(view.result.current).toBe(before)
-      expect(localeCompareSpy).not.toHaveBeenCalled()
-    } finally {
-      localeCompareSpy.mockRestore()
-      view.unmount()
-      await registry.cleanup()
-    }
+    await act(async () => {
+      const nextAttention = attentionScopes.map((s, i) =>
+        i === 0 ? { ...s, ordinaryUnread: true, lastUnreadSeq: 5 } : s,
+      )
+      await writeCommunityCollectionRows(h.registry, "attentionScopes", nextAttention, (r) => r.scopeId)
+    })
+    expect(view.result.current).toBe(before)
+    expect(localeCompareSpy).not.toHaveBeenCalled()
   })
 
   it("keeps server rail and tree projections isolated from non-viewer memberships and other servers' attention", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-
-    const servers = Array.from({ length: 40 }, (_, i) => ({
-      id: `s-${i}`,
-      name: `Srv ${i}`,
-      initial: "S",
-      active: false,
-      unread: false,
-      mentions: 0,
-      ownerId: "viewer",
-    }))
-    ingestServers(registry, serverRailResponseFixture({ servers }, "viewer"))
+    const h = await createProjectionHarness()
+    h.seedServers(Array.from({ length: 40 }, (_, i) => ({ id: `s-${i}`, name: `Srv ${i}`, initial: "S" })))
     ingestServerDetail(
-      registry,
+      h.registry,
       serverDirectoryFixture({
         id: "s-0",
         name: "Srv 0",
@@ -775,105 +692,83 @@ describe("community DB projections", () => {
       }),
     )
 
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
     let railRenders = 0
     let treeRenders = 0
-    const view = renderHook(() => {
+    const view = h.renderHook(() => {
       railRenders += 1
       treeRenders += 1
       return {
         rail: useServerRailProjection(),
         tree: useServerTreeProjection("s-0"),
       }
-    }, { wrapper })
+    })
 
-    try {
-      await waitFor(() => {
-        expect(view.result.current.rail?.servers).toHaveLength(40)
-        expect(view.result.current.tree?.id).toBe("s-0")
-      })
-      const railBefore = view.result.current.rail?.servers
-      const railRendersBefore = railRenders
-      await act(async () => {
-        await writeCommunityCollectionRows(
-          registry,
-          "serverMemberships",
-          [
-            ...registry.collections.serverMemberships.values(),
-            serverMembershipSchema.parse({
-              id: serverMembershipKey("s-0", "other-member-999"),
-              memberId: "mem-999",
-              serverId: "s-0",
-              userId: "other-member-999",
-              role: "member",
-              viewer: false,
-            }),
-          ],
-          (r) => r.id,
-        )
-      })
-      expect(railRenders - railRendersBefore).toBe(0)
-      expect(view.result.current.rail?.servers).toBe(railBefore)
-      view.unmount()
+    await waitFor(() => {
+      expect(view.result.current.rail?.servers).toHaveLength(40)
+      expect(view.result.current.tree?.id).toBe("s-0")
+    })
+    const railBefore = view.result.current.rail?.servers
+    const railRendersBefore = railRenders
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        h.registry,
+        "serverMemberships",
+        [
+          ...h.registry.collections.serverMemberships.values(),
+          serverMembershipSchema.parse({
+            id: serverMembershipKey("s-0", "other-member-999"),
+            memberId: "mem-999",
+            serverId: "s-0",
+            userId: "other-member-999",
+            role: "member",
+            viewer: false,
+          }),
+        ],
+        (r) => r.id,
+      )
+    })
+    expect(railRenders - railRendersBefore).toBe(0)
+    expect(view.result.current.rail?.servers).toBe(railBefore)
+    view.unmount()
 
-      let isolatedTreeRenders = 0
-      const treeView = renderHook(() => {
-        isolatedTreeRenders += 1
-        return useServerTreeProjection("s-0")
-      }, { wrapper })
-      try {
-        await waitFor(() => expect(treeView.result.current?.id).toBe("s-0"))
-        const isolatedBefore = isolatedTreeRenders
-        await act(async () => {
-          await writeCommunityCollectionRows(
-            registry,
-            "attentionScopes",
-            [{
-              scopeId: "other-s1-ch",
-              channelId: "other-s1-ch",
-              serverId: "s-1",
-              parentChannelId: null,
-              ordinaryUnread: true,
-              lastUnreadSeq: 3,
-              lastAttentionSeq: null,
-              attentionCount: 1,
-            }],
-            (r) => r.scopeId,
-          )
-        })
-        expect(isolatedTreeRenders - isolatedBefore).toBe(0)
-      } finally {
-        treeView.unmount()
-      }
-      void treeRenders
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-    }
+    let isolatedTreeRenders = 0
+    const treeView = h.renderHook(() => {
+      isolatedTreeRenders += 1
+      return useServerTreeProjection("s-0")
+    })
+    await waitFor(() => expect(treeView.result.current?.id).toBe("s-0"))
+    const isolatedBefore = isolatedTreeRenders
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        h.registry,
+        "attentionScopes",
+        [{
+          scopeId: "other-s1-ch",
+          channelId: "other-s1-ch",
+          serverId: "s-1",
+          parentChannelId: null,
+          ordinaryUnread: true,
+          lastUnreadSeq: 3,
+          lastAttentionSeq: null,
+          attentionCount: 1,
+        }],
+        (r) => r.scopeId,
+      )
+    })
+    expect(isolatedTreeRenders - isolatedBefore).toBe(0)
+    void treeRenders
   })
 
   it("groups channel ref directory in O(S+C) without per-server channel array filters", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-
-    const dirServers = Array.from({ length: 100 }, (_, i) => ({
-      id: `ds-${i}`,
-      name: `S${i}`,
-      initial: "S",
-      active: false,
-      unread: false,
-      mentions: 0,
-      ownerId: "viewer",
-    }))
-    ingestServers(registry, serverRailResponseFixture({ servers: dirServers }, "viewer"))
+    const h = await createProjectionHarness()
+    h.seedServers(Array.from({ length: 100 }, (_, i) => ({ id: `ds-${i}`, name: `S${i}`, initial: "S" })))
     const dirChannels: ChannelRow[] = []
     for (let s = 0; s < 100; s += 1) {
       for (let c = 0; c < 10; c += 1) {
         dirChannels.push(canonicalChannelRow(channelResourceFixture({ id: `dc-${s}-${c}`, serverId: `ds-${s}`, type: "text", position: c })))
       }
     }
-    await writeCommunityCollectionRows(registry, "channels", dirChannels, (r) => r.id)
+    await writeCommunityCollectionRows(h.registry, "channels", dirChannels, (r) => r.id)
 
     let fullChannelArrayFilterCalls = 0
     const origFilter = Array.prototype.filter
@@ -887,75 +782,55 @@ describe("community DB projections", () => {
       }
       return origFilter.call(this, predicate, thisArg)
     })
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    let dirView: ReturnType<typeof renderHook<ReturnType<typeof useChannelRefDirectoryProjection>, unknown>> | null = null
-    try {
-      dirView = renderHook(() => useChannelRefDirectoryProjection(), { wrapper })
-      await waitFor(() => expect(dirView!.result.current).toHaveLength(100))
-    } finally {
-      filterSpy.mockRestore()
-      dirView?.unmount()
-      await registry.cleanup()
-    }
+    cleanups.push(() => filterSpy.mockRestore())
+    const dirView = h.renderHook(() => useChannelRefDirectoryProjection())
+    await waitFor(() => expect(dirView.result.current).toHaveLength(100))
     expect(fullChannelArrayFilterCalls).toBeLessThan(10)
   })
 
   it("dispatches useCanonicalCommunityIdentity updates only to affected userId listeners with warm-cache fallback", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
+    const h = await createProjectionHarness({ preload: false })
     const warmAlice = profileSchema.parse({ id: "alice", name: "Alice Warm", discriminator: "0001", avatar: null, avatarVersion: 1 })
     const warmBob = profileSchema.parse({ id: "bob", name: "Bob Warm", discriminator: "0002", avatar: null, avatarVersion: 1 })
-    client.setQueryData(communityKeys.communityDbCollection(registry.scopeId, "profiles"), [warmAlice, warmBob])
+    h.client.setQueryData(communityKeys.communityDbCollection(h.registry.scopeId, "profiles"), [warmAlice, warmBob])
 
-    const subscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    const subscribeSpy = vi.spyOn(h.registry.collections.profiles, "subscribeChanges")
+    cleanups.push(() => subscribeSpy.mockRestore())
 
     let aliceRenders = 0
     let bobRenders = 0
-    const aliceView = renderHook(() => {
+    const aliceView = h.renderHook(() => {
       aliceRenders += 1
       return useCanonicalCommunityIdentity("alice")
-    }, { wrapper })
-    const bobView = renderHook(() => {
+    })
+    const bobView = h.renderHook(() => {
       bobRenders += 1
       return useCanonicalCommunityIdentity("bob")
-    }, { wrapper })
+    })
 
-    try {
-      expect(subscribeSpy).toHaveBeenCalledTimes(1)
-      expect(aliceView.result.current?.name).toBe("Alice Warm")
-      expect(bobView.result.current?.name).toBe("Bob Warm")
+    expect(subscribeSpy).toHaveBeenCalledTimes(1)
+    expect(aliceView.result.current?.name).toBe("Alice Warm")
+    expect(bobView.result.current?.name).toBe("Bob Warm")
 
-      await registry.preload()
-      const bobSnapshotBefore = bobView.result.current
-      const bobRendersBefore = bobRenders
+    await h.registry.preload()
+    const bobSnapshotBefore = bobView.result.current
+    const bobRendersBefore = bobRenders
 
-      await act(async () => {
-        await writeCommunityProfilePatches(
-          [{ id: "alice", identityAbout: { name: "Alice Updated" } }],
-          registry,
-        )
-      })
+    await act(async () => {
+      await writeCommunityProfilePatches(
+        [{ id: "alice", identityAbout: { name: "Alice Updated" } }],
+        h.registry,
+      )
+    })
 
-      expect(aliceView.result.current?.name).toBe("Alice Updated")
-      expect(aliceRenders).toBeGreaterThan(1)
-      expect(bobView.result.current).toBe(bobSnapshotBefore)
-      expect(bobRenders).toBe(bobRendersBefore)
-    } finally {
-      subscribeSpy.mockRestore()
-      aliceView.unmount()
-      bobView.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    expect(aliceView.result.current?.name).toBe("Alice Updated")
+    expect(aliceRenders).toBeGreaterThan(1)
+    expect(bobView.result.current).toBe(bobSnapshotBefore)
+    expect(bobRenders).toBe(bobRendersBefore)
   })
 
   it("keeps group_dm sidebar memberCount authoritative across creation fences, mid-flight messages, and partial channelMemberships", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
+    const h = await createProjectionHarness()
     const profile = (id: string, name: string, discriminator: string, kind: "human" | "bot" = "human") => ({
       id,
       name,
@@ -1001,97 +876,87 @@ describe("community DB projections", () => {
     const pBob = profile("bob", "Bob", "0003")
     const pNova = profile("nova", "Nova", "0004", "bot")
     const pOrion = profile("orion", "Orion", "0005", "bot")
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
-    const view = renderHook(() => useDmProjection({ includePresence: false }), { wrapper })
-    try {
-      // 1. Capture an older /dms snapshot token BEFORE group creation
-      const preCreateToken = captureCommunityLiveSnapshotToken(client)
-      act(() => {
-        publishCommunityGroupDmCreated(client, makeGroupDmItem(3, [pViewer, pAlice, pBob], "2026-12-03T10:00:00.000Z"))
-      })
-      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 }))
+    const view = h.renderHook(() => useDmProjection({ includePresence: false }))
+    // 1. Capture an older /dms snapshot token BEFORE group creation
+    const preCreateToken = captureCommunityLiveSnapshotToken(h.client)
+    act(() => {
+      publishCommunityGroupDmCreated(h.client, makeGroupDmItem(3, [pViewer, pAlice, pBob], "2026-12-03T10:00:00.000Z"))
+    })
+    await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 }))
 
-      // 2. Older in-flight /dms snapshot (missing grp-1) must NOT delete grp-1
-      await act(async () => {
-        await publishCommunityLiveSnapshot(client, {
-          snapshot: { kind: "dms", data: { conversations: [] } },
-          proof: { kind: "structural", token: preCreateToken, signal: undefined },
-        })
+    // 2. Older in-flight /dms snapshot (missing grp-1) must NOT delete grp-1
+    await act(async () => {
+      await publishCommunityLiveSnapshot(h.client, {
+        snapshot: { kind: "dms", data: { conversations: [] } },
+        proof: { kind: "structural", token: preCreateToken, signal: undefined },
       })
-      expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 })
+    })
+    expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 })
 
-      // 3. Invite bots to 5/32 while a chat message WS event bumps lastMessageAt mid-flight
-      const inviteDmsToken = captureCommunityLiveSnapshotToken(client)
-      act(() => {
-        projectCommunityWsEventToDb(client, {
-          type: "community:message.create",
+    // 3. Invite bots to 5/32 while a chat message WS event bumps lastMessageAt mid-flight
+    const inviteDmsToken = captureCommunityLiveSnapshotToken(h.client)
+    act(() => {
+      projectCommunityWsEventToDb(h.client, {
+        type: "community:message.create",
+        channelId: "grp-1",
+        message: {
+          id: "msg-chat-1",
           channelId: "grp-1",
-          message: {
-            id: "msg-chat-1",
-            channelId: "grp-1",
-            type: "chat",
-            authorId: "viewer",
-            authorName: "Gus",
-            authorAvatarVersion: 0,
-            content: "Welcome Nova and Orion!",
-            replyToId: null,
-            clientNonce: null,
-            attachments: [],
-            reactions: [],
-            createdAt: "2026-12-03T10:05:00.000Z",
-            seq: 2,
-          },
-          profiles: [pViewer],
-        })
+          type: "chat",
+          authorId: "viewer",
+          authorName: "Gus",
+          authorAvatarVersion: 0,
+          content: "Welcome Nova and Orion!",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          reactions: [],
+          createdAt: "2026-12-03T10:05:00.000Z",
+          seq: 2,
+        },
+        profiles: [pViewer],
       })
-      await act(async () => {
-        await publishCommunityLiveSnapshot(client, {
-          snapshot: {
-            kind: "dms",
-            data: {
-              conversations: [
-                makeGroupDmItem(5, [pViewer, pAlice, pBob, pNova], "2026-12-03T10:04:00.000Z"),
-              ],
-            },
+    })
+    await act(async () => {
+      await publishCommunityLiveSnapshot(h.client, {
+        snapshot: {
+          kind: "dms",
+          data: {
+            conversations: [
+              makeGroupDmItem(5, [pViewer, pAlice, pBob, pNova], "2026-12-03T10:04:00.000Z"),
+            ],
           },
-          proof: { kind: "structural", token: inviteDmsToken, signal: undefined },
-        })
+        },
+        proof: { kind: "structural", token: inviteDmsToken, signal: undefined },
       })
-      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 5 }))
-      expect(registry.collections.channels.get("grp-1")?.lastMessageAt).toBe("2026-12-03T10:05:00.000Z")
+    })
+    await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 5 }))
+    expect(h.registry.collections.channels.get("grp-1")?.lastMessageAt).toBe("2026-12-03T10:05:00.000Z")
 
-      // 4. Simulate partial channelMemberships (viewer + Orion = 2 rows, never opened roster) when Nova leaves and /dms reports 4
-      act(() => {
-        setCanonicalCommunityChannelMember(client, "grp-1", "orion", "access", true, { event: true })
-        setCanonicalCommunityChannelMember(client, "grp-1", "nova", "access", false, { event: true })
-      })
-      const postLeaveToken = captureCommunityLiveSnapshotToken(client)
-      await act(async () => {
-        await publishCommunityLiveSnapshot(client, {
-          snapshot: {
-            kind: "dms",
-            data: {
-              conversations: [
-                makeGroupDmItem(4, [pViewer, pAlice, pBob, pOrion], "2026-12-03T10:06:00.000Z"),
-              ],
-            },
+    // 4. Simulate partial channelMemberships (viewer + Orion = 2 rows, never opened roster) when Nova leaves and /dms reports 4
+    act(() => {
+      setCanonicalCommunityChannelMember(h.client, "grp-1", "orion", "access", true, { event: true })
+      setCanonicalCommunityChannelMember(h.client, "grp-1", "nova", "access", false, { event: true })
+    })
+    const postLeaveToken = captureCommunityLiveSnapshotToken(h.client)
+    await act(async () => {
+      await publishCommunityLiveSnapshot(h.client, {
+        snapshot: {
+          kind: "dms",
+          data: {
+            conversations: [
+              makeGroupDmItem(4, [pViewer, pAlice, pBob, pOrion], "2026-12-03T10:06:00.000Z"),
+            ],
           },
-          proof: { kind: "structural", token: postLeaveToken, signal: undefined },
-        })
+        },
+        proof: { kind: "structural", token: postLeaveToken, signal: undefined },
       })
-      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 4 }))
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    })
+    await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 4 }))
   })
 
   it("keeps projected canonical message and thread references stable across remounts and preserves thread fields", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
+    const h = await createProjectionHarness()
     const threadMeta = {
       id: "th-1",
       name: "Thread Alpha",
@@ -1099,104 +964,75 @@ describe("community DB projections", () => {
       lastReplyAt: "2026-10-08T00:05:00.000Z",
       participants: [{ id: "peer", name: "Peer", avatar: null, avatarVersion: 0 }],
     }
-    await writeCommunityCollectionRows(registry, "channels", [
-      canonicalChannelRow({
+    await writeCommunityCollectionRows(h.registry, "channels", [
+      canonicalChannelRow(channelResourceFixture({
         id: "c1",
         serverId: "s1",
         name: "general",
         type: "text",
-        topic: "",
-        position: 0,
         creatorId: "viewer",
-        parentChannelId: null,
-        parentMessageId: null,
-        categoryId: null,
-        archived: false,
         messageCount: 2,
         createdAt: "2026-10-08T00:00:00.000Z",
         lastMessageAt: "2026-10-08T00:05:00.000Z",
-      }),
-      canonicalChannelRow({
+      })),
+      canonicalChannelRow(channelResourceFixture({
         id: "th-1",
         serverId: "s1",
         name: "Thread Alpha",
         type: "thread",
-        topic: "",
-        position: 0,
         creatorId: "peer",
         parentChannelId: "c1",
         parentMessageId: "m1",
-        categoryId: null,
-        archived: false,
         messageCount: 2,
         createdAt: "2026-10-08T00:01:00.000Z",
         lastMessageAt: "2026-10-08T00:05:00.000Z",
-      }),
+      })),
     ], (row) => row.id)
-    ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    h.seedMessages("c1", [
       { id: "m1", seq: 1, type: "chat", authorId: "peer", content: "Opener", thread: threadMeta },
       { id: "m2", seq: 2, type: "chat", authorId: "peer", content: "Plain message" },
-    ]))
+    ])
 
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
+    const firstMount = h.renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []))
+    await waitFor(() => expect(firstMount.result.current.status).toBe("ready"))
+    const firstM1 = firstMount.result.current.canonicalMessages?.[0]
+    const firstM2 = firstMount.result.current.canonicalMessages?.[1]
+    expect(firstM1?.thread).toMatchObject({ id: "th-1", messageCount: 2, name: "Thread Alpha" })
+    expect(firstM2).toBe(h.registry.collections.messages.get("m2"))
+    firstMount.unmount()
 
-    const firstMount = renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []), { wrapper })
-    try {
-      await waitFor(() => expect(firstMount.result.current.status).toBe("ready"))
-      const firstM1 = firstMount.result.current.canonicalMessages?.[0]
-      const firstM2 = firstMount.result.current.canonicalMessages?.[1]
-      expect(firstM1?.thread).toMatchObject({ id: "th-1", messageCount: 2, name: "Thread Alpha" })
-      expect(firstM2).toBe(registry.collections.messages.get("m2"))
-      firstMount.unmount()
+    // Remounting after returning from a thread reuses the exact projected object references.
+    const secondMount = h.renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []))
+    await waitFor(() => expect(secondMount.result.current.status).toBe("ready"))
+    const secondM1 = secondMount.result.current.canonicalMessages?.[0]
+    const secondM2 = secondMount.result.current.canonicalMessages?.[1]
+    expect(secondM1).toBe(firstM1)
+    expect(secondM1?.thread).toBe(firstM1?.thread)
+    expect(secondM2).toBe(firstM2)
 
-      // Remounting after returning from a thread reuses the exact projected object references.
-      const secondMount = renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []), { wrapper })
-      try {
-        await waitFor(() => expect(secondMount.result.current.status).toBe("ready"))
-        const secondM1 = secondMount.result.current.canonicalMessages?.[0]
-        const secondM2 = secondMount.result.current.canonicalMessages?.[1]
-        expect(secondM1).toBe(firstM1)
-        expect(secondM1?.thread).toBe(firstM1?.thread)
-        expect(secondM2).toBe(firstM2)
+    act(() => {
+      projectCommunityWsEventToDb(h.client, {
+        type: "community:channel_pin.changed",
+        channelId: "th-1",
+        pinnedAt: "2026-10-08T01:00:00.000Z",
+      })
+    })
+    await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBe("2026-10-08T01:00:00.000Z"))
 
-        act(() => {
-          projectCommunityWsEventToDb(client, {
-            type: "community:channel_pin.changed",
-            channelId: "th-1",
-            pinnedAt: "2026-10-08T01:00:00.000Z",
-          })
-        })
-        await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBe("2026-10-08T01:00:00.000Z"))
-
-        act(() => {
-          projectCommunityWsEventToDb(client, {
-            type: "community:channel_pin.changed",
-            channelId: "th-1",
-            pinnedAt: null,
-          })
-        })
-        await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBeNull())
-      } finally {
-        secondMount.unmount()
-      }
-    } finally {
-      firstMount.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    act(() => {
+      projectCommunityWsEventToDb(h.client, {
+        type: "community:channel_pin.changed",
+        channelId: "th-1",
+        pinnedAt: null,
+      })
+    })
+    await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBeNull())
   })
 
   it("lights channel picker and DM/group DM rows for passiveUnread (with group DM side-thread rollup) while keeping ServerRail quiet", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    ingestServers(registry, serverRailResponseFixture({
-      servers: [{ id: "srv-p", name: "Quiet Server", initial: "Q", active: false, unread: false, mentions: 0, ownerId: "viewer" }],
-    }, "viewer"))
-    ingestServerDetail(registry, serverDirectoryFixture({
+    const h = await createProjectionHarness()
+    h.seedServers([{ id: "srv-p", name: "Quiet Server", initial: "Q" }])
+    ingestServerDetail(h.registry, serverDirectoryFixture({
       id: "srv-p",
       name: "Quiet Server",
       categories: [{
@@ -1209,23 +1045,23 @@ describe("community DB projections", () => {
         ],
       }],
     }))
-    await writeCommunityCollectionRows(registry, "profiles", [
+    await writeCommunityCollectionRows(h.registry, "profiles", [
       profileSchema.parse({ id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 }),
       profileSchema.parse({ id: "peer-1", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 1 }),
     ], (row) => row.id)
-    await writeCommunityCollectionRows(registry, "channels", [
-      ...registry.collections.channels.values(),
+    await writeCommunityCollectionRows(h.registry, "channels", [
+      ...h.registry.collections.channels.values(),
       canonicalChannelRow(channelResourceFixture({ id: "dm-p", serverId: null, type: "dm", name: null, lastMessageAt: "2026-10-08T00:01:00.000Z" })),
       canonicalChannelRow(channelResourceFixture({ id: "gdm-p", serverId: null, type: "group_dm", name: "Quiet Crew", lastMessageAt: "2026-10-08T00:02:00.000Z", memberCount: 2, memberPreviewIds: ["viewer", "peer-1"] })),
     ], (row) => row.id)
-    await writeCommunityCollectionRows(registry, "channelMemberships", [
-      ...registry.collections.channelMemberships.values(),
+    await writeCommunityCollectionRows(h.registry, "channelMemberships", [
+      ...h.registry.collections.channelMemberships.values(),
       canonicalChannelMembershipRow("dm-p", "viewer", "access", { source: "explicit" }),
       canonicalChannelMembershipRow("dm-p", "peer-1", "access", { source: "explicit" }),
       canonicalChannelMembershipRow("gdm-p", "viewer", "access", { source: "explicit" }),
       canonicalChannelMembershipRow("gdm-p", "peer-1", "access", { source: "explicit" }),
     ], (row) => row.id)
-    await writeCommunityCollectionRows(registry, "attentionScopes", [
+    await writeCommunityCollectionRows(h.registry, "attentionScopes", [
       { scopeId: "ch-p", channelId: "ch-p", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
       { scopeId: "ch-mention", channelId: "ch-mention", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1 },
       { scopeId: "th-forum-p", channelId: "th-forum-p", serverId: "srv-p", parentChannelId: "ch-forum-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
@@ -1233,45 +1069,31 @@ describe("community DB projections", () => {
       { scopeId: "gdm-th-p", channelId: "gdm-th-p", serverId: null, parentChannelId: "gdm-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
     ], (row) => row.scopeId)
 
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const view = renderHook(() => ({
+    const view = h.renderHook(() => ({
       rail: useServerRailProjection(),
       tree: useServerTreeProjection("srv-p"),
       dms: useDmProjection({ includePresence: false }),
-    }), { wrapper })
-    try {
-      await waitFor(() => {
-        const treeChannels = view.result.current.tree?.categories[0]?.channels
-        expect(treeChannels?.[0]).toMatchObject({ id: "ch-p", unread: true, passiveUnread: true })
-        expect(treeChannels?.[1]?.unread).toBe(true)
-        expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
-        expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: false })
-        expect(treeChannels?.[2]?.passiveUnread).toBeUndefined()
-        expect(view.result.current.dms?.find((d) => d.id === "dm-p")?.unread).toBe(true)
-        expect(view.result.current.dms?.find((d) => d.id === "gdm-p")?.unread).toBe(true)
-      })
-      expect(view.result.current.rail?.servers.find((s) => s.id === "srv-p")).toMatchObject({
-        unread: false,
-        mentions: 1,
-      })
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    }))
+    await waitFor(() => {
+      const treeChannels = view.result.current.tree?.categories[0]?.channels
+      expect(treeChannels?.[0]).toMatchObject({ id: "ch-p", unread: true, passiveUnread: true })
+      expect(treeChannels?.[1]?.unread).toBe(true)
+      expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
+      expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: false })
+      expect(treeChannels?.[2]?.passiveUnread).toBeUndefined()
+      expect(view.result.current.dms?.find((d) => d.id === "dm-p")?.unread).toBe(true)
+      expect(view.result.current.dms?.find((d) => d.id === "gdm-p")?.unread).toBe(true)
+    })
+    expect(view.result.current.rail?.servers.find((s) => s.id === "srv-p")).toMatchObject({
+      unread: false,
+      mentions: 1,
+    })
   })
 
   it("decouples parent text and forum channel unreads from child thread replies while keeping server rail unread", async () => {
-    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    ingestServers(registry, serverRailResponseFixture({
-      servers: [{ id: "srv-scope", name: "Scope Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer" }],
-    }, "viewer"))
-    ingestServerDetail(registry, serverDirectoryFixture({
+    const h = await createProjectionHarness()
+    h.seedServers([{ id: "srv-scope", name: "Scope Server" }])
+    ingestServerDetail(h.registry, serverDirectoryFixture({
       id: "srv-scope",
       name: "Scope Server",
       categories: [{
@@ -1283,139 +1105,108 @@ describe("community DB projections", () => {
         ],
       }],
     }))
-    await writeCommunityCollectionRows(registry, "attentionScopes", [
+    await writeCommunityCollectionRows(h.registry, "attentionScopes", [
       { scopeId: "th-text", channelId: "th-text", serverId: "srv-scope", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1 },
       { scopeId: "th-post", channelId: "th-post", serverId: "srv-scope", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
     ], (row) => row.scopeId)
 
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const view = renderHook(() => ({
+    const view = h.renderHook(() => ({
       rail: useServerRailProjection(),
       tree: useServerTreeProjection("srv-scope"),
-    }), { wrapper })
-    try {
-      await waitFor(() => {
-        const treeChannels = view.result.current.tree?.categories[0]?.channels
-        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
-        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: false })
-        expect(view.result.current.rail?.servers.find((s) => s.id === "srv-scope")).toMatchObject({
-          unread: true,
-          mentions: 1,
-        })
+    }))
+    await waitFor(() => {
+      const treeChannels = view.result.current.tree?.categories[0]?.channels
+      expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
+      expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: false })
+      expect(view.result.current.rail?.servers.find((s) => s.id === "srv-scope")).toMatchObject({
+        unread: true,
+        mentions: 1,
       })
+    })
 
-      await act(async () => {
-        await writeCommunityCollectionRows(registry, "attentionScopes", [
-          { scopeId: "th-text", channelId: "th-text", serverId: "srv-scope", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1 },
-          { scopeId: "th-post", channelId: "th-post", serverId: "srv-scope", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
-          { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
-        ], (row) => row.scopeId)
-      })
-      await waitFor(() => {
-        const treeChannels = view.result.current.tree?.categories[0]?.channels
-        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
-        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true, passiveUnread: true })
-      })
+    await act(async () => {
+      await writeCommunityCollectionRows(h.registry, "attentionScopes", [
+        { scopeId: "th-text", channelId: "th-text", serverId: "srv-scope", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1 },
+        { scopeId: "th-post", channelId: "th-post", serverId: "srv-scope", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+        { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+      ], (row) => row.scopeId)
+    })
+    await waitFor(() => {
+      const treeChannels = view.result.current.tree?.categories[0]?.channels
+      expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
+      expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true, passiveUnread: true })
+    })
 
-      await act(async () => {
-        await writeCommunityCollectionRows(registry, "attentionScopes", [
-          { scopeId: "ch-text", channelId: "ch-text", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 10, lastAttentionSeq: null, attentionCount: 0 },
-          { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 4, lastAttentionSeq: null, attentionCount: 0 },
-        ], (row) => row.scopeId)
-      })
-      await waitFor(() => {
-        const treeChannels = view.result.current.tree?.categories[0]?.channels
-        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: true })
-        expect(treeChannels?.[0]?.passiveUnread).toBeUndefined()
-        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true })
-        expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
-      })
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    await act(async () => {
+      await writeCommunityCollectionRows(h.registry, "attentionScopes", [
+        { scopeId: "ch-text", channelId: "ch-text", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 10, lastAttentionSeq: null, attentionCount: 0 },
+        { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 4, lastAttentionSeq: null, attentionCount: 0 },
+      ], (row) => row.scopeId)
+    })
+    await waitFor(() => {
+      const treeChannels = view.result.current.tree?.categories[0]?.channels
+      expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: true })
+      expect(treeChannels?.[0]?.passiveUnread).toBeUndefined()
+      expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true })
+      expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
+    })
   })
 
   it("supports ids===undefined, 0 subscriptions on empty ids, and O(|batch|) isolation in MessageJoinSubscriptionHub", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    const h = await createProjectionHarness()
 
     // 1. Empty window attaches 0 subscriptions on messages or channels
-    const msgSubSpy = vi.spyOn(registry.collections.messages, "subscribeChanges")
-    const chSubSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
-    const emptyView = renderHook(() => useMessageWindowProjection("c1", [], []), { wrapper })
+    const msgSubSpy = vi.spyOn(h.registry.collections.messages, "subscribeChanges")
+    const chSubSpy = vi.spyOn(h.registry.collections.channels, "subscribeChanges")
+    cleanups.push(() => { msgSubSpy.mockRestore(); chSubSpy.mockRestore() })
+    const emptyView = h.renderHook(() => useMessageWindowProjection("c1", [], []))
     expect(emptyView.result.current.canonicalMessages).toEqual([])
     expect(msgSubSpy).not.toHaveBeenCalled()
     expect(chSubSpy).not.toHaveBeenCalled()
     emptyView.unmount()
 
     // 2. ids === undefined reacts to inserts, updates, replies, and child channel attachment
-    const allView = renderHook(() => useCanonicalMessagesById(), { wrapper })
+    const allView = h.renderHook(() => useCanonicalMessagesById())
     let scopedRenders = 0
-    const scopedView = renderHook(() => {
+    const scopedView = h.renderHook(() => {
       scopedRenders += 1
       return useMessageWindowProjection("c1", ["m1"], [])
-    }, { wrapper })
-    try {
-      // Only 1 shared hub subscription per collection across both hooks
-      expect(msgSubSpy).toHaveBeenCalledTimes(1)
-      expect(chSubSpy).toHaveBeenCalledTimes(1)
+    })
+    // Only 1 shared hub subscription per collection across both hooks
+    expect(msgSubSpy).toHaveBeenCalledTimes(1)
+    expect(chSubSpy).toHaveBeenCalledTimes(1)
 
-      await act(async () => {
-        await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-          { id: "m1", seq: 1, type: "chat", content: "first" },
-          { id: "m2", seq: 2, type: "chat", content: "second", replyToId: "m1" },
-        ]))
-      })
-      await waitFor(() => {
-        expect(allView.result.current?.size).toBe(2)
-        expect(allView.result.current?.get("m2")?.replyTo?.text).toBe("first")
-        expect(scopedView.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1"])
-      })
+    await act(async () => {
+      await h.seedMessages("c1", [
+        { id: "m1", seq: 1, type: "chat", content: "first" },
+        { id: "m2", seq: 2, type: "chat", content: "second", replyToId: "m1" },
+      ])
+    })
+    await waitFor(() => {
+      expect(allView.result.current?.size).toBe(2)
+      expect(allView.result.current?.get("m2")?.replyTo?.text).toBe("first")
+      expect(scopedView.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1"])
+    })
 
-      // Unrelated message write m3 does NOT re-render scopedView watching ["m1"]
-      const rendersBeforeUnrelated = scopedRenders
-      await act(async () => {
-        await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-          { id: "m3", seq: 3, type: "chat", content: "unrelated" },
-        ]))
-      })
-      await waitFor(() => expect(allView.result.current?.size).toBe(3))
-      expect(scopedRenders).toBe(rendersBeforeUnrelated)
-    } finally {
-      allView.unmount()
-      scopedView.unmount()
-      msgSubSpy.mockRestore()
-      chSubSpy.mockRestore()
-      await registry.cleanup()
-      client.clear()
-    }
+    // Unrelated message write m3 does NOT re-render scopedView watching ["m1"]
+    const rendersBeforeUnrelated = scopedRenders
+    await act(async () => {
+      await h.seedMessages("c1", [{ id: "m3", seq: 3, type: "chat", content: "unrelated" }])
+    })
+    await waitFor(() => expect(allView.result.current?.size).toBe(3))
+    expect(scopedRenders).toBe(rendersBeforeUnrelated)
   })
 
   it("emits zero stale frames when channelId or ids switch in useJoinedMessageSubscription", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [
       { id: "c1-m1", seq: 1, type: "chat", content: "chan1-msg1" },
       { id: "c1-m2", seq: 2, type: "chat", content: "chan1-msg2" },
-    ]))
-    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
-      { id: "c2-m1", seq: 1, type: "chat", content: "chan2-msg1" },
-    ]))
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    ])
+    await h.seedMessages("c2", [{ id: "c2-m1", seq: 1, type: "chat", content: "chan2-msg1" }])
 
     const frames: Array<{ channelId: string; ids: readonly string[]; gotIds: string[] }> = []
-    const view = renderHook(
+    const view = h.renderHook(
       ({ channelId, ids }: { channelId: string; ids: readonly string[] }) => {
         const res = useMessageWindowProjection(channelId, ids, [])
         frames.push({
@@ -1425,76 +1216,57 @@ describe("community DB projections", () => {
         })
         return res
       },
-      { wrapper, initialProps: { channelId: "c1", ids: ["c1-m1"] as readonly string[] } },
+      { initialProps: { channelId: "c1", ids: ["c1-m1"] as readonly string[] } },
     )
-    try {
-      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1"])
+    expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1"])
 
-      // Switch ids within same channel: must NEVER render stale ["c1-m1"] once ids is ["c1-m1", "c1-m2"]
-      const idsNext = ["c1-m1", "c1-m2"] as const
-      view.rerender({ channelId: "c1", ids: idsNext })
-      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1", "c1-m2"])
+    // Switch ids within same channel: must NEVER render stale ["c1-m1"] once ids is ["c1-m1", "c1-m2"]
+    const idsNext = ["c1-m1", "c1-m2"] as const
+    view.rerender({ channelId: "c1", ids: idsNext })
+    expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1", "c1-m2"])
 
-      // Switch channelId c1 -> c2: must NEVER bleed c1 rows on any render frame
-      const c2Ids = ["c2-m1"] as const
-      view.rerender({ channelId: "c2", ids: c2Ids })
-      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c2-m1"])
+    // Switch channelId c1 -> c2: must NEVER bleed c1 rows on any render frame
+    const c2Ids = ["c2-m1"] as const
+    view.rerender({ channelId: "c2", ids: c2Ids })
+    expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c2-m1"])
 
-      for (const frame of frames) {
-        if (frame.channelId === "c1" && frame.ids === idsNext) {
-          expect(frame.gotIds).toEqual(["c1-m1", "c1-m2"])
-        }
-        if (frame.channelId === "c2") {
-          expect(frame.gotIds).toEqual(["c2-m1"])
-        }
+    for (const frame of frames) {
+      if (frame.channelId === "c1" && frame.ids === idsNext) {
+        expect(frame.gotIds).toEqual(["c1-m1", "c1-m2"])
       }
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
+      if (frame.channelId === "c2") {
+        expect(frame.gotIds).toEqual(["c2-m1"])
+      }
     }
   })
 
   it("ignores ready QueryCache echoes on unrelated writeBatch and seeds child index on cold preload", async () => {
     // Part A: real QueryClient + createCommunityDbRegistry O(|batch|) isolation under writeBatch -> setQueryData
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-      { id: "m-c1", seq: 1, type: "chat", content: "c1 message" },
-    ]))
-    const hub = getMessageJoinSubscriptionHub(registry)
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [{ id: "m-c1", seq: 1, type: "chat", content: "c1 message" }])
+    const hub = getMessageJoinSubscriptionHub(h.registry)
     let c1Notifies = 0
     const handle = hub.subscribe("c1", ["m-c1"], () => { c1Notifies += 1 })
-    const msgGetSpy = vi.spyOn(registry.collections.messages, "get")
-    try {
-      expect(handle.getSnapshot().rows.map((r) => r.message.id)).toEqual(["m-c1"])
-      c1Notifies = 0
-      msgGetSpy.mockClear()
+    const msgGetSpy = vi.spyOn(h.registry.collections.messages, "get")
+    cleanups.push(() => { msgGetSpy.mockRestore(); handle.unsubscribe() })
+    expect(handle.getSnapshot().rows.map((r) => r.message.id)).toEqual(["m-c1"])
+    c1Notifies = 0
+    msgGetSpy.mockClear()
 
-      // Real TanStack writeBatch on unrelated channel c2 (which triggers queryClient.setQueryData) must fire 0 notifications
-      // and perform 0 buildRows("c1", ["m-c1"]) reads for m-c1
-      await ingestMessages(registry, "c2", messageSeedFixture("c2", [
-        { id: "m-c2", seq: 1, type: "chat", content: "unrelated channel message" },
-      ]))
-      await writeCommunityCollectionRows(
-        registry,
-        "channels",
-        [canonicalChannelRow(channelResourceFixture({ id: "c2", serverId: "s1", type: "text", name: "other" }))],
-        (r) => r.id,
-      )
-      expect(c1Notifies).toBe(0)
-      expect(msgGetSpy.mock.calls.filter(([id]) => id === "m-c1")).toHaveLength(0)
-    } finally {
-      msgGetSpy.mockRestore()
-      handle.unsubscribe()
-      await registry.cleanup()
-      client.clear()
-    }
+    // Real TanStack writeBatch on unrelated channel c2 (which triggers queryClient.setQueryData) must fire 0 notifications
+    // and perform 0 buildRows("c1", ["m-c1"]) reads for m-c1
+    await h.seedMessages("c2", [{ id: "m-c2", seq: 1, type: "chat", content: "unrelated channel message" }])
+    await writeCommunityCollectionRows(
+      h.registry,
+      "channels",
+      [canonicalChannelRow(channelResourceFixture({ id: "c2", serverId: "s1", type: "text", name: "other" }))],
+      (r) => r.id,
+    )
+    expect(c1Notifies).toBe(0)
+    expect(msgGetSpy.mock.calls.filter(([id]) => id === "m-c1")).toHaveLength(0)
 
     // Part B: cold preload from already-hydrated QueryCache populates childByParentMsgId when channels transitions to ready
-    const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const coldRegistry = createCommunityDbRegistry(coldClient, "viewer-cold")
+    const cold = await createProjectionHarness({ accountId: "viewer-cold", preload: false })
     const parentMsg = messageSeedFixture("c1", [{ id: "m-parent", seq: 1, type: "chat", content: "forum opener" }])[0]!
     const childThread = canonicalChannelRow(channelResourceFixture({
       id: "th-child",
@@ -1504,67 +1276,54 @@ describe("community DB projections", () => {
       parentChannelId: "c1",
       parentMessageId: "m-parent",
     }))
-    coldClient.setQueryData(communityKeys.communityDbCollection(coldRegistry.scopeId, "messages"), [parentMsg])
-    coldClient.setQueryData(communityKeys.communityDbCollection(coldRegistry.scopeId, "channels"), [childThread])
+    cold.client.setQueryData(communityKeys.communityDbCollection(cold.registry.scopeId, "messages"), [parentMsg])
+    cold.client.setQueryData(communityKeys.communityDbCollection(cold.registry.scopeId, "channels"), [childThread])
 
-    const coldHub = getMessageJoinSubscriptionHub(coldRegistry)
+    const coldHub = getMessageJoinSubscriptionHub(cold.registry)
     const coldHandle = coldHub.subscribe("c1", ["m-parent"], () => {})
-    try {
-      await coldRegistry.preload()
-      const snap = coldHandle.getSnapshot()
-      expect(snap.status).toBe("ready")
-      expect(snap.rows).toHaveLength(1)
-      expect(snap.rows[0]?.child?.id).toBe("th-child")
-    } finally {
-      coldHandle.unsubscribe()
-      await coldRegistry.cleanup()
-      coldClient.clear()
-    }
+    cleanups.push(() => coldHandle.unsubscribe())
+    await cold.registry.preload()
+    const snap = coldHandle.getSnapshot()
+    expect(snap.status).toBe("ready")
+    expect(snap.rows).toHaveLength(1)
+    expect(snap.rows[0]?.child?.id).toBe("th-child")
   })
 
   it("preserves warm QueryCache rows when errored and recovers cleanly via write.ts, and merges warm cache on ids===undefined before ready", async () => {
     // 1. Real error -> write.ts recovery: mounting on an errored collection must NOT wipe warm QueryCache via raw reload(),
     //    and subsequent canonical writes via write.ts transition the collections back to "ready" with updated rows.
-    const errClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     let rejectRestore!: (error: Error) => void
-    const errRegistry = createCommunityDbRegistry(errClient, "viewer-err", {
+    const err = await createProjectionHarness({
+      accountId: "viewer-err",
+      preload: false,
       waitForRestore: new Promise<void>((_resolve, fail) => { rejectRestore = fail }),
     })
     const warmMsg = messageSeedFixture("c1", [{ id: "m1", seq: 1, type: "chat", content: "warm cached" }])[0]!
     const warmCh = canonicalChannelRow(channelResourceFixture({ id: "c1", serverId: "s1", type: "text", name: "general" }))
-    const messagesKey = communityKeys.communityDbCollection(errRegistry.scopeId, "messages")
-    const channelsKey = communityKeys.communityDbCollection(errRegistry.scopeId, "channels")
-    const preloadDone = errRegistry.preload().catch(() => undefined)
+    const messagesKey = communityKeys.communityDbCollection(err.registry.scopeId, "messages")
+    const channelsKey = communityKeys.communityDbCollection(err.registry.scopeId, "channels")
+    const preloadDone = err.registry.preload().catch(() => undefined)
     rejectRestore(new Error("controlled restore failure"))
     await preloadDone
-    expect(errRegistry.collections.messages.status).toBe("error")
-    errClient.setQueryData(messagesKey, [warmMsg])
-    errClient.setQueryData(channelsKey, [warmCh])
-    const errWrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client: errClient }, React.createElement(CommunityDbProvider, { registry: errRegistry }, children))
-    const errView = renderHook(() => useMessageWindowProjection("c1", ["m1"], []), { wrapper: errWrapper })
-    try {
-      await waitFor(() => expect(errView.result.current.status).toBe("error"))
-      // Warm QueryCache must remain intact (not wiped to undefined by raw collection.reload())
-      expect(errClient.getQueryData(messagesKey)).toEqual([warmMsg])
-      expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "warm cached" }])
-      // Recover through write.ts (single-sourced snapshot-protected recovery)
-      const updatedMsg = messageSeedFixture("c1", [{ id: "m1", seq: 1, type: "chat", content: "recovered update" }])[0]!
-      await act(async () => {
-        await writeCommunityCollectionRows(errRegistry, "messages", [updatedMsg], (r) => r.id)
-        await writeCommunityCollectionRows(errRegistry, "channels", [warmCh], (r) => r.id)
-      })
-      await waitFor(() => expect(errView.result.current.status).toBe("ready"))
-      expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "recovered update" }])
-    } finally {
-      errView.unmount()
-      await errRegistry.cleanup()
-      errClient.clear()
-    }
+    expect(err.registry.collections.messages.status).toBe("error")
+    err.client.setQueryData(messagesKey, [warmMsg])
+    err.client.setQueryData(channelsKey, [warmCh])
+    const errView = err.renderHook(() => useMessageWindowProjection("c1", ["m1"], []))
+    await waitFor(() => expect(errView.result.current.status).toBe("error"))
+    // Warm QueryCache must remain intact (not wiped to undefined by raw collection.reload())
+    expect(err.client.getQueryData(messagesKey)).toEqual([warmMsg])
+    expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "warm cached" }])
+    // Recover through write.ts (single-sourced snapshot-protected recovery)
+    const updatedMsg = messageSeedFixture("c1", [{ id: "m1", seq: 1, type: "chat", content: "recovered update" }])[0]!
+    await act(async () => {
+      await writeCommunityCollectionRows(err.registry, "messages", [updatedMsg], (r) => r.id)
+      await writeCommunityCollectionRows(err.registry, "channels", [warmCh], (r) => r.id)
+    })
+    await waitFor(() => expect(errView.result.current.status).toBe("ready"))
+    expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "recovered update" }])
 
     // 2. ids === undefined before ready: a single pre-written row in messages must NOT mask warm QueryCache rows.
-    const warmClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const warmRegistry = createCommunityDbRegistry(warmClient, "viewer-warm-merge")
+    const warm = await createProjectionHarness({ accountId: "viewer-warm-merge", preload: false })
     const warmRows = messageSeedFixture("c1", [
       { id: "m-warm-1", seq: 1, type: "chat", content: "warm one" },
       { id: "m-warm-2", seq: 2, type: "chat", content: "warm two" },
@@ -1572,76 +1331,55 @@ describe("community DB projections", () => {
     const preWritten = messageSeedFixture("c1", [
       { id: "m-pre-3", seq: 3, type: "chat", content: "pre-written three" },
     ])[0]!
-    warmClient.setQueryData(communityKeys.communityDbCollection(warmRegistry.scopeId, "messages"), warmRows)
+    warm.client.setQueryData(communityKeys.communityDbCollection(warm.registry.scopeId, "messages"), warmRows)
     const fakeCol = new Map([[preWritten.id, preWritten]])
-    const origStatus = Object.getOwnPropertyDescriptor(warmRegistry.collections.messages, "status")
-    const origSize = Object.getOwnPropertyDescriptor(warmRegistry.collections.messages, "size")
-    const origValues = warmRegistry.collections.messages.values.bind(warmRegistry.collections.messages)
-    Object.defineProperty(warmRegistry.collections.messages, "status", { configurable: true, get: () => "loading" })
-    Object.defineProperty(warmRegistry.collections.messages, "size", { configurable: true, get: () => fakeCol.size })
-    warmRegistry.collections.messages.values = () => fakeCol.values()
-    const warmHub = getMessageJoinSubscriptionHub(warmRegistry)
+    const origStatus = Object.getOwnPropertyDescriptor(warm.registry.collections.messages, "status")
+    const origSize = Object.getOwnPropertyDescriptor(warm.registry.collections.messages, "size")
+    const origValues = warm.registry.collections.messages.values.bind(warm.registry.collections.messages)
+    Object.defineProperty(warm.registry.collections.messages, "status", { configurable: true, get: () => "loading" })
+    Object.defineProperty(warm.registry.collections.messages, "size", { configurable: true, get: () => fakeCol.size })
+    warm.registry.collections.messages.values = () => fakeCol.values()
+    cleanups.push(() => {
+      warm.registry.collections.messages.values = origValues
+      if (origStatus) Object.defineProperty(warm.registry.collections.messages, "status", origStatus)
+      else delete (warm.registry.collections.messages as { status?: unknown }).status
+      if (origSize) Object.defineProperty(warm.registry.collections.messages, "size", origSize)
+      else delete (warm.registry.collections.messages as { size?: unknown }).size
+    })
+    const warmHub = getMessageJoinSubscriptionHub(warm.registry)
     const snapA = warmHub.getSnapshot("c1\0*", "c1", undefined)
     const snapB = warmHub.getSnapshot("c1\0*", "c1", undefined)
-    try {
-      expect(snapA.rows.map((r) => r.message.id).sort()).toEqual(["m-pre-3", "m-warm-1", "m-warm-2"])
-      expect(snapB).toBe(snapA)
-    } finally {
-      warmRegistry.collections.messages.values = origValues
-      if (origStatus) Object.defineProperty(warmRegistry.collections.messages, "status", origStatus)
-      else delete (warmRegistry.collections.messages as { status?: unknown }).status
-      if (origSize) Object.defineProperty(warmRegistry.collections.messages, "size", origSize)
-      else delete (warmRegistry.collections.messages as { size?: unknown }).size
-      await warmRegistry.cleanup()
-      warmClient.clear()
-    }
+    expect(snapA.rows.map((r) => r.message.id).sort()).toEqual(["m-pre-3", "m-warm-1", "m-warm-2"])
+    expect(snapB).toBe(snapA)
   })
 
   it("reveals a warm channel directory at first subscription without waiting for another write", async () => {
-    const source = new QueryClient()
-    const seed = createCommunityDbRegistry(source, "viewer")
-    await seed.preload()
-    ingestServerDetail(seed, serverDirectoryFixture({ id: "s1", name: "Server", categories: [
+    const seed = await createProjectionHarness()
+    ingestServerDetail(seed.registry, serverDirectoryFixture({ id: "s1", name: "Server", categories: [
       { id: "cat", name: "Channels", channels: [
         { id: "large", name: "Large", active: false, unread: false },
         { id: "beta", name: "Beta", active: false, unread: false },
       ] },
     ] }))
-    const client = new QueryClient()
-    for (const [key, value] of source.getQueriesData({})) {
-      if (value !== undefined) client.setQueryData(key, value)
+    const h = await createProjectionHarness({ preload: false })
+    for (const [key, value] of seed.client.getQueriesData({})) {
+      if (value !== undefined) h.client.setQueryData(key, value)
     }
-    await seed.cleanup()
-    source.clear()
-    const registry = createCommunityDbRegistry(client, "viewer")
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const view = renderHook(() => useServerTreeProjection("s1"), { wrapper })
-    try {
-      await waitFor(() => expect(registry.collections.channels.status).toBe("ready"))
-      expect(registry.collections.channels.base.get("beta")?.name).toBe("Beta")
-      await waitFor(() => expect(view.result.current?.categories[0]?.channels.map(row => row.id)).toEqual(["large", "beta"]))
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    const view = h.renderHook(() => useServerTreeProjection("s1"))
+    await waitFor(() => expect(h.registry.collections.channels.status).toBe("ready"))
+    expect(h.registry.collections.channels.base.get("beta")?.name).toBe("Beta")
+    await waitFor(() => expect(view.result.current?.categories[0]?.channels.map(row => row.id)).toEqual(["large", "beta"]))
   })
 
   it("keeps structural text-channel projections render-silent on lastMessageAt-only patches while preserving canonical lastMessageAt and thread reactivity", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(queryClient, "viewer-structural")
-    await registry.preload()
-    ingestServers(registry, serverRailResponseFixture({
-      servers: [{ id: "s1", name: "Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer-structural" }],
-    }, "viewer-structural"))
-    ingestServerDetail(registry, serverDirectoryFixture({
+    const h = await createProjectionHarness({ accountId: "viewer-structural" })
+    h.seedServers([{ id: "s1", name: "Server" }])
+    ingestServerDetail(h.registry, serverDirectoryFixture({
       id: "s1",
       name: "Server",
       categories: [{ id: "cat1", name: "General", channels: [{ id: "c1", name: "general", active: false, unread: false }] }],
     }))
-    await registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
+    await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
       id: "t1",
       serverId: "s1",
       categoryId: null,
@@ -1652,80 +1390,66 @@ describe("community DB projections", () => {
       lastMessageAt: "2026-12-16T00:00:00.000Z",
     })))
 
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
     let textRenders = 0
     let threadRenders = 0
-    const textView = renderHook(() => {
+    const textView = h.renderHook(() => {
       textRenders += 1
       return {
         tree: useServerTreeProjection("s1"),
         route: useRouteChannelProjection("c1"),
         dir: useChannelRefDirectoryProjection(),
       }
-    }, { wrapper })
-    const threadView = renderHook(() => {
+    })
+    const threadView = h.renderHook(() => {
       threadRenders += 1
       return useRouteChannelProjection("t1")
-    }, { wrapper })
+    })
 
-    try {
-      await waitFor(() => expect(textView.result.current.tree?.id).toBe("s1"))
-      const beforeTree = textView.result.current.tree
-      const beforeRoute = textView.result.current.route
-      const beforeDir = textView.result.current.dir
-      const beforeTextRenders = textRenders
-      const beforeThreadRenders = threadRenders
+    await waitFor(() => expect(textView.result.current.tree?.id).toBe("s1"))
+    const beforeTree = textView.result.current.tree
+    const beforeRoute = textView.result.current.route
+    const beforeDir = textView.result.current.dir
+    const beforeTextRenders = textRenders
+    const beforeThreadRenders = threadRenders
 
-      await act(async () => {
-        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-          ...registry.collections.channels.get("c1")!,
-          lastMessageAt: "2026-12-16T00:01:00.000Z",
-        }))
-      })
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+        ...h.registry.collections.channels.get("c1")!,
+        lastMessageAt: "2026-12-16T00:01:00.000Z",
+      }))
+    })
 
-      expect(registry.collections.channels.get("c1")?.lastMessageAt).toBe("2026-12-16T00:01:00.000Z")
-      expect(textRenders).toBe(beforeTextRenders)
-      expect(textView.result.current.tree).toBe(beforeTree)
-      expect(textView.result.current.route).toBe(beforeRoute)
-      expect(textView.result.current.dir).toBe(beforeDir)
+    expect(h.registry.collections.channels.get("c1")?.lastMessageAt).toBe("2026-12-16T00:01:00.000Z")
+    expect(textRenders).toBe(beforeTextRenders)
+    expect(textView.result.current.tree).toBe(beforeTree)
+    expect(textView.result.current.route).toBe(beforeRoute)
+    expect(textView.result.current.dir).toBe(beforeDir)
 
-      // Non-volatile structural edits (e.g. rename) still propagate immediately.
-      await act(async () => {
-        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-          ...registry.collections.channels.get("c1")!,
-          name: "announcements",
-        }))
-      })
-      await waitFor(() => expect(textView.result.current.route?.name).toBe("announcements"))
-      expect(textView.result.current.tree?.categories[0]?.channels[0]?.name).toBe("announcements")
-      expect(textView.result.current.dir?.[0]?.channels[0]?.name).toBe("announcements")
+    // Non-volatile structural edits (e.g. rename) still propagate immediately.
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+        ...h.registry.collections.channels.get("c1")!,
+        name: "announcements",
+      }))
+    })
+    await waitFor(() => expect(textView.result.current.route?.name).toBe("announcements"))
+    expect(textView.result.current.tree?.categories[0]?.channels[0]?.name).toBe("announcements")
+    expect(textView.result.current.dir?.[0]?.channels[0]?.name).toBe("announcements")
 
-      // Thread lastMessageAt remains reactive for thread/forum activity views.
-      await act(async () => {
-        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-          ...registry.collections.channels.get("t1")!,
-          lastMessageAt: "2026-12-16T00:02:00.000Z",
-        }))
-      })
-      await waitFor(() => expect(threadView.result.current?.lastMessageAt).toBe("2026-12-16T00:02:00.000Z"))
-      expect(threadRenders).toBeGreaterThan(beforeThreadRenders)
-    } finally {
-      textView.unmount()
-      threadView.unmount()
-      await registry.cleanup()
-      queryClient.clear()
-    }
+    // Thread lastMessageAt remains reactive for thread/forum activity views.
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+        ...h.registry.collections.channels.get("t1")!,
+        lastMessageAt: "2026-12-16T00:02:00.000Z",
+      }))
+    })
+    await waitFor(() => expect(threadView.result.current?.lastMessageAt).toBe("2026-12-16T00:02:00.000Z"))
+    expect(threadRenders).toBeGreaterThan(beforeThreadRenders)
   })
 
   it("short-circuits text/forum lastMessageAt in ChannelStructuralHub without skipping same-batch structural updates or DM lastMessageAt", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    await registry.preload()
-    ingestServerDetail(registry, serverDirectoryFixture({
+    const h = await createProjectionHarness()
+    ingestServerDetail(h.registry, serverDirectoryFixture({
       id: "s1",
       name: "Server",
       categories: [{
@@ -1737,7 +1461,7 @@ describe("community DB projections", () => {
         ],
       }],
     }))
-    await registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
+    await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
       id: "dm-1",
       serverId: null,
       categoryId: null,
@@ -1746,208 +1470,157 @@ describe("community DB projections", () => {
       lastMessageAt: "2026-12-16T00:00:00.000Z",
     })))
 
-    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      React.createElement(CommunityDbProvider, { registry }, children),
-    )
-    const view = renderHook(() => ({
+    const view = h.renderHook(() => ({
       tree: useServerTreeProjection("s1"),
       text: useRouteChannelProjection("c-text"),
       other: useRouteChannelProjection("c-other"),
       dm: useRouteChannelProjection("dm-1"),
-    }), { wrapper })
+    }))
 
-    try {
-      await waitFor(() => expect(view.result.current.tree?.id).toBe("s1"))
-      const valuesSpy = vi.spyOn(registry.collections.channels, "values")
-      valuesSpy.mockClear()
+    await waitFor(() => expect(view.result.current.tree?.id).toBe("s1"))
+    const valuesSpy = vi.spyOn(h.registry.collections.channels, "values")
+    cleanups.push(() => valuesSpy.mockRestore())
+    valuesSpy.mockClear()
 
-      // Single text channel lastMessageAt update must skip readAllChannels completely.
-      await act(async () => {
-        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-          ...registry.collections.channels.get("c-text")!,
-          lastMessageAt: "2026-12-16T00:01:00.000Z",
+    // Single text channel lastMessageAt update must skip readAllChannels completely.
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+        ...h.registry.collections.channels.get("c-text")!,
+        lastMessageAt: "2026-12-16T00:01:00.000Z",
+      }))
+    })
+    expect(valuesSpy).not.toHaveBeenCalled()
+
+    // Mixed batch: text lastMessageAt first + structural rename second -> must continue batch, never return early.
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeBatch(() => {
+        h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...h.registry.collections.channels.get("c-text")!,
+          lastMessageAt: "2026-12-16T00:02:00.000Z",
+        }))
+        h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...h.registry.collections.channels.get("c-other")!,
+          name: "renamed-in-same-batch",
         }))
       })
-      expect(valuesSpy).not.toHaveBeenCalled()
+    })
+    await waitFor(() => expect(view.result.current.other?.name).toBe("renamed-in-same-batch"))
 
-      // Mixed batch: text lastMessageAt first + structural rename second -> must continue batch, never return early.
-      await act(async () => {
-        await registry.collections.channels.utils.writeBatch(() => {
-          registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-            ...registry.collections.channels.get("c-text")!,
-            lastMessageAt: "2026-12-16T00:02:00.000Z",
-          }))
-          registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-            ...registry.collections.channels.get("c-other")!,
-            name: "renamed-in-same-batch",
-          }))
-        })
-      })
-      await waitFor(() => expect(view.result.current.other?.name).toBe("renamed-in-same-batch"))
-
-      // DM lastMessageAt updates must still notify route projection.
-      await act(async () => {
-        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
-          ...registry.collections.channels.get("dm-1")!,
-          lastMessageAt: "2026-12-16T00:03:00.000Z",
-        }))
-      })
-      await waitFor(() => expect(view.result.current.dm?.lastMessageAt).toBe("2026-12-16T00:03:00.000Z"))
-      valuesSpy.mockRestore()
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      queryClient.clear()
-    }
+    // DM lastMessageAt updates must still notify route projection.
+    await act(async () => {
+      await h.registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+        ...h.registry.collections.channels.get("dm-1")!,
+        lastMessageAt: "2026-12-16T00:03:00.000Z",
+      }))
+    })
+    await waitFor(() => expect(view.result.current.dm?.lastMessageAt).toBe("2026-12-16T00:03:00.000Z"))
   })
 
   it("updates MessageJoinSubscriptionHub incrementally on tail append without re-reading unchanged prefix messages", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [
       { id: "m1", seq: 1, type: "chat", content: "one" },
       { id: "m2", seq: 2, type: "chat", content: "two" },
       { id: "m3", seq: 3, type: "chat", content: "three" },
-    ]))
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    ])
 
-    const view = renderHook(
+    const view = h.renderHook(
       ({ ids }: { ids: readonly string[] }) => useMessageWindowProjection("c1", ids, []),
-      { wrapper, initialProps: { ids: ["m1", "m2", "m3"] as readonly string[] } },
+      { initialProps: { ids: ["m1", "m2", "m3"] as readonly string[] } },
     )
-    try {
-      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3"])
+    expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3"])
 
-      await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-        { id: "m4", seq: 4, type: "chat", content: "four" },
-      ]))
-      const msgGetSpy = vi.spyOn(registry.collections.messages, "get")
-      msgGetSpy.mockClear()
+    await h.seedMessages("c1", [{ id: "m4", seq: 4, type: "chat", content: "four" }])
+    const msgGetSpy = vi.spyOn(h.registry.collections.messages, "get")
+    cleanups.push(() => msgGetSpy.mockRestore())
+    msgGetSpy.mockClear()
 
-      view.rerender({ ids: ["m1", "m2", "m3", "m4"] })
-      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
+    view.rerender({ ids: ["m1", "m2", "m3", "m4"] })
+    expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
 
-      const readIds = msgGetSpy.mock.calls.map(([id]) => id)
-      expect(readIds).toContain("m4")
-      expect(readIds).not.toContain("m1")
-      expect(readIds).not.toContain("m2")
-      expect(readIds).not.toContain("m3")
-      msgGetSpy.mockRestore()
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    const readIds = msgGetSpy.mock.calls.map(([id]) => id)
+    expect(readIds).toContain("m4")
+    expect(readIds).not.toContain("m1")
+    expect(readIds).not.toContain("m2")
+    expect(readIds).not.toContain("m3")
   })
 
   it("does not drop a DB mutation that occurs between initial render and passive subscribe", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-      { id: "m1", seq: 1, type: "chat", content: "v1" },
-    ]))
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "v1" }])
 
-    const hub = getMessageJoinSubscriptionHub(registry)
+    const hub = getMessageJoinSubscriptionHub(h.registry)
     const managed = hub.createManagedSubscription()
     const rendered = managed.getSnapshot("c1", ["m1"])
     expect(rendered.rows.map((r) => r.message.content)).toEqual(["v1"])
     managed.sync("c1", ["m1"])
 
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-      { id: "m1", seq: 1, type: "chat", content: "v2-after-render" },
-    ]))
+    await h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "v2-after-render" }])
 
     const unsubscribe = managed.subscribe(() => {})
-    try {
-      const afterSub = managed.getSnapshot("c1", ["m1"])
-      expect(Object.is(rendered, afterSub)).toBe(false)
-      expect(afterSub.rows.map((r) => r.message.content)).toEqual(["v2-after-render"])
-    } finally {
-      unsubscribe()
-    }
+    cleanups.push(() => unsubscribe())
+    const afterSub = managed.getSnapshot("c1", ["m1"])
+    expect(Object.is(rendered, afterSub)).toBe(false)
+    expect(afterSub.rows.map((r) => r.message.content)).toEqual(["v2-after-render"])
 
     // Also prove through real React mount -> layout-phase DB mutation -> passive useSyncExternalStore subscribe.
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-      { id: "m1", seq: 1, type: "chat", content: "mount-v1" },
-    ]))
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    await h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "mount-v1" }])
     let mutatedOnMount = false
-    const view = renderHook(() => {
+    const view = h.renderHook(() => {
       const result = useMessageWindowProjection("c1", ["m1"], [])
       React.useLayoutEffect(() => {
         if (mutatedOnMount) return
         mutatedOnMount = true
-        void ingestMessages(registry, "c1", messageSeedFixture("c1", [
-          { id: "m1", seq: 1, type: "chat", content: "mount-v2-after-render" },
-        ]))
+        void h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "mount-v2-after-render" }])
       }, [])
       return result
-    }, { wrapper })
-    try {
-      await waitFor(() => {
-        expect(view.result.current.canonicalMessages?.map((m) => m.content)).toEqual(["mount-v2-after-render"])
-      })
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    })
+    await waitFor(() => {
+      expect(view.result.current.canonicalMessages?.map((m) => m.content)).toEqual(["mount-v2-after-render"])
+    })
   })
 
   it("does not drop mutations to existing or appended messages between tail-append render and layout sync", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [
       { id: "m1", seq: 1, type: "chat", content: "m1-a" },
       { id: "m2", seq: 2, type: "chat", content: "m2-v1" },
-    ]))
+    ])
 
     // Direct managed subscription sequence: active sub -> render tail-append -> mutate both -> sync.
-    const hub = getMessageJoinSubscriptionHub(registry)
+    const hub = getMessageJoinSubscriptionHub(h.registry)
     const managed = hub.createManagedSubscription()
     managed.sync("c1", ["m1"])
     const unsubscribe = managed.subscribe(() => {})
-    try {
-      const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
-      expect(renderedTail.rows.map((r) => r.message.content)).toEqual(["m1-a", "m2-v1"])
+    cleanups.push(() => unsubscribe())
+    const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
+    expect(renderedTail.rows.map((r) => r.message.content)).toEqual(["m1-a", "m2-v1"])
 
-      await ingestMessages(registry, "c1", messageSeedFixture("c1", [
-        { id: "m1", seq: 1, type: "chat", content: "m1-b" },
-        { id: "m2", seq: 2, type: "chat", content: "m2-v2" },
-      ]))
+    await h.seedMessages("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "m1-b" },
+      { id: "m2", seq: 2, type: "chat", content: "m2-v2" },
+    ])
 
-      managed.sync("c1", ["m1", "m2"])
-      const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
-      expect(Object.is(renderedTail, afterSync)).toBe(false)
-      expect(afterSync.rows.map((r) => r.message.content)).toEqual(["m1-b", "m2-v2"])
-    } finally {
-      unsubscribe()
-    }
+    managed.sync("c1", ["m1", "m2"])
+    const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
+    expect(Object.is(renderedTail, afterSync)).toBe(false)
+    expect(afterSync.rows.map((r) => r.message.content)).toEqual(["m1-b", "m2-v2"])
 
     // Real React sequence: child layout effect mutates both m1 and newly appended m2 before parent sync runs.
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    await h.seedMessages("c1", [
       { id: "m1", seq: 1, type: "chat", content: "react-m1-a" },
       { id: "m2", seq: 2, type: "chat", content: "react-m2-v1" },
-    ]))
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    ])
     let latestContents: string[] = []
     let mutatedOnTail = false
     function MutatorChild({ ids }: { ids: readonly string[] }) {
       React.useLayoutEffect(() => {
         if (ids.length === 2 && !mutatedOnTail) {
           mutatedOnTail = true
-          void ingestMessages(registry, "c1", messageSeedFixture("c1", [
+          void h.seedMessages("c1", [
             { id: "m1", seq: 1, type: "chat", content: "react-m1-b" },
             { id: "m2", seq: 2, type: "chat", content: "react-m2-v2" },
-          ]))
+          ])
         }
       }, [ids])
       return null
@@ -1961,61 +1634,42 @@ describe("community DB projections", () => {
       return React.createElement(MutatorChild, { ids })
     }
 
-    const view = render(React.createElement(Parent, { ids: ["m1"] }), { wrapper })
-    try {
-      expect(latestContents).toEqual(["react-m1-a"])
-      view.rerender(React.createElement(Parent, { ids: ["m1", "m2"] }))
-      await waitFor(() => {
-        expect(latestContents).toEqual(["react-m1-b", "react-m2-v2"])
-      })
-    } finally {
-      view.unmount()
-      await registry.cleanup()
-      client.clear()
-    }
+    const view = h.render(React.createElement(Parent, { ids: ["m1"] }))
+    expect(latestContents).toEqual(["react-m1-a"])
+    view.rerender(React.createElement(Parent, { ids: ["m1", "m2"] }))
+    await waitFor(() => {
+      expect(latestContents).toEqual(["react-m1-b", "react-m2-v2"])
+    })
   })
 
   it("preserves preview snapshot identity across unrelated-channel mutations between render and subscribe or sync", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "viewer")
-    await registry.preload()
-    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+    const h = await createProjectionHarness()
+    await h.seedMessages("c1", [
       { id: "m1", seq: 1, type: "chat", content: "c1-one" },
       { id: "m2", seq: 2, type: "chat", content: "c1-two" },
-    ]))
-    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
-      { id: "u1", seq: 1, type: "chat", content: "c2-initial" },
-    ]))
+    ])
+    await h.seedMessages("c2", [{ id: "u1", seq: 1, type: "chat", content: "c2-initial" }])
 
-    const hub = getMessageJoinSubscriptionHub(registry)
+    const hub = getMessageJoinSubscriptionHub(h.registry)
     const managed = hub.createManagedSubscription()
 
     // 1. Unrelated mutation between initial getSnapshot and subscribe -> Object.is preserved.
     const renderedInitial = managed.getSnapshot("c1", ["m1"])
     managed.sync("c1", ["m1"])
-    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
-      { id: "u1", seq: 1, type: "chat", content: "c2-before-subscribe" },
-    ]))
+    await h.seedMessages("c2", [{ id: "u1", seq: 1, type: "chat", content: "c2-before-subscribe" }])
     let notifies = 0
     const unsubscribe = managed.subscribe(() => { notifies += 1 })
-    try {
-      const afterSub = managed.getSnapshot("c1", ["m1"])
-      expect(Object.is(renderedInitial, afterSub)).toBe(true)
-      expect(notifies).toBe(0)
+    cleanups.push(() => unsubscribe())
+    const afterSub = managed.getSnapshot("c1", ["m1"])
+    expect(Object.is(renderedInitial, afterSub)).toBe(true)
+    expect(notifies).toBe(0)
 
-      // 2. Unrelated mutation between tail-append getSnapshot and sync -> Object.is preserved.
-      const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
-      await ingestMessages(registry, "c2", messageSeedFixture("c2", [
-        { id: "u1", seq: 1, type: "chat", content: "c2-before-sync" },
-      ]))
-      managed.sync("c1", ["m1", "m2"])
-      const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
-      expect(Object.is(renderedTail, afterSync)).toBe(true)
-      expect(notifies).toBe(0)
-    } finally {
-      unsubscribe()
-      await registry.cleanup()
-      client.clear()
-    }
+    // 2. Unrelated mutation between tail-append getSnapshot and sync -> Object.is preserved.
+    const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
+    await h.seedMessages("c2", [{ id: "u1", seq: 1, type: "chat", content: "c2-before-sync" }])
+    managed.sync("c1", ["m1", "m2"])
+    const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
+    expect(Object.is(renderedTail, afterSync)).toBe(true)
+    expect(notifies).toBe(0)
   })
 })

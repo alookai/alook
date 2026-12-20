@@ -107,6 +107,9 @@ export async function dispatchMachineCommandRoute(
     debugMessage?: string
     resolveErrorLog: string
     forwardError: string
+    gated?: boolean
+    invalidJsonError?: string
+    invalidPayloadError?: string
     parseFrame: (payload: unknown) => Record<string, unknown> | null
   },
 ): Promise<Response | null> {
@@ -122,12 +125,14 @@ export async function dispatchMachineCommandRoute(
   try {
     payload = await request.json()
   } catch {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
+    return Response.json({ error: spec.invalidJsonError ?? "invalid payload" }, { status: 400 })
   }
   const frame = spec.parseFrame(payload)
-  if (!frame) return Response.json({ error: "invalid payload" }, { status: 400 })
+  if (!frame) return Response.json({ error: spec.invalidPayloadError ?? "invalid payload" }, { status: 400 })
 
-  const outcome = await forwardMachineCommand(env, machineId, spec.destination, JSON.stringify(frame))
+  const outcome = await forwardMachineCommand(env, machineId, spec.destination, JSON.stringify(frame), {
+    gated: spec.gated,
+  })
   if (outcome.kind === "resolution-failed") {
     reqLog.error(spec.resolveErrorLog, { err: outcome.cause })
     return Response.json({ error: "failed to resolve machine" }, { status: 503 })
@@ -135,7 +140,7 @@ export async function dispatchMachineCommandRoute(
   if (outcome.kind === "forward-failed") {
     return Response.json({ error: spec.forwardError }, { status: 503 })
   }
-  return Response.json({ sent: outcome.sent })
+  return Response.json(spec.gated ? { sent: outcome.sent, unsupported: outcome.unsupported } : { sent: outcome.sent })
 }
 
 export async function fanOutStrictGatedMachineCommand(

@@ -22,13 +22,7 @@ import {
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
-import { parseJsonBody } from "../route-helpers"
-
-function formatZodIssues(
-  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
-): string[] {
-  return issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`)
-}
+import { parseValidatedJsonBody } from "../route-helpers"
 
 export const botsWebhookRoutes = new Hono<AppEnv>()
   .get("/:id/webhooks", requireCommunityActor(), async (c) => {
@@ -69,15 +63,8 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     if (!bot) return c.json({ error: "bot not found" }, 404)
 
-    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw)
-    if (jsonErr) return jsonErr
-    const parsed = BotWebhookCreateSchema.safeParse(rawBody)
-    if (!parsed.success) {
-      return c.json(
-        { error: "validation error", details: formatZodIssues(parsed.error.issues) },
-        400,
-      )
-    }
+    const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotWebhookCreateSchema)
+    if (bodyErr) return bodyErr
 
     const result = await executeCreateBotWebhook(
       c.env,
@@ -85,7 +72,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       c.req.raw,
       authUser.userId,
       { id: bot.id, machineId: bot.machineId ?? null },
-      parsed.data,
+      data,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -107,15 +94,8 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     if (!bot) return c.json({ error: "webhook not found" }, 404)
 
-    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw)
-    if (jsonErr) return jsonErr
-    const parsed = BotWebhookUpdateSchema.safeParse(rawBody)
-    if (!parsed.success) {
-      return c.json(
-        { error: "validation error", details: formatZodIssues(parsed.error.issues) },
-        400,
-      )
-    }
+    const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotWebhookUpdateSchema)
+    if (bodyErr) return bodyErr
 
     const result = await executeUpdateBotWebhook(
       c.env,
@@ -124,7 +104,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       authUser.userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
-      parsed.data,
+      data,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -172,15 +152,8 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     if (!bot) return c.json({ error: "bot not found" }, 404)
 
-    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw)
-    if (jsonErr) return jsonErr
-    const parsed = BotImAllowSenderRequestSchema.safeParse(rawBody)
-    if (!parsed.success) {
-      return c.json(
-        { error: "validation error", details: formatZodIssues(parsed.error.issues) },
-        400,
-      )
-    }
+    const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotImAllowSenderRequestSchema)
+    if (bodyErr) return bodyErr
 
     const result = await executeAllowBotImSender(
       c.env,
@@ -188,7 +161,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       authUser.userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
-      parsed.data.senderId,
+      data.senderId,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 

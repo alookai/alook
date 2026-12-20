@@ -38,44 +38,23 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
 }
 
 export async function handleMachineRuntimeUpdate(context: RouterContext): Promise<Response | null> {
-  const route = context.url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-runtime-update$/)
-  if (!route || context.request.method !== "POST") return null
-
-  const machineId = decodePathSegment(route[1])
-  if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
-  let raw: unknown
-  try {
-    raw = await context.request.json()
-  } catch {
-    return Response.json({ error: "invalid json" }, { status: 400 })
-  }
-  const parsed = MachineUpdateRuntimeCommandSchema.safeParse(
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? { type: "machine:update_runtime", ...(raw as Record<string, unknown>) }
-      : null,
-  )
-  if (!parsed.success) {
-    return Response.json({ error: "invalid runtime update payload" }, { status: 400 })
-  }
-  const outcome = await forwardMachineCommand(
-    context.env,
-    machineId,
-    "/runtime-update",
-    JSON.stringify(parsed.data),
-    { gated: true },
-  )
-  if (outcome.kind === "resolution-failed") {
-    context.log.error("failed to resolve machine doNames for runtime update", {
-      traceId: context.traceId,
-      machineId,
-      err: outcome.cause,
-    })
-    return Response.json({ error: "failed to resolve machine" }, { status: 503 })
-  }
-  if (outcome.kind === "forward-failed") {
-    return Response.json({ error: "failed to forward runtime update" }, { status: 503 })
-  }
-  return Response.json({ sent: outcome.sent, unsupported: outcome.unsupported })
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-runtime-update$/,
+    destination: "/runtime-update",
+    gated: true,
+    invalidJsonError: "invalid json",
+    invalidPayloadError: "invalid runtime update payload",
+    resolveErrorLog: "failed to resolve machine doNames for runtime update",
+    forwardError: "failed to forward runtime update",
+    parseFrame: (raw) => {
+      const parsed = MachineUpdateRuntimeCommandSchema.safeParse(
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? { type: "machine:update_runtime", ...(raw as Record<string, unknown>) }
+          : null,
+      )
+      return parsed.success ? (parsed.data as unknown as Record<string, unknown>) : null
+    },
+  })
 }
 
 export async function handleMachineReset(context: RouterContext): Promise<Response | null> {

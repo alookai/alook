@@ -1,8 +1,8 @@
-import { createHmac } from "node:crypto"
 import { BUILTIN_MEMES, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { groupAttachments } from "../services/member-dto"
 import type { ApiEnv } from "../types"
+import { makeExecutionCtx, makeSignedSessionCookie } from "./route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockCheckRateLimit = vi.fn()
@@ -77,10 +77,7 @@ import { createCommunityMessage } from "../services/message-create"
 
 const SECRET = "memes-route-test-secret"
 
-function humanCookie(token = "human_tok"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
+const humanCookie = (token = "human_tok") => makeSignedSessionCookie(SECRET, token)
 
 function makeAnimatedWebp(width = 160, height = 120): Uint8Array {
   const bytes = new Uint8Array(30)
@@ -128,18 +125,7 @@ function makeEnv(): ApiEnv {
   } as ApiEnv
 }
 
-function makeCtx() {
-  const pending: Promise<unknown>[] = []
-  return {
-    ctx: {
-      waitUntil: (promise: Promise<unknown>) => {
-        pending.push(promise)
-      },
-      passThroughOnException: () => undefined,
-    } as unknown as ExecutionContext,
-    flush: () => Promise.all(pending),
-  }
-}
+const makeCtx = makeExecutionCtx
 
 function baseHeaders(extra: Record<string, string> = {}) {
   return {

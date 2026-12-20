@@ -1,22 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  createRouterTestContext,
-  loadRouter,
-  getSharedMocks,
-  type RouterHandler,
-  type RouterTestContext,
-} from "./test-harness"
+import { describe, expect, it, vi } from "vitest"
+import { getRouterSharedMocks, useRouterSuite } from "../__mocks__/router-suite-helper"
 
-const sharedMocks = getSharedMocks()
-const mockHashCredential = sharedMocks.hashCredential
-const mockDoNameFromHash = sharedMocks.doNameFromHash
-const mockGetActiveDoNamesForMachine = sharedMocks.getActiveDoNamesForMachine
-const loggerMocks = {
-  child: sharedMocks.loggerChild,
-  debug: sharedMocks.loggerDebug,
-  info: sharedMocks.loggerInfo,
-  warn: sharedMocks.loggerWarn,
-}
+const { shared: sharedMocks, loggerMocks, mockHashCredential, mockDoNameFromHash, mockGetActiveDoNamesForMachine } = getRouterSharedMocks()
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -27,31 +12,7 @@ function deferred<T>() {
 }
 
 describe("ws-do router", () => {
-  let handler: RouterHandler
-  let doMock: RouterTestContext["doMock"]
-  let rateLimitMock: RouterTestContext["rateLimitMock"]
-  let env: RouterTestContext["env"]
-
-  beforeEach(async () => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    const context = createRouterTestContext()
-    doMock = context.doMock
-    rateLimitMock = context.rateLimitMock
-    env = context.env
-    handler = await loadRouter()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.restoreAllMocks()
-    vi.clearAllMocks()
-    vi.resetModules()
-    doMock = undefined as unknown as RouterTestContext["doMock"]
-    rateLimitMock = undefined as unknown as RouterTestContext["rateLimitMock"]
-    env = undefined as unknown as RouterTestContext["env"]
-    handler = undefined as unknown as RouterHandler
-  })
+  const suite = useRouterSuite()
 
   describe("POST /presence/users", () => {
     it("empty ids array short-circuits and performs zero DO fetches", async () => {
@@ -61,13 +22,13 @@ describe("ws-do router", () => {
         body: JSON.stringify({ ids: [] }),
       })
 
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ online: [], offline: [] })
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.get).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.get).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
       expect(loggerMocks.info).toHaveBeenCalledWith(
         "bulk_presence_check_complete",
         expect.objectContaining({
@@ -93,9 +54,9 @@ describe("ws-do router", () => {
     })
 
     it("returns only online ids from mixed responses", async () => {
-      doMock.stubFetch.mockImplementation((req: Request) => {
+      suite.doMock.stubFetch.mockImplementation((req: Request) => {
         // Round-robin: we can't tell which id -- rely on call order.
-        const idx = doMock.stubFetch.mock.calls.length - 1
+        const idx = suite.doMock.stubFetch.mock.calls.length - 1
         const online = idx % 2 === 0 // u1 online, u2 offline, u3 online
         return Promise.resolve(new Response(JSON.stringify({ online }), { status: 200 }))
       })
@@ -106,7 +67,7 @@ describe("ws-do router", () => {
         body: JSON.stringify({ ids: ["u1", "u2", "u3"] }),
       })
 
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       const body = await res.json() as { online: string[] }
 
       expect(res.status).toBe(200)
@@ -114,7 +75,7 @@ describe("ws-do router", () => {
     })
 
     it("returns empty online list when all ids are offline", async () => {
-      doMock.stubFetch.mockImplementation(async () => Response.json({ online: false }))
+      suite.doMock.stubFetch.mockImplementation(async () => Response.json({ online: false }))
 
       const req = new Request("http://localhost/presence/users", {
         method: "POST",
@@ -122,13 +83,13 @@ describe("ws-do router", () => {
         body: JSON.stringify({ ids: ["a", "b", "c"] }),
       })
 
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ online: [], offline: ["a", "b", "c"] })
     })
 
     it("passes ?userId=<id> on every /check-user-online request — the target DO can't recover its own name from ctx (Fix 3)", async () => {
-      doMock.stubFetch.mockImplementation(async () => Response.json({ online: true }))
+      suite.doMock.stubFetch.mockImplementation(async () => Response.json({ online: true }))
 
       const req = new Request("http://localhost/presence/users", {
         method: "POST",
@@ -136,9 +97,9 @@ describe("ws-do router", () => {
         body: JSON.stringify({ ids: ["bot-1", "human-2"] }),
       })
 
-      await handler.fetch(req, env as any)
+      await suite.handler.fetch(req, suite.env as any)
 
-      const urls = doMock.stubFetch.mock.calls.map(([r]) => (r as Request).url)
+      const urls = suite.doMock.stubFetch.mock.calls.map(([r]) => (r as Request).url)
       expect(urls).toContain("http://internal/check-user-online?userId=bot-1")
       expect(urls).toContain("http://internal/check-user-online?userId=human-2")
     })
@@ -149,7 +110,7 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(400)
     })
 
@@ -159,7 +120,7 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: "u1" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(400)
     })
 
@@ -169,7 +130,7 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: ["u1", 42, "u3"] }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(400)
     })
 
@@ -179,7 +140,7 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: "not json",
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(400)
     })
 
@@ -190,7 +151,7 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
       expect(res.status).toBe(400)
     })
 
@@ -201,7 +162,7 @@ describe("ws-do router", () => {
         let completed = 0
         let maximum = 0
         const startedAfterCompleted: number[] = []
-        doMock.stubFetch.mockImplementation(async () => {
+        suite.doMock.stubFetch.mockImplementation(async () => {
           startedAfterCompleted.push(completed)
           active += 1
           maximum = Math.max(maximum, active)
@@ -212,11 +173,11 @@ describe("ws-do router", () => {
         })
         const ids = Array.from({ length: targetCount }, (_, index) => `u${index}`)
 
-        const res = await handler.fetch(new Request("http://localhost/presence/users", {
+        const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ids }),
-        }), env as any)
+        }), suite.env as any)
 
         expect(res.status).toBe(200)
         await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
@@ -243,26 +204,26 @@ describe("ws-do router", () => {
     )
 
     it("deduplicates repeated ids before querying DOs or populating response arrays", async () => {
-      doMock.stubFetch.mockImplementation(async (request: Request) => {
+      suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
         const uid = new URL(request.url).searchParams.get("userId")
         return Response.json({ online: uid === "u1" })
       })
 
-      const res = await handler.fetch(new Request("http://localhost/presence/users", {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: ["u1", "u2", "u1", "u2", "u1"] }),
-      }), env as any)
+      }), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: ["u1"], offline: ["u2"] })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
     })
 
     it("relays overflow beyond 400 human targets to a relay DO hop so no worker hop hits 1000 subrequests", async () => {
       const ids = Array.from({ length: 1000 }, (_, i) => `u${i}`)
       const relayBodies: Array<{ userIds: string[]; hop: number }> = []
-      doMock.stubFetch.mockImplementation(async (request: Request) => {
+      suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
         const parsedUrl = new URL(request.url)
         if (parsedUrl.pathname === "/room/relay-batch-presence") {
           const payload = await request.json() as { userIds: string[]; hop: number }
@@ -282,17 +243,17 @@ describe("ws-do router", () => {
         return Response.json({ online: false })
       })
 
-      const res = await handler.fetch(new Request("http://localhost/presence/users", {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
-      }), env as any)
+      }), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
-      expect(doMock.stubFetch.mock.calls.length).toBeLessThanOrEqual(400)
-      expect(doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:1")
-      expect(doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:2")
+      expect(suite.doMock.stubFetch.mock.calls.length).toBeLessThanOrEqual(400)
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:1")
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("room:relay:batch-presence:2")
       expect(relayBodies).toEqual([
         { userIds: ids.slice(398, 797), hop: 1 },
         { userIds: ids.slice(797), hop: 2 },
@@ -304,7 +265,7 @@ describe("ws-do router", () => {
       const hop2Len = ids.slice(797).length
       for (const hop2Mode of ["non-ok", "throw"] as const) {
         loggerMocks.info.mockClear()
-        doMock.stubFetch.mockImplementation(async (request: Request) => {
+        suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
           const parsedUrl = new URL(request.url)
           if (parsedUrl.pathname === "/room/relay-batch-presence") {
             const payload = await request.json() as { userIds: string[]; hop: number }
@@ -327,11 +288,11 @@ describe("ws-do router", () => {
           return Response.json({ online: false })
         })
 
-        const res = await handler.fetch(new Request("http://localhost/presence/users", {
+        const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ids }),
-        }), env as any)
+        }), suite.env as any)
 
         expect(res.status).toBe(200)
         const body = await res.json() as { online: string[]; offline: string[] }
@@ -356,7 +317,7 @@ describe("ws-do router", () => {
         ["u2", deferred<Response>()],
         ["u3", deferred<Response>()],
       ])
-      doMock.stubFetch.mockImplementation((request: Request) => {
+      suite.doMock.stubFetch.mockImplementation((request: Request) => {
         const userId = new URL(request.url).searchParams.get("userId")
         return gates.get(userId ?? "")?.promise ?? Promise.reject(new Error("missing gate"))
       })
@@ -366,9 +327,9 @@ describe("ws-do router", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: ["u1", "u2", "u3"] }),
       })
-      const responsePromise = handler.fetch(req, env as any)
+      const responsePromise = suite.handler.fetch(req, suite.env as any)
 
-      await vi.waitFor(() => expect(doMock.stubFetch).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(3))
       gates.get("u3")?.resolve(Response.json({ online: true }))
       gates.get("u2")?.resolve(Response.json({ online: false }))
       gates.get("u1")?.resolve(Response.json({ online: true }))
@@ -380,8 +341,8 @@ describe("ws-do router", () => {
     })
 
     it("classifies partial failures and continues evaluating every target", async () => {
-      doMock.stubFetch.mockImplementation(async () => {
-        const index = doMock.stubFetch.mock.calls.length - 1
+      suite.doMock.stubFetch.mockImplementation(async () => {
+        const index = suite.doMock.stubFetch.mock.calls.length - 1
         if (index === 0) throw new Error("stub down")
         if (index === 1) return new Response("unavailable", { status: 503 })
         if (index === 2) return new Response("not-json", { status: 200 })
@@ -401,15 +362,15 @@ describe("ws-do router", () => {
         "online-1",
         "online-2",
       ]
-      const res = await handler.fetch(new Request("http://localhost/presence/users", {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
-      }), env as any)
+      }), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: ["online-1", "online-2"], offline: ["offline"] })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(ids.length)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(ids.length)
       expect(loggerMocks.warn.mock.calls.map(([, fields]) => (
         fields as { failureKind?: string }
       ).failureKind)).toEqual(["throw", "non-ok", "invalid-json", "invalid-body"])
@@ -459,21 +420,20 @@ describe("ws-do router", () => {
 
   describe("POST /presence/server", () => {
     it("reads online user IDs in a single room:server DO RPC without touching D1", async () => {
-      const sharedMocks = getSharedMocks()
       sharedMocks.createDb.mockClear()
       const dbPrepareSpy = vi.fn()
       const dbWithSessionSpy = vi.fn()
       const dbBatchSpy = vi.fn()
       const dbExecSpy = vi.fn()
       const envWithDbSpy = {
-        ...env,
+        ...suite.env,
         DB: { prepare: dbPrepareSpy, withSession: dbWithSessionSpy, batch: dbBatchSpy, exec: dbExecSpy },
       }
-      doMock.stubFetch.mockResolvedValueOnce(
+      suite.doMock.stubFetch.mockResolvedValueOnce(
         Response.json({ ok: true, onlineUserIds: ["u1", "u2", "u1"] }),
       )
 
-      const res = await handler.fetch(new Request("http://localhost/presence/server", {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/server", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId: "srv-1" }),
@@ -481,14 +441,14 @@ describe("ws-do router", () => {
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ onlineUserIds: ["u1", "u2"] })
-      expect(doMock.idFromName).toHaveBeenCalledExactlyOnceWith("room:server:srv-1")
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+      expect(suite.doMock.idFromName).toHaveBeenCalledExactlyOnceWith("room:server:srv-1")
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(1)
       expect(sharedMocks.createDb).not.toHaveBeenCalled()
       expect(dbPrepareSpy).not.toHaveBeenCalled()
       expect(dbWithSessionSpy).not.toHaveBeenCalled()
       expect(dbBatchSpy).not.toHaveBeenCalled()
       expect(dbExecSpy).not.toHaveBeenCalled()
-      const [roomReq] = doMock.stubFetch.mock.calls[0] as [Request]
+      const [roomReq] = suite.doMock.stubFetch.mock.calls[0] as [Request]
       expect(new URL(roomReq.url).pathname).toBe("/room/online-users")
       expect(roomReq.method).toBe("POST")
     })
@@ -499,57 +459,57 @@ describe("ws-do router", () => {
       ["empty serverId", JSON.stringify({ serverId: "" })],
       ["non-string serverId", JSON.stringify({ serverId: 123 })],
     ])("returns 400 on %s", async (_label, body) => {
-      const res = await handler.fetch(new Request("http://localhost/presence/server", {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/server", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-      }), env as any)
+      }), suite.env as any)
       expect(res.status).toBe(400)
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("returns 503 when room:server DO fails, returns non-OK, or returns malformed body", async () => {
-      doMock.stubFetch.mockRejectedValueOnce(new Error("do down"))
-      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+      suite.doMock.stubFetch.mockRejectedValueOnce(new Error("do down"))
+      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId: "srv-1" }),
-      }), env as any)).status).toBe(503)
+      }), suite.env as any)).status).toBe(503)
 
-      doMock.stubFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+      suite.doMock.stubFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId: "srv-1" }),
-      }), env as any)).status).toBe(503)
+      }), suite.env as any)).status).toBe(503)
 
-      doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, onlineUserIds: [42] }))
-      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+      suite.doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, onlineUserIds: [42] }))
+      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId: "srv-1" }),
-      }), env as any)).status).toBe(503)
+      }), suite.env as any)).status).toBe(503)
     })
   })
 
   describe("POST /presence/owned-bot-runtime", () => {
     it("routes owned-bot-runtime to Owner User DO and rejects invalid payloads", async () => {
       const snapshot = { bots: { bot_1: { activityState: "running", workingClones: 2, totalClones: 3 } } }
-      doMock.stubFetch.mockResolvedValueOnce(Response.json(snapshot))
-      const res = await handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
+      suite.doMock.stubFetch.mockResolvedValueOnce(Response.json(snapshot))
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ownerUserId: "u_owner" }),
-      }), env as any)
+      }), suite.env as any)
       expect(res.status).toBe(200)
-      expect(doMock.idFromName).toHaveBeenCalledWith("user:u_owner")
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:u_owner")
       await expect(res.json()).resolves.toEqual(snapshot)
 
-      const bad = await handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
+      const bad = await suite.handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ownerUserId: "" }),
-      }), env as any)
+      }), suite.env as any)
       expect(bad.status).toBe(400)
     })
   })

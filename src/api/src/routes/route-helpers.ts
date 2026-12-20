@@ -1,6 +1,7 @@
 import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
 import type { Database, queries } from "@alook/shared/db"
 import type { Context } from "hono"
+import { formatZodIssues } from "../middleware/validation"
 import type { ApiExecutionContextLike } from "../services/broadcast"
 import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
@@ -32,6 +33,32 @@ export async function parseJsonBody<T = Record<string, unknown>>(
   } catch {
     return [null, Response.json({ error: errorMessage }, { status: 400 })]
   }
+}
+
+export async function parseValidatedJsonBody<T>(
+  req: Request,
+  schema: {
+    safeParse: (
+      input: unknown,
+    ) =>
+      | { success: true; data: T }
+      | {
+          success: false
+          error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }
+        }
+  },
+  fallbackError?: string,
+): Promise<[T, null] | [null, Response]> {
+  const [rawBody, jsonErr] = await parseJsonBody<unknown>(req)
+  if (jsonErr) return [null, jsonErr]
+  const parsed = schema.safeParse(rawBody)
+  if (!parsed.success) {
+    const body = fallbackError
+      ? { error: parsed.error.issues[0]?.message ?? fallbackError }
+      : { error: "validation error", details: formatZodIssues(parsed.error.issues) }
+    return [null, Response.json(body, { status: 400 })]
+  }
+  return [parsed.data, null]
 }
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {

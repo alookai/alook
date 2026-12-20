@@ -884,6 +884,15 @@ export function SettingsNotifications({
       : resolveServerNotificationDisplayLevel(level, serverDefaultNotificationLevel)
   const botDisplayName = selectedBot?.name ?? "This bot"
   const serverDefaultLabel = serverDefaultNotificationLevel === "mentions" ? "Only @mentions" : "All messages"
+  const botCopy = {
+    all: { label: "Respond to all messages", hint: `${botDisplayName} wakes up for every new message in this server` },
+    mentions: { label: "Only when @mentioned (Recommended)", hint: `${botDisplayName} only wakes up when someone mentions @${botDisplayName} or replies` },
+    nothing: { label: "Off", hint: `${botDisplayName} won't wake up for messages in this server` },
+  } as const
+  const humanHint: Partial<Record<"all" | "mentions" | "nothing", string>> = {
+    all: "Alert for every new message on this server",
+    mentions: "Only alert when someone mentions @you or replies",
+  }
   const levels: Array<{ value: string; raw: "all" | "mentions" | "nothing" | null; label: string; hint: string }> = [
     ...(showServerDefaultOption
       ? [{
@@ -898,24 +907,8 @@ export function SettingsNotifications({
     ...NOTIF_LEVELS.map((l) => ({
       value: l.display,
       raw: l.value,
-      label: botId
-        ? l.value === "all"
-          ? "Respond to all messages"
-          : l.value === "mentions"
-            ? "Only when @mentioned (Recommended)"
-            : "Off"
-        : l.label,
-      hint: botId
-        ? l.value === "all"
-          ? `${botDisplayName} wakes up for every new message in this server`
-          : l.value === "mentions"
-            ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName} or replies`
-            : `${botDisplayName} won't wake up for messages in this server`
-        : l.value === "all"
-          ? "Alert for every new message on this server"
-          : l.value === "mentions"
-            ? "Only alert when someone mentions @you or replies"
-            : l.hint,
+      label: botId ? botCopy[l.value].label : l.label,
+      hint: botId ? botCopy[l.value].hint : (humanHint[l.value] ?? l.hint),
     })),
   ]
   const update = (display: string, raw: "all" | "mentions" | "nothing" | null) => {

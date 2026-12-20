@@ -1,7 +1,7 @@
-import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeFakeR2Bucket, makeSignedSessionCookie } from "./route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockGetInviteByToken = vi.fn()
@@ -66,49 +66,13 @@ import { app } from "../app"
 const SECRET = "invites-media-test-secret"
 const CONTRACT = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
 
-function makeCookie(token = "tok_human"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeBucket(
-  entries: Record<string, { bytes: Uint8Array; contentType?: string | null; etag?: string }>,
-) {
-  const map = new Map(Object.entries(entries))
-  const cancel = vi.fn(async () => undefined)
-  const get = vi.fn(async (key: string, opts?: { onlyIf?: Headers }) => {
-    const found = map.get(key)
-    if (!found) return null
-    const etag = found.etag ?? `"etag-${key}"`
-    const httpMetadata =
-      found.contentType === null ? {} : { contentType: found.contentType ?? "image/png" }
-    if (opts?.onlyIf?.get("if-none-match") === etag) {
-      return { httpEtag: etag, httpMetadata }
-    }
-    return {
-      httpEtag: etag,
-      httpMetadata,
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(found.bytes)
-          controller.close()
-        },
-        cancel,
-      }),
-    }
-  })
-  return {
-    cancel,
-    get,
-    bucket: { get } as unknown as R2Bucket,
-  }
-}
+const makeCookie = (token = "tok_human") => makeSignedSessionCookie(SECRET, token)
 
 function makeEnv(
   bucketEntries: Record<string, { bytes: Uint8Array; contentType?: string | null; etag?: string }> = {},
   rateLimitResponse: { allowed: true } | { allowed: false; retryAfterSec: number } = { allowed: true },
 ) {
-  const r2 = makeBucket(bucketEntries)
+  const r2 = makeFakeR2Bucket(bucketEntries)
   const wsFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
     Response.json(rateLimitResponse),
   )

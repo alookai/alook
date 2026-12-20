@@ -432,34 +432,44 @@ function elementFromNode(node: Node | null): Element | null {
   return node.parentElement
 }
 
-function isInsideExcludedSelectionRegion(element: Element): boolean {
-  if (element.closest(BASE_EXCLUDED_ANCESTOR_SELECTOR)) return true
+function matchesExcludedSelection(element: Element, mode: "closest" | "matches"): boolean {
+  const test = (selector: string) => (mode === "closest" ? Boolean(element.closest(selector)) : element.matches(selector))
+  if (test(BASE_EXCLUDED_ANCESTOR_SELECTOR)) return true
   try {
-    if (element.closest(TABLE_ACTIONS_SELECTOR)) return true
+    if (test(TABLE_ACTIONS_SELECTOR)) return true
   } catch {
     // Older engines without :has() still exclude action buttons via streamdown wrappers.
   }
   return false
 }
 
+function isInsideExcludedSelectionRegion(element: Element): boolean {
+  return matchesExcludedSelection(element, "closest")
+}
+
 function isRectNonEmpty(rect: SelectionQuoteRect | DOMRect | null | undefined): rect is SelectionQuoteRect {
   return Boolean(rect && (rect.width > 0 || rect.height > 0))
 }
 
-function extractRangeRect(range: Range): SelectionQuoteRect | null {
-  const bounding = typeof range.getBoundingClientRect === "function"
-    ? range.getBoundingClientRect()
-    : null
-  if (isRectNonEmpty(bounding)) {
-    return {
-      top: bounding.top,
-      left: bounding.left,
-      right: bounding.right,
-      bottom: bounding.bottom,
-      width: bounding.width,
-      height: bounding.height,
-    }
+function toSelectionQuoteRect(rect: SelectionQuoteRect | DOMRect): SelectionQuoteRect {
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
   }
+}
+
+function getElementSelectionRect(el: { getBoundingClientRect?: () => DOMRect }): SelectionQuoteRect | null {
+  const raw = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null
+  return isRectNonEmpty(raw) ? toSelectionQuoteRect(raw) : null
+}
+
+function extractRangeRect(range: Range): SelectionQuoteRect | null {
+  const bounding = getElementSelectionRect(range)
+  if (bounding) return bounding
   if (typeof range.getClientRects !== "function") return null
   const rects = Array.from(range.getClientRects()).filter(isRectNonEmpty)
   if (rects.length === 0) return null
@@ -484,13 +494,7 @@ function extractRangeRect(range: Range): SelectionQuoteRect | null {
 }
 
 function isExcludedElement(element: Element): boolean {
-  if (element.matches(BASE_EXCLUDED_ANCESTOR_SELECTOR)) return true
-  try {
-    if (element.matches(TABLE_ACTIONS_SELECTOR)) return true
-  } catch {
-    // Older engines without :has() still exclude action buttons via streamdown wrappers.
-  }
-  return false
+  return matchesExcludedSelection(element, "matches")
 }
 
 function isPreLineBlock(element: Element, inPre: boolean): boolean {
@@ -774,6 +778,37 @@ function serializeSelectionRanges(selection: Selection): string {
   return parts.join("\n")
 }
 
+function resolveQuotableMessageFromBody(
+  body: HTMLElement,
+  container: HTMLElement,
+  resolveMessage: (messageId: string) => QuotableMessageSnapshot | null,
+): QuotableMessageSnapshot | null {
+  if (body.closest('[data-msg-read-only="true"], [data-msg-failed="true"]')) return null
+  const msgEl = body.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
+  if (!msgEl || !container.contains(msgEl)) return null
+  const messageId = msgEl.getAttribute(MESSAGE_ID_ATTR)
+  if (!messageId) return null
+  const message = resolveMessage(messageId)
+  return message && !message.failed ? message : null
+}
+
+function buildResolvedSelectionQuote(
+  message: QuotableMessageSnapshot,
+  quotedText: string,
+  rect: SelectionQuoteRect,
+  boundaryRect: SelectionQuoteRect | null,
+): ResolvedMessageSelectionQuote {
+  return {
+    messageId: message.id,
+    ...(message.authorId ? { authorId: message.authorId } : {}),
+    authorName: message.authorName,
+    messagePreviewText: message.text,
+    quotedText,
+    rect,
+    boundaryRect,
+  }
+}
+
 export function resolveMessageSelectionQuote({
   selection,
   container,
@@ -813,20 +848,11 @@ export function resolveMessageSelectionQuote({
   }
 
   if (!sharedBody || !firstRange) return null
-  if (sharedBody.closest('[data-msg-read-only="true"], [data-msg-failed="true"]')) {
-    return null
-  }
+  const message = resolveQuotableMessageFromBody(sharedBody, container, resolveMessage)
+  if (!message) return null
 
   const quotedText = normalizeQuotedSelectionText(serializeSelectionRanges(selection))
   if (!quotedText) return null
-
-  const msgEl = sharedBody.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
-  if (!msgEl || !container.contains(msgEl)) return null
-  const messageId = msgEl.getAttribute(MESSAGE_ID_ATTR)
-  if (!messageId) return null
-
-  const message = resolveMessage(messageId)
-  if (!message || message.failed) return null
 
   const rect = extractRangeRect(firstRange) ?? {
     top: 0,
@@ -836,29 +862,9 @@ export function resolveMessageSelectionQuote({
     width: 0,
     height: 0,
   }
-  const rawBoundary = typeof container.getBoundingClientRect === "function"
-    ? container.getBoundingClientRect()
-    : null
-  const boundaryRect = isRectNonEmpty(rawBoundary)
-    ? {
-        top: rawBoundary.top,
-        left: rawBoundary.left,
-        right: rawBoundary.right,
-        bottom: rawBoundary.bottom,
-        width: rawBoundary.width,
-        height: rawBoundary.height,
-      }
-    : null
+  const boundaryRect = getElementSelectionRect(container)
 
-  return {
-    messageId: message.id,
-    ...(message.authorId ? { authorId: message.authorId } : {}),
-    authorName: message.authorName,
-    messagePreviewText: message.text,
-    quotedText,
-    rect,
-    boundaryRect,
-  }
+  return buildResolvedSelectionQuote(message, quotedText, rect, boundaryRect)
 }
 
 export function computeFloatingQuotePosition({
@@ -1059,46 +1065,15 @@ export function resolveIframeSelectionQuote({
   }
   const body = frameElement.closest<HTMLElement>(SELECTION_QUOTE_BODY_SELECTOR)
   if (!body || !container.contains(body)) return null
-  if (body.closest('[data-msg-read-only="true"], [data-msg-failed="true"]')) {
-    return null
-  }
-  const msgEl = body.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
-  if (!msgEl || !container.contains(msgEl)) return null
-  const messageId = msgEl.getAttribute(MESSAGE_ID_ATTR)
-  if (!messageId) return null
-
-  const message = resolveMessage(messageId)
-  if (!message || message.failed) return null
+  const message = resolveQuotableMessageFromBody(body, container, resolveMessage)
+  if (!message) return null
 
   const quotedText = normalizeQuotedSelectionText(selection.text, MAX_SELECTION_QUOTE_CHARS)
   if (!quotedText) return null
 
-  const rawFrameRect = typeof frameElement.getBoundingClientRect === "function"
-    ? frameElement.getBoundingClientRect()
-    : null
-  if (!isRectNonEmpty(rawFrameRect)) return null
-  const iframeRect: SelectionQuoteRect = {
-    top: rawFrameRect.top,
-    left: rawFrameRect.left,
-    right: rawFrameRect.right,
-    bottom: rawFrameRect.bottom,
-    width: rawFrameRect.width,
-    height: rawFrameRect.height,
-  }
-
-  const rawBoundary = typeof container.getBoundingClientRect === "function"
-    ? container.getBoundingClientRect()
-    : null
-  const boundaryRect: SelectionQuoteRect | null = isRectNonEmpty(rawBoundary)
-    ? {
-        top: rawBoundary.top,
-        left: rawBoundary.left,
-        right: rawBoundary.right,
-        bottom: rawBoundary.bottom,
-        width: rawBoundary.width,
-        height: rawBoundary.height,
-      }
-    : null
+  const iframeRect = getElementSelectionRect(frameElement)
+  if (!iframeRect) return null
+  const boundaryRect = getElementSelectionRect(container)
 
   const rect = translateAndClipIframeSelectionRect({
     iframeRect,
@@ -1109,13 +1084,5 @@ export function resolveIframeSelectionQuote({
   })
   if (!rect) return null
 
-  return {
-    messageId: message.id,
-    ...(message.authorId ? { authorId: message.authorId } : {}),
-    authorName: message.authorName,
-    messagePreviewText: message.text,
-    quotedText,
-    rect,
-    boundaryRect,
-  }
+  return buildResolvedSelectionQuote(message, quotedText, rect, boundaryRect)
 }

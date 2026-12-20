@@ -63,7 +63,7 @@ export interface WorkThreadRecord extends WorkThreadSummary {
   lastSettledTurnId?: string | null;
 }
 
-export interface ReconcileUnsyncedLocalWorkTurnInput {
+export interface WorkTurnSettlementInput {
   channelId: string;
   machineId: string;
   turnId: string;
@@ -78,6 +78,9 @@ export interface ReconcileUnsyncedLocalWorkTurnInput {
   durationMs?: number;
   attachmentIds?: string[];
   error?: string;
+}
+
+export interface ReconcileUnsyncedLocalWorkTurnInput extends WorkTurnSettlementInput {
   localOrigin: WorkLocalOrigin;
 }
 
@@ -125,19 +128,96 @@ export function parseSessionUsage(raw: string | null | undefined): WorkSessionUs
   }
 }
 
-export async function getWorkThreadForOwner(
-  db: Database,
-  ownerUserId: string,
-  channelId: string,
-): Promise<WorkThreadRecord | null> {
-  const rows = await db
+export function selectWorkThreadJoined(db: Database) {
+  return db
     .select({
       meta: workThreadMeta,
       name: communityChannel.name,
       lastMessageAt: communityChannel.lastMessageAt,
     })
     .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId));
+}
+
+export function buildUnstartedChannelExists(db: Database, channelId: string) {
+  return exists(
+    db
+      .select({ id: communityChannel.id })
+      .from(communityChannel)
+      .where(and(eq(communityChannel.id, channelId), isNull(communityChannel.lastMessageAt), eq(communityChannel.messageCount, 0))),
+  );
+}
+
+export function buildWorkTurnSettlementMetaUpdate(
+  db: Database,
+  input: WorkTurnSettlementInput,
+  opts: {
+    activeCondition: SQL;
+    clampedError: string | null;
+    now: string;
+    metaMessageIdsJsonSql?: SQL<string>;
+    recordSilentSettled?: boolean;
+  },
+) {
+  const { activeCondition, clampedError, now, metaMessageIdsJsonSql, recordSilentSettled } = opts;
+  return db
+    .update(workThreadMeta)
+    .set({
+      ...(input.externalSessionId !== undefined
+        ? { externalSessionId: sql`CASE WHEN ${activeCondition} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
+        : {}),
+      ...(input.resolvedModel !== undefined
+        ? { model: sql`CASE WHEN ${activeCondition} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
+        : {}),
+      ...(input.resolvedEffort !== undefined
+        ? { effort: sql`CASE WHEN ${activeCondition} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
+        : {}),
+      ...(input.gitBranch !== undefined
+        ? { gitBranch: sql`CASE WHEN ${activeCondition} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
+        : {}),
+      ...(input.usage !== undefined
+        ? {
+            lastUsageJson: sql`CASE WHEN ${activeCondition} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
+            totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
+          }
+        : recordSilentSettled
+          ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
+          : {}),
+      ...(metaMessageIdsJsonSql ? { metaMessageIdsJson: metaMessageIdsJsonSql } : {}),
+      status: sql`CASE WHEN ${activeCondition} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
+      activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
+      lastError: sql`CASE WHEN ${activeCondition} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
+      updatedAt: now,
+    })
+    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
+}
+
+export function buildWorkTurnEmbed(
+  existing: Pick<WorkThreadRecord, "runtime" | "model" | "effort">,
+  input: WorkTurnSettlementInput,
+  clampedError: string | null,
+  blocks: WorkTurnBlock[],
+): WorkTurnEmbed {
+  return clampWorkTurnEmbed({
+    kind: "work_turn",
+    turnId: input.turnId,
+    runtime: existing.runtime,
+    model: input.resolvedModel ?? existing.model,
+    effort: input.resolvedEffort ?? existing.effort,
+    status: input.status,
+    error: clampedError,
+    ...(input.usage ? { usage: input.usage } : {}),
+    ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+    blocks,
+  });
+}
+
+export async function getWorkThreadForOwner(
+  db: Database,
+  ownerUserId: string,
+  channelId: string,
+): Promise<WorkThreadRecord | null> {
+  const rows = await selectWorkThreadJoined(db)
     .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.ownerUserId, ownerUserId)))
     .limit(1);
   const row = rows[0];
@@ -187,15 +267,7 @@ export async function startWorkTurn(
   const runtimeAllowed = input.runtime !== undefined
     ? or(
         eq(workThreadMeta.runtime, input.runtime),
-        and(
-          isNull(workThreadMeta.externalSessionId),
-          exists(
-            db
-              .select({ id: communityChannel.id })
-              .from(communityChannel)
-              .where(and(eq(communityChannel.id, input.channelId), isNull(communityChannel.lastMessageAt), eq(communityChannel.messageCount, 0))),
-          ),
-        ),
+        and(isNull(workThreadMeta.externalSessionId), buildUnstartedChannelExists(db, input.channelId)),
       )
     : undefined;
   const [prevRows, claimed] = await db.batch([
@@ -309,14 +381,7 @@ async function getWorkThreadForMachine(
   channelId: string,
   machineId: string,
 ): Promise<{ thread: WorkThreadRecord; metaMessageIdsJson: string } | null> {
-  const rows = await db
-    .select({
-      meta: workThreadMeta,
-      name: communityChannel.name,
-      lastMessageAt: communityChannel.lastMessageAt,
-    })
-    .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+  const rows = await selectWorkThreadJoined(db)
     .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.machineId, machineId)))
     .limit(1);
   const row = rows[0];
@@ -432,42 +497,17 @@ export async function reconcileUnsyncedLocalWorkTurn(
   }
 
   const now = new Date().toISOString();
-  const model = input.resolvedModel ?? existing.model;
-  const effort = input.resolvedEffort ?? existing.effort;
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const canUpdateActive = sql`(${workThreadMeta.activeTurnId} IS NULL OR ${workThreadMeta.activeTurnId} = ${input.turnId})`;
 
   const buildMetaUpdate = (metaMessageIdsJsonSql?: SQL<string>, recordSilentSettled = false) =>
-    db
-      .update(workThreadMeta)
-      .set({
-        ...(input.externalSessionId !== undefined
-          ? { externalSessionId: sql`CASE WHEN ${canUpdateActive} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
-          : {}),
-        ...(input.resolvedModel !== undefined
-          ? { model: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
-          : {}),
-        ...(input.resolvedEffort !== undefined
-          ? { effort: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
-          : {}),
-        ...(input.gitBranch !== undefined
-          ? { gitBranch: sql`CASE WHEN ${canUpdateActive} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
-          : {}),
-        ...(input.usage !== undefined
-          ? {
-              lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
-              totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
-            }
-          : recordSilentSettled
-            ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
-            : {}),
-        ...(metaMessageIdsJsonSql ? { metaMessageIdsJson: metaMessageIdsJsonSql } : {}),
-        status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
-        activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
-        lastError: sql`CASE WHEN ${canUpdateActive} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
-        updatedAt: now,
-      })
-      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
+    buildWorkTurnSettlementMetaUpdate(db, input, {
+      activeCondition: canUpdateActive,
+      clampedError,
+      now,
+      metaMessageIdsJsonSql,
+      recordSilentSettled,
+    });
 
   const projectUpdate = existing.projectId && (existing.activeTurnId === null || existing.activeTurnId === input.turnId) && input.gitBranch !== undefined
     ? [
@@ -493,18 +533,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
 
   if (hasAssistantPayload) {
     const sanitized = sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
-    const embed: WorkTurnEmbed = clampWorkTurnEmbed({
-      kind: "work_turn",
-      turnId: input.turnId,
-      runtime: existing.runtime,
-      model,
-      effort,
-      status: input.status,
-      error: clampedError,
-      ...(input.usage ? { usage: input.usage } : {}),
-      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-      blocks: sanitized.blocks,
-    });
+    const embed = buildWorkTurnEmbed(existing, input, clampedError, sanitized.blocks);
     const assistantMessageId = nanoid();
     const retention = planWorkTurnMetaRetention(db, {
       channelId: input.channelId,

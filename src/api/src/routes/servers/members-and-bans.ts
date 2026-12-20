@@ -5,10 +5,8 @@ import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../mid
 import { getActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  broadcastToUserSafe,
-  fanOutBotFollowUnfollowed,
+  fanoutServerMemberRemoval,
   fanOutToServerMembers,
-  publishServerMemberLeaves,
 } from "../../services/fanout"
 import {
   buildMemberPaginatedResponse,
@@ -30,7 +28,6 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   rejectBotResponse,
-  runBoundedTasks,
 } from "../route-helpers"
 
 async function resolveExcludeChannelFilter(
@@ -422,23 +419,12 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     )
     if (!removed) return c.json({ error: "member not found" }, 404)
 
-    const updatedAt = new Date().toISOString()
-    const removedFollows = removed.removedBotFollows ?? []
-    const fanoutDeps = makeFanoutDeps(c, db)
-    await runBoundedTasks([
-      () => publishServerMemberLeaves(fanoutDeps, serverId, [target.userId, ...botIdsToCascade]),
-      ...(!targetIsBot
-        ? [
-            () =>
-              broadcastToUserSafe(fanoutDeps, target.userId, {
-                type: WS_EVENTS.SERVER_RAIL_CHANGED,
-              }),
-          ]
-        : []),
-      ...(removedFollows.length > 0
-        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)]
-        : []),
-    ])
+    await fanoutServerMemberRemoval(makeFanoutDeps(c, db), {
+      serverId,
+      removedUserIds: [target.userId, ...botIdsToCascade],
+      railChangedUserId: targetIsBot ? undefined : target.userId,
+      removedBotFollows: removed.removedBotFollows ?? [],
+    })
 
     return c.body(null, 204)
   })
@@ -542,25 +528,12 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       botUserIds: botIdsToCascade,
     })
 
-    const removedUserIds = [...(result.wasMember ? [targetUserId] : []), ...botIdsToCascade]
-    const updatedAt = new Date().toISOString()
-    const fanoutDeps = makeFanoutDeps(c, db)
-    await runBoundedTasks([
-      ...(removedUserIds.length > 0
-        ? [() => publishServerMemberLeaves(fanoutDeps, serverId, removedUserIds)]
-        : []),
-      ...(result.wasMember && !targetIsBot
-        ? [
-            () =>
-              broadcastToUserSafe(fanoutDeps, targetUserId, {
-                type: WS_EVENTS.SERVER_RAIL_CHANGED,
-              }),
-          ]
-        : []),
-      ...(result.removedBotFollows.length > 0
-        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, result.removedBotFollows, updatedAt)]
-        : []),
-    ])
+    await fanoutServerMemberRemoval(makeFanoutDeps(c, db), {
+      serverId,
+      removedUserIds: [...(result.wasMember ? [targetUserId] : []), ...botIdsToCascade],
+      railChangedUserId: result.wasMember && !targetIsBot ? targetUserId : undefined,
+      removedBotFollows: result.removedBotFollows,
+    })
 
     return c.json(
       {

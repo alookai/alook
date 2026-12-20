@@ -1084,9 +1084,26 @@ function BotWebhooksSheetContent({
     (imTriggers.length > 0 ? "im" : webhookTriggers.length > 0 ? "webhook" : "im")
   const atLimit = webhooksApi.webhooks.length >= BOT_WEBHOOK_MAX_PER_BOT
 
-  const handleSendTest = async (webhook: BotWebhookSummary) => {
+  const runWebhookAction = async (fallbackMsg: string, action: () => Promise<void>, onError?: () => void) => {
     setActionError(null)
     try {
+      await action()
+    } catch (cause) {
+      if (!isAbortError(cause)) {
+        onError?.()
+        setActionError(getErrorMessage(cause, fallbackMsg))
+      }
+    }
+  }
+
+  const updateRevealedWebhook = (webhookId: string, webhook: BotWebhookSummary) => {
+    setRevealed((current) =>
+      current && current.webhook.id === webhookId ? { ...current, webhook } : current,
+    )
+  }
+
+  const handleSendTest = (webhook: BotWebhookSummary) =>
+    runWebhookAction("Could not send a test notification. Try again.", async () => {
       const { delivery } = await webhooksApi.testWebhook(webhook.id)
       if (delivery.status === "dispatched") {
         toast.success(`Test sent to ${bot.name}`)
@@ -1096,24 +1113,13 @@ function BotWebhooksSheetContent({
         toast.error(formatDeliveryError(delivery.lastError) ?? "Could not wake this bot")
       }
       setExpandedDeliveriesId(webhook.id)
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        setActionError(getErrorMessage(cause, "Could not send a test notification. Try again."))
-      }
-    }
-  }
+    })
 
-  const handleAllowSender = async (webhook: BotWebhookSummary, senderId: string) => {
-    setActionError(null)
-    try {
+  const handleAllowSender = (webhook: BotWebhookSummary, senderId: string) =>
+    runWebhookAction("Could not allow this sender. Try again.", async () => {
       await webhooksApi.allowSender(webhook.id, senderId)
       toast.success("Sender allowed")
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        setActionError(getErrorMessage(cause, "Could not allow this sender. Try again."))
-      }
-    }
-  }
+    })
 
   const rotateDialogDescription = (() => {
     const target = confirmRotate.webhook
@@ -1145,11 +1151,7 @@ function BotWebhooksSheetContent({
 
   const handleRefreshPairingCode = async (webhookId: string) => {
     const updated = await webhooksApi.updateWebhook(webhookId, { regeneratePairingCode: true })
-    setRevealed((current) =>
-      current && current.webhook.id === webhookId
-        ? { ...current, webhook: updated.webhook }
-        : current,
-    )
+    updateRevealedWebhook(webhookId, updated.webhook)
   }
 
   const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating
@@ -1192,11 +1194,7 @@ function BotWebhooksSheetContent({
             onDirtyChange={setFormDirty}
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
-              setRevealed((current) =>
-                current && current.webhook.id === webhookId
-                  ? { ...current, webhook: updated.webhook }
-                  : current,
-              )
+              updateRevealedWebhook(webhookId, updated.webhook)
               toast.success("Verification key saved")
             }}
             onRefreshPairingCode={handleRefreshPairingCode}
@@ -1206,28 +1204,22 @@ function BotWebhooksSheetContent({
                 setRevealed(null)
                 return
               }
-              if (revealed.webhookUrl && revealed.signingSecret) {
-                setConfirmDone({
-                  open: true,
-                  title: "Have you saved this link and key?",
-                  description: "You cannot view the full link or verification key again after leaving this screen.",
-                  confirmLabel: "I've saved them",
-                })
-              } else if (revealed.webhookUrl) {
-                setConfirmDone({
-                  open: true,
-                  title: "Have you saved this link?",
-                  description: "You cannot view the full link again after leaving this screen.",
-                  confirmLabel: "I've saved it",
-                })
-              } else {
-                setConfirmDone({
-                  open: true,
-                  title: "Have you saved this key?",
-                  description: "You cannot view this verification key again after leaving this screen.",
-                  confirmLabel: "I've saved it",
-                })
-              }
+              const both = Boolean(revealed.webhookUrl && revealed.signingSecret)
+              const onlyUrl = Boolean(revealed.webhookUrl && !revealed.signingSecret)
+              setConfirmDone({
+                open: true,
+                title: both
+                  ? "Have you saved this link and key?"
+                  : onlyUrl
+                    ? "Have you saved this link?"
+                    : "Have you saved this key?",
+                description: both
+                  ? "You cannot view the full link or verification key again after leaving this screen."
+                  : onlyUrl
+                    ? "You cannot view the full link again after leaving this screen."
+                    : "You cannot view this verification key again after leaving this screen.",
+                confirmLabel: both ? "I've saved them" : "I've saved it",
+              })
             }}
           />
         ) : view.kind === "pair" && activePairWebhook ? (
@@ -1461,26 +1453,24 @@ function BotWebhooksSheetContent({
         onConfirm={async () => {
           const target = confirmRotate.webhook
           if (!target || webhooksApi.updating) return
-          setActionError(null)
-          try {
-            const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
-            setConfirmRotate((current) => ({ ...current, open: false }))
-            if (rotated.webhook.provider === "telegram") {
-              toast.success("Telegram link reset and re-registered")
-            } else {
-              setRevealed({
-                heading: "Link reset",
-                webhook: rotated.webhook,
-                webhookUrl: rotated.webhookUrl,
-                signingSecret: rotated.signingSecret ?? null,
-              })
-            }
-          } catch (cause) {
-            if (!isAbortError(cause)) {
+          await runWebhookAction(
+            "Could not reset link. Try again.",
+            async () => {
+              const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
               setConfirmRotate((current) => ({ ...current, open: false }))
-              setActionError(getErrorMessage(cause, "Could not reset link. Try again."))
-            }
-          }
+              if (rotated.webhook.provider === "telegram") {
+                toast.success("Telegram link reset and re-registered")
+              } else {
+                setRevealed({
+                  heading: "Link reset",
+                  webhook: rotated.webhook,
+                  webhookUrl: rotated.webhookUrl,
+                  signingSecret: rotated.signingSecret ?? null,
+                })
+              }
+            },
+            () => setConfirmRotate((current) => ({ ...current, open: false })),
+          )
         }}
       />
 
@@ -1504,18 +1494,16 @@ function BotWebhooksSheetContent({
         onConfirm={async () => {
           const target = confirmDelete.webhook
           if (!target || webhooksApi.deleting) return
-          setActionError(null)
-          try {
-            await webhooksApi.deleteWebhook(target.id)
-            if (expandedDeliveriesId === target.id) setExpandedDeliveriesId(null)
-            setConfirmDelete((current) => ({ ...current, open: false }))
-            toast.success(`Deleted ${target.name}`)
-          } catch (cause) {
-            if (!isAbortError(cause)) {
+          await runWebhookAction(
+            "Could not delete this trigger. Try again.",
+            async () => {
+              await webhooksApi.deleteWebhook(target.id)
+              if (expandedDeliveriesId === target.id) setExpandedDeliveriesId(null)
               setConfirmDelete((current) => ({ ...current, open: false }))
-              setActionError(getErrorMessage(cause, "Could not delete this trigger. Try again."))
-            }
-          }
+              toast.success(`Deleted ${target.name}`)
+            },
+            () => setConfirmDelete((current) => ({ ...current, open: false })),
+          )
         }}
       />
     </>

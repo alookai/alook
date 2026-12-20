@@ -183,11 +183,9 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       || t.activeTurnId !== null
       || t.status === "running"
       || t.status === "waiting_input"
-    if (
-      isThreadStarted(thread)
-      && parsed.data.runtime !== undefined
-      && parsed.data.runtime !== thread.runtime
-    ) {
+    const rejectsRuntimeSwitch = (t: NonNullable<typeof thread>) =>
+      isThreadStarted(t) && parsed.data.runtime !== undefined && parsed.data.runtime !== t.runtime
+    if (rejectsRuntimeSwitch(thread)) {
       return c.json({ error: "Cannot change agent after a thread has started" }, 400)
     }
 
@@ -237,11 +235,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           }
           thread = refreshed
           machineId = refreshed.machineId
-          if (
-            isThreadStarted(thread)
-            && parsed.data.runtime !== undefined
-            && parsed.data.runtime !== thread.runtime
-          ) {
+          if (rejectsRuntimeSwitch(thread)) {
             return c.json({ error: "Cannot change agent after a thread has started" }, 400)
           }
           isBusy =
@@ -602,20 +596,23 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       )
     }
     const { previous } = claimed
+    const restorePreviousFields = {
+      status: previous.status,
+      error: previous.lastError,
+      restore: {
+        runtime: previous.runtime,
+        model: previous.model,
+        effort: previous.effort,
+        externalSessionId: previous.externalSessionId,
+      },
+    }
 
     const rollbackClaim = async () => {
       await queries.communityWorkThread.failWorkTurn(db, {
         channelId,
         ownerUserId: userId,
         turnId,
-        status: previous.status,
-        error: previous.lastError,
-        restore: {
-          runtime: previous.runtime,
-          model: previous.model,
-          effort: previous.effort,
-          externalSessionId: previous.externalSessionId,
-        },
+        ...restorePreviousFields,
       })
     }
 
@@ -673,16 +670,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         ownerUserId: userId,
         turnId,
         ...(retryMessageId
-          ? {
-              status: previous.status,
-              error: previous.lastError,
-              restore: {
-                runtime: previous.runtime,
-                model: previous.model,
-                effort: previous.effort,
-                externalSessionId: previous.externalSessionId,
-              },
-            }
+          ? restorePreviousFields
           : {
               error: dispatched.ok ? "Target machine is offline" : dispatched.error,
             }),

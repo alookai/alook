@@ -508,6 +508,107 @@ function render(ui: ReactElement) {
   }
 }
 
+type WorkViewProps = {
+  channelId?: string
+  onMobileBack?: () => void
+  onDeleted?: () => void
+  onColdEntryMissing?: () => void
+}
+
+function renderWorkView(props: WorkViewProps = {}) {
+  const toEl = (next: WorkViewProps) => (
+    <WorkThreadView
+      channelId={next.channelId ?? "ch_wt_1"}
+      onMobileBack={next.onMobileBack ?? vi.fn()}
+      onDeleted={next.onDeleted ?? vi.fn()}
+      {...(next.onColdEntryMissing ? { onColdEntryMissing: next.onColdEntryMissing } : {})}
+    />
+  )
+  const view = render(toEl(props))
+  return {
+    ...view,
+    rerenderView: (next: WorkViewProps = props) => view.rerender(toEl({ ...props, ...next })),
+  }
+}
+
+async function mountRealComposerView(props: WorkViewProps = {}) {
+  mocks.useRealComposerController = true
+  const view = renderWorkView(props)
+  await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+  return view
+}
+
+function setComposerText(text: string) {
+  act(() => {
+    mocks.latestComposerController!.editor!.commands.setContent(text)
+  })
+}
+
+async function submitRealComposer(view: ReturnType<typeof renderWorkView>, text?: string, ticks = 1) {
+  if (text !== undefined) setComposerText(text)
+  await act(async () => {
+    fireEvent.click(view.getByTestId("real-composer-send"))
+    for (let i = 0; i < ticks; i += 1) {
+      await Promise.resolve()
+    }
+  })
+}
+
+async function flushMicrotasks(count = 2) {
+  await act(async () => {
+    for (let i = 0; i < count; i += 1) {
+      await Promise.resolve()
+    }
+  })
+}
+
+function makeBot(overrides: Partial<(typeof mocks.bots)[number]> = {}): (typeof mocks.bots)[number] {
+  return {
+    id: "bot_1",
+    name: "Bot",
+    discriminator: "1001",
+    description: "",
+    image: null,
+    avatarVersion: 1,
+    machineId: "m_1",
+    runtime: "codex",
+    modelName: null,
+    reasoningEffort: null,
+    runtimeConfigRevision: 1,
+    isActive: true,
+    presence: "online",
+    ...overrides,
+  }
+}
+
+function emitStreamText(text: string, opts: { channelId?: string; turnId?: string; streamSeq?: number } = {}) {
+  applyWorkStreamEvent({
+    type: "community:work.stream",
+    channelId: opts.channelId ?? "ch_wt_1",
+    turnId: opts.turnId ?? "turn_live",
+    streamSeq: opts.streamSeq ?? 0,
+    patch: { op: "text_delta", blockIndex: 0, text },
+  })
+}
+
+function emitLocalDone(
+  turnId: string,
+  text: string,
+  opts: { channelId?: string; status?: "completed" | "failed" | "interrupted"; error?: string } = {},
+) {
+  applyLocalWorkTurnDone(opts.channelId ?? "ch_wt_1", {
+    turnId,
+    status: opts.status ?? "completed",
+    blocks: [{ kind: "text", text }],
+    finalText: text,
+    ...(opts.error !== undefined ? { error: opts.error } : {}),
+  })
+}
+
+function getOutboxSize(channelId = "ch_wt_1") {
+  return activeRegistry!.runtime.messageStream.state.entries.get(`dm:${channelId}`)?.state.outboxByNonce.size ?? 0
+}
+
 describe("WorkThreadView (Route B)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -555,15 +656,9 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("mounts ConversationSurface, streams live turn, stops running turn, supports steer/queue, and uploads attachments via useUploadFile", async () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_live",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Streaming live token…" },
-    })
+    emitStreamText("Streaming live token…")
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     const surface = view.getByTestId("mock-conversation-surface")
     expect(surface).toBeInTheDocument()
     expect(surface).toHaveAttribute("data-align-top", "true")
@@ -609,7 +704,7 @@ describe("WorkThreadView (Route B)", () => {
 
     // Offline machine routes follow-up prompt automatically with mode: "queue" (no manual Steer/Queue switcher)
     mocks.machineStatus = "offline"
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
     mocks.sendTurn.mockResolvedValueOnce({})
     await act(async () => {
@@ -627,16 +722,10 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("preserves live turn blocks and shows a quiet banner when machine is offline or WS is reconnecting", async () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_live",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Preserved live output" },
-    })
+    emitStreamText("Preserved live output")
     mocks.machineStatus = "offline"
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.getByText("Preserved live output")).toBeInTheDocument()
     const offlineBanner = view.getByTestId("work-connection-banner")
     expect(offlineBanner).toHaveTextContent("mac-studio is offline — live session preserved until reconnect")
@@ -652,7 +741,7 @@ describe("WorkThreadView (Route B)", () => {
     mocks.readSnapshotFetching = false
     mocks.entryBoundaryPending = false
     mocks.wsStatus = "reconnecting"
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByText("Preserved live output")).toBeInTheDocument()
     const reconnectingBanner = view.getByTestId("work-connection-banner")
     expect(reconnectingBanner).toHaveTextContent("Reconnecting to live session…")
@@ -683,7 +772,7 @@ describe("WorkThreadView (Route B)", () => {
         },
       }),
     ]
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.queryByTestId("work-pending-input-card")).toBeNull()
     expect(view.queryByTestId("work-header-waiting-badge")).toBeNull()
 
@@ -705,7 +794,7 @@ describe("WorkThreadView (Route B)", () => {
         },
       }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "question")
     expect(view.queryByTestId("work-pending-input-text")).toBeNull()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Type your answer…")
@@ -741,7 +830,7 @@ describe("WorkThreadView (Route B)", () => {
         },
       }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "plan")
     expect(view.queryByTestId("work-pending-input-text")).toBeNull()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Request plan changes…")
@@ -1052,14 +1141,9 @@ describe("WorkThreadView (Route B)", () => {
 
   it("renders local terminal work:turn_done immediately with unlocked composer and atomically hides it when cloud message lands", () => {
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
-    applyLocalWorkTurnDone("ch_wt_1", {
-      turnId: "wt_local_done_1",
-      status: "completed",
-      blocks: [{ kind: "text", text: "Instant local terminal answer" }],
-      finalText: "Instant local terminal answer",
-    })
+    emitLocalDone("wt_local_done_1", "Instant local terminal answer")
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     const liveRow = view.getByTestId("work-live-turn")
     expect(liveRow).toHaveAttribute("data-terminal", "completed")
     expect(view.getByText("Instant local terminal answer")).toBeInTheDocument()
@@ -1069,32 +1153,21 @@ describe("WorkThreadView (Route B)", () => {
 
     // Once cloud message (srv:work-turn:<turnId>) lands in dmFeed.messages, live terminal row disappears atomically with zero duplicate
     mocks.messages = [{ id: "m_persisted_1", workTurn: { turnId: "wt_local_done_1", runtime: "codex" } }]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("work-live-turn")).not.toBeInTheDocument()
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
   })
 
   it("keeps unpersisted Turn 1 visible above active Turn 2 until Turn 1 persists on cloud", () => {
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
-    applyLocalWorkTurnDone("ch_wt_1", {
-      turnId: "wt_turn_1",
-      status: "completed",
-      blocks: [{ kind: "text", text: "Turn 1 unpersisted reply" }],
-      finalText: "Turn 1 unpersisted reply",
-    })
+    emitLocalDone("wt_turn_1", "Turn 1 unpersisted reply")
 
     // Immediately start Turn 2 before Turn 1 persists
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_turn_2", { sessionPhase: "running", localPendingSync: true })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "wt_turn_2",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Turn 2 streaming reply" },
-    })
+    emitStreamText("Turn 2 streaming reply", { turnId: "wt_turn_2" })
     mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_turn_2" })]
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     const pendingRow = view.getByTestId("work-pending-terminal-wt_turn_1")
     const liveRow = view.getByTestId("work-live-turn")
     expect(pendingRow).toHaveAttribute("data-terminal", "completed")
@@ -1105,27 +1178,19 @@ describe("WorkThreadView (Route B)", () => {
 
     // When cloud message for Turn 1 lands, pending row disappears while Turn 2 stays streaming
     mocks.messages = [{ id: "m_persisted_t1", workTurn: { turnId: "wt_turn_1", runtime: "codex" } }]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("work-pending-terminal-wt_turn_1")).not.toBeInTheDocument()
     expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
     expect(view.getByTestId("work-live-turn")).toHaveTextContent("Turn 2 streaming reply")
   })
 
   it("streams 12 text_delta frames and work:session usage/phase/pendingInput ticks without re-rendering outer WorkThreadView or Composer (with real useWorkLiveSnapshot)", async () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_live",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Token-0" },
-    })
+    emitStreamText("Token-0")
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.getByTestId("work-live-turn")).toHaveTextContent("Token-0")
     // Allow real useWorkLiveSnapshot initial /live query to settle
-    await act(async () => {
-      await Promise.resolve()
-    })
+    await flushMicrotasks(1)
 
     const initialSurfaceRenders = mocks.surfaceRenderCount
     const initialRuntimeBarRenders = mocks.runtimeBarRenderCount
@@ -1136,13 +1201,7 @@ describe("WorkThreadView (Route B)", () => {
 
     for (let seq = 1; seq <= 12; seq += 1) {
       act(() => {
-        applyWorkStreamEvent({
-          type: "community:work.stream",
-          channelId: "ch_wt_1",
-          turnId: "turn_live",
-          streamSeq: seq,
-          patch: { op: "text_delta", blockIndex: 0, text: ` ${seq}` },
-        })
+        emitStreamText(` ${seq}`, { streamSeq: seq })
       })
     }
 
@@ -1187,7 +1246,7 @@ describe("WorkThreadView (Route B)", () => {
       runningThread({ channelId: "ch_wt_1", title: "Thread One", status: "idle", activeTurnId: null }),
       runningThread({ channelId: "ch_wt_2", title: "Thread Two", status: "idle", activeTurnId: null }),
     ]
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(mocks.composerMountCount).toBe(1)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
 
@@ -1197,7 +1256,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.container.querySelector("input")).toBeInTheDocument()
 
     // Switch to ch_wt_2 without key={channelId} remount -> Composer stays mounted & rename closes cleanly
-    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView({ channelId: "ch_wt_2" })
     expect(mocks.composerMountCount).toBe(1)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_2")
     expect(view.container.querySelector("input")).toBeNull()
@@ -1205,26 +1264,18 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("clears the real useComposerController editor cleanly when Turn-1 submit resolves after mid-flight thread.title mutation", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ title: "New thread", status: "idle", activeTurnId: null })]
 
     let resolveSend!: (val: unknown) => void
-    mocks.sendTurn.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveSend = resolve }),
-    )
+    mocks.sendTurn.mockImplementationOnce(() => new Promise((resolve) => { resolveSend = resolve }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const view = await mountRealComposerView()
     const editor = mocks.latestComposerController!.editor!
 
-    act(() => {
-      editor.commands.setContent("Investigate mobile scroll jump")
-    })
+    setComposerText("Investigate mobile scroll jump")
     expect(editor.getText()).toContain("Investigate mobile scroll jump")
 
-    act(() => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-    })
+    await submitRealComposer(view, undefined, 0)
     // 0ms optimistic send clears the composer immediately and renders the Reading live turn with entrance motion before sendTurn resolves
     await waitFor(() => expect(editor.isEmpty).toBe(true))
     const liveRowEl = view.getByTestId("work-live-turn")
@@ -1236,7 +1287,7 @@ describe("WorkThreadView (Route B)", () => {
     mocks.threads = [
       runningThread({ title: "Investigate mobile scroll jump", status: "running", activeTurnId: "turn_1" }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
 
     await act(async () => {
       resolveSend({ ok: true, turnId: "turn_1" })
@@ -1248,13 +1299,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Working")
 
     act(() => {
-      applyWorkStreamEvent({
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Inspecting layout now…" },
-      })
+      emitStreamText("Inspecting layout now…", { turnId: "turn_1" })
     })
     expect(view.getByTestId("work-live-turn")).toBe(liveRowEl)
     expect(view.getByText("Inspecting layout now…")).toBeInTheDocument()
@@ -1271,18 +1316,15 @@ describe("WorkThreadView (Route B)", () => {
   it("rolls back optimistic Reading live turn and outbox message when sendTurn rejects", async () => {
     mocks.threads = [runningThread({ title: "Idle thread", status: "idle", activeTurnId: null })]
     let rejectSend!: (err: Error) => void
-    mocks.sendTurn.mockImplementationOnce(
-      () => new Promise((_, reject) => { rejectSend = reject }),
-    )
+    mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectSend = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
 
     act(() => {
       expect(mocks.lastSubmit?.("Check optimistic rollback")).toBe(true)
     })
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Reading")
-    const outboxBefore = activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce
-    expect(outboxBefore?.size).toBe(1)
+    expect(getOutboxSize()).toBe(1)
 
     await act(async () => {
       rejectSend(new Error("network down"))
@@ -1301,69 +1343,27 @@ describe("WorkThreadView (Route B)", () => {
       runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
     ]
 
-    const view = render(
-      <WorkThreadView
-        channelId="ch_a"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    const view = renderWorkView({ channelId: "ch_a", onDeleted, onColdEntryMissing })
     expect(onDeleted).not.toHaveBeenCalled()
     expect(onColdEntryMissing).not.toHaveBeenCalled()
 
     // Switch loaded Thread A -> missing Thread B without remounting: must call onColdEntryMissing, NOT onDeleted
-    view.rerender(
-      <WorkThreadView
-        channelId="ch_b_missing"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    view.rerenderView({ channelId: "ch_b_missing" })
     expect(onColdEntryMissing).toHaveBeenCalledTimes(1)
     expect(onDeleted).not.toHaveBeenCalled()
 
     // Switch back to Thread A, then delete Thread A -> fires onDeleted (1)
-    view.rerender(
-      <WorkThreadView
-        channelId="ch_a"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    view.rerenderView({ channelId: "ch_a" })
     mocks.threads = [
       runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
     ]
-    view.rerender(
-      <WorkThreadView
-        channelId="ch_a"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    view.rerenderView({ channelId: "ch_a" })
     expect(onDeleted).toHaveBeenCalledTimes(1)
 
     // Switch to loaded Thread C, then delete Thread C -> must fire onDeleted again (2)
-    view.rerender(
-      <WorkThreadView
-        channelId="ch_c"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    view.rerenderView({ channelId: "ch_c" })
     mocks.threads = []
-    view.rerender(
-      <WorkThreadView
-        channelId="ch_c"
-        onMobileBack={vi.fn()}
-        onDeleted={onDeleted}
-        onColdEntryMissing={onColdEntryMissing}
-      />,
-    )
+    view.rerenderView({ channelId: "ch_c" })
     expect(onDeleted).toHaveBeenCalledTimes(2)
   })
 
@@ -1583,120 +1583,67 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("P1-1a: pre-rejects offline idle send without clearing composer text or creating an optimistic bubble/live turn", async () => {
-    mocks.useRealComposerController = true
     mocks.machineStatus = "offline"
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-
-    await waitFor(() => {
-      expect(mocks.latestComposerController?.editor).toBeTruthy()
-    })
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Draft while offline")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    const view = await mountRealComposerView()
+    await submitRealComposer(view, "Draft while offline")
 
     expect(mocks.sendTurn).not.toHaveBeenCalled()
     expect(mocks.toastError).toHaveBeenCalledWith("Machine offline — reconnect to send.")
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Draft while offline")
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    const outbox = activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce
-    expect(outbox?.size ?? 0).toBe(0)
+    expect(getOutboxSize()).toBe(0)
   })
 
   it("P1-1b: rolls back optimistic bubble/live turn and restores failed prompt into empty composer without clobbering new user input", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
     let rejectFirst!: (err: Error) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-
-    await waitFor(() => {
-      expect(mocks.latestComposerController?.editor).toBeTruthy()
-    })
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Recoverable prompt")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    const view = await mountRealComposerView()
+    await submitRealComposer(view, "Recoverable prompt")
 
     // Optimistic state appeared immediately and composer cleared
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
     expect(workStreamStore.state.get("ch_wt_1")?.optimisticPending).toBe(true)
-    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size).toBe(1)
+    expect(getOutboxSize()).toBe(1)
 
     // Reject async sendTurn -> optimistic bubble & live turn roll back AND prompt text is restored
-    await act(async () => {
-      rejectFirst(new Error("Network error"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    rejectFirst(new Error("Network error"))
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size ?? 0).toBe(0)
+    expect(getOutboxSize()).toBe(0)
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Recoverable prompt")
     expect(mocks.toastError).toHaveBeenCalled()
 
     // If the user already started typing something new before rejection settles, do NOT clobber their new text
     let rejectSecond!: (err: Error) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectSecond = reject }))
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view)
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Fresh user draft")
-    })
-    await act(async () => {
-      rejectSecond(new Error("Still offline"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    setComposerText("Fresh user draft")
+    rejectSecond(new Error("Still offline"))
+    await flushMicrotasks()
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Fresh user draft")
   })
 
   it("P1-1c: restores failed prompt text into empty composer on queue, steer, and activePendingInput async rejection", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_busy_1" })]
     mocks.sendTurn.mockRejectedValueOnce(new Error("Steer failed"))
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-
-    await waitFor(() => {
-      expect(mocks.latestComposerController?.editor).toBeTruthy()
-    })
+    const view = await mountRealComposerView()
 
     // 1. Steer failure restores prompt
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Steer prompt to keep")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Steer prompt to keep", 2)
     expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "steer", content: "Steer prompt to keep" }))
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Steer prompt to keep")
 
     // 2. Offline Queue failure restores prompt
     mocks.machineStatus = "offline"
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     mocks.sendTurn.mockRejectedValueOnce(new Error("Queue full"))
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Queued prompt to keep")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Queued prompt to keep", 2)
     expect(mocks.sendTurn).toHaveBeenCalledTimes(2)
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "queue", content: "Queued prompt to keep" }))
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Queued prompt to keep")
@@ -1718,16 +1665,9 @@ describe("WorkThreadView (Route B)", () => {
         },
       }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     mocks.respondInput.mockRejectedValueOnce(new Error("Respond failed"))
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("My free-text answer")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "My free-text answer", 2)
     expect(mocks.respondInput).toHaveBeenCalledWith(expect.objectContaining({
       channelId: "ch_wt_1",
       requestId: "req_wait_fail",
@@ -1737,49 +1677,30 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("P1-2: blocks rapid 2nd idle submit while 1st optimistic send is pending, preserves 2nd prompt, and promotes 1st turn cleanly", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
     let resolveFirst!: (val: { turnId: string }) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => {
-      expect(mocks.latestComposerController?.editor).toBeTruthy()
-    })
+    const view = await mountRealComposerView()
 
     // 1st submit creates opt-1 and clears composer
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("First prompt")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "First prompt")
     expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
     const firstOptTurnId = workStreamStore.state.get("ch_wt_1")?.turnId
     expect(firstOptTurnId).toMatch(/^opt-/)
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
 
     // Rapid 2nd submit while 1st optimistic idle send is still pending -> rejected cleanly, 2nd prompt preserved, opt-1 intact
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Second rapid prompt")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Second rapid prompt")
     expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Second rapid prompt")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe(firstOptTurnId)
 
     // When 1st send resolves and thread transitions to running, opt-1 promotes cleanly to real turnId without clobbering composer
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_real_promoted" })]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await act(async () => {
-      resolveFirst({ turnId: "turn_real_promoted" })
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    view.rerenderView()
+    resolveFirst({ turnId: "turn_real_promoted" })
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
       turnId: "turn_real_promoted",
       optimisticPending: undefined,
@@ -1793,16 +1714,16 @@ describe("WorkThreadView (Route B)", () => {
       runningThread({ channelId: "ch_wt_1", status: "idle", activeTurnId: null }),
       runningThread({ channelId: "ch_wt_2", status: "idle", activeTurnId: null }),
     ]
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
 
     // Open runtime picker via header keycap button
     fireEvent.click(view.getByLabelText(/Agent settings/i))
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
 
     // Switching channelId closes picker and stays closed when returning to ch_wt_1
-    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView({ channelId: "ch_wt_2" })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView({ channelId: "ch_wt_1" })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
     // Re-open picker, then thread becomes active -> closes and stays closed when returning to idle
@@ -1812,65 +1733,44 @@ describe("WorkThreadView (Route B)", () => {
       runningThread({ channelId: "ch_wt_1", status: "running", activeTurnId: "turn_act_1" }),
       runningThread({ channelId: "ch_wt_2", status: "idle", activeTurnId: null }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
     mocks.threads = [
       runningThread({ channelId: "ch_wt_1", status: "idle", activeTurnId: null }),
       runningThread({ channelId: "ch_wt_2", status: "idle", activeTurnId: null }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
   it("renders optimistic user bubble at 0ms for steer without disturbing active live turn, and rolls back + restores prompt on rejection", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_active_steer" })]
     act(() => {
-      applyWorkStreamEvent({
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_active_steer",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Working on step 1" },
-      })
+      emitStreamText("Working on step 1", { turnId: "turn_active_steer" })
     })
 
     let rejectSteer!: (err: Error) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectSteer = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
-
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Steer right now")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    const view = await mountRealComposerView()
+    await submitRealComposer(view, "Steer right now")
 
     // 0ms optimistic user bubble inserted in outbox, composer cleared, active live turn completely untouched
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
-    const outboxAfterSubmit = activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce
-    expect(outboxAfterSubmit?.size).toBe(1)
+    expect(getOutboxSize()).toBe(1)
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_active_steer")
     expect(view.getByText("Working on step 1")).toBeInTheDocument()
 
     // Rejection rolls back optimistic steer bubble, restores prompt text, and preserves active live turn
-    await act(async () => {
-      rejectSteer(new Error("Steer rejected"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    const outboxAfterReject = activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce
-    expect(outboxAfterReject?.size ?? 0).toBe(0)
+    rejectSteer(new Error("Steer rejected"))
+    await flushMicrotasks()
+    expect(getOutboxSize()).toBe(0)
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Steer right now")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_active_steer")
   })
 
   it("renders optimistic queued prompt at 0ms in queue tray, blocks in-flight dequeue, reconciles on resolve, and removes + restores on rejection", async () => {
-    mocks.useRealComposerController = true
     mocks.machineStatus = "offline"
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_active_q", queuedPrompts: [] })]
 
@@ -1880,23 +1780,15 @@ describe("WorkThreadView (Route B)", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveQueue = resolve }))
       .mockImplementationOnce(() => new Promise((_, reject) => { rejectQueue = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const view = await mountRealComposerView()
 
     // 1. Optimistic queue prompt appears at 0ms before sendTurn resolves (offline machine routes to queue)
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Queued follow-up 1")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Queued follow-up 1")
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
     fireEvent.click(view.getByTestId("work-queued-toggle"))
     expect(view.getByText("Queued follow-up 1")).toBeInTheDocument()
-    const inFlightRemoveBtn = view.getByRole("button", { name: /Remove queued prompt/i })
-    expect(inFlightRemoveBtn).toBeDisabled()
+    expect(view.getByRole("button", { name: /Remove queued prompt/i })).toBeDisabled()
 
     // Server confirms queued prompt via WS BEFORE sendTurn HTTP resolves -> deduplicated immediately with zero duplicate
     mocks.threads = [
@@ -1906,56 +1798,39 @@ describe("WorkThreadView (Route B)", () => {
         queuedPrompts: [{ id: "q_srv_1", content: "Queued follow-up 1", createdAt: "2026-12-12T08:05:00.000Z" }],
       }),
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
     expect(view.getAllByText("Queued follow-up 1")).toHaveLength(1)
 
-    await act(async () => {
-      resolveQueue({ mode: "queue" })
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    resolveQueue({ mode: "queue" })
+    await flushMicrotasks()
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
     expect(view.getAllByText("Queued follow-up 1")).toHaveLength(1)
 
     // 2. Rejected queue removes optimistic entry and restores prompt text into composer
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Queued follow-up 2")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Queued follow-up 2")
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*2/)
     expect(view.getByText("Queued follow-up 2")).toBeInTheDocument()
 
-    await act(async () => {
-      rejectQueue(new Error("Queue full"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    rejectQueue(new Error("Queue full"))
+    await flushMicrotasks()
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
     expect(view.getByTestId("work-footer-trays-viewport")).not.toHaveTextContent("Queued follow-up 2")
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Queued follow-up 2")
   })
 
   it("P1-2: restores attachments (with text and attachment-only) back into empty composer when uploadFile or sendTurn rejects", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
 
     let rejectUpload!: (err: Error) => void
     mocks.uploadFile.mockImplementationOnce(() => new Promise((_, reject) => { rejectUpload = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
-
+    const view = await mountRealComposerView()
     const logFile = new File(["stack trace line 1"], "trace.log", { type: "text/plain" })
     const fileInput = view.getByTestId("real-composer-file-input")
 
     // 1. Attachment + text prompt where uploadFile rejects -> restores BOTH text and original File
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Inspect this log")
-    })
+    setComposerText("Inspect this log")
     await act(async () => {
       fireEvent.change(fileInput, { target: { files: [logFile] } })
       await Promise.resolve()
@@ -1965,19 +1840,13 @@ describe("WorkThreadView (Route B)", () => {
       expect(mocks.latestComposerController!.pendingFiles[0]?.preparing).not.toBe(true)
     })
 
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view)
     // Cleared immediately at 0ms
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
     expect(view.queryByTestId("real-composer-attachment-trace.log")).toBeNull()
 
-    await act(async () => {
-      rejectUpload(new Error("R2 upload failed"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    rejectUpload(new Error("R2 upload failed"))
+    await flushMicrotasks()
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Inspect this log")
     expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
     expect(mocks.latestComposerController!.pendingFiles[0]?.file).toBe(logFile)
@@ -1990,25 +1859,17 @@ describe("WorkThreadView (Route B)", () => {
     let rejectSend!: (err: Error) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectSend = reject }))
 
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, undefined, 2)
     expect(view.queryByTestId("real-composer-attachment-trace.log")).toBeNull()
 
-    await act(async () => {
-      rejectSend(new Error("Daemon unreachable"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    rejectSend(new Error("Daemon unreachable"))
+    await flushMicrotasks()
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
     expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
     expect(mocks.latestComposerController!.pendingFiles[0]?.file).toBe(logFile)
   })
 
   it("cleans up stranded optimistic Reading turn when Local-Win turn completes before sendTurn resolves so subsequent sends stay unblocked", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
 
     let resolveLocalSend!: (val: { mode: "send"; turnId: string; localDispatched: boolean }) => void
@@ -2016,39 +1877,22 @@ describe("WorkThreadView (Route B)", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveLocalSend = resolve }))
       .mockResolvedValueOnce({ mode: "send", turnId: "turn_next_ok" })
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const view = await mountRealComposerView()
 
     // 1. Submit prompt #1 -> creates optimistic Reading turn (opt-*)
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Instant local-win prompt")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Instant local-win prompt")
     expect(workStreamStore.state.get("ch_wt_1")?.optimisticPending).toBe(true)
 
     // Local-Win finishes instantly (turn entered endedTurnIds before startOptimisticWorkLiveTurn could replace opt-*)
-    await act(async () => {
-      resolveLocalSend({ mode: "send", turnId: "wt_instant_done", localDispatched: true })
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    resolveLocalSend({ mode: "send", turnId: "wt_instant_done", localDispatched: true })
+    await flushMicrotasks()
 
     // Stranded opt-* Reading turn MUST be cleaned up rather than permanently locking subsequent sends
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
     expect(view.queryByTestId("work-live-turn")).toBeNull()
 
     // 2. Subsequent idle send must proceed cleanly
-    act(() => {
-      mocks.latestComposerController!.editor!.commands.setContent("Follow-up after instant local-win")
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId("real-composer-send"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await submitRealComposer(view, "Follow-up after instant local-win", 2)
     expect(mocks.sendTurn).toHaveBeenCalledTimes(2)
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: "ch_wt_1", content: "Follow-up after instant local-win" }),
@@ -2056,7 +1900,6 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("does not steal focus into Composer when switching threads while archive undo toast is pending so Ctrl+Z fires undo", async () => {
-    mocks.useRealComposerController = true
     mocks.useRealComposerAutoFocus = true
     mocks.threads = [
       runningThread({ channelId: "ch_wt_1", status: "idle", activeTurnId: null }),
@@ -2064,8 +1907,7 @@ describe("WorkThreadView (Route B)", () => {
       runningThread({ channelId: "ch_wt_3", title: "Gamma Thread", status: "idle", activeTurnId: null }),
     ]
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const view = await mountRealComposerView()
 
     // Simulate user right-clicking sidebar -> Archive thread (focus is outside editor, undo scheduled before route switch)
     act(() => {
@@ -2078,10 +1920,8 @@ describe("WorkThreadView (Route B)", () => {
     })
 
     // Navigate to fallback thread ch_wt_2 while undo is pending -> editor must NOT steal focus
-    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await act(async () => {
-      await Promise.resolve()
-    })
+    view.rerenderView({ channelId: "ch_wt_2" })
+    await flushMicrotasks(1)
     expect(mocks.latestComposerController!.editor!.isFocused).toBe(false)
 
     // Ctrl+Z fires archive undo cleanly
@@ -2091,7 +1931,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(onUndo).toHaveBeenCalledTimes(1)
 
     // Once undo is cleared, switching to ch_wt_3 auto-focuses desktop Composer normally
-    view.rerender(<WorkThreadView channelId="ch_wt_3" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView({ channelId: "ch_wt_3" })
     await waitFor(() => expect(mocks.latestComposerController!.editor!.isFocused).toBe(true))
   })
 
@@ -2181,18 +2021,12 @@ describe("WorkThreadView (Route B)", () => {
   it("clears failed local terminal turn on Retry instead of archiving it into pending terminals, and restores it on rejection", async () => {
     mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Local daemon error" })]
     mocks.messages = [{ id: "m_user_local", seq: 1, content: "Run build" }]
-    applyLocalWorkTurnDone("ch_wt_1", {
-      turnId: "t_local_fail",
-      status: "failed",
-      blocks: [{ kind: "text", text: "Partial build output" }],
-      finalText: "Partial build output",
-      error: "Local daemon error",
-    })
+    emitLocalDone("t_local_fail", "Partial build output", { status: "failed", error: "Local daemon error" })
 
     let rejectRetry!: (err: Error) => void
     mocks.sendTurn.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRetry = reject }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.getByText("Local daemon error")).toBeInTheDocument()
 
     act(() => {
@@ -2203,7 +2037,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
     expect(view.queryByText("Local daemon error")).toBeNull()
     expect(view.getByTestId("work-live-status")).toHaveAttribute("data-state", "working")
-    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size ?? 0).toBe(0)
+    expect(getOutboxSize()).toBe(0)
     expect(mocks.sendTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         channelId: "ch_wt_1",
@@ -2214,11 +2048,8 @@ describe("WorkThreadView (Route B)", () => {
     )
 
     // Rejection restores the failed local terminal turn cleanly
-    await act(async () => {
-      rejectRetry(new Error("Offline"))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    rejectRetry(new Error("Offline"))
+    await flushMicrotasks()
     expect(view.getByText("Local daemon error")).toBeInTheDocument()
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("t_local_fail")
   })
@@ -2231,7 +2062,7 @@ describe("WorkThreadView (Route B)", () => {
       { id: "m_u_old", seq: 1, content: "Older persisted prompt" },
       { id: "m_u_failed", content: "Unsent failed prompt", failed: true },
     ]
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.getByTestId("work-thread-error-banner")).toBeInTheDocument()
     expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
 
@@ -2241,7 +2072,7 @@ describe("WorkThreadView (Route B)", () => {
       { id: "opt:temp_1", content: "Still sending prompt" },
       { id: "m_err_2", seq: 2, content: "", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [] } },
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("mock-persisted-retry-m_err_2")).toBeNull()
     expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
 
@@ -2251,7 +2082,7 @@ describe("WorkThreadView (Route B)", () => {
       { id: "m_u_new", seq: 2, content: "Persisted newest prompt" },
       { id: "m_err_3", seq: 3, content: "Partial failed reply", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [{ kind: "text", text: "Partial failed reply" }] } },
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.getByTestId("mock-persisted-retry-m_err_3")).not.toBeDisabled()
   })
 
@@ -2261,13 +2092,13 @@ describe("WorkThreadView (Route B)", () => {
     mocks.readSnapshotFetching = false
     mocks.entryBoundaryPending = true
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(mocks.timelineReadObserver).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: "ch_wt_1", snapshotStatus: "pending" }),
     )
 
     mocks.entryBoundaryPending = false
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(mocks.timelineReadObserver).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: "ch_wt_1", snapshotStatus: "ready" }),
     )
@@ -2275,22 +2106,11 @@ describe("WorkThreadView (Route B)", () => {
 
   it("wires MessageBlockActionsContext, onOpenProfile, data-msg-id, and resolveExtraQuotableMessage for live and pending-terminal turns", () => {
     mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_live_2" })]
-    applyLocalWorkTurnDone("ch_wt_1", {
-      turnId: "wt_pending_1",
-      status: "completed",
-      blocks: [{ kind: "text", text: "Pending terminal code reply" }],
-      finalText: "Pending terminal code reply",
-    })
+    emitLocalDone("wt_pending_1", "Pending terminal code reply")
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_live_2", { sessionPhase: "running", localPendingSync: true })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "wt_live_2",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Live streaming code reply" },
-    })
+    emitStreamText("Live streaming code reply", { turnId: "wt_live_2" })
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     const pendingRow = view.getByTestId("work-pending-terminal-wt_pending_1")
     const liveRow = view.getByTestId("work-live-turn")
 
@@ -2318,11 +2138,9 @@ describe("WorkThreadView (Route B)", () => {
   })
 
   it("restores an early-navigation failed draft directly into an already-mounted WorkThreadView composer", async () => {
-    mocks.useRealComposerController = true
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
 
-    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    await mountRealComposerView()
     const editor = mocks.latestComposerController!.editor!
     expect(editor.getText().trim()).toBe("")
 
@@ -2339,13 +2157,7 @@ describe("WorkThreadView (Route B)", () => {
   it("disables block quoting on live turns during selectMode and strips synthetic live: messageId when quoting", () => {
     mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_live_q" })]
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_live_q", { sessionPhase: "running", localPendingSync: true })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "wt_live_q",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Live quotable code" },
-    })
+    emitStreamText("Live quotable code", { turnId: "wt_live_q" })
 
     const view = render(
       <MessageListSelectModeContext value={true}>
@@ -2361,44 +2173,14 @@ describe("WorkThreadView (Route B)", () => {
     const idleThread = runningThread({ status: "idle", activeTurnId: null })
     mocks.threads = [idleThread]
     mocks.bots = [
-      {
-        id: "bot_evan",
-        name: "Evan You",
-        discriminator: "6524",
-        description: "Frontend",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-      {
-        id: "bot_paused",
-        name: "Paused Bot",
-        discriminator: "1111",
-        description: "Inactive",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: false,
-        presence: "offline",
-      },
+      makeBot({ id: "bot_evan", name: "Evan You", discriminator: "6524", description: "Frontend" }),
+      makeBot({ id: "bot_paused", name: "Paused Bot", discriminator: "1111", description: "Inactive", isActive: false, presence: "offline" }),
     ]
 
     let resolveSend!: (res: { thread: WorkThreadSummary; turnId: string | null }) => void
-    mocks.sendTurn.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveSend = resolve }),
-    )
+    mocks.sendTurn.mockImplementationOnce(() => new Promise((resolve) => { resolveSend = resolve }))
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(mocks.composerContext).toBe("work")
     expect(mocks.composerMembers.map((m) => `${m.name}#${m.discriminator}`)).toEqual(["Evan You#6524"])
 
@@ -2408,7 +2190,7 @@ describe("WorkThreadView (Route B)", () => {
     })
     expect(accepted).toBe(true)
     expect(workStreamStore.state.get("ch_wt_1")?.optimisticPending).toBe(true)
-    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size).toBe(1)
+    expect(getOutboxSize()).toBe(1)
     expect(mocks.sendTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         channelId: "ch_wt_1",
@@ -2417,10 +2199,8 @@ describe("WorkThreadView (Route B)", () => {
     )
     expect(mocks.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("bypassLocalWin")
 
-    await act(async () => {
-      resolveSend({ thread: idleThread, turnId: null })
-      await Promise.resolve()
-    })
+    resolveSend({ thread: idleThread, turnId: null })
+    await flushMicrotasks(1)
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
     expect(view.queryByTestId("work-live-turn")).toBeNull()
   })
@@ -2435,10 +2215,9 @@ describe("WorkThreadView (Route B)", () => {
       { id: "m_bot_1", seq: 2, authorId: "bot_evan", authorName: "Evan You", content: "I checked the logs" },
       { id: "m_err_1", seq: 3, authorId: "u_owner", content: "Partial failed output", workTurn: { turnId: "t_fail_1", runtime: "codex", status: "failed", error: "Agent failed", blocks: [{ kind: "text", text: "Partial failed output" }] } },
     ]
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    const retryBtn = view.getByTestId("mock-persisted-retry-m_err_1")
+    const view = renderWorkView()
     act(() => {
-      fireEvent.click(retryBtn)
+      fireEvent.click(view.getByTestId("mock-persisted-retry-m_err_1"))
     })
     expect(mocks.sendTurn).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2453,7 +2232,7 @@ describe("WorkThreadView (Route B)", () => {
       { id: "m_bot_only", seq: 1, authorId: "bot_evan", authorName: "Evan You", content: "Bot-initiated message" },
       { id: "m_err_2", seq: 2, authorId: "u_owner", content: "", workTurn: { turnId: "t_fail_2", runtime: "codex", status: "failed", error: "Agent failed", blocks: [] } },
     ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    view.rerenderView()
     expect(view.queryByTestId("mock-persisted-retry-m_err_2")).toBeNull()
     expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
   })
@@ -2461,27 +2240,11 @@ describe("WorkThreadView (Route B)", () => {
   it("uses unified steer mode on a busy thread even when message starts with @ownerBot#NNNN", async () => {
     const busyThread = runningThread({ status: "running", activeTurnId: "turn_busy_1" })
     mocks.threads = [busyThread]
-    mocks.bots = [
-      {
-        id: "bot_evan",
-        name: "Evan You",
-        discriminator: "6524",
-        description: "Frontend",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-    ]
+    mocks.bots = [makeBot({ id: "bot_evan", name: "Evan You", discriminator: "6524", description: "Frontend" })]
     startOptimisticWorkLiveTurn("ch_wt_1", "turn_busy_1", { sessionPhase: "running" })
     mocks.sendTurn.mockResolvedValueOnce({ thread: busyThread, mode: "steer", steerId: "st_1" })
 
-    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    renderWorkView()
     act(() => {
       mocks.lastSubmit?.("@Evan You#6524 check logs while codex runs")
     })
@@ -2502,29 +2265,13 @@ describe("WorkThreadView (Route B)", () => {
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
     mocks.bots = []
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex…")
     expect(view.getByTestId("mock-conversation-surface")).toHaveAttribute("data-typing-scope", "")
     expect(view.queryByTestId(tid.typingIndicator)).toBeNull()
 
-    mocks.bots = [
-      {
-        id: "bot_dog",
-        name: "DogBot",
-        discriminator: "6524",
-        description: "Frontend",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-    ]
-    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    mocks.bots = [makeBot({ id: "bot_dog", name: "DogBot", discriminator: "6524", description: "Frontend" })]
+    view.rerenderView()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex, or @bot to jump in…")
 
     const sub = { dmConversationId: "ch_wt_1" }
@@ -2620,7 +2367,7 @@ describe("WorkThreadView (Route B)", () => {
       },
     ]
 
-    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const view = renderWorkView()
     const stopBtn = view.getByTestId("work-thread-stop-button")
     const membersBtn = view.getByTestId("work-thread-members-button")
     const actionsBtn = view.getByRole("button", { name: "Thread actions" })
@@ -2645,66 +2392,10 @@ describe("WorkThreadView (Route B)", () => {
   it("orders Work Thread @bot mention candidates by recent speakers first while preserving non-speaker order", () => {
     mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
     mocks.bots = [
-      {
-        id: "bot_alpha",
-        name: "Alpha",
-        discriminator: "1001",
-        description: "",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-      {
-        id: "bot_beta",
-        name: "Beta",
-        discriminator: "1002",
-        description: "",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-      {
-        id: "bot_gamma",
-        name: "Gamma",
-        discriminator: "1003",
-        description: "",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
-      {
-        id: "bot_delta",
-        name: "Delta",
-        discriminator: "1004",
-        description: "",
-        image: null,
-        avatarVersion: 1,
-        machineId: "m_1",
-        runtime: "codex",
-        modelName: null,
-        reasoningEffort: null,
-        runtimeConfigRevision: 1,
-        isActive: true,
-        presence: "online",
-      },
+      makeBot({ id: "bot_alpha", name: "Alpha", discriminator: "1001" }),
+      makeBot({ id: "bot_beta", name: "Beta", discriminator: "1002" }),
+      makeBot({ id: "bot_gamma", name: "Gamma", discriminator: "1003" }),
+      makeBot({ id: "bot_delta", name: "Delta", discriminator: "1004" }),
     ]
     mocks.messages = [
       { id: "m_1", seq: 1, type: "chat", authorId: "bot_gamma", authorName: "Gamma", content: "earlier" },
@@ -2713,7 +2404,7 @@ describe("WorkThreadView (Route B)", () => {
       { id: "m_4", seq: 4, type: "system", authorId: "bot_delta", authorName: "Delta", content: "joined" },
     ]
 
-    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    renderWorkView()
     expect(mocks.composerMembers.map((m) => m.userId)).toEqual([
       "bot_beta",
       "bot_gamma",

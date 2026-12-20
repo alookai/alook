@@ -299,24 +299,35 @@ export async function checkKeyboardFocusGeometry(
       const focusRingSummary = ringSummaryParts.join(" + ") || "none"
       const hasAnyFocusRing = hasOutlineFocus || insetShadowRings.length > 0 || outwardShadowRings.length > 0
 
-      // Rule (c): Raw browser outline-style: auto
-      if (isRawAutoOutline) {
+      const pushViolation = (
+        kind: KeyboardFocusGeometryViolation["kind"],
+        detail: string,
+        ancestor?: { el: HTMLElement; style: CSSStyleDeclaration },
+      ) => {
         violations.push({
           stage,
-          kind: "raw-browser-outline-auto",
+          kind,
           targetTag,
           targetTestId,
           targetSlot,
           targetLabel,
           targetBorderRadius,
           focusRingSummary,
-          ancestorTag: null,
-          ancestorTestId: null,
-          ancestorSlot: null,
-          ancestorBorderRadius: null,
-          ancestorOverflow: null,
-          detail: `outline-style: auto (${outlineWidth}px ${outlineColor}, offset ${outlineOffset}px)`,
+          ancestorTag: ancestor ? ancestor.el.tagName.toLowerCase() : null,
+          ancestorTestId: ancestor ? ancestor.el.getAttribute("data-testid") : null,
+          ancestorSlot: ancestor ? ancestor.el.getAttribute("data-slot") : null,
+          ancestorBorderRadius: ancestor ? formatCornerRadii(ancestor.style) : null,
+          ancestorOverflow: ancestor ? `${ancestor.style.overflowX}/${ancestor.style.overflowY}` : null,
+          detail,
         })
+      }
+
+      // Rule (c): Raw browser outline-style: auto
+      if (isRawAutoOutline) {
+        pushViolation(
+          "raw-browser-outline-auto",
+          `outline-style: auto (${outlineWidth}px ${outlineColor}, offset ${outlineOffset}px)`,
+        )
       }
 
       const ancestors = hasAnyFocusRing ? getClippingChainAncestors(el) : []
@@ -419,22 +430,11 @@ export async function checkKeyboardFocusGeometry(
           }
 
           if (encroached.length > 0) {
-            violations.push({
-              stage,
-              kind: "square-focus-ring-in-rounded-parent",
-              targetTag,
-              targetTestId,
-              targetSlot,
-              targetLabel,
-              targetBorderRadius,
-              focusRingSummary,
-              ancestorTag: anc.tagName.toLowerCase(),
-              ancestorTestId: anc.getAttribute("data-testid"),
-              ancestorSlot: ancSlot,
-              ancestorBorderRadius: formatCornerRadii(ancStyle),
-              ancestorOverflow: `${ancStyle.overflowX}/${ancStyle.overflowY}`,
-              detail: `square corner(s) ${encroached.join(", ")} inside rounded parent`,
-            })
+            pushViolation(
+              "square-focus-ring-in-rounded-parent",
+              `square corner(s) ${encroached.join(", ")} inside rounded parent`,
+              { el: anc, style: ancStyle },
+            )
             break
           }
         }
@@ -482,22 +482,11 @@ export async function checkKeyboardFocusGeometry(
 
           if (clippedEdges.length > 0) {
             clippedOutwardStraight = true
-            violations.push({
-              stage,
-              kind: "focus-ring-clipped-by-overflow",
-              targetTag,
-              targetTestId,
-              targetSlot,
-              targetLabel,
-              targetBorderRadius,
-              focusRingSummary,
-              ancestorTag: anc.tagName.toLowerCase(),
-              ancestorTestId: anc.getAttribute("data-testid"),
-              ancestorSlot: anc.getAttribute("data-slot"),
-              ancestorBorderRadius: formatCornerRadii(ancStyle),
-              ancestorOverflow: `${ancStyle.overflowX}/${ancStyle.overflowY}`,
-              detail: `outward focus ring clipped on ${clippedEdges.join(", ")} by overflow(${ancStyle.overflowX}/${ancStyle.overflowY})`,
-            })
+            pushViolation(
+              "focus-ring-clipped-by-overflow",
+              `outward focus ring clipped on ${clippedEdges.join(", ")} by overflow(${ancStyle.overflowX}/${ancStyle.overflowY})`,
+              { el: anc, style: ancStyle },
+            )
             break
           }
         }
@@ -513,22 +502,11 @@ export async function checkKeyboardFocusGeometry(
           left: outLeft,
         })
         if (cornerFinding) {
-          violations.push({
-            stage,
-            kind: "focus-ring-clipped-by-overflow",
-            targetTag,
-            targetTestId,
-            targetSlot,
-            targetLabel,
-            targetBorderRadius,
-            focusRingSummary,
-            ancestorTag: cornerFinding.ancestor.tagName.toLowerCase(),
-            ancestorTestId: cornerFinding.ancestor.getAttribute("data-testid"),
-            ancestorSlot: cornerFinding.ancestor.getAttribute("data-slot"),
-            ancestorBorderRadius: formatCornerRadii(cornerFinding.ancestorStyle),
-            ancestorOverflow: `${cornerFinding.ancestorStyle.overflowX}/${cornerFinding.ancestorStyle.overflowY}`,
-            detail: `rounded focus ring clipped on ${cornerFinding.clippedCorners.join(", ")} by overflow(${cornerFinding.ancestorStyle.overflowX}/${cornerFinding.ancestorStyle.overflowY})`,
-          })
+          pushViolation(
+            "focus-ring-clipped-by-overflow",
+            `rounded focus ring clipped on ${cornerFinding.clippedCorners.join(", ")} by overflow(${cornerFinding.ancestorStyle.overflowX}/${cornerFinding.ancestorStyle.overflowY})`,
+            { el: cornerFinding.ancestor, style: cornerFinding.ancestorStyle },
+          )
         }
       }
 

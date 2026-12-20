@@ -118,6 +118,91 @@ function messageContentFor(kind, channelId, seq) {
   return `[${kind}] #${seq}: quick benchmark message for route switching (${channelId}).`
 }
 
+export function buildUserAndSessionSeedStatements(accounts, nowLit, assertPrefixId) {
+  const userRows = accounts.map(acc => {
+    assertPrefixId(acc.userId, 'userId')
+    return `(${sqlLit(acc.userId)}, ${sqlLit(acc.name)}, ${sqlLit(acc.email)}, 1, 0, ${nowLit}, ${nowLit}, 0, ${sqlLit(acc.discriminator)})`
+  })
+  const sessionRows = accounts.map(acc => {
+    assertPrefixId(acc.sessionId, 'sessionId')
+    return `(${sqlLit(acc.sessionId)}, ${sqlLit(acc.userId)}, ${sqlLit(acc.token)}, ${sqlLit(acc.expiresAt)}, ${nowLit}, ${nowLit})`
+  })
+  return [
+    ...buildInsertStatements(
+      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "avatarVersion", "createdAt", "updatedAt", "isBot", "discriminator") VALUES',
+      userRows,
+      'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "email" = excluded."email",\n  "emailVerified" = 1,\n  "updatedAt" = excluded."updatedAt",\n  "deletedAt" = NULL,\n  "discriminator" = excluded."discriminator";',
+    ),
+    ...buildInsertStatements(
+      'INSERT INTO "session" ("id", "userId", "token", "expiresAt", "createdAt", "updatedAt") VALUES',
+      sessionRows,
+      'ON CONFLICT("id") DO UPDATE SET\n  "userId" = excluded."userId",\n  "token" = excluded."token",\n  "expiresAt" = excluded."expiresAt",\n  "updatedAt" = excluded."updatedAt";',
+    ),
+  ]
+}
+
+export function buildCommunityCoreSeedStatements({
+  servers = [],
+  serverMembers = [],
+  categories = [],
+  channels = [],
+  channelMembers = [],
+  messageSeqs = [],
+  readStates = [],
+}) {
+  const out = []
+  if (servers.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_server" ("id", "name", "discriminator", "description", "official", "owner_id", "created_at", "invite_policy", "private_channel_create_policy", "default_notification_level") VALUES',
+      servers,
+      'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "description" = excluded."description";',
+    ))
+  }
+  if (serverMembers.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_server_member" ("id", "server_id", "user_id", "role", "joined_at") VALUES',
+      serverMembers,
+      'ON CONFLICT("server_id", "user_id") DO UPDATE SET "role" = excluded."role";',
+    ))
+  }
+  if (categories.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_category" ("id", "server_id", "name", "position", "private", "creator_id") VALUES',
+      categories,
+      'ON CONFLICT("server_id", "name") DO UPDATE SET "position" = excluded."position";',
+    ))
+  }
+  if (channels.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_channel" ("id", "server_id", "category_id", "name", "type", "topic", "position", "parent_channel_id", "creator_id", "message_count", "archived", "parent_message_id", "last_message_at", "created_at", "posting_policy", "bot_default_permission", "default_notification_level") VALUES',
+      channels,
+      'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "message_count" = excluded."message_count",\n  "last_message_at" = excluded."last_message_at";',
+    ))
+  }
+  if (channelMembers.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at", "has_unread") VALUES',
+      channelMembers,
+      'ON CONFLICT("channel_id", "user_id", "relation") DO UPDATE SET "has_unread" = excluded."has_unread";',
+    ))
+  }
+  if (messageSeqs.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_message_seq" ("channel_id", "next_seq") VALUES',
+      messageSeqs,
+      'ON CONFLICT("channel_id") DO UPDATE SET "next_seq" = excluded."next_seq";',
+    ))
+  }
+  if (readStates.length > 0) {
+    out.push(...buildInsertStatements(
+      'INSERT INTO "community_read_state" ("id", "user_id", "channel_id", "last_read_at", "last_read_message_id", "last_read_seq") VALUES',
+      readStates,
+      'ON CONFLICT("user_id", "channel_id") DO UPDATE SET\n  "last_read_at" = excluded."last_read_at",\n  "last_read_message_id" = excluded."last_read_message_id",\n  "last_read_seq" = excluded."last_read_seq";',
+    ))
+  }
+  return out
+}
+
 export function buildRouteBenchSeedChunks({
   topology,
   accounts,
@@ -130,71 +215,30 @@ export function buildRouteBenchSeedChunks({
   const statements = []
   const nowLit = sqlLit(nowIso)
 
-  // 1. Users
-  const userRows = accounts.slice(0, topology.users.length).map(acc => {
-    assertScalePrefixId(acc.userId, 'userId')
-    return `(${sqlLit(acc.userId)}, ${sqlLit(acc.name)}, ${sqlLit(acc.email)}, 1, 0, ${nowLit}, ${nowLit}, 0, ${sqlLit(acc.discriminator)})`
-  })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "user" ("id", "name", "email", "emailVerified", "avatarVersion", "createdAt", "updatedAt", "isBot", "discriminator") VALUES',
-    userRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "email" = excluded."email",\n  "emailVerified" = 1,\n  "updatedAt" = excluded."updatedAt",\n  "deletedAt" = NULL,\n  "discriminator" = excluded."discriminator";',
+  // 1-2. Users + Sessions
+  statements.push(...buildUserAndSessionSeedStatements(
+    accounts.slice(0, topology.users.length),
+    nowLit,
+    assertScalePrefixId,
   ))
 
-  // 2. Sessions (viewer + peers so any seeded account can authenticate cleanly if needed)
-  const sessionRows = accounts.slice(0, topology.users.length).map(acc => {
-    assertScalePrefixId(acc.sessionId, 'sessionId')
-    return `(${sqlLit(acc.sessionId)}, ${sqlLit(acc.userId)}, ${sqlLit(acc.token)}, ${sqlLit(acc.expiresAt)}, ${nowLit}, ${nowLit})`
-  })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "session" ("id", "userId", "token", "expiresAt", "createdAt", "updatedAt") VALUES',
-    sessionRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "userId" = excluded."userId",\n  "token" = excluded."token",\n  "expiresAt" = excluded."expiresAt",\n  "updatedAt" = excluded."updatedAt";',
-  ))
-
-  // 3. Servers
+  // 3-6. Servers, memberships, categories, and top-level/DM channels
   const serverRows = topology.servers.map(srv =>
     `(${sqlLit(srv.id)}, ${sqlLit(srv.name)}, ${sqlLit(srv.discriminator)}, ${sqlLit(srv.description)}, 0, ${sqlLit(srv.ownerId)}, ${sqlLit(srv.createdAt)}, 'everyone', 'everyone', 'all')`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_server" ("id", "name", "discriminator", "description", "official", "owner_id", "created_at", "invite_policy", "private_channel_create_policy", "default_notification_level") VALUES',
-    serverRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "description" = excluded."description";',
-  ))
-
-  // 4. Server memberships (viewer as owner on every server)
   const serverMemberRows = topology.servers.map((srv, idx) => {
     const memberId = assertScalePrefixId(`lt_scale_sm_${pad(idx + 1)}`, 'serverMemberId')
     return `(${sqlLit(memberId)}, ${sqlLit(srv.id)}, ${sqlLit(topology.viewer.id)}, 'owner', ${sqlLit(srv.createdAt)})`
   })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_server_member" ("id", "server_id", "user_id", "role", "joined_at") VALUES',
-    serverMemberRows,
-    'ON CONFLICT("server_id", "user_id") DO UPDATE SET "role" = excluded."role";',
-  ))
-
-  // 5. Categories
   const categoryRows = topology.categories.map(cat =>
     `(${sqlLit(cat.id)}, ${sqlLit(cat.serverId)}, ${sqlLit(cat.name)}, ${sqlLit(cat.position)}, ${sqlLit(cat.isPrivate)}, ${sqlLit(cat.creatorId)})`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_category" ("id", "server_id", "name", "position", "private", "creator_id") VALUES',
-    categoryRows,
-    'ON CONFLICT("server_id", "name") DO UPDATE SET "position" = excluded."position";',
-  ))
-
-  // 6. Top-level server channels (text + forum) and DM channels (migration 0160 compatible)
   const topChannelRows = topology.topChannels.map(ch =>
     `(${sqlLit(ch.id)}, ${sqlLit(ch.serverId)}, ${sqlLit(ch.categoryId)}, ${sqlLit(ch.name)}, ${sqlLit(ch.type)}, ${sqlLit(ch.topic)}, ${sqlLit(ch.position)}, NULL, ${sqlLit(ch.creatorId)}, ${sqlLit(ch.messageCount)}, 0, NULL, ${sqlLit(ch.lastMessageAt)}, ${sqlLit(ch.createdAt)}, 'everyone', 'write', NULL)`,
   )
   const dmChannelRows = topology.dms.map(dm =>
     `(${sqlLit(dm.id)}, NULL, NULL, NULL, 'dm', '', 0, NULL, ${sqlLit(topology.viewer.id)}, ${sqlLit(dm.messageCount)}, 0, NULL, ${sqlLit(dm.lastMessageAt)}, ${sqlLit(dm.createdAt)}, 'everyone', 'write', NULL)`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel" ("id", "server_id", "category_id", "name", "type", "topic", "position", "parent_channel_id", "creator_id", "message_count", "archived", "parent_message_id", "last_message_at", "created_at", "posting_policy", "bot_default_permission", "default_notification_level") VALUES',
-    [...topChannelRows, ...dmChannelRows],
-    'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "message_count" = excluded."message_count",\n  "last_message_at" = excluded."last_message_at";',
-  ))
 
   // 7. DM access members + accepted friendships (required for interactive DM composer)
   const dmMemberRows = []
@@ -204,11 +248,13 @@ export function buildRouteBenchSeedChunks({
     dmMemberRows.push(`(${sqlLit(selfRowId)}, ${sqlLit(dm.id)}, ${sqlLit(topology.viewer.id)}, 'access', 'added', ${sqlLit(dm.createdAt)}, 0)`)
     dmMemberRows.push(`(${sqlLit(peerRowId)}, ${sqlLit(dm.id)}, ${sqlLit(dm.peerUserId)}, 'access', 'added', ${sqlLit(dm.createdAt)}, 0)`)
   })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at", "has_unread") VALUES',
-    dmMemberRows,
-    'ON CONFLICT("channel_id", "user_id", "relation") DO UPDATE SET "has_unread" = excluded."has_unread";',
-  ))
+  statements.push(...buildCommunityCoreSeedStatements({
+    servers: serverRows,
+    serverMembers: serverMemberRows,
+    categories: categoryRows,
+    channels: [...topChannelRows, ...dmChannelRows],
+    channelMembers: dmMemberRows,
+  }))
 
   const friendshipRows = topology.friendships.map(fr =>
     `(${sqlLit(fr.id)}, ${sqlLit(fr.requesterId)}, ${sqlLit(fr.addresseeId)}, 'accepted', ${sqlLit(fr.createdAt)}, ${sqlLit(fr.updatedAt)}, ${sqlLit(fr.resolvedAt)})`,
@@ -237,31 +283,20 @@ export function buildRouteBenchSeedChunks({
   const forumSeqRows = [...forumMaxSeq.entries()].map(([channelId, nextSeq]) =>
     `(${sqlLit(channelId)}, ${sqlLit(nextSeq)})`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_message_seq" ("channel_id", "next_seq") VALUES',
-    forumSeqRows,
-    'ON CONFLICT("channel_id") DO UPDATE SET "next_seq" = excluded."next_seq";',
-  ))
 
   // 9. Forum post thread channels + notify membership (triggers maintain community_forum_post_count)
   const forumPostChannelRows = topology.forumPosts.map(post =>
     `(${sqlLit(post.id)}, ${sqlLit(post.serverId)}, NULL, ${sqlLit(post.name)}, 'thread', '', 0, ${sqlLit(post.parentChannelId)}, ${sqlLit(post.creatorId)}, ${sqlLit(post.messageCount)}, 0, ${sqlLit(post.openerMessageId)}, ${sqlLit(post.lastMessageAt)}, ${sqlLit(post.createdAt)}, 'everyone', 'write', NULL)`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel" ("id", "server_id", "category_id", "name", "type", "topic", "position", "parent_channel_id", "creator_id", "message_count", "archived", "parent_message_id", "last_message_at", "created_at", "posting_policy", "bot_default_permission", "default_notification_level") VALUES',
-    forumPostChannelRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "message_count" = excluded."message_count",\n  "last_message_at" = excluded."last_message_at";',
-  ))
-
   const forumNotifyRows = topology.forumPosts.map((post, idx) => {
     const rowId = assertScalePrefixId(`lt_scale_cm_fp_${pad(idx + 1)}`, 'channelMemberId')
     return `(${sqlLit(rowId)}, ${sqlLit(post.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(post.createdAt)}, 0)`
   })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at", "has_unread") VALUES',
-    forumNotifyRows,
-    'ON CONFLICT("channel_id", "user_id", "relation") DO UPDATE SET "has_unread" = excluded."has_unread";',
-  ))
+  statements.push(...buildCommunityCoreSeedStatements({
+    channels: forumPostChannelRows,
+    channelMembers: forumNotifyRows,
+    messageSeqs: forumSeqRows,
+  }))
 
   // 10. Text channel messages FIRST (so side-thread parent_message_id FK exists before thread insert)
   const textPlans = topology.messagePlans.filter(plan => plan.kind === 'text')
@@ -314,37 +349,23 @@ export function buildRouteBenchSeedChunks({
   const textThreadChannelRows = topology.textThreads.map(th =>
     `(${sqlLit(th.id)}, ${sqlLit(th.serverId)}, NULL, ${sqlLit(th.name)}, 'thread', '', 0, ${sqlLit(th.parentChannelId)}, ${sqlLit(th.creatorId)}, ${sqlLit(th.messageCount)}, 0, ${sqlLit(th.parentMessageId)}, ${sqlLit(th.lastMessageAt)}, ${sqlLit(th.createdAt)}, 'everyone', 'write', NULL)`,
   )
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel" ("id", "server_id", "category_id", "name", "type", "topic", "position", "parent_channel_id", "creator_id", "message_count", "archived", "parent_message_id", "last_message_at", "created_at", "posting_policy", "bot_default_permission", "default_notification_level") VALUES',
-    textThreadChannelRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "message_count" = excluded."message_count",\n  "last_message_at" = excluded."last_message_at";',
-  ))
-
   const threadNotifyRows = topology.textThreads.map((th, idx) => {
     const rowId = assertScalePrefixId(`lt_scale_cm_th_${pad(idx + 1)}`, 'channelMemberId')
     return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)}, 0)`
   })
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at", "has_unread") VALUES',
-    threadNotifyRows,
-    'ON CONFLICT("channel_id", "user_id", "relation") DO UPDATE SET "has_unread" = excluded."has_unread";',
-  ))
+  statements.push(...buildCommunityCoreSeedStatements({
+    channels: textThreadChannelRows,
+    channelMembers: threadNotifyRows,
+  }))
 
   // 12. Forum post replies, side-thread replies, and DM messages
   emitMessagePlans(nonTextPlans)
 
   // 13. Message sequence watermarks & read states (triggers stamp read_state_revision + notify unread)
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_message_seq" ("channel_id", "next_seq") VALUES',
-    seqRows,
-    'ON CONFLICT("channel_id") DO UPDATE SET "next_seq" = excluded."next_seq";',
-  ))
-
-  statements.push(...buildInsertStatements(
-    'INSERT INTO "community_read_state" ("id", "user_id", "channel_id", "last_read_at", "last_read_message_id", "last_read_seq") VALUES',
-    readStateRows,
-    'ON CONFLICT("user_id", "channel_id") DO UPDATE SET\n  "last_read_at" = excluded."last_read_at",\n  "last_read_message_id" = excluded."last_read_message_id",\n  "last_read_seq" = excluded."last_read_seq";',
-  ))
+  statements.push(...buildCommunityCoreSeedStatements({
+    messageSeqs: seqRows,
+    readStates: readStateRows,
+  }))
 
   return packSqlChunks(statements)
 }
