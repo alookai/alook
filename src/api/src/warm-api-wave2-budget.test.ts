@@ -1004,58 +1004,121 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   it("forum-sidebar TOCTOU: reconciles lost notify membership and deleted opener between Wave 3 and Wave 4 without 500 ZodError", async () => {
     const sidebarPath = `/api/community/servers/srv-1/channels?type=thread&parentType=forum,text&participating=true&activeWithin=${FORUM_SIDEBAR_ACTIVE_WITHIN}&limitPerParent=5&include=parentMessage&retainId=th-2`
     const originalHydration = queries.communityBatchSidebarReads.batchReadSidebarHydration
+    const fmsg2Iso = new Date(nowMs - 10_000).toISOString()
 
-    // 1. Cross-wave TOCTOU: viewer loses 'notify' membership on unpinned retained thread th-2 between Wave 3 and Wave 4
-    const lostNotifySpy = vi
-      .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
-      .mockImplementationOnce(async (db, input) => {
+    // Seed alice's notify membership on unpinned th-2 so Wave 3 actually selects th-2 before each TOCTOU mutation.
+    sqlite
+      .prepare(
+        `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+         VALUES ('cm-th2-a', 'th-2', 'alice', 'notify', 'spoke', ?, 0)`,
+      )
+      .run(oldIso)
+
+    try {
+      // 1. Cross-wave TOCTOU: viewer loses 'notify' membership on unpinned retained thread th-2 between Wave 3 and Wave 4
+      const lostNotifySpy = vi
+        .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
+        .mockImplementationOnce(async (db, input) => {
+          expect(input.threadIds).toContain("th-2")
+          const deleted = sqlite
+            .prepare(`DELETE FROM community_channel_member WHERE channel_id = 'th-2' AND user_id = 'alice' AND relation = 'notify'`)
+            .run()
+          expect(deleted.changes).toBe(1)
+          return originalHydration(db, input)
+        })
+      try {
+        const res = await callApi(sidebarPath, { headers: humanHeaders() })
+        expect(res.status).toBe(200)
+        const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
+        expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
+        expect(parsed.canonicalChannels.map((c) => c.id)).toEqual(["th-1"])
+        expect(parsed.retainedChannel).toBeNull()
+        expect(parsed.retainedDisposition).toBe("genuine-negative")
+        expect(parsed.resources.channels.some((c) => c.id === "th-2")).toBe(false)
+        expect(parsed.resources.memberships.some((m) => m.channelId === "th-2")).toBe(false)
+      } finally {
+        lostNotifySpy.mockRestore()
         sqlite
-          .prepare(`DELETE FROM community_channel_member WHERE channel_id = 'th-2' AND user_id = 'alice' AND relation = 'notify'`)
-          .run()
-        return originalHydration(db, input)
-      })
-    try {
-      const res = await callApi(sidebarPath, { headers: humanHeaders() })
-      expect(res.status).toBe(200)
-      const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
-      expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
-      expect(parsed.canonicalChannels.map((c) => c.id)).toEqual(["th-1"])
-      expect(parsed.retainedChannel).toBeNull()
-      expect(parsed.retainedDisposition).toBe("genuine-negative")
-      expect(parsed.resources.channels.some((c) => c.id === "th-2")).toBe(false)
-      expect(parsed.resources.memberships.some((m) => m.channelId === "th-2")).toBe(false)
-    } finally {
-      lostNotifySpy.mockRestore()
-      sqlite
-        .prepare(
-          `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
-           VALUES ('cm-th2-a', 'th-2', 'alice', 'notify', 'spoke', ?, 0)`,
-        )
-        .run(oldIso)
-    }
+          .prepare(
+            `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+             VALUES ('cm-th2-a', 'th-2', 'alice', 'notify', 'spoke', ?, 0)`,
+          )
+          .run(oldIso)
+      }
 
-    // 2. Cross-wave TOCTOU: opener message fmsg-2 is deleted between Wave 3 and Wave 4
-    const deletedOpenerSpy = vi
-      .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
-      .mockImplementationOnce(async (db, input) => {
-        sqlite.prepare(`DELETE FROM community_message WHERE id = 'fmsg-2'`).run()
-        return originalHydration(db, input)
-      })
-    try {
-      const res = await callApi(sidebarPath, { headers: humanHeaders() })
-      expect(res.status).toBe(200)
-      const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
-      expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
-      expect(parsed.retainedChannel).toBeNull()
-      expect(parsed.retainedDisposition).toBe("genuine-negative")
+      // 2. Cross-wave TOCTOU: opener message fmsg-2 is deleted between Wave 3 and Wave 4
+      const deletedOpenerSpy = vi
+        .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
+        .mockImplementationOnce(async (db, input) => {
+          expect(input.threadIds).toContain("th-2")
+          const deleted = sqlite.prepare(`DELETE FROM community_message WHERE id = 'fmsg-2'`).run()
+          expect(deleted.changes).toBe(1)
+          return originalHydration(db, input)
+        })
+      try {
+        const res = await callApi(sidebarPath, { headers: humanHeaders() })
+        expect(res.status).toBe(200)
+        const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
+        expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
+        expect(parsed.canonicalChannels.map((c) => c.id)).toEqual(["th-1"])
+        expect(parsed.retainedChannel).toBeNull()
+        expect(parsed.retainedDisposition).toBe("genuine-negative")
+        expect(parsed.resources.channels.some((c) => c.id === "th-2")).toBe(false)
+        expect(parsed.resources.memberships.some((m) => m.channelId === "th-2")).toBe(false)
+        expect(parsed.resources.messages.some((m) => m.id === "fmsg-2")).toBe(false)
+      } finally {
+        deletedOpenerSpy.mockRestore()
+      }
     } finally {
-      deletedOpenerSpy.mockRestore()
       sqlite
         .prepare(
           `INSERT OR IGNORE INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
            VALUES ('fmsg-2', 'bob', 'Forum post 2', 'ch-forum', 'default', NULL, NULL, NULL, 2, ?)`,
         )
-        .run(new Date(nowMs - 10_000).toISOString())
+        .run(fmsg2Iso)
+      sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
+           VALUES ('th-2', 'srv-1', NULL, 'Forum post 2', 'thread', '', 0, 'ch-forum', 'bob', 1, 0, 'fmsg-2', ?, ?)`,
+        )
+        .run(nowIso, fmsg2Iso)
+      sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_message_tag (id, message_id, channel_id, tag)
+           VALUES ('tag-2', 'fmsg-2', 'ch-forum', 'feature')`,
+        )
+        .run()
+      sqlite.prepare(`DELETE FROM community_channel_member WHERE id = 'cm-th2-a'`).run()
+    }
+  })
+
+  it("bot-preflight cross-channel clientNonce reuse returns 409 via batchBotSendPreflight without alignment fallback", async () => {
+    const preflightSpy = vi.spyOn(queries.communityBatchReads, "batchBotSendPreflight")
+    sqlite
+      .prepare(
+        `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, client_nonce, created_at)
+         VALUES ('msg-bot-nonce', 'bot-1', 'first', 'th-1', 'default', NULL, NULL, NULL, 2, 'bot-batch-cross-nonce', ?)`,
+      )
+      .run(nowIso)
+    try {
+      const res = await callApi("/api/community/channels/ch-text/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${runnerKeyBearer}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          channel: "/Wave2 Server#0001/general",
+          content: { text: "reused nonce" },
+          nonce: "bot-batch-cross-nonce",
+        }),
+      })
+      expect(preflightSpy).toHaveBeenCalledOnce()
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: "clientNonce already used in another channel" })
+    } finally {
+      preflightSpy.mockRestore()
+      sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-bot-nonce'`).run()
     }
   })
 })

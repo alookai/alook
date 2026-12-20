@@ -586,17 +586,14 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           && (row.pinnedAt || notifyIds.has(row.id)),
         )
       }
-      const consistentCanonical = combinedCanonical.filter(isConsistent)
-      const consistentRetained = retainedRow && isConsistent(retainedRow) ? retainedRow : null
+      const consistentIds = new Set(rows.filter(isConsistent).map((r) => r.id))
+      const consistentCanonical = combinedCanonical.filter((r) => consistentIds.has(r.id))
+      const consistentRetained = retainedRow && consistentIds.has(retainedRow.id) ? retainedRow : null
       const retainedDisposition =
         projection.retainedDisposition === "eligible" && !consistentRetained
           ? "genuine-negative"
           : projection.retainedDisposition
-      const keptIds = new Set([
-        ...consistentCanonical.map((r) => r.id),
-        ...(consistentRetained ? [consistentRetained.id] : []),
-      ])
-      const droppedIds = new Set(threadIds.filter((id) => !keptIds.has(id)))
+      const droppedIds = new Set(threadIds.filter((id) => !consistentIds.has(id)))
       const resources = droppedIds.size > 0
         ? {
             ...rawResources,
