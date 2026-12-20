@@ -221,4 +221,22 @@ describe("prepareCliTransport", () => {
     expect(injectedEnv.ALOOK_CLI).toBe(spawnEnv.ALOOK_CLI);
     expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
   });
+
+  it("preserves mixed-case Windows Path from base in both spawnEnv.PATH and injectedEnv.PATH", async () => {
+    const wd = mkTmp();
+    const winBasePath = "C:\\Windows\\System32;C:\\nodejs";
+    const ctx = baseCtx(wd, {
+      prepared: fakePrepared({
+        base: { Path: winBasePath, MY_SECRET_KEY: "keep-hidden" },
+        networkProtected: {},
+      }),
+    });
+    const { stateDir, spawnEnv, injectedEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
+    const expectedPath = `${path.join(stateDir, "bin")};${winBasePath}`;
+    expect(spawnEnv.PATH).toBe(expectedPath);
+    expect(injectedEnv.PATH).toBe(expectedPath);
+    expect(spawnEnv).not.toHaveProperty("Path");
+    expect(injectedEnv).not.toHaveProperty("Path");
+    expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
+  });
 });

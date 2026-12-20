@@ -33,6 +33,42 @@ const MODEL_LIST_TIMEOUT_MS = 10_000;
 const MODEL_LIST_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_LIST_MAX = RUNTIME_MODEL_CATALOG_MAX;
 const MODEL_EFFORT_MAX = 16;
+const CODEX_SAFE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function findIncludeOnlyBracketInInlineTable(text: string, openBraceIndex: number): number {
+  if (text[openBraceIndex] !== "{") return -1;
+  let depth = 0;
+  for (let i = openBraceIndex; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === "\"") {
+      i += 1;
+      while (i < text.length && text[i] !== ch) i += ch === "\"" && text[i] === "\\" ? 2 : 1;
+      continue;
+    }
+    if (ch === "#") {
+      const nl = text.indexOf("\n", i);
+      if (nl === -1) return -1;
+      i = nl;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth <= 0) return -1;
+      continue;
+    }
+    if (depth === 1 && text.startsWith("include_only", i)) {
+      const prev = i > openBraceIndex ? text[i - 1]! : "{";
+      if (/[A-Za-z0-9_.-]/.test(prev)) continue;
+      const tail = /^\s*=\s*\[/.exec(text.slice(i + "include_only".length));
+      if (tail) return i + "include_only".length + tail[0].length - 1;
+    }
+  }
+  return -1;
+}
 
 function parseTomlStringArray(text: string, openBracketIndex: number): string[] | null {
   if (text[openBracketIndex] !== "[") return null;
@@ -86,18 +122,16 @@ function readCodexShellEnvIncludeOnly(codexHomeRoot: string, cwd: string): strin
         section = header[1] ? `[[${header[1]}]]` : header[2]!;
         continue;
       }
-      let bracketInLine = -1;
+      let bracketOffset = -1;
       if (section === "shell_environment_policy" && /^include_only\s*=\s*\[/.test(trimmed)) {
-        bracketInLine = line.indexOf("[", line.indexOf("include_only"));
+        bracketOffset = lineStart + line.indexOf("[", line.indexOf("include_only"));
       } else if (section === "" && /^shell_environment_policy\.include_only\s*=\s*\[/.test(trimmed)) {
-        bracketInLine = line.indexOf("[", line.indexOf("include_only"));
-      } else if (section === "") {
-        const table = /^shell_environment_policy\s*=\s*\{([^}]*)\}/.exec(trimmed);
-        const match = table ? /\binclude_only\s*=\s*\[/.exec(table[1]!) : null;
-        if (match) bracketInLine = line.indexOf("{") + 1 + match.index + match[0].length - 1;
+        bracketOffset = lineStart + line.indexOf("[", line.indexOf("include_only"));
+      } else if (section === "" && /^shell_environment_policy\s*=\s*\{/.test(trimmed)) {
+        bracketOffset = findIncludeOnlyBracketInInlineTable(content, lineStart + line.indexOf("{"));
       }
-      if (bracketInLine === -1) continue;
-      const parsed = parseTomlStringArray(content, lineStart + bracketInLine);
+      if (bracketOffset === -1) continue;
+      const parsed = parseTomlStringArray(content, bracketOffset);
       if (parsed !== null) includeOnly = parsed;
     }
   }
@@ -114,7 +148,7 @@ function buildCodexThreadConfig(
   if (reasoningEffort) config.model_reasoning_effort = reasoningEffort;
   const injectedKeys: string[] = [];
   for (const [key, value] of Object.entries(injectedEnv)) {
-    if (!key || key.includes(".")) continue;
+    if (!CODEX_SAFE_ENV_KEY_RE.test(key)) continue;
     config[`shell_environment_policy.set.${key}`] = value;
     injectedKeys.push(key);
   }

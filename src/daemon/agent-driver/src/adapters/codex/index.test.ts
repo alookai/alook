@@ -531,6 +531,16 @@ describe("CodexDriver initialize payload", () => {
       toml: `shell_environment_policy = { inherit = "none", include_only = ["PATH", "USER_CUSTOM_VAR"] }\n`,
       expectedUser: ["PATH", "USER_CUSTOM_VAR"],
     },
+    {
+      label: "nested inline table with set block",
+      toml: `shell_environment_policy = { set = { FOO = "bar" }, include_only = ["PATH", "HOME"] }\n`,
+      expectedUser: ["PATH", "HOME"],
+    },
+    {
+      label: "nested inline table with quoted closing braces and inner include_only",
+      toml: `shell_environment_policy = { set = { FOO = "a}b\\"c", BAR = 'x}y', include_only = ["WRONG"] }, include_only = ["PATH", "HOME"] }\n`,
+      expectedUser: ["PATH", "HOME"],
+    },
   ])("merges Alook keys into shell_environment_policy.include_only for $label without leaking secrets", async ({ toml, expectedUser }) => {
     const codexHome = mkTmp();
     const wd = mkTmp();
@@ -576,6 +586,37 @@ describe("CodexDriver initialize payload", () => {
     const config = rpcWrites(proc, "thread/start")[0]!.params.config as Record<string, unknown>;
     expect(config["shell_environment_policy.set.ALOOK_CLI"]).toBe("/opt/alook");
     expect(config["shell_environment_policy.include_only"]).toBeUndefined();
+  });
+
+  it("skips invalid or dotted env keys when building shell_environment_policy overrides", async () => {
+    const codexHome = mkTmp();
+    const wd = mkTmp();
+    fs.writeFileSync(
+      path.join(codexHome, "config.toml"),
+      `[shell_environment_policy]\ninclude_only = ["PATH"]\n`,
+    );
+    const { proc } = await spawnReadyCodex(undefined, {
+      workingDirectory: wd,
+      prepared: fakePrepared({
+        base: { CODEX_HOME: codexHome },
+        platformProtected: {
+          ALOOK_CLI: "/opt/alook",
+          "BAD.KEY": "nope",
+          "BAD-KEY": "nope",
+          "1LEADING": "nope",
+        },
+      }),
+    });
+    const config = rpcWrites(proc, "thread/start")[0]!.params.config as Record<string, unknown>;
+    expect(config["shell_environment_policy.set.ALOOK_CLI"]).toBe("/opt/alook");
+    expect(config["shell_environment_policy.set.BAD.KEY"]).toBeUndefined();
+    expect(config["shell_environment_policy.set.BAD-KEY"]).toBeUndefined();
+    expect(config["shell_environment_policy.set.1LEADING"]).toBeUndefined();
+    const includeOnly = config["shell_environment_policy.include_only"] as string[];
+    expect(includeOnly).toContain("ALOOK_CLI");
+    expect(includeOnly).not.toContain("BAD.KEY");
+    expect(includeOnly).not.toContain("BAD-KEY");
+    expect(includeOnly).not.toContain("1LEADING");
   });
 
   it("reads the account before requesting its quota snapshot", async () => {
