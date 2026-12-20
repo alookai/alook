@@ -72,4 +72,30 @@ describe("agentMessage", () => {
     expect("seq" in formatted!).toBe(false);
     expect("channel" in formatted!).toBe(false);
   });
+
+  it("preserves structured content.memoryUpdate payloads verbatim for bot history reads", () => {
+    const memoryMsg: Message = {
+      seq: "#42",
+      channel: "/.dm/gus#1813",
+      sender: "@Evan You#6524",
+      content: {
+        memoryUpdate: {
+          occurredAt: "2026-12-20T07:38:00.000Z",
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          sections: [{ section: "Rules", changes: [{ op: "added", text: "- Verify before shipping." }] }],
+        },
+      },
+      time: "2026-12-20T07:38:01.000Z",
+    };
+
+    const formatted = formatAgentMessage(memoryMsg);
+    expect(formatted).toEqual({
+      msg_ref: "/.dm/gus#1813#42",
+      sender: "@Evan You#6524",
+      content: memoryMsg.content,
+      time: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/),
+    });
+  });
 });

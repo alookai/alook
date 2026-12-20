@@ -9,6 +9,7 @@ import {
   extractBotMemoryUpdateFromEmbeds,
   formatBotMemoryUpdateCounts,
   formatBotMemoryUpdateFallbackContent,
+  toBotMemoryUpdateAgentPayload,
   truncateBotMemoryLine,
 } from "./bot-memory-update";
 import { messagePreviewText } from "../lib/message-preview";
@@ -204,5 +205,51 @@ describe("bot-memory-update shared contract", () => {
       card: undefined,
       otherEmbeds: [rejectedEmbed],
     });
+  });
+
+  it("projects bot_memory_updated embeds to agent payloads without internal IDs and fail-closes sections on piiFiltered", () => {
+    const full = buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_1",
+      eventId: "ev_secret_1",
+      occurredAt: "2026-12-20T07:38:00.000Z",
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 1,
+      truncated: true,
+      sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Keep diffs minimal." }] }],
+      experiences: [{ path: "experiences/ci.md", op: "modified" }],
+    });
+    expect(toBotMemoryUpdateAgentPayload(full)).toEqual({
+      occurredAt: "2026-12-20T07:38:00.000Z",
+      memoryChanged: true,
+      addedLines: 2,
+      removedLines: 1,
+      truncated: true,
+      sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Keep diffs minimal." }] }],
+      experiences: [{ path: "experiences/ci.md", op: "modified" }],
+    });
+
+    const pii = buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_1",
+      occurredAt: "2026-12-20T07:40:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      piiFiltered: true,
+      sections: [{ section: "Secrets", changes: [{ op: "added", text: "- should never expose" }] }],
+      experiences: [{ path: "experiences/prefs.md", op: "added" }],
+    });
+    expect(toBotMemoryUpdateAgentPayload(pii)).toEqual({
+      occurredAt: "2026-12-20T07:40:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+      piiFiltered: true,
+      experiences: [{ path: "experiences/prefs.md", op: "added" }],
+    });
+
+    expect(toBotMemoryUpdateAgentPayload(buildBotMemoryUpdateEmbed({
+      botId: "u_internal_bot_1", occurredAt: "2026-12-20T07:41:00.000Z", memoryChanged: true, addedLines: 1, removedLines: 0,
+    }))).toEqual({ occurredAt: "2026-12-20T07:41:00.000Z", memoryChanged: true, addedLines: 1, removedLines: 0 });
   });
 });

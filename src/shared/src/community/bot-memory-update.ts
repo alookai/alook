@@ -134,6 +134,25 @@ export function formatBotMemoryUpdateFallbackContent(
   return counts ? `Updated memory (${counts})` : "Updated memory";
 }
 
+export type BotMemoryUpdateAgentPayload = BotMemoryUpdatePayload & {
+  occurredAt: string;
+};
+
+export function toBotMemoryUpdateAgentPayload(
+  embed: BotMemoryUpdateEmbed,
+): BotMemoryUpdateAgentPayload {
+  return {
+    occurredAt: embed.occurredAt,
+    memoryChanged: embed.memoryChanged,
+    addedLines: embed.addedLines,
+    removedLines: embed.removedLines,
+    ...(embed.piiFiltered ? { piiFiltered: true } : {}),
+    ...(embed.truncated ? { truncated: true } : {}),
+    ...(!embed.piiFiltered && embed.sections ? { sections: embed.sections } : {}),
+    ...(embed.experiences ? { experiences: embed.experiences } : {}),
+  };
+}
+
 export function extractBotMemoryUpdateFromEmbeds(
   embeds: readonly unknown[] | undefined,
 ): { card: BotMemoryUpdateEmbed | undefined; otherEmbeds: unknown[] } {
