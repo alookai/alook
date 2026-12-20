@@ -5,6 +5,7 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_CONVERSATION_ANCHOR_MISSING,
   COMMUNITY_INBOX_CONTEXT_HEADER,
+  CommunityForumSidebarEnvelopeSchema,
   FORUM_SIDEBAR_ACTIVE_WITHIN,
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -997,6 +998,64 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       sqlite.prepare(`DELETE FROM community_category WHERE id = 'cat-ref-priv'`).run()
       sqlite.prepare(`DELETE FROM community_server_member WHERE id IN ('sm-ref-b', 'sm-ref-a')`).run()
       sqlite.prepare(`DELETE FROM community_server WHERE id = 'srv-ref'`).run()
+    }
+  })
+
+  it("forum-sidebar TOCTOU: reconciles lost notify membership and deleted opener between Wave 3 and Wave 4 without 500 ZodError", async () => {
+    const sidebarPath = `/api/community/servers/srv-1/channels?type=thread&parentType=forum,text&participating=true&activeWithin=${FORUM_SIDEBAR_ACTIVE_WITHIN}&limitPerParent=5&include=parentMessage&retainId=th-2`
+    const originalHydration = queries.communityBatchSidebarReads.batchReadSidebarHydration
+
+    // 1. Cross-wave TOCTOU: viewer loses 'notify' membership on unpinned retained thread th-2 between Wave 3 and Wave 4
+    const lostNotifySpy = vi
+      .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
+      .mockImplementationOnce(async (db, input) => {
+        sqlite
+          .prepare(`DELETE FROM community_channel_member WHERE channel_id = 'th-2' AND user_id = 'alice' AND relation = 'notify'`)
+          .run()
+        return originalHydration(db, input)
+      })
+    try {
+      const res = await callApi(sidebarPath, { headers: humanHeaders() })
+      expect(res.status).toBe(200)
+      const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
+      expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
+      expect(parsed.canonicalChannels.map((c) => c.id)).toEqual(["th-1"])
+      expect(parsed.retainedChannel).toBeNull()
+      expect(parsed.retainedDisposition).toBe("genuine-negative")
+      expect(parsed.resources.channels.some((c) => c.id === "th-2")).toBe(false)
+      expect(parsed.resources.memberships.some((m) => m.channelId === "th-2")).toBe(false)
+    } finally {
+      lostNotifySpy.mockRestore()
+      sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+           VALUES ('cm-th2-a', 'th-2', 'alice', 'notify', 'spoke', ?, 0)`,
+        )
+        .run(oldIso)
+    }
+
+    // 2. Cross-wave TOCTOU: opener message fmsg-2 is deleted between Wave 3 and Wave 4
+    const deletedOpenerSpy = vi
+      .spyOn(queries.communityBatchSidebarReads, "batchReadSidebarHydration")
+      .mockImplementationOnce(async (db, input) => {
+        sqlite.prepare(`DELETE FROM community_message WHERE id = 'fmsg-2'`).run()
+        return originalHydration(db, input)
+      })
+    try {
+      const res = await callApi(sidebarPath, { headers: humanHeaders() })
+      expect(res.status).toBe(200)
+      const parsed = CommunityForumSidebarEnvelopeSchema.parse(await res.json())
+      expect(parsed.channels.map((c) => c.id)).toEqual(["th-1"])
+      expect(parsed.retainedChannel).toBeNull()
+      expect(parsed.retainedDisposition).toBe("genuine-negative")
+    } finally {
+      deletedOpenerSpy.mockRestore()
+      sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
+           VALUES ('fmsg-2', 'bob', 'Forum post 2', 'ch-forum', 'default', NULL, NULL, NULL, 2, ?)`,
+        )
+        .run(new Date(nowMs - 10_000).toISOString())
     }
   })
 })

@@ -42,40 +42,46 @@ vi.mock("../../services/resolve-ref", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/resolve-ref")>()
   return {
     ...actual,
-    resolveMessageTarget: async () => ({
-      ok: true,
-      value: targetKind === "dm"
-        ? {
-            target: { kind: "dm" as const, channelId: "channel", otherUserId: dmOtherUserId },
-            isDm: true,
-            access: {
-              surface: "dm" as const,
-              channel: {
-                id: "channel",
-                serverId: null,
-                type: "dm" as const,
-                parentChannelId: null,
-                name: "dm",
-                archived: 0,
+    resolveMessageTarget: async (_db: unknown, _actorId: string, descriptor: { id?: string; ref?: string }) => {
+      const channelId =
+        descriptor?.id === "channel-b" || descriptor?.ref?.endsWith("/other")
+          ? "channel-b"
+          : "channel"
+      return {
+        ok: true,
+        value: targetKind === "dm"
+          ? {
+              target: { kind: "dm" as const, channelId, otherUserId: dmOtherUserId },
+              isDm: true,
+              access: {
+                surface: "dm" as const,
+                channel: {
+                  id: channelId,
+                  serverId: null,
+                  type: "dm" as const,
+                  parentChannelId: null,
+                  name: "dm",
+                  archived: 0,
+                },
+              },
+            }
+          : {
+              target: { kind: targetKind, channelId, serverId: "server" },
+              isDm: false,
+              access: {
+                surface: "channel" as const,
+                channel: {
+                  id: channelId,
+                  serverId: "server",
+                  type: targetKind === "forum" ? "forum" : "text",
+                  parentChannelId: null,
+                  name: channelId === "channel-b" ? "other" : "general",
+                  archived: 0,
+                },
               },
             },
-          }
-        : {
-            target: { kind: targetKind, channelId: "channel", serverId: "server" },
-            isDm: false,
-            access: {
-              surface: "channel" as const,
-              channel: {
-                id: "channel",
-                serverId: "server",
-                type: targetKind === "forum" ? "forum" : "text",
-                parentChannelId: null,
-                name: "general",
-                archived: 0,
-              },
-            },
-          },
-    }),
+      }
+    },
   }
 })
 vi.mock("../../services/bot-auth", async (importOriginal) => {
@@ -199,17 +205,19 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
       UPDATE user SET name='Author' WHERE id='author';
       UPDATE user SET name='Peer' WHERE id='peer';
       INSERT INTO community_attachment(id, uploader_id, r2_key, filename, created_at) VALUES ('a', 'author', 'original', 'a.png', 'now');
+      INSERT INTO community_channel(id, server_id, name, type, message_count, created_at) VALUES ('channel-b', 'server', 'other', 'text', 0, 'now');
     `)
   })
   afterEach(() => fixture.sqlite.close())
 
-  function postMessage(extra: Record<string, unknown> = {}) {
+  function postMessage(extra: Record<string, unknown> = {}, channelId = "channel") {
+    const channelRef = channelId === "channel-b" ? "/test#1234/other" : "/test#1234/general"
     const body =
       actorKind === "bot"
-        ? { channel: "/test#1234/general", content: { text: "hello" }, nonce: "same-nonce", attachments: ["a"], ...extra }
+        ? { channel: channelRef, content: { text: "hello" }, nonce: "same-nonce", attachments: ["a"], ...extra }
         : { content: "hello", nonce: "same-nonce", attachments: ["a"], ...extra }
     return app.fetch(
-      new Request("http://localhost/api/community/channels/channel/messages", {
+      new Request(`http://localhost/api/community/channels/${channelId}/messages`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -408,4 +416,76 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
       .get() as { last_read_seq: number } | undefined
     expect(readRow?.last_read_seq ?? 0).toBe(0)
   })
+
+  const sendAuto = (target: string, nonce: string, content = "scheduled report") =>
+    sendAutomationMessage(
+      new Request("http://localhost/api/community/automation/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target, as: "@Author#0042", content, nonce }),
+      }),
+      { env: mockEnv, executionCtx: mockCtx, userId: "owner", beforeCreate: async () => null },
+    )
+
+  const expectedContractConflict = {
+    contractVersion: BUSINESS_SCHEMA_VERSION,
+    error: {
+      code: "idempotency_conflict",
+      message: "clientNonce already used in another channel",
+      retryable: false,
+    },
+  }
+
+  it("returns 409 on cross-channel clientNonce precheck across human, bot, and automation sends while preserving same-channel replay", async () => {
+    nonceReads = 2
+    await queries.communityMessage.createMessage(fixture.db, {
+      authorId: "author",
+      content: "first channel message",
+      channelId: "channel-b",
+      clientNonce: "cross-nonce",
+    })
+
+    for (const kind of ["human", "bot"] as const) {
+      actorKind = kind
+      const res = await postMessage({ nonce: "cross-nonce", attachments: [] }, "channel")
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual(expectedContractConflict)
+    }
+
+    const autoRes = await sendAuto("/test#1234/general", "cross-nonce")
+    expect(autoRes.status).toBe(409)
+    expect(await autoRes.json()).toEqual({ error: "clientNonce already used in another channel" })
+    expect(
+      fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id='channel'").get(),
+    ).toEqual({ count: 0 })
+
+    const sameChannelReplay = await sendAuto("/test#1234/other", "cross-nonce")
+    expect(sameChannelReplay.status).toBe(200)
+    expect(await sameChannelReplay.json()).toMatchObject({ state: "sent", seq: "#1", deduped: true })
+  })
+
+  it.each(["human", "bot", "automation"] as const)(
+    "returns 409 instead of 500 when concurrent %s sends race the same clientNonce across two channels",
+    async (mode) => {
+      const sendTo = (channelId: "channel" | "channel-b") => {
+        if (mode === "automation") {
+          return sendAuto(channelId === "channel-b" ? "/test#1234/other" : "/test#1234/general", "race-cross-nonce", "concurrent report")
+        }
+        actorKind = mode
+        return postMessage({ nonce: "race-cross-nonce", attachments: [] }, channelId)
+      }
+
+      const responses = await Promise.all([sendTo("channel"), sendTo("channel-b")])
+      expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([mode === "human" ? 201 : 200, 409])
+      const conflictRes = responses.find((r) => r.status === 409)!
+      expect(await conflictRes.json()).toEqual(
+        mode === "automation"
+          ? { error: "clientNonce already used in another channel" }
+          : expectedContractConflict,
+      )
+      expect(
+        fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE author_id='author'").get(),
+      ).toEqual({ count: 1 })
+    },
+  )
 })
