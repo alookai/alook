@@ -402,9 +402,15 @@ it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 
 })
 
 it("skips boot /me/read-state when /me/attention embeds readState and gates both while session is pending", async () => {
+  fixtures.pending = true
   fixtures.attention.mockReturnValue({ isError: false, isSuccess: true, hasEmbeddedReadState: true })
   const view = render(tree())
   try {
+    expect(fixtures.attention).toHaveBeenLastCalledWith({ enabled: false, includeReadState: true })
+    expect(fixtures.fetch.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)
+
+    fixtures.pending = false
+    view.rerender(tree())
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
     expect(fixtures.attention).toHaveBeenLastCalledWith({ enabled: true, includeReadState: true })
     expect(fixtures.fetch.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)

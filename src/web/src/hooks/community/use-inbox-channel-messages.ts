@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useInfiniteQuery, useIsRestoring, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
-import { useCommunityOnlineAccount } from "./use-online-account"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { useCanonicalMessagesById, useChannelReadStateProjection, useOptionalCommunityDbRegistry, useRouteChannelProjection } from "@/lib/community-db/projections"
 import { assertCommunitySnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
@@ -14,7 +13,7 @@ import { isConversationAccessError, isConversationAnchorMissingError, shouldRefe
 import { isAbortError } from "@/lib/errors"
 import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
-import { useCommunityMutationOrigin } from "./community-origin"
+import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { getReadCoordinator } from "./read-coordinator"
 import type { RequestNativeConversationDismissal } from "./use-native-system-notifications"
 
@@ -31,7 +30,7 @@ export function useInboxChannelMessages(
   const client = useQueryClient()
   const restoring = useIsRestoring()
   const registry = useOptionalCommunityDbRegistry()
-  const onlineAccount = useCommunityOnlineAccount(registry)
+  const onlineAccount = useCommunityOnlineAccount()
   const channel = useRouteChannelProjection(channelId)
   const retiringServers = useMutationState({ filters: { mutationKey: communityServerRetirementKey, status: "pending" }, select: mutation => communityServerRetirementId(mutation, registry) })
   const accessAllowed = useCommunityWsStore(state => state.profileViewerId === registry?.accountId && communityScopeAllowsAccess(state, { channelId, serverId: channel?.serverId ?? undefined }))

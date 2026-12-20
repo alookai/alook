@@ -183,7 +183,7 @@ const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = fa
     }
     if (meta) {
       meta.attentionTruncated = Boolean(snapshot.truncated)
-      meta.embeddedReadState = Boolean(readState)
+      if (requestReadState) meta.embeddedReadState = Boolean(readState)
     }
     await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal }, alreadyValidated: true })
     return {
@@ -224,7 +224,8 @@ export function useAccountAttention(options?: { enabled?: boolean; includeReadSt
     refetchInterval: query => query.state.status === "error" && !isAbortError(query.state.error) ? 5_000 : false,
   })
   const hasEmbeddedReadState = Boolean(
-    queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta?.embeddedReadState,
+    queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined
+    || queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta?.embeddedReadState,
   )
   return { ...query, scopes, items, hasEmbeddedReadState }
 }

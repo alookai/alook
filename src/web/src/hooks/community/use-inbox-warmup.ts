@@ -13,6 +13,7 @@ const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
 type InboxWarmupTarget = { channelId: string; throughSeq: number; serverId?: string }
 
 function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly InboxWarmupTarget[]): void {
+  if (isDataSaverEnabled()) return
   const registry = getCommunityDbRegistry(queryClient)
   if (!targets.length || !registry?.runtime.lifecycle.get().active || !registry.isOnlineAccount()) return
   if ((registry.collections.readStateClock.get("account")?.revision ?? -1) < 0) return
@@ -22,9 +23,22 @@ function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly 
   for (const target of targets) {
     if (!communityScopeAllowsAccess(wsState, { channelId: target.channelId, serverId: target.serverId })) continue
     if ((registry.collections.readStates.get(target.channelId)?.lastReadSeq ?? 0) >= target.throughSeq) continue
-    const state = queryClient.getQueryState<MessageWindowData>(communityKeys.channelMessages(target.channelId))
+    const query = queryClient.getQueryCache().find<MessageWindowData>({
+      queryKey: communityKeys.channelMessages(target.channelId),
+      exact: true,
+    })
+    const state = query?.state
     const first = state?.data?.pages[0]
-    if (state?.fetchStatus === "fetching" || (first && messageWindowNewestSeq(first, registry.collections.messages) >= target.throughSeq)) continue
+    if (state?.fetchStatus === "fetching") continue
+    if (first) {
+      if (messageWindowNewestSeq(first, registry.collections.messages) >= target.throughSeq) continue
+      const firstParam = state.data?.pageParams[0] as { mode?: string } | undefined
+      const isInactiveSingleNewest = !query?.isActive()
+        && state.data?.pages.length === 1
+        && firstParam?.mode === "newest"
+        && !first.hasMoreNewer
+      if (!isInactiveSingleNewest) continue
+    }
     void queryClient.infiniteQuery({
       ...messageWindowOptions(queryClient, target.channelId, { mode: "newest" }),
       staleTime: first ? 0 : Infinity,

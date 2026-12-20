@@ -25,7 +25,7 @@ import { useCommunityWs } from "@/hooks/community/use-community-ws"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
-import { useCommunityOnlineAccount } from "@/hooks/community/use-online-account"
+import { useCommunityOnlineAccount } from "@/hooks/community/community-origin"
 import { PerfTraceBootstrap } from "@/components/perf/perf-trace-bootstrap"
 import { CommunityWsReconnectBoundary } from "@/components/community/shell/community-ws-reconnect-overlay"
 import { useCommunityWsStore } from "@/stores/community/ws"
@@ -81,7 +81,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const profileQueryClient = useQueryClient()
   const pathname = usePathname()
   const registry = getCommunityDbRegistry(profileQueryClient)
-  const onlineAccount = useCommunityOnlineAccount(registry)
+  const onlineAccount = useCommunityOnlineAccount()
 
   useNotificationSettings()
   const attentionQuery = useAccountAttention({ enabled: onlineAccount, includeReadState: true })

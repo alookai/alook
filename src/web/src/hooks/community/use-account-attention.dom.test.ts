@@ -401,9 +401,10 @@ describe("closed-Inbox account attention message hydration", () => {
         "/api/community/users/me/attention?includeReadState=1",
         "/api/community/users/me/attention?includeReadState=1&sinceReadRevision=4",
       ])
-      // Post-boot reconcile omits includeReadState=1
-      await reconcileAccountAttention(owner.registry)
+      // Post-boot reconcile omits includeReadState=1 and preserves hasEmbeddedReadState === true
+      await act(async () => { await reconcileAccountAttention(owner.registry) })
       expect(apiFetchMock.mock.calls[2]?.[0]).toBe("/api/community/users/me/attention")
+      expect(hook.result.current.hasEmbeddedReadState).toBe(true)
     } finally {
       hook.unmount()
       await owner.client.cancelQueries()

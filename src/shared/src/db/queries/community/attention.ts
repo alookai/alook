@@ -76,6 +76,7 @@ function buildPrefetchedMessages(
   const seen = new Set<string>()
   const out = []
   for (const { message: m, author: a } of mentions) {
+    if (seen.has(m.id)) continue
     if (!m.channelId || typeof m.authorId !== "string" || typeof m.seq !== "number") continue
     if (typeof a.name !== "string" || typeof a.avatarVersion !== "number") continue
     seen.add(m.id)

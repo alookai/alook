@@ -1,7 +1,6 @@
 "use client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { useMemo } from "react"
-import { createStore, useSelector } from "@tanstack/react-store"
 import {
 useQuery,
 useMutationState,
@@ -31,6 +30,7 @@ import { communityServerRetirementId, communityServerRetirementKey } from "@/lib
 import { useCommunityWsStore } from "@/stores/community/ws"
 import {
 materializeCanonicalMessage,
+useChannelReadStateProjection,
 useOptionalCommunityDbRegistry,
 useChannelsByIds,
 useCanonicalIdentitiesByUserId,
@@ -59,7 +59,6 @@ function throwIfStale<T extends { stale?: boolean }>(value: T): T {
 }
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
-const EMPTY_RESTORATION = createStore({ captured: false, names: new Set<string>(), hasData: false })
 
 
 /**
@@ -71,10 +70,7 @@ export function useInboxAttention() {
   const query = useAccountAttentionProjection()
   const registry = useOptionalCommunityDbRegistry()
   const viewerId = registry?.accountId ?? null
-  const hasRestoredAttention = useSelector(
-    registry ? registry.restoration : EMPTY_RESTORATION,
-    (state) => state.names.has("attentionScopes") || state.names.has("readStateClock"),
-  )
+  const { hasSnapshot: hasRestoredReadState } = useChannelReadStateProjection(null)
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
     for (const scope of query.scopes) {
@@ -365,7 +361,7 @@ export function useInboxAttention() {
   const hasProjectedUnread = projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0
   const hasProjectedMention = projected.mentions.length > 0
   const hasOutstandingFriendRequest = projected.friendRequests.length > 0
-  const isDisplayReady = query.data !== undefined || hasRestoredAttention || hasProjectedUnread || hasProjectedMention || hasOutstandingFriendRequest
+  const isDisplayReady = query.data !== undefined || hasRestoredReadState || hasProjectedUnread || hasProjectedMention || hasOutstandingFriendRequest
   const isInitialError = !isDisplayReady && query.isError && !isAbortError(query.error)
 
   return {

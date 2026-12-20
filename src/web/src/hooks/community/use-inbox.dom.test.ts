@@ -18,6 +18,7 @@ import {
 import {
   clearAttentionScopeOptimistically,
   ingestAttentionSnapshot,
+  ingestReadStateSnapshot,
   captureCommunityLiveSnapshotToken,
   publishAccountAttentionSnapshot,
   projectCommunityWsEventToDb,
@@ -1312,7 +1313,7 @@ describe("useInboxAttention", () => {
     }
   })
 
-  it("opens Inbox display-ready at 0ms from restored IDB and ignores AbortError while cold empty accounts still load", async () => {
+  it("opens Inbox display-ready at 0ms from restored readStateClock (not empty offline collections) and ignores AbortError", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
     })
@@ -1322,13 +1323,19 @@ describe("useInboxAttention", () => {
       React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
     const view = renderHook(() => useInboxAttention(), { wrapper })
     try {
-      // Cold empty account without restored collections stays in initial loading
+      // Cold empty account without restored readStateClock stays in initial loading
       expect(view.result.current.isLoading).toBe(true)
       expect(view.result.current.isInitialError).toBe(false)
 
-      // Restoring readStateClock from IDB makes Inbox immediately display-ready at 0ms even with 0 unreads
+      // Empty [] offline persistence without a real readStateClock row must NOT falsely show "All caught up"
       act(() => {
-        registry.captureRestoredCollections({ readStateClock: { rows: [{ id: "account", revision: 1 }] } })
+        registry.captureRestoredCollections({ attentionScopes: { rows: [] }, readStateClock: { rows: [] } })
+      })
+      expect(view.result.current.isLoading).toBe(true)
+
+      // Restoring a real readStateClock row (even revision: 0 for an empty account) makes Inbox display-ready at 0ms
+      act(() => {
+        ingestReadStateSnapshot(registry, { revision: 0, readStates: [] })
       })
       expect(view.result.current.isLoading).toBe(false)
       expect(view.result.current.isInitialError).toBe(false)

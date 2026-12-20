@@ -8,7 +8,7 @@ import { bindCommunityTransport, useCommunityRuntime, type CommunityRuntime } fr
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { cancelMessageRepairs } from "@/lib/community/messages/message-reconcile"
-import { useCommunityOnlineAccount } from "./use-online-account"
+import { useCommunityOnlineAccount } from "./community-origin"
 import {
   useUserWs,
   type UserWsConnectionPhase,
@@ -143,8 +143,7 @@ export function communityWsEndTyping(runtime: CommunityRuntime, target: { channe
 export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const runtime = useCommunityRuntime()
   const queryClient = useQueryClient()
-  const registry = getCommunityDbRegistry(queryClient)!
-  const onlineAccount = useCommunityOnlineAccount(registry)
+  const onlineAccount = useCommunityOnlineAccount()
   const reconnectTransportRef = useRef<() => void>(() => undefined)
   const connectionControllerRef = useRef<CommunityWsConnectionStatusController | null>(null)
   const getConnectionController = useCallback(() => {
