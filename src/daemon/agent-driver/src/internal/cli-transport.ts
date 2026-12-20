@@ -20,7 +20,16 @@ interface PreparedCliTransport {
    */
   tokenFile: string;
   spawnEnv: NodeJS.ProcessEnv;
+  injectedEnv: Record<string, string>;
 }
+
+const INJECTED_ENV_LAYER_NAMES = new Set([
+  "identityProtected",
+  "platformProtected",
+  "runtimeProtected",
+  "networkProtected",
+  "credentialSensitive",
+]);
 
 export interface CliTransportConfig {
   /** Stable command name the agent invokes (the link's filename). */
@@ -127,9 +136,15 @@ export async function prepareCliTransport(
     },
   ];
   const spawnEnv = mergeEnvLayers(resource.base, layers);
+  const injectedEnv = mergeEnvLayers(
+    {},
+    layers.filter((layer) => INJECTED_ENV_LAYER_NAMES.has(layer.name)),
+  ) as Record<string, string>;
   if (platform === "win32" && hostCliPath) {
-    spawnEnv.BASH_ENV = writeWindowsBashEnv(binDir, cli.cliName, cli.envPrefix, spawnEnv.BASH_ENV);
+    const bashEnv = writeWindowsBashEnv(binDir, cli.cliName, cli.envPrefix, spawnEnv.BASH_ENV);
+    spawnEnv.BASH_ENV = bashEnv;
+    injectedEnv.BASH_ENV = bashEnv;
   }
   const tokenFile = String(resource.credentialSensitive.ALOOK_PROXY_TOKEN_FILE ?? "");
-  return { stateDir, tokenFile, spawnEnv };
+  return { stateDir, tokenFile, spawnEnv, injectedEnv };
 }
