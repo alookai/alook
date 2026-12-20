@@ -49,4 +49,22 @@ describe("Playwright reporter configuration", () => {
     expect(config.expect?.timeout).toBe(10_000)
     expect(config.maxFailures).toBeUndefined()
   })
+
+  it("configures Mobile WebKit stability gate with real WebKit touch emulation and zero retries", async () => {
+    vi.resetModules()
+    const { default: mobileWebkitConfig } = await import("../../playwright.mobile-webkit.config")
+    expect(mobileWebkitConfig.retries).toBe(0)
+    expect(mobileWebkitConfig.workers).toBe(1)
+    expect(mobileWebkitConfig.testDir).toBe("./src/test/e2e-ui/_mobile-webkit")
+    expect(mobileWebkitConfig.testMatch).toBe("**/*.webkit.ts")
+    expect(mobileWebkitConfig.projects).toHaveLength(1)
+    expect(mobileWebkitConfig.projects?.[0]).toMatchObject({
+      name: "mobile-webkit",
+      use: {
+        defaultBrowserType: "webkit",
+        hasTouch: true,
+        isMobile: true,
+      },
+    })
+  })
 })

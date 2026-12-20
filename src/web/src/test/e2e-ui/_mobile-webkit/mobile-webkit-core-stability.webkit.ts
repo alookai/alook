@@ -1,0 +1,437 @@
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { BUILTIN_MEMES, builtinMemeR2Key } from "@alook/shared"
+import { devices, type Locator, type Page } from "@playwright/test"
+import { composerEditable, expectMessageVisible, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture } from "../_fixtures/actions"
+import { communityFixtureFetch } from "../_fixtures/business-contract"
+import { expect, test } from "../_fixtures/case-fixture"
+import { tid } from "../_fixtures/testids"
+import { REPO_ROOT, STATE_DIR, WEB_URL } from "../_setup/paths"
+import { resolveE2EWranglerRuntime } from "../_setup/services"
+
+const { defaultBrowserType: _ignoredBrowserType, ...MOBILE_WEBKIT_CONTEXT } = devices["iPhone 14"]
+
+const CUSTOM_STICKER_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PwQkAIBDAsNvL7Rzat0P4CEKhA6Sz9vm64YIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALHrvwQDGWF3tzjQAAAABJRU5ErkJggg==",
+  "base64",
+)
+
+const BUILTIN_STICKER_GIF = Buffer.from(
+  "R0lGODlhQABAAIAAAExpcf+ZFSH5BAUAAAAALAAAAABAAEAAAAJFjI+py+0Po5y02ouz3rz7D4biSJbmiabqyrbuC8fyTNf2jef6zvf+DwwKh8Si8YhMKpfMpvMJjUqn1Kr1is1qt9yuN1AAADs=",
+  "base64",
+)
+
+const BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/
+
+const ERROR_OVERLAY_TEXTS = [
+  "Couldn't finish updating",
+  "Couldn’t finish updating",
+  "Couldn't update this page",
+  "Couldn’t update this page",
+  "Something went wrong",
+] as const
+
+type StabilityTrackers = {
+  pageErrors: string[]
+  serverErrors: string[]
+  consoleErrors: string[]
+}
+
+function attachStabilityTrackers(page: Page): StabilityTrackers {
+  const trackers: StabilityTrackers = { pageErrors: [], serverErrors: [], consoleErrors: [] }
+  page.on("pageerror", (error) => {
+    if (BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR.test(error.message)) return
+    trackers.pageErrors.push(error.message)
+  })
+  page.on("response", (response) => {
+    if (response.status() >= 500) {
+      trackers.serverErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`)
+    }
+  })
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      trackers.consoleErrors.push(message.text())
+    }
+  })
+  return trackers
+}
+
+async function ensureBuiltinMemesSeededInLocalR2(): Promise<void> {
+  const missing: Array<(typeof BUILTIN_MEMES)[number]> = []
+  for (const meme of BUILTIN_MEMES) {
+    const res = await fetch(`${WEB_URL}${meme.url}`)
+    if (res.status !== 200) missing.push(meme)
+  }
+  if (missing.length === 0) return
+
+  const wrangler = resolveE2EWranglerRuntime()
+  const tempDir = mkdtempSync(join(tmpdir(), "alook-builtin-memes-"))
+  const gifPath = join(tempDir, "builtin-sticker.gif")
+  writeFileSync(gifPath, BUILTIN_STICKER_GIF)
+  try {
+    for (const meme of missing) {
+      execFileSync(
+        wrangler.command,
+        [
+          wrangler.entry,
+          "r2",
+          "object",
+          "put",
+          `alook-community-media/${builtinMemeR2Key(meme.slug)}`,
+          "--local",
+          "--persist-to",
+          STATE_DIR,
+          "--file",
+          gifPath,
+          "--content-type",
+          meme.contentType,
+        ],
+        { cwd: join(REPO_ROOT, "src/api"), stdio: "pipe" },
+      )
+    }
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+async function expectNoErrorOverlays(page: Page): Promise<void> {
+  for (const text of ERROR_OVERLAY_TEXTS) {
+    await expect(page.getByText(text, { exact: false })).toHaveCount(0)
+  }
+  await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)
+  await expect(page.getByTestId(tid.conversationLoadError)).toHaveCount(0)
+  const textLength = await page.evaluate(() => document.body.innerText.trim().length)
+  expect(textLength).toBeGreaterThan(0)
+}
+
+async function seedCustomStickerMessage(sessionCookie: string, channelId: string): Promise<string> {
+  const form = new FormData()
+  form.set("file", new Blob([CUSTOM_STICKER_PNG], { type: "image/png" }), "custom-webkit-sticker.png")
+  form.set("width", "128")
+  form.set("height", "128")
+  form.set("displayMode", "sticker")
+  const uploadResponse = await communityFixtureFetch(`${WEB_URL}/api/community/channels/${channelId}/attachments`, {
+    method: "POST",
+    headers: { Cookie: sessionCookie, Origin: WEB_URL },
+    body: form,
+  })
+  if (!uploadResponse.ok) {
+    throw new Error(`custom sticker upload failed (${uploadResponse.status})`)
+  }
+  const uploaded = (await uploadResponse.json()) as { id: string }
+  const messageResponse = await communityFixtureFetch(`${WEB_URL}/api/community/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: { Cookie: sessionCookie, Origin: WEB_URL, "Content-Type": "application/json" },
+    body: JSON.stringify({ content: "", attachments: [uploaded.id] }),
+  })
+  if (!messageResponse.ok) {
+    throw new Error(`custom sticker message post failed (${messageResponse.status})`)
+  }
+  const posted = (await messageResponse.json()) as { message: { id: string } }
+  return posted.message.id
+}
+
+async function assertStickerTouchProtection(img: Locator): Promise<{ x: number; y: number }> {
+  await img.scrollIntoViewIfNeeded()
+  await expect(img).toBeVisible()
+  await expect.poll(() => img.evaluate((el) => {
+    const image = el as HTMLImageElement
+    return image.complete && image.naturalWidth > 0
+  })).toBe(true)
+
+  const inspection = await img.evaluate((el) => {
+    const image = el as HTMLImageElement
+    const style = getComputedStyle(image)
+    const rect = image.getBoundingClientRect()
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    const hit = document.elementFromPoint(cx, cy)
+    return {
+      draggableProp: image.draggable,
+      draggableAttr: image.getAttribute("draggable"),
+      pointerEvents: style.pointerEvents,
+      userSelect: (style.getPropertyValue("-webkit-user-select") || style.userSelect).trim(),
+      webkitTouchCalloutSupported: CSS.supports("-webkit-touch-callout", "none"),
+      webkitTouchCallout: style.getPropertyValue("-webkit-touch-callout").trim(),
+      hasTouchCalloutClass: image.classList.contains("[-webkit-touch-callout:none]"),
+      webkitUserDrag: style.getPropertyValue("-webkit-user-drag").trim(),
+      hitIsRawImage: hit === image,
+      hitHasContextTrigger: hit?.closest('[data-attachment-context-menu="true"]') !== null,
+      x: cx,
+      y: cy,
+    }
+  })
+
+  expect(inspection.draggableProp).toBe(false)
+  expect(inspection.draggableAttr).toBe("false")
+  expect(inspection.pointerEvents).toBe("none")
+  expect(inspection.userSelect).toBe("none")
+  if (inspection.webkitTouchCalloutSupported) {
+    expect(inspection.webkitTouchCallout).toBe("none")
+  } else {
+    expect(inspection.hasTouchCalloutClass).toBe(true)
+  }
+  expect(inspection.webkitUserDrag).toBe("none")
+  expect(inspection.hitIsRawImage).toBe(false)
+  expect(inspection.hitHasContextTrigger).toBe(true)
+  return { x: inspection.x, y: inspection.y }
+}
+
+async function dispatchTouchLongPressAtPoint(page: Page, point: { x: number; y: number }, holdMs = 650): Promise<void> {
+  await page.evaluate(async ({ x, y, holdMs }) => {
+    const hit = document.elementFromPoint(x, y)
+    if (!hit) throw new Error(`elementFromPoint(${x}, ${y}) returned null`)
+    const doc = document as Document & {
+      createTouch?: (
+        view: Window,
+        target: EventTarget,
+        identifier: number,
+        pageX: number,
+        pageY: number,
+        screenX: number,
+        screenY: number,
+      ) => Touch
+      createTouchList?: (...touches: Touch[]) => TouchList
+    }
+    const touch = doc.createTouch
+      ? doc.createTouch(window, hit, 1, x + window.scrollX, y + window.scrollY, x, y)
+      : new Touch({
+          identifier: 1,
+          target: hit,
+          clientX: x,
+          clientY: y,
+          pageX: x + window.scrollX,
+          pageY: y + window.scrollY,
+          screenX: x,
+          screenY: y,
+        })
+    const activeList = doc.createTouchList ? doc.createTouchList(touch) : [touch]
+    const emptyList = doc.createTouchList ? doc.createTouchList() : []
+    const dispatchTouch = (type: "touchstart" | "touchend", active: boolean) => {
+      const event = new TouchEvent(type, { bubbles: true, cancelable: true, composed: true })
+      const touches = active ? activeList : emptyList
+      Object.defineProperties(event, {
+        touches: { value: touches, enumerable: true },
+        targetTouches: { value: touches, enumerable: true },
+        changedTouches: { value: activeList, enumerable: true },
+      })
+      hit.dispatchEvent(event)
+    }
+    hit.dispatchEvent(new PointerEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
+      buttons: 1,
+      clientX: x,
+      clientY: y,
+    }))
+    dispatchTouch("touchstart", true)
+    await new Promise((resolve) => setTimeout(resolve, holdMs))
+    dispatchTouch("touchend", false)
+    hit.dispatchEvent(new PointerEvent("pointerup", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
+      buttons: 0,
+      clientX: x,
+      clientY: y,
+    }))
+  }, { x: point.x, y: point.y, holdMs })
+}
+
+test.describe("Mobile WebKit real touch core stability", () => {
+  test.beforeAll(async () => {
+    await ensureBuiltinMemesSeededInLocalR2()
+  })
+
+  test("public homepage and authenticated /c boot and survive reload cleanly", async ({ caseActors, caseResources }) => {
+    const anonContext = await caseResources.newContext(MOBILE_WEBKIT_CONTEXT)
+    const anonPage = await anonContext.newPage()
+    const publicTrackers = attachStabilityTrackers(anonPage)
+    await anonPage.goto("/", { waitUntil: "domcontentloaded" })
+    const primaryHeading = anonPage.locator("h1").first()
+    await expect(primaryHeading).toBeVisible()
+    expect((await primaryHeading.innerText()).trim().length).toBeGreaterThan(0)
+    await expectNoErrorOverlays(anonPage)
+    expect(publicTrackers.pageErrors).toEqual([])
+    expect(publicTrackers.serverErrors).toEqual([])
+    await caseResources.closeContext(anonContext)
+
+    const actors = await caseActors(["alice"])
+    const serverId = await actors.seed.seedServer("alice", `WebKit Boot ${Date.now()}`)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "boot-room")
+    await actors.seed.seedMessage("alice", channelId, "mobile webkit boot check")
+
+    const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
+    const authTrackers = attachStabilityTrackers(page)
+
+    await page.goto("/c", { waitUntil: "domcontentloaded" })
+    await expect(page.getByTestId(tid.homeButton)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId(tid.serverIcon(serverId))).toBeVisible({ timeout: 20_000 })
+    await expectNoErrorOverlays(page)
+
+    await page.goto(`/c/channels/${serverId}/${channelId}`, { waitUntil: "domcontentloaded" })
+    await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
+    await expectMessageVisible(page, "mobile webkit boot check")
+    await expectNoErrorOverlays(page)
+
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId(tid.messageScroller)).toBeVisible()
+    await expectMessageVisible(page, "mobile webkit boot check")
+    await expectNoErrorOverlays(page)
+
+    expect(authTrackers.pageErrors).toEqual([])
+    expect(authTrackers.serverErrors).toEqual([])
+  })
+
+  test("built-in meme first-tap sends JSON builtinMemeSlug and touch long-press opens sticker context menus", async ({ caseActors }) => {
+    const actors = await caseActors(["alice"])
+    const serverId = await actors.seed.seedServer("alice", `WebKit Stickers ${Date.now()}`)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "sticker-room")
+    const customStickerMessageId = await seedCustomStickerMessage(actors.sessionCookie("alice"), channelId)
+
+    const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
+    const trackers = attachStabilityTrackers(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await expect(page.getByTestId(tid.composerMemesTrigger)).toBeVisible()
+
+    const attachmentUploads: Array<{ contentType: string; postData: string | null }> = []
+    page.on("request", (request) => {
+      if (request.method() !== "POST") return
+      const pathname = new URL(request.url()).pathname
+      if (pathname === `/api/community/channels/${channelId}/attachments`) {
+        attachmentUploads.push({
+          contentType: request.headers()["content-type"] ?? "",
+          postData: request.postData(),
+        })
+      }
+    })
+
+    const uploadResponsePromise = page.waitForResponse((response) => (
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/attachments`
+    ))
+    const messageResponsePromise = page.waitForResponse((response) => (
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+
+    await page.getByTestId(tid.composerMemesTrigger).tap()
+    await expect(page.getByTestId(tid.memesPopover)).toBeVisible()
+    await page.getByTestId(tid.memeTile("alook-cooking")).tap()
+    await expect(page.getByTestId(tid.memesPopover)).toBeHidden()
+
+    const uploadResponse = await uploadResponsePromise
+    expect(uploadResponse.ok()).toBe(true)
+    const messageResponse = await messageResponsePromise
+    expect(messageResponse.ok()).toBe(true)
+    const posted = (await messageResponse.json()) as { message: { id: string } }
+    const builtinMessageId = posted.message.id
+
+    expect(attachmentUploads).toHaveLength(1)
+    expect(attachmentUploads[0]!.contentType).toContain("application/json")
+    expect(attachmentUploads[0]!.contentType).not.toContain("multipart/form-data")
+    expect(JSON.parse(attachmentUploads[0]!.postData ?? "{}")).toEqual({
+      builtinMemeSlug: "alook-cooking",
+    })
+
+    await expect(page.getByRole("button", { name: /^retry$/i })).toHaveCount(0)
+    await expect(page.getByTestId(tid.messageRepairStatus)).toHaveCount(0)
+
+    const builtinImg = page.getByTestId(tid.messageImage(builtinMessageId, 0))
+    await expect(builtinImg).toHaveAttribute("data-attachment-display-mode", "sticker")
+    const builtinCenter = await assertStickerTouchProtection(builtinImg)
+
+    await dispatchTouchLongPressAtPoint(page, builtinCenter)
+    const builtinMenu = page.getByRole("menu")
+    await expect(builtinMenu).toBeVisible()
+    await expect(builtinMenu.getByRole("menuitem", { name: "Download" })).toBeVisible()
+    await expect(builtinMenu.getByRole("menuitem", { name: "Open" })).toHaveCount(0)
+    await expect(builtinMenu.getByRole("menuitem", { name: /save/i })).toHaveCount(0)
+
+    await page.keyboard.press("Escape")
+    await expect(builtinMenu).toBeHidden()
+
+    const customImg = page.getByTestId(tid.messageImage(customStickerMessageId, 0))
+    await expect(customImg).toHaveAttribute("data-attachment-display-mode", "sticker")
+    const customCenter = await assertStickerTouchProtection(customImg)
+
+    await dispatchTouchLongPressAtPoint(page, customCenter)
+    const customMenu = page.getByRole("menu")
+    await expect(customMenu).toBeVisible()
+    await expect(customMenu.getByRole("menuitem", { name: "Save to Memes" })).toBeVisible()
+    await expect(customMenu.getByRole("menuitem", { name: "Open" })).toHaveCount(0)
+
+    await page.keyboard.press("Escape")
+    await expect(customMenu).toBeHidden()
+
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
+
+  test("mobile text send commits cleanly and switches across channel and DM with zero errors", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const serverId = await actors.seed.seedServer("alice", `WebKit Chat ${Date.now()}`)
+    const channelAId = await actors.seed.seedChannel("alice", serverId, "alpha-mobile")
+    const channelBId = await actors.seed.seedChannel("alice", serverId, "beta-mobile")
+    await actors.seed.seedMessage("alice", channelBId, "hello from beta channel")
+    const dmId = await actors.seed.seedDm("alice", actors.userId("bob"))
+    await actors.seed.seedDmMessage("bob", dmId, "hello from bob dm")
+
+    const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
+    const trackers = attachStabilityTrackers(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelAId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const messageText = `mobile webkit hello ${Date.now()}`
+    const sendResponsePromise = page.waitForResponse((response) => (
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelAId}/messages`
+    ))
+
+    const editable = composerEditable(page)
+    await editable.tap()
+    await editable.pressSequentially(messageText)
+    const sendButton = page.getByTestId(tid.composerSend)
+    await expect(sendButton).toBeEnabled()
+    await sendButton.tap()
+
+    const sendResponse = await sendResponsePromise
+    expect(sendResponse.ok()).toBe(true)
+    const posted = (await sendResponse.json()) as { message: { id: string } }
+    await expect(page.getByTestId(tid.message(posted.message.id)).getByText(messageText)).toBeVisible()
+
+    await page.getByRole("banner").getByRole("button", { name: "Back" }).tap()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}`)
+    await page.getByTestId(tid.channelRow(channelBId)).tap()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${channelBId}`)
+    await expectMessageVisible(page, "hello from beta channel")
+
+    await page.getByRole("banner").getByRole("button", { name: "Back" }).tap()
+    await page.getByTestId(tid.homeButton).tap()
+    await expect.poll(() => new URL(page.url()).pathname).toBe("/c/me")
+    await page.getByTestId(tid.dmRow(dmId)).tap()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/me/${dmId}`)
+    await expect(page.getByTestId(tid.composerInput)).toBeVisible()
+    await expectMessageVisible(page, "hello from bob dm")
+
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
+})

@@ -1751,6 +1751,114 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  e2e-ui-mobile-webkit:
+    name: UI Mobile WebKit Stability
+    needs: [scope, ui-e2e-build]
+    if: needs.scope.outputs.run_ui_e2e == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_WS_DO_PORT: "3000"
+      WORKER_ZONES: ${{ needs.scope.outputs.worker_zones }}
+      BETTER_AUTH_SECRET: ci-e2e-ui-secret
+      BETTER_AUTH_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_ui_e2e
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_ui_e2e }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22.23.5"
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore Playwright WebKit cache
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
+      - name: Install Playwright WebKit system dependencies
+        run: pnpm --filter @alook/web exec playwright install-deps webkit
+      - name: Install Playwright WebKit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @alook/web exec playwright install webkit
+      - run: node scripts/ci/runners/write-ui-fixture-env.mjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.ui-e2e-build.outputs.artifact_name }}
+          path: .ci/ui-e2e-build
+      - name: Verify exact-head build artifact
+        run: |
+          zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
+          node scripts/ci/runners/e2e-build-artifact.mjs verify \
+            --directory .ci/ui-e2e-build \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
+            --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar --zstd -xpf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
+      - name: Run Mobile WebKit core stability gate
+        id: playwright
+        timeout-minutes: 10
+        env:
+          ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
+          ALOOK_E2E_ZONES: '["web","api"]'
+        run: pnpm --filter @alook/web exec playwright test -c playwright.mobile-webkit.config.ts
+      - name: Restore browser services
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.playwright.outcome) }}
+        run: pnpm --filter @alook/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
+      - if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mobile-webkit-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            src/web/test-results/
+            src/web/e2e-service-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
   update-gate:
     name: Update N to N+1 dual-build gate
     needs: scope
@@ -2078,7 +2186,7 @@ jobs:
   ui-e2e-gate:
     name: UI E2E Gate
     if: ${{ !cancelled() }}
-    needs: [scope, ui-e2e-build, e2e-ui, update-gate, ui-perf-budget]
+    needs: [scope, ui-e2e-build, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -2087,6 +2195,7 @@ jobs:
           {"name":"scope","expected":true,"result":"${{ needs.scope.result }}"},
           {"name":"ui-e2e-build","expected":${{ needs.scope.outputs.run_worker_build == 'true' }},"result":"${{ needs.ui-e2e-build.result }}"},
           {"name":"e2e-ui","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui.result }}"},
+          {"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"},
           {"name":"update-gate","expected":${{ needs.scope.outputs.run_update_gate == 'true' }},"result":"${{ needs.update-gate.result }}"},
           {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"}
         ]

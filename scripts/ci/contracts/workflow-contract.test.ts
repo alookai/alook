@@ -506,8 +506,28 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, update-gate, ui-perf-budget]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
+    expect(gate).toContain('{"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == \'true\' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}')
+  })
+
+  it("runs Mobile WebKit real-touch core stability gate reusing exact-head build artifacts and WebKit cache", () => {
+    const mobileWebkit = ciJob("e2e-ui-mobile-webkit")
+    const gate = ciJob("ui-e2e-gate")
+
+    expect(mobileWebkit).toContain("needs: [scope, ui-e2e-build]")
+    expect(mobileWebkit).toContain("if: needs.scope.outputs.run_ui_e2e == 'true'")
+    expect(mobileWebkit).toContain("runs-on: ubuntu-latest")
+    expect(mobileWebkit).toContain("path: ~/.cache/ms-playwright")
+    expect(mobileWebkit).toContain("key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
+    expect(mobileWebkit).toContain("playwright install-deps webkit")
+    expect(mobileWebkit).toContain("playwright install webkit")
+    expect(mobileWebkit).toContain("e2e-build-artifact.mjs verify")
+    expect(mobileWebkit).toContain('ALOOK_E2E_PREBUILT: "1"')
+    expect(mobileWebkit).toContain('ALOOK_E2E_PREBUILT_DB: "1"')
+    expect(mobileWebkit).toContain("playwright test -c playwright.mobile-webkit.config.ts")
+    expect(mobileWebkit).not.toContain("oven-sh/setup-bun")
+    expect(gate).toContain('{"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == \'true\' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}')
   })
 
   it("enforces production UI performance structural ratchet budgets with pre-seeded D1 snapshot caching", () => {
@@ -659,7 +679,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "update-gate", "ui-perf-budget",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -1168,6 +1188,7 @@ describe("Turbo CI execution", () => {
     "blog-build",
     "ui-e2e-build",
     "e2e-ui",
+    "e2e-ui-mobile-webkit",
     "update-gate",
     "ui-perf-budget",
   ]
@@ -1178,10 +1199,10 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 4 chromium + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 14 static caches
+  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, and merge CLIs", () => {
+    // 4 chromium + 1 webkit + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 4)
+      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 5)
     // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + 4)
