@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import {
+  BUSINESS_UPDATE_MARKER,
   businessUpdateMarker,
   businessUpdateUrl,
+  CURRENT_DOCUMENT_REQUEST,
   fetchLiveVersion,
   isChunkLoadError,
   isValidReleaseVersion,
   isValidWebBuildId,
+  navigateLegacyBusinessWindow,
   parseBusinessUpdateMarker,
   pickHigherReleaseVersion,
   probeBusinessIdentity,
@@ -144,5 +147,110 @@ describe("business-upgrade helpers", () => {
     external.abort()
     expect(await aborted).toBeNull()
     expect(seenSignal?.aborted).toBe(true)
+  })
+
+  it("navigates legacy business windows cleanly, supports explicit retry, and fails closed on loops or invalid targets", async () => {
+    expect(CURRENT_DOCUMENT_REQUEST).toBe("alook:current-document")
+
+    const origin = "https://alook.test"
+    const expectedMe = businessUpdateUrl(`${origin}/c/me?tab=bots#focus`, BUSINESS_SCHEMA_VERSION, "b-next")!
+    const expectedInvite = businessUpdateUrl(`${origin}/c/invite/tok-1`, BUSINESS_SCHEMA_VERSION, "b-next")!
+
+    const meNavigate = vi.fn(async () => ({ id: "win-1" }))
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: `${origin}/c/me?tab=bots#focus`, navigate: meNavigate },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+      ),
+    ).toBe(true)
+    expect(meNavigate).toHaveBeenCalledExactlyOnceWith(expectedMe)
+
+    const inviteNavigate = vi.fn(async () => ({ id: "win-2" }))
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: `${origin}/c/invite/tok-1`, navigate: inviteNavigate },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+      ),
+    ).toBe(true)
+    expect(inviteNavigate).toHaveBeenCalledExactlyOnceWith(expectedInvite)
+
+    const loopNavigate = vi.fn(async () => ({ id: "win-loop" }))
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: expectedMe, navigate: loopNavigate },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+        false,
+      ),
+    ).toBe(false)
+    expect(loopNavigate).not.toHaveBeenCalled()
+
+    const retryNavigate = vi.fn(async () => ({ id: "win-retry" }))
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: expectedMe, navigate: retryNavigate },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+        true,
+      ),
+    ).toBe(true)
+    expect(retryNavigate).toHaveBeenCalledExactlyOnceWith(expectedMe)
+    expect(new URL(expectedMe).searchParams.get(BUSINESS_UPDATE_MARKER)).toBe(
+      businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "b-next"),
+    )
+
+    for (const invalidUrl of ["not-a-url", "https://other.test/c/me", `${origin}/pricing`, `${origin}/`]) {
+      const skipped = vi.fn(async () => ({ id: "unexpected" }))
+      expect(
+        await navigateLegacyBusinessWindow(
+          { url: invalidUrl, navigate: skipped },
+          origin,
+          BUSINESS_SCHEMA_VERSION,
+          "b-next",
+        ),
+        invalidUrl,
+      ).toBe(false)
+      expect(skipped, invalidUrl).not.toHaveBeenCalled()
+    }
+
+    const syncThrow = vi.fn(() => {
+      throw new TypeError("Sync navigation error")
+    })
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: `${origin}/c/me`, navigate: syncThrow as unknown as (url: string) => Promise<unknown> },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+      ),
+    ).toBe(false)
+
+    const asyncReject = vi.fn(async () => {
+      throw new TypeError("Async navigation error")
+    })
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: `${origin}/c/me`, navigate: asyncReject },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+      ),
+    ).toBe(false)
+
+    const refused = vi.fn(async () => null)
+    expect(
+      await navigateLegacyBusinessWindow(
+        { url: `${origin}/c/me`, navigate: refused },
+        origin,
+        BUSINESS_SCHEMA_VERSION,
+        "b-next",
+      ),
+    ).toBe(false)
   })
 })
