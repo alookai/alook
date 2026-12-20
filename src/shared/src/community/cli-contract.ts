@@ -243,23 +243,20 @@ export interface SendMessageContent {
 
 export interface MessageContent {
   pages?: import("./page").AlookPageEmbed[];
-  /** Present on ordinary messages (and fallback rows without a structured question payload). */
+  /** Present on ordinary messages (and fallback rows without structured payloads). */
   text?: string;
-  /**
-   * Present on `question` messages (decision cards): structured payload matching
-   * `--ask` input with public `@handle` mentions (no internal user IDs).
-   */
+  /** Structured decision card payload matching `--ask` with public `@handle` mentions (no internal user IDs). */
   question?: DecisionCardAgentPayload;
-  /** Present on `bot_memory_updated` messages: structured memory diff & timestamp. */
+  /** Structured `bot_memory_updated` diff & timestamp (no internal `botId` or `eventId`). */
   memoryUpdate?: BotMemoryUpdateAgentPayload;
   /** Populated only on the read side (`inboxPull`, `send` response, `resolve`). */
   attachments?: AgentAttachmentRef[];
   /**
    * Present only on the read side, and only when this message replies to an
    * in-scope, non-deleted message. Lives inside `content` alongside
-   * `text`/`question`/`attachments`. On the write side the reply intent travels as the
-   * top-level `SendRequest.replyToSeq`, not here — the route ignores any
-   * `content.replyTo` on input.
+   * `text`/`question`/`memoryUpdate`/`attachments`. On the write side the reply
+   * intent travels as the top-level `SendRequest.replyToSeq`, not here — the route
+   * ignores any `content.replyTo` on input.
    */
   replyTo?: ReplyRef;
   /** Future: embeds, etc. — added without breaking `text`. */
