@@ -3150,6 +3150,7 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx",
       "application": "Web",
       "candidates": [
+        "BotTaskStatusIndicator",
         "DmSidebarBotTasksFolder"
       ],
       "kind": "direct",
@@ -6915,6 +6916,7 @@
         "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
         "ActiveSessionsPopoverBodyView",
+        "BotWorkingAvatarRing",
         "InlineModelIcon",
         "SectionHeading"
       ],

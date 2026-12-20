@@ -36,6 +36,15 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
   </div>
 )
 
+function BotWorkingAvatarRing() {
+  return (
+    <svg data-slot="active-sessions-bot-working-ring" aria-hidden="true" viewBox="0 0 38 38" fill="none">
+      <circle cx="19" cy="19" r="17.75" stroke="var(--status-online)" strokeOpacity="0.22" strokeWidth="1.6" />
+      <path d="M 19 1.25 A 17.75 17.75 0 0 1 35.09 26.5" stroke="var(--status-online)" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function InlineModelIcon({ provider }: { provider?: string | null }) {
   if (!provider) return null
   return (
@@ -43,7 +52,7 @@ function InlineModelIcon({ provider }: { provider?: string | null }) {
       data-slot="active-sessions-model-icon"
       data-provider={provider}
       aria-hidden="true"
-      className="inline-flex size-3 shrink-0 items-center justify-center text-foreground/75"
+      className="inline-flex size-3 shrink-0 items-center justify-center text-foreground/60"
     >
       <ProviderLogo provider={provider} className="size-3 shrink-0" />
     </span>
@@ -79,7 +88,10 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                     <li key={group.botId} data-testid={tid.serverRailActiveSessionsBotGroup(group.botId)} className="flex min-w-0 flex-col">
                       <div
                         data-slot="active-sessions-bot-row"
-                        className="group/dm-row relative flex w-full items-center rounded-lg px-2 py-2 transition-colors duration-150"
+                        className={cn(
+                          "group/dm-row relative flex w-full items-center rounded-lg px-2 transition-colors duration-150",
+                          hasTasks && isExpanded ? "pt-2 pb-1" : "py-2",
+                        )}
                       >
                         <button
                           type="button"
@@ -90,14 +102,22 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                           className="absolute inset-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                         />
                         <span data-slot="active-sessions-bot-avatar" className="pointer-events-none relative z-10 inline-flex shrink-0">
-                          <Avatar label={group.avatar || group.name} seed={group.botId} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
+                          <Avatar
+                            label={group.avatar || group.name}
+                            seed={group.botId}
+                            size={32}
+                            presence={group.isWorking ? undefined : "online"}
+                            ringColor="var(--tn-paper-raised,var(--popover))"
+                          />
+                          {group.isWorking && <BotWorkingAvatarRing />}
+                          <span className="sr-only">{group.isWorking ? "Working" : "Idle"}</span>
                         </span>
                         <div className="pointer-events-none relative z-10 ml-3 min-w-0 flex-1 text-left">
-                          <div className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</div>
+                          <div className="truncate text-sm leading-tight font-semibold text-foreground">{group.name}</div>
                           {showMetaLine && (
                             <div
                               data-slot="active-sessions-bot-meta"
-                              className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground"
+                              className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground/80"
                             >
                               <InlineModelIcon provider={group.modelProvider} />
                               {displayModel && (
@@ -200,7 +220,7 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                                 <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
                                 {showThreadMeta && (
-                                  <span data-slot="active-sessions-thread-meta" className="flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground">
+                                  <span data-slot="active-sessions-thread-meta" className="flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground/80">
                                     <InlineModelIcon provider={thread.modelProvider} />
                                     {displayThreadModel && (
                                       <span data-slot="active-sessions-thread-model" className="min-w-0 truncate font-mono">{displayThreadModel}</span>

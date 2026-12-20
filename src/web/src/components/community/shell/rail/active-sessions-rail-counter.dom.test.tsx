@@ -1599,4 +1599,97 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     })
     expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
   })
+
+  it("renders working avatar spinning ring vs idle online dot, tightens expanded bot rows, and marks cross-model tasks cleanly in Option B well", async () => {
+    const snap = buildActiveSessionsSnapshot({
+      ownedBots: [
+        { id: "bot-cecilia", isActive: true, runtime: "claude", modelName: "claude-sonnet-4-5" },
+        { id: "bot-claudette", isActive: true, runtime: "agy", modelName: "gemini-4-neon" },
+        { id: "bot-austina", isActive: true, runtime: "agy", modelName: "gemini-4-neon" },
+      ],
+      profilesByUserId: new Map([
+        ["bot-cecilia", { id: "bot-cecilia", name: "Cecilia", presence: "online" }],
+        ["bot-claudette", { id: "bot-claudette", name: "Claudette", presence: "online" }],
+        ["bot-austina", { id: "bot-austina", name: "Austina", presence: "online" }],
+      ]),
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+        ["bot-cecilia", {
+          botId: "bot-cecilia",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [
+            makeTask({ id: "t-same-dated", purpose: "Same model with snapshot date", status: "working", backend: "claude", model: "claude-sonnet-4-5-20250929" }),
+            makeTask({ id: "t-same-inherited", purpose: "Inherited parent model", status: "idle", workingSince: null, model: null }),
+            makeTask({ id: "t-diff-model", purpose: "Different model same provider", status: "working", backend: "claude", model: "claude-opus-4-6" }),
+            makeTask({ id: "t-diff-provider", purpose: "Different provider override", status: "working", backend: "codex-cli", model: "gpt-5.4" }),
+          ],
+        }],
+        ["bot-claudette", {
+          botId: "bot-claudette",
+          machineId: "m-1",
+          online: true,
+          state: "idle",
+          clones: [
+            makeTask({ id: "t-claudette-1", purpose: "Working task on idle main bot", status: "working", backend: "agy", model: "gemini-4-neon" }),
+          ],
+        }],
+        ["bot-austina", {
+          botId: "bot-austina",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [],
+        }],
+      ]),
+      workProjects: [],
+      workThreads: [],
+    })
+
+    const { getByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotGroup("bot-cecilia"))).toBeInTheDocument()
+    })
+
+    // Working main bot (Cecilia): outer spinning ring + sr-only Working, no bottom-right presence dot
+    const ceciliaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-cecilia"))
+    const ceciliaAvatar = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
+    const ceciliaRing = ceciliaAvatar.querySelector('[data-slot="active-sessions-bot-working-ring"]')
+    expect(ceciliaRing).not.toBeNull()
+    expect(ceciliaRing).toHaveAttribute("aria-hidden", "true")
+    expect(ceciliaAvatar.querySelector('[data-presence="online"]')).toBeNull()
+    expect(ceciliaAvatar.querySelector(".sr-only")).toHaveTextContent("Working")
+
+    // Idle main bot with working task (Claudette): no spinning ring, keeps online presence dot + sr-only Idle
+    const claudetteGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-claudette"))
+    const claudetteAvatar = claudetteGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
+    expect(claudetteAvatar.querySelector('[data-slot="active-sessions-bot-working-ring"]')).toBeNull()
+    expect(claudetteAvatar.querySelector('[data-presence="online"]')).not.toBeNull()
+    expect(claudetteAvatar.querySelector(".sr-only")).toHaveTextContent("Idle")
+
+    // Working solo bot (Austina): spinning ring, py-2 spacing, semibold name
+    const austinaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-austina"))
+    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-working-ring"]')).not.toBeNull()
+    const austinaRow = austinaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
+    expect(austinaRow.className).toContain("py-2")
+    expect(austinaRow.querySelector(".truncate")?.className).toContain("font-semibold")
+
+    // Expanded vs collapsed bot row spacing (pt-2 pb-1 when expanded, py-2 when collapsed)
+    const ceciliaRow = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
+    expect(ceciliaRow.className).toContain("pt-2 pb-1")
+    expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).not.toBeNull()
+
+    // Cross-model detection: same-model (including snapshot-date-stripped match & inherited) omits data-cross-model;
+    // different model label or different provider sets data-cross-model="true"
+    const metaFor = (taskId: string) =>
+      getByTestId(tid.serverRailActiveSessionsBotTasksRow(taskId)).querySelector('[data-slot="dm-bot-task-meta"]')
+    expect(metaFor("t-same-dated")).not.toHaveAttribute("data-cross-model")
+    expect(metaFor("t-same-inherited")).not.toHaveAttribute("data-cross-model")
+    expect(metaFor("t-diff-model")).toHaveAttribute("data-cross-model", "true")
+    expect(metaFor("t-diff-provider")).toHaveAttribute("data-cross-model", "true")
+
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-cecilia")))
+    expect(ceciliaRow.className).toContain("py-2")
+    expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).toBeNull()
+  })
 })
