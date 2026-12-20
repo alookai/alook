@@ -383,7 +383,7 @@ export async function deliverBotMemoryUpdateDmMessage(
   input: DeliverBotMemoryUpdateDmInput,
 ): Promise<BotOwnerDmDeliveryOutcome> {
   try {
-    if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId) {
+    if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId || !input.payload.memoryChanged) {
       return "skipped"
     }
     const parsedTime = input.occurredAt ? Date.parse(input.occurredAt) : NaN

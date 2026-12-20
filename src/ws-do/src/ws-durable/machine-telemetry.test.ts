@@ -1415,6 +1415,27 @@ describe("WebSocketDurableObject", () => {
       expect(storedText?.length).toBe(300)
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_legacy_500" }))
     })
+
+    it("skips DM creation and broadcasts for older-daemon memoryChanged: false frames while still sending ack", async () => {
+      const { durable, env, ws } = setup()
+
+      await sendMemoryAudit(
+        durable,
+        ws,
+        {
+          memoryChanged: false,
+          addedLines: 0,
+          removedLines: 0,
+          experiences: [{ path: "experiences/ci.md", op: "modified" }],
+        },
+        { eventId: "ev_mem_exp_only", occurredAt: "2026-12-20T02:00:00.000Z" },
+      )
+
+      expect(mockCreateOrGetDM).not.toHaveBeenCalled()
+      expect(mockCreateMessage).not.toHaveBeenCalled()
+      expect(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).not.toHaveBeenCalled()
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "bot_audit_event_ack", eventId: "ev_mem_exp_only" }))
+    })
   })
 
   describe("community-machine — owner-only bot clone status routing", () => {
