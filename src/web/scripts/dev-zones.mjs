@@ -276,6 +276,7 @@ const ingress = createZoneIngress({
   }),
   phaseGate,
   wsBackend: manifest ? { hostname: "127.0.0.1", port: workerEndpoints.ws.port } : undefined,
+  qaFaultControlDir: manifest ? manifest.controlDirectory : undefined,
 })
 
 function failPhase(error) {

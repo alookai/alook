@@ -25,7 +25,7 @@ export function overlayRelease(repo: string, target: string, path = "") {
   }
 }
 
-export function describeRelease(root: string, git: { head: string; tree: string }) {
+export function describeRelease(root: string, git: { head: string; tree: string }, meta: { tag?: string } = {}) {
   const web = resolve(root, "src/web")
   const sw = readFileSync(resolve(web, "out/sw.js"))
   const precache = new Map(builtPrecacheEntries(sw.toString("utf8")).map(entry => [entry.url, entry.revision]))
@@ -41,21 +41,68 @@ export function describeRelease(root: string, git: { head: string; tree: string 
     const bytes = readFileSync(resolve(root, path))
     return { path, bytes: bytes.length, sha256: sha256(bytes) }
   })
-  return { root, ...git, swSha256: sha256(sw), inputs, assets,
-    mainBuildId: JSON.parse(readFileSync(resolve(web, "out/version.json"), "utf8")).buildId as string,
+  const versionInfo = JSON.parse(readFileSync(resolve(web, "out/version.json"), "utf8")) as { buildId: string; schemaVersion?: number }
+  return { root, ...git, ...(meta.tag ? { tag: meta.tag } : {}), swSha256: sha256(sw), inputs, assets,
+    mainBuildId: versionInfo.buildId,
+    ...(typeof versionInfo.schemaVersion === "number" ? { schemaVersion: versionInfo.schemaVersion } : {}),
     blogBuildId: readFileSync(resolve(web, "blog/.open-next/assets/BUILD_ID"), "utf8").trim() }
+}
+
+export function resolvePrevReleaseTag(repo: string, explicitTag?: string): string {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
+  if (explicitTag) {
+    git("rev-parse", "--verify", `${explicitTag}^{commit}`)
+    return explicitTag
+  }
+  const head = git("rev-parse", "HEAD")
+  const tags = git("tag", "--list", "v*.*.*", "--sort=-v:refname").split(/\r?\n/).filter(Boolean)
+  const candidates = tags.filter(tag => {
+    try { return git("rev-parse", `${tag}^{commit}`) !== head } catch { return false }
+  })
+  for (const tag of candidates) {
+    try {
+      execFileSync("git", ["merge-base", "--is-ancestor", tag, "HEAD"], { cwd: repo, stdio: "ignore" })
+      return tag
+    } catch {}
+  }
+  if (candidates.length > 0) return candidates[0]!
+  throw new Error("No previous v*.*.* release tag found; pass --prev-tag <tag> or fetch release tags")
 }
 
 function main() {
   const outFlag = process.argv.indexOf("--out")
-  if (outFlag === -1 || !process.argv[outFlag + 1]) throw new Error("Usage: build-update-qa-releases --out <scratch directory>")
+  if (outFlag === -1 || !process.argv[outFlag + 1]) throw new Error("Usage: build-update-qa-releases --out <scratch directory> [--prev-tag <tag>]")
+  const prevTagFlag = process.argv.indexOf("--prev-tag")
+  const explicitPrevTag = prevTagFlag !== -1 ? process.argv[prevTagFlag + 1] : undefined
+  if (prevTagFlag !== -1 && !explicitPrevTag) throw new Error("--prev-tag requires a tag value")
   const out = resolve(process.argv[outFlag + 1]!)
   const repo = fileURLToPath(new URL("../../../", import.meta.url))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
-  const build = (script: string) => execFileSync("pnpm", ["--filter", "@alook/web", "run", script], { cwd: repo, stdio: "inherit" })
+  const build = (script: string, cwd = repo) => execFileSync("pnpm", ["--filter", "@alook/web", "run", script], { cwd, stdio: "inherit" })
   if (git("status", "--porcelain", "--", LAZY_CHUNK_SOURCE)) throw new Error(`${LAZY_CHUNK_SOURCE} must be clean`)
   rmSync(out, { recursive: true, force: true })
+  mkdirSync(out, { recursive: true })
   if (!existsSync(resolve(repo, "src/web/blog/.open-next/worker.js"))) build("build:blog")
+
+  const prevTag = resolvePrevReleaseTag(repo, explicitPrevTag)
+  const prevSrc = resolve(out, "prev-src")
+  const prevOut = resolve(out, "PrevRelease")
+  let prevRelease: ReturnType<typeof describeRelease>
+  try {
+    execFileSync("git", ["worktree", "add", "--detach", prevSrc, prevTag], { cwd: repo, stdio: "inherit" })
+    execFileSync("pnpm", ["install", "--filter", ".", "--filter", "@alook/web...", "--prefer-offline", "--frozen-lockfile", "--ignore-scripts"], { cwd: prevSrc, stdio: "inherit" })
+    build("build", prevSrc)
+    overlayRelease(repo, prevOut)
+    rmSync(resolve(prevOut, "src/web/out"), { recursive: true, force: true })
+    cpSync(resolve(prevSrc, "src/web/out"), resolve(prevOut, "src/web/out"), { recursive: true })
+    const prevIdentity = { head: git("rev-parse", `${prevTag}^{commit}`), tree: git("rev-parse", `${prevTag}^{tree}`) }
+    prevRelease = describeRelease(prevOut, prevIdentity, { tag: prevTag })
+  } finally {
+    try { execFileSync("git", ["worktree", "remove", "--force", prevSrc], { cwd: repo, stdio: "ignore" }) } catch {}
+    rmSync(prevSrc, { recursive: true, force: true })
+    try { execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "ignore" }) } catch {}
+  }
+
   const source = resolve(repo, LAZY_CHUNK_SOURCE), original = readFileSync(source)
   try {
     writeFileSync(source, `${original}\nReflect.set(globalThis, "__alookUpdateQaRelease", "N")\n`)
@@ -65,7 +112,7 @@ function main() {
   build("build")
   const identity = { head: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}") }
   const manifest = { schema: 1, runId: `update-qa-${Date.now()}`, controlDirectory: "update-qa-phase", defaultRelease: "Nplus1",
-    releases: { N: describeRelease(resolve(out, "N"), identity), Nplus1: describeRelease(repo, identity) } }
+    releases: { PrevRelease: prevRelease, N: describeRelease(resolve(out, "N"), identity), Nplus1: describeRelease(repo, identity) } }
   writeFileSync(resolve(out, "manifest.json"), `${JSON.stringify(manifest)}\n`)
   console.log(resolve(out, "manifest.json"))
 }

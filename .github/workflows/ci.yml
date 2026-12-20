@@ -1926,20 +1926,53 @@ jobs:
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Restore Playwright Chromium cache
+      - name: Restore Playwright Chromium + WebKit cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
+          key: playwright-chromium-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
       - name: Install Web workspace dependencies
         if: steps.web-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
-      - name: Install Playwright Chromium
+      - name: Install Playwright Chromium + WebKit
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @alook/web exec playwright install chromium
+        run: pnpm --filter @alook/web exec playwright install chromium webkit
+      - name: Install Playwright WebKit system dependencies
+        run: pnpm --filter @alook/web exec playwright install-deps webkit
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
-      - name: Build N with a changed lazy chunk, then the exact-head N+1
+      - name: Fetch latest previous release tag
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          prev_tag="$(git ls-remote --tags origin 'refs/tags/v*.*.*' \
+            | awk -v head="$head_sha" '
+                {
+                  sha = $1
+                  ref = $2
+                  sub(/^refs\/tags\//, "", ref)
+                  deref = sub(/\^\{\}$/, "", ref)
+                  if (deref || !(ref in seen)) {
+                    seen[ref] = sha
+                  }
+                }
+                END {
+                  for (tag in seen) {
+                    if (seen[tag] != head) print tag
+                  }
+                }
+              ' \
+            | sort -V -r \
+            | head -n 1)"
+          if [[ -z "$prev_tag" ]]; then
+            echo "Failed to resolve previous v*.*.* release tag" >&2
+            exit 1
+          fi
+          echo "Fetching previous release tag: ${prev_tag}"
+          git fetch --no-tags --depth=1 origin "refs/tags/${prev_tag}:refs/tags/${prev_tag}"
+      - name: Build PrevRelease, N with a changed lazy chunk, then the exact-head N+1
+        env:
+          ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
         run: pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts --out "$RUNNER_TEMP/update-qa"
       - name: Run N to N+1 black-box journeys
         id: playwright
