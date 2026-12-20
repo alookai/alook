@@ -315,6 +315,8 @@ export function createDaemonRouter(args: {
   machineService: import("./local-machine-service.js").LocalMachineService;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
+  e2eePubKey?: string;
+  hostFingerprint?: string;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
   log: Logger;
 }): AgentRouter {
@@ -332,6 +334,8 @@ export function createDaemonRouter(args: {
     osRelease: opts.osRelease,
     daemonVersion: opts.daemonVersion,
     deviceFingerprint: opts.deviceFingerprint,
+    ...(args.e2eePubKey ? { e2eePubKey: args.e2eePubKey } : {}),
+    ...(args.hostFingerprint ? { hostFingerprint: args.hostFingerprint } : {}),
     timeZone: () => args.telemetry.dailyTokenUsage.timeZone,
     providerQuotas: args.telemetry.providerQuotaSnapshots,
     runningAgents: args.telemetry.activeAgentIds,

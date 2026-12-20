@@ -85,6 +85,7 @@ vi.mock("@alook/shared/db", async () => {
       communityBot: {
         ...actual.queries.communityBot,
         listBotsForMachine: (...args: unknown[]) => mockListBotsForMachine(...args),
+        listAllowedRemoteBotIdsForMachine: vi.fn(async () => ["bot_remote_1"]),
         getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
         getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
       },
@@ -324,6 +325,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       env,
     )
     expect(normalBots.status).toBe(200)
+    await expect(normalBots.json()).resolves.toMatchObject({ allowedRemoteBotIds: ["bot_remote_1"] })
     expect(mockListBotsForMachine).toHaveBeenLastCalledWith(
       { kind: "read-db" },
       "m_1",

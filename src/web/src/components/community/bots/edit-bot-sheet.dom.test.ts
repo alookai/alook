@@ -131,6 +131,16 @@ vi.mock("./bot-form-fields", () => ({
       "data-testid": "set-description",
       onClick: () => setDescription("Updated description"),
     }),
+  BotRemoteMachinesField: ({ checked, onCheckedChange, disabled }: { checked: boolean; onCheckedChange: (v: boolean) => void; disabled?: boolean }) =>
+    require("react").createElement("button", {
+      type: "button",
+      role: "switch",
+      "aria-label": "Work on other machines",
+      "aria-checked": checked,
+      "data-testid": "bot-allow-remote-machines-switch",
+      disabled,
+      onClick: () => onCheckedChange(!checked),
+    }),
 }))
 const modelFieldRenders: Array<{ runtime: { id: string; reasoning?: unknown } | null }> = []
 vi.mock("./model-field", () => {
@@ -511,5 +521,35 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     const offlineView = renderSheet(BOT)
     expect(offlineView.getByRole("status")).toHaveTextContent("Machine offline — reconnect it to switch AI agent or model.")
     expect(offlineView.getByRole("button", { name: "Reconnect machine" })).toBeVisible()
+  })
+
+  it("tracks Work on other machines dirty state, sends allowRemoteMachines patch, and shows OFF toast", async () => {
+    useMachinesMock.mockReturnValue(HEALTHY_MACHINES)
+    updateMutateAsync.mockResolvedValue({ bot: { ...BOT, allowRemoteMachines: false }, applied: false, deliveryError: false, application: "unchanged" })
+    const view = renderSheet(BOT)
+    const toggle = view.getByTestId("bot-allow-remote-machines-switch")
+    expect(toggle).toHaveAttribute("aria-checked", "true")
+    expect(saveButton(view)).toBeDisabled()
+
+    act(() => { fireEvent.click(toggle) })
+    expect(toggle).toHaveAttribute("aria-checked", "false")
+    expect(saveButton(view)).not.toBeDisabled()
+
+    await act(async () => { fireEvent.click(saveButton(view)) })
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, allowRemoteMachines: false }))
+    expect(toastSuccess).toHaveBeenCalledWith("Stopped this bot from working on other machines.")
+    view.unmount()
+
+    toastSuccess.mockClear()
+    updateMutateAsync.mockClear()
+    updateMutateAsync.mockResolvedValue({ bot: { ...BOT, allowRemoteMachines: true }, applied: false, deliveryError: false, application: "unchanged" })
+    const reEnableView = renderSheet({ ...BOT, allowRemoteMachines: false })
+    const toggle2 = reEnableView.getByTestId("bot-allow-remote-machines-switch")
+    expect(toggle2).toHaveAttribute("aria-checked", "false")
+    act(() => { fireEvent.click(toggle2) })
+    await act(async () => { fireEvent.click(saveButton(reEnableView)) })
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, allowRemoteMachines: true }))
+    expect(toastSuccess).toHaveBeenCalledWith("Bot updated")
+    reEnableView.unmount()
   })
 })

@@ -22,6 +22,8 @@ export function buildCloneSystemPrompt(input: CloneSystemPromptInput): string {
       cloneHandle: input.cloneHandle,
       parentHandle: input.parentHandle,
       purpose: input.purpose,
+      ...(input.channelBase ? { channelBase: input.channelBase } : {}),
+      ...(input.remoteLocalOnly ? { remoteLocalOnly: true } : {}),
     },
   });
 }

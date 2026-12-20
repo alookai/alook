@@ -358,4 +358,41 @@ describe("alook clone CLI commands (black-box)", () => {
       expect(helpOut).toContain(expected);
     }
   });
+
+  it("validates and forwards --machine <self|cm_<id>> across clone list|create|delete|recover", async () => {
+    const requests: Array<{ method: string; url: string }> = [];
+    const handle = "Elwira#8700#4829";
+    await setupMockProxy((req, res) => {
+      req.resume();
+      requests.push({ method: req.method ?? "", url: req.url ?? "" });
+      res.setHeader("content-type", "application/json");
+      const body = req.method === "GET" ? { clones: [] }
+        : req.method === "DELETE" ? { deleted: true, handle, softDeleted: true, expiresAt: "2026-12-23T00:00:00.000Z" }
+        : req.url?.includes("/recover") ? { recovered: handle, handle, purpose: "p", channel: "/.local/cm_B", status: "idle", createdAt: "2026-12-20T00:00:00.000Z" }
+        : { handle, purpose: "p", channel: "/.local/cm_B", status: "idle", createdAt: "2026-12-20T00:00:00.000Z" };
+      res.end(JSON.stringify(body));
+    });
+
+    const program = new Command().exitOverride();
+    registerCloneCommands(program, () => {});
+    for (const argv of [
+      ["clone", "list", "--machine", "cm_B"],
+      ["clone", "list", "--deleted", "--machine", "cm_B"],
+      ["clone", "create", "--purpose", "remote build", "--machine", "cm_B"],
+      ["clone", "delete", handle, "--machine", "cm_B"],
+      ["clone", "recover", handle, "--machine", "cm_B"],
+      ["clone", "list", "--machine", "self"],
+    ]) {
+      await program.parseAsync(["node", "alook", ...argv]);
+    }
+    expect(requests).toEqual([
+      { method: "GET", url: `${LOCAL_CLONES_PATH}?machine=cm_B` },
+      { method: "GET", url: `${LOCAL_CLONES_PATH}/deleted?machine=cm_B` },
+      { method: "POST", url: `${LOCAL_CLONES_PATH}?machine=cm_B` },
+      { method: "DELETE", url: `${LOCAL_CLONES_PATH}/${encodeURIComponent(handle)}?machine=cm_B` },
+      { method: "POST", url: `${LOCAL_CLONES_PATH}/${encodeURIComponent(handle)}/recover?machine=cm_B` },
+      { method: "GET", url: `${LOCAL_CLONES_PATH}?machine=self` },
+    ]);
+    await expect(program.parseAsync(["node", "alook", "clone", "list", "--machine", "bad_id"])).rejects.toMatchObject({ code: "invalid_machine" });
+  });
 });

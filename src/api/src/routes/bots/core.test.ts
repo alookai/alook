@@ -16,6 +16,7 @@ const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
 const mockFindActiveCredentialByBearer = vi.fn()
 const mockGetWorkThreadByChannelId = vi.fn()
 const mockIsBotOnline = vi.fn()
+const mockListMachinesForUser = vi.fn()
 const mockListBotsForOwner = vi.fn()
 const mockGetBotDailyTokenUsageForOwner = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
@@ -23,6 +24,7 @@ const mockGetMachineForOwner = vi.fn()
 const mockCreateBot = vi.fn()
 const mockUpdateBot = vi.fn()
 const mockUpdateBotRuntimeConfig = vi.fn()
+const mockUpdateBotAllowRemoteMachines = vi.fn()
 const mockSoftDeleteBot = vi.fn()
 const mockListBotServerMemberships = vi.fn()
 const mockListBotChannelFollowTargets = vi.fn()
@@ -66,6 +68,7 @@ vi.mock("@alook/shared/db", async () => {
         findActiveCredentialByBearer: (...args: unknown[]) =>
           mockFindActiveCredentialByBearer(...args),
         isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
+        listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args),
       },
       communityWorkThread: {
         ...actual.queries.communityWorkThread,
@@ -82,6 +85,7 @@ vi.mock("@alook/shared/db", async () => {
         createBot: (...args: unknown[]) => mockCreateBot(...args),
         updateBot: (...args: unknown[]) => mockUpdateBot(...args),
         updateBotRuntimeConfig: (...args: unknown[]) => mockUpdateBotRuntimeConfig(...args),
+        updateBotAllowRemoteMachines: (...args: unknown[]) => mockUpdateBotAllowRemoteMachines(...args),
         softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args),
         listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args),
         listBotChannelFollowTargets: (...args: unknown[]) =>
@@ -152,6 +156,7 @@ describe("community bots core routes", () => {
     mockListDmPeerUserIds.mockResolvedValue([])
     mockListGroupDmPeerUserIds.mockResolvedValue([])
     mockListMemberUserIds.mockResolvedValue(["owner-1"])
+    mockListMachinesForUser.mockResolvedValue([])
     mockResolveChannelContentRecipientUserIds.mockResolvedValue(["owner-1"])
   })
 
@@ -523,6 +528,7 @@ describe("community bots core routes", () => {
         modelName: "claude-sonnet-4-6",
         reasoningEffort: "medium",
         isActive: true,
+        allowRemoteMachines: true,
         presence: "online",
       },
     ])
@@ -543,6 +549,7 @@ describe("community bots core routes", () => {
           model: "claude-sonnet-4-6",
           reasoningEffort: "medium",
           isActive: true,
+          allowRemoteMachines: true,
           presence: "online",
           status: "idle",
           parallelCount: 0,
@@ -582,5 +589,73 @@ describe("community bots core routes", () => {
         { id: "bot-went-offline", presence: "offline", status: "offline", parallelCount: 0 },
       ],
     })
+  })
+
+  it("persists allowRemoteMachines on create/patch and fans out local_clones:teardown_remote on disable and delete", async () => {
+    mockGetBotCapacitySummary.mockResolvedValue({ ownedCount: 0, activeCount: 0, limit: 5, plan: { id: "pro", displayName: "Pro" }, isFounder: false })
+    mockGetMachineForOwner.mockResolvedValue({ id: "cm_A", displayName: "A", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] })
+    mockCreateBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null })
+    mockGetUserPublic.mockResolvedValue({ id: "owner-1", name: "gus", discriminator: "1813" })
+    mockGetBotWakeContext.mockResolvedValue({ state: "bot_inactive" })
+    const createRes = await req.human("POST", "/api/community/bots", {
+      body: { name: "Rem", machineId: "cm_A", runtime: "claude", allowRemoteMachines: false, greet: false },
+    })
+    expect(createRes.status).toBe(201)
+    expect(mockCreateBot).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ allowRemoteMachines: false }))
+    expect(await createRes.json()).toMatchObject({ bot: { id: "bot-rem", allowRemoteMachines: false } })
+
+    const pushed: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      pushed.push({ url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, body: init?.body ? JSON.parse(String(init.body)) : null })
+      return Response.json({ sent: 1 })
+    })
+    mockGetBotOwnedBy.mockResolvedValue({ id: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, avatarObjectKey: null, ownerUserId: "owner-1", machineId: "cm_A", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true, allowRemoteMachines: true })
+    mockUpdateBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, previousImage: null, previousAvatarObjectKey: null })
+    mockUpdateBotAllowRemoteMachines.mockResolvedValue(true)
+    mockListMachinesForUser.mockResolvedValue([
+      { id: "cm_A", status: "online" },
+      { id: "cm_B", status: "online" },
+      { id: "cm_C", status: "offline" },
+    ])
+
+    const patchRes = await req.human("PATCH", "/api/community/bots/bot-rem", {
+      body: { allowRemoteMachines: false }, env: makeEnv(wsFetch),
+    })
+    expect(patchRes.status).toBe(200)
+    expect(await patchRes.json()).toMatchObject({ bot: { id: "bot-rem", allowRemoteMachines: false } })
+    expect(mockUpdateBotAllowRemoteMachines).toHaveBeenCalledWith(expect.anything(), "bot-rem", "owner-1", false)
+    const patchTeardowns = pushed.filter((p) => (p.body as { type?: string })?.type === "local_clones:teardown_remote")
+    expect(patchTeardowns.map((p) => p.url).sort()).toEqual([
+      expect.stringContaining("/community-machine/by-id/cm_A/push"),
+      expect.stringContaining("/community-machine/by-id/cm_B/push"),
+    ])
+
+    pushed.length = 0
+    mockListBotServerMemberships.mockResolvedValue([])
+    mockListBotChannelFollowTargets.mockResolvedValue([])
+    mockSoftDeleteBot.mockResolvedValue(true)
+    const { ctx } = makeExecutionCtx()
+    const delRes = await req.human("DELETE", "/api/community/bots/bot-rem", {
+      env: makeEnv(wsFetch), execCtx: ctx,
+    })
+    expect(delRes.status).toBe(204)
+    expect(pushed.some((p) => p.url.includes("/cm_A/push") && (p.body as { type?: string })?.type === "bot:removed")).toBe(true)
+    const delTeardowns = pushed.filter((p) => (p.body as { type?: string })?.type === "local_clones:teardown_remote")
+    expect(delTeardowns).toHaveLength(1)
+    expect(delTeardowns[0]!.url).toContain("/community-machine/by-id/cm_B/push")
+
+    pushed.length = 0
+    mockSetBotActive.mockResolvedValue({
+      state: "updated",
+      bot: { id: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, ownerUserId: "owner-1", machineId: "cm_A", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: false, allowRemoteMachines: true },
+    })
+    const deactRes = await req.human("PATCH", "/api/community/bots/bot-rem/active", {
+      body: { active: false }, env: makeEnv(wsFetch),
+    })
+    expect(deactRes.status).toBe(200)
+    const deactTeardowns = pushed.filter((p) => (p.body as { type?: string })?.type === "local_clones:teardown_remote")
+    expect(deactTeardowns).toHaveLength(1)
+    expect(deactTeardowns[0]!.url).toContain("/community-machine/by-id/cm_B/push")
+    expect((deactTeardowns[0]!.body as { issuedAt?: number }).issuedAt).toBeTypeOf("number")
   })
 })

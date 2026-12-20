@@ -383,6 +383,7 @@ export const tid = {
   botReportProblemStatus: "bot-report-problem-status",
   botAvatarPickerTrigger: "community-bot-avatar-picker-trigger",
   botProviderPicker: "bot-provider-picker",
+  botAllowRemoteMachinesSwitch: "bot-allow-remote-machines-switch",
   botModelSelect: "bot-model-select",
   botReasoningEffort: "community-bot-reasoning-effort",
   botCardModel: "bot-card-model",

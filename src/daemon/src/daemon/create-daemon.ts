@@ -3,6 +3,8 @@ import { join, resolve, sep } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
+import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
@@ -176,6 +178,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   const inboxAckBeacons = new InboxAckBeaconStore();
+  const e2eeKeyFile = opts.machineId ? `e2ee-key-${opts.machineId}.json` : "e2ee-key.json";
+  const e2eeKey = loadOrCreateMachineE2eeKey(
+    join(opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase, e2eeKeyFile),
+  );
+  const hostFingerprint = opts.hostFingerprint ?? opts.deviceFingerprint ?? readHostFingerprint();
   const localMachineService = new LocalMachineService({
     machineId: opts.machineId,
     runtimeReport: opts.runtimeReport,
@@ -256,6 +263,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    selfMachineId: opts.machineId,
+    e2eeKey,
+    selfUploads: localSelfUploadCache,
     broker,
     machineService: localMachineService,
     capabilities: opts.capabilities,
@@ -265,9 +275,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getBot: botSync.getBot,
     getEnrolledKey: botSync.getEnrolledKey,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
+    sendMachineTunnelReq: (frame) => channelRef?.sendMachineTunnelReq(frame) ?? Promise.resolve(null),
+    piiProxy: localPiiStore,
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
       selfSleepScheduler?.observeAgentActivity(clone.cloneKey, working);
+      if (!botSync.hasBot(clone.agentId)) return;
       void telemetry.activeRuntimeTracker.observeActivity(
         clone.agentId,
         working ? "running" : "idle",
@@ -292,6 +305,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onClonesChanged: (agentId) => {
+      if (!botSync.hasBot(agentId)) return;
       telemetry.reportClonesSnapshot(agentId);
     },
     onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
@@ -335,6 +349,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
+    machineApiKey: opts.machineKey,
+    hostFingerprint,
     ownerUserId: opts.ownerUserId,
     localMachineService,
     localClones: localClones.runtime,
@@ -343,6 +359,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localFollowService: followSync.localFollowService,
     localSelfUploadCache,
     inboxAckBeacons,
+    e2eeKey,
     timeline,
     memoryTurnTracker,
     workdirFor,
@@ -517,6 +534,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     machineService: localServices.machine,
     telemetry,
     botSync,
+    e2eePubKey: e2eeKey.pubKeyB64Url,
+    hostFingerprint,
     appendRecentContext,
     log,
   });
@@ -537,6 +556,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     runtimeUpdater,
     localPiiStore,
     inboxAckBeacons,
+    selfMachineId: opts.machineId,
+    e2eeKey,
     selfSleepScheduler,
     botSync,
     recovery,

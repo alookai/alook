@@ -1,7 +1,11 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LOCAL_CLONES_REF, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
+import { LOCAL_CLONES_MAX_TEXT_BYTES, LOCAL_CLONES_REF, parseLocalClonesTarget, type AgentAttachmentRef, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
+import {
+  LocalClonesError, MAX_BEACONS_PER_MEMBER, ackLocalBeaconInMap, allocateLocalBeacon, hasLocalBeaconInMap,
+  pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry, type LocalClonesErrorOptions,
+} from "./beacons.js";
 import {
   CLONE_HANDLE_RE, appendJsonlRecord, collectUnreadFromIndex, compactJsonlFile, cursorKey, extractMentionTargets,
   formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex, loadPersistedClones, lowerBoundSeq, normalizeHandle,
@@ -15,12 +19,11 @@ import {
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 
-export { extractMentionTargets, normalizeHandle };
+export { extractMentionTargets, normalizeHandle, LocalClonesError, type LocalClonesErrorOptions };
 
 export type LocalCloneStatus = "idle" | "working";
 
 export interface LocalCloneOverride { backendId: string; model?: string }
-export interface LocalClonesErrorOptions { hint?: string; details?: Record<string, unknown> }
 
 export interface LocalCloneRecord {
   handle: string;
@@ -43,22 +46,7 @@ export interface LocalClonesStoreOptions {
   maxDeletedClonesPerAgent?: number;
   softDeleteTtlMs?: number;
   onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
-}
-
-export class LocalClonesError extends Error {
-  readonly hint?: string;
-  readonly details?: Record<string, unknown>;
-  constructor(readonly status: number, readonly code: string, message: string, options?: LocalClonesErrorOptions) {
-    super(message);
-    this.name = "LocalClonesError";
-    if (options?.hint !== undefined) this.hint = options.hint;
-    if (options?.details !== undefined) this.details = options.details;
-  }
-}
-
-interface LocalBeaconEntry {
-  id: string;
-  cursors: Map<number | null, number>;
+  resolveChannelBase?: (agentId: string) => string;
 }
 
 interface AgentLocalState {
@@ -100,6 +88,7 @@ export interface AppendMessageInput {
   mainHandle: string;
   threadSeq: number | null;
   text: string;
+  attachments?: AgentAttachmentRef[];
   replyToSeq?: number;
 }
 
@@ -134,8 +123,6 @@ export interface LocalAlignmentCheck {
   channel: string;
 }
 
-const MAX_BEACONS_PER_MEMBER = 32;
-
 export class LocalClonesStore {
   private readonly agents = new Map<string, AgentLocalState>();
   private readonly reservedHandleCounts = new Map<string, number>();
@@ -143,6 +130,7 @@ export class LocalClonesStore {
   private readonly maxFileBytes: number;
   private readonly maxConsecutiveCloneTurns: number;
   private readonly onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
+  private readonly resolveChannelBase?: (agentId: string) => string;
   readonly maxClonesPerAgent: number;
   readonly maxDeletedClonesPerAgent: number;
   readonly softDeleteTtlMs: number;
@@ -158,7 +146,12 @@ export class LocalClonesStore {
     this.maxDeletedClonesPerAgent = options.maxDeletedClonesPerAgent ?? MAX_DELETED_CLONES_PER_AGENT;
     this.softDeleteTtlMs = options.softDeleteTtlMs ?? CLONE_SOFT_DELETE_TTL_MS;
     this.onAgentLoaded = options.onAgentLoaded;
+    this.resolveChannelBase = options.resolveChannelBase;
     // Intentionally lazy: do NOT read any per-bot JSONL files at startup (0 startup RAM).
+  }
+
+  private channelBaseFor(agentId: string): string {
+    return this.resolveChannelBase?.(agentId) || LOCAL_CLONES_REF;
   }
 
   private agentFilePath(agentId: string): string {
@@ -321,7 +314,7 @@ export class LocalClonesStore {
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
       this.compact(agentId, state);
     }
-    return toWireMessage(record);
+    return toWireMessage(record, this.channelBaseFor(agentId));
   }
 
   createClone(
@@ -518,8 +511,16 @@ export class LocalClonesStore {
 
   appendMessage(agentId: string, input: AppendMessageInput): AppendMessageResult {
     const text = input.text;
-    if (typeof text !== "string" || text.trim().length === 0) {
+    const hasAttachments = Array.isArray(input.attachments) && input.attachments.length > 0;
+    if (typeof text !== "string" || (text.trim().length === 0 && !hasAttachments)) {
       throw new LocalClonesError(400, "empty_message", "message text is required");
+    }
+    if (Buffer.byteLength(text, "utf8") > LOCAL_CLONES_MAX_TEXT_BYTES) {
+      throw new LocalClonesError(
+        413,
+        "message_too_large",
+        `message text exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) limit`,
+      );
     }
 
     const state = this.getOrLoadAgent(agentId);
@@ -529,7 +530,7 @@ export class LocalClonesStore {
         (e) => (e.threadSeq === null && e.seq === threadSeq) || e.threadSeq === threadSeq,
       );
       if (!exists) {
-        throw new LocalClonesError(404, "thread_not_found", `local thread ${LOCAL_CLONES_REF}/#${threadSeq} not found`);
+        throw new LocalClonesError(404, "thread_not_found", `local thread ${this.channelBaseFor(agentId)}/#${threadSeq} not found`);
       }
     }
 
@@ -567,6 +568,7 @@ export class LocalClonesStore {
       sender: senderRole === "system" ? "@system" : senderNorm,
       senderRole,
       text,
+      ...(hasAttachments ? { attachments: input.attachments } : {}),
       ...(replyTo ? { replyTo } : {}),
       time: new Date().toISOString(),
     };
@@ -705,9 +707,10 @@ export class LocalClonesStore {
     const scoped = state.indexByThread.get(query.threadSeq) ?? [];
     const { selected, hasMore } = selectHistorySlice(scoped, query, limit);
 
+    const channelBase = this.channelBaseFor(agentId);
     const rows = readEntriesFromFile(state.filePath, selected);
     return {
-      items: rows.map(toWireMessage),
+      items: rows.map((row) => toWireMessage(row, channelBase)),
       hasMore,
     };
   }
@@ -734,68 +737,15 @@ export class LocalClonesStore {
     });
   }
 
-  private allocateLocalBeacon(
-    state: AgentLocalState,
-    mKey: string,
-    batchCursors: Map<number | null, number>,
-  ): string {
-    const list = state.beacons.get(mKey) ?? [];
-    const cumulative = new Map<number | null, number>();
-    const prev = list.at(-1);
-    if (prev) {
-      for (const [threadSeq, seq] of prev.cursors) cumulative.set(threadSeq, seq);
-    }
-    for (const [threadSeq, seq] of batchCursors) {
-      const existing = cumulative.get(threadSeq) ?? 0;
-      if (seq > existing) cumulative.set(threadSeq, seq);
-    }
-    const existingIds = new Set(list.map((b) => b.id));
-    let id = "";
-    // Prefix with 'l' + 3 hex chars so local beacons are mathematically disjoint
-    // from cloud's 4-hex `[0-9a-f]{4}` namespace while keeping the 4-char `[ack:xxxx]` UX.
-    for (let i = 0; i < 64; i += 1) {
-      const candidate = `l${crypto.randomBytes(2).toString("hex").slice(0, 3)}`;
-      if (!existingIds.has(candidate)) { id = candidate; break; }
-    }
-    if (!id) id = `l${crypto.randomBytes(2).toString("hex").slice(0, 3)}`;
-    list.push({ id, cursors: cumulative });
-    while (list.length > MAX_BEACONS_PER_MEMBER) list.shift();
-    state.beacons.set(mKey, list);
-    return id;
-  }
-
   hasLocalBeacon(agentId: string, memberHandle: string, beaconId: string, isMain = false): boolean {
     const state = this.agents.get(agentId);
-    if (!state) return false;
-    const list = state.beacons.get(memberKey(memberHandle, isMain));
-    if (!list) return false;
-    const clean = beaconId.trim().toLowerCase();
-    return list.some((b) => b.id === clean);
+    return state ? hasLocalBeaconInMap(state.beacons, memberKey(memberHandle, isMain), beaconId) : false;
   }
 
   ackBeacon(agentId: string, memberHandle: string, beaconId: string, isMain = false): Cursor[] | null {
     const state = this.agents.get(agentId);
     if (!state) return null;
-    const mKey = memberKey(memberHandle, isMain);
-    const list = state.beacons.get(mKey);
-    if (!list || list.length === 0) return null;
-    const clean = beaconId.trim().toLowerCase();
-    const idx = list.findIndex((b) => b.id === clean);
-    if (idx === -1) return null;
-    const target = list[idx]!;
-    const applied: Cursor[] = [];
-    for (const [threadSeq, seq] of target.cursors) {
-      const cKey = cursorKey(mKey, threadSeq);
-      const prev = state.cursors.get(cKey) ?? 0;
-      if (seq > prev) state.cursors.set(cKey, seq);
-      const prevDel = state.deliveredSeqs.get(cKey) ?? 0;
-      if (seq > prevDel) state.deliveredSeqs.set(cKey, seq);
-      applied.push({ channel: formatLocalChannelRef(threadSeq), seq });
-    }
-    // Newer beacons cumulatively ack older ones.
-    list.splice(0, idx + 1);
-    if (list.length === 0) state.beacons.delete(mKey);
-    return applied;
+    return ackLocalBeaconInMap(state.beacons, state.cursors, state.deliveredSeqs, memberKey(memberHandle, isMain), beaconId, this.channelBaseFor(agentId));
   }
 
   hasUnreadForMain(agentId: string, mainHandle: string): boolean {
@@ -812,7 +762,7 @@ export class LocalClonesStore {
   ): LocalAlignmentCheck {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, isMain);
-    const channel = formatLocalChannelRef(threadSeq);
+    const channel = formatLocalChannelRef(threadSeq, this.channelBaseFor(agentId));
     // Clones only align on threads they participate in (matches pullInbox thread scoping, preventing 409 deadlock).
     if (!isMain && !state.cloneThreads.get(mKey)?.has(threadSeq)) {
       return { blocked: false, unreadCount: 0, channel };
@@ -832,36 +782,10 @@ export class LocalClonesStore {
       }
     }
     if (unreadCount === 0) return { blocked: false, unreadCount: 0, channel };
-    return {
-      blocked: true,
-      unreadCount,
-      latestMsgRef: `${channel}#${latestSeq}`,
-      channel,
-    };
+    return { blocked: true, unreadCount, latestMsgRef: `${channel}#${latestSeq}`, channel };
   }
 
-  private pruneSatisfiedBeacons(state: AgentLocalState, mKey: string): void {
-    const beacons = state.beacons.get(mKey);
-    if (!beacons) return;
-    const remaining = beacons.filter((b) =>
-      [...b.cursors].some(([threadSeq, seq]) => (state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0) < seq),
-    );
-    if (remaining.length === 0) state.beacons.delete(mKey);
-    else state.beacons.set(mKey, remaining);
-  }
-
-  private static setMaxSeq(map: Map<string, number>, key: string, seq: number): number {
-    const prev = map.get(key) ?? 0;
-    if (seq > prev) map.set(key, seq);
-    return prev;
-  }
-
-  private static setOrDeleteSeq(map: Map<string, number>, key: string, seq: number): void {
-    if (seq > 0) map.set(key, seq);
-    else map.delete(key);
-  }
-
-  /** Prepare an unread wake batch (`autoAck: true` advances cursors on commit; else issues `[ack:lxxx]`). */
+  /** Prepare an unread wake batch (`autoAck: true` advances cursors on commit; else issues `[ack:lxxx]` or `[ack:rxxx]`). */
   issueUnreadBatch(
     agentId: string,
     memberHandle: string,
@@ -889,46 +813,49 @@ export class LocalClonesStore {
     }
 
     const autoAck = options.autoAck === true;
-    const ackBeaconId = autoAck ? null : this.allocateLocalBeacon(state, mKey, maxSeqByThread);
+    const channelBase = this.channelBaseFor(agentId);
+    const remoteMachineId = options.isMain ? parseLocalClonesTarget(channelBase)?.machineId : null;
+    const beaconPrefix = remoteMachineId ? `${remoteMachineId}:r` : "l";
+    const ackBeaconId = autoAck ? null : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, beaconPrefix, MAX_BEACONS_PER_MEMBER);
     const prevDelivered = new Map<string, number>();
     const prevCursors = new Map<string, number>();
     let committed = false;
     return {
-      messages: readEntriesFromFile(state.filePath, batch).map(toWireMessage),
+      messages: readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase)),
       hasMore: batch.length < unread.length,
       ackBeaconId,
       commitDelivery: () => {
         if (!options.isMain && !state.clones.has(mKey)) return;
         for (const [threadSeq, seq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
-          const prevDel = LocalClonesStore.setMaxSeq(state.deliveredSeqs, cKey, seq);
+          const prevDel = setMaxSeq(state.deliveredSeqs, cKey, seq);
           if (!prevDelivered.has(cKey)) prevDelivered.set(cKey, prevDel);
           if (autoAck) {
-            const prevCur = LocalClonesStore.setMaxSeq(state.cursors, cKey, seq);
+            const prevCur = setMaxSeq(state.cursors, cKey, seq);
             if (!prevCursors.has(cKey)) prevCursors.set(cKey, prevCur);
           }
         }
-        if (autoAck) this.pruneSatisfiedBeacons(state, mKey);
+        if (autoAck) pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
         committed = true;
       },
       revertDelivery: () => {
         if (!committed || (!options.isMain && !state.clones.has(mKey))) return;
         for (const [threadSeq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
-          if (autoAck && prevCursors.has(cKey)) LocalClonesStore.setOrDeleteSeq(state.cursors, cKey, prevCursors.get(cKey)!);
+          if (autoAck && prevCursors.has(cKey)) setOrDeleteSeq(state.cursors, cKey, prevCursors.get(cKey)!);
           const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
-          LocalClonesStore.setOrDeleteSeq(state.deliveredSeqs, cKey, floor);
+          setOrDeleteSeq(state.deliveredSeqs, cKey, floor);
         }
         committed = false;
       },
     };
   }
 
-  /** Standard `alook inbox pull [--ack <id>]` against the local clones store. */
+  /** Standard `alook inbox pull [--ack <id|ref>]` against the local clones store. */
   pullInbox(
     agentId: string,
     memberHandle: string,
-    options: { isMain: boolean; ack?: string; max?: number },
+    options: { isMain: boolean; ack?: string; max?: number; threadSeq?: number | null },
   ): LocalInboxPullResult {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, options.isMain);
@@ -936,22 +863,26 @@ export class LocalClonesStore {
       ? this.ackBeacon(agentId, memberHandle, options.ack, options.isMain)
       : null;
 
-    const unread = this.collectUnreadEntries(state, memberHandle, options.isMain, true);
+    const allUnread = this.collectUnreadEntries(state, memberHandle, options.isMain, true);
+    const unread = options.threadSeq !== undefined
+      ? allUnread.filter((entry) => entry.threadSeq === options.threadSeq)
+      : allUnread;
     const limit = Math.min(100, Math.max(1, options.max ?? 50));
     const batch = unread.slice(0, limit);
     const appliedByChannel = new Map<string, number>();
-    for (const c of beaconApplied ?? []) LocalClonesStore.setMaxSeq(appliedByChannel, c.channel, c.seq);
+    for (const c of beaconApplied ?? []) setMaxSeq(appliedByChannel, c.channel, c.seq);
 
+    const channelBase = this.channelBaseFor(agentId);
     for (const entry of batch) {
       const cKey = cursorKey(mKey, entry.threadSeq);
-      LocalClonesStore.setMaxSeq(state.cursors, cKey, entry.seq);
-      LocalClonesStore.setMaxSeq(state.deliveredSeqs, cKey, entry.seq);
-      LocalClonesStore.setMaxSeq(appliedByChannel, formatLocalChannelRef(entry.threadSeq), entry.seq);
+      setMaxSeq(state.cursors, cKey, entry.seq);
+      setMaxSeq(state.deliveredSeqs, cKey, entry.seq);
+      setMaxSeq(appliedByChannel, formatLocalChannelRef(entry.threadSeq, channelBase), entry.seq);
     }
-    this.pruneSatisfiedBeacons(state, mKey);
+    pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
 
     return {
-      messages: readEntriesFromFile(state.filePath, batch).map(toWireMessage),
+      messages: readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase)),
       hasMore: unread.length > limit,
       markedCount: 0,
       ackApplied: [...appliedByChannel.entries()].map(([channel, seq]) => ({ channel, seq })),

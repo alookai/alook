@@ -70,6 +70,11 @@ export interface ForwardProxyRequestParams {
   sentAttachmentIds?: readonly string[];
   onWorkThreadAttachmentUploaded?: CredentialProxyOptions["onWorkThreadAttachmentUploaded"];
   onWorkThreadAttachmentsConsumed?: CredentialProxyOptions["onWorkThreadAttachmentsConsumed"];
+  upstreamOverride?: {
+    rawUrl: string;
+    authToken: string;
+    extraHeaders?: Record<string, string>;
+  };
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
@@ -117,6 +122,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     sentAttachmentIds,
     onWorkThreadAttachmentUploaded,
     onWorkThreadAttachmentsConsumed,
+    upstreamOverride,
     pendingPullObservations,
     reportInboxPullObservationError,
     appendLocalInboxPull,
@@ -211,7 +217,12 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
   delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
   delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];
-  outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
+  outHeaders["authorization"] = `Bearer ${upstreamOverride?.authToken ?? reg.runnerKey}`;
+  if (upstreamOverride?.extraHeaders) {
+    for (const [k, v] of Object.entries(upstreamOverride.extraHeaders)) {
+      outHeaders[k.toLowerCase()] = v;
+    }
+  }
   if (reg.workThread) {
     delete outHeaders[broker.headerNames.agentId.toLowerCase()];
     outHeaders[WORK_THREAD_HEADER.toLowerCase()] = reg.workThread.channelId;
@@ -244,7 +255,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       hostname: upstream.hostname,
       port: upstream.port || (upstream.protocol === "https:" ? 443 : 80),
       method,
-      path: joinPath(upstream.pathname, rawUrl),
+      path: joinPath(upstream.pathname, upstreamOverride?.rawUrl ?? rawUrl),
       headers: outHeaders,
       agent: upstreamAgent,
     },

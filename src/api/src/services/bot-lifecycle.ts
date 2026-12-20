@@ -261,6 +261,7 @@ export async function createBotFromValidatedBody(
     throw error
   }
 
+  const allowRemoteMachines = body.allowRemoteMachines ?? true
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
     created = await queries.communityBot.createBot(db, {
@@ -272,6 +273,7 @@ export async function createBotFromValidatedBody(
       image: body.image ?? null,
       modelName,
       reasoningEffort: effortResolution.canonicalEffort,
+      allowRemoteMachines,
     })
   } catch (error) {
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
@@ -318,6 +320,7 @@ export async function createBotFromValidatedBody(
         reasoningEffort: effortResolution.canonicalEffort,
         runtimeConfigRevision: 0,
         isActive: true,
+        allowRemoteMachines,
       },
       dmId: dmIds.get(created.botId) ?? null,
     },

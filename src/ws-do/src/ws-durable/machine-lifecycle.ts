@@ -5,6 +5,7 @@ import {
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearWorkStateOnMachineOffline } from "./machine-work"
+import { clearPendingTunnels } from "./machine-control"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
@@ -164,6 +165,7 @@ export async function clearLocalMachineLifecycle(
   context: WsDurableContext,
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
+  clearPendingTunnels(context)
   await context.ctx.storage.delete(HANDLE_KEY)
   if (options?.deleteIdentity !== false) {
     await context.ctx.storage.delete(IDENTITY_KEY)
@@ -234,6 +236,7 @@ export async function markIdentityOffline(
   }).catch(() => { })
   if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
     await clearWorkStateOnMachineOffline(context, identity)
+    clearPendingTunnels(context)
     await clearLocalMachineLifecycle(context, { clearCaches: true })
   }
   return true
@@ -286,6 +289,7 @@ export async function handleCommunityMachineClose(
     return
   }
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
+  clearPendingTunnels(context)
   try {
     const flipped = await markIdentityOffline(context, identity, "close", closingSocket)
     if (!flipped) {
@@ -376,6 +380,9 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
                 try { ws.close(1008, "Credential no longer current") } catch { }
               }
             }
+            if (!hasLiveMachineSocket(context, machine.userId, machine.machineId, expiredSockets)) {
+              clearPendingTunnels(context)
+            }
             continue
           }
           currentLeaseCount++
@@ -443,6 +450,9 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       }
     } catch (err) {
       context.log.warn("session expiry transition failed", { err: String(err) })
+      if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
+        clearPendingTunnels(context)
+      }
       await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
       return
     }

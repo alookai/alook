@@ -59,19 +59,37 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   const botsById = new Map<string, Omit<DaemonBot, "id">>();
   let botCacheReady = false;
 
-  async function listMyBotsHttp(includeInactive = false): Promise<DaemonBot[]> {
-    const res = await fetch(
-      `${deps.serverUrl}/api/community/daemon/bots${includeInactive ? "?includeInactive=true" : ""}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${deps.machineKey}` },
-        signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(10_000)]),
-      },
-    );
+  async function fetchMyBotsPayload(
+    includeInactive = false,
+  ): Promise<{ bots: DaemonBot[]; allowedRemoteBotIds?: string[]; serverTimeMs?: number }> {
+    const query = includeInactive ? "?includeInactive=true" : "";
+    const res = await fetch(`${deps.serverUrl}/api/community/daemon/bots${query}`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${deps.machineKey}` },
+      signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(10_000)]),
+    });
     if (!res.ok) throw new Error(`listMyBots ${res.status}`);
-    const json = (await res.json()) as { bots?: DaemonBot[] };
-    return json.bots ?? [];
+    const json = (await res.json()) as {
+      bots?: DaemonBot[];
+      allowedRemoteBotIds?: unknown;
+      serverTimeMs?: unknown;
+    };
+    const allowedRemoteBotIds = Array.isArray(json.allowedRemoteBotIds)
+      ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string")
+      : undefined;
+    const serverTimeMs =
+      typeof json.serverTimeMs === "number" && Number.isFinite(json.serverTimeMs)
+        ? json.serverTimeMs
+        : undefined;
+    return {
+      bots: json.bots ?? [],
+      ...(allowedRemoteBotIds !== undefined ? { allowedRemoteBotIds } : {}),
+      ...(serverTimeMs !== undefined ? { serverTimeMs } : {}),
+    };
   }
+
+  const listMyBotsHttp = async (includeInactive = false): Promise<DaemonBot[]> =>
+    (await fetchMyBotsPayload(includeInactive)).bots;
 
   function restorePendingIdleResetEvents(agentId: string): void {
     const channel = deps.getChannel();
@@ -113,10 +131,26 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     let attempt = 0;
     while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
       try {
-        const bots = await listMyBotsHttp();
+        const warmupStartedAt = Date.now();
+        const { bots, allowedRemoteBotIds, serverTimeMs } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
         replaceBotCache(bots);
+        const lc = deps.getLocalClones?.();
+        if (lc && Array.isArray(allowedRemoteBotIds)) {
+          const allowed = new Set(allowedRemoteBotIds);
+          const pruneIssuedAt = serverTimeMs ?? warmupStartedAt;
+          for (const id of lc.listRemoteAgentIds()) {
+            if (!allowed.has(id) && !botsById.has(id)) {
+              await lc.teardownRemoteAgent(id, pruneIssuedAt).catch((e) =>
+                log.warn("reconnect remote local clones prune failed", {
+                  agentId: id,
+                  error: String(e),
+                }),
+              );
+            }
+          }
+        }
         log.info("cold-start bot-cache warmup succeeded", { bots: bots.length, attempt });
         return true;
       } catch {

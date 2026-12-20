@@ -142,6 +142,7 @@ describe("bot runtime-config read projections", () => {
     reasoningEffort: "high",
     runtimeConfigRevision: 7,
     isActive: true,
+    allowRemoteMachines: true,
   }
 
   function makeOwnerListChain(rows: unknown[]) {
@@ -229,6 +230,7 @@ describe("getBotBinding", () => {
       reasoningEffort: null,
       runtimeConfigRevision: 0,
       isActive: true,
+      allowRemoteMachines: true,
       machineTimeZone: "Asia/Shanghai",
     })
   })
@@ -243,6 +245,7 @@ describe("getBotBinding", () => {
       reasoningEffort: null,
       runtimeConfigRevision: 0,
       isActive: false,
+      allowRemoteMachines: true,
       machineTimeZone: null,
     })
   })
@@ -288,6 +291,9 @@ it("resolves bot binding, wake and owner-scoped membership on the migrated schem
     await expect(q.listBotsBoundToMachine(db, "machine_1", "owner_1")).resolves.toEqual([{ id: "ready-bot", name: "Ready" }])
     await expect(q.listBotsBoundToMachine(db, "machine_1", "other-owner")).resolves.toEqual([])
     await expect(q.listBotsBoundToMachine(db, "missing-machine", "owner_1")).resolves.toEqual([])
+    await expect(q.updateBotAllowRemoteMachines(db, "ready-bot", "other-owner", false)).resolves.toBe(false)
+    await expect(q.updateBotAllowRemoteMachines(db, "ready-bot", "owner_1", false)).resolves.toBe(true)
+    await expect(q.getBotOwnedBy(db, "ready-bot", "owner_1")).resolves.toMatchObject({ allowRemoteMachines: false })
   } finally {
     sqlite.close()
   }
@@ -987,6 +993,36 @@ describe("native model observations", () => {
       expect(batch.get("owner_1")).toEqual({ state: "bot_missing" })
       expect(batch.get("ghost")).toEqual({ state: "bot_missing" })
       expect(batch.has("")).toBe(false)
+    } finally { sqlite.close() }
+  })
+
+  it("enforces owner-scoped updateBotAllowRemoteMachines and listAllowedRemoteBotIdsForMachine", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      await db.insert(user).values([
+        { id: "owner_2", name: "Other", email: "o2@example.test" },
+        { id: "bot_remote_ok", name: "Ok", email: "b1@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1001" },
+        { id: "bot_same_machine", name: "Same", email: "b2@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1002" },
+        { id: "bot_disabled", name: "Off", email: "b3@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1003" },
+        { id: "bot_inactive", name: "Inact", email: "b4@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1004" },
+        { id: "bot_deleted", name: "Del", email: "b5@bots.test", isBot: true, ownerUserId: "owner_1", discriminator: "1005", deletedAt: "2026-01-02" },
+        { id: "bot_other_owner", name: "Oth", email: "b6@bots.test", isBot: true, ownerUserId: "owner_2", discriminator: "1006" },
+      ]).run()
+      await db.insert(communityBotBinding).values([
+        { userId: "bot_remote_ok", machineId: "machine_1", runtime: "codex", isActive: true, allowRemoteMachines: true, createdAt: "2026-01-01" },
+        { userId: "bot_disabled", machineId: "machine_1", runtime: "codex", isActive: true, allowRemoteMachines: false, createdAt: "2026-01-01" },
+        { userId: "bot_inactive", machineId: "machine_1", runtime: "codex", isActive: false, allowRemoteMachines: true, createdAt: "2026-01-01" },
+        { userId: "bot_deleted", machineId: "machine_1", runtime: "codex", isActive: true, allowRemoteMachines: true, createdAt: "2026-01-01" },
+        { userId: "bot_other_owner", machineId: "machine_1", runtime: "codex", isActive: true, allowRemoteMachines: true, createdAt: "2026-01-01" },
+      ]).run()
+
+      expect(await q.listAllowedRemoteBotIdsForMachine(db, "owner_1", "machine_1")).toEqual([])
+      expect(await q.listAllowedRemoteBotIdsForMachine(db, "owner_1", "cm_B")).toEqual(["bot_remote_ok"])
+      expect(await q.updateBotAllowRemoteMachines(db, "bot_remote_ok", "owner_2", false)).toBe(false)
+      expect(await q.updateBotAllowRemoteMachines(db, "bot_remote_ok", "owner_1", false)).toBe(true)
+      expect(await q.listAllowedRemoteBotIdsForMachine(db, "owner_1", "cm_B")).toEqual([])
+      expect(await q.updateBotAllowRemoteMachines(db, "bot_remote_ok", "owner_1", true)).toBe(true)
+      expect(await q.listAllowedRemoteBotIdsForMachine(db, "owner_1", "cm_B")).toEqual(["bot_remote_ok"])
     } finally { sqlite.close() }
   })
 })

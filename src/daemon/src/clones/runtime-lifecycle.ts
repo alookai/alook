@@ -53,6 +53,7 @@ export interface CloneLifecycleHost {
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
   clearGcTimer: (key: string) => void;
   wakeMainBot: (agentId: string, mainHandle: string) => void;
+  postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
 }
@@ -105,6 +106,8 @@ export async function launchCloneSession(
       cloneHandle: record.handle,
       parentHandle: main.handle,
       purpose: record.purpose,
+      ...(main.channelBase ? { channelBase: main.channelBase } : {}),
+      ...(main.remoteLocalOnly ? { remoteLocalOnly: true } : {}),
       hostConfig: {
         ...main.hostConfig,
         agentHandle: `@${record.handle}`,
@@ -122,12 +125,18 @@ export async function launchCloneSession(
 
     let session!: CloneManagedSession;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      voucher = host.broker.mintClone(agentId, record.handle, main.runnerKey, main.capabilities);
+      voucher = host.broker.mintClone(
+        agentId,
+        record.handle,
+        main.runnerKey ?? "",
+        main.capabilities,
+        main.remoteLocalOnly ? { remoteLocalOnly: true } : undefined,
+      );
       ephemeralWorkDir = prepareCloneWorkspace(
         host.workspaceRootDir,
         agentId,
         record.handle,
-        main.workingDirectory,
+        main.remoteLocalOnly ? "" : main.workingDirectory,
       );
       try {
         session = await host.openSession({
@@ -245,14 +254,12 @@ export async function launchCloneSession(
       const main = host.resolveMainAgent(agentId);
       if (main) {
         const msg = err instanceof Error ? err.message : String(err);
-        host.store.appendCloneNotice(
+        await host.postCloneNoticeAndWake(
           agentId,
           record.handle,
           main.handle,
-          null,
           `Local clone @${record.handle} failed to resume (${msg}).`,
         );
-        host.wakeMainBot(agentId, main.handle);
       }
     }
   } finally {

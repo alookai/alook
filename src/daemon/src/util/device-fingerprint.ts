@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import { execFileSync } from "node:child_process";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 
@@ -107,4 +108,10 @@ export function readDeviceFingerprint(): string | undefined {
     cachedFingerprint = resolveDeviceFingerprint();
   }
   return cachedFingerprint;
+}
+
+export function readHostFingerprint(): string {
+  const hw = readDeviceFingerprint();
+  if (hw) return hw;
+  return hashDeviceUuid(`${os.hostname()}|${os.platform()}|${os.arch()}`)!;
 }

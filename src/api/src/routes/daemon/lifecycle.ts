@@ -138,11 +138,26 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
   .get("/bots", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!
     const includeInactive = c.req.query("includeInactive") === "true"
+    const serverTimeMs = Date.now()
     const db = includeInactive ? getPrimaryDb(c.env.DB) : getDb(c.env.DB)
-    const bots = await queries.communityBot.listBotsForMachine(db, daemon.machineId, {
-      includeInactive,
-    })
-    return c.json({ bots }, 200)
+    const [bots, allowedRemoteBotIds] = await Promise.all([
+      queries.communityBot.listBotsForMachine(db, daemon.machineId, { includeInactive }),
+      typeof queries.communityBot.listAllowedRemoteBotIdsForMachine === "function"
+        ? queries.communityBot.listAllowedRemoteBotIdsForMachine(
+            getPrimaryDb(c.env.DB),
+            daemon.userId,
+            daemon.machineId,
+          )
+        : Promise.resolve(undefined),
+    ])
+    return c.json(
+      {
+        bots,
+        serverTimeMs,
+        ...(Array.isArray(allowedRemoteBotIds) ? { allowedRemoteBotIds } : {}),
+      },
+      200,
+    )
   })
   .post("/enroll-agent", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!

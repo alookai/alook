@@ -1,7 +1,7 @@
 import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memory-review-prompt.js";
 
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
-import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
+import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
@@ -73,6 +73,8 @@ export interface AgentRouterOpts {
   osRelease?: string;
   daemonVersion?: string;
   deviceFingerprint?: string;
+  e2eePubKey?: string;
+  hostFingerprint?: string;
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
   runningAgents?: () => string[];
@@ -175,6 +177,7 @@ export class AgentRouter {
         ...(this.opts.supportsMachineStop ? [MACHINE_STOP_CAPABILITY] : []),
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
         RUNTIME_UPDATE_CAPABILITY,
+        REMOTE_CLONES_CAPABILITY,
       ],
       runningAgents: this.opts.runningAgents ? this.opts.runningAgents() : [...this.running],
       hostname: this.opts.hostname,
@@ -184,6 +187,8 @@ export class AgentRouter {
       daemonVersion: this.opts.daemonVersion,
       timeZone,
       ...(this.opts.deviceFingerprint ? { deviceFingerprint: this.opts.deviceFingerprint } : {}),
+      ...(this.opts.e2eePubKey ? { e2eePubKey: this.opts.e2eePubKey } : {}),
+      ...(this.opts.hostFingerprint ? { hostFingerprint: this.opts.hostFingerprint } : {}),
       ...(this.opts.providerQuotas ? { providerQuotas: this.opts.providerQuotas() } : {}),
     };
   }

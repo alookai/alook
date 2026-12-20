@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
 import type { DaemonImTriggerConfig } from "@alook/shared";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
+import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
+import { CLONE_HANDLE_RE } from "../clones/jsonl-log.js";
+import { formatLocalUnreadPrompt } from "../clones/prompt.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import type { PiiStore } from "../pii/store.js";
+import {
+  parseLocalClonesTarget,
+  parseRemoteBeacon,
+  RemoteLocalCloneWireMessageSchema,
+  type Message,
+} from "../server/contract.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -105,6 +114,8 @@ export interface RegisterDaemonWsHandlersDeps {
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   localPiiStore: PiiStore;
   inboxAckBeacons: InboxAckBeaconStore;
+  selfMachineId?: string;
+  e2eeKey?: MachineE2eeKeyPair;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   botSync: DaemonBotSyncController;
   recovery: DaemonRecoveryController;
@@ -128,6 +139,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     workThreads,
     localPiiStore,
     inboxAckBeacons,
+    selfMachineId,
+    e2eeKey,
     selfSleepScheduler,
     botSync,
     recovery,
@@ -155,6 +168,138 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         error: err instanceof Error ? err.message : String(err),
       });
     });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  const isAllowedRemoteSender = (sender: string, mainHandle: string): boolean => {
+    const trimmed = sender.trim();
+    const lower = trimmed.toLowerCase();
+    if (lower === "@system") return true;
+    const mainLower = `@${mainHandle.toLowerCase()}`;
+    if (lower === mainLower) return true;
+    return (
+      trimmed.startsWith("@")
+      && CLONE_HANDLE_RE.test(trimmed.slice(1))
+      && lower.startsWith(`${mainLower}#`)
+    );
+  };
+
+  channel.onCommand((command) => {
+    if (command.type === "local_clones:teardown_remote") {
+      void deps.getLocalClones?.()?.teardownRemoteAgent(command.agentId, command.issuedAt).catch((err) => {
+        log.warn("remote local clones teardown failed", {
+          agentId: command.agentId,
+          error: String(err),
+        });
+      });
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+    if (command.type !== "machine:tunnel_req") return;
+    if (command.kind === "rpc") {
+      const lc = deps.getLocalClones?.();
+      if (!lc) {
+        channel.reportMachineTunnelRes({
+          type: "machine:tunnel_res",
+          requestId: command.requestId,
+          status: 503,
+          error: "local clones service unavailable",
+          code: "clones_unavailable",
+        });
+        return WS_CONTROL_COMMAND_CONSUMED;
+      }
+      void lc.handleTunnelReq(command).then(
+        (res) => channel.reportMachineTunnelRes(res),
+        (err) =>
+          channel.reportMachineTunnelRes({
+            type: "machine:tunnel_res",
+            requestId: command.requestId,
+            status: 500,
+            error: String(err),
+            code: "internal_error",
+          }),
+      );
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+
+    void (async () => {
+      const localBot = botSync.getBot(command.agentId);
+      if (!localBot) {
+        channel.reportMachineTunnelRes({
+          type: "machine:tunnel_res",
+          requestId: command.requestId,
+          status: 404,
+          error: "bot is not bound to this machine",
+          code: "BOT_NOT_FOUND",
+        });
+        return;
+      }
+      const resFrame = await openAndSealTunnel<
+        { channel?: unknown; messages?: unknown; hasMore?: unknown; ackBeaconId?: unknown },
+        { delivered: boolean }
+      >({
+        cmd: command,
+        selfMachineId,
+        e2eeKey,
+        handle: async (payload) => {
+          try {
+            const mainHandle = `${localBot.name}#${localBot.discriminator}`;
+            const parsedChannel =
+              typeof payload.channel === "string" ? parseLocalClonesTarget(payload.channel) : null;
+            const parsedBeacon =
+              typeof payload.ackBeaconId === "string" ? parseRemoteBeacon(payload.ackBeaconId) : null;
+            const ackBeaconValid =
+              payload.ackBeaconId === null
+              || payload.ackBeaconId === undefined
+              || parsedBeacon?.machineId === command.sourceMachineId;
+            const rawMsgs = Array.isArray(payload.messages) ? payload.messages : [];
+            if (
+              parsedChannel?.machineId !== command.sourceMachineId
+              || parsedChannel.seq !== null
+              || !ackBeaconValid
+              || rawMsgs.length < 1
+              || rawMsgs.length > 20
+            ) {
+              return { delivered: false };
+            }
+            const validMsgs: Message[] = [];
+            for (const raw of rawMsgs) {
+              const parsedMsg = RemoteLocalCloneWireMessageSchema.safeParse(raw);
+              if (!parsedMsg.success) return { delivered: false };
+              const msgTarget = parseLocalClonesTarget(parsedMsg.data.channel);
+              const replyToSender = parsedMsg.data.content.replyTo?.sender;
+              if (
+                msgTarget?.machineId !== command.sourceMachineId
+                || msgTarget.seq !== null
+                || !isAllowedRemoteSender(parsedMsg.data.sender, mainHandle)
+                || (replyToSender !== undefined && !isAllowedRemoteSender(replyToSender, mainHandle))
+              ) {
+                return { delivered: false };
+              }
+              validMsgs.push(parsedMsg.data as unknown as Message);
+            }
+            const canonicalBeacon = parsedBeacon
+              ? `${parsedBeacon.machineId}:${parsedBeacon.shortId}`
+              : null;
+            const msg = {
+              id: `${command.agentId}:remote-local-clones:${command.requestId}`,
+              text: formatLocalUnreadPrompt(validMsgs, payload.hasMore === true, canonicalBeacon),
+              includeWakeFooter: false,
+            };
+            const lc = deps.getLocalClones?.();
+            const delivered = lc
+              ? await lc.deliverLocalPromptToMain(command.agentId, msg)
+              : await recovery.deliverLocalMessage(command.agentId, msg);
+            return { delivered };
+          } catch (err) {
+            log.warn("remote local clones wake delivery failed", {
+              agentId: command.agentId,
+              error: String(err),
+            });
+            return { delivered: false };
+          }
+        },
+      });
+      channel.reportMachineTunnelRes(resFrame);
+    })();
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {

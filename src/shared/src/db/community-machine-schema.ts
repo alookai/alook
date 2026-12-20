@@ -257,6 +257,7 @@ export const communityBotBinding = sqliteTable(
     reasoningEffort: text("reasoning_effort"),
     runtimeConfigRevision: integer("runtime_config_revision").notNull().default(0),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    allowRemoteMachines: integer("allow_remote_machines", { mode: "boolean" }).notNull().default(true),
     createdAt: text("created_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),

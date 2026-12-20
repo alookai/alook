@@ -14,7 +14,7 @@ import {
   readCommunityBots,
   readCommunityBotUsage,
 } from "../../services/bot-lifecycle"
-import { pushBotEventToMachine } from "../../services/bot-push"
+import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../../services/bot-push"
 import {
   pushAgentModelSwitchToMachine,
   pushAgentProviderSwitchToMachine,
@@ -89,6 +89,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             model: bot.modelName,
             reasoningEffort: bot.reasoningEffort,
             isActive: bot.isActive,
+            allowRemoteMachines: bot.allowRemoteMachines,
             presence: online ? "online" : "offline",
             status,
             parallelCount,
@@ -119,6 +120,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       body.description !== undefined && body.description !== before.description
     const imageProvided = "image" in body && body.image !== undefined
     const imageChanged = imageProvided && body.image !== (before.image ?? null)
+    const allowRemoteMachinesChanged =
+      body.allowRemoteMachines !== undefined && body.allowRemoteMachines !== before.allowRemoteMachines
+    const nextAllowRemoteMachines = body.allowRemoteMachines ?? before.allowRemoteMachines
     const runtimeChanged = body.runtime !== undefined && body.runtime !== before.runtime
     const targetRuntime = body.runtime ?? before.runtime
     if (runtimeChanged && targetRuntime === "codex") {
@@ -214,6 +218,21 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       ...(imageChanged ? { image: body.image } : {}),
     })
     if (!updated) return c.json({ error: "bot not found" }, 404)
+
+    if (allowRemoteMachinesChanged) {
+      const ok = await queries.communityBot.updateBotAllowRemoteMachines(
+        db,
+        id,
+        authUser.userId,
+        nextAllowRemoteMachines,
+      )
+      if (!ok) return c.json({ error: "bot not found" }, 404)
+      if (!nextAllowRemoteMachines) {
+        await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, id, before.machineId, {
+          includeHostMachine: true,
+        })
+      }
+    }
 
     if (imageChanged) {
       const cleanupKeys: string[] = []
@@ -385,6 +404,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
               modelName: storedModel,
               reasoningEffort: storedEffort,
               runtimeConfigRevision,
+              allowRemoteMachines: nextAllowRemoteMachines,
             },
             applied: false,
             deliveryError: false,
@@ -431,6 +451,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           modelName: nextModel !== undefined ? nextModel : (before.modelName ?? null),
           reasoningEffort: storedEffort,
           runtimeConfigRevision,
+          allowRemoteMachines: nextAllowRemoteMachines,
         },
         applied,
         deliveryError,
@@ -519,6 +540,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         reason: "deleted",
       })
     }
+    await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, id, before.machineId, {
+      includeHostMachine: false,
+    })
 
     return new Response(null, { status: 204 })
   })
@@ -587,6 +611,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             })
             await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
           }
+          await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, result.bot.id, result.bot.machineId, {
+            includeHostMachine: false,
+          })
           await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
             type: WS_EVENTS.BOT_RUNTIME_UPDATE,
             bots: [],

@@ -4,8 +4,10 @@ import {
   type BotRemovedFrame,
   type BotUpdatedFrame,
   type HostCommand,
+  type LocalClonesTeardownRemoteCommand,
   type RuntimeConfig,
 } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-community-bot-push" })
@@ -14,6 +16,7 @@ export type ApiBotEventFrame =
   | BotAddedFrame
   | BotUpdatedFrame
   | BotRemovedFrame
+  | LocalClonesTeardownRemoteCommand
   | Extract<HostCommand, { type: "agent:event" }>
 
 export type ApiMachineUpdatePushResult =
@@ -182,4 +185,35 @@ export function pushBotEventToMachine(
   return pushMachineSentOnly(env, machineId, "push", event.type, event, "bot event", {
     type: event.type,
   })
+}
+
+export async function fanOutRemoteLocalClonesTeardown(
+  env: ApiWsDoEnv,
+  db: Database,
+  ownerUserId: string,
+  agentId: string,
+  hostMachineId: string | null,
+  options: { includeHostMachine: boolean },
+): Promise<void> {
+  try {
+    const machines = await queries.communityMachine.listMachinesForUser(db, ownerUserId)
+    const targets = new Set(
+      machines
+        .filter((m) => m.status === "online" && (options.includeHostMachine || m.id !== hostMachineId))
+        .map((m) => m.id),
+    )
+    if (options.includeHostMachine && hostMachineId) {
+      targets.add(hostMachineId)
+    }
+    const event: LocalClonesTeardownRemoteCommand = {
+      type: "local_clones:teardown_remote",
+      agentId,
+      issuedAt: Date.now(),
+    }
+    await Promise.allSettled(
+      [...targets].map((machineId) => pushBotEventToMachine(env, machineId, event)),
+    )
+  } catch (err) {
+    log.warn("remote local clones teardown fanout failed", { agentId, err: String(err) })
+  }
 }

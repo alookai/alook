@@ -8,6 +8,7 @@ import type {
 } from "../server/ws-control-channel.js";
 import type { ChannelFollowMutation } from "./channel-follow-watchdog.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
@@ -43,6 +44,8 @@ export type {
 
 export interface DaemonLocalServices {
   machineId?: string;
+  machineApiKey?: string;
+  hostFingerprint?: string;
   ownerUserId?: string;
   machine: LocalMachineService;
   pii: PiiProxy;
@@ -52,6 +55,7 @@ export interface DaemonLocalServices {
   clones?: LocalCloneRuntime;
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
+  e2eeKey?: MachineE2eeKeyPair;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;

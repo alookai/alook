@@ -95,15 +95,44 @@ export type {
   ExternalSendResponse,
   DaemonImTriggerConfig,
   DaemonImDeliveryReport,
+  E2eeEnvelope,
+  RemoteLocalClonesMainBot,
+  RemoteLocalCloneWireMessage,
+  MachineTunnelReqFrame,
+  MachineTunnelResFrame,
+  LocalClonesTeardownRemoteCommand,
 } from "@alook/shared/community-cli-contract";
 
 export {
   RUNTIME_MODEL_DISCOVERY_CAPABILITY,
   RUNTIME_UPDATE_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
+  LOCAL_CLONES_MAX_TEXT_BYTES,
+  REMOTE_CLONES_CAPABILITY,
+  REMOTE_TUNNEL_MAX_BYTES,
+  REMOTE_TUNNEL_TIMEOUT_MS,
+  REMOTE_CLONE_ATTACHMENT_ID_RE,
+  MAX_REMOTE_CLONE_ATTACHMENTS,
+  E2EE_PUBKEY_RE,
+  E2EE_IV_RE,
+  E2EE_TAG_RE,
+  E2EE_CT_RE,
+  isSamePhysicalHost,
+  sameHostForbiddenBody,
+  RemoteLocalCloneWireMessageSchema,
+  MachineTunnelResFrameSchema,
 } from "@alook/shared/community-cli-contract";
 
-export { isLocalRef, isLocalClonesRef } from "@alook/shared/community-local-clones-ref";
+export {
+  isLocalRef,
+  isLocalClonesRef,
+  isLocalBeaconSyntax,
+  parseRemoteBeacon,
+  isValidLocalMachineId,
+  formatLocalClonesBase,
+  parseLocalClonesTarget,
+  type ParsedLocalClonesTarget,
+} from "@alook/shared/community-local-clones-ref";
 export {
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,

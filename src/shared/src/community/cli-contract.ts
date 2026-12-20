@@ -4,6 +4,8 @@ import type {
   SessionErrorFrame,
 } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
+import { RemoteClonesHostCommandSchema, type RemoteClonesHostCommand } from "../contracts/remote-clones-contract";
+export * from "../contracts/remote-clones-contract";
 export * from "../contracts/machine-update-contract";
 import {
   MachineUpdateRuntimeCommandSchema,
@@ -999,11 +1001,8 @@ export type HostCommand =
     ownerName: string;
     ownerDiscriminator: string;
   }
-  | {
-    type: "bot:removed";
-    botId: AgentId; reason?: "deleted";
-  }
-  | DiagnosticCollectCommand;
+  | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
+  | DiagnosticCollectCommand | RemoteClonesHostCommand;
 
 /**
  * Runtime descriptor carried by every `ready` frame. `status` defaults to
@@ -1043,7 +1042,7 @@ export interface HostReady {
   osRelease?: string;
   daemonVersion?: string;
   timeZone?: string;
-  deviceFingerprint?: string;
+  deviceFingerprint?: string; e2eePubKey?: string; hostFingerprint?: string;
   providerQuotas?: ProviderQuotaSnapshot[];
 }
 
@@ -1676,6 +1675,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
   DiagnosticCollectCommandSchema,
   ...WorkHostCommandSchema.options,
+  ...RemoteClonesHostCommandSchema.options,
 ]);
 
 // Z2 — type↔schema lockstep. The `[T] extends [U]` tuple-wrap defeats union

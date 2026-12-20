@@ -4,6 +4,7 @@ import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
 import type { ScopeRoomState } from "./scope-room"
 import type { OwnedBotRuntimeStoreState } from "./owned-bot-runtime"
+import type { MachineTunnelResFrame } from "@alook/shared"
 import type { WorkMachineState } from "./machine-work"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
@@ -47,6 +48,7 @@ export type ConnectionState =
     runtimeUpdate?: boolean
     machineRefresh?: boolean
     machineStop?: boolean
+    remoteClones?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
@@ -107,6 +109,7 @@ export interface WsDurableContext {
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
+  readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
   readonly machineIdentityCache?: MachineIdentityCache
   readonly userAuthAlarm?: UserAuthAlarmState
 }

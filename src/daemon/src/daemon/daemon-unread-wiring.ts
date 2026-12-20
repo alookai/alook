@@ -1,6 +1,7 @@
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
+import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -42,6 +43,8 @@ export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialPr
 
 export interface DaemonLocalServicesDeps {
   machineId?: string;
+  machineApiKey?: string;
+  hostFingerprint?: string;
   ownerUserId?: string;
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
@@ -50,6 +53,7 @@ export interface DaemonLocalServicesDeps {
   localFollowService: LocalChannelFollowService;
   localSelfUploadCache: LocalSelfUploadCache;
   inboxAckBeacons: InboxAckBeaconStore;
+  e2eeKey?: MachineE2eeKeyPair;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
@@ -65,6 +69,8 @@ export interface DaemonLocalServicesDeps {
 export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
+    ...(deps.machineApiKey ? { machineApiKey: deps.machineApiKey } : {}),
+    ...(deps.hostFingerprint ? { hostFingerprint: deps.hostFingerprint } : {}),
     ...(deps.ownerUserId ? { ownerUserId: deps.ownerUserId } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
@@ -116,6 +122,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     },
     selfUploads: deps.localSelfUploadCache,
     ackBeacons: deps.inboxAckBeacons,
+    ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
     wakeIngress: (frame) => {
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");

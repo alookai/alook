@@ -162,6 +162,8 @@ export interface CreateDaemonOptions {
   osRelease?: string;
   daemonVersion?: string;
   deviceFingerprint?: string;
+  /** Physical-host fingerprint for blocking same-host remote clones (tests may override). */
+  hostFingerprint?: string;
   /**
    * Shared logger for the whole daemon process. Defaults to
    * `createLogger({ header: "@alook/daemon" })`; `.child("ws")` /

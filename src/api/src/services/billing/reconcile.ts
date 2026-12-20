@@ -2,7 +2,7 @@ import { queries, type Database } from "@alook/shared/db"
 import { WS_EVENTS, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
-import { pushBotEventToMachine } from "../bot-push"
+import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../bot-push"
 import { broadcastToUser, broadcastToUsers } from "../broadcast"
 import { forceCloseCommunityMachinesByDoNames } from "../machine-disconnect"
 import { getCatalog } from "./catalog"
@@ -237,6 +237,7 @@ async function notifyDeactivated(
       const bot = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
       if (!bot || bot.isActive) continue
       if (bot.machineId) await pushBotEventToMachine(env, bot.machineId, { type: "bot:removed", botId: id })
+      await fanOutRemoteLocalClonesTeardown(env, db, ownerId, id, bot.machineId, { includeHostMachine: false })
       const current = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
       if (current && !current.isActive) await fanOutPresenceUpdate(env, db, id, false, ownerId)
     } catch {
