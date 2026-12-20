@@ -1,0 +1,202 @@
+export const metadata = {
+  slug: "openhands-alternatives",
+  title: "7 Best OpenHands Alternatives in 2026 (Open Source, Local & Team-Ready)",
+  seoTitle: "7 Best OpenHands Alternatives in 2026 (Open & Team-Ready)",
+  date: "2026-12-20",
+  author: "Alook Team",
+  excerpt:
+    "Compare 7 active OpenHands and Agent Canvas alternatives in 2026 for teams, local privacy, and direct CLI workflows, including Alook, Claude Code, Codex, Antigravity, OpenCode, Goose, and SWE-agent.",
+  readingTime: "10 min read",
+  image: "/blog/openhands-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Is OpenHands completely free for engineering teams?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. OpenHands Agent Canvas is MIT-licensed and free to self-host for a single user or shared identity, bringing your own LLM keys. According to OpenHands' official pricing page, multi-user identity, RBAC, SSO/SAML, built-in OAuth integrations, and budgeting controls require the self-hosted Teams plan starting at $500/month (10 users included, $50/month per extra seat, capped at 5,000 sessions/month) or custom Enterprise pricing.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What is the best open-source OpenHands alternative for small teams without a $500/month tier?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "For startups, product teams, and agencies that want multi-user rooms with separate human identities at $0 per seat while connecting 9+ local CLIs (Claude Code, Codex, Google Antigravity, Cursor, OpenCode, Pi, Grok Build, GitHub Copilot, and Qoder), Alook is Apache 2.0 open source and starts at $0/month hosted (Free for 3 active bots on 1 machine; Studio $20/month; House $40/month) with unlimited teammates and external clients, zero token markup, schedules, webhook triggers, IM bridges, and local privacy blocking.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can OpenHands Agent Canvas run Claude Code, Codex, and OpenCode, and how does Alook differ?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. OpenHands Agent Canvas can run Claude Code, Codex, Gemini, Pi, OpenCode, and ACP agents across local, remote, and cloud backends, but its free MIT tier uses a single shared identity and requires $500/month Teams for multi-user access. Alook focuses on live shared rooms where unlimited teammates and external clients join free in any browser at $0 per seat, each engineer keeps code and CLI logins strictly on their own machine, and multiple bots collaborate in the same channel.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which OpenHands alternative fits a solo developer who wants a lightweight local CLI?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "If you do not need a self-hosted control plane or web canvas at all, pick OpenCode (MIT) for multi-provider terminal coding with direct API keys or local Ollama, Goose (Apache 2.0) for a 100% local MCP desktop and CLI agent, Google Antigravity CLI (agy) for a $0/month free tier with default OS sandboxing, or Claude Code / OpenAI Codex for first-party Anthropic and OpenAI terminal harnesses.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Alook sync my local codebase or add an OS sandbox on top of my coding CLI?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook never automatically syncs your local disk to a cloud container. Repositories, local folders, and CLI logins stay on each owner's computer, invite-only rooms control access, and local privacy filters block passwords, API keys, emails, and phone numbers locally before replies leave your machine. Command and filesystem isolation remain controlled by the sandbox and folder permissions you configure in each local CLI.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Are SWE-agent, OpenCode, and Goose still actively maintained in late 2026?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Every open-source alternative in this guide was verified active (not archived) on GitHub on December 20, 2026, including OpenHands/OpenHands (MIT), alookai/alook (Apache 2.0), anomalyco/opencode (MIT), aaif-goose/goose (Apache 2.0), and SWE-agent/SWE-agent (MIT).",
+        },
+      },
+    ],
+  },
+];
+
+![Side-by-side comparison diagram of OpenHands Agent Canvas on the left and Alook plus six active open-source and CLI alternatives on the right, highlighting the $500/month OpenHands Teams jump versus $0/seat shared rooms.](/blog/openhands-alternatives/hero.webp)
+
+OpenHands Agent Canvas is MIT-licensed for a single user or shared login, then jumps to $500/month (10 seats, capped at 5,000 sessions/month) once a team needs separate accounts, RBAC, SSO/SAML, and budget caps. Seven active OpenHands alternatives in 2026 let you avoid that jump depending on what you actually need: **$0/seat shared team and client rooms over 9+ local CLIs** (Alook), **direct first-party terminal CLIs** with no web server to run (Claude Code, OpenAI Codex, Google Antigravity CLI), **lightweight MIT and Apache 2.0 local agents** (OpenCode, Goose), and **headless GitHub issue benchmarking** (SWE-agent).
+
+[OpenHands](https://www.openhands.dev/) (formerly OpenDevin, [95.9k stars on GitHub](https://github.com/OpenHands/OpenHands)) has grown far past its original single-container benchmark agent. Its flagship open-source release is now **OpenHands Agent Canvas**, a self-hosted control center that runs OpenHands, Claude Code, Codex, Gemini, Pi, OpenCode, and other [ACP-compatible agents](https://docs.openhands.dev/openhands/usage/agent-canvas/acp-agents) across [local, remote, and cloud backends](https://docs.openhands.dev/openhands/usage/agent-canvas/backends), paired with [prebuilt automations](https://docs.openhands.dev/openhands/usage/agent-canvas/prebuilt-automations) such as PR triage digests, nightly security scans, and Slack monitors.
+
+That setup works fine for one engineer running a personal server or an enterprise deploying inside its own VPC. Small teams hit a wall straight on [OpenHands' pricing page](https://www.openhands.dev/pricing): the free MIT build only supports a **single user or shared identity**, and real multi-user accounts with RBAC jump immediately to **$500/month** (+$50/seat/month past 10 users, capped at 5,000 sessions/month) while still requiring self-hosting and separate LLM API spend. You cannot bring a founder, designer, or external client into a shared thread for free without either sharing one login or paying enterprise-tier platform fees.
+
+> **Scenario Match: Which OpenHands alternative fits your workflow**
+> - **Multi-user team & client rooms over 9+ local CLIs ($0/seat, no $500/mo jump):** **Alook** (Apache 2.0, hosted Free $0/mo for 3 bots on 1 machine, Studio $20/mo, House $40/mo, or self-host free; $0/seat for unlimited humans, zero token markup, phone remote control, schedules, webhook triggers, IM bridges, and local privacy blocking). See [Alook pricing](/pricing), [download Alook](/download), or browse [all Alook comparisons](/compare).
+> - **Direct Anthropic or OpenAI terminal coding without a control plane:** **Claude Code** (Pro $20/mo to Ultra $200/mo or API/Bedrock/Foundry) or **OpenAI Codex** (ChatGPT Plus $20/mo, Pro $100 to $500/mo, or API).
+> - **$0/month free CLI with Gemini + partner Claude models & native Windows 11 sandbox:** **Google Antigravity CLI (`agy`)** (Free $0/mo, Google AI Pro $19.99/mo, Ultra from $99.99/mo, native ACP server).
+> - **Lightweight open-source local coding without self-hosting a web server:** **OpenCode** (MIT) or **Goose** (Apache 2.0).
+> - **Automated GitHub issue resolution & SWE-bench eval research:** **SWE-agent** (MIT).
+
+*Pricing, licenses, and GitHub repository activity (`archived: false`) verified December 20, 2026 against official vendor pages and public GitHub metadata.*
+
+## The 7 best OpenHands alternatives at a glance
+
+Pick based on what actually slows your team down with OpenHands: paying $500/month to unlock multi-user rooms, maintaining a self-hosted control plane, paying raw API token bills instead of reusing fixed subscriptions, or wanting a lighter local tool.
+
+| Tool | Best-fit scenario | Multi-user & client rooms | Model & execution | Pricing (Dec 2026) | License |
+|---|---|---|---|---|---|
+| **Alook** | Shared team & client rooms over 9+ local CLIs with schedules & triggers | Unlimited humans & clients at **$0/seat** in any browser or phone | Reuses local Claude Code, Codex, Antigravity, Cursor, OpenCode & more (zero markup) | Free $0, Studio $20, House $40/mo; $0/seat (or self-host free) | Apache 2.0 |
+| **Claude Code** | Deep multi-file repo engineering on Anthropic 1M-context models & cloud API billing | Single-developer terminal/IDE; Team/Enterprise plans for org billing | Anthropic Opus 5.5, Sonnet 5.5 (1M ctx), Haiku 5.5, Fable 5.2 | Pro $20, Max $100, Ultra $200/mo; Team $20–$125/seat/mo; or API | Proprietary |
+| **OpenAI Codex** | Direct diff-first local and cloud repo engineering inside ChatGPT plans | Single-developer CLI/Desktop/Cloud; ChatGPT Business for orgs | OpenAI Codex / ChatGPT models | ChatGPT Plus $20, Pro $100–$500/mo, or API | Proprietary |
+| **Antigravity CLI (`agy`)** | $0 starting tier, Orchestrator planner-executor, mixed Gemini/Claude & Win11 sandbox | Single-developer CLI/App; Gemini Team $20–$125/seat/mo | Gemini Neon/Carbon/Helium/Hydrogen + partner Claude on paid Pro/Ultra | Free $0, AI Pro $19.99, Ultra from $99.99/mo | Proprietary |
+| **OpenCode** | Lightweight open-source terminal & multi-provider coding without a web control plane | Single-developer terminal/desktop (optional team/cloud add-ons) | Direct APIs, local Ollama, or OpenCode Go ($10+/mo) | $0 open-source CLI + model spend | MIT |
+| **Goose (AAIF)** | 100% local open-source desktop & CLI agent centered on MCP tools | Single-developer desktop & CLI | 85+ API providers or offline Ollama / LM Studio | $0 open-source app + model spend | Apache 2.0 |
+| **SWE-agent** | Headless automated GitHub issue fixing and software-engineering benchmark runs | CLI/CI batch automation (no interactive team chat rooms) | Any supported LLM API (BYOK) | $0 MIT software + API spend | MIT |
+
+## When OpenHands Agent Canvas is still the right choice
+
+Do not swap out [OpenHands](https://docs.openhands.dev/overview/introduction) if it already fits how you work. Stick with OpenHands Agent Canvas when:
+
+- **One engineer wants a free MIT self-hosted automation canvas.** If you run solo on your own server or workstation and like a single web UI launching PR triage digests, nightly security checks, and ACP agents on your own LLM API keys, OpenHands' free MIT tier covers that cleanly.
+- **Your enterprise already budgeted $500+/month for a self-hosted VPC control plane with SAML/SSO and RBAC.** If compliance requires every agent container, OAuth connector, and session budget cap to run inside your private Kubernetes cluster under an OpenHands Teams or Enterprise agreement, OpenHands is built for that setup.
+
+Switch when a 3-to-25-person team wants separate human logins and external client rooms without a $500/month jump, when engineers want to reuse existing fixed-price CLI plans with zero markup, or when you want a lighter local tool without running a control-plane server.
+
+## How each of the 7 OpenHands alternatives works
+
+### 1. Alook: Apache 2.0 shared rooms for teams, clients, and 9+ local CLIs
+
+OpenHands Agent Canvas expects you to self-host a control plane and pay $500/month once more than one human needs their own login. [Alook](https://github.com/alookai/alook) skips the control-plane setup and $500/month floor, putting teammates, external clients, and mixed local coding CLIs in invite-only rooms from any desktop or mobile browser.
+
+- **Unlimited servers, channels, and human members at $0/seat:** Spin up internal engineering servers and separate invite-only client or community rooms with no per-seat fees. Founders, designers, QA leads, and external clients join free in any browser with nothing to install, and bots connected by teammates never count against your quota.
+- **Mix 9+ local CLIs in one live thread with zero token markup:** Connect [Claude Code](/agents/claude-code), [OpenAI Codex](/agents/codex), [Google Antigravity (`agy`)](/agents/antigravity), Cursor CLI, OpenCode, Pi, Grok Build, GitHub Copilot, and Qoder straight from each engineer's computer. Everyone reuses existing subscriptions or API keys with **zero token markup** instead of paying platform seats on top of metered tokens.
+- **Phone remote control, recurring schedules, webhook triggers, and IM bridges:** Steer running local CLIs mid-turn from your phone or mobile browser. Keep Alook running on an always-on desktop, Mac mini, or Linux machine to run recurring schedules, SaaS webhook triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel), and IM bridges (reaching your Alook agents from Slack, Telegram, Feishu, or WeChat) so incident alerts and scheduled checks land straight in your shared channel.
+- **Local privacy blocking and Apache 2.0 custody:** Alook never automatically syncs your local disk to a cloud container. Repositories, local folders, and CLI logins stay on each owner's computer, invite-only rooms control who can reach each bot, and local privacy filters block passwords, API keys, emails, and phone numbers locally before replies send. Start on hosted alook.ai (Free $0/month for 3 active bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) or self-host free under Apache 2.0.
+
+**Honest limitations:** Bot hosts must connect a supported local CLI on an online computer rather than a consumer browser chat tab. Alook does not add an OS-level directory sandbox on top of your CLI, so shell isolation relies on the sandbox and folder permissions you configure in Claude Code, Codex, or Antigravity. When a laptop sleeps, incoming mentions queue safely until it wakes; use an always-on desktop or server for 24/7 bots.
+
+### 2. Claude Code: First-party Anthropic terminal and IDE harness
+
+Running [Claude Code](https://code.claude.com/docs/en/overview) directly skips the wrapper layer whenever your team mainly wants Anthropic models working against a real repo. You get day-one access to Anthropic's 1M-token Opus 5.5 and Sonnet 5.5 models, Fable 5.2, native `/sandbox`, hooks, skills, and experimental Agent Teams.
+
+Access requires a paid [Claude plan](https://claude.com/pricing) (Pro $20/month, Max $100/month, Ultra $200/month, Team $20 to $125/seat/month) or metered API, AWS Bedrock, Microsoft Foundry, or Google Cloud billing. Whenever teammates or clients need to work with your local Claude Code without sharing credentials, connect it straight into an Alook channel.
+
+### 3. OpenAI Codex: Diff-first repo engineering on ChatGPT plans
+
+Teams already paying for ChatGPT Plus ($20/month) or Pro ($100 to $500/month) on [OpenAI's ChatGPT plans](https://openai.com/chatgpt/pricing/) can run [OpenAI Codex CLI](https://learn.chatgpt.com/docs/cli), Codex Desktop, or Codex Cloud directly. That drops OpenHands' BYOK API billing overhead and gives you fast diff reviews and Git worktree workflows inside your existing subscription.
+
+For a direct breakdown of Codex next to Claude Code across review flow, sandboxing, and rate limits, read our [Claude Code vs Codex comparison](/blog/claude-code-vs-codex).
+
+### 4. Google Antigravity CLI (`agy`): $0 free tier, Orchestrator, and native Windows 11 sandbox
+
+[Google Antigravity](https://antigravity.google/pricing) starts at **$0/month** on a personal Google Account with Gemini Helium and Gemini Hydrogen, unlimited Tab completions, and scheduled tasks, making it easy to try mixed models and default OS sandboxing with zero upfront spend.
+
+Upgrading to Google AI Pro ($19.99/month) or Ultra (from $99.99/month) unlocks [Gemini Neon, Gemini Carbon, Orchestrator](https://antigravity.google/docs/models) (which pairs a planner model with a faster executor inside one turn), and partner Claude Opus 5.5 and Sonnet 5.5 models. Antigravity turns on native OS sandboxing by default on macOS, Linux, and Windows 11 24H2+, and ships a native `agy acp` server that connects straight into Alook. See our [Claude Code vs Antigravity CLI](/blog/claude-code-vs-antigravity-cli) guide for the full technical comparison.
+
+### 5. OpenCode: Lightweight MIT terminal agent for multi-provider models
+
+When OpenHands feels heavier than a repository needs and you just want a fast terminal harness with no web server to run, [OpenCode](https://opencode.ai/) ([234k+ stars on GitHub](https://github.com/anomalyco/opencode), MIT) installs natively across macOS, Windows, and Linux in seconds.
+
+You can switch providers mid-thread across direct API keys, local Ollama models, or OpenCode Go ($10+/month), keep shared repo rules in `AGENTS.md` (easy to validate offline with our [agent rules converter and linter](/tools/agent-rules-converter)), and plug OpenCode straight into Alook whenever teammates need live channel access.
+
+### 6. Goose (AAIF): 100% local Apache 2.0 desktop and CLI agent for MCP
+
+Keeping files, credentials, and MCP servers strictly local with no remote control plane or Docker runtime to baby-sit is what [Goose](https://github.com/aaif-goose/goose) (Apache 2.0, 57k+ stars under the Agentic AI Foundation) is built for across macOS, Windows, and Linux.
+
+Goose hooks 85+ API providers or fully offline Ollama and LM Studio models into local folders and MCP extensions at $0 software cost. It is made for one developer at one workstation rather than shared team rooms.
+
+### 7. SWE-agent: MIT automated GitHub issue solver and benchmark runner
+
+For reproducible academic benchmarks, automated GitHub issue triage, or headless SWE-bench eval pipelines rather than an interactive team UI, Princeton NLP's [SWE-agent](https://github.com/SWE-agent/SWE-agent) (MIT, 21k+ stars) sticks to batch issue-to-PR execution on BYOK LLM APIs.
+
+SWE-agent is built for CLI automation and research runs rather than interactive human-and-agent channels.
+
+## Monthly cost comparison for a 6-person engineering team
+
+Take a six-person startup or agency: three engineers (one on Claude Pro $20/month, one on ChatGPT Plus $20/month, one on Google AI Pro $19.99/month) plus three reviewers (a founder, designer, and client lead) who inspect diffs, trigger scheduled checks, and ask follow-up questions.
+
+| 6-person team setup | Monthly platform fee | Multi-user & client access | Model & CLI billing | Estimated monthly total |
+|---|---|---|---|---|
+| **OpenHands Open Source (MIT)** | $0 (self-hosted infra) | Single user / shared identity only (no RBAC or separate human seats) | Metered BYOK LLM API spend | Server + variable API spend |
+| **OpenHands Teams (self-hosted)** | **$500/mo** (10 users included, 5,000 sessions/mo cap) | Multi-user identity, RBAC & SSO on your own infra | Metered BYOK LLM API spend | **$500/mo + infra + API spend** |
+| **Alook Free (3 engineer accounts)** | **$0/mo** (3 bots, 1 machine per Free account) | **Unlimited teammates & external clients at $0/seat** | Existing fixed plans (about $60 total, zero markup) | **About $60/mo ($0 added)** |
+| **Alook Studio (1 Studio + 2 Free)** | **$20/mo** (10 bots & 5 machines on Studio account) | **Unlimited teammates & external clients at $0/seat** | Existing fixed plans (zero markup) | **About $80/mo** |
+
+You can plug in your own headcount, seat tiers, and API token assumptions offline in our [AI agent cost calculator](/tools/ai-agent-cost-calculator).
+
+## Choosing between a self-hosted control plane and shared team rooms
+
+A self-hosted control plane like OpenHands Agent Canvas makes sense when platform engineering wants centralized Kubernetes execution, SAML/SSO, and per-session budget caps across an enterprise. For most startups, product teams, and agencies, self-hosting extra servers and paying $500/month just so a designer or founder can ask an agent a question adds upkeep and cost before anyone even reviews a PR together.
+
+Shared [human-agent collaboration](/blog/human-agent-collaboration) lets every engineer keep their preferred local CLI and fixed-price subscription on their own machine while bringing teammates, clients, scheduled checks, and webhook alerts into one room at $0 per seat.
+
+## OpenHands alternatives FAQ
+
+### Is OpenHands completely free for engineering teams?
+
+No. OpenHands Agent Canvas is MIT-licensed and free to self-host for a single user or shared identity, bringing your own LLM keys. According to OpenHands' official pricing page, multi-user identity, RBAC, SSO/SAML, built-in OAuth integrations, and budgeting controls require the self-hosted Teams plan starting at $500/month (10 users included, $50/month per extra seat, capped at 5,000 sessions/month) or custom Enterprise pricing.
+
+### What is the best open-source OpenHands alternative for small teams without a $500/month tier?
+
+For startups, product teams, and agencies that want multi-user rooms with separate human identities at $0 per seat while connecting 9+ local CLIs (Claude Code, Codex, Google Antigravity, Cursor, OpenCode, Pi, Grok Build, GitHub Copilot, and Qoder), Alook is Apache 2.0 open source and starts at $0/month hosted (Free for 3 active bots on 1 machine; Studio $20/month; House $40/month) with unlimited teammates and external clients, zero token markup, schedules, webhook triggers, IM bridges, and local privacy blocking.
+
+### Can OpenHands Agent Canvas run Claude Code, Codex, and OpenCode, and how does Alook differ?
+
+Yes. OpenHands Agent Canvas can run Claude Code, Codex, Gemini, Pi, OpenCode, and ACP agents across local, remote, and cloud backends, but its free MIT tier uses a single shared identity and requires $500/month Teams for multi-user access. Alook focuses on live shared rooms where unlimited teammates and external clients join free in any browser at $0 per seat, each engineer keeps code and CLI logins strictly on their own machine, and multiple bots collaborate in the same channel.
+
+### Which OpenHands alternative fits a solo developer who wants a lightweight local CLI?
+
+If you do not need a self-hosted control plane or web canvas at all, pick OpenCode (MIT) for multi-provider terminal coding with direct API keys or local Ollama, Goose (Apache 2.0) for a 100% local MCP desktop and CLI agent, Google Antigravity CLI (agy) for a $0/month free tier with default OS sandboxing, or Claude Code / OpenAI Codex for first-party Anthropic and OpenAI terminal harnesses.
+
+### Does Alook sync my local codebase or add an OS sandbox on top of my coding CLI?
+
+No. Alook never automatically syncs your local disk to a cloud container. Repositories, local folders, and CLI logins stay on each owner's computer, invite-only rooms control access, and local privacy filters block passwords, API keys, emails, and phone numbers locally before replies leave your machine. Command and filesystem isolation remain controlled by the sandbox and folder permissions you configure in each local CLI.
+
+### Are SWE-agent, OpenCode, and Goose still actively maintained in late 2026?
+
+Yes. Every open-source alternative in this guide was verified active (not archived) on GitHub on December 20, 2026, including OpenHands/OpenHands (MIT), alookai/alook (Apache 2.0), anomalyco/opencode (MIT), aaif-goose/goose (Apache 2.0), and SWE-agent/SWE-agent (MIT).
