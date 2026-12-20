@@ -11,8 +11,8 @@ import {
   AGENT_RULES_SYNC_PRACTICES,
 } from "@/lib/tools/agent-rules-guide"
 
-const PAGE_TITLE = "CLAUDE.md, AGENTS.md & .cursorrules Converter — Alook"
-const PAGE_DESCRIPTION = "Convert and validate CLAUDE.md, AGENTS.md, .cursorrules, Cursor .mdc, and Copilot rules locally. Export an @AGENTS.md single-source bundle with zero login."
+const PAGE_TITLE = "CLAUDE.md & AGENTS.md Linter & Rules Converter — Alook"
+const PAGE_DESCRIPTION = "Lint and convert CLAUDE.md, AGENTS.md, .cursorrules, Cursor .mdc, and Copilot rules locally. Run 8 checks (0-100 score, conflicts, secrets) with zero login."
 
 export const metadata = buildPublicPageMetadata({ title: PAGE_TITLE, description: PAGE_DESCRIPTION, path: "/tools/agent-rules-converter" })
 

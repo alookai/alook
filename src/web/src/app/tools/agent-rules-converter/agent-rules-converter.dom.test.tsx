@@ -24,14 +24,18 @@ afterEach(() => {
 })
 
 describe("AgentRulesConverterPage", () => {
-  it("exports exact GSEO TDH metadata (53-char title, 155-char description) and canonical self-URL", () => {
-    expect(metadata.title).toEqual({ absolute: "CLAUDE.md, AGENTS.md & .cursorrules Converter — Alook" })
-    expect(String((metadata.title as { absolute: string }).absolute).length).toBe(53)
-    expect(String(metadata.description).length).toBe(155)
+  it("exports exact GSEO TDH metadata (54-char title, 156-char description) and canonical self-URL", () => {
+    expect(metadata.title).toEqual({ absolute: "CLAUDE.md & AGENTS.md Linter & Rules Converter — Alook" })
+    expect(String((metadata.title as { absolute: string }).absolute).length).toBe(54)
+    expect(String(metadata.description)).toBe("Lint and convert CLAUDE.md, AGENTS.md, .cursorrules, Cursor .mdc, and Copilot rules locally. Run 8 checks (0-100 score, conflicts, secrets) with zero login.")
+    expect(String(metadata.description).length).toBe(156)
     expect(metadata.alternates?.canonical).toBe("https://alook.ai/tools/agent-rules-converter")
   })
 
-  it("renders stamp, breadcrumb, single-row tablists, progressive-disclosure output controls, 6-check linter, 6 FAQs, and 3 JSON-LD schemas", async () => {
+  it("renders stamp, breadcrumb, clickable health badge, single-row tablists, progressive-disclosure output controls, 8-check linter, Copy report, 7 FAQs, and 3 JSON-LD schemas", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
     const { container } = render(<AgentRulesConverterPage />)
 
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
@@ -86,15 +90,26 @@ describe("AgentRulesConverterPage", () => {
     fireEvent.click(screen.getByTestId("rules-autofix-btn"))
     await waitFor(() => expect(screen.queryByTestId("rules-secret-banner")).toBeNull())
 
-    // Lint & Auto-Fix tab renders all 6 checks
-    fireEvent.click(screen.getByRole("tab", { name: "Lint & Auto-Fix" }))
-    expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(6)
+    // Clicking top-right Grade pill switches directly to Lint & Auto-Fix mode showing all 8 checks + Copy report
+    const healthBtn = screen.getByTestId("rules-health-badge")
+    expect(healthBtn.tagName).toBe("BUTTON")
+    expect(healthBtn).toHaveAttribute("aria-label", "Open lint health report")
+    fireEvent.click(healthBtn)
+    expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(8)
 
-    // 390px code wrapping, viewport-neutral FAQ copy, canonical official spec URLs, & 6 visible FAQs + 3 JSON-LD schemas
+    fireEvent.click(screen.getByTestId("rules-copy-report-btn"))
+    await waitFor(() => expect(screen.getByTestId("rules-copy-report-btn")).toHaveTextContent("Copied report"))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("## Agent Rules Lint Report (Grade "))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("**Format:** CLAUDE.md"))
+
+    // 390px code wrapping, viewport-neutral FAQ copy, canonical official spec URLs, & 7 visible FAQs + 3 JSON-LD schemas
+    expect(AGENT_RULES_FAQS).toHaveLength(7)
     const faqCopy = AGENT_RULES_FAQS.flatMap((f) => [f.question, f.answer]).join("\n")
     expect(faqCopy).not.toMatch(/\b(left|right)\s+(box|input|pane|tab|card)\b|\btab on the right\b/i)
     expect(faqCopy).toContain("input editor")
     expect(faqCopy).toContain("output tab")
+    const linterFaq = AGENT_RULES_FAQS[5]
+    expect(`${linterFaq.question}\n${linterFaq.answer}`).not.toMatch(/scrub|—|~/i)
     for (const faq of AGENT_RULES_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
     const externalHrefs = Array.from(container.querySelectorAll("a[href^='https://']")).map((a) => a.getAttribute("href"))
     expect(externalHrefs).toContain("https://agents.md/")
@@ -112,6 +127,16 @@ describe("AgentRulesConverterPage", () => {
     expect(parsed["@graph"].map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
     const faqEntities = (parsed["@graph"][2] as { mainEntity: Array<{ name: string }> }).mainEntity
     expect(faqEntities.map((q) => q.name)).toEqual(AGENT_RULES_FAQS.map((f) => f.question))
+  })
+
+  it("opens directly in Lint & Auto-Fix mode when ?mode=lint is set while keeping canonical self-URL", async () => {
+    window.history.replaceState({}, "", "/tools/agent-rules-converter?mode=lint")
+    render(<AgentRulesConverterPage />)
+    await waitFor(() => expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(8))
+    expect(screen.getByTestId("rules-copy-report-btn")).toBeInTheDocument()
+    expect(metadata.alternates?.canonical).toBe("https://alook.ai/tools/agent-rules-converter")
+    fireEvent.click(screen.getByRole("tab", { name: "Convert & Sync" }))
+    expect(screen.getByTestId("rules-output-preview")).toBeInTheDocument()
   })
 
   it("hides site chrome and guide in ?embed=1 mode while showing attribution link", () => {

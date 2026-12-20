@@ -34,8 +34,10 @@ const subWin = (event: "popstate" | "hashchange") => (onChange: () => void) => {
 }
 const subPopstate = subWin("popstate"), subHashchange = subWin("hashchange")
 
-export const useEmbedMode = () =>
-  useSyncExternalStore(subPopstate, () => (typeof window === "undefined" ? false : new URLSearchParams(window.location.search).get("embed") === "1"), () => false)
+export const useUrlSearchParam = (key: string) =>
+  useSyncExternalStore(subPopstate, () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(key)), () => null)
+
+export const useEmbedMode = () => useUrlSearchParam("embed") === "1"
 
 export const useUrlConfigHash = () =>
   useSyncExternalStore(subHashchange, () => (typeof window === "undefined" ? "" : window.location.hash), () => "")

@@ -4,6 +4,7 @@ import {
   DEFAULT_MDC_OPTIONS,
   autoFixAgentRules,
   buildAgentRulesEmbedCode,
+  buildAgentRulesLintReportMarkdown,
   buildSingleSourceBundle,
   convertAgentRules,
   detectAgentRulesFormat,
@@ -73,9 +74,9 @@ describe("agent-rules-converter", () => {
     expect(buildAgentRulesEmbedCode()).toContain('allow="clipboard-write"')
   })
 
-  it("runs all 6 cross-tool linter checks and idempotently auto-fixes secrets, frontmatter, and duplicate H2s", () => {
+  it("runs all 8 static linter checks and idempotently auto-fixes secrets, frontmatter, and duplicate H2s", () => {
     const bloatedReport = lintAgentRules(AGENT_RULES_EXAMPLES[1].content, "claude-md", "agents-md")
-    expect(bloatedReport.checks).toHaveLength(6)
+    expect(bloatedReport.checks).toHaveLength(8)
     expect(bloatedReport.secretCount).toBeGreaterThan(0)
     expect(bloatedReport.canAutoFix).toBe(true)
     expect(bloatedReport.checks.find((c) => c.id === "secrets")?.status).toBe("error")
@@ -83,6 +84,8 @@ describe("agent-rules-converter", () => {
     expect(bloatedReport.checks.find((c) => c.id === "portability")?.status).toBe("warning")
     expect(bloatedReport.checks.find((c) => c.id === "commands")?.status).toBe("warning")
     expect(bloatedReport.checks.find((c) => c.id === "conflicts")?.status).toBe("warning")
+    expect(bloatedReport.checks.find((c) => c.id === "directive-conflicts")?.status).toBe("pass")
+    expect(bloatedReport.checks.find((c) => c.id === "guardrails")?.status).toBe("warning")
 
     const fixed = autoFixAgentRules(AGENT_RULES_EXAMPLES[1].content, "claude-md")
     expect(fixed).not.toContain("sk-ant-api03-")
@@ -114,10 +117,62 @@ describe("agent-rules-converter", () => {
     expect(reparsedFm.alwaysApplyRaw).toBe("true")
     expect(lintAgentRules(fixedMdc, "cursor-mdc", "cursor-mdc").checks.find((c) => c.id === "mdc-frontmatter")?.status).toBe("pass")
 
-    // Clean canonical AGENTS.md earns Grade A
-    const clean = lintAgentRules(AGENT_RULES_EXAMPLES[3].content, "agents-md", "agents-md")
-    expect(clean.grade).toBe("A")
-    expect(clean.score).toBe(100)
+    // Clean presets earn Grade A with zero false positives across all 8 checks
+    for (const [idx, fmt, target] of [[0, "cursorrules", "agents-md"], [2, "cursor-mdc", "cursor-mdc"], [3, "agents-md", "agents-md"]] as const) {
+      const report = lintAgentRules(AGENT_RULES_EXAMPLES[idx].content, fmt, target)
+      expect(report.checks).toHaveLength(8)
+      expect(report.grade).toBe("A")
+      expect(report.score).toBe(100)
+      expect(report.checks.every((c) => c.status === "pass")).toBe(true)
+    }
+  })
+
+  it("detects all 4 contradictory directive pairs outside code fences, flags missing guardrails, and builds a Markdown PR report", () => {
+    const cases: readonly (readonly [string, string])[] = [
+      ["tabs vs spaces", "Indent with tabs.\nUse 2 spaces for nested blocks."],
+      ["default vs named exports", "Prefer default exports for pages.\nAvoid default exports in shared modules."],
+      ["TypeScript any", "Never use `any` in application code.\nAllow `any` in test fixtures."],
+      ["test mocking", "Never mock database queries.\nAlways mock external HTTP calls."],
+    ]
+    for (const [label, conflictLines] of cases) {
+      const doc = ["# AGENTS.md", "Run `pnpm test` and `pnpm typecheck`.", "Never touch production migrations.", conflictLines, "", "", "", ""].join("\n")
+      const report = lintAgentRules(doc, "agents-md", "agents-md")
+      const check = report.checks.find((c) => c.id === "directive-conflicts")
+      expect(check?.status).toBe("warning")
+      expect(check?.detail).toContain(label)
+    }
+
+    // Ignores contradictory directives inside fenced code blocks and ordinary English "any" phrases
+    const fencedDoc = [
+      "# AGENTS.md",
+      "Run `pnpm test` and `pnpm lint`.",
+      "Never use any hardcoded keys. Use any local editor for diffs.",
+      "```md",
+      "Use tabs and use 2 spaces. Never mock and always mock.",
+      "```",
+      "Protect production migrations.",
+      "",
+    ].join("\n")
+    const fencedReport = lintAgentRules(fencedDoc, "agents-md", "agents-md")
+    expect(fencedReport.checks.find((c) => c.id === "directive-conflicts")?.status).toBe("pass")
+    expect(fencedReport.checks.find((c) => c.id === "guardrails")?.status).toBe("pass")
+
+    // Flags missing safety guardrails (-8 pts)
+    const noGuardrailsDoc = ["# AGENTS.md", "## Commands", "- `pnpm install`", "- `pnpm typecheck`", "- `pnpm test`", "- `pnpm lint`", "- `pnpm build`", "Keep PRs small."].join("\n")
+    const noGuardrailsReport = lintAgentRules(noGuardrailsDoc, "agents-md", "agents-md")
+    expect(noGuardrailsReport.score).toBe(92)
+    expect(noGuardrailsReport.checks.find((c) => c.id === "guardrails")?.status).toBe("warning")
+
+    // Builds Markdown lint report with grade, score, format, all 8 checks, and fix hints only on non-pass checks
+    const bloated = lintAgentRules(AGENT_RULES_EXAMPLES[1].content, "claude-md", "agents-md")
+    const md = buildAgentRulesLintReportMarkdown(bloated, "CLAUDE.md")
+    expect(md).toContain(`## Agent Rules Lint Report (Grade ${bloated.grade} · ${bloated.score}/100)`)
+    expect(md).toContain("**Format:** CLAUDE.md")
+    expect(md).toContain("**[ERROR]** Hardcoded secrets or tokens:")
+    expect(md).toContain("*Fix:*")
+    expect(md).toContain("**[WARN]** Safety & protected-path guardrails:")
+    expect(md).toContain("**[PASS]** Contradictory directives:")
+    expect(md.match(/^- \*\*\[(?:PASS|WARN|ERROR)\]\*\*/gm)).toHaveLength(8)
   })
 
   it("R1 regressions: fenced @imports, YAML escaping + inline/multiline globs idempotency, H1-scoped H2 merge, and FAQ #6 copy", () => {
@@ -150,8 +205,13 @@ describe("agent-rules-converter", () => {
     expect(fixedMultiH1.match(/^## Testing$/gm)).toHaveLength(2)
     expect(fixedMultiH1.indexOf("# Backend")).toBeLessThan(fixedMultiH1.indexOf("pnpm --filter api test"))
 
-    // R1 P2-4: FAQ #6 accurately distinguishes 6 source formats -> 5 target formats + @AGENTS.md kit
-    expect(AGENT_RULES_FAQS[5].answer).toContain("six rule formats to five target formats")
+    // R1 P2-4: Privacy FAQ accurately distinguishes 6 source formats -> 5 target formats + @AGENTS.md kit
+    expect(AGENT_RULES_FAQS[6].answer).toContain("six rule formats to five target formats")
+    // New 8-check linter FAQ enforces zero scrub, zero em-dash, zero single tilde, and zero internal jargon
+    const linterFaq = AGENT_RULES_FAQS[5]
+    expect(linterFaq.question).toContain("linter")
+    expect(linterFaq.answer).toContain("8 local static checks")
+    expect(`${linterFaq.question}\n${linterFaq.answer}`).not.toMatch(/scrub|—|~|local clones|alook cli|approval cards|decision cards|Alook Pages/i)
   })
 
   it("enforces zero single-tilde (~) approximation characters in linter messages and guide copy", () => {
