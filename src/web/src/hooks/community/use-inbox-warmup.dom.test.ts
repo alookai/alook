@@ -28,6 +28,7 @@ describe("useInboxWarmup", () => {
     const owner = await createCommunityQueryOwner("u_me")
     owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
     owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    owner.registry.runtime.ws.actions.markAccessConnected()
     ingestReadStateSnapshot(owner.registry, { revision: 1, readStates: [] })
 
     const msg = messageResourceFixture({ id: "m-5", channelId: "ch-1", seq: 5, content: "warmed body" })

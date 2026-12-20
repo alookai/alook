@@ -7,6 +7,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
+import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityOnlineAccount } from "./use-online-account"
 
 const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
@@ -40,15 +41,16 @@ export function useInboxWarmup(
   preloadChunk: () => void,
 ): () => void {
   const onlineAccount = useCommunityOnlineAccount(getCommunityDbRegistry(queryClient))
+  const wsConnected = useCommunityWsStore((state) => state.accessConnected)
   const targetsRef = useRef(targets)
   useLayoutEffect(() => { targetsRef.current = targets }, [targets])
   const signature = targets.map((t) => `${t.channelId}:${t.throughSeq}`).join(",")
 
   useEffect(() => (isDataSaverEnabled() ? undefined : scheduleIdleTask(preloadChunk, INBOX_IDLE_WARMUP_TIMEOUT_MS)), [preloadChunk])
   useEffect(() => {
-    if (!onlineAccount || open || !signature || isDataSaverEnabled()) return
+    if (!onlineAccount || !wsConnected || open || !signature || isDataSaverEnabled()) return
     return scheduleIdleTask(() => prefetchInboxUnreadTargets(queryClient, targetsRef.current), INBOX_IDLE_WARMUP_TIMEOUT_MS)
-  }, [onlineAccount, open, queryClient, signature])
+  }, [onlineAccount, open, queryClient, signature, wsConnected])
 
   return useCallback(() => {
     preloadChunk()

@@ -119,19 +119,19 @@ test.describe("Inbox/read refresh ownership", () => {
     await seed.seedMessage("alice", siblingId, `Other ${stamp}`)
 
     const { page } = await asUser("bob")
-    await gotoAfterUserWsAuth(page, "/c/me/friends")
     const fail = deferred()
     const previewGate = deferred()
     onCleanup(async () => {
       fail.resolve()
       previewGate.resolve()
     })
-    const sentIds: string[] = []
     const previewPattern = (url: URL) => url.pathname === `/api/community/channels/${channelId}/messages`
     await page.route(previewPattern, async route => {
       if (route.request().method() === "GET") await previewGate.promise
       await route.continue()
     })
+    await gotoAfterUserWsAuth(page, "/c/me/friends")
+    const sentIds: string[] = []
     const routePattern = `**/api/community/channels/${channelId}/read`
     await page.route(routePattern, async (route) => {
       if (route.request().method() !== "PUT") return route.continue()
@@ -737,8 +737,8 @@ test.describe("Inbox/read refresh ownership", () => {
     // Idle warmup pre-populates the top unread channel window before Inbox is ever clicked
     expect((await idleWarmup).status()).toBe(200)
 
-    // Allow throttled IDB persistence (1s) to flush cached attention + warmed message window
-    await page.waitForTimeout(1_300)
+    // Allow throttled IDB persistence (PERSIST_THROTTLE_MS = 2,500ms) to flush cached attention + warmed message window
+    await page.waitForTimeout(3_000)
 
     // Reload with /me/attention HELD: Inbox must open immediately from restored IDB
     const attentionGate = deferred()
