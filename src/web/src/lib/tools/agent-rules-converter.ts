@@ -1,5 +1,5 @@
 import { SECRET_RULES, detectSecretLabels } from "./session-redactor"
-import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
+import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, RULE_FORBID_RE, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
 import { buildToolEmbedCode } from "./tools-catalog"
 
 export type AgentRulesSourceFormat = "claude-md" | "agents-md" | "cursorrules" | "cursor-mdc" | "copilot" | "windsurf"
@@ -235,6 +235,29 @@ function findDuplicateH2s(body: string): string[] {
   return [...dups]
 }
 
+function stripFencedCodeBlocks(body: string): string {
+  let inFence = false
+  return body.split("\n").filter((line) => (line.trim().startsWith("```") ? ((inFence = !inFence), false) : !inFence)).join("\n")
+}
+
+const DIRECTIVE_CONFLICT_PAIRS: readonly (readonly [label: string, a: RegExp, b: RegExp])[] = [
+  ["tabs vs spaces", /(?<!\b(?:never|not|don't)\s+)\b(?:use|prefer|indent\s+with)\s+tabs\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:use|prefer|indent\s+with)\s+(?:[24]\s+)?spaces\b/i],
+  ["default vs named exports", /(?<!\b(?:never|not|don't)\s+)\b(?:prefer|use)\s+default\s+exports?\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:prefer|use)\s+named\s+exports?\b|\b(?:no|avoid|never\s+use)\s+default\s+exports?\b/i],
+  ["TypeScript any", /\b(?:never\s+use|forbid|avoid|ban|no)\s+(?:typescript\s+)?`any`|\b(?:never\s+use|forbid|avoid|ban)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\b))/i, /(?<!\b(?:never|not|don't)\s+)\b(?:allow|use|prefer)\s+(?:typescript\s+)?`any`|(?<!\b(?:never|not|don't)\s+)\b(?:allow|use)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\b))/i],
+  ["test mocking", /\b(?:never\s+mock|no\s+mocks?|avoid\s+mocking)\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:always\s+mock|mock\s+all)\b/i],
+]
+const RULE_GUARDRAIL_RE = /\b(?:protected|approval|guardrails?|rollback|deny|without\s+permission)\b/i
+const REPORT_STATUS_LABEL: Record<AuditCheck["status"], string> = { pass: "PASS", warning: "WARN", error: "ERROR" }
+
+export const buildAgentRulesLintReportMarkdown = (report: AgentRulesLintReport, formatLabel: string) => [
+  `## Agent Rules Lint Report (Grade ${report.grade} · ${report.score}/100)`,
+  `- **Format:** ${formatLabel} · **Size:** ${pluralize(report.lineCount, "line")} (est. ${report.estimatedTokens.toLocaleString("en-US")} tokens)`,
+  `- **Summary:** ${report.summary}`,
+  "",
+  ...report.checks.map((c) => `- **[${REPORT_STATUS_LABEL[c.status]}]** ${c.title}: ${c.detail}${c.status !== "pass" && c.fix ? ` *Fix:* ${c.fix}` : ""}`),
+  "",
+].join("\n")
+
 export function lintAgentRules(raw: string, sourceFormat?: AgentRulesSourceFormat, targetFormat: AgentRulesTargetId = "agents-md"): AgentRulesLintReport {
   const trimmed = raw.trim()
   if (!trimmed) return { score: 0, grade: "F", lineCount: 0, estimatedTokens: 0, summary: "Paste an existing rule file or pick a preset to run portability checks.", secretCount: 0, canAutoFix: false, checks: [] }
@@ -286,6 +309,14 @@ export function lintAgentRules(raw: string, sourceFormat?: AgentRulesSourceForma
   const conflictParts = [jsPms.length > 1 && `conflicting JS package managers (${jsPms.join(" + ")})`, pyPms.length > 1 && `conflicting Python managers (${pyPms.join(" + ")})`, dupH2s.length > 0 && `duplicate H2 section(s) (${dupH2s.join(", ")})`].filter(Boolean)
   if (conflictParts.length) record(12, { id: "conflicts", status: "warning", title: "Rule conflicts & duplicate sections", detail: `Found ${conflictParts.join("; ")}.`, fix: "Standardize on one package manager and merge duplicate H2 sections." })
   else record(0, { id: "conflicts", status: "pass", title: "Rule conflicts & duplicate sections", detail: "Zero conflicting package managers or duplicate H2 headings found." })
+
+  const proseBody = stripFencedCodeBlocks(fm.body)
+  const directiveConflicts = DIRECTIVE_CONFLICT_PAIRS.filter(([, a, b]) => a.test(proseBody) && b.test(proseBody)).map(([label]) => label)
+  if (directiveConflicts.length) record(12, { id: "directive-conflicts", status: "warning", title: "Contradictory directives", detail: `Conflicting instructions in the same file: ${directiveConflicts.join(", ")}.`, fix: "Pick one convention per rule and remove the opposing directive." })
+  else record(0, { id: "directive-conflicts", status: "pass", title: "Contradictory directives", detail: "No contradictory style, export, typing, or mocking directives found." })
+
+  if (RULE_FORBID_RE.test(proseBody) || RULE_GUARDRAIL_RE.test(proseBody)) record(0, { id: "guardrails", status: "pass", title: "Safety & protected-path guardrails", detail: "Includes explicit never-do boundaries, protected paths, or approval gates." })
+  else record(8, { id: "guardrails", status: "warning", title: "Safety & protected-path guardrails", detail: "No explicit never-do boundaries, protected paths, or approval rules found.", fix: "Add a short Guardrails section naming protected files (migrations, secrets, production deploys) and approval gates." })
 
   const finalScore = clampScore(score)
   const errors = checks.filter((c) => c.status === "error").length

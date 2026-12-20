@@ -2,16 +2,18 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowRight, Check, Shield } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
+import { ArrowRight, Check, Copy, Shield } from "@/components/icons/lucide"
+import { Badge, badgeVariants } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useTransientState } from "@/hooks/use-transient-state"
-import { AGENT_RULES_EXAMPLES, AGENT_RULES_SOURCE_FORMATS, AGENT_RULES_TARGET_TABS, DEFAULT_MDC_OPTIONS, autoFixAgentRules, buildAgentRulesEmbedCode, convertAgentRules, detectAgentRulesFormat, lintAgentRules, parseFrontmatter, type AgentRulesClaudeMode, type AgentRulesMdcOptions, type AgentRulesSourceFormat, type AgentRulesTargetId } from "@/lib/tools/agent-rules-converter"
+import { copyTextToClipboard } from "@/lib/clipboard"
+import { AGENT_RULES_EXAMPLES, AGENT_RULES_SOURCE_FORMATS, AGENT_RULES_TARGET_TABS, DEFAULT_MDC_OPTIONS, autoFixAgentRules, buildAgentRulesEmbedCode, buildAgentRulesLintReportMarkdown, convertAgentRules, detectAgentRulesFormat, lintAgentRules, parseFrontmatter, type AgentRulesClaudeMode, type AgentRulesMdcOptions, type AgentRulesSourceFormat, type AgentRulesTargetId } from "@/lib/tools/agent-rules-converter"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { cn } from "@/lib/utils"
+import { TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection, useUrlSearchParam } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildAgentRulesEmbedCode()
 const MODES = [{ id: "convert", label: "Convert & Sync" }, { id: "lint", label: "Lint & Auto-Fix" }] as const
@@ -21,7 +23,9 @@ const SOURCE_LABEL = (id: AgentRulesSourceFormat) => AGENT_RULES_SOURCE_FORMATS.
 const fmHead = (s: string) => { const n = s.replace(/\r\n/g, "\n"); const end = n.startsWith("---\n") ? n.indexOf("\n---", 3) : -1; return end > 0 ? n.slice(0, end + 4) : "" }
 
 export function AgentRulesConverterWorkbench() {
-  const [mode, setMode] = useState<"convert" | "lint">("convert")
+  const [modeOverride, setMode] = useState<"convert" | "lint" | null>(null)
+  const urlMode = useUrlSearchParam("mode")
+  const mode = modeOverride ?? (urlMode === "lint" ? "lint" : "convert")
   const [sourceText, setSourceText] = useState<string>(AGENT_RULES_EXAMPLES[0].content)
   const [activeExampleId, setActiveExampleId] = useState<string | null>(AGENT_RULES_EXAMPLES[0].id)
   const [sourceOverride, setSourceOverride] = useState<AgentRulesSourceFormat | "auto">("auto")
@@ -30,7 +34,7 @@ export function AgentRulesConverterWorkbench() {
   const [claudeMode, setClaudeMode] = useState<AgentRulesClaudeMode>("full")
   const [bundleView, setBundleView] = useState<(typeof BUNDLE_VIEWS)[number]["id"]>("all")
   const [mdcOptions, setMdcOptions] = useState<AgentRulesMdcOptions>(DEFAULT_MDC_OPTIONS)
-  const [fixedState, setFixedState] = useTransientState<"fixed">(2000)
+  const [uiState, setUiState] = useTransientState<"fixed" | "copied">(2000)
 
   const autoDetected = useMemo(() => detectAgentRulesFormat(sourceText, uploadedFilename), [sourceText, uploadedFilename])
   const detectedFormat = sourceOverride === "auto" ? autoDetected : sourceOverride
@@ -49,13 +53,18 @@ export function AgentRulesConverterWorkbench() {
       : DEFAULT_MDC_OPTIONS)
   }
 
-  function handleAutoFix() { setSourceText(autoFixAgentRules(sourceText, detectedFormat, mdcOptions)); setActiveExampleId(null); setFixedState("fixed") }
+  function handleAutoFix() { setSourceText(autoFixAgentRules(sourceText, detectedFormat, mdcOptions)); setActiveExampleId(null); setUiState("fixed") }
+  function handleCopyReport() { void copyTextToClipboard(buildAgentRulesLintReportMarkdown(lint, SOURCE_LABEL(detectedFormat))).then(() => setUiState("copied")).catch(() => {}) }
 
   return (
     <ToolWorkbenchSection
       ariaLabel="Agent rules converter and portability linter workbench"
       mode={mode} onModeChange={(v) => { if (v === "convert" || v === "lint") setMode(v) }} modeAriaLabel="Agent rules tool mode" modes={MODES}
-      headerRight={<Badge variant={lint.score >= 80 ? "secondary" : lint.score >= 55 ? "outline" : "destructive"} className="font-mono text-xs tabular-nums" data-testid="rules-health-badge">Grade {lint.grade} · {lint.score}/100</Badge>}
+      headerRight={
+        <button type="button" onClick={() => setMode("lint")} data-testid="rules-health-badge" className={cn(badgeVariants({ variant: lint.score >= 80 ? "secondary" : lint.score >= 55 ? "outline" : "destructive" }), "h-6 cursor-pointer px-2.5 font-mono text-xs tabular-nums hover:opacity-85")}>
+          Grade {lint.grade} · {lint.score}/100{" "}<span className="sr-only">(open lint report)</span>
+        </button>
+      }
     >
       <div className={TOOL_SPLIT_CLASS}>
         <ToolTextInputCard
@@ -113,7 +122,7 @@ export function AgentRulesConverterWorkbench() {
                     ))}
                   </div>
                 ) : null}
-                <ToolSecretBanner secretCount={lint.secretCount} actionLabel="Scrub to ${ENV_VAR}" onAction={handleAutoFix} actionTestId="rules-autofix-btn" bannerTestId="rules-secret-banner" done={fixedState === "fixed"} doneText="Issues auto-fixed locally." />
+                <ToolSecretBanner secretCount={lint.secretCount} actionLabel="Scrub to ${ENV_VAR}" onAction={handleAutoFix} actionTestId="rules-autofix-btn" bannerTestId="rules-secret-banner" done={uiState === "fixed"} doneText="Issues auto-fixed locally." />
               </>
             }
             bridge={<><span>Running Claude Code, Codex, and Cursor on the same repo? Coordinate them live in one Alook room.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Connect local agents free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}
@@ -123,8 +132,15 @@ export function AgentRulesConverterWorkbench() {
           <ToolAuditScoreCard
             score={lint.score} grade={lint.grade} scoreLabel="/ 100 portability score" progressLabel="Agent rules portability score" summary={lint.summary}
             metaText={`${pluralize(lint.lineCount, "line")} · est. ${lint.estimatedTokens.toLocaleString("en-US")} tokens`} checks={lint.checks}
-            emptyHint="Paste a CLAUDE.md, AGENTS.md, .cursorrules, or .mdc file on the left to run all 6 cross-tool portability checks."
-            action={lint.canAutoFix ? <Button type="button" size="sm" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={handleAutoFix} data-testid="rules-lint-autofix-btn"><Shield className="size-3.5" aria-hidden="true" />Auto-Fix issues</Button> : fixedState === "fixed" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />Auto-fixed</Badge> : null}
+            emptyHint="Paste a CLAUDE.md, AGENTS.md, .cursorrules, or .mdc file in the input editor to run all 8 static health checks."
+            action={
+              <>
+                <Button type="button" variant="outline" size="sm" className="gap-1.5 px-2.5 text-xs" disabled={lint.checks.length === 0} onClick={handleCopyReport} data-testid="rules-copy-report-btn">
+                  {uiState === "copied" ? <><Check className="size-3.5" aria-hidden="true" />Copied report</> : <><Copy className="size-3.5" aria-hidden="true" />Copy report</>}
+                </Button>
+                {lint.canAutoFix ? <Button type="button" size="sm" className="gap-1.5 px-2.5 text-xs" onClick={handleAutoFix} data-testid="rules-lint-autofix-btn"><Shield className="size-3.5" aria-hidden="true" />Auto-Fix</Button> : uiState === "fixed" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />Auto-fixed</Badge> : null}
+              </>
+            }
             footer={lint.lineCount > 150 ? <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/15 px-4 py-2.5 text-xs text-muted-foreground sm:px-5"><span>Over 150 lines? Check how much prompt headroom your rules consume.</span><Link href="/tools/claude-context-window-calculator" className="font-medium text-foreground underline underline-offset-4 hover:opacity-75">Open Context Calculator</Link></div> : undefined}
           />
         )}
