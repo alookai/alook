@@ -370,9 +370,11 @@ export async function runChannelInteractionProbes({
           await settleFrames(page, 2)
         }
       }
+      const threadMsgSel = `${panelSel} [data-msg-id]`
       await page.locator(triggerSel).click()
       await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
-      await settleFrames(page, 3)
+      await page.locator(threadMsgSel).first().waitFor({ state: 'visible', timeout: 10000 })
+      await settleFrames(page, 4)
       await ensureThreadPanelClosed()
 
       const { analysis } = await withAlookCdpTrace(
@@ -382,6 +384,7 @@ export async function runChannelInteractionProbes({
         async ({ sampleDomNodes }) => {
           await page.locator(triggerSel).click()
           await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
+          await page.locator(threadMsgSel).first().waitFor({ state: 'visible', timeout: 10000 })
           await settleFrames(page, 3)
           await sampleDomNodes()
           await page.locator(closeSel).click()
