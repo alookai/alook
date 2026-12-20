@@ -41,8 +41,46 @@ const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .preview [data-slot="inbox-card-messages"]',
 ] as const
 
+// Monotonic ratchet of pre-existing CSS transition rules whose same-stylesheet prefers-reduced-motion
+// override loses cascade specificity, !important, source order, or media constraints. Keep sorted; only shrink.
+const LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS = [
+  "src/app/globals.css :: .markdown a.platform-link-badge",
+  'src/components/brand/technostalgia-community.css :: .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled])',
+  'src/components/brand/technostalgia-community.css :: .alook-tn button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
+  'src/components/brand/technostalgia-community.css :: .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-slot="button"]',
+  'src/components/brand/technostalgia-community.css :: .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
+  'src/components/brand/technostalgia-community.css :: [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-slot="button"]',
+  'src/components/brand/technostalgia-community.css :: [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
+  'src/components/brand/technostalgia.css :: .alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])',
+  'src/components/brand/technostalgia.css :: .alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])',
+  'src/components/brand/technostalgia.css :: .alook-tn [data-slot="tabs-trigger"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-2"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-3"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="1"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="2"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="3"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-1"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-2"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-3"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="1"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="2"]',
+  'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="3"]',
+  "src/components/community/shell/quick-switcher-dialog.module.css :: .surface[data-ending-style]",
+  "src/components/community/shell/quick-switcher-dialog.module.css :: .surface[data-ending-style][data-swipe-direction]",
+  "src/components/home/landing-page.module.css :: .nav nav a",
+  'src/components/home/landing-shell-motion.module.css :: .botMenu[data-visible="true"]',
+  'src/components/home/landing-shell-motion.module.css :: .inviteSurface[data-open="true"]',
+  'src/components/home/landing-shell-motion.module.css :: .messageSlot[data-visible="true"]',
+  'src/components/home/landing-shell-motion.module.css :: .sheetSurface[data-open="true"]',
+  'src/components/home/landing-shell-motion.module.css :: .stateLayer[data-visible="true"]',
+  "src/components/home/landing-use-cases.module.css :: :global(.alook-tn) .section :is(button, a).keycap[data-variant]",
+] as const
+
 type Specificity = readonly [number, number, number]
 type Combinator = " " | ">" | "+" | "~"
+type BaseMotionKind = "animation" | "animation-duration" | "transition" | "transition-duration"
+type OverrideKind = BaseMotionKind | "display-none"
 
 interface ParsedCssRule { selectors: string[]; mediaStack: string[]; declarations: CssDeclaration[]; order: number }
 interface ParsedCompound {
@@ -61,7 +99,8 @@ interface ReducedMotionOverride {
   specificity: Specificity
   important: boolean
   order: number
-  kind: "animation" | "display-none"
+  kind: OverrideKind
+  normalizedValue: string
   constraintSets: Set<string>[]
 }
 interface AnimatedRuleEntry {
@@ -70,6 +109,8 @@ interface AnimatedRuleEntry {
   specificity: Specificity
   important: boolean
   order: number
+  kind: BaseMotionKind
+  normalizedValue: string
   hasDisplay: boolean
   hasImportantDisplay: boolean
   mediaConstraints: Set<string>
@@ -401,6 +442,8 @@ function isZeroOrInstantDuration(value: string): boolean {
   return (match[2]!.toLowerCase() === "s" ? Number(match[1]) * 1000 : Number(match[1])) <= 1
 }
 
+const INACTIVE_MOTION_VALUES = new Set(["none", "initial", "unset", "revert"])
+
 function overrideWinsCascade(override: ReducedMotionOverride, target: AnimatedRuleEntry): boolean {
   const mediaMatches = override.constraintSets.some((reqSet) =>
     [...reqSet].every((constraint) => target.mediaConstraints.has(constraint)),
@@ -419,15 +462,39 @@ function overrideWinsCascade(override: ReducedMotionOverride, target: AnimatedRu
   return specDiff > 0 || (specDiff === 0 && override.order > target.order)
 }
 
+const overrideCompetesWithBase = (ov: OverrideKind, base: BaseMotionKind) =>
+  ov === base || (ov === "animation-duration" && base === "animation") || (ov === "transition-duration" && base === "transition")
+
+const overrideNeutralizesBase = (override: ReducedMotionOverride, target: AnimatedRuleEntry) =>
+  (override.kind === "display-none" || overrideCompetesWithBase(override.kind, target.kind)) && overrideWinsCascade(override, target)
+
+function classifyReducedOverride(prop: string, val: string): OverrideKind | null {
+  if ((prop === "animation" || prop === "animation-name") && (val === "none" || /^alook-reduced-fade-(?:in|out)\b/.test(val))) return "animation"
+  if (prop === "animation-duration" && isZeroOrInstantDuration(val)) return "animation-duration"
+  if (prop === "transition" || prop === "transition-property") return "transition"
+  if (prop === "transition-duration" && isZeroOrInstantDuration(val)) return "transition-duration"
+  return prop === "display" && val === "none" ? "display-none" : null
+}
+
+function classifyBaseMotion(prop: string, val: string): BaseMotionKind | null {
+  if (INACTIVE_MOTION_VALUES.has(val) || isZeroOrInstantDuration(val)) return null
+  if (prop === "animation" || prop === "animation-name") return "animation"
+  if (prop === "animation-duration") return "animation-duration"
+  if (prop === "transition" || prop === "transition-property") return "transition"
+  return prop === "transition-duration" ? "transition-duration" : null
+}
+
 function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   animatedRuleCount: number
+  transitionOverrideCount: number
   uncovered: string[]
+  losingTransitions: string[]
 } {
   const rules: ParsedCssRule[] = []
   walkCssBody(stripCssComments(cssText), [], [], rules, { value: 0 })
 
   const overrides: ReducedMotionOverride[] = []
-  const animatedEntries: AnimatedRuleEntry[] = []
+  const motionEntries: AnimatedRuleEntry[] = []
 
   for (const rule of rules) {
     const { isReduced, isNoPreference, guaranteedConstraints, reducedConstraintOptions } = analyzeMediaStack(rule.mediaStack)
@@ -435,16 +502,9 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
     const hasImportantDisplay = rule.declarations.some((d) => d.property === "display" && d.important)
 
     for (const decl of rule.declarations) {
-      const normalized = decl.value.trim().toLowerCase()
+      const normalized = decl.value.replace(/\s+/g, " ").trim().toLowerCase()
       if (isReduced) {
-        const kind =
-          ((decl.property === "animation" || decl.property === "animation-name")
-            && (normalized === "none" || /^alook-reduced-fade-(?:in|out)\b/.test(normalized)))
-          || (decl.property === "animation-duration" && isZeroOrInstantDuration(normalized))
-            ? "animation"
-            : decl.property === "display" && normalized === "none"
-              ? "display-none"
-              : null
+        const kind = classifyReducedOverride(decl.property, normalized)
         if (kind) {
           for (const sel of rule.selectors) {
             overrides.push({
@@ -453,19 +513,23 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
               important: decl.important,
               order: rule.order,
               kind,
+              normalizedValue: normalized,
               constraintSets: reducedConstraintOptions,
             })
           }
         }
-      } else if (!isNoPreference && (decl.property === "animation" || decl.property === "animation-name")) {
-        if (normalized !== "none" && normalized !== "initial" && normalized !== "unset" && normalized !== "revert") {
+      } else if (!isNoPreference) {
+        const kind = classifyBaseMotion(decl.property, normalized)
+        if (kind) {
           for (const sel of rule.selectors) {
-            animatedEntries.push({
+            motionEntries.push({
               selector: sel.replace(/\s+/g, " ").trim(),
               expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
               specificity: computeSelectorSpecificity(sel),
               important: decl.important,
               order: rule.order,
+              kind,
+              normalizedValue: normalized,
               hasDisplay,
               hasImportantDisplay,
               mediaConstraints: guaranteedConstraints,
@@ -476,55 +540,79 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
     }
   }
 
+  const animatedEntries = motionEntries.filter((e) => e.kind === "animation")
   const uncovered = animatedEntries
     .filter((entry) =>
       !entry.expandedChains.every((targetChain) =>
         overrides.some(
           (ov) =>
-            overrideWinsCascade(ov, entry)
+            overrideNeutralizesBase(ov, entry)
             && ov.expandedChains.some((overrideChain) => chainSubsumes(overrideChain, targetChain)),
         ),
       ),
     )
     .map((entry) => `${fileLabel} :: ${entry.selector}`)
+  const uncoveredSet = new Set(uncovered)
+  const losingTransitionSet = new Set<string>()
+  for (const entry of motionEntries) {
+    const loses = overrides.some(
+      (ov) =>
+        overrideCompetesWithBase(ov.kind, entry.kind)
+        && ov.normalizedValue !== entry.normalizedValue
+        && !overrideWinsCascade(ov, entry)
+        && ov.expandedChains.some((ovChain) =>
+          entry.expandedChains.some((baseChain) => {
+            const narrower = chainSubsumes(ovChain, baseChain) ? baseChain : chainSubsumes(baseChain, ovChain) ? ovChain : null
+            return narrower !== null
+              && !overrides.some((other) => overrideNeutralizesBase(other, entry) && other.expandedChains.some((c) => chainSubsumes(c, narrower)))
+          }),
+        ),
+    )
+    if (loses) (entry.kind.startsWith("animation") ? uncoveredSet : losingTransitionSet).add(`${fileLabel} :: ${entry.selector}`)
+  }
 
-  return { animatedRuleCount: animatedEntries.length, uncovered }
+  return {
+    animatedRuleCount: animatedEntries.length,
+    transitionOverrideCount: overrides.filter((ov) => ov.kind.startsWith("transition")).length,
+    uncovered: [...uncoveredSet],
+    losingTransitions: [...losingTransitionSet],
+  }
+}
+
+function expectMonotonicRatchet(allowlist: readonly string[], actual: string[], newMsg: string, staleMsg: string): void {
+  expect([...allowlist]).toEqual([...allowlist].sort(compareCodePoint))
+  expect(new Set(allowlist).size).toBe(allowlist.length)
+  const actualSet = new Set(actual)
+  const allowlistSet = new Set<string>(allowlist)
+  expect([...actualSet].filter((entry) => !allowlistSet.has(entry)).sort(compareCodePoint), newMsg).toEqual([])
+  expect(allowlist.filter((entry) => !actualSet.has(entry)), staleMsg).toEqual([])
 }
 
 describe("Reduced-motion CSS static contract", () => {
-  it("enforces prefers-reduced-motion coverage across all src/web/src CSS animations with a monotonic legacy ratchet", () => {
-    const sortedAllowlist = [...LEGACY_UNCOVERED_CSS_ANIMATIONS].sort(compareCodePoint)
-    expect([...LEGACY_UNCOVERED_CSS_ANIMATIONS]).toEqual(sortedAllowlist)
-    expect(new Set(LEGACY_UNCOVERED_CSS_ANIMATIONS).size).toBe(LEGACY_UNCOVERED_CSS_ANIMATIONS.length)
-
+  it("enforces prefers-reduced-motion coverage across all src/web/src CSS animations and transitions with monotonic ratchets", () => {
     const cssFiles = listCssFiles(SRC_ROOT)
     expect(cssFiles.length).toBeGreaterThanOrEqual(50)
 
     let totalAnimatedRules = 0
+    let totalTransitionOverrides = 0
     const actualUncovered: string[] = []
+    const actualLosingTransitions: string[] = []
     for (const filePath of cssFiles) {
-      const { animatedRuleCount, uncovered } = collectUncoveredCssAnimations(
-        relFromSrc(filePath),
-        readFileSync(filePath, "utf8"),
-      )
-      totalAnimatedRules += animatedRuleCount
-      actualUncovered.push(...uncovered)
+      const res = collectUncoveredCssAnimations(relFromSrc(filePath), readFileSync(filePath, "utf8"))
+      totalAnimatedRules += res.animatedRuleCount
+      totalTransitionOverrides += res.transitionOverrideCount
+      actualUncovered.push(...res.uncovered)
+      actualLosingTransitions.push(...res.losingTransitions)
     }
     expect(totalAnimatedRules).toBeGreaterThanOrEqual(80)
+    expect(totalTransitionOverrides).toBeGreaterThanOrEqual(30)
 
-    const actualSet = new Set(actualUncovered)
-    const allowlistSet = new Set<string>(LEGACY_UNCOVERED_CSS_ANIMATIONS)
-    const newViolations = [...actualSet].filter((entry) => !allowlistSet.has(entry)).sort(compareCodePoint)
-    const staleAllowlistEntries = LEGACY_UNCOVERED_CSS_ANIMATIONS.filter((entry) => !actualSet.has(entry))
-
-    expect(
-      newViolations,
+    expectMonotonicRatchet(LEGACY_UNCOVERED_CSS_ANIMATIONS, actualUncovered,
       "New CSS animation(s) missing an effective @media (prefers-reduced-motion: reduce) neutralization rule",
-    ).toEqual([])
-    expect(
-      staleAllowlistEntries,
-      "Legacy CSS animation(s) were fixed or removed — shrink LEGACY_UNCOVERED_CSS_ANIMATIONS",
-    ).toEqual([])
+      "Legacy CSS animation(s) were fixed or removed — shrink LEGACY_UNCOVERED_CSS_ANIMATIONS")
+    expectMonotonicRatchet(LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS, actualLosingTransitions,
+      "Reduced-motion CSS transition override(s) lose cascade specificity, !important, source order, or media constraints",
+      "Legacy losing CSS transition override(s) were fixed or removed — shrink LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS")
   })
 
   it("catches cascade specificity/order, display:none vs display, #id, combinators, nested :not(:is()), @utility, and @media OR/negation", () => {
@@ -623,5 +711,60 @@ describe("Reduced-motion CSS static contract", () => {
       `,
     )
     expect(syntheticGood.uncovered).toEqual([])
+  })
+
+  it("catches :where(...) and transition/animation reduced-motion cascade losses (PR #2398 R1 regression)", () => {
+    const css = readFileSync(TECHNOSTALGIA_COMMUNITY_CSS_PATH, "utf8")
+    const reduceIdx = css.lastIndexOf("@media (prefers-reduced-motion: reduce)")
+    const reducedBlock = css.slice(reduceIdx)
+    expect(reducedBlock).toContain(".alook-tn :is(")
+    const label = "src/components/brand/technostalgia-community.css"
+    const r1Targets = [
+      `${label} :: .alook-tn [data-slot="switch-thumb"]`,
+      `${label} :: .alook-tn [data-shell]`,
+      `${label} :: .alook-tn :is([data-slot="radio-group-item"], [data-slot="checkbox"])`,
+    ]
+    const baseline = collectUncoveredCssAnimations(label, css)
+    for (const t of r1Targets) expect(baseline.losingTransitions).not.toContain(t)
+    const pr2398R1 = collectUncoveredCssAnimations(label, css.slice(0, reduceIdx) + reducedBlock.replace(".alook-tn :is(", ".alook-tn :where("))
+    for (const t of r1Targets) expect(pr2398R1.losingTransitions).toContain(t)
+
+    const bad = collectUncoveredCssAnimations("bad.css", `
+      @media (prefers-reduced-motion: reduce) { .early { transition: none; } }
+      .early { transition: opacity 150ms ease; } .chip { transition: color 120ms ease; }
+      .scope [data-slot="thumb"] { transition: transform 150ms ease; } .btn { transition: transform 150ms ease; }
+      .imp { transition: transform 150ms ease !important; } .vp { transition: transform 150ms ease; }
+      .dur { transition: transform 200ms ease; } .dur:active { transition-duration: 90ms; }
+      .ps .pt { transition-property: transform; }
+      .pulse { animation: pulse 1s infinite; } .card .spin { animation: spin 1s infinite; }
+      .da { animation: spin 1s infinite; } .da.fast { animation-duration: 300ms; }
+      @media (prefers-reduced-motion: reduce) {
+        .scope :where([data-slot="thumb"]) { transition: none; }
+        :where(.chip), :where(.card .btn), .imp { transition: none; }
+        .dur { transition-duration: 0ms; } .pt { transition-property: none; }
+        :where(.pulse), .card :where(.spin) { animation: none; } .da { animation-duration: 0.01ms; }
+      }
+      @media (max-width: 639px) and (prefers-reduced-motion: reduce) { .vp { transition: none; } }
+    `)
+    expect(bad.losingTransitions).toEqual([
+      "bad.css :: .early", "bad.css :: .chip", 'bad.css :: .scope [data-slot="thumb"]', "bad.css :: .btn",
+      "bad.css :: .imp", "bad.css :: .vp", "bad.css :: .dur:active", "bad.css :: .ps .pt",
+    ])
+    expect(bad.uncovered).toEqual(["bad.css :: .pulse", "bad.css :: .card .spin", "bad.css :: .da.fast"])
+
+    const good = collectUncoveredCssAnimations("good.css", `
+      .scope [data-slot="thumb"], .scope .btn { transition: transform 150ms ease; }
+      .send { transition: width 200ms ease; } .send:enabled { transition: width 260ms ease; } .send:enabled:active { transition-duration: 90ms; }
+      .inst { transition: transform 150ms ease, opacity 120ms ease; } .inst[data-instant="true"] { transition: opacity 120ms ease; }
+      .pt { transition-property: transform; } .fade { transition: opacity 150ms ease, transform 200ms ease; }
+      @media (prefers-reduced-motion: no-preference) { .opt { transition: transform 150ms ease; } }
+      @media (prefers-reduced-motion: reduce) {
+        .scope :is([data-slot="thumb"], [data-slot="check"]) { transition: none; }
+        .btn { transition: none !important; } .send, .send:enabled { transition: none; }
+        .inst { transition: opacity 120ms ease; } .pt { transition-property: none; } .fade { transition: opacity 120ms ease-out; }
+      }
+    `)
+    expect(good.losingTransitions).toEqual([])
+    expect(good.uncovered).toEqual([])
   })
 })
