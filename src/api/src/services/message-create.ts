@@ -81,12 +81,14 @@ async function hydrateStoredAttachments(
   })
 }
 
+export const CLIENT_NONCE_CONFLICT_ERROR = "clientNonce already used in another channel"
+
 export async function getCommunityMessageReplay(params: {
   db: Database
   authorId: string
   channelId: string
   clientNonce?: string
-}): Promise<Extract<ApiCreateMessageResult, { ok: true }> | null> {
+}): Promise<ApiCreateMessageResult | null> {
   if (params.clientNonce === undefined) return null
   const existing = await withD1Retry(
     () =>
@@ -97,7 +99,10 @@ export async function getCommunityMessageReplay(params: {
       ),
     { route: "message-handler:nonce-precheck" },
   )
-  if (!existing || existing.channelId !== params.channelId) return null
+  if (!existing) return null
+  if (existing.channelId !== params.channelId) {
+    return { ok: false, status: 409, error: CLIENT_NONCE_CONFLICT_ERROR }
+  }
   return {
     ok: true,
     row: existing,

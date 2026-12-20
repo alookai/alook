@@ -418,6 +418,9 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     const isVerifiedLocalDispatch =
       Boolean(machine) && parsed.data.localDispatched === true && localMachineHeader === machine!.id
 
+    if (replay && !replay.ok) return c.json({ error: replay.error }, replay.status)
+    if (priorTurnReplay && !priorTurnReplay.ok) return c.json({ error: priorTurnReplay.error }, priorTurnReplay.status)
+
     if (
       (replay && (thread.status !== "failed" || isVerifiedLocalDispatch))
       || (isVerifiedLocalDispatch && (priorTurnReplay || (Boolean(parsed.data.turnId) && thread.lastSettledTurnId === parsed.data.turnId)))
@@ -519,6 +522,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           }),
           queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
         ])
+        if (completedTurn && !completedTurn.ok) return c.json({ error: completedTurn.error }, completedTurn.status)
         if (completedTurn || refreshed?.lastSettledTurnId === turnId || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
           const clearedMessageIds = await clearRetryMessages(msgResult.row.seq, turnId)
           return c.json(

@@ -61,6 +61,7 @@ export async function readCommunityResourceBundle(
       threadIds: readonly string[]
       onUnreadThreadIds: (ids: Set<string>) => void
     }
+    allowMissingMessages?: boolean
     alwaysHideNonFriendBots?: boolean
   },
 ): Promise<CommunityResourceBundle> {
@@ -279,7 +280,7 @@ export async function readCommunityResourceBundle(
   }
 
   const messageRowIds = new Set(messageRows.map((row) => row.id))
-  if (input.messageIds?.some((id) => !messageRowIds.has(id))) {
+  if (!input.allowMissingMessages && input.messageIds?.some((id) => !messageRowIds.has(id))) {
     throw new Error("Requested message resource missing from scope")
   }
   const messageReplyIds = messageRows.flatMap((row) => (row.replyToId ? [row.replyToId] : []))

@@ -6,6 +6,7 @@ import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToUsers } from "./fanout"
 import {
+  CLIENT_NONCE_CONFLICT_ERROR,
   createCommunityMessage,
   getCommunityMessageReplay,
 } from "./message-create"
@@ -259,6 +260,7 @@ export async function handleBotSend(
   const formatReplayResponse = async (
     replay: NonNullable<Awaited<ReturnType<typeof getCommunityMessageReplay>>>,
   ) => {
+    if (!replay.ok) return Response.json({ error: replay.error }, { status: replay.status })
     if (target.kind === "forum") {
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return Response.json({ error: created.error }, { status: created.status })
@@ -350,13 +352,17 @@ export async function handleBotSend(
       currentLatestSeq = preflight.latestSeq
       readState = preflight.readState
       replyTargetRow = preflight.replyTarget
-      if (preflight.replayRow && preflight.replayRow.channelId === channelId) {
-        const storedAtts = await queries.communityAttachment.listByMessageIds(db, [preflight.replayRow.id])
-        initialReplay = {
-          ok: true,
-          row: preflight.replayRow,
-          attachments: storedAtts.map((a) => ({ id: a.id, filename: a.filename, url: "", contentType: a.contentType, size: a.size, width: a.width, height: a.height })),
-          deduped: true,
+      if (preflight.replayRow) {
+        if (preflight.replayRow.channelId !== channelId) {
+          initialReplay = { ok: false, status: 409, error: CLIENT_NONCE_CONFLICT_ERROR }
+        } else {
+          const storedAtts = await queries.communityAttachment.listByMessageIds(db, [preflight.replayRow.id])
+          initialReplay = {
+            ok: true,
+            row: preflight.replayRow,
+            attachments: storedAtts.map((a) => ({ id: a.id, filename: a.filename, url: "", contentType: a.contentType, size: a.size, width: a.width, height: a.height })),
+            deduped: true,
+          }
         }
       }
     } else {
@@ -471,7 +477,7 @@ export async function handleBotSend(
   if (target.kind === "forum") {
     const created = await createForumOpener(target.serverId, latestSeq, true)
     if (!created.ok) {
-      if (requireAlignment && created.status === 409) {
+      if (requireAlignment && created.status === 409 && created.error === "seq_conflict") {
         const freshLatestSeq = await withD1Retry(
           () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
           { route: "community/messages:forum-fresh-latest-seq" },
@@ -606,7 +612,7 @@ export async function handleBotSend(
     ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
   })
   if (!result.ok) {
-    if (requireAlignment && result.status === 409) {
+    if (requireAlignment && result.status === 409 && result.error === "seq_conflict") {
       const freshLatestSeq = await withD1Retry(
         () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
         { route: "community/messages:fresh-latest-seq" },

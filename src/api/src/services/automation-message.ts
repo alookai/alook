@@ -117,6 +117,7 @@ async function dispatchAutomationMessage(
     clientNonce: nonce,
   })
   if (replay) {
+    if (!replay.ok) return Response.json({ error: replay.error }, { status: replay.status })
     if (isBot && target.kind === "forum") return createForumReply(target, false)
     return Response.json({ state: "sent", seq: `#${replay.row.seq}`, deduped: true }, { status: 200 })
   }

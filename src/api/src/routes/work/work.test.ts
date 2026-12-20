@@ -498,6 +498,17 @@ describe("Hono /api/work/* routes", () => {
     expect(mocks.startWorkTurn).not.toHaveBeenCalled()
     expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
 
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      error: "clientNonce already used in another channel",
+    })
+    const crossNonceRes = await postWork("/api/work/threads/wt-1/send", { content: "hi", clientNonce: "cn-other" })
+    expect(crossNonceRes.status).toBe(409)
+    expect(await crossNonceRes.json()).toEqual({ error: "clientNonce already used in another channel" })
+    expect(mocks.startWorkTurn).not.toHaveBeenCalled()
+    expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
+
     mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "running", activeTurnId: "t-busy" })
     mocks.getCommunityMessageReplay.mockResolvedValueOnce(null)
     expect((await postWork("/api/work/threads/wt-1/send", { content: "busy", clientNonce: "cn-2" })).status).toBe(409)

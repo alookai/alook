@@ -237,6 +237,7 @@ export async function handleHumanSend(
   if (replay) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
+    if (!replay.ok) return Response.json({ error: replay.error }, { status: replay.status })
     return humanMessageConfirmation(
       db,
       contract,

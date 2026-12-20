@@ -533,6 +533,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           messageIds: parentMessageIds,
           serverIds: [serverId],
           prefetchedChannels,
+          allowMissingMessages: true,
           sidebarHydration: {
             serverId,
             threadIds,
@@ -549,6 +550,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
             messageIds: parentMessageIds,
             serverIds: [serverId],
             prefetchedChannels,
+            allowMissingMessages: true,
           }),
           withD1Retry(
             () =>
@@ -564,13 +566,41 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         rawResources = legacyResources
         unreadIds = new Set(unreadRows.map((row) => row.channelId))
       }
-      const resources = {
-        ...rawResources,
-        channels: rawResources.channels.map((channel) => {
-          const pinnedAt = pinnedById.get(channel.id)
-          return channel.type === "thread" && pinnedAt ? { ...channel, pinnedAt } : channel
-        }),
+      const hydratedChannels = rawResources.channels.map((channel) => {
+        const pinnedAt = pinnedById.get(channel.id)
+        return channel.type === "thread" && pinnedAt ? { ...channel, pinnedAt } : channel
+      })
+      const channelById = new Map(hydratedChannels.map((c) => [c.id, c] as const))
+      const msgChannelById = new Map(rawResources.messages.map((m) => [m.id, m.channelId] as const))
+      const notifyIds = new Set(
+        rawResources.memberships
+          .filter((m) => m.userId === rawResources.viewerId && m.relation === "notify")
+          .map((m) => m.channelId),
+      )
+      const isConsistent = (row: (typeof rows)[number]) => {
+        const ch = channelById.get(row.id)
+        return Boolean(
+          ch && ch.type === "thread" && ch.serverId === serverId && row.serverId === serverId
+          && ch.parentChannelId === row.parentChannelId && ch.parentMessageId === row.parentMessageId
+          && row.parentMessageId && msgChannelById.get(row.parentMessageId) === row.parentChannelId
+          && (row.pinnedAt || notifyIds.has(row.id)),
+        )
       }
+      const consistentIds = new Set(rows.filter(isConsistent).map((r) => r.id))
+      const consistentCanonical = combinedCanonical.filter((r) => consistentIds.has(r.id))
+      const consistentRetained = retainedRow && consistentIds.has(retainedRow.id) ? retainedRow : null
+      const retainedDisposition =
+        projection.retainedDisposition === "eligible" && !consistentRetained
+          ? "genuine-negative"
+          : projection.retainedDisposition
+      const droppedIds = new Set(threadIds.filter((id) => !consistentIds.has(id)))
+      const resources = droppedIds.size > 0
+        ? {
+            ...rawResources,
+            channels: hydratedChannels.filter((c) => !droppedIds.has(c.id)),
+            memberships: rawResources.memberships.filter((m) => !droppedIds.has(m.channelId)),
+          }
+        : { ...rawResources, channels: hydratedChannels }
       const projectChannel = (channel: (typeof rows)[number]) =>
         StrippedForumSidebarChannelSummarySchema.parse({
           ...channel,
@@ -599,8 +629,8 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           || compareAsciiSqliteBinary(b.id, a.id)
         )
       }
-      const canonicalChannels = combinedCanonical.map(projectChannel).sort(sortSidebarSummaries)
-      const retainedChannel = retainedRow ? projectChannel(retainedRow) : null
+      const canonicalChannels = consistentCanonical.map(projectChannel).sort(sortSidebarSummaries)
+      const retainedChannel = consistentRetained ? projectChannel(consistentRetained) : null
       let channels = canonicalChannels
       if (
         retainedChannel?.parentChannelId
@@ -628,7 +658,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           channels,
           canonicalChannels,
           retainedChannel,
-          retainedDisposition: projection.retainedDisposition,
+          retainedDisposition,
           serverNow,
         }),
         200,
