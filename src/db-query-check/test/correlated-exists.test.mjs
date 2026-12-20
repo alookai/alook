@@ -39,6 +39,29 @@ function createSyntheticDb(t) {
   return db
 }
 
+function assertSemiJoinRisk(db, sql, params, correlated, extra = {}) {
+  const result = analyzeQuery(db, sql, params)
+  assert.equal(result.error, undefined)
+  assert.equal(result.correlatedExistsRisks.length, 1)
+  assert.equal(
+    result.correlatedExistsRisks[0].kind,
+    correlated ? 'correlated-exists-semijoin-in-scan' : 'uncorrelated-exists-semijoin-in-scan',
+  )
+  assert.equal(result.correlatedExistsRisks[0].zeroTolerance, !correlated)
+  if (extra.table !== undefined) assert.equal(result.correlatedExistsRisks[0].table, extra.table)
+  return result
+}
+
+const assertCorrelatedSemiJoin = (db, sql, params, extra) => assertSemiJoinRisk(db, sql, params, true, extra)
+const assertUncorrelatedSemiJoin = (db, sql, params, extra) => assertSemiJoinRisk(db, sql, params, false, extra)
+
+function assertNoExistsRisk(db, sql, params) {
+  const result = analyzeQuery(db, sql, params)
+  assert.equal(result.error, undefined)
+  assert.deepEqual(result.correlatedExistsRisks, [])
+  return result
+}
+
 test('flags correlated EXISTS inside range, aggregate, CTE, UNION/INTERSECT/EXCEPT, and IsTrue filters while passing bounded and PK lookups', t => {
   const db = createSyntheticDb(t)
 
@@ -271,7 +294,7 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
   assert.deepEqual(uncorr.correlatedExistsRisks[0].subqueryTables, ['member'])
 
   // 1b. Uncorrelated SeekRowid semi-join EXISTS inside outer non-unique scan -> zero-tolerance
-  const uncorrRowid = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT it.id, t2.label
      FROM item it
@@ -281,10 +304,6 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      LIMIT 20`,
     ['r1', 42],
   )
-  assert.equal(uncorrRowid.error, undefined)
-  assert.equal(uncorrRowid.correlatedExistsRisks.length, 1)
-  assert.equal(uncorrRowid.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(uncorrRowid.correlatedExistsRisks[0].zeroTolerance, true)
 
   // 2. Correlated semi-join EXISTS inside outer non-unique scan: WITH LIMIT and WITHOUT LIMIT
   const corrWithLimitSql = `
@@ -302,7 +321,7 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
   assert.equal(corrWithLimit.correlatedExistsRisks[0].table, 'entry')
   assert.deepEqual(corrWithLimit.correlatedExistsRisks[0].subqueryTables, ['flag'])
 
-  const corrNoLimit = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -311,13 +330,9 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      ORDER BY e.seq DESC`,
     ['r1', 'a1'],
   )
-  assert.equal(corrNoLimit.error, undefined)
-  assert.equal(corrNoLimit.correlatedExistsRisks.length, 1)
-  assert.equal(corrNoLimit.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrNoLimit.correlatedExistsRisks[0].zeroTolerance, false)
 
   // 2b. Correlated SeekRowid semi-join EXISTS
-  const corrRowid = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT it.id FROM item it
      WHERE it.room_id = ?
@@ -325,10 +340,6 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      LIMIT 20`,
     ['r1'],
   )
-  assert.equal(corrRowid.error, undefined)
-  assert.equal(corrRowid.correlatedExistsRisks.length, 1)
-  assert.equal(corrRowid.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrRowid.correlatedExistsRisks[0].zeroTolerance, false)
 
   // 3. Zero-tolerance vs ratchet enforcement in buildReport
   const tempRoot = mkdtempSync(join(tmpdir(), 'db-query-semijoin-ratchet-'))
@@ -397,7 +408,7 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
 
   // 4. False-positive guards
   // 4a. Caller-first INNER JOIN (fixed PR #2039 pattern)
-  const callerFirst = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT m.user_id, p.label
      FROM member cm
@@ -407,22 +418,18 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      LIMIT 1001`,
     ['o1', 'u1'],
   )
-  assert.equal(callerFirst.error, undefined)
-  assert.deepEqual(callerFirst.correlatedExistsRisks, [])
 
   // 4b. Unique outer point lookup + EXISTS
-  const uniqueOuter = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT e.id FROM entry e
      WHERE e.id = ?
        AND EXISTS (SELECT 1 FROM flag f WHERE f.entry_id = e.id AND f.actor_id = ?)`,
     ['e1', 'a1'],
   )
-  assert.equal(uniqueOuter.error, undefined)
-  assert.deepEqual(uniqueOuter.correlatedExistsRisks, [])
 
   // 4c. Regular INNER JOIN (not EXISTS)
-  const regularInnerJoin = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT e.id FROM entry e
      INNER JOIN flag f ON f.entry_id = e.id AND f.actor_id = ?
@@ -430,8 +437,6 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      ORDER BY e.seq DESC LIMIT 50`,
     ['a1', 'r1'],
   )
-  assert.equal(regularInnerJoin.error, undefined)
-  assert.deepEqual(regularInnerJoin.correlatedExistsRisks, [])
 
   // 4d. Shared-index INNER JOIN + EXISTS: only the EXISTS is flagged (no false positive on INNER JOIN)
   const sharedIndexJoinAndExists = analyzeQuery(
@@ -450,7 +455,7 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
   assert.equal(sharedIndexJoinAndExists.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
 
   // 4e. Hoisted EXISTS executed once outside the outer scan loop
-  const hoistedExists = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT m.user_id FROM member m
      WHERE m.org_id = ?
@@ -458,8 +463,6 @@ test('detects flattened semi-join EXISTS inside outer scans: zero-tolerance for 
      LIMIT 1001`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(hoistedExists.error, undefined)
-  assert.deepEqual(hoistedExists.correlatedExistsRisks, [])
 
   // 4f. Both subroutine EXISTS (unbounded) and flattened EXISTS in the same query -> 2 distinct hits, zero double-counting
   const dualExists = analyzeQuery(
@@ -507,7 +510,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
   `)
 
   // P1-1: WHERE outer.deleted_at IS NULL must not poison registers and downgrade zero-tolerance uncorrelated EXISTS
-  const isNullUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -517,13 +520,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(isNullUncorr.error, undefined)
-  assert.equal(isNullUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(isNullUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(isNullUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // P1-2: Uncorrelated EXISTS with index-column predicate before DeferredSeek table-column predicate stays zero-tolerance
-  const deferredUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -533,13 +532,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'a1', 'e0', 'pin'],
   )
-  assert.equal(deferredUncorr.error, undefined)
-  assert.equal(deferredUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(deferredUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(deferredUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // P1-3: Flattened EXISTS nested inside an inner uniqueExact join (nullable UNIQUE with IsNull guard -> emits Next)
-  const nestedInUniqueExact = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -549,13 +544,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 'a1'],
   )
-  assert.equal(nestedInUniqueExact.error, undefined)
-  assert.equal(nestedInUniqueExact.correlatedExistsRisks.length, 1)
-  assert.equal(nestedInUniqueExact.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(nestedInUniqueExact.correlatedExistsRisks[0].zeroTolerance, false)
 
   // P1-4a: Flattened EXISTS inside a MATERIALIZED CTE (wrapped in Once)
-  const materializedCteExists = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `WITH scoped AS MATERIALIZED (
        SELECT m.user_id, p.label
@@ -567,13 +558,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      SELECT user_id FROM scoped LIMIT 50`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(materializedCteExists.error, undefined)
-  assert.equal(materializedCteExists.correlatedExistsRisks.length, 1)
-  assert.equal(materializedCteExists.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(materializedCteExists.correlatedExistsRisks[0].zeroTolerance, true)
 
   // P1-4b: Flattened EXISTS inside a LIST SUBQUERY (IN (SELECT ...))
-  const listSubqueryExists = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT p.user_id
      FROM profile p
@@ -586,13 +573,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      )`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(listSubqueryExists.error, undefined)
-  assert.equal(listSubqueryExists.correlatedExistsRisks.length, 1)
-  assert.equal(listSubqueryExists.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(listSubqueryExists.correlatedExistsRisks[0].zeroTolerance, true)
 
   // P1-5a: Correlated upper-bound range seek inside EXISTS (IdxGE carries outer e.seq) -> correlated, NOT zero-tolerance
-  const corrUpperRange = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -600,13 +583,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM entry e2 WHERE e2.room_id = ? AND e2.seq < e.seq)`,
     ['r1', 'r1'],
   )
-  assert.equal(corrUpperRange.error, undefined)
-  assert.equal(corrUpperRange.correlatedExistsRisks.length, 1)
-  assert.equal(corrUpperRange.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrUpperRange.correlatedExistsRisks[0].zeroTolerance, false)
 
   // P1-5b: Correlated OR residual predicate inside EXISTS -> correlated, NOT zero-tolerance
-  const corrOrPredicate = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -614,13 +593,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM flag f WHERE f.actor_id = ? AND (f.entry_id = e.id OR f.kind = 'global'))`,
     ['r1', 'a1'],
   )
-  assert.equal(corrOrPredicate.error, undefined)
-  assert.equal(corrOrPredicate.correlatedExistsRisks.length, 1)
-  assert.equal(corrOrPredicate.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrOrPredicate.correlatedExistsRisks[0].zeroTolerance, false)
 
   // P1-5c: Correlated AggFinal CTE column -> correlated, NOT zero-tolerance
-  const corrAggFinal = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH g AS (
        SELECT room_id, COUNT(*) AS cnt FROM entry WHERE room_id = ? GROUP BY room_id, seq
@@ -630,13 +605,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      WHERE EXISTS (SELECT 1 FROM target t WHERE t.id = g.cnt)`,
     ['r1'],
   )
-  assert.equal(corrAggFinal.error, undefined)
-  assert.equal(corrAggFinal.correlatedExistsRisks.length, 1)
-  assert.equal(corrAggFinal.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrAggFinal.correlatedExistsRisks[0].zeroTolerance, false)
 
   // P2-4: WITHOUT ROWID PRIMARY KEY flattened EXISTS (correlated and uncorrelated)
-  const withoutRowidCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -645,12 +616,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 20`,
     ['r1'],
   )
-  assert.equal(withoutRowidCorr.error, undefined)
-  assert.equal(withoutRowidCorr.correlatedExistsRisks.length, 1)
-  assert.equal(withoutRowidCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(withoutRowidCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const withoutRowidUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -660,10 +627,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 20`,
     ['o1', 'flag'],
   )
-  assert.equal(withoutRowidUncorr.error, undefined)
-  assert.equal(withoutRowidUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(withoutRowidUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(withoutRowidUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R2 P1-1: Correlated scalar subquery containing flattened EXISTS referencing outer CTE AggFinal register
   db.exec(`
@@ -694,7 +657,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
   assert.equal(corrSubqAggFinal.correlatedExistsRisks.some(r => r.zeroTolerance), false)
 
   // R2 P1-2: COALESCE(outer.col, literal) where NotNull jumps directly to probe.addr -> correlated, NOT zero-tolerance
-  const coalesceToProbe = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -702,13 +665,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM kv_any kv WHERE kv.k IS COALESCE(e.deleted_at, 'none'))`,
     ['r1'],
   )
-  assert.equal(coalesceToProbe.error, undefined)
-  assert.equal(coalesceToProbe.correlatedExistsRisks.length, 1)
-  assert.equal(coalesceToProbe.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(coalesceToProbe.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R2 P1-3A: SQLITE_STOREP2 / arithmetic boolean expression inside flattened EXISTS -> correlated, NOT zero-tolerance
-  const storeP2Corr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -720,13 +679,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(storeP2Corr.error, undefined)
-  assert.equal(storeP2Corr.correlatedExistsRisks.length, 1)
-  assert.equal(storeP2Corr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(storeP2Corr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R2 P1-3B: Unique SeekRowid semi-join EXISTS (innerStepAddr === null) with OR outer col -> correlated, NOT zero-tolerance
-  const uniqueOrOuter = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -739,14 +694,10 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 1],
   )
-  assert.equal(uniqueOrOuter.error, undefined)
-  assert.equal(uniqueOrOuter.correlatedExistsRisks.length, 1)
-  assert.equal(uniqueOrOuter.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(uniqueOrOuter.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R2 P1-4: DELETE with LIST SUBQUERY containing both SeekRowid INNER JOIN (target2) and SeekRowid EXISTS (target1)
   // Must align target1 (correlated), NOT misattribute to target2 (uncorrelated)
-  const deleteWithRowidJoinAndExists = analyzeQuery(
+  const deleteWithRowidJoinAndExists = assertCorrelatedSemiJoin(
     db,
     `DELETE FROM item
      WHERE id IN (
@@ -759,14 +710,10 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      )`,
     ['r1', 1],
   )
-  assert.equal(deleteWithRowidJoinAndExists.error, undefined)
-  assert.equal(deleteWithRowidJoinAndExists.correlatedExistsRisks.length, 1)
-  assert.equal(deleteWithRowidJoinAndExists.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(deleteWithRowidJoinAndExists.correlatedExistsRisks[0].zeroTolerance, false)
   assert.deepEqual(deleteWithRowidJoinAndExists.correlatedExistsRisks[0].subqueryTables, ['target1'])
 
   // R3 P0-1: Residual equality and reversed OR (JUMPIFNULL p5=0x50..0x54 must NOT be treated as STOREP2 0x20)
-  const residualEqCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -779,12 +726,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(residualEqCorr.error, undefined)
-  assert.equal(residualEqCorr.correlatedExistsRisks.length, 1)
-  assert.equal(residualEqCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(residualEqCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const reversedOrCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -797,13 +740,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(reversedOrCorr.error, undefined)
-  assert.equal(reversedOrCorr.correlatedExistsRisks.length, 1)
-  assert.equal(reversedOrCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(reversedOrCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R3 P1-1: INTEGER PRIMARY KEY ROWID range flattened EXISTS (uncorrelated -> zeroTolerance, correlated -> ratcheted)
-  const rowidRangeUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT it.id, p.label
      FROM item it
@@ -813,12 +752,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 10],
   )
-  assert.equal(rowidRangeUncorr.error, undefined)
-  assert.equal(rowidRangeUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(rowidRangeUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(rowidRangeUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const rowidRangeCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT it.id
      FROM item it
@@ -827,13 +762,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1'],
   )
-  assert.equal(rowidRangeCorr.error, undefined)
-  assert.equal(rowidRangeCorr.correlatedExistsRisks.length, 1)
-  assert.equal(rowidRangeCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(rowidRangeCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R3 P1-2: CASE WHEN / IIF branch-merge & control-flow correlation (pre-probe and in-body)
-  const casePreProbeMerge = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -844,12 +775,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1'],
   )
-  assert.equal(casePreProbeMerge.error, undefined)
-  assert.equal(casePreProbeMerge.correlatedExistsRisks.length, 1)
-  assert.equal(casePreProbeMerge.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(casePreProbeMerge.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const iifControlFlowPreProbe = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -860,12 +787,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1'],
   )
-  assert.equal(iifControlFlowPreProbe.error, undefined)
-  assert.equal(iifControlFlowPreProbe.correlatedExistsRisks.length, 1)
-  assert.equal(iifControlFlowPreProbe.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(iifControlFlowPreProbe.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const caseInBodyCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -877,13 +800,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(caseInBodyCorr.error, undefined)
-  assert.equal(caseInBodyCorr.correlatedExistsRisks.length, 1)
-  assert.equal(caseInBodyCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(caseInBodyCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R3 P1-3: Correlated scalar subquery output feeding flattened EXISTS -> correlated, NOT zero-tolerance
-  const corrScalarFeedsExists = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -896,14 +815,10 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(corrScalarFeedsExists.error, undefined)
-  assert.equal(corrScalarFeedsExists.correlatedExistsRisks.length, 1)
-  assert.equal(corrScalarFeedsExists.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrScalarFeedsExists.correlatedExistsRisks[0].zeroTolerance, false)
 
   // Additional R3 edge cases: constant-cond CASE merge, uncorrelated CASE, outer OR before uncorrelated EXISTS,
   // correlated scalar inside EXISTS body, uncorrelated scalar, and inner-only scalar subquery
-  const caseConstCondThenOuter = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -914,12 +829,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 1],
   )
-  assert.equal(caseConstCondThenOuter.error, undefined)
-  assert.equal(caseConstCondThenOuter.correlatedExistsRisks.length, 1)
-  assert.equal(caseConstCondThenOuter.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(caseConstCondThenOuter.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const caseFullyUncorrelated = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -932,12 +843,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 1],
   )
-  assert.equal(caseFullyUncorrelated.error, undefined)
-  assert.equal(caseFullyUncorrelated.correlatedExistsRisks.length, 1)
-  assert.equal(caseFullyUncorrelated.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(caseFullyUncorrelated.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const outerOrBeforeUncorrExists = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -948,12 +855,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'x'],
   )
-  assert.equal(outerOrBeforeUncorrExists.error, undefined)
-  assert.equal(outerOrBeforeUncorrExists.correlatedExistsRisks.length, 1)
-  assert.equal(outerOrBeforeUncorrExists.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(outerOrBeforeUncorrExists.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const corrScalarInBody = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -966,12 +869,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(corrScalarInBody.error, undefined)
-  assert.equal(corrScalarInBody.correlatedExistsRisks.length, 1)
-  assert.equal(corrScalarInBody.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(corrScalarInBody.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const uncorrScalarInExists = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -985,12 +884,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1', 1],
   )
-  assert.equal(uncorrScalarInExists.error, undefined)
-  assert.equal(uncorrScalarInExists.correlatedExistsRisks.length, 1)
-  assert.equal(uncorrScalarInExists.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(uncorrScalarInExists.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const scalarCorrToInnerOnly = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1004,13 +899,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(scalarCorrToInnerOnly.error, undefined)
-  assert.equal(scalarCorrToInnerOnly.correlatedExistsRisks.length, 1)
-  assert.equal(scalarCorrToInnerOnly.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(scalarCorrToInnerOnly.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R4 P0-1: Vararg SQLite functions (negative arity in p4 like min(-3), json_extract(-1), strftime(-1))
-  const varargPreProbeCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1022,12 +913,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(varargPreProbeCorr.error, undefined)
-  assert.equal(varargPreProbeCorr.correlatedExistsRisks.length, 1)
-  assert.equal(varargPreProbeCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(varargPreProbeCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const varargBodyCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1039,12 +926,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(varargBodyCorr.error, undefined)
-  assert.equal(varargBodyCorr.correlatedExistsRisks.length, 1)
-  assert.equal(varargBodyCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(varargBodyCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const varargConstFirstArgCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1056,12 +939,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(varargConstFirstArgCorr.error, undefined)
-  assert.equal(varargConstFirstArgCorr.correlatedExistsRisks.length, 1)
-  assert.equal(varargConstFirstArgCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(varargConstFirstArgCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const varargBodyUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1076,13 +955,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(varargBodyUncorr.error, undefined)
-  assert.equal(varargBodyUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(varargBodyUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(varargBodyUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R4 P1-1: Flattened semi-join EXISTS with indexed IN (...) (uncorrelated -> zeroTolerance, correlated -> ratcheted)
-  const inListUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1095,12 +970,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1'],
   )
-  assert.equal(inListUncorr.error, undefined)
-  assert.equal(inListUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(inListUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(inListUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const inListCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1113,13 +984,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1'],
   )
-  assert.equal(inListCorr.error, undefined)
-  assert.equal(inListCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inListCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inListCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R4 P1-2: Multi-WHEN uncorrelated CASE reusing outer scratch reg inside ELSE must stay zero-tolerance
-  const multiWhenElseScratchReuse = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1134,13 +1001,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'a1'],
   )
-  assert.equal(multiWhenElseScratchReuse.error, undefined)
-  assert.equal(multiWhenElseScratchReuse.correlatedExistsRisks.length, 1)
-  assert.equal(multiWhenElseScratchReuse.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(multiWhenElseScratchReuse.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R4 P1-3: Inner-only scalar subquery reusing stale outer scratch register must stay zero-tolerance
-  const innerScalarScratchReuse = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1155,13 +1018,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(innerScalarScratchReuse.error, undefined)
-  assert.equal(innerScalarScratchReuse.correlatedExistsRisks.length, 1)
-  assert.equal(innerScalarScratchReuse.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(innerScalarScratchReuse.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R5 P0-1: MATERIALIZED CTE outer scan and OpenAutoindex joined CTE must NOT be treated as Once constant IN cursors
-  const materializedCteOuterCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH scoped AS MATERIALIZED (
        SELECT e.id, e.room_id FROM entry e WHERE e.room_id = ?
@@ -1173,12 +1032,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      )`,
     ['r1', 'a1'],
   )
-  assert.equal(materializedCteOuterCorr.error, undefined)
-  assert.equal(materializedCteOuterCorr.correlatedExistsRisks.length, 1)
-  assert.equal(materializedCteOuterCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(materializedCteOuterCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const materializedCteAutoindexCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH scoped AS MATERIALIZED (
        SELECT e.id, e.room_id FROM entry e WHERE e.room_id = ?
@@ -1191,13 +1046,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM flag f WHERE f.actor_id = ? AND f.entry_id = s.room_id)`,
     ['r1', 'r1', 'a1'],
   )
-  assert.equal(materializedCteAutoindexCorr.error, undefined)
-  assert.equal(materializedCteAutoindexCorr.correlatedExistsRisks.length, 1)
-  assert.equal(materializedCteAutoindexCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(materializedCteAutoindexCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R5 P0-2: Inline correlated IN (SELECT ...) inside flattened EXISTS body (with seek and residual filter) vs inner-only IN
-  const inlineCorrInSeek = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1209,12 +1060,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inlineCorrInSeek.error, undefined)
-  assert.equal(inlineCorrInSeek.correlatedExistsRisks.length, 1)
-  assert.equal(inlineCorrInSeek.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inlineCorrInSeek.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inlineCorrInResidual = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1226,12 +1073,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inlineCorrInResidual.error, undefined)
-  assert.equal(inlineCorrInResidual.correlatedExistsRisks.length, 1)
-  assert.equal(inlineCorrInResidual.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inlineCorrInResidual.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inlineInnerOnlyIn = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1245,10 +1088,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(inlineInnerOnlyIn.error, undefined)
-  assert.equal(inlineInnerOnlyIn.correlatedExistsRisks.length, 1)
-  assert.equal(inlineInnerOnlyIn.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(inlineInnerOnlyIn.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R5 P1-1: WITHOUT ROWID secondary-index lookup via NotFound must keep uncorrelated EXISTS zero-tolerance
   db.exec(`
@@ -1261,7 +1100,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
     ) WITHOUT ROWID;
     CREATE INDEX idx_wr_perm_level ON wr_perm(level);
   `)
-  const withoutRowidSecondaryUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1271,10 +1110,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 1],
   )
-  assert.equal(withoutRowidSecondaryUncorr.error, undefined)
-  assert.equal(withoutRowidSecondaryUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(withoutRowidSecondaryUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(withoutRowidSecondaryUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R6 P0-1A & P0-1B: EXISTS with IN (SELECT ...) index-driver must NOT be captured by its own ephemeral IN cursor
   db.exec(`
@@ -1285,7 +1120,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
     );
     CREATE INDEX idx_tag_label ON tag(label);
   `)
-  const inSubqueryUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1298,14 +1133,10 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )
      LIMIT 1001`,
     ['o1', 'o1', 'vip'],
+    { table: 'member' },
   )
-  assert.equal(inSubqueryUncorr.error, undefined)
-  assert.equal(inSubqueryUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(inSubqueryUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(inSubqueryUncorr.correlatedExistsRisks[0].zeroTolerance, true)
-  assert.equal(inSubqueryUncorr.correlatedExistsRisks[0].table, 'member')
 
-  const safePkWithInSubqueryExists = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT p.user_id
      FROM profile p
@@ -1317,11 +1148,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['u1', 'o1', 'vip'],
   )
-  assert.equal(safePkWithInSubqueryExists.error, undefined)
-  assert.equal(safePkWithInSubqueryExists.correlatedExistsRisks.length, 0)
 
   // R6 P0-2: Flattened EXISTS inside CORRELATED LIST SUBQUERY (inlined without BeginSubrtn) must be detected
-  const existsInsideCorrelatedListSubq = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1335,13 +1164,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'o1', 'u1'],
   )
-  assert.equal(existsInsideCorrelatedListSubq.error, undefined)
-  assert.equal(existsInsideCorrelatedListSubq.correlatedExistsRisks.length, 1)
-  assert.equal(existsInsideCorrelatedListSubq.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(existsInsideCorrelatedListSubq.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R6 P0-3: Correlated EXISTS driven by UNION ALL / UNION coroutine CTE must stay correlated (NOT zero-tolerance)
-  const unionAllCoroCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH u AS (
        SELECT e.id FROM entry e WHERE e.room_id = ?
@@ -1357,13 +1182,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      )`,
     ['r1', 'a1'],
   )
-  assert.equal(unionAllCoroCorr.error, undefined)
-  assert.equal(unionAllCoroCorr.correlatedExistsRisks.length, 1)
-  assert.equal(unionAllCoroCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(unionAllCoroCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R6 P1-1: MATERIALIZED CTE OpenAutoindex sought with a constant key must still taint outer columns
-  const materializedAutoindexConstSeekCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH scoped AS MATERIALIZED (
        SELECT e.id, e.room_id FROM entry e WHERE e.room_id = ?
@@ -1376,13 +1197,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM flag f WHERE f.actor_id = ? AND f.entry_id = s.id)`,
     ['r1', 'r1', 'r1', 'a1'],
   )
-  assert.equal(materializedAutoindexConstSeekCorr.error, undefined)
-  assert.equal(materializedAutoindexConstSeekCorr.correlatedExistsRisks.length, 1)
-  assert.equal(materializedAutoindexConstSeekCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(materializedAutoindexConstSeekCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R6 P1-2: In-body correlated IN (SELECT ...) with ORDER BY, aggregate MAX, and UNION vs inner-only MAX
-  const inBodyOrderByCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1394,12 +1211,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyOrderByCorr.error, undefined)
-  assert.equal(inBodyOrderByCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyOrderByCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyOrderByCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inBodyAggCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1411,12 +1224,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyAggCorr.error, undefined)
-  assert.equal(inBodyAggCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyAggCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyAggCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inBodyUnionCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1432,12 +1241,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyUnionCorr.error, undefined)
-  assert.equal(inBodyUnionCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyUnionCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyUnionCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inBodyAggInnerOnlyUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1451,13 +1256,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyAggInnerOnlyUncorr.error, undefined)
-  assert.equal(inBodyAggInnerOnlyUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyAggInnerOnlyUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(inBodyAggInnerOnlyUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R7 P0-1: In-body correlated IN (SELECT ...) over MATERIALIZED CTE / Once-guarded OpenAutoindex
-  const inBodyMaterializedAutoindexCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH allowed AS MATERIALIZED (
        SELECT t.label, t.grp FROM tag t WHERE t.id > '0'
@@ -1472,13 +1273,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyMaterializedAutoindexCorr.error, undefined)
-  assert.equal(inBodyMaterializedAutoindexCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyMaterializedAutoindexCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyMaterializedAutoindexCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R7 P0-2: In-body correlated GROUP BY ... HAVING <outer> (backward jump to Return)
-  const inBodyGroupByHavingCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1492,13 +1289,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyGroupByHavingCorr.error, undefined)
-  assert.equal(inBodyGroupByHavingCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyGroupByHavingCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyGroupByHavingCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R7 P1-1: Upper-bound-only WITHOUT ROWID PK (kv.k < ?) and INTEGER PRIMARY KEY (t.id < ?)
-  const withoutRowidUpperBoundUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1508,12 +1301,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 'm'],
   )
-  assert.equal(withoutRowidUpperBoundUncorr.error, undefined)
-  assert.equal(withoutRowidUpperBoundUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(withoutRowidUpperBoundUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(withoutRowidUpperBoundUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const rowidUpperBoundUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1523,12 +1312,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 10],
   )
-  assert.equal(rowidUpperBoundUncorr.error, undefined)
-  assert.equal(rowidUpperBoundUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(rowidUpperBoundUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(rowidUpperBoundUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const rowidUpperBoundCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT it.id
      FROM item it
@@ -1537,13 +1322,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1'],
   )
-  assert.equal(rowidUpperBoundCorr.error, undefined)
-  assert.equal(rowidUpperBoundCorr.correlatedExistsRisks.length, 1)
-  assert.equal(rowidUpperBoundCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(rowidUpperBoundCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R7 P1-2: VOpen / VFilter (json_each) inside flattened EXISTS — inner-only stays zero-tolerance, outer stays correlated
-  const jsonEachInnerOnlyUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -1557,12 +1338,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(jsonEachInnerOnlyUncorr.error, undefined)
-  assert.equal(jsonEachInnerOnlyUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(jsonEachInnerOnlyUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(jsonEachInnerOnlyUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const jsonEachOuterArgCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1575,12 +1352,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(jsonEachOuterArgCorr.error, undefined)
-  assert.equal(jsonEachOuterArgCorr.correlatedExistsRisks.length, 1)
-  assert.equal(jsonEachOuterArgCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(jsonEachOuterArgCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const jsonEachResidualCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1593,13 +1366,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1'],
   )
-  assert.equal(jsonEachResidualCorr.error, undefined)
-  assert.equal(jsonEachResidualCorr.correlatedExistsRisks.length, 1)
-  assert.equal(jsonEachResidualCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(jsonEachResidualCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R8 P0-1: In-body correlated IN (SELECT ... LEFT JOIN ...) must NOT break on body-local LEFT JOIN
-  const inBodyLeftJoinCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1616,13 +1385,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyLeftJoinCorr.error, undefined)
-  assert.equal(inBodyLeftJoinCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyLeftJoinCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyLeftJoinCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R8 P0-2: Control-dependent branch under outer control (3-way OR and HAVING ... OR ...)
-  const threeWayOrOuterCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1634,12 +1399,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1', 0],
   )
-  assert.equal(threeWayOrOuterCorr.error, undefined)
-  assert.equal(threeWayOrOuterCorr.correlatedExistsRisks.length, 1)
-  assert.equal(threeWayOrOuterCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(threeWayOrOuterCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const havingOrOuterCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1654,13 +1415,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(havingOrOuterCorr.error, undefined)
-  assert.equal(havingOrOuterCorr.correlatedExistsRisks.length, 1)
-  assert.equal(havingOrOuterCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(havingOrOuterCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R9 P0-1: IfNullRow from LEFT JOIN projected literal/expression (pre-probe seek key and in-body filter)
-  const ifNullRowPreProbeCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1669,12 +1426,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        AND EXISTS (SELECT 1 FROM flag f WHERE f.actor_id = COALESCE(p.present, 'no'))`,
     ['r1'],
   )
-  assert.equal(ifNullRowPreProbeCorr.error, undefined)
-  assert.equal(ifNullRowPreProbeCorr.correlatedExistsRisks.length, 1)
-  assert.equal(ifNullRowPreProbeCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(ifNullRowPreProbeCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const ifNullRowBodyCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1687,13 +1440,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(ifNullRowBodyCorr.error, undefined)
-  assert.equal(ifNullRowBodyCorr.correlatedExistsRisks.length, 1)
-  assert.equal(ifNullRowBodyCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(ifNullRowBodyCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R9 P1-1: Outer SELECT DISTINCT (temp B-tree, single-col sorted, multi-col sorted) must keep uncorrelated EXISTS zero-tolerance
-  const distinctTempBtreeUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT DISTINCT m.role
      FROM member m
@@ -1703,12 +1452,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(distinctTempBtreeUncorr.error, undefined)
-  assert.equal(distinctTempBtreeUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(distinctTempBtreeUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(distinctTempBtreeUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const distinctSortedSingleUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT DISTINCT m.user_id
      FROM member m
@@ -1718,12 +1463,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(distinctSortedSingleUncorr.error, undefined)
-  assert.equal(distinctSortedSingleUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(distinctSortedSingleUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(distinctSortedSingleUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const distinctSortedMultiUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT DISTINCT m.org_id, m.user_id
      FROM member m
@@ -1733,13 +1474,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(distinctSortedMultiUncorr.error, undefined)
-  assert.equal(distinctSortedMultiUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(distinctSortedMultiUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(distinctSortedMultiUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R10 P0-1: Window function (AggValue) in coroutine CTE feeding correlated flattened EXISTS
-  const windowRowNumberCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH w AS (
        SELECT e.id, ROW_NUMBER() OVER (ORDER BY e.seq) AS rn
@@ -1752,13 +1489,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1'],
   )
-  assert.equal(windowRowNumberCorr.error, undefined)
-  assert.equal(windowRowNumberCorr.correlatedExistsRisks.length, 1)
-  assert.equal(windowRowNumberCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(windowRowNumberCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R10 P0-2: Per-branch literal discriminator in UNION ALL coroutine CTE feeding correlated flattened EXISTS
-  const unionAllDiscriminatorCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `WITH u AS (
        SELECT e.id, 1 AS src FROM entry e WHERE e.room_id = ?
@@ -1771,13 +1504,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1'],
   )
-  assert.equal(unionAllDiscriminatorCorr.error, undefined)
-  assert.equal(unionAllDiscriminatorCorr.correlatedExistsRisks.length, 1)
-  assert.equal(unionAllDiscriminatorCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(unionAllDiscriminatorCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R10 P1-1: Outer SELECT projection with IN (...) after uncorrelated flattened EXISTS must stay zero-tolerance
-  const selectProjectionInListUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label, m.role IN ('admin', 'owner', 'mod') AS is_priv
      FROM member m
@@ -1787,13 +1516,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'u1'],
   )
-  assert.equal(selectProjectionInListUncorr.error, undefined)
-  assert.equal(selectProjectionInListUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(selectProjectionInListUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(selectProjectionInListUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R10 P1-2: SCAN t EXISTS with residual OR on INTEGER PRIMARY KEY must match table-scan bucket (zero-tolerance)
-  const scanExistsOrRowidUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1803,13 +1528,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['o1'],
   )
-  assert.equal(scanExistsOrRowidUncorr.error, undefined)
-  assert.equal(scanExistsOrRowidUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(scanExistsOrRowidUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(scanExistsOrRowidUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R11 P0-1: In-body correlated IN (SELECT ...) with OpenDup window function must stay correlated
-  const inBodyWindowOpenDupCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1825,13 +1546,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyWindowOpenDupCorr.error, undefined)
-  assert.equal(inBodyWindowOpenDupCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyWindowOpenDupCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyWindowOpenDupCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R11 P0-2: In-body correlated IN (... EXCEPT ...), IN (... INTERSECT ...), and IN (WITH RECURSIVE ...)
-  const inBodyExceptCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1847,12 +1564,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyExceptCorr.error, undefined)
-  assert.equal(inBodyExceptCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyExceptCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyExceptCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inBodyRecursiveCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -1871,13 +1584,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyRecursiveCorr.error, undefined)
-  assert.equal(inBodyRecursiveCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyRecursiveCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyRecursiveCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R11 P1-1: Outer INTEGER PRIMARY KEY range scan & WITHOUT ROWID PK prefix scan (zero-tolerance) + full-PK guard (0 risks)
-  const outerRowidRangeUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT it.id, p.label
      FROM item it
@@ -1887,12 +1596,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     [100, 'o1', 'u1'],
   )
-  assert.equal(outerRowidRangeUncorr.error, undefined)
-  assert.equal(outerRowidRangeUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(outerRowidRangeUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(outerRowidRangeUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const outerWithoutRowidPrefixUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT wp.user_id, p.label
      FROM wr_perm wp
@@ -1902,12 +1607,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(outerWithoutRowidPrefixUncorr.error, undefined)
-  assert.equal(outerWithoutRowidPrefixUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(outerWithoutRowidPrefixUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(outerWithoutRowidPrefixUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const outerWithoutRowidFullPkSafe = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT wp.user_id, p.label
      FROM wr_perm wp
@@ -1917,8 +1618,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'u1', 'o1', 'u2'],
   )
-  assert.equal(outerWithoutRowidFullPkSafe.error, undefined)
-  assert.equal(outerWithoutRowidFullPkSafe.correlatedExistsRisks.length, 0)
 
   // R12 P1-1: Outer MULTI-INDEX OR scan loop with flattened EXISTS (uncorrelated -> zeroTolerance, correlated -> ratcheted)
   db.exec(`
@@ -1926,7 +1625,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
     CREATE TABLE profile_org (user_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, label TEXT NOT NULL);
     CREATE INDEX idx_profile_org_org ON profile_org(org_id);
   `)
-  const outerMultiIndexOrUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1936,12 +1635,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(outerMultiIndexOrUncorr.error, undefined)
-  assert.equal(outerMultiIndexOrUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(outerMultiIndexOrUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(outerMultiIndexOrUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const outerMultiIndexOrCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1951,13 +1646,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o2'],
   )
-  assert.equal(outerMultiIndexOrCorr.error, undefined)
-  assert.equal(outerMultiIndexOrCorr.correlatedExistsRisks.length, 1)
-  assert.equal(outerMultiIndexOrCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(outerMultiIndexOrCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R12 P1-2: Flattened EXISTS inside RIGHT JOIN (uncorrelated -> zeroTolerance, correlated -> ratcheted)
-  const rightJoinExistsUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM (SELECT user_id, label FROM profile_org WHERE org_id = ?) p
@@ -1967,12 +1658,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'o1', 'o1', 'u1'],
   )
-  assert.equal(rightJoinExistsUncorr.error, undefined)
-  assert.equal(rightJoinExistsUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(rightJoinExistsUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(rightJoinExistsUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const rightJoinExistsCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM (SELECT user_id, label FROM profile_org WHERE org_id = ?) p
@@ -1982,13 +1669,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'o1', 'o2'],
   )
-  assert.equal(rightJoinExistsCorr.error, undefined)
-  assert.equal(rightJoinExistsCorr.correlatedExistsRisks.length, 1)
-  assert.equal(rightJoinExistsCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(rightJoinExistsCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R12 P1-3: Inner MULTI-INDEX OR flattened EXISTS (uncorrelated, branch-correlated, body-correlated) + INNER JOIN guard
-  const innerMultiIndexOrUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -1998,12 +1681,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o2'],
   )
-  assert.equal(innerMultiIndexOrUncorr.error, undefined)
-  assert.equal(innerMultiIndexOrUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(innerMultiIndexOrUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(innerMultiIndexOrUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const innerMultiIndexOrCorrBranch2 = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -2013,12 +1692,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o2'],
   )
-  assert.equal(innerMultiIndexOrCorrBranch2.error, undefined)
-  assert.equal(innerMultiIndexOrCorrBranch2.correlatedExistsRisks.length, 1)
-  assert.equal(innerMultiIndexOrCorrBranch2.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(innerMultiIndexOrCorrBranch2.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const innerMultiIndexOrInnerJoinSafe = analyzeQuery(
+  assertNoExistsRisk(
     db,
     `SELECT m.user_id, cm.user_id
      FROM member m
@@ -2027,8 +1702,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o2', 'o1'],
   )
-  assert.equal(innerMultiIndexOrInnerJoinSafe.error, undefined)
-  assert.equal(innerMultiIndexOrInnerJoinSafe.correlatedExistsRisks.length, 0)
 
   // R13 P0-1 & P1-1: MULTI-INDEX OR with unique SeekRowid/UNIQUE branches and WITHOUT ROWID tables
   db.exec(`
@@ -2051,7 +1724,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
     CREATE TABLE rj_c (id TEXT PRIMARY KEY, k TEXT);
     CREATE INDEX idx_rj_c_k ON rj_c(k);
   `)
-  const multiOrUniqueBranchCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT it.id, p.label
      FROM item it
@@ -2061,12 +1734,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['r1', 'lbl'],
   )
-  assert.equal(multiOrUniqueBranchCorr.error, undefined)
-  assert.equal(multiOrUniqueBranchCorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrUniqueBranchCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(multiOrUniqueBranchCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const multiOrAllUniqueUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -2076,12 +1745,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 1, 'c1'],
   )
-  assert.equal(multiOrAllUniqueUncorr.error, undefined)
-  assert.equal(multiOrAllUniqueUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrAllUniqueUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(multiOrAllUniqueUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const multiOrWithoutRowidUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -2091,13 +1756,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'x', 'y'],
   )
-  assert.equal(multiOrWithoutRowidUncorr.error, undefined)
-  assert.equal(multiOrWithoutRowidUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrWithoutRowidUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(multiOrWithoutRowidUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R13 P1-2: RIGHT JOIN with PK left arm + non-unique right arm must detect uncorrelated EXISTS
-  const rightJoinPkLeftUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT a.id, b.id
      FROM (SELECT id, k FROM rj_a WHERE id = ?) a
@@ -2107,13 +1768,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['a1', 'o1', 'k1'],
   )
-  assert.equal(rightJoinPkLeftUncorr.error, undefined)
-  assert.equal(rightJoinPkLeftUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(rightJoinPkLeftUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(rightJoinPkLeftUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R14 P0 & P1: MULTI-INDEX OR branches with correlated SeekRowid IN (...) and uncorrelated constant IN (...)
-  const multiOrSeekRowidInCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -2123,12 +1780,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      ORDER BY e.seq LIMIT 20`,
     ['r1', 'lbl'],
   )
-  assert.equal(multiOrSeekRowidInCorr.error, undefined)
-  assert.equal(multiOrSeekRowidInCorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrSeekRowidInCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(multiOrSeekRowidInCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const multiOrConstInUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -2138,13 +1791,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      ORDER BY e.seq LIMIT 20`,
     ['r1'],
   )
-  assert.equal(multiOrConstInUncorr.error, undefined)
-  assert.equal(multiOrConstInUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrConstInUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(multiOrConstInUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R15 P0-1: Correlated outer-column guard on a MULTI-INDEX OR EXISTS branch (branch 1 and branch 0)
-  const multiOrBranch1GuardedCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2154,12 +1803,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['r1', 'lbl', 'c1'],
   )
-  assert.equal(multiOrBranch1GuardedCorr.error, undefined)
-  assert.equal(multiOrBranch1GuardedCorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrBranch1GuardedCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(multiOrBranch1GuardedCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const multiOrBranch0GuardedCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2169,13 +1814,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['r1', 'lbl', 'c1'],
   )
-  assert.equal(multiOrBranch0GuardedCorr.error, undefined)
-  assert.equal(multiOrBranch0GuardedCorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrBranch0GuardedCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(multiOrBranch0GuardedCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R15 P1-1: Outer MULTI-INDEX OR containing nested MULTI-INDEX OR EXISTS or inline UNION coroutine + uncorrelated EXISTS
-  const nestedMultiOrUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -2185,12 +1826,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'lbl', 'c1'],
   )
-  assert.equal(nestedMultiOrUncorr.error, undefined)
-  assert.equal(nestedMultiOrUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(nestedMultiOrUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(nestedMultiOrUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const outerMultiOrUnionAndUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT m.user_id, p.label
      FROM member m
@@ -2201,10 +1838,6 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 1001`,
     ['o1', 'o1', 'u1'],
   )
-  assert.equal(outerMultiOrUnionAndUncorr.error, undefined)
-  assert.equal(outerMultiOrUnionAndUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(outerMultiOrUnionAndUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(outerMultiOrUnionAndUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R16 P0-1: Correlated NOT IN (...) inside EXISTS body (literal list + correlated subquery) and MULTI-INDEX OR branch guard
   db.exec(`
@@ -2213,7 +1846,7 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
     CREATE TABLE tag_pk (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
   `)
 
-  const inBodyNotInListCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -2225,12 +1858,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyNotInListCorr.error, undefined)
-  assert.equal(inBodyNotInListCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyNotInListCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyNotInListCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const inBodyNotInSubqueryCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id
      FROM entry e
@@ -2242,12 +1871,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
        )`,
     ['r1', 'a1'],
   )
-  assert.equal(inBodyNotInSubqueryCorr.error, undefined)
-  assert.equal(inBodyNotInSubqueryCorr.correlatedExistsRisks.length, 1)
-  assert.equal(inBodyNotInSubqueryCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(inBodyNotInSubqueryCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
-  const multiOrBranchNotInCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2260,13 +1885,9 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'l1', 'c1'],
   )
-  assert.equal(multiOrBranchNotInCorr.error, undefined)
-  assert.equal(multiOrBranchNotInCorr.correlatedExistsRisks.length, 1)
-  assert.equal(multiOrBranchNotInCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(multiOrBranchNotInCorr.correlatedExistsRisks[0].zeroTolerance, false)
 
   // R16 P1-1: Flattened semi-join EXISTS nested under json_each (VNext) or constant coroutine (Goto -> Yield) inside outer scan
-  const jsonEachNestedUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, j.value, p.label
      FROM entry_tags e
@@ -2277,12 +1898,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1', 'e1'],
   )
-  assert.equal(jsonEachNestedUncorr.error, undefined)
-  assert.equal(jsonEachNestedUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(jsonEachNestedUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(jsonEachNestedUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const constCoroNestedUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, v.x, p.label
      FROM entry e
@@ -2293,14 +1910,10 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 'a1', 'e1'],
   )
-  assert.equal(constCoroNestedUncorr.error, undefined)
-  assert.equal(constCoroNestedUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(constCoroNestedUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(constCoroNestedUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
   // R16 P1-2: Uncorrelated pre-probe NOT IN (constant list or PK subquery) in CASE / MULTI-INDEX OR stays zeroTolerance: true,
   // while correlated CASE WHEN e.seq NOT IN (SELECT id FROM tag_pk) stays correlated (zeroTolerance: false)
-  const preProbeNotInListUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2313,12 +1926,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 99],
   )
-  assert.equal(preProbeNotInListUncorr.error, undefined)
-  assert.equal(preProbeNotInListUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(preProbeNotInListUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(preProbeNotInListUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const preProbeNotInPkUncorr = analyzeQuery(
+  assertUncorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2331,12 +1940,8 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1', 99],
   )
-  assert.equal(preProbeNotInPkUncorr.error, undefined)
-  assert.equal(preProbeNotInPkUncorr.correlatedExistsRisks.length, 1)
-  assert.equal(preProbeNotInPkUncorr.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
-  assert.equal(preProbeNotInPkUncorr.correlatedExistsRisks[0].zeroTolerance, true)
 
-  const preProbeNotInPkCorr = analyzeQuery(
+  assertCorrelatedSemiJoin(
     db,
     `SELECT e.id, p.label
      FROM entry e
@@ -2349,8 +1954,4 @@ test('blind-review regressions for flattened semi-join EXISTS tainting, Deferred
      LIMIT 50`,
     ['r1'],
   )
-  assert.equal(preProbeNotInPkCorr.error, undefined)
-  assert.equal(preProbeNotInPkCorr.correlatedExistsRisks.length, 1)
-  assert.equal(preProbeNotInPkCorr.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
-  assert.equal(preProbeNotInPkCorr.correlatedExistsRisks[0].zeroTolerance, false)
 })

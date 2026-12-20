@@ -59,6 +59,46 @@ const DEFAULT_NOTIFICATION_OPTIONS: ReadonlyArray<{
   },
 ]
 
+function PolicyRadioSection<T extends string>({
+  title,
+  description,
+  value,
+  disabled,
+  options,
+  onValueChange,
+}: {
+  title: string
+  description: string
+  value: T
+  disabled: boolean
+  options: ReadonlyArray<{ value: T; label: string; hint: string }>
+  onValueChange: (value: string) => void
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="space-y-1">
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
+      </div>
+      <RadioGroup value={value} aria-label={title} onValueChange={onValueChange}>
+        {options.map((option) => (
+          <FieldLabel
+            key={option.value}
+            data-selected={value === option.value || undefined}
+            className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
+          >
+            <RadioGroupItem value={option.value} disabled={disabled} />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{option.label}</div>
+              <div className="text-xs leading-relaxed text-muted-foreground">{option.hint}</div>
+            </div>
+          </FieldLabel>
+        ))}
+      </RadioGroup>
+    </section>
+  )
+}
+
 export function ServerSettingsTrust({
   serverName,
   isOwner,
@@ -146,79 +186,27 @@ export function ServerSettingsTrust({
         </TabsList>
 
         <TabsContent value="access" className="space-y-8 outline-none">
-          <section className="space-y-3">
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">Who can invite new people</h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Choose who is allowed to create invite links for {serverName || "this server"}.
-              </p>
-            </div>
-            <RadioGroup
-              value={invitePolicy}
-              aria-label="Who can invite new people"
-              onValueChange={(value) => {
-                if (value === "everyone" || value === "admins_only") {
-                  onUpdatePolicies?.({ invitePolicy: value })
-                }
-              }}
-            >
-              {POLICY_OPTIONS.map((option) => (
-                <FieldLabel
-                  key={option.value}
-                  data-selected={invitePolicy === option.value || undefined}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
-                >
-                  <RadioGroupItem
-                    value={option.value}
-                    disabled={!onUpdatePolicies || savingPolicy}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{option.label}</div>
-                    <div className="text-xs leading-relaxed text-muted-foreground">
-                      {option.inviteHint}
-                    </div>
-                  </div>
-                </FieldLabel>
-              ))}
-            </RadioGroup>
-          </section>
+          <PolicyRadioSection
+            title="Who can invite new people"
+            description={`Choose who is allowed to create invite links for ${serverName || "this server"}.`}
+            value={invitePolicy}
+            disabled={!onUpdatePolicies || savingPolicy}
+            options={POLICY_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.inviteHint }))}
+            onValueChange={(value) => {
+              if (value === "everyone" || value === "admins_only") onUpdatePolicies?.({ invitePolicy: value })
+            }}
+          />
 
-          <section className="space-y-3">
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">Who can start private channels</h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Control whether everyone or only admins can create new rooms inside private categories.
-              </p>
-            </div>
-            <RadioGroup
-              value={privateChannelCreatePolicy}
-              aria-label="Who can start private channels"
-              onValueChange={(value) => {
-                if (value === "everyone" || value === "admins_only") {
-                  onUpdatePolicies?.({ privateChannelCreatePolicy: value })
-                }
-              }}
-            >
-              {POLICY_OPTIONS.map((option) => (
-                <FieldLabel
-                  key={option.value}
-                  data-selected={privateChannelCreatePolicy === option.value || undefined}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
-                >
-                  <RadioGroupItem
-                    value={option.value}
-                    disabled={!onUpdatePolicies || savingPolicy}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{option.label}</div>
-                    <div className="text-xs leading-relaxed text-muted-foreground">
-                      {option.privateChannelHint}
-                    </div>
-                  </div>
-                </FieldLabel>
-              ))}
-            </RadioGroup>
-          </section>
+          <PolicyRadioSection
+            title="Who can start private channels"
+            description="Control whether everyone or only admins can create new rooms inside private categories."
+            value={privateChannelCreatePolicy}
+            disabled={!onUpdatePolicies || savingPolicy}
+            options={POLICY_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.privateChannelHint }))}
+            onValueChange={(value) => {
+              if (value === "everyone" || value === "admins_only") onUpdatePolicies?.({ privateChannelCreatePolicy: value })
+            }}
+          />
 
           <Card size="sm" className="bg-muted/35">
             <CardContent className="flex items-start gap-3">
@@ -234,42 +222,16 @@ export function ServerSettingsTrust({
         </TabsContent>
 
         <TabsContent value="notifications" className="space-y-6 outline-none">
-          <section className="space-y-3">
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">Default notifications for members and bots</h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Sets the starting alert and bot wake level for everyone in {serverName || "this server"} who has not set an override yet.
-              </p>
-            </div>
-            <RadioGroup
-              value={defaultNotificationLevel}
-              aria-label="Default notifications for members and bots"
-              onValueChange={(value) => {
-                if (value === "all" || value === "mentions") {
-                  onUpdatePolicies?.({ defaultNotificationLevel: value })
-                }
-              }}
-            >
-              {DEFAULT_NOTIFICATION_OPTIONS.map((option) => (
-                <FieldLabel
-                  key={option.value}
-                  data-selected={defaultNotificationLevel === option.value || undefined}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
-                >
-                  <RadioGroupItem
-                    value={option.value}
-                    disabled={!onUpdatePolicies || savingPolicy}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{option.label}</div>
-                    <div className="text-xs leading-relaxed text-muted-foreground">
-                      {option.hint}
-                    </div>
-                  </div>
-                </FieldLabel>
-              ))}
-            </RadioGroup>
-          </section>
+          <PolicyRadioSection
+            title="Default notifications for members and bots"
+            description={`Sets the starting alert and bot wake level for everyone in ${serverName || "this server"} who has not set an override yet.`}
+            value={defaultNotificationLevel}
+            disabled={!onUpdatePolicies || savingPolicy}
+            options={DEFAULT_NOTIFICATION_OPTIONS}
+            onValueChange={(value) => {
+              if (value === "all" || value === "mentions") onUpdatePolicies?.({ defaultNotificationLevel: value })
+            }}
+          />
 
           <Card size="sm" className="bg-muted/35">
             <CardContent className="text-xs leading-relaxed text-muted-foreground">

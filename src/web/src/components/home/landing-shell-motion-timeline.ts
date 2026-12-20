@@ -156,121 +156,6 @@ const CONTINUITY_CAMERAS = [
 
 export function sceneSnapshot(scene: LandingScene, requestedBeat: number): SceneSnapshot {
   const beat = Math.max(0, Math.min(requestedBeat, SCENE_MAX_BEAT[scene]))
-  if (scene === "server") {
-    return {
-      beat,
-      visibleMessages: beat < 2 ? 0 : Math.min(4, beat - 1),
-      composerText: beat === 1 ? LANDING_DEMO_REQUESTS.server : "",
-      machineState: "empty",
-      pairSheet: "closed",
-      runtime: "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [null, "composer", "message-gus", "message-alli", "message-ruth", "message-shelly"][beat] ?? null,
-      camera: SERVER_CAMERAS[beat] ?? WIDE_CAMERA,
-    }
-  }
-  if (scene === "machine") {
-    return {
-      beat,
-      visibleMessages: 0,
-      composerText: "",
-      machineState:
-        beat < 2
-          ? "empty"
-          : beat < 4
-            ? "connecting"
-            : "online",
-      pairSheet:
-        beat === 2
-          ? "command"
-          : beat === 3
-            ? "waiting"
-            : beat === 4
-              ? "connected"
-              : "closed",
-      runtime: "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [
-        null,
-        "connect",
-        "pair-step-1",
-        "pair-step-2",
-        "pair-connected",
-        "machine",
-      ][beat] ?? null,
-      camera: MACHINE_CAMERAS[beat] ?? WIDE_CAMERA,
-    }
-  }
-  if (scene === "provider") {
-    return {
-      beat,
-      visibleMessages: beat >= 8 ? 2 : beat >= 7 ? 1 : 0,
-      composerText: beat === 6 ? LANDING_DEMO_REQUESTS.provider : "",
-      machineState: "online",
-      pairSheet: "closed",
-      runtime: beat >= 4 ? "codex" : "claude",
-      model: null,
-      room: "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [
-        null,
-        "bot-actions",
-        "bot-edit",
-        "runtime-codex",
-        "save-provider",
-        "dm-alli",
-        "dm-composer",
-        "dm-message-gus",
-        "dm-message-alli",
-      ][beat] ?? null,
-      camera: PROVIDER_CAMERAS[beat] ?? WIDE_CAMERA,
-    }
-  }
-  if (scene === "continuity") {
-    const dmAct = beat < 7
-    const studioAct = beat >= 7 && beat < 12
-    return {
-      beat,
-      visibleMessages: dmAct
-        ? beat >= 3 ? 2 : beat >= 2 ? 1 : 0
-        : studioAct
-          ? beat >= 8 ? 2 : 1
-          : 2,
-      composerText: beat === 1 ? LANDING_DEMO_REQUESTS.continuity : "",
-      machineState: "online",
-      pairSheet: "closed",
-      runtime: "claude",
-      model: null,
-      room: beat >= 12 ? "life" : "work",
-      inviteOpen: false,
-      inviteSent: false,
-      focus: [
-        null,
-        "continuity-dm-composer",
-        "continuity-dm-gus",
-        "continuity-dm-alli",
-        null,
-        "continuity-inbox",
-        "continuity-inbox-row-work",
-        "continuity-work-alli",
-        "continuity-work-shelly",
-        null,
-        "continuity-inbox",
-        "continuity-inbox-row-life",
-        "continuity-life-alli",
-        "continuity-life-tracy",
-        null,
-      ][beat] ?? null,
-      camera: CONTINUITY_CAMERAS[beat] ?? WIDE_CAMERA,
-    }
-  }
   const makeSnapshot = (overrides: Partial<SceneSnapshot>): SceneSnapshot => ({
     beat,
     visibleMessages: 0,
@@ -286,6 +171,54 @@ export function sceneSnapshot(scene: LandingScene, requestedBeat: number): Scene
     camera: WIDE_CAMERA,
     ...overrides,
   })
+  if (scene === "server") {
+    return makeSnapshot({
+      visibleMessages: beat < 2 ? 0 : Math.min(4, beat - 1),
+      composerText: beat === 1 ? LANDING_DEMO_REQUESTS.server : "",
+      machineState: "empty",
+      focus: [null, "composer", "message-gus", "message-alli", "message-ruth", "message-shelly"][beat] ?? null,
+      camera: SERVER_CAMERAS[beat] ?? WIDE_CAMERA,
+    })
+  }
+  if (scene === "machine") {
+    return makeSnapshot({
+      machineState: beat < 2 ? "empty" : beat < 4 ? "connecting" : "online",
+      pairSheet: beat === 2 ? "command" : beat === 3 ? "waiting" : beat === 4 ? "connected" : "closed",
+      focus: [null, "connect", "pair-step-1", "pair-step-2", "pair-connected", "machine"][beat] ?? null,
+      camera: MACHINE_CAMERAS[beat] ?? WIDE_CAMERA,
+    })
+  }
+  if (scene === "provider") {
+    return makeSnapshot({
+      visibleMessages: beat >= 8 ? 2 : beat >= 7 ? 1 : 0,
+      composerText: beat === 6 ? LANDING_DEMO_REQUESTS.provider : "",
+      runtime: beat >= 4 ? "codex" : "claude",
+      focus: [
+        null, "bot-actions", "bot-edit", "runtime-codex", "save-provider",
+        "dm-alli", "dm-composer", "dm-message-gus", "dm-message-alli",
+      ][beat] ?? null,
+      camera: PROVIDER_CAMERAS[beat] ?? WIDE_CAMERA,
+    })
+  }
+  if (scene === "continuity") {
+    const dmAct = beat < 7
+    const studioAct = beat >= 7 && beat < 12
+    return makeSnapshot({
+      visibleMessages: dmAct
+        ? beat >= 3 ? 2 : beat >= 2 ? 1 : 0
+        : studioAct
+          ? beat >= 8 ? 2 : 1
+          : 2,
+      composerText: beat === 1 ? LANDING_DEMO_REQUESTS.continuity : "",
+      room: beat >= 12 ? "life" : "work",
+      focus: [
+        null, "continuity-dm-composer", "continuity-dm-gus", "continuity-dm-alli", null,
+        "continuity-inbox", "continuity-inbox-row-work", "continuity-work-alli", "continuity-work-shelly", null,
+        "continuity-inbox", "continuity-inbox-row-life", "continuity-life-alli", "continuity-life-tracy", null,
+      ][beat] ?? null,
+      camera: CONTINUITY_CAMERAS[beat] ?? WIDE_CAMERA,
+    })
+  }
   if (scene === "automation" || scene === "chat-apps") {
     const cardId = scene === "automation" ? "wh-demo-ci" : "im-demo-tg"
     return makeSnapshot({

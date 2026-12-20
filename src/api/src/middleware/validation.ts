@@ -10,7 +10,7 @@ interface ValidationErrorBody {
   details?: string[]
 }
 
-function formatZodIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string[] {
+export function formatZodIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string[] {
   return issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`)
 }
 

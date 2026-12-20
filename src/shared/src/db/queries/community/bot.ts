@@ -62,6 +62,7 @@ import {
   getMachineForOwner,
   listAllowedRemoteBotIdsForMachine,
   normalizeMachineRuntimes,
+  selectOwnerScopedBotIds,
   updateBotAllowRemoteMachines,
 } from "./bot-remote";
 
@@ -164,9 +165,7 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
       lastRefreshContextAt: r.lastRefreshContextAt ?? null,
       machineId: r.machineId,
       runtime: r.runtime,
-      modelName: r.modelName ?? null,
-      reasoningEffort: r.reasoningEffort ?? null,
-      runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+      ...normalizeRuntimeConfigFields(r),
       isActive: r.isActive,
       allowRemoteMachines: r.allowRemoteMachines ?? true,
       presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
@@ -302,9 +301,7 @@ export async function getBotOwnedBy(
     lastRefreshContextAt: r.lastRefreshContextAt ?? null,
     machineId: r.machineId ?? null,
     runtime: r.runtime ?? null,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+    ...normalizeRuntimeConfigFields(r),
     isActive: r.isActive ?? false,
     allowRemoteMachines: r.allowRemoteMachines ?? true,
   };
@@ -339,6 +336,18 @@ export async function getLiveBotAvatar(db: Database, botId: string): Promise<{
   return rows[0] ?? null;
 }
 
+function normalizeRuntimeConfigFields(r: {
+  modelName: string | null;
+  reasoningEffort: ReasoningEffort | null;
+  runtimeConfigRevision: number | null;
+}) {
+  return {
+    modelName: r.modelName ?? null,
+    reasoningEffort: r.reasoningEffort ?? null,
+    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+  };
+}
+
 export async function publishOwnedBotAvatar(
   db: Database,
   botId: string,
@@ -353,17 +362,7 @@ export async function publishOwnedBotAvatar(
     avatarObjectKey: string | null;
   };
 } | null> {
-  const ownerScopedIds = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
-      ),
-    );
+  const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId);
   const before = db
     .select({
       avatarVersion: user.avatarVersion,
@@ -427,9 +426,7 @@ export async function getBotBinding(
     machineId: r.machineId,
     machineTimeZone: r.machineTimeZone ?? null,
     runtime: r.runtime,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+    ...normalizeRuntimeConfigFields(r),
     isActive: r.isActive,
     allowRemoteMachines: r.allowRemoteMachines ?? true,
   };
@@ -576,23 +573,10 @@ export async function setBotActive(
     // Keep the ownership predicate inside the mutation statement so a raced or
     // cross-owner request cannot deactivate anything. This is a fixed-bind
     // subquery, not a caller-sized `IN (...)` list.
-    const ownerScopedActiveIds = db
-      .select({ id: user.id })
-      .from(user)
-      .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-      .where(
-        and(
-          eq(user.id, botId),
-          sql`+${user.ownerUserId} = ${ownerId}`,
-          eq(user.isBot, true),
-          isNull(user.deletedAt),
-          eq(communityBotBinding.isActive, true),
-        ),
-      );
     const updated = await db
       .update(communityBotBinding)
       .set({ isActive: false })
-      .where(inArray(communityBotBinding.userId, ownerScopedActiveIds))
+      .where(inArray(communityBotBinding.userId, ownerScopedBotIds(db, botId, ownerId, true)))
       .returning({ botId: communityBotBinding.userId });
     if (updated.length === 0) {
       const raced = await getBotOwnedBy(db, botId, ownerId);
@@ -882,9 +866,7 @@ export async function listBotsForMachine(
     ownerName: r.ownerName,
     ownerDiscriminator: r.ownerDiscriminator,
     runtime: r.runtime,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+    ...normalizeRuntimeConfigFields(r),
   }));
 }
 
@@ -1181,17 +1163,7 @@ export async function updateBotRuntimeConfig(
     reasoningEffort: ReasoningEffort | null;
   },
 ): Promise<{ runtimeConfigRevision: number } | null> {
-  const ownerScopedIds = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
-      ),
-    );
+  const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId);
   const rows = await db
     .update(communityBotBinding)
     .set({
@@ -1278,16 +1250,7 @@ export async function softDeleteBot(
 
   // Ownership-scoping subquery — used by every statement so a cross-owner
   // botId is a no-op across the whole batch.
-  const ownerScopedIds = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
-        eq(user.isBot, true)
-      )
-    );
+  const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId, { includeDeleted: true });
 
   // Use RETURNING on the primary UPDATE so we can portably detect whether the
   // soft-delete landed — driver-specific `meta.changes` shapes differ between

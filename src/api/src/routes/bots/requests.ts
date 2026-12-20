@@ -21,15 +21,44 @@ import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
   makeFanoutDeps,
-  parseJsonBody,
+  parseValidatedJsonBody,
   requireBotActor,
   requireBotOrWorkThreadActor,
 } from "../route-helpers"
 
-function formatZodIssues(
-  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
-): string[] {
-  return issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`)
+function pickTriggerCredentials(body: {
+  signingSecret?: string | null
+  botToken?: string
+  feishuAppId?: string
+  feishuAppSecret?: string
+  feishuVerificationToken?: string
+  feishuEncryptKey?: string
+}) {
+  return {
+    ...(body.signingSecret !== undefined ? { signingSecret: body.signingSecret } : {}),
+    ...(body.botToken !== undefined ? { botToken: body.botToken } : {}),
+    ...(body.feishuAppId !== undefined ? { feishuAppId: body.feishuAppId } : {}),
+    ...(body.feishuAppSecret !== undefined ? { feishuAppSecret: body.feishuAppSecret } : {}),
+    ...(body.feishuVerificationToken !== undefined
+      ? { feishuVerificationToken: body.feishuVerificationToken }
+      : {}),
+    ...(body.feishuEncryptKey !== undefined ? { feishuEncryptKey: body.feishuEncryptKey } : {}),
+  }
+}
+
+function toStoredTriggerResult(
+  webhook: BotWebhookSummary,
+  includeBotUsername = true,
+): BotTriggerStoredResult {
+  return {
+    triggerId: webhook.id,
+    name: webhook.name,
+    provider: webhook.provider,
+    category: webhook.category,
+    transport: webhook.transport,
+    connectionStatus: webhook.connectionStatus,
+    ...(includeBotUsername && webhook.botUsername ? { botUsername: webhook.botUsername } : {}),
+  }
 }
 
 export const botsRequestRoutes = new Hono<AppEnv>()
@@ -108,15 +137,8 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       return c.json({ error: "Only the human owner can decide" }, 403)
     }
 
-    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw)
-    if (jsonErr) return jsonErr
-    const parsed = BotCreationDecisionSchema.safeParse(rawBody)
-    if (!parsed.success) {
-      return c.json(
-        { error: "validation error", details: formatZodIssues(parsed.error.issues) },
-        400,
-      )
-    }
+    const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotCreationDecisionSchema)
+    if (bodyErr) return bodyErr
 
     const requestId = c.req.param("id")
     const db = getPrimaryDb(c.env.DB)
@@ -125,7 +147,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
         db,
         actor.userId,
         requestId,
-        parsed.data.decision,
+        body.decision,
       )
       const botCreation = queries.communityBotCreation.projectCreationRequest(result.row)
       if (result.changed && result.row.status === "approved") {
@@ -243,16 +265,8 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       return c.json({ error: "Only the human owner can decide" }, 403)
     }
 
-    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw)
-    if (jsonErr) return jsonErr
-    const parsed = BotTriggerDecisionSchema.safeParse(rawBody)
-    if (!parsed.success) {
-      return c.json(
-        { error: "validation error", details: formatZodIssues(parsed.error.issues) },
-        400,
-      )
-    }
-    const body = parsed.data
+    const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotTriggerDecisionSchema)
+    if (bodyErr) return bodyErr
 
     const requestId = c.req.param("id")
     const db = getPrimaryDb(c.env.DB)
@@ -337,16 +351,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           const merged = BotWebhookCreateSchema.safeParse({
             ...createSpec,
             provider: row.spec.provider,
-            ...(body.signingSecret !== undefined ? { signingSecret: body.signingSecret } : {}),
-            ...(body.botToken !== undefined ? { botToken: body.botToken } : {}),
-            ...(body.feishuAppId !== undefined ? { feishuAppId: body.feishuAppId } : {}),
-            ...(body.feishuAppSecret !== undefined ? { feishuAppSecret: body.feishuAppSecret } : {}),
-            ...(body.feishuVerificationToken !== undefined
-              ? { feishuVerificationToken: body.feishuVerificationToken }
-              : {}),
-            ...(body.feishuEncryptKey !== undefined
-              ? { feishuEncryptKey: body.feishuEncryptKey }
-              : {}),
+            ...pickTriggerCredentials(body),
           })
           if (!merged.success) {
             await release()
@@ -370,15 +375,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           webhook = created.webhook
           webhookUrl = created.webhookUrl
           signingSecret = created.signingSecret
-          storedResult = {
-            triggerId: created.webhook.id,
-            name: created.webhook.name,
-            provider: created.webhook.provider,
-            category: created.webhook.category,
-            transport: created.webhook.transport,
-            connectionStatus: created.webhook.connectionStatus,
-            ...(created.webhook.botUsername ? { botUsername: created.webhook.botUsername } : {}),
-          }
+          storedResult = toStoredTriggerResult(created.webhook)
         } else if (row.spec.action === "update") {
           const targetId = row.spec.targetTriggerId
           const updateSpec = row.spec.update
@@ -389,16 +386,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           const { updateCredentials: _ignored, ...restUpdate } = updateSpec
           const merged = BotWebhookUpdateSchema.safeParse({
             ...restUpdate,
-            ...(body.signingSecret !== undefined ? { signingSecret: body.signingSecret } : {}),
-            ...(body.botToken !== undefined ? { botToken: body.botToken } : {}),
-            ...(body.feishuAppId !== undefined ? { feishuAppId: body.feishuAppId } : {}),
-            ...(body.feishuAppSecret !== undefined ? { feishuAppSecret: body.feishuAppSecret } : {}),
-            ...(body.feishuVerificationToken !== undefined
-              ? { feishuVerificationToken: body.feishuVerificationToken }
-              : {}),
-            ...(body.feishuEncryptKey !== undefined
-              ? { feishuEncryptKey: body.feishuEncryptKey }
-              : {}),
+            ...pickTriggerCredentials(body),
           })
           if (!merged.success) {
             await release()
@@ -427,15 +415,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           webhook = updated.webhook
           webhookUrl = updated.webhookUrl
           signingSecret = updated.signingSecret
-          storedResult = {
-            triggerId: updated.webhook.id,
-            name: updated.webhook.name,
-            provider: updated.webhook.provider,
-            category: updated.webhook.category,
-            transport: updated.webhook.transport,
-            connectionStatus: updated.webhook.connectionStatus,
-            ...(updated.webhook.botUsername ? { botUsername: updated.webhook.botUsername } : {}),
-          }
+          storedResult = toStoredTriggerResult(updated.webhook)
         } else if (row.spec.action === "delete") {
           const targetId = row.spec.targetTriggerId
           if (!targetId) {
@@ -485,12 +465,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           webhook = allowed.webhook
           added = allowed.added
           storedResult = {
-            triggerId: allowed.webhook.id,
-            name: allowed.webhook.name,
-            provider: allowed.webhook.provider,
-            category: allowed.webhook.category,
-            transport: allowed.webhook.transport,
-            connectionStatus: allowed.webhook.connectionStatus,
+            ...toStoredTriggerResult(allowed.webhook, false),
             added: allowed.added,
             senderId,
           }

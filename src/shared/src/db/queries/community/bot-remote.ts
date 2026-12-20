@@ -33,13 +33,13 @@ export async function listAllowedRemoteBotIdsForMachine(
   return rows.map((row) => row.id);
 }
 
-export async function updateBotAllowRemoteMachines(
+export function selectOwnerScopedBotIds(
   db: Database,
   botId: string,
   ownerId: string,
-  allowRemoteMachines: boolean,
-): Promise<boolean> {
-  const ownerScopedIds = db
+  opts?: { includeDeleted?: boolean },
+) {
+  return db
     .select({ id: user.id })
     .from(user)
     .where(
@@ -47,9 +47,18 @@ export async function updateBotAllowRemoteMachines(
         eq(user.id, botId),
         eq(user.ownerUserId, ownerId),
         eq(user.isBot, true),
-        isNull(user.deletedAt),
+        ...(opts?.includeDeleted ? [] : [isNull(user.deletedAt)]),
       ),
     );
+}
+
+export async function updateBotAllowRemoteMachines(
+  db: Database,
+  botId: string,
+  ownerId: string,
+  allowRemoteMachines: boolean,
+): Promise<boolean> {
+  const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId);
   const rows = await db
     .update(communityBotBinding)
     .set({ allowRemoteMachines })

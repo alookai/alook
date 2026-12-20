@@ -256,28 +256,6 @@
   }
 }
 
-/* ── Object-mimicry card grain texture (shared) ── */
-.card-grain {
-  position: relative;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .card-grain {
-    transition: none !important;
-  }
-}
-
-.card-grain::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: 0.03;
-  pointer-events: none;
-  mix-blend-mode: overlay;
-}
-
 /* ── Homepage "1980s CRT Nostalgia" scoped tokens ── */
 .landing {
   --landing-bg: oklch(0.955 0.008 80);
@@ -301,139 +279,6 @@
   --tw-chrome-hi: oklch(0.82 0.005 80);
   --tw-paper: oklch(0.97 0.008 80);
   --tw-blob: oklch(0.88 0.025 82);
-}
-
-/* ─── CRT panel reusable styles ─── */
-.crt-panel-outer {
-  border-radius: 8px;
-  padding: 6px;
-  background-color: oklch(0.82 0.02 75);
-  box-shadow: 0 2px 8px oklch(0.15 0.01 55 / 10%), inset 0 1px 0 oklch(0.95 0.01 80 / 40%);
-}
-
-.crt-panel-inner {
-  position: relative;
-  overflow: hidden;
-  border-radius: 6px;
-  background-color: var(--landing-crt-bg);
-  box-shadow: inset 0 0 20px oklch(0.04 0.003 55);
-}
-
-.crt-panel-inner::before {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 1px, oklch(0 0 0 / 6%) 1px, oklch(0 0 0 / 6%) 2px);
-  background-size: 100% 2px;
-}
-
-.crt-panel-inner::after {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse at center, transparent 60%, oklch(0.04 0.003 55 / 50%) 100%);
-}
-
-.crt-panel-inner>* {
-  position: relative;
-  z-index: 20;
-}
-
-/* ─── Feature flip cards ─── */
-.flip-card {
-  position: relative;
-}
-
-.flip-card::after {
-  content: "tap to flip";
-  position: absolute;
-  bottom: 8px;
-  right: 12px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--landing-text-muted);
-  opacity: 0.5;
-  transition: opacity 0.2s;
-  pointer-events: none;
-}
-
-@media (hover: hover) {
-  .flip-card::after {
-    content: "hover to flip";
-  }
-
-  .flip-card:hover::after {
-    opacity: 0;
-  }
-
-  .flip-card:hover .flip-card-inner {
-    transform: rotateY(180deg);
-  }
-
-  .flip-card:hover .flip-card-front {
-    pointer-events: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flip-card-inner {
-    transition-duration: 0s !important;
-  }
-}
-
-/* ─── Use Cases demo panel ─── */
-.usecase-demo-slide-left {
-  animation: ipod-slide-in-left 0.4s cubic-bezier(0.25, 1, 0.5, 1) backwards;
-}
-
-.usecase-demo-slide-right {
-  animation: ipod-slide-in-right 0.4s cubic-bezier(0.25, 1, 0.5, 1) backwards;
-}
-
-@keyframes ipod-slide-in-left {
-  0% {
-    transform: translateX(60%) rotateY(-25deg) scale(0.9);
-    opacity: 0;
-  }
-
-  50% {
-    opacity: 1;
-  }
-
-  100% {
-    transform: translateX(0) rotateY(0deg) scale(1);
-    opacity: 1;
-  }
-}
-
-@keyframes ipod-slide-in-right {
-  0% {
-    transform: translateX(-60%) rotateY(25deg) scale(0.9);
-    opacity: 0;
-  }
-
-  50% {
-    opacity: 1;
-  }
-
-  100% {
-    transform: translateX(0) rotateY(0deg) scale(1);
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .usecase-demo-slide-left,
-  .usecase-demo-slide-right {
-    opacity: 1;
-    transform: none;
-    animation: none;
-  }
 }
 
 /* ─── Front-Facing Typewriter Illustration ───
@@ -1125,20 +970,7 @@
   }
 }
 
-/* ── Gradient background blobs ── */
 /* ── Motion tokens ── */
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @keyframes token-bar-rise {
   from {
     transform: scaleY(0);
@@ -1226,32 +1058,6 @@
   :where([data-slot="skeleton"], [data-skeleton-shimmer="true"])::after {
     display: none;
     animation: none;
-  }
-}
-
-@keyframes shake {
-  0% {
-    transform: rotate(0) scale(1);
-  }
-
-  20% {
-    transform: rotate(-6deg) scale(0.96);
-  }
-
-  40% {
-    transform: rotate(5deg) scale(1.04);
-  }
-
-  60% {
-    transform: rotate(-3deg) scale(0.98);
-  }
-
-  80% {
-    transform: rotate(2deg) scale(1.01);
-  }
-
-  100% {
-    transform: rotate(0) scale(1);
   }
 }
 
@@ -1671,6 +1477,8 @@ body {
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   touch-action: manipulation;
+  background-color: var(--background);
+  min-height: 100dvh;
 }
 
 [data-keyboard-offset] {
@@ -1684,12 +1492,6 @@ body {
   bottom: -100vh;
   background: linear-gradient(to bottom, transparent, var(--background) 15%);
   z-index: -1;
-}
-
-html,
-body {
-  background-color: var(--background);
-  min-height: 100dvh;
 }
 
 .app-safe-viewport {
@@ -1783,15 +1585,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 /* ── Focused continuity motion: Image Lightbox, Popup Menus ── */
-@keyframes alook-lightbox-backdrop-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes alook-lightbox-chrome-in {
   from {
     opacity: 0;
@@ -1889,6 +1682,24 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 }
 
+@keyframes alook-reduced-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-reduced-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes alook-profile-card-in {
   from {
     opacity: 0;
@@ -1928,24 +1739,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-reduced-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes alook-reduced-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
   }
 }
 
@@ -1989,26 +1782,16 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   to { transform: translate3d(0, calc(100% + 1.5rem), 0); }
 }
 
-@keyframes alook-sheet-overlay-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes alook-sheet-overlay-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-
 /* Desktop Sheet keyframe animations: run reliably even when callers
  * conditionally mount <Sheet open={true}>; mobile stays owned by
  * swipe-container.module.css for swipe-to-dismiss gestures. */
 @media (min-width: 640px) {
   [data-slot="sheet-overlay"][data-open] {
-    animation: alook-sheet-overlay-in 260ms ease-out both;
+    animation: alook-fade-in 260ms ease-out both;
   }
 
   [data-slot="sheet-overlay"][data-closed] {
-    animation: alook-sheet-overlay-out 220ms ease-out both;
+    animation: alook-reduced-fade-out 220ms ease-out both;
   }
 
   [data-slot="sheet-content"][data-side="right"][data-open] {
@@ -2044,11 +1827,11 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-alook-dialog-overlay][data-open] {
-    animation: alook-sheet-overlay-in var(--motion-regular, 180ms) ease-out backwards;
+    animation: alook-fade-in var(--motion-regular, 180ms) ease-out backwards;
   }
 
   [data-alook-dialog-overlay][data-closed] {
-    animation: alook-sheet-overlay-out 140ms ease-out both;
+    animation: alook-reduced-fade-out 140ms ease-out both;
   }
 
   [data-alook-dialog-motion][data-open] {
@@ -2079,7 +1862,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 .alook-lightbox-overlay {
-  animation: alook-lightbox-backdrop-in 200ms ease-out backwards;
+  animation: alook-fade-in 200ms ease-out backwards;
   transition: opacity 200ms ease-out;
 }
 
@@ -2240,11 +2023,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   .alook-rounded-tr-inherit {
-    border-top-right-radius: inherit;
-  }
-
-  .alook-rounded-t-inherit {
-    border-top-left-radius: inherit;
     border-top-right-radius: inherit;
   }
 

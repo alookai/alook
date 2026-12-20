@@ -6097,6 +6097,7 @@
       "source": "src/web/src/components/community/settings/server-settings-trust.tsx",
       "application": "Web",
       "candidates": [
+        "PolicyRadioSection",
         "ServerSettingsTrust"
       ],
       "kind": "composition",
@@ -8503,6 +8504,7 @@
         "ContinuityScene",
         "IdentityScene",
         "LandingMobileChatMotion",
+        "LandingPreviewProvider",
         "LandingShellMotion",
         "LazyLandingTier1Scene",
         "MachineScene",
@@ -8512,6 +8514,7 @@
         "PrototypeComposer",
         "PrototypeDmSidebar",
         "PrototypeInviteSurface",
+        "PrototypeMessageFeed",
         "PrototypeSceneContent",
         "PrototypeServerRail",
         "PrototypeSheet",

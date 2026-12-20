@@ -307,28 +307,6 @@ export async function findActive(
   return rows[0] ?? null;
 }
 
-/** Bot? owner? — the two flags `sendRequest` needs to compute the gate. */
-async function loadBotFlags(
-  db: Database,
-  ids: string[]
-): Promise<Map<string, { isBot: boolean; ownerUserId: string | null; name: string }>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Map();
-  const flagIds = jsonTextSet(db, unique);
-  const rows = await db
-    .select({
-      id: user.id,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      name: user.name,
-    })
-    .from(user)
-    .where(inArray(user.id, flagIds));
-  return new Map(
-    rows.map((r) => [r.id, { isBot: !!r.isBot, ownerUserId: r.ownerUserId, name: r.name }])
-  );
-}
-
 export type SendRequestOutcome =
   | { kind: "auto_accepted"; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[]; supersededIds: string[] }
   | {
@@ -376,7 +354,7 @@ export async function sendRequest(
     }
   }
 
-  const flags = await loadBotFlags(db, [data.requesterId, data.addresseeId]);
+  const flags = await loadProfiles(db, [data.requesterId, data.addresseeId]);
   const requester = flags.get(data.requesterId);
   const addressee = flags.get(data.addresseeId);
   const needsOwnerApproval = requester?.isBot
@@ -887,63 +865,48 @@ export async function ownerDecideOnRow(
   if (!row) return { ok: false, reason: "already_resolved" };
   if (row.needsOwnerApproval !== data.actorId) return { ok: false, reason: "forbidden" };
 
-  const flags = await loadBotFlags(db, [row.requesterId, row.addresseeId]);
+  const flags = await loadProfiles(db, [row.requesterId, row.addresseeId]);
   const requesterIsBot = !!flags.get(row.requesterId)?.isBot;
   const addresseeIsBot = !!flags.get(row.addresseeId)?.isBot;
   const addresseeOwner = flags.get(row.addresseeId)?.ownerUserId ?? null;
 
-  if (data.decision === "deny") {
-    const updated = await casTransition(db, data.friendshipId, data.actorId, {
-      status: "denied",
-      resolvedAt: nowIso(),
-      needsOwnerApproval: null,
-    });
+  const applyDecision = async (
+    set: Parameters<typeof casTransition>[3],
+    extraBroadcasts?: (updated: CommunityFriendshipRow) => Promise<FriendshipBroadcast[]> | FriendshipBroadcast[],
+  ): Promise<OwnerDecisionResult> => {
+    const updated = await casTransition(db, data.friendshipId, data.actorId, set);
     if (!updated) return { ok: false, reason: "already_resolved" };
-    return { ok: true, friendship: updated, broadcasts: await buildCardUpdateBroadcasts(db, updated) };
+    const extra = extraBroadcasts ? await extraBroadcasts(updated) : [];
+    return {
+      ok: true,
+      friendship: updated,
+      broadcasts: [...extra, ...(await buildCardUpdateBroadcasts(db, updated))],
+    };
+  };
+
+  if (data.decision === "deny") {
+    return applyDecision({ status: "denied", resolvedAt: nowIso(), needsOwnerApproval: null });
   }
 
   if (requesterIsBot && addresseeIsBot) {
     if (row.requesterId && flags.get(row.requesterId)?.ownerUserId === data.actorId) {
-      const updated = await casTransition(db, data.friendshipId, data.actorId, { needsOwnerApproval: addresseeOwner });
-      if (!updated) return { ok: false, reason: "already_resolved" };
-      const broadcasts: FriendshipBroadcast[] = [];
-      if (addresseeOwner) {
+      return applyDecision({ needsOwnerApproval: addresseeOwner }, async (updated) => {
+        if (!addresseeOwner) return [];
         const { broadcast } = await createApprovalCardAndBroadcast(db, updated, addresseeOwner, row.addresseeId, row.requesterId, { authorKind: "bot", skipBroadcastWhenMissingApproval: true });
-        if (broadcast) broadcasts.push(broadcast);
-      }
-      broadcasts.push(...(await buildCardUpdateBroadcasts(db, updated)));
-      return { ok: true, friendship: updated, broadcasts };
+        return broadcast ? [broadcast] : [];
+      });
     }
-    const updated = await casTransition(db, data.friendshipId, data.actorId, {
-      status: "accepted",
-      resolvedAt: nowIso(),
-      needsOwnerApproval: null,
-    });
-    if (!updated) return { ok: false, reason: "already_resolved" };
-    return { ok: true, friendship: updated, broadcasts: await buildCardUpdateBroadcasts(db, updated) };
+    return applyDecision({ status: "accepted", resolvedAt: nowIso(), needsOwnerApproval: null });
   }
 
   if (requesterIsBot && !addresseeIsBot) {
-    const updated = await casTransition(db, data.friendshipId, data.actorId, { needsOwnerApproval: null });
-    if (!updated) return { ok: false, reason: "already_resolved" };
-    return {
-      ok: true,
-      friendship: updated,
-      broadcasts: [friendRequestBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
-    };
+    return applyDecision({ needsOwnerApproval: null }, (updated) => [friendRequestBroadcast(updated)]);
   }
 
-  const updated = await casTransition(db, data.friendshipId, data.actorId, {
-    status: "accepted",
-    resolvedAt: nowIso(),
-    needsOwnerApproval: null,
-  });
-  if (!updated) return { ok: false, reason: "already_resolved" };
-  return {
-    ok: true,
-    friendship: updated,
-    broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
-  };
+  return applyDecision(
+    { status: "accepted", resolvedAt: nowIso(), needsOwnerApproval: null },
+    (updated) => [friendAcceptBroadcast(updated)],
+  );
 }
 
 async function casTransition(
@@ -1008,7 +971,7 @@ export async function ensureSiblingBotFriendship(
   db: Database,
   data: { botA: string; botB: string }
 ): Promise<EnsureSiblingResult> {
-  const flags = await loadBotFlags(db, [data.botA, data.botB]);
+  const flags = await loadProfiles(db, [data.botA, data.botB]);
   const a = flags.get(data.botA);
   const b = flags.get(data.botB);
   if (!a?.isBot || !b?.isBot || !a.ownerUserId || a.ownerUserId !== b.ownerUserId) {

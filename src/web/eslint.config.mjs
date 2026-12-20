@@ -119,19 +119,25 @@ function combineBranches(leftBranches, rightBranches, independentBranches) {
   return combined;
 }
 
+function getStaticPropertyKey(prop) {
+  if (prop.type !== "Property" || prop.computed) return null;
+  if (prop.key.type === "Identifier") return prop.key.name;
+  return prop.key.type === "Literal" && typeof prop.key.value === "string" ? prop.key.value : null;
+}
+
+function getJsxAttrExpression(attrValue) {
+  if (!attrValue) return null;
+  if (attrValue.type === "Literal") return attrValue;
+  return attrValue.type === "JSXExpressionContainer" ? attrValue.expression : null;
+}
+
 function extractCvaBranches(callNode, independentBranches) {
   const [baseArg, configArg] = callNode.arguments;
   let branches = baseArg ? extractClassBranches(baseArg, independentBranches) : [{ tokens: [], offending: [] }];
   if (!configArg || configArg.type !== "ObjectExpression") return branches;
 
   for (const prop of configArg.properties) {
-    if (prop.type !== "Property" || prop.computed) continue;
-    const keyName =
-      prop.key.type === "Identifier"
-        ? prop.key.name
-        : prop.key.type === "Literal" && typeof prop.key.value === "string"
-          ? prop.key.value
-          : null;
+    const keyName = getStaticPropertyKey(prop);
     if (keyName === "variants" && prop.value.type === "ObjectExpression") {
       for (const variantGroup of prop.value.properties) {
         if (variantGroup.type !== "Property" || variantGroup.value.type !== "ObjectExpression") continue;
@@ -148,13 +154,7 @@ function extractCvaBranches(callNode, independentBranches) {
       for (const entry of prop.value.elements) {
         if (!entry || entry.type !== "ObjectExpression") continue;
         for (const entryProp of entry.properties) {
-          if (entryProp.type !== "Property" || entryProp.computed) continue;
-          const entryKey =
-            entryProp.key.type === "Identifier"
-              ? entryProp.key.name
-              : entryProp.key.type === "Literal" && typeof entryProp.key.value === "string"
-                ? entryProp.key.value
-                : null;
+          const entryKey = getStaticPropertyKey(entryProp);
           if (entryKey === "class" || entryKey === "className") {
             const entryBranches = combineBranches(
               branches,
@@ -662,11 +662,9 @@ function toRepoRelativePosix(filename) {
   return relative(repoRoot, resolved).split(sep).join("/");
 }
 
-function isRawMessageIdExpr(node) {
+function isRawMessageIdExpr(rawNode) {
+  const node = unwrapTsExpression(rawNode);
   if (!node) return false;
-  if (node.type === "TSAsExpression" || node.type === "TSTypeAssertion" || node.type === "TSNonNullExpression") {
-    return isRawMessageIdExpr(node.expression);
-  }
   if (node.type === "Identifier") {
     return RAW_MSG_ID_IDENT_RE.test(node.name);
   }
@@ -688,11 +686,9 @@ function isRawMessageIdExpr(node) {
   return false;
 }
 
-function isRawIdRefSegmentExpr(node) {
+function isRawIdRefSegmentExpr(rawNode) {
+  const node = unwrapTsExpression(rawNode);
   if (!node) return false;
-  if (node.type === "TSAsExpression" || node.type === "TSTypeAssertion" || node.type === "TSNonNullExpression") {
-    return isRawIdRefSegmentExpr(node.expression);
-  }
   if (node.type === "Identifier") {
     return RAW_ID_REF_IDENT_RE.test(node.name);
   }
@@ -893,11 +889,8 @@ const alookPlugin = {
             if (isAllowedOverflowScrollTarget(tagName, attrName)) return;
             if (!isClassAttributeName(attrName)) return;
 
-            if (node.value.type === "Literal") {
-              checkExpression(node.value);
-            } else if (node.value.type === "JSXExpressionContainer") {
-              checkExpression(node.value.expression);
-            }
+            const expr = getJsxAttrExpression(node.value);
+            if (expr) checkExpression(expr);
           },
           CallExpression(node) {
             const calleeName = getCalleeIdentifierName(node);
@@ -1041,12 +1034,7 @@ const alookPlugin = {
             const classAttr = getJsxAttribute(opening, "className");
             if (!classAttr || !classAttr.value) return;
 
-            const expr =
-              classAttr.value.type === "Literal"
-                ? classAttr.value
-                : classAttr.value.type === "JSXExpressionContainer"
-                  ? classAttr.value.expression
-                  : null;
+            const expr = getJsxAttrExpression(classAttr.value);
             if (!expr) return;
 
             const hasInlineHeight = hasInlineStyleDimension(opening, "height");

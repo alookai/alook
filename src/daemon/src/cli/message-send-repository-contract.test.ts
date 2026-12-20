@@ -32,8 +32,8 @@ const nonRunnableInvocationAllowlist = new Map<string, RegExp[]>([
   [
     "src/daemon/src/manager/manager-runtime.test.ts",
     [
-      new RegExp(String.raw`input: \{ command: "  alook ${commandWordsPattern} @gus hi" \}`),
-      new RegExp(String.raw`extractToolAudit\("Bash", \{ command: "  alook\s+${commandWordsPattern}" \}\)`),
+      new RegExp(String.raw`\["bash", "  alook ${commandWordsPattern} @gus hi"\]`),
+      new RegExp(String.raw`"Bash", "  alook\s+${commandWordsPattern}"`),
       new RegExp(String.raw`isAlookShellInvocation\("  alook ${commandWordsPattern}"\)`),
       new RegExp(String.raw`isAlookShellInvocation\("\$\{ALOOK_CLI\} ${commandWordsPattern}"\)`),
       new RegExp(String.raw`runtime_event.*command: "alook ${commandWordsPattern}"`),

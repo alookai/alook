@@ -1,48 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  createRouterTestContext,
-  loadRouter,
-  getSharedMocks,
-  type RouterHandler,
-  type RouterTestContext,
-} from "./test-harness"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { getRouterSharedMocks, useRouterSuite } from "./test-harness"
 
-const sharedMocks = getSharedMocks()
-const mockHashCredential = sharedMocks.hashCredential
-const mockDoNameFromHash = sharedMocks.doNameFromHash
-const mockGetActiveDoNamesForMachine = sharedMocks.getActiveDoNamesForMachine
-const mockWithD1Retry = sharedMocks.withD1Retry
-const loggerMocks = {
-  child: sharedMocks.loggerChild,
-  debug: sharedMocks.loggerDebug,
-}
+const { mockGetActiveDoNamesForMachine, mockWithD1Retry } = getRouterSharedMocks()
 
 describe("ws-do router", () => {
-  let handler: RouterHandler
-  let doMock: RouterTestContext["doMock"]
-  let rateLimitMock: RouterTestContext["rateLimitMock"]
-  let env: RouterTestContext["env"]
-
-  beforeEach(async () => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    const context = createRouterTestContext()
-    doMock = context.doMock
-    rateLimitMock = context.rateLimitMock
-    env = context.env
-    handler = await loadRouter()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.restoreAllMocks()
-    vi.clearAllMocks()
-    vi.resetModules()
-    doMock = undefined as unknown as RouterTestContext["doMock"]
-    rateLimitMock = undefined as unknown as RouterTestContext["rateLimitMock"]
-    env = undefined as unknown as RouterTestContext["env"]
-    handler = undefined as unknown as RouterHandler
-  })
+  const suite = useRouterSuite()
 
   describe("POST /community-machine/by-id/:machineId/push", () => {
     beforeEach(() => {
@@ -52,48 +14,48 @@ describe("ws-do router", () => {
 
     it("treats a D1 lookup failure as best-effort { sent: 0 }", async () => {
       mockGetActiveDoNamesForMachine.mockRejectedValue(new Error("d1 unavailable"))
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
         { method: "POST", body: JSON.stringify({ type: "bot:updated" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ sent: 0 })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("returns { sent: 0 } without touching a DO when no active names exist", async () => {
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
         { method: "POST", body: JSON.stringify({ type: "bot:removed" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ sent: 0 })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("decodes the machine id and best-effort fans the verbatim body to every active DO", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b", "do-c"])
-      doMock.stubFetch
+      suite.doMock.stubFetch
         .mockResolvedValueOnce(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
         .mockResolvedValueOnce(new Response("offline", { status: 503 }))
         .mockRejectedValueOnce(new Error("gone"))
       const body = JSON.stringify({ type: "bot:added", botId: "bot-1" })
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine%20one/push",
         { method: "POST", body },
-      ), env as any)
+      ), suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine one")
-      expect(doMock.idFromName.mock.calls.map(([name]) => name)).toEqual([
+      expect(suite.doMock.idFromName.mock.calls.map(([name]) => name)).toEqual([
         "community-machine:do-a",
         "community-machine:do-b",
         "community-machine:do-c",
       ])
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(3)
-      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(3)
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/push")
       expect(internal.method).toBe("POST")
       expect(internal.headers.get("content-type")).toBe("application/json")
@@ -104,14 +66,14 @@ describe("ws-do router", () => {
 
     it("counts the inner socket receipt instead of the inner HTTP status", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
-      doMock.stubFetch.mockResolvedValue(
+      suite.doMock.stubFetch.mockResolvedValue(
         new Response(JSON.stringify({ sent: 0 }), { status: 200 }),
       )
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
         { method: "POST", body: JSON.stringify({ type: "agent:event" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(await res.json()).toEqual({ sent: 0 })
     })
@@ -123,7 +85,7 @@ describe("ws-do router", () => {
       let maxInFlight = 0
       const releases: Array<() => void> = []
 
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
         return new Promise<Response>((resolve) => {
@@ -134,10 +96,10 @@ describe("ws-do router", () => {
         })
       })
 
-      const resPromise = handler.fetch(new Request(
+      const resPromise = suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/push",
         { method: "POST", body: JSON.stringify({ type: "agent:event" }) },
-      ), env as any)
+      ), suite.env as any)
 
       await vi.waitFor(() => expect(releases).toHaveLength(6))
       expect(maxInFlight).toBe(6)
@@ -150,7 +112,7 @@ describe("ws-do router", () => {
       const res = await resPromise
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ sent: 9 })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(9)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(9)
     })
   })
 
@@ -167,27 +129,27 @@ describe("ws-do router", () => {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 0, sent: 0 })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("single active doName, daemon connected → forwards and aggregates attempted count", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-abc"])
-      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 1, sent: 1 }), { status: 200 }))
+      suite.doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 1, sent: 1 }), { status: 200 }))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "agent:wake", agentId: "bot-1" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
-      expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:do-abc")
-      const stubReq = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("community-machine:do-abc")
+      const stubReq = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(stubReq.url).toBe("http://internal/forward-agent-wake")
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 1, sent: 1 })
@@ -195,13 +157,13 @@ describe("ws-do router", () => {
 
     it("daemon offline (DO reports { attempted: 0 }) → does not count a write", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-abc"])
-      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 0 }), { status: 200 }))
+      suite.doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 0 }), { status: 200 }))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 0, sent: 0 })
@@ -210,7 +172,7 @@ describe("ws-do router", () => {
     it("multi-doName fan-out: both DOs hit, aggregate sums attempted counts", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
       let call = 0
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         call++
         const attempted = call === 1 ? 0 : 1
         return Promise.resolve(new Response(JSON.stringify({ attempted }), { status: 200 }))
@@ -220,10 +182,10 @@ describe("ws-do router", () => {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
-      expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:do-a")
-      expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:do-b")
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("community-machine:do-a")
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("community-machine:do-b")
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 1, sent: 1 })
     })
@@ -231,7 +193,7 @@ describe("ws-do router", () => {
     it("DO fetch throws — other doNames are evaluated but the aggregate remains retryable", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
       let call = 0
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         call++
         if (call === 1) return Promise.reject(new Error("network error"))
         return Promise.resolve(new Response(JSON.stringify({ attempted: 1 }), { status: 200 }))
@@ -241,22 +203,22 @@ describe("ws-do router", () => {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to forward agent wake" })
     })
 
     it("DO fetch throws with no delivery → retryable 503", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
-      doMock.stubFetch.mockRejectedValue(new Error("network error"))
+      suite.doMock.stubFetch.mockRejectedValue(new Error("network error"))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake", {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to forward agent wake" })
@@ -265,7 +227,7 @@ describe("ws-do router", () => {
     it("non-2xx or malformed DO responses → retryable 503", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
       let call = 0
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         call++
         if (call === 1) return Promise.resolve(new Response("oops", { status: 502 }))
         return Promise.resolve(new Response(JSON.stringify({ attempted: "bad" }), { status: 200 }))
@@ -275,7 +237,7 @@ describe("ws-do router", () => {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to forward agent wake" })
@@ -283,12 +245,12 @@ describe("ws-do router", () => {
 
     it("accepts a legacy sent-only inner DO and dual-writes the outer receipt", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-legacy"])
-      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+      suite.doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
         { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 1, sent: 1 })
@@ -301,12 +263,12 @@ describe("ws-do router", () => {
       ["mismatched", { attempted: 1, sent: 0 }],
     ])("maps a %s inner receipt to retryable 503", async (_name, receipt) => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-bad"])
-      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify(receipt), { status: 200 }))
+      suite.doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify(receipt), { status: 200 }))
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
         { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to forward agent wake" })
@@ -319,11 +281,11 @@ describe("ws-do router", () => {
         method: "POST",
         body: JSON.stringify({ type: "agent:wake" }),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to resolve machine" })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("retries a transient SQLITE_BUSY lookup before forwarding the wake", async () => {
@@ -337,18 +299,18 @@ describe("ws-do router", () => {
           return fn()
         }
       })
-      doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 1 }), { status: 200 }))
+      suite.doMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ attempted: 1 }), { status: 200 }))
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
         { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(2)
       expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), {
         route: "ws-do:agent-wake-machine-resolution",
       })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(1)
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 1, sent: 1 })
     })
@@ -369,10 +331,10 @@ describe("ws-do router", () => {
         throw lastError
       })
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
         { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(4)
       expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), {
@@ -380,7 +342,7 @@ describe("ws-do router", () => {
       })
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to resolve machine" })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("caps concurrent DO wake fan-out at six and aggregates attempted counts across batches", async () => {
@@ -390,7 +352,7 @@ describe("ws-do router", () => {
       let maxInFlight = 0
       const releases: Array<() => void> = []
 
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
         return new Promise<Response>((resolve) => {
@@ -401,10 +363,10 @@ describe("ws-do router", () => {
         })
       })
 
-      const resPromise = handler.fetch(new Request(
+      const resPromise = suite.handler.fetch(new Request(
         "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
         { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
-      ), env as any)
+      ), suite.env as any)
 
       await vi.waitFor(() => expect(releases).toHaveLength(6))
       expect(maxInFlight).toBe(6)
@@ -417,7 +379,7 @@ describe("ws-do router", () => {
       const res = await resPromise
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 9, sent: 9 })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(9)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(9)
     })
   })
 
@@ -448,7 +410,7 @@ describe("ws-do router", () => {
           headers: { "content-type": "application/json" },
           body,
         })
-        const res = await handler.fetch(req, env as any)
+        const res = await suite.handler.fetch(req, suite.env as any)
         expect(res.status).toBe(400)
       }
       expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
@@ -460,18 +422,18 @@ describe("ws-do router", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(batchPayload),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ attempted: 0, sent: 0 })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("forwards one batched request per active doName and aggregates attempted count", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
       let call = 0
-      doMock.stubFetch.mockImplementation(() => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         call++
         return Promise.resolve(new Response(JSON.stringify({ attempted: call === 1 ? 0 : 1, sent: call === 1 ? 0 : 1 }), { status: 200 }))
       })
@@ -481,11 +443,11 @@ describe("ws-do router", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(batchPayload),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(1)
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
-      const stubReq = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
+      const stubReq = suite.doMock.stubFetch.mock.calls[0]![0] as Request
       expect(stubReq.url).toBe("http://internal/forward-agent-wake-batch")
       expect(await stubReq.json()).toEqual(batchPayload)
       expect(res.status).toBe(200)
@@ -494,14 +456,14 @@ describe("ws-do router", () => {
 
     it("returns retryable 503 when D1 resolution or any DO fetch fails", async () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
-      doMock.stubFetch.mockRejectedValueOnce(new Error("do unreachable"))
+      suite.doMock.stubFetch.mockRejectedValueOnce(new Error("do unreachable"))
 
       const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake-batch", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(batchPayload),
       })
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(503)
     })

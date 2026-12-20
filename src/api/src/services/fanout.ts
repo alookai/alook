@@ -502,3 +502,36 @@ export async function fanOutBotFollowUnfollowed(
     log.warn("fanout_bot_follow_unfollowed_failed", { count: follows.length, err: String(err) })
   }
 }
+
+export async function fanoutServerMemberRemoval(
+  deps: ApiFanoutDeps,
+  opts: {
+    serverId: string
+    removedUserIds: string[]
+    railChangedUserId?: string
+    removedBotFollows: readonly {
+      channelId: string
+      serverId: string | null
+      botId: string
+      ownerUserId?: string | null
+    }[]
+  },
+): Promise<void> {
+  const updatedAt = new Date().toISOString()
+  await runBoundedTasks([
+    ...(opts.removedUserIds.length > 0
+      ? [() => publishServerMemberLeaves(deps, opts.serverId, opts.removedUserIds)]
+      : []),
+    ...(opts.railChangedUserId
+      ? [
+          () =>
+            broadcastToUserSafe(deps, opts.railChangedUserId!, {
+              type: WS_EVENTS.SERVER_RAIL_CHANGED,
+            }),
+        ]
+      : []),
+    ...(opts.removedBotFollows.length > 0
+      ? [() => fanOutBotFollowUnfollowed(deps, opts.removedBotFollows, updatedAt)]
+      : []),
+  ])
+}

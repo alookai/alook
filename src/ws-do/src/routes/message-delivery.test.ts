@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
@@ -12,12 +12,7 @@ import {
 } from "@alook/shared"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
-import {
-  createRouterTestContext,
-  loadRouter,
-  type RouterHandler,
-  type RouterTestContext,
-} from "./test-harness"
+import { useRouterSuite } from "./test-harness"
 
 const messageEvent = {
   type: "community:message.create" as const,
@@ -82,34 +77,18 @@ async function deliveryRequest(value: MessageDeliveryBatch = batch): Promise<Req
 }
 
 describe("message delivery route", () => {
-  let handler: RouterHandler
-  let doMock: RouterTestContext["doMock"]
-  let env: RouterTestContext["env"]
-
-  beforeEach(async () => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    const context = createRouterTestContext()
-    doMock = context.doMock
-    env = context.env
-    handler = await loadRouter()
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
-    vi.resetModules()
-  })
+  const suite = useRouterSuite()
 
   it("delivers every actual joined participant and one bounded roster refresh to each other reader", async () => {
     const inputs = new Map<string, InternalBundleBody>()
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       inputs.set(target, await request.clone().json() as InternalBundleBody)
       return successfulReceipt(request)
     })
     const input: MessageDeliveryBatch = { ...batch,
       contentUserIds: ["author", "overlap", "joined-reply", "reader"], joinedParticipantUserIds: ["author", "overlap", "joined-reply"], rosterRefreshUserId: "author" }
-    expect((await handler.fetch(await deliveryRequest(input), env as never)).status).toBe(200)
+    expect((await suite.handler.fetch(await deliveryRequest(input), suite.env as never)).status).toBe(200)
     for (const id of input.contentUserIds) {
       const changes = inputs.get(id)!.events.filter((event) => event.type === "community:channel.membership.change")
       expect(changes).toEqual([{ schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:channel.membership.change", channelId: "thread-1", serverId: "server-1",
@@ -121,7 +100,7 @@ describe("message delivery route", () => {
   it("settles mixed delivered and revoked targets while retaining temporary failures for retry", async () => {
     const inputs = new Map<string, InternalBundleBody[]>()
     let failTransient = true
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       const body = await request.clone().json() as InternalBundleBody
       inputs.set(target, [...(inputs.get(target) ?? []), body])
@@ -133,12 +112,12 @@ describe("message delivery route", () => {
       return successfulReceipt(request)
     })
     const mixed = { communityContract: BUSINESS_SCHEMA_VERSION, messageId: batch.messageId, messageEvent, contentUserIds: ["success", "revoked", "transient"], unreadPlainUserIds: ["success", "revoked", "transient"], unreadMentionUserIds: [], mentionUserIds: [] }
-    const first = await handler.fetch(await deliveryRequest(mixed), env as never)
+    const first = await suite.handler.fetch(await deliveryRequest(mixed), suite.env as never)
     expect(first.status).toBe(207)
     expect(await first.json()).toEqual({ failedUserIds: ["transient"] })
     failTransient = false
     const retry = { ...mixed, contentUserIds: ["transient"], unreadPlainUserIds: ["transient"] }
-    const second = await handler.fetch(await deliveryRequest(retry), env as never)
+    const second = await suite.handler.fetch(await deliveryRequest(retry), suite.env as never)
     expect(await second.json()).toEqual({ failedUserIds: [] })
     expect(inputs.get("success")).toHaveLength(1)
     expect(inputs.get("revoked")).toHaveLength(1)
@@ -147,14 +126,14 @@ describe("message delivery route", () => {
   })
 
   it("keeps message and unread events in one ordered bundle per desktop user", async () => {
-    doMock.stubFetch.mockImplementation(successfulReceipt)
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
 
-    const response = await handler.fetch(await deliveryRequest(), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(), suite.env as never)
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(4)
-    const calls = await Promise.all(doMock.stubFetch.mock.calls.map(async ([request]) => {
+    expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(4)
+    const calls = await Promise.all(suite.doMock.stubFetch.mock.calls.map(async ([request]) => {
       const req = request as Request
       return {
         userId: decodeURIComponent(req.headers.get(INTERNAL_USER_TARGET_HEADER)!),
@@ -208,7 +187,7 @@ describe("message delivery route", () => {
 
   it("delivers passive unread.bump events for muted/mention-only server threads and DMs", async () => {
     const inputs = new Map<string, InternalBundleBody>()
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       inputs.set(target, await request.clone().json() as InternalBundleBody)
       return successfulReceipt(request)
@@ -224,7 +203,7 @@ describe("message delivery route", () => {
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
     }
-    expect((await handler.fetch(await deliveryRequest(serverBatch), env as never)).status).toBe(200)
+    expect((await suite.handler.fetch(await deliveryRequest(serverBatch), suite.env as never)).status).toBe(200)
     expect(inputs.get("passive-server")?.events.find((e) => e.type === WS_EVENTS.UNREAD_BUMP)).toEqual({
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       type: WS_EVENTS.UNREAD_BUMP,
@@ -253,7 +232,7 @@ describe("message delivery route", () => {
       unreadPassiveUserIds: ["passive-dm"],
       mentionUserIds: [],
     }
-    expect((await handler.fetch(await deliveryRequest(dmBatch), env as never)).status).toBe(200)
+    expect((await suite.handler.fetch(await deliveryRequest(dmBatch), suite.env as never)).status).toBe(200)
     expect(inputs.get("passive-dm")?.events.find((e) => e.type === WS_EVENTS.UNREAD_BUMP)).toEqual({
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       type: WS_EVENTS.UNREAD_BUMP,
@@ -265,23 +244,23 @@ describe("message delivery route", () => {
   })
 
   it("returns an exact failed subset while healthy siblings complete", async () => {
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       if (userId === "overlap") return new Response("bad", { status: 502 })
       return successfulReceipt(request)
     })
 
-    const response = await handler.fetch(await deliveryRequest(), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(), suite.env as never)
 
     expect(response.status).toBe(207)
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["overlap"] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(4)
+    expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(4)
   })
 
   it("keeps the operation ID and per-user digest stable after an accepted enqueue response is lost", async () => {
     const mentionOnlyBodies: InternalBundleBody[] = []
     let mentionOnlyAttempts = 0
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       if (userId !== "mention-only") return successfulReceipt(request)
       const body = await request.clone().json() as InternalBundleBody
@@ -298,11 +277,11 @@ describe("message delivery route", () => {
       mentionUserIds: ["mention-only"],
       parentProjectionUserIds: ["mention-only"],
     }
-    const first = await handler.fetch(await deliveryRequest(retryBatch), env as never)
+    const first = await suite.handler.fetch(await deliveryRequest(retryBatch), suite.env as never)
     expect(first.status).toBe(207)
     await expect(first.json()).resolves.toEqual({ failedUserIds: ["mention-only"] })
 
-    const retry = await handler.fetch(await deliveryRequest(retryBatch), env as never)
+    const retry = await suite.handler.fetch(await deliveryRequest(retryBatch), suite.env as never)
     expect(retry.status).toBe(200)
     expect(mentionOnlyBodies).toHaveLength(2)
     expect(mentionOnlyBodies[1]).toEqual(mentionOnlyBodies[0])
@@ -310,7 +289,7 @@ describe("message delivery route", () => {
   })
 
   it("keeps a mention-only DM scoped as a DM in the current batch", async () => {
-    doMock.stubFetch.mockImplementation(successfulReceipt)
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
     const dmBatch = {
       ...batch,
       messageEvent: {
@@ -326,9 +305,9 @@ describe("message delivery route", () => {
       parentProjectionUserIds: undefined,
     }
 
-    const response = await handler.fetch(await deliveryRequest(dmBatch), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(dmBatch), suite.env as never)
     expect(response.status).toBe(200)
-    const request = doMock.stubFetch.mock.calls[0]?.[0] as Request
+    const request = suite.doMock.stubFetch.mock.calls[0]?.[0] as Request
     const body = await request.clone().json() as InternalBundleBody
     expect(body.events).toEqual([
       { schemaVersion: BUSINESS_SCHEMA_VERSION,
@@ -348,20 +327,20 @@ describe("message delivery route", () => {
   })
 
   it("accepts only the operation ID derived from the committed message", async () => {
-    doMock.stubFetch.mockImplementation(successfulReceipt)
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
     const expected = await deriveCommunityDeliveryOperationId(batch.messageId)
-    const accepted = await handler.fetch(new Request(
+    const accepted = await suite.handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       {
         method: "POST",
         headers: { [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: expected },
         body: JSON.stringify(batch),
       },
-    ), env as never)
+    ), suite.env as never)
     expect(accepted.status).toBe(200)
 
-    doMock.stubFetch.mockClear()
-    const mismatch = await handler.fetch(new Request(
+    suite.doMock.stubFetch.mockClear()
+    const mismatch = await suite.handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       {
         method: "POST",
@@ -370,21 +349,21 @@ describe("message delivery route", () => {
         },
         body: JSON.stringify(batch),
       },
-    ), env as never)
+    ), suite.env as never)
     expect(mismatch.status).toBe(400)
-    expect(doMock.stubFetch).not.toHaveBeenCalled()
+    expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
 
-    const missing = await handler.fetch(new Request(
+    const missing = await suite.handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       { method: "POST", body: JSON.stringify(batch) },
-    ), env as never)
+    ), suite.env as never)
     expect(missing.status).toBe(400)
     await expect(missing.json()).resolves.toMatchObject({ reason: "operation-id-mismatch" })
   })
 
   it("rejects a committed message ID that cannot produce an operation ID", async () => {
     const invalidMessageId = "\ud800"
-    const response = await handler.fetch(new Request(
+    const response = await suite.handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       {
         method: "POST",
@@ -397,11 +376,11 @@ describe("message delivery route", () => {
           },
         }),
       },
-    ), env as never)
+    ), suite.env as never)
 
     expect(response.status).toBe(400)
     await expect(response.json()).resolves.toMatchObject({ reason: "invalid-message-id" })
-    expect(doMock.stubFetch).not.toHaveBeenCalled()
+    expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -409,22 +388,22 @@ describe("message delivery route", () => {
     ["returns invalid JSON", () => Promise.resolve(new Response("not-json"))],
     ["returns an invalid receipt", () => Promise.resolve(Response.json({ accepted: -1 }))],
   ])("returns only the failed target when one user DO %s", async (_label, failedResponse) => {
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       if (userId === "overlap") return failedResponse()
       return successfulReceipt(request)
     })
 
-    const response = await handler.fetch(await deliveryRequest(), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(), suite.env as never)
 
     expect(response.status).toBe(207)
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["overlap"] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(4)
+    expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(4)
   })
 
   it("classifies a complete receipt with frameCount=2 as invalid and returns the target in 207", async () => {
     const frameCount = 2
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       if (userId !== "overlap") return successfulReceipt(request)
       const body = await request.clone().json() as InternalBundleBody
@@ -443,15 +422,15 @@ describe("message delivery route", () => {
       }))
     })
 
-    const response = await handler.fetch(await deliveryRequest(), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(), suite.env as never)
     expect(response.status).toBe(207)
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["overlap"] })
   })
 
   it("delivers the maximum 400 distinct targets exactly once and rejects 401 targets", async () => {
     const userIds = Array.from({ length: 400 }, (_, index) => `user-${index}`)
-    doMock.stubFetch.mockImplementation(successfulReceipt)
-    const response = await handler.fetch(await deliveryRequest({
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
+    const response = await suite.handler.fetch(await deliveryRequest({
       ...batch,
       contentUserIds: userIds,
       unreadPlainUserIds: [],
@@ -459,14 +438,14 @@ describe("message delivery route", () => {
       mentionUserIds: [],
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
-    }), env as never)
+    }), suite.env as never)
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(400)
+    expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(400)
 
-    doMock.stubFetch.mockClear()
-    const oversizedResponse = await handler.fetch(await deliveryRequest({
+    suite.doMock.stubFetch.mockClear()
+    const oversizedResponse = await suite.handler.fetch(await deliveryRequest({
       ...batch,
       contentUserIds: userIds,
       unreadPlainUserIds: [],
@@ -474,22 +453,22 @@ describe("message delivery route", () => {
       mentionUserIds: ["user-400"],
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
-    }), env as never)
+    }), suite.env as never)
     expect(oversizedResponse.status).toBe(400)
     await expect(oversizedResponse.json()).resolves.toMatchObject({ reason: "too-many-targets" })
-    expect(doMock.stubFetch).not.toHaveBeenCalled()
+    expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
   })
 
   it("emits CHANNEL_MEMBERSHIP_CHANGE with serverId null for group_dm side threads enrolling participants", async () => {
     const delivered = new Map<string, InternalBundleBody>()
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       delivered.set(userId, await request.clone().json() as InternalBundleBody)
       return successfulReceipt(request)
     })
 
     const { serverId: _omitted, ...groupThreadEvent } = batch.messageEvent
-    const response = await handler.fetch(await deliveryRequest({
+    const response = await suite.handler.fetch(await deliveryRequest({
       ...batch,
       messageEvent: {
         ...groupThreadEvent,
@@ -508,7 +487,7 @@ describe("message delivery route", () => {
       rosterRefreshUserId: "peer-1",
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
-    }), env as never)
+    }), suite.env as never)
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
@@ -525,17 +504,17 @@ describe("message delivery route", () => {
 
   it("returns 503 with reason invalid-contract during API/WS-DO rolling contract skew before DO access", async () => {
     for (const skewedVersion of [BUSINESS_SCHEMA_VERSION + 1, BUSINESS_SCHEMA_VERSION - 1]) {
-      const response = await handler.fetch(new Request(
+      const response = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/message-delivery",
         {
           method: "POST",
           headers: { [COMMUNITY_DELIVERY_OPERATION_ID_HEADER]: await deriveCommunityDeliveryOperationId(batch.messageId) },
           body: JSON.stringify({ ...batch, communityContract: skewedVersion }),
         },
-      ), env as never)
+      ), suite.env as never)
       expect(response.status).toBe(503)
       await expect(response.json()).resolves.toMatchObject({ reason: "invalid-contract" })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     }
   })
 
@@ -544,17 +523,17 @@ describe("message delivery route", () => {
     ["extra key", JSON.stringify({ ...batch, extra: true })],
     ["obsolete memberAdded field", JSON.stringify({ ...batch, memberAdded: { userId: "author", serverId: "server-1", channelId: "thread-1" } })],
   ])("rejects %s before DO access", async (_label, body) => {
-    const response = await handler.fetch(new Request(
+    const response = await suite.handler.fetch(new Request(
       "http://localhost/broadcast/community/message-delivery",
       { method: "POST", body },
-    ), env as never)
+    ), suite.env as never)
     expect(response.status).toBe(400)
-    expect(doMock.stubFetch).not.toHaveBeenCalled()
+    expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
   })
 
   it("matches direct prepareCommunityDeliveryEvents bytes and digests across hoisted shared events", async () => {
     const rawBodies = new Map<string, string>()
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       rawBodies.set(target, await request.clone().text())
       return successfulReceipt(request)
@@ -571,7 +550,7 @@ describe("message delivery route", () => {
       parentProjectionUserIds: ["overlap", "parent-only"],
     }
 
-    const response = await handler.fetch(await deliveryRequest(fullBatch), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(fullBatch), suite.env as never)
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
 
@@ -681,7 +660,7 @@ describe("message delivery route", () => {
       releaseInitial = resolve
     })
 
-    doMock.stubFetch.mockImplementation(async (request: Request) => {
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       const index = Number(target.slice("user-".length))
       started.add(target)
@@ -699,7 +678,7 @@ describe("message delivery route", () => {
       }
     })
 
-    const responsePromise = handler.fetch(await deliveryRequest({
+    const responsePromise = suite.handler.fetch(await deliveryRequest({
       ...batch,
       contentUserIds: userIds,
       unreadPlainUserIds: [],
@@ -707,7 +686,7 @@ describe("message delivery route", () => {
       mentionUserIds: [],
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
-    }), env as never)
+    }), suite.env as never)
 
     await vi.waitFor(() => expect(started.size).toBe(80))
     expect(maxActive).toBe(80)
@@ -723,7 +702,7 @@ describe("message delivery route", () => {
   })
 
   it("isolates oversized hoisted messageEvent failures to content targets while mention-only and parent-only succeed", async () => {
-    doMock.stubFetch.mockImplementation(successfulReceipt)
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
     const oversizedBatch: MessageDeliveryBatch = {
       ...batch,
       messageEvent: {
@@ -740,14 +719,14 @@ describe("message delivery route", () => {
       parentProjectionUserIds: ["parent-only"],
     }
 
-    const response = await handler.fetch(await deliveryRequest(oversizedBatch), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(oversizedBatch), suite.env as never)
     expect(response.status).toBe(207)
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["author", "reader"] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
+    expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
   })
 
   it("emits passive unread.bump events for unreadPassiveUserIds", async () => {
-    doMock.stubFetch.mockImplementation(successfulReceipt)
+    suite.doMock.stubFetch.mockImplementation(successfulReceipt)
     const passiveBatch: MessageDeliveryBatch = {
       ...batch,
       contentUserIds: ["author", "muted-reader"],
@@ -758,10 +737,10 @@ describe("message delivery route", () => {
       parentProjection: undefined,
       parentProjectionUserIds: undefined,
     }
-    const response = await handler.fetch(await deliveryRequest(passiveBatch), env as never)
+    const response = await suite.handler.fetch(await deliveryRequest(passiveBatch), suite.env as never)
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
-    const calls = await Promise.all(doMock.stubFetch.mock.calls.map(async ([request]) => {
+    const calls = await Promise.all(suite.doMock.stubFetch.mock.calls.map(async ([request]) => {
       const req = request as Request
       return {
         userId: decodeURIComponent(req.headers.get(INTERNAL_USER_TARGET_HEADER)!),

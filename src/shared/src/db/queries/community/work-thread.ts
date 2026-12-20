@@ -11,7 +11,6 @@ import {
   WORK_ERROR_MAX_LENGTH,
   WORK_THREAD_MAX_QUEUED_PROMPTS,
   WORK_TURN_NONCE_PREFIX,
-  clampWorkTurnEmbed,
   isHiddenWorkTurn,
   sanitizeWorkTurnSilentSentinel,
   stripWorkTurnBlocksDetails,
@@ -19,30 +18,35 @@ import {
   type WorkQueuedPrompt,
   type WorkSessionUsage,
   type WorkThreadSummary,
-  type WorkTurnBlock,
-  type WorkTurnEmbed,
-  type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
 import { generateGroupDmId } from "./group-dm";
 import { createMessage, getMessageByAuthorAndNonce } from "./message";
 import {
+  buildUnstartedChannelExists,
+  buildWorkTurnEmbed,
+  buildWorkTurnSettlementMetaUpdate,
   createAssistantWorkMessageWithAttachmentFallback,
   getWorkThreadForOwner,
   getWorkThreadMessageForRetry,
   listFailedWorkTurnMessagesAfterSeq,
   parseQueuedPrompts,
   resolveOwnedWorkAttachmentIds,
+  selectWorkThreadJoined,
   startWorkTurn,
   toWorkThreadRecord,
   type RetryableWorkThreadMessageRow,
   type StartWorkTurnPrevious,
   type StartWorkTurnResult,
   type WorkThreadRecord,
+  type WorkTurnSettlementInput,
 } from "./work-thread-local-sync";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
-import { buildAccumulateTotalUsageSql, buildRecordSettledTurnSql } from "./work-thread-usage";
 
 const MAX_QUEUE_CAS_ATTEMPTS = 3;
+
+function queuedJsonMatches(queuedJson: string | null) {
+  return queuedJson === null ? isNull(workThreadMeta.queuedJson) : eq(workThreadMeta.queuedJson, queuedJson);
+}
 
 export async function listExpiredArchivedWorkThreads(
   db: Database,
@@ -92,17 +96,6 @@ export {
   type WorkThreadDailyUsageSummary,
   type WorkThreadUsageDay,
 } from "./work-thread-usage";
-
-function selectWorkThreadJoined(db: Database) {
-  return db
-    .select({
-      meta: workThreadMeta,
-      name: communityChannel.name,
-      lastMessageAt: communityChannel.lastMessageAt,
-    })
-    .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId));
-}
 
 export async function listWorkThreadsForOwner(
   db: Database,
@@ -313,18 +306,7 @@ export async function updateWorkThreadMeta(
                   and(
                     sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
                     isNull(workThreadMeta.externalSessionId),
-                    exists(
-                      db
-                        .select({ id: communityChannel.id })
-                        .from(communityChannel)
-                        .where(
-                          and(
-                            eq(communityChannel.id, channelId),
-                            isNull(communityChannel.lastMessageAt),
-                            eq(communityChannel.messageCount, 0),
-                          ),
-                        ),
-                    ),
+                    buildUnstartedChannelExists(db, channelId),
                   )!,
                 )!,
               ]
@@ -450,23 +432,7 @@ export async function setWorkThreadWaitingInput(
 
 export async function completeWorkTurn(
   db: Database,
-  input: {
-    channelId: string;
-    machineId: string;
-    turnId: string;
-    status: WorkTurnTerminalStatus;
-    blocks: WorkTurnBlock[];
-    finalText: string;
-    resolvedModel?: string;
-    resolvedEffort?: string;
-    gitBranch?: string | null;
-    externalSessionId?: string;
-    usage?: WorkSessionUsage;
-    durationMs?: number;
-    attachmentIds?: string[];
-    error?: string;
-    requireActiveTurn?: boolean;
-  },
+  input: WorkTurnSettlementInput & { requireActiveTurn?: boolean },
 ): Promise<CompleteWorkTurnResult | null> {
   const existingRow = await selectWorkThreadRowByChannelId(db, input.channelId);
   if (!existingRow || existingRow.record.machineId !== input.machineId) return null;
@@ -485,8 +451,6 @@ export async function completeWorkTurn(
   }
 
   const now = new Date().toISOString();
-  const model = input.resolvedModel ?? existing.model;
-  const effort = input.resolvedEffort ?? existing.effort;
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
   const rawBlocks = stripWorkTurnBlocksDetails(input.blocks);
@@ -494,18 +458,7 @@ export async function completeWorkTurn(
     status: input.status, finalText: input.finalText, blocks: rawBlocks, error: clampedError, attachmentCount: attachmentIds.length,
   });
   const sanitized = skipAssistantMessage ? { blocks: rawBlocks, finalText: input.finalText } : sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
-  const embed: WorkTurnEmbed = clampWorkTurnEmbed({
-    kind: "work_turn",
-    turnId: input.turnId,
-    runtime: existing.runtime,
-    model,
-    effort,
-    status: input.status,
-    error: clampedError,
-    ...(input.usage ? { usage: input.usage } : {}),
-    ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-    blocks: sanitized.blocks,
-  });
+  const embed = buildWorkTurnEmbed(existing, input, clampedError, sanitized.blocks);
 
   const assistantMessageId = nanoid();
   const retention = skipAssistantMessage
@@ -518,37 +471,14 @@ export async function completeWorkTurn(
         now,
       });
 
-  const metaUpdate = db
-    .update(workThreadMeta)
-    .set({
-      ...(input.externalSessionId !== undefined
-        ? { externalSessionId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
-        : {}),
-      ...(input.resolvedModel !== undefined
-        ? { model: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
-        : {}),
-      ...(input.resolvedEffort !== undefined
-        ? { effort: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
-        : {}),
-      ...(input.gitBranch !== undefined
-        ? { gitBranch: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
-        : {}),
-      ...(input.usage !== undefined
-        ? {
-            lastUsageJson: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
-            totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
-          }
-        : skipAssistantMessage
-          ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
-          : {}),
-      ...(retention?.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
-      // Only transition active state when this turn is still the active turn.
-      status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
-      activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
-      lastError: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
-      updatedAt: now,
-    })
-    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
+  // Only transition active state when this turn is still the active turn.
+  const metaUpdate = buildWorkTurnSettlementMetaUpdate(db, input, {
+    activeCondition: sql`${workThreadMeta.activeTurnId} = ${input.turnId}`,
+    clampedError,
+    now,
+    metaMessageIdsJsonSql: retention?.metaMessageIdsJsonSql,
+    recordSilentSettled: skipAssistantMessage,
+  });
 
   const projectUpdate = existing.projectId && existing.activeTurnId === input.turnId && input.gitBranch !== undefined
     ? [
@@ -681,7 +611,7 @@ export async function enqueueWorkPrompt(
           eq(workThreadMeta.channelId, input.channelId),
           eq(workThreadMeta.ownerUserId, input.ownerUserId),
           inArray(workThreadMeta.status, ["running", "waiting_input"]),
-          row.queuedJson === null ? isNull(workThreadMeta.queuedJson) : eq(workThreadMeta.queuedJson, row.queuedJson),
+          queuedJsonMatches(row.queuedJson),
         ),
       )
       .returning({ channelId: workThreadMeta.channelId });
@@ -725,7 +655,7 @@ export async function dequeueWorkPrompt(
         and(
           eq(workThreadMeta.channelId, input.channelId),
           eq(workThreadMeta.ownerUserId, input.ownerUserId),
-          row.queuedJson === null ? isNull(workThreadMeta.queuedJson) : eq(workThreadMeta.queuedJson, row.queuedJson),
+          queuedJsonMatches(row.queuedJson),
         ),
       )
       .returning({ channelId: workThreadMeta.channelId });
@@ -787,7 +717,7 @@ export async function popAndStartQueuedWorkTurn(
           eq(workThreadMeta.machineId, input.machineId),
           eq(workThreadMeta.status, "idle"),
           isNull(workThreadMeta.archivedAt),
-          row.queuedJson === null ? isNull(workThreadMeta.queuedJson) : eq(workThreadMeta.queuedJson, row.queuedJson),
+          queuedJsonMatches(row.queuedJson),
         ),
       )
       .returning({ channelId: workThreadMeta.channelId });

@@ -6,11 +6,9 @@ import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
-  broadcastToUserSafe,
-  fanOutBotFollowUnfollowed,
+  fanoutServerMemberRemoval,
   fanOutToServerMembers,
   fanOutToUsers,
-  publishServerMemberLeaves,
 } from "../../services/fanout"
 import { withIdempotency } from "../../services/idempotency"
 import { listBotServerChannels, listGlobalRecentChannelsForCli, parseCliChannelListLimit, serverIconUrl } from "../../services/list-channels"
@@ -28,7 +26,6 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   rejectBotResponse,
-  runBoundedTasks,
   tryGetExecutionCtx,
 } from "../route-helpers"
 
@@ -425,18 +422,12 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     )
     if (!removed) return c.json({ error: "member not found" }, 404)
 
-    const updatedAt = new Date().toISOString()
-    const removedFollows = removed.removedBotFollows ?? []
-    const fanoutDeps = makeFanoutDeps(c, db)
-    await runBoundedTasks([
-      () => publishServerMemberLeaves(fanoutDeps, serverId, [userId, ...botIdsToCascade]),
-      ...(actor.kind === "human"
-        ? [() => broadcastToUserSafe(fanoutDeps, userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED })]
-        : []),
-      ...(removedFollows.length > 0
-        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)]
-        : []),
-    ])
+    await fanoutServerMemberRemoval(makeFanoutDeps(c, db), {
+      serverId,
+      removedUserIds: [userId, ...botIdsToCascade],
+      railChangedUserId: actor.kind === "human" ? userId : undefined,
+      removedBotFollows: removed.removedBotFollows ?? [],
+    })
 
     return c.body(null, 204)
   })

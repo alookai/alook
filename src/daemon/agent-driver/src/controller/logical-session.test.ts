@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, lstatSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
 import type {
   AgentDriverError,
@@ -318,6 +318,42 @@ describe("LogicalAgentSession reasoning settings boundary", () => {
   });
 });
 
+const activeSessions: Array<LogicalAgentSession<BuiltinBackendSpecs, BuiltinBackendId>> = [];
+
+afterEach(async () => {
+  while (activeSessions.length > 0) {
+    const session = activeSessions.pop()!;
+    if (session.snapshot().state !== "closed") {
+      await session.stop({ reason: "shutdown", forceAfterMs: 10 });
+    }
+  }
+});
+
+const SHUTDOWN_STOP = { reason: "shutdown", forceAfterMs: 10 } as const;
+const SHUTDOWN_STOP_NOW = { reason: "shutdown", forceAfterMs: 0 } as const;
+
+const userMsg = (id: string, text = "start", extra?: Partial<AgentMessage>): AgentMessage => ({
+  id,
+  kind: "user",
+  text,
+  ...extra,
+});
+
+async function runCollecting<Id extends BuiltinBackendId>(
+  session: LogicalAgentSession<BuiltinBackendSpecs, Id>,
+  fn: (events: Array<AgentEvent<BuiltinBackendSpecs, Id>>) => Promise<void>,
+  stopOptions: { reason: "shutdown"; forceAfterMs: number } = SHUTDOWN_STOP,
+): Promise<Array<AgentEvent<BuiltinBackendSpecs, Id>>> {
+  const { events, done } = collectEvents(session);
+  try {
+    await fn(events);
+  } finally {
+    await session.stop(stopOptions);
+    await done;
+  }
+  return events;
+}
+
 function deferredValue<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => { resolve = done; });
@@ -446,6 +482,7 @@ function makeSession<Id extends BuiltinBackendId>(
     options.timeout ?? 100,
     options.transientStartRetryDelaysMs,
   );
+  activeSessions.push(session as unknown as LogicalAgentSession<BuiltinBackendSpecs, BuiltinBackendId>);
   return { session, driver, host };
 }
 
@@ -517,21 +554,20 @@ describe("shared input responsibility and evidence", () => {
       onStart: (input) => starts.push(input),
       onSend: (input) => sends.push(input),
     });
-    const { events: observed, done: collecting } = collectEvents(session);
-    try {
-      await session.start({ id: "A", kind: "user", text: "root" });
-      const accepted = await session.send({ id: "B", kind: "user", text: "extra" });
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("A", "root"));
+      const accepted = await session.send(userMsg("B", "extra"));
       expect(await session.send({ text: "extra", kind: "user", id: "B", attemptId: "B" })).toEqual(accepted);
       expect(starts[0]!.inputs).toEqual([{ commandId: "A", attemptId: "A" }]);
       expect(sends[0]!.inputs).toEqual([{ commandId: "B", attemptId: "B" }]);
-      expect(await session.send({ id: "B", attemptId: "B2", kind: "user", text: "extra" })).toMatchObject({ status: "rejected", reason: "duplicate_conflict" });
+      expect(await session.send(userMsg("B", "extra", { attemptId: "B2" }))).toMatchObject({ status: "rejected", reason: "duplicate_conflict" });
       lane.emit({ kind: "input_returned", inputs: [{ commandId: "B", attemptId: "B" }], evidence: "explicitly_rejected", reason: "native_busy", retryable: true });
-      expect(await session.send({ id: "B", attemptId: "B2", kind: "user", text: "changed" })).toMatchObject({ status: "rejected", reason: "duplicate_conflict" });
-      expect(await session.send({ id: "B", attemptId: "B2", kind: "user", text: "extra" })).toMatchObject({ status: "accepted" });
+      expect(await session.send(userMsg("B", "changed", { attemptId: "B2" }))).toMatchObject({ status: "rejected", reason: "duplicate_conflict" });
+      expect(await session.send(userMsg("B", "extra", { attemptId: "B2" }))).toMatchObject({ status: "accepted" });
       lane.emit({ kind: "input_returned", inputs: [{ commandId: "B", attemptId: "B" }], evidence: "unknown", reason: "late" });
       lane.emit({ kind: "error", scope: "input", message: "extra input refused" });
       lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
+    });
     expect(observed.filter((event) => event.type === "command_returned")).toEqual([
       expect.objectContaining({ input: { commandId: "B", attemptId: "B" }, ordinal: 2, evidence: "explicitly_rejected", message: expect.objectContaining({ text: "extra" }) }),
     ]);
@@ -542,22 +578,20 @@ describe("shared input responsibility and evidence", () => {
     const { session, lane } = makeControlledSession("codex-cli", {
       sendAdmission: { ok: false, reason: "input_rejected", error: "extra input refused" },
     });
-    const { events, done: collecting } = collectEvents(session);
-    await session.start({ id: "A", kind: "user", text: "root" });
-    expect(await session.send({ id: "B", kind: "user", text: "extra" })).toMatchObject({ status: "rejected" });
-    expect(session.snapshot().activeTurn?.commandIds).toEqual(["A"]);
-    lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("A", "root"));
+      expect(await session.send(userMsg("B", "extra"))).toMatchObject({ status: "rejected" });
+      expect(session.snapshot().activeTurn?.commandIds).toEqual(["A"]);
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
+    });
     expect(events).toContainEqual(expect.objectContaining({ type: "command_failed", scope: "input", commandId: "B" }));
     expect(events).toContainEqual(expect.objectContaining({ type: "turn_completed", commandIds: ["A"], result: expect.objectContaining({ outcome: "success" }) }));
   });
 
   it("keeps child tools, text, errors and terminals outside root authority", async () => {
     const { session, lane } = makeControlledSession("codex-cli");
-    const { events: observed, done: collecting } = collectEvents(session);
-    try {
-      await session.start({ id: "A", kind: "user", text: "root" });
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("A", "root"));
       lane.emit({ kind: "tool_call", callId: "1", name: "root tool", input: {} });
       const attribution = { scope: "child", agentId: "child-A" } as const;
       lane.emit({ kind: "tool_call", callId: "1", name: "child tool", input: {}, attribution });
@@ -568,7 +602,7 @@ describe("shared input responsibility and evidence", () => {
       expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(1);
       expect(session.snapshot().state).toBe("working");
       lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
+    });
     expect(observed.filter((event) => event.type === "activity")).toHaveLength(5);
     expect(observed.filter((event) => event.type === "assistant_message_completed")).toEqual([]);
     expect(observed.filter((event) => event.type === "turn_completed")).toEqual([expect.objectContaining({ result: { outcome: "success", backendSessionId: "" } })]);
@@ -576,9 +610,8 @@ describe("shared input responsibility and evidence", () => {
 
   it("retains attributed model facts without changing root work, text or terminal authority", async () => {
     const { session, lane } = makeControlledSession("codex-cli", { now: () => 1_000 });
-    const { events, done: collecting } = collectEvents(session);
-    try {
-      await session.start({ id: "A", kind: "user", text: "root" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("A", "root"));
       lane.emit({ kind: "model_observed", observation: { model: "root", source: "response", responseId: "one" } });
       lane.emit({ kind: "model_observed", observation: { model: "child", source: "response" }, attribution: { scope: "child", agentId: "child" } });
       lane.emit({ kind: "model_observed", observation: { model: "summary", source: "aggregate" } });
@@ -587,7 +620,7 @@ describe("shared input responsibility and evidence", () => {
       lane.emit({ kind: "assistant_message_completed", text: "reply" });
       lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       expect(session.snapshot().state).toBe("idle");
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
+    });
     expect(events.filter((event) => event.type === "model_observed")).toHaveLength(3);
     expect(events).toContainEqual(expect.objectContaining({ type: "assistant_message_completed", text: "reply" }));
     expect(events).toContainEqual(expect.objectContaining({ type: "turn_completed", result: expect.objectContaining({ outcome: "success" }) }));
@@ -596,12 +629,11 @@ describe("shared input responsibility and evidence", () => {
   it("reports same-ID recovery and absent terminal evidence as unverified and unknown", async () => {
     const { session, lane } = makeControlledSession("codex-cli", { resumeSessionId: "saved" });
     lane.onStart = () => lane.emit({ kind: "session_init", sessionId: "saved" });
-    const { events: observed, done: collecting } = collectEvents(session);
-    try {
-      await session.start({ id: "A", kind: "user", text: "root" });
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("A", "root"));
       expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("unverified");
       lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1" });
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
+    });
     expect(observed).toContainEqual(expect.objectContaining({ type: "session_acquired", acquisition: { status: "unverified", evidence: "none" } }));
     expect(observed).toContainEqual(expect.objectContaining({ type: "turn_completed", result: { outcome: "unknown", backendSessionId: "saved" } }));
   });
@@ -631,7 +663,6 @@ describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as con
       maxRecoveryExtensions: 1,
       normalBudgetMs: 360_000,
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("projects adapter recovery as exact-turn public recovery events", async () => {
@@ -654,7 +685,6 @@ describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as con
       expect.objectContaining({ type: "recovery", turnId, stage: "retrying", source: `${backend}.retry` }),
       expect.objectContaining({ type: "recovery", turnId, stage: "recovered", source: `${backend}.retry` }),
     ]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("passes the exported black-box conformance suite", async () => {
@@ -679,7 +709,6 @@ describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as con
     expect(await duplicate).toEqual(await first);
     expect(await session.start({ id: "two", kind: "user", text: "again" })).toEqual({ status: "rejected", reason: "already_started" });
     expect(await session.send({ id: "one", kind: "user", text: "different" })).toEqual({ status: "rejected", reason: "duplicate_conflict" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("replays an exact send receipt while rejecting changed input or start/send ownership", async () => {
@@ -700,7 +729,6 @@ describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as con
       expect(await session.send(input)).toEqual({ status: "rejected", reason: "duplicate_conflict" });
     }
     expect(await session.start({ ...next })).toEqual({ status: "rejected", reason: "duplicate_conflict" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("attaches the iterator before start and loses no normalized event", async () => {
@@ -715,7 +743,6 @@ describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as con
     expect(events.map((event) => event.type)).toEqual([
       "command_accepted", "turn_started", "session_started", "assistant_reasoning_completed", "assistant_message_completed",
     ]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 });
 
@@ -744,7 +771,6 @@ describe("root-turn text assembly", () => {
     for (const heartbeat of events.filter((event) => event.type === "work_heartbeat")) {
       expect(heartbeat).not.toHaveProperty("text");
     }
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("flushes a delta-only backend once at its trusted turn boundary", async () => {
@@ -761,20 +787,18 @@ describe("root-turn text assembly", () => {
       .toMatchObject([{ text: "hello", truncated: false }]);
     expect(events.findIndex((event) => event.type === "assistant_message_completed"))
       .toBeLessThan(events.findIndex((event) => event.type === "turn_completed"));
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("discards only pending fragments on an owned terminal, preserving prior completions", async () => {
     const { session, lane } = makeControlledSession("claude");
-    const { events: observed, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "start" });
-    lane.emit({ kind: "assistant_message_completed", text: "complete message" });
-    lane.emit({ kind: "assistant_reasoning_completed", text: "complete reasoning" });
-    lane.emit({ kind: "assistant_message_delta", text: "partial message" });
-    lane.emit({ kind: "assistant_reasoning_delta", text: "partial reasoning" });
-    lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", pendingContent: "discard" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("one"));
+      lane.emit({ kind: "assistant_message_completed", text: "complete message" });
+      lane.emit({ kind: "assistant_reasoning_completed", text: "complete reasoning" });
+      lane.emit({ kind: "assistant_message_delta", text: "partial message" });
+      lane.emit({ kind: "assistant_reasoning_delta", text: "partial reasoning" });
+      lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", pendingContent: "discard" });
+    });
     expect(observed.filter((event) => event.type === "assistant_message_completed"))
       .toMatchObject([{ text: "complete message" }]);
     expect(observed.filter((event) => event.type === "assistant_reasoning_completed"))
@@ -784,16 +808,15 @@ describe("root-turn text assembly", () => {
 
   it.each([undefined, "discard"] as const)("ignores unowned terminals before touching pending content (%s)", async (pendingContent) => {
     const { session, lane } = makeControlledSession("claude");
-    const { events: observed, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "start" });
-    lane.emit({ kind: "assistant_message_delta", text: "still " });
-    lane.emit({ kind: "assistant_reasoning_delta", text: "thinking " });
-    lane.emit({ kind: "turn_end", turnOwner: "stale-owner", pendingContent, outcome: "interrupted" });
-    lane.emit({ kind: "assistant_message_delta", text: "working" });
-    lane.emit({ kind: "assistant_reasoning_delta", text: "now" });
-    lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "success" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("one"));
+      lane.emit({ kind: "assistant_message_delta", text: "still " });
+      lane.emit({ kind: "assistant_reasoning_delta", text: "thinking " });
+      lane.emit({ kind: "turn_end", turnOwner: "stale-owner", pendingContent, outcome: "interrupted" });
+      lane.emit({ kind: "assistant_message_delta", text: "working" });
+      lane.emit({ kind: "assistant_reasoning_delta", text: "now" });
+      lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "success" });
+    });
     expect(observed.filter((event) => event.type === "assistant_message_completed"))
       .toMatchObject([{ text: "still working" }]);
     expect(observed.filter((event) => event.type === "assistant_reasoning_completed"))
@@ -805,19 +828,18 @@ describe("root-turn text assembly", () => {
 
   it("preserves an owned native interruption and drains the next queued command", async () => {
     const { session, lane } = makeControlledSession("claude", { safeBoundary: true });
-    const { events: observed, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "start" });
-    lane.emit({ kind: "tool_call", callId: "running", name: "Read", input: {} });
-    expect(await session.send({ id: "two", kind: "user", text: "next" })).toMatchObject({ status: "queued" });
-    lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "interrupted" });
-    await vi.waitFor(() => expect(session.snapshot().activeTurn?.commandIds).toEqual(["two"]));
-    lane.emit({ kind: "assistant_message_delta", text: "new text" });
-    lane.emit({ kind: "assistant_reasoning_delta", text: "new reasoning" });
-    lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "interrupted", pendingContent: "discard" });
-    expect(session.snapshot().activeTurn?.commandIds).toEqual(["two"]);
-    lane.emit({ kind: "turn_end", turnOwner: "claude:test:2", outcome: "success" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("one"));
+      lane.emit({ kind: "tool_call", callId: "running", name: "Read", input: {} });
+      expect(await session.send(userMsg("two", "next"))).toMatchObject({ status: "queued" });
+      lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "interrupted" });
+      await vi.waitFor(() => expect(session.snapshot().activeTurn?.commandIds).toEqual(["two"]));
+      lane.emit({ kind: "assistant_message_delta", text: "new text" });
+      lane.emit({ kind: "assistant_reasoning_delta", text: "new reasoning" });
+      lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "interrupted", pendingContent: "discard" });
+      expect(session.snapshot().activeTurn?.commandIds).toEqual(["two"]);
+      lane.emit({ kind: "turn_end", turnOwner: "claude:test:2", outcome: "success" });
+    });
     expect(observed.filter((event) => event.type === "turn_completed"))
       .toMatchObject([{ commandIds: ["one"], result: { outcome: "interrupted" } }, { commandIds: ["two"], result: { outcome: "success" } }]);
     expect(observed.filter((event) => event.type === "assistant_message_completed")).toMatchObject([{ text: "new text" }]);
@@ -862,7 +884,6 @@ describe("root-turn text assembly", () => {
       .toMatchObject([{ text: "c", truncated: false }]);
     expect(events.filter((event) => event.type === "assistant_message_completed"))
       .toMatchObject([{ text: "abd", truncated: false }]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("replaces matching fragments with an authoritative completed reasoning snapshot", async () => {
@@ -878,7 +899,6 @@ describe("root-turn text assembly", () => {
     expect(events.filter((event) => event.type === "assistant_reasoning_completed"))
       .toMatchObject([{ text: "authoritative", truncated: false }]);
     expect(JSON.stringify(events)).not.toContain("partial");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("bounds delta-only multibyte output at one MiB without splitting UTF-8", async () => {
@@ -896,7 +916,6 @@ describe("root-turn text assembly", () => {
     expect(Buffer.byteLength(completed.text, "utf8")).toBeLessThanOrEqual(1_048_576);
     expect(completed.text.endsWith("🙂")).toBe(true);
     expect(completed.text).not.toContain("�");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 });
 
@@ -997,7 +1016,6 @@ describe("runtime-lane admission state machine", () => {
       "session_started",
       "turn_completed",
     ]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("diagnoses a runtime turn-owner acknowledgement that conflicts with admission", async () => {
@@ -1012,7 +1030,6 @@ describe("runtime-lane admission state machine", () => {
       severity: "error",
       message: "Runtime terminal ownership did not match command admission",
     }));
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("publishes only bounded opaque native turn ids", async () => {
@@ -1039,7 +1056,6 @@ describe("runtime-lane admission state machine", () => {
     const hostileEvents = await take(hostileIterator, 3);
     expect(hostileEvents.map((event) => event.type)).toEqual(["command_accepted", "turn_started", "work_heartbeat"]);
     expect(JSON.stringify(hostileEvents)).not.toMatch(/native-secret|\/Users\/private/);
-    await hostileSession.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("ignores a forged terminal owner and completes only for the admission receipt", async () => {
@@ -1056,7 +1072,6 @@ describe("runtime-lane admission state machine", () => {
     expect(session.snapshot()).toMatchObject({ state: "idle", activeTurn: undefined });
     const events = await take(iterator, 4);
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(1);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("rejects an idle send on an existing lane without publishing acceptance", async () => {
@@ -1104,7 +1119,6 @@ describe("logical delivery diagnostics", () => {
     await expect(internals.enqueueLaneAdmission(() => {
       throw new Error("synchronous admission failure");
     })).rejects.toThrow("synchronous admission failure");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("settles physical and cancellation steering failures exactly once", async () => {
@@ -1182,7 +1196,6 @@ describe("logical delivery diagnostics", () => {
       reason: "runtime_unavailable",
       error: { category: "process", code: "delivery_failed" },
     });
-    await plainCancelledSession.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("uses deterministic precedence and cumulative count/total-ms metrics from logical-session facts", async () => {
@@ -1269,7 +1282,6 @@ describe("logical delivery diagnostics", () => {
     });
     const numericMetrics = Object.values(metrics).filter((value): value is number => typeof value === "number");
     expect(numericMetrics.every((value) => Number.isFinite(value) && value >= 0)).toBe(true);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("keeps in-flight steering and next-turn FIFO queues above generic work blockers", async () => {
@@ -1292,7 +1304,6 @@ describe("logical delivery diagnostics", () => {
     expect(queueSession.snapshot().diagnostics.deliveryPhase).toBe("next_turn_queued");
 
     await steerSession.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await queueSession.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("reports exact resume outcomes without exposing vendor payloads", async () => {
@@ -1301,29 +1312,27 @@ describe("logical delivery diagnostics", () => {
     expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("pending");
     await session.start({ id: "one", kind: "user", text: "resume" });
     expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("resumed");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("cancels serialized in-flight steers at terminal exactly once before admitting the next idle root", async () => {
     const { session, lane } = makeControlledSession("opencode");
-    const { events, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "one" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("one", "one"));
 
-    const sendGate = deferredValue<LaneAdmission>();
-    lane.sendPromise = sendGate.promise;
-    const second = session.send({ id: "two", kind: "user", text: "two" });
-    const third = session.send({ id: "three", kind: "user", text: "three" });
-    await Promise.resolve();
-    lane.emit({ kind: "turn_end", sessionId: "root", turnOwner: "opencode:test:1" });
-    const fourth = session.send({ id: "four", kind: "user", text: "four" });
-    expect(session.snapshot().diagnostics.deliveryPhase).toBe("admission_wait");
-    sendGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:2" });
+      const sendGate = deferredValue<LaneAdmission>();
+      lane.sendPromise = sendGate.promise;
+      const second = session.send(userMsg("two", "two"));
+      const third = session.send(userMsg("three", "three"));
+      await Promise.resolve();
+      lane.emit({ kind: "turn_end", sessionId: "root", turnOwner: "opencode:test:1" });
+      const fourth = session.send(userMsg("four", "four"));
+      expect(session.snapshot().diagnostics.deliveryPhase).toBe("admission_wait");
+      sendGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:2" });
 
-    await expect(second).resolves.toMatchObject({ status: "rejected" });
-    await expect(third).resolves.toMatchObject({ status: "rejected" });
-    await expect(fourth).resolves.toMatchObject({ status: "accepted", commandId: "four" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+      await expect(second).resolves.toMatchObject({ status: "rejected" });
+      await expect(third).resolves.toMatchObject({ status: "rejected" });
+      await expect(fourth).resolves.toMatchObject({ status: "accepted", commandId: "four" });
+    });
     const finals = events.filter((event) => event.type === "command_accepted" || event.type === "command_failed");
     expect(finals.map((event) => event.commandId)).toEqual(["one", "two", "three", "four"]);
     for (const id of ["one", "two", "three", "four"]) {
@@ -1345,37 +1354,35 @@ describe("logical delivery diagnostics", () => {
         throw new Error(`unexpected lane send: ${input.text}`);
       },
     });
-    const { events, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "one" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("one", "one"));
 
-    const second = session.send({ id: "two", kind: "user", text: "two" });
-    await vi.waitFor(() => expect(physical).toEqual([{ mode: "busy", text: "two" }]));
-    lane.emit({ kind: "turn_end", sessionId: "root", turnOwner: "opencode:test:1" });
-    const third = session.send({ id: "three", kind: "user", text: "three" });
-    const fourth = session.send({ id: "four", kind: "user", text: "four" });
-    await expect(second).resolves.toMatchObject({ status: "rejected" });
-    expect(session.snapshot().diagnostics.deliveryPhase).toBe("admission_wait");
-    expect(physical).toEqual([{ mode: "busy", text: "two" }]);
+      const second = session.send(userMsg("two", "two"));
+      await vi.waitFor(() => expect(physical).toEqual([{ mode: "busy", text: "two" }]));
+      lane.emit({ kind: "turn_end", sessionId: "root", turnOwner: "opencode:test:1" });
+      const third = session.send(userMsg("three", "three"));
+      const fourth = session.send(userMsg("four", "four"));
+      await expect(second).resolves.toMatchObject({ status: "rejected" });
+      expect(session.snapshot().diagnostics.deliveryPhase).toBe("admission_wait");
+      expect(physical).toEqual([{ mode: "busy", text: "two" }]);
 
-    oldSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:2" });
-    await vi.waitFor(() => expect(physical).toEqual([
-      { mode: "busy", text: "two" },
-      { mode: "idle", text: "three" },
-    ]));
-    expect(physical.some((input) => input.text === "four")).toBe(false);
+      oldSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:2" });
+      await vi.waitFor(() => expect(physical).toEqual([
+        { mode: "busy", text: "two" },
+        { mode: "idle", text: "three" },
+      ]));
+      expect(physical.some((input) => input.text === "four")).toBe(false);
 
-    newRootGate.resolve({ ok: true, acceptedAs: "prompt", receipt: "opencode:test:2" });
-    await expect(third).resolves.toMatchObject({ status: "accepted", commandId: "three" });
-    await vi.waitFor(() => expect(physical).toEqual([
-      { mode: "busy", text: "two" },
-      { mode: "idle", text: "three" },
-      { mode: "busy", text: "four" },
-    ]));
-    newSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:3" });
-    await expect(fourth).resolves.toMatchObject({ status: "accepted", commandId: "four" });
-
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+      newRootGate.resolve({ ok: true, acceptedAs: "prompt", receipt: "opencode:test:2" });
+      await expect(third).resolves.toMatchObject({ status: "accepted", commandId: "three" });
+      await vi.waitFor(() => expect(physical).toEqual([
+        { mode: "busy", text: "two" },
+        { mode: "idle", text: "three" },
+        { mode: "busy", text: "four" },
+      ]));
+      newSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "opencode:test:3" });
+      await expect(fourth).resolves.toMatchObject({ status: "accepted", commandId: "four" });
+    });
     const finals = events.filter((event) => event.type === "command_accepted" || event.type === "command_failed");
     expect(finals.map((event) => event.commandId)).toEqual(["one", "two", "three", "four"]);
     for (const id of ["one", "two", "three", "four"]) {
@@ -1463,7 +1470,6 @@ describe("closed physical-lane tombstone", () => {
     expect(observed.filter((event) => event.type === "diagnostic")).toHaveLength(0);
     expect(observed.filter((event) => event.type === "command_accepted" && event.commandId === "c"))
       .toHaveLength(1);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("reopens only for proven same-lane root work, re-closes once, and suppresses bare duplicate terminals", async () => {
@@ -1512,7 +1518,6 @@ describe("closed physical-lane tombstone", () => {
     expect(observed.filter((event) => event.type === "turn_completed")).toHaveLength(2);
     expect(observed.find((event) => event.type === "internal_progress")).toMatchObject({ turnId });
     expect(observed.find((event) => event.type === "rate_limits")).toMatchObject({ turnId: undefined });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("rejects a prior receipt after the next turn starts and accepts only the new terminal owner", async () => {
@@ -1527,7 +1532,6 @@ describe("closed physical-lane tombstone", () => {
     await emit(driver, { kind: "turn_end", sessionId: "root", turnOwner: secondOwner });
     expect(session.snapshot().activeTurn).toBeUndefined();
     expect(first.status).toBe("accepted");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("does not reopen a tombstone for a different physical owner or generation", async () => {
@@ -1541,20 +1545,17 @@ describe("closed physical-lane tombstone", () => {
     );
     expect(reopened).toBeUndefined();
     expect(session.snapshot().activeTurn).toBeUndefined();
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("does not let post-terminal content fragments reopen or heartbeat a closed root turn", async () => {
     const { session, driver } = makeSession("claude");
-    const { events: observed, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "first" });
-    await emit(driver, { kind: "turn_end", sessionId: "root" });
-    await emit(driver, { kind: "assistant_message_delta", text: "late" });
-    await emit(driver, { kind: "assistant_reasoning_delta", text: "late reasoning" });
-
-    expect(session.snapshot().activeTurn).toBeUndefined();
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("one", "first"));
+      await emit(driver, { kind: "turn_end", sessionId: "root" });
+      await emit(driver, { kind: "assistant_message_delta", text: "late" });
+      await emit(driver, { kind: "assistant_reasoning_delta", text: "late reasoning" });
+      expect(session.snapshot().activeTurn).toBeUndefined();
+    });
     expect(observed.filter((event) => event.type === "work_heartbeat")).toHaveLength(0);
     expect(observed.filter((event) => event.type === "assistant_message_completed")).toHaveLength(0);
     expect(observed.filter((event) => event.type === "assistant_reasoning_completed")).toHaveLength(0);
@@ -1566,7 +1567,6 @@ it("returns not_running when an SDK lane declines interrupt without disturbing t
   const started = await session.start({ id: "one", kind: "user", text: "first" });
   expect(await session.interrupt({ requestId: "no-op", reason: "test" })).toEqual({ status: "not_running" });
   expect(session.snapshot().activeTurn?.turnId).toBe(started.status === "accepted" ? started.turnId : "unreachable");
-  await session.stop({ reason: "shutdown", forceAfterMs: 10 });
 });
 
 describe("backend-owned delivery behavior", () => {
@@ -1592,7 +1592,6 @@ describe("backend-owned delivery behavior", () => {
     expect(driver.writes).toEqual([]);
     await emit(driver, { kind: "compaction_finished" });
     expect(driver.writes).toEqual(["follow"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it.each(["claude", "codex-cli"] as const)("%s preserves FIFO and distinct ids for identical queued text", async (backend) => {
@@ -1613,7 +1612,6 @@ describe("backend-owned delivery behavior", () => {
       }
     }
     expect(accepted).toEqual(["same-a", "same-b"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it.each(["claude", "codex-cli"] as const)("%s flushes a message that arrives at an already-safe boundary", async (backend) => {
@@ -1634,7 +1632,6 @@ describe("backend-owned delivery behavior", () => {
     const events = await take(iterator, 4);
     expect(events.filter((event) => event.type === "command_accepted" && event.commandId === "two"))
       .toHaveLength(1);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("keeps a safe-boundary command queued when Grok reports busy and starts it after the root terminal", async () => {
@@ -1660,7 +1657,6 @@ describe("backend-owned delivery behavior", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(2));
     expect(sends[1]).toMatchObject({ text: "follow", mode: "idle" });
     expect(session.snapshot().queuedCommands).toEqual([]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("flushes a safe-boundary message queued while the persistent lane is still starting", async () => {
@@ -1681,7 +1677,6 @@ describe("backend-owned delivery behavior", () => {
       activeTurn: { commandIds: ["one", "two"] },
       queuedCommands: [],
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("starts OpenCode immediately and admits later system/user input as FIFO steers", async () => {
@@ -1695,7 +1690,6 @@ describe("backend-owned delivery behavior", () => {
       .toEqual(["system-a", "system-b", "user"]);
     expect(session.snapshot().activeTurn).toMatchObject({ commandIds: ["system-a", "system-b", "user"] });
     expect(driver.writes).toEqual(["b", "go"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it.each(["cursor", "opencode", "pi"] as const)(
@@ -1714,7 +1708,6 @@ describe("backend-owned delivery behavior", () => {
       } else {
         expect(driver.writes).toEqual(["follow"]);
       }
-      await session.stop({ reason: "shutdown", forceAfterMs: 10 });
     },
   );
 
@@ -1735,7 +1728,6 @@ describe("backend-owned delivery behavior", () => {
     expect(driver.processes).toHaveLength(0);
     expect(await session.send({ id: "user", kind: "user", text: "go" })).toMatchObject({ status: "accepted" });
     expect(driver.processes).toHaveLength(1);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("reuses an open SDK lane for the next physical turn", async () => {
@@ -1747,7 +1739,6 @@ describe("backend-owned delivery behavior", () => {
       commandId: "two",
     });
     expect(driver.sdkHandle!.prompt).toHaveBeenCalledTimes(2);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("reports an adapter interrupt rejection without changing the active turn", async () => {
@@ -1760,7 +1751,6 @@ describe("backend-owned delivery behavior", () => {
       error: { code: "interrupt_failed" },
     });
     expect(session.snapshot().activeTurn?.commandIds).toEqual(["one"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("normalizes progress, diagnostics, telemetry, and circular telemetry details", async () => {
@@ -1812,7 +1802,6 @@ describe("backend-owned delivery behavior", () => {
       identity: { source: "native:session", index: 0 },
     });
     expect(events[7]).toMatchObject({ type: "token_usage_status", status: "unavailable" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("forwards process stderr as raw output and a warning diagnostic", async () => {
@@ -1824,7 +1813,6 @@ describe("backend-owned delivery behavior", () => {
     const events = await take(iterator, 3);
     expect(events.at(-1)).toMatchObject({ type: "diagnostic", severity: "warning", message: "warning text" });
     expect(host.rawOutput.at(-1)).toMatchObject({ stream: "stderr", text: "warning text" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("fails every still-queued command when the session stops", async () => {
@@ -1853,7 +1841,6 @@ describe("backend-owned delivery behavior", () => {
     expect(events.filter((event) => event.type === "command_failed").map((event) => event.commandId))
       .toEqual(["two", "three"]);
     expect(session.snapshot().queuedCommands).toEqual([]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("single-flights same-tick safe boundaries and delivers queued commands exactly once in FIFO order", async () => {
@@ -1873,7 +1860,6 @@ describe("backend-owned delivery behavior", () => {
       activeTurn: { commandIds: ["one", "two", "three"] },
       queuedCommands: [],
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("single-flights same-tick rejected safe boundaries and fails each queued command exactly once", async () => {
@@ -1894,7 +1880,6 @@ describe("backend-owned delivery behavior", () => {
       activeTurn: { commandIds: ["one"] },
       queuedCommands: [],
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("coalesces queued next-turn messages into one turn while preserving all commandIds and byte cap", async () => {
@@ -1906,38 +1891,27 @@ describe("backend-owned delivery behavior", () => {
         return { ok: true, acceptedAs: "prompt", receipt: `opencode:test:${sent.length + 1}` };
       },
     });
-    const { events: observed, done: collecting } = collectEvents(session);
-
-    await session.start({ id: "root", kind: "user", text: "root" });
     const bigA = "a".repeat(40 * 1024);
     const bigB = "b".repeat(40 * 1024);
-    await expect(session.send({ id: "w1", kind: "user", text: "webhook 1" })).resolves.toMatchObject({ status: "queued" });
-    await expect(session.send({ id: "w2", kind: "user", text: bigA })).resolves.toMatchObject({ status: "queued" });
-    await expect(session.send({ id: "w3", kind: "user", text: bigB })).resolves.toMatchObject({ status: "queued" });
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("root", "root"));
+      await expect(session.send(userMsg("w1", "webhook 1"))).resolves.toMatchObject({ status: "queued" });
+      await expect(session.send(userMsg("w2", bigA))).resolves.toMatchObject({ status: "queued" });
+      await expect(session.send(userMsg("w3", bigB))).resolves.toMatchObject({ status: "queued" });
 
-    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:1", outcome: "success" });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({
-      mode: "idle",
-      text: `webhook 1\n\n${bigA}`,
-      inputIds: ["w1", "w2"],
-    });
-    expect(session.snapshot()).toMatchObject({
-      activeTurn: { commandIds: ["w1", "w2"] },
-      queuedCommands: [{ commandId: "w3", kind: "user" }],
-    });
+      lane.emit({ kind: "turn_end", turnOwner: "opencode:test:1", outcome: "success" });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toEqual({ mode: "idle", text: `webhook 1\n\n${bigA}`, inputIds: ["w1", "w2"] });
+      expect(session.snapshot()).toMatchObject({
+        activeTurn: { commandIds: ["w1", "w2"] },
+        queuedCommands: [{ commandId: "w3", kind: "user" }],
+      });
 
-    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:2", outcome: "success" });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toEqual({
-      mode: "idle",
-      text: bigB,
-      inputIds: ["w3"],
+      lane.emit({ kind: "turn_end", turnOwner: "opencode:test:2", outcome: "success" });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]).toEqual({ mode: "idle", text: bigB, inputIds: ["w3"] });
+      lane.emit({ kind: "turn_end", turnOwner: "opencode:test:3", outcome: "success" });
     });
-    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:3", outcome: "success" });
-
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
     expect(observed.filter((e) => e.type === "command_accepted").map((e) => e.commandId))
       .toEqual(["root", "w1", "w2", "w3"]);
     expect(observed.filter((e) => e.type === "turn_completed").map((e) => e.commandIds))
@@ -1980,7 +1954,6 @@ describe("backend-owned delivery behavior", () => {
       text: "next 1\n\nnext 2",
       inputIds: ["n1", "n2"],
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("coalesces burst steers waiting behind an in-flight lane admission into one steer send", async () => {
@@ -2013,7 +1986,6 @@ describe("backend-owned delivery behavior", () => {
       { mode: "busy", text: "webhook 2\n\ncalendar 1\n\nunread wake", inputIds: ["three", "four", "five"] },
     ]);
     expect(session.snapshot().activeTurn?.commandIds).toEqual(["root", "two", "three", "four", "five"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("cancels an in-flight safe-boundary admission once before a same-tick terminal stop", async () => {
@@ -2076,7 +2048,6 @@ describe("backend-owned delivery behavior", () => {
     }]);
     expect(events.findIndex((event) => event === admission[0]))
       .toBeLessThan(events.findIndex((event) => event.type === "turn_completed"));
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("settles a rejected in-flight boundary command once before same-tick turn completion", async () => {
@@ -2103,7 +2074,6 @@ describe("backend-owned delivery behavior", () => {
       .toBeLessThan(events.findIndex((event) => event.type === "turn_completed"));
     expect(events.find((event) => event.type === "turn_completed"))
       .toMatchObject({ commandIds: ["one"] });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("allows a fresh retry attemptId after turn_completed_before_command_acceptance on the same session", async () => {
@@ -2127,7 +2097,6 @@ describe("backend-owned delivery behavior", () => {
     await vi.waitFor(() => expect(driver.writes).toEqual(["follow two", "follow two refreshed"]));
     expect(session.snapshot()).toMatchObject({ activeTurn: { commandIds: ["two"] }, queuedCommands: [] });
 
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("does not start the next turn while a cancelled boundary send is still physically in flight", async () => {
@@ -2160,7 +2129,6 @@ describe("backend-owned delivery behavior", () => {
     await boundary;
     await vi.waitFor(() => expect(driver.writes).toEqual(["follow three"]));
     expect(session.snapshot()).toMatchObject({ activeTurn: { commandIds: ["three"] }, queuedCommands: [] });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it.each(["claude", "codex-cli"] as const)(
@@ -2176,7 +2144,6 @@ describe("backend-owned delivery behavior", () => {
       expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(1);
       await emit(driver, { kind: "tool_output", callId: "tool-two", name: "two" });
       expect(driver.writes).toEqual(["follow"]);
-      await session.stop({ reason: "shutdown", forceAfterMs: 10 });
     },
   );
 
@@ -2193,38 +2160,36 @@ describe("backend-owned delivery behavior", () => {
     expect(driver.writes).toEqual(["first follow"]);
     await emit(driver, { kind: "tool_output", callId: "tool-two", name: "two" });
     await vi.waitFor(() => expect(driver.writes).toEqual(["first follow", "second follow"]));
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("deduplicates replayed identified tool starts and ignores unmatched finishes", async () => {
     const { session, driver } = makeSafeBoundarySession("claude");
-    const { events: observed, done: collecting } = collectEvents(session);
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "tool_call", callId: "call-1", name: "Read", input: {} });
-    await emit(driver, { kind: "tool_call", callId: "call-1", name: "Read", input: {} });
-    await emit(driver, { kind: "tool_output", callId: "unknown", name: "Read" });
-    await emit(driver, { kind: "tool_output", name: "Read" });
-    await session.send({ id: "two", kind: "user", text: "follow" });
+    const observed = await runCollecting(session, async () => {
+      await session.start(userMsg("one"));
+      await emit(driver, { kind: "tool_call", callId: "call-1", name: "Read", input: {} });
+      await emit(driver, { kind: "tool_call", callId: "call-1", name: "Read", input: {} });
+      await emit(driver, { kind: "tool_output", callId: "unknown", name: "Read" });
+      await emit(driver, { kind: "tool_output", name: "Read" });
+      await session.send(userMsg("two", "follow"));
 
-    expect(driver.writes).toEqual([]);
-    expect(session.snapshot().diagnostics).toMatchObject({
-      deliveryPhase: "tool_wait",
-      metrics: {
-        outstandingToolUses: 1,
-        anonymousOutstandingToolUses: 0,
-        toolLifecycleMismatchCount: 3,
-      },
+      expect(driver.writes).toEqual([]);
+      expect(session.snapshot().diagnostics).toMatchObject({
+        deliveryPhase: "tool_wait",
+        metrics: {
+          outstandingToolUses: 1,
+          anonymousOutstandingToolUses: 0,
+          toolLifecycleMismatchCount: 3,
+        },
+      });
+
+      await emit(driver, { kind: "tool_output", callId: "call-1", name: "Read" });
+      await vi.waitFor(() => expect(driver.writes).toEqual(["follow"]));
+      expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(0);
     });
-
-    await emit(driver, { kind: "tool_output", callId: "call-1", name: "Read" });
-    await vi.waitFor(() => expect(driver.writes).toEqual(["follow"]));
-    expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(0);
     expect(observed.filter((event) => event.type === "tool_started")).toHaveLength(1);
     expect(observed.filter((event) => event.type === "tool_finished")).toHaveLength(1);
     expect(observed.find((event) => event.type === "tool_started")).toMatchObject({ callId: "call-1" });
     expect(observed.find((event) => event.type === "tool_finished")).toMatchObject({ callId: "call-1" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
   });
 
   it("does not let an unattributable lifecycle event create a future tool blocker", async () => {
@@ -2247,7 +2212,6 @@ describe("backend-owned delivery behavior", () => {
 
     await session.start({ id: "one", kind: "user", text: "start" });
     expect(session.snapshot().diagnostics.deliveryPhase).toBe("working");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("flushes after review finishes but not while review is active", async () => {
@@ -2258,7 +2222,6 @@ describe("backend-owned delivery behavior", () => {
     expect(driver.writes).toEqual([]);
     await emit(driver, { kind: "review_finished" });
     expect(driver.writes).toEqual(["follow"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("projects ordinary compaction and runtime diagnostics for the active turn", async () => {
@@ -2282,7 +2245,6 @@ describe("backend-owned delivery behavior", () => {
       "diagnostic",
     ]);
     expect(events.at(-1)).toMatchObject({ severity: "warning", message: "careful" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("does not tool-boundary flush after an error in the same turn", async () => {
@@ -2295,7 +2257,6 @@ describe("backend-owned delivery behavior", () => {
     expect(driver.writes).toEqual([]);
     await emit(driver, { kind: "turn_end", sessionId: "s1" });
     await vi.waitFor(() => expect(driver.writes).toEqual(["follow"]));
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it.each([
@@ -2314,7 +2275,6 @@ describe("backend-owned delivery behavior", () => {
         error: { code: expected, message: "provider failed" },
       },
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("opencode keeps one persistent lane and admits busy input as steer", async () => {
@@ -2332,14 +2292,12 @@ describe("backend-owned delivery behavior", () => {
       delivery: "prompt",
     });
     expect(driver.processes).toHaveLength(1);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("Pi accepts a busy send as an in-turn steer", async () => {
     const { session } = makeSession("pi");
     await session.start({ id: "one", kind: "user", text: "start" });
     expect(await session.send({ id: "two", kind: "user", text: "steer" })).toMatchObject({ status: "accepted", delivery: "steer", commandId: "two" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 });
 
@@ -2350,7 +2308,6 @@ describe("logical-session terminal facts", () => {
       ok: false,
       error: { code: "unsupported_extension" },
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("starts an idle persistent-process turn on the existing lane", async () => {
@@ -2362,7 +2319,6 @@ describe("logical-session terminal facts", () => {
       delivery: "prompt",
     });
     expect(driver.writes).toEqual(["next"]);
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("normalizes lane errors into runtime diagnostics", async () => {
@@ -2376,7 +2332,6 @@ describe("logical-session terminal facts", () => {
       severity: "error",
       message: "lane exploded",
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("fails and releases a session when its unread event buffer overflows", async () => {
@@ -2445,7 +2400,6 @@ describe("logical-session terminal facts", () => {
       type: "turn_completed",
       result: { outcome: "interrupted" },
     });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("normalizes an accepted process interrupt followed by SIGINT exit as an interrupted turn", async () => {
@@ -2552,7 +2506,6 @@ describe("logical-session terminal facts", () => {
       result: { outcome: "failed" },
     });
     expect(session.snapshot().state).toBe("idle");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("bounds a hung SDK dispose and still settles closed", () => withFakeTimers(async () => {
@@ -2638,7 +2591,6 @@ describe("logical-session terminal facts", () => {
     const { session, driver } = makeSession("codex-cli", { resumeSessionId: "resume-exact" });
     await session.start({ id: "one", kind: "user", text: "start" });
     expect(driver.spawnContexts[0].config.sessionId).toBe("resume-exact");
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
   it("classifies failed start and releases the host resource once", async () => {
@@ -2775,13 +2727,12 @@ it.each(["negative", "reject"] as const)("cleans a late %s physical admission af
 describe("session activity independent of root execution", () => {
   it("keeps a working snapshot without creating a root and accepts the next input normally", async () => {
     const { session, lane } = makeControlledSession("agy");
-    const { events, done: collect } = collectEvents(session);
-    try {
-      await session.start({ id: "first", kind: "user", text: "first" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("first", "first"));
       lane.emit({ kind: "session_activity", observation: { status: "running", source: "native" } });
       lane.emit({ kind: "turn_end", turnOwner: "agy:test:1", outcome: "success" });
       expect(session.snapshot()).toMatchObject({ state: "working", activeTurn: undefined, activity: { status: "running" } });
-      await session.send({ id: "second", kind: "user", text: "second" });
+      await session.send(userMsg("second", "second"));
       const active = session.snapshot().activeTurn;
       lane.emit({ kind: "tool_output", callId: "old", name: "background", output: "OLD_RESULT", attribution: { scope: "session" } });
       lane.emit({ kind: "assistant_message_delta", text: "SESSION_REPLY", attribution: { scope: "session" } });
@@ -2791,7 +2742,7 @@ describe("session activity independent of root execution", () => {
       expect(session.snapshot()).toMatchObject({ state: "idle", activeTurn: undefined, activity: { status: "unknown" } });
       lane.emit({ kind: "session_activity", observation: { status: "idle", source: "native" } });
       expect(session.snapshot().state).toBe("idle");
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 0 }); await collect; }
+    }, SHUTDOWN_STOP_NOW);
     expect(events.filter(event => event.type === "turn_started")).toHaveLength(2);
     expect(events.filter(event => event.type === "turn_completed")).toHaveLength(2);
     expect(events.filter(event => event.type === "tool_finished")).toHaveLength(0);
@@ -2806,41 +2757,37 @@ describe("session activity independent of root execution", () => {
 describe("session content delivery without an idle observation", () => {
   it("publishes late text within a bounded window while unknown and without opening another turn", () => withFakeTimers(async () => {
     const { session, lane } = makeControlledSession("claude");
-    const { events, done: collect } = collectEvents(session);
-    try {
-      await session.start({ id: "first", kind: "user", text: "first" });
+    const events = await runCollecting(session, async (observed) => {
+      await session.start(userMsg("first", "first"));
       lane.emit({ kind: "session_activity", observation: { status: "unknown", source: "native" } });
       lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "success" });
       lane.emit({ kind: "assistant_message_delta", text: "LATE_REPLY", attribution: { scope: "session" } });
       await vi.advanceTimersByTimeAsync(250);
       lane.emit({ kind: "assistant_message_delta", text: "\nSECOND_LINE", attribution: { scope: "session" } });
       await vi.advanceTimersByTimeAsync(249);
-      expect(events.filter(event => event.type === "activity")).toHaveLength(0);
+      expect(observed.filter(event => event.type === "activity")).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(1);
-      expect(events.filter(event => event.type === "activity")).toMatchObject([{ kind: "assistant_message_completed", text: "LATE_REPLY\nSECOND_LINE" }]);
-      expect(events.filter(event => event.type === "turn_started")).toHaveLength(1);
-      expect(events.filter(event => event.type === "turn_completed")).toHaveLength(1);
-      expect(events.filter(event => event.type === "session_activity")).toHaveLength(1);
+      expect(observed.filter(event => event.type === "activity")).toMatchObject([{ kind: "assistant_message_completed", text: "LATE_REPLY\nSECOND_LINE" }]);
+      expect(observed.filter(event => event.type === "turn_started")).toHaveLength(1);
+      expect(observed.filter(event => event.type === "turn_completed")).toHaveLength(1);
+      expect(observed.filter(event => event.type === "session_activity")).toHaveLength(1);
       expect(session.snapshot()).toMatchObject({ state: "idle", activeTurn: undefined, activity: { status: "unknown" } });
-    } finally { await session.stop({ reason: "shutdown", forceAfterMs: 0 }); await collect; }
+    }, SHUTDOWN_STOP_NOW);
     expect(events.filter(event => event.type === "activity")).toHaveLength(1);
   }));
 });
 
 it("flushes a pending session fragment once when close arrives before its delivery window", () => withFakeTimers(async () => {
   const { session, lane } = makeControlledSession("claude");
-  const { events, done: collect } = collectEvents(session);
-  try {
-    await session.start({ id: "one", kind: "user", text: "one" });
+  const events = await runCollecting(session, async () => {
+    await session.start(userMsg("one", "one"));
     lane.emit({ kind: "turn_end", turnOwner: "claude:test:1", outcome: "success" });
     lane.emit({ kind: "assistant_message_delta", text: "LAST_FRAGMENT", attribution: { scope: "session" } });
     await vi.advanceTimersByTimeAsync(499);
-    await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-    await collect;
-    await vi.advanceTimersByTimeAsync(1);
-    expect(events.filter(event => event.type === "activity")).toMatchObject([{ text: "LAST_FRAGMENT" }]);
-    expect(events.filter(event => event.type === "session_closed")).toHaveLength(1);
-  } finally { await session.stop({ reason: "shutdown", forceAfterMs: 0 }); }
+  }, SHUTDOWN_STOP_NOW);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(events.filter(event => event.type === "activity")).toMatchObject([{ text: "LAST_FRAGMENT" }]);
+  expect(events.filter(event => event.type === "session_closed")).toHaveLength(1);
 }));
 
 describe("dequeue-time host.prepareDeliveryBatch", () => {
@@ -2865,18 +2812,17 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       prepareDeliveryBatch,
       onSend: (input) => sentTexts.push(input.text),
     });
-    const { events, done: collect } = collectEvents(session);
 
-    try {
-      await session.start({ id: "turn_1", kind: "user", text: "initial work" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("turn_1", "initial work"));
       expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
 
       // Queue 2 unread wakes + external IM + webhook while Turn 1 is still active:
       // prepareDeliveryBatch MUST NOT run while queued!
-      expect(await session.send({ id: "wake_1", kind: "user", text: "placeholder 1" })).toMatchObject({ status: "queued" });
-      expect(await session.send({ id: "im_1", kind: "user", text: '{"kind":"im","platform":"telegram","text":"hi from tg"}' })).toMatchObject({ status: "queued" });
-      expect(await session.send({ id: "wake_2", kind: "user", text: "placeholder 2" })).toMatchObject({ status: "queued" });
-      expect(await session.send({ id: "wh_1", kind: "user", text: "[Webhook: GitHub] PR opened" })).toMatchObject({ status: "queued" });
+      expect(await session.send(userMsg("wake_1", "placeholder 1"))).toMatchObject({ status: "queued" });
+      expect(await session.send(userMsg("im_1", '{"kind":"im","platform":"telegram","text":"hi from tg"}'))).toMatchObject({ status: "queued" });
+      expect(await session.send(userMsg("wake_2", "placeholder 2"))).toMatchObject({ status: "queued" });
+      expect(await session.send(userMsg("wh_1", "[Webhook: GitHub] PR opened"))).toMatchObject({ status: "queued" });
       expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
 
       // Finish Turn 1 -> dequeue triggers ONE prepareDeliveryBatch over the whole mixed batch.
@@ -2888,14 +2834,11 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       expect(sentTexts[0]).toBe(
         'JIT_INLINED(#10,#11)\n\n{"kind":"im","platform":"telegram","text":"hi from tg"}\n\n[Webhook: GitHub] PR opened',
       );
-      const acceptedIds = events
-        .filter((e): e is Extract<AgentEvent<BuiltinBackendSpecs, "codex-cli">, { type: "command_accepted" }> => e.type === "command_accepted")
-        .map((e) => e.commandId);
-      expect(acceptedIds).toEqual(["turn_1", "wake_1", "im_1", "wh_1"]);
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-      await collect;
-    }
+    }, SHUTDOWN_STOP_NOW);
+    const acceptedIds = events
+      .filter((e): e is Extract<AgentEvent<BuiltinBackendSpecs, "codex-cli">, { type: "command_accepted" }> => e.type === "command_accepted")
+      .map((e) => e.commandId);
+    expect(acceptedIds).toEqual(["turn_1", "wake_1", "im_1", "wh_1"]);
   });
 
   it("defers prepareDeliveryBatch until safe_boundary_queue drain and merges queued batch on tool_output", async () => {
@@ -2909,21 +2852,17 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       prepareDeliveryBatch,
       onSend: (input) => sentTexts.push(input.text),
     });
-    try {
-      await session.start({ id: "turn_1", kind: "user", text: "initial work" });
-      lane.emit({ kind: "tool_call", name: "Bash", input: { cmd: "sleep 1" } });
-      expect(await session.send({ id: "wake_sb", kind: "user", text: "placeholder" })).toMatchObject({ status: "queued" });
-      expect(await session.send({ id: "im_sb", kind: "user", text: '{"kind":"im","text":"sb im"}' })).toMatchObject({ status: "queued" });
-      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
+    await session.start(userMsg("turn_1", "initial work"));
+    lane.emit({ kind: "tool_call", name: "Bash", input: { cmd: "sleep 1" } });
+    expect(await session.send(userMsg("wake_sb", "placeholder"))).toMatchObject({ status: "queued" });
+    expect(await session.send(userMsg("im_sb", '{"kind":"im","text":"sb im"}'))).toMatchObject({ status: "queued" });
+    expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
 
-      lane.emit({ kind: "tool_output", name: "Bash", output: "ok" });
-      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+    lane.emit({ kind: "tool_output", name: "Bash", output: "ok" });
+    await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
 
-      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(2);
-      expect(sentTexts[0]).toBe('JIT_SAFE_BOUNDARY(#20)\n\n{"kind":"im","text":"sb im"}');
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-    }
+    expect(prepareDeliveryBatch).toHaveBeenCalledTimes(2);
+    expect(sentTexts[0]).toBe('JIT_SAFE_BOUNDARY(#20)\n\n{"kind":"im","text":"sb im"}');
   });
 
   it("drops only empty unread wakes in a mixed batch while still delivering external IM and webhook", async () => {
@@ -2936,18 +2875,14 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       prepareDeliveryBatch,
       onSend: (input) => sentTexts.push(input.text),
     });
-    try {
-      await session.start({ id: "turn_1", kind: "user", text: "initial" });
-      await session.send({ id: "empty_wake_1", kind: "user", text: "stale unread" });
-      await session.send({ id: "im_1", kind: "user", text: '{"kind":"im","text":"must survive"}' });
-      await session.send({ id: "wh_1", kind: "user", text: "[Webhook] must survive" });
+    await session.start(userMsg("turn_1", "initial"));
+    await session.send(userMsg("empty_wake_1", "stale unread"));
+    await session.send(userMsg("im_1", '{"kind":"im","text":"must survive"}'));
+    await session.send(userMsg("wh_1", "[Webhook] must survive"));
 
-      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
-      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
-      expect(sentTexts[0]).toBe('{"kind":"im","text":"must survive"}\n\n[Webhook] must survive');
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-    }
+    lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
+    await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+    expect(sentTexts[0]).toBe('{"kind":"im","text":"must survive"}\n\n[Webhook] must survive');
   });
 
   it("skips starting a turn without touching the lane when prepareDeliveryBatch returns empty", async () => {
@@ -2959,21 +2894,17 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       prepareDeliveryBatch,
     });
     const sendSpy = vi.spyOn(lane, "send");
-    const { events, done: collect } = collectEvents(session);
-    try {
-      await session.start({ id: "turn_1", kind: "user", text: "initial" });
+    const events = await runCollecting(session, async () => {
+      await session.start(userMsg("turn_1", "initial"));
       lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       await vi.waitFor(() => expect(session.snapshot().state).toBe("idle"));
 
-      const receipt = await session.send({ id: "empty_only", kind: "user", text: "stale" });
+      const receipt = await session.send(userMsg("empty_only", "stale"));
       expect(receipt).toEqual({ status: "skipped", commandId: "empty_only" });
       expect(sendSpy).not.toHaveBeenCalled();
-      expect(events.filter((e) => e.type === "turn_started")).toHaveLength(1);
       expect(session.snapshot().state).toBe("idle");
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-      await collect;
-    }
+    }, SHUTDOWN_STOP_NOW);
+    expect(events.filter((e) => e.type === "turn_started")).toHaveLength(1);
   });
 
   it("passes delivery context ('prompt' vs 'steer') to prepareDeliveryBatch across startTurn, steer, safe_boundary_queue, and runtime_busy fallback", async () => {
@@ -2987,27 +2918,23 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       midTurnDelivery: "steer",
       prepareDeliveryBatch,
     });
-    try {
-      await session.start({ id: "turn_1", kind: "user", text: "initial" });
-      await session.send({ id: "steer_1", kind: "user", text: "mid-turn steer" });
+    await session.start(userMsg("turn_1", "initial"));
+    await session.send(userMsg("steer_1", "mid-turn steer"));
 
-      // If a steer hits runtime_busy and is queued for the next turn, next turn calls prepareDeliveryBatch with delivery="prompt".
-      lane.sendAdmission = { ok: false, reason: "runtime_busy", error: "busy" };
-      expect(await session.send({ id: "steer_deferred", kind: "user", text: "deferred to next turn" })).toMatchObject({ status: "queued" });
+    // If a steer hits runtime_busy and is queued for the next turn, next turn calls prepareDeliveryBatch with delivery="prompt".
+    lane.sendAdmission = { ok: false, reason: "runtime_busy", error: "busy" };
+    expect(await session.send(userMsg("steer_deferred", "deferred to next turn"))).toMatchObject({ status: "queued" });
 
-      lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
-      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
-      await vi.waitFor(() => expect(seenContexts).toHaveLength(4));
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
+    lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
+    await vi.waitFor(() => expect(seenContexts).toHaveLength(4));
 
-      expect(seenContexts).toEqual([
-        { ids: ["turn_1"], delivery: "prompt" },
-        { ids: ["steer_1"], delivery: "steer" },
-        { ids: ["steer_deferred"], delivery: "steer" },
-        { ids: ["steer_deferred"], delivery: "prompt" },
-      ]);
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-    }
+    expect(seenContexts).toEqual([
+      { ids: ["turn_1"], delivery: "prompt" },
+      { ids: ["steer_1"], delivery: "steer" },
+      { ids: ["steer_deferred"], delivery: "steer" },
+      { ids: ["steer_deferred"], delivery: "prompt" },
+    ]);
   });
 });
 
@@ -3046,9 +2973,8 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
         };
       }
     }, { resumeSessionId: "saved-session-1" });
-    const { events, done: collecting } = collectEvents(session);
-    try {
-      const receipt = await session.start({ id: "m1", kind: "user", text: "hello" });
+    await runCollecting(session, async (events) => {
+      const receipt = await session.start(userMsg("m1", "hello"));
       expect(receipt).toMatchObject({ status: "accepted", commandId: "m1" });
       expect(openedLanes).toHaveLength(3);
       expect(seenSessionIds).toEqual(["saved-session-1", "saved-session-1", "saved-session-1"]);
@@ -3058,10 +2984,7 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
       await vi.waitFor(() => expect(events.filter((event) => event.type === "session_started")).toEqual([
         expect.objectContaining({ type: "session_started", backendSessionId: "saved-session-1" }),
       ]));
-    } finally {
-      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
-      await collecting;
-    }
+    }, SHUTDOWN_STOP_NOW);
   });
 
   it("does not retry after session_init has been emitted or on non-transient/OS errors", async () => {

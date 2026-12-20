@@ -11,7 +11,7 @@ import {
 } from "../../services/work-thread"
 import { deleteWorkThreadAndFanout } from "../../services/work-thread-delete"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, parseValidatedJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 export const workThreadsRoutes = new Hono<AppEnv>()
   .get("/", requireHumanAuth(), async (c) => {
@@ -26,16 +26,16 @@ export const workThreadsRoutes = new Hono<AppEnv>()
   })
   .post("/", requireHumanAuth(), async (c) => {
     const { userId } = c.get("humanAuth")!
-    const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    const [data, bodyErr] = await parseValidatedJsonBody(
+      c.req.raw,
+      CreateWorkThreadSchema,
+      "Invalid thread payload",
+    )
     if (bodyErr) return bodyErr
-    const parsed = CreateWorkThreadSchema.safeParse(body)
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid thread payload" }, 400)
-    }
     const db = getPrimaryDb(c.env.DB)
-    const projectId: string | null = parsed.data.projectId ?? null
-    let machineId: string | null = parsed.data.machineId ?? null
-    let cwd: string | null = parsed.data.cwd ?? null
+    const projectId: string | null = data.projectId ?? null
+    let machineId: string | null = data.machineId ?? null
+    let cwd: string | null = data.cwd ?? null
     let gitBranch: string | null = null
 
     let shouldBackfillProjectDefaults = false
@@ -56,17 +56,17 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       machineId,
       cwd,
       gitBranch,
-      title: parsed.data.title,
-      runtime: parsed.data.runtime,
-      model: parsed.data.model ?? null,
-      effort: parsed.data.effort ?? null,
+      title: data.title,
+      runtime: data.runtime,
+      model: data.model ?? null,
+      effort: data.effort ?? null,
     })
     if (projectId && shouldBackfillProjectDefaults) {
       await queries.communityWorkThread
         .updateWorkProject(db, userId, projectId, {
-          defaultRuntime: parsed.data.runtime,
-          defaultModel: parsed.data.model ?? null,
-          defaultEffort: parsed.data.effort ?? null,
+          defaultRuntime: data.runtime,
+          defaultModel: data.model ?? null,
+          defaultEffort: data.effort ?? null,
         })
         .catch(() => {})
     }
@@ -82,18 +82,18 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     const { userId } = c.get("humanAuth")!
     const channelId = c.req.param("id")
     if (!channelId) return c.json({ error: "missing thread id" }, 400)
-    const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    const [data, bodyErr] = await parseValidatedJsonBody(
+      c.req.raw,
+      UpdateWorkThreadSchema,
+      "Invalid thread update",
+    )
     if (bodyErr) return bodyErr
-    const parsed = UpdateWorkThreadSchema.safeParse(body)
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid thread update" }, 400)
-    }
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityWorkThread.updateWorkThreadMeta(
       db,
       userId,
       channelId,
-      parsed.data,
+      data,
     )
     if (!result.ok) {
       if (result.reason === "thread_started") {
@@ -106,7 +106,7 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     }
 
     let updated = result.thread
-    if (parsed.data.archived === true) {
+    if (data.archived === true) {
       const activeTurnId =
         (updated.status === "running" || updated.status === "waiting_input") && updated.activeTurnId
           ? updated.activeTurnId
@@ -143,7 +143,7 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       channelId: summary.channelId,
       thread: summary,
     })
-    if (parsed.data.archived !== undefined) {
+    if (data.archived !== undefined) {
       await broadcastToUserSafe(fanoutDeps, userId, {
         type: WS_EVENTS.UNREAD_BUMP,
         userId,
@@ -214,23 +214,32 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     const { userId } = c.get("humanAuth")!
     const channelId = c.req.param("id")
     if (!channelId) return c.json({ error: "missing thread id" }, 400)
-    const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    const [data, bodyErr] = await parseValidatedJsonBody(
+      c.req.raw,
+      RespondWorkInputSchema,
+      "Invalid response payload",
+    )
     if (bodyErr) return bodyErr
-    const parsed = RespondWorkInputSchema.safeParse(body)
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid response payload" }, 400)
-    }
     const db = getPrimaryDb(c.env.DB)
     const thread = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
     if (!thread) return c.json({ error: "work thread not found" }, 404)
     if (!thread.machineId) return c.json({ error: "Work thread has no bound machine" }, 409)
-    if (!thread.activeTurnId || thread.activeTurnId !== parsed.data.turnId) {
+    if (!thread.activeTurnId || thread.activeTurnId !== data.turnId) {
       return c.json({ error: "Turn is no longer active" }, 409)
     }
 
+    const respondCommand = {
+      type: "work:respond" as const,
+      channelId,
+      turnId: data.turnId,
+      requestId: data.requestId,
+      ...(data.optionId !== undefined ? { optionId: data.optionId } : {}),
+      ...(data.text !== undefined ? { text: data.text } : {}),
+      ...(data.approved !== undefined ? { approved: data.approved } : {}),
+    }
     const localMachineHeader = c.req.raw.headers.get(WORK_LOCAL_MACHINE_HEADER)?.trim() || null
     const wantsLocalDispatch =
-      parsed.data.localDispatched === true && localMachineHeader === thread.machineId
+      data.localDispatched === true && localMachineHeader === thread.machineId
     if (wantsLocalDispatch) {
       const machine = await queries.communityMachine.getMachineByIdForUser(
         db,
@@ -242,20 +251,14 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         const updated = await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
           channelId,
           machineId: machine.id,
-          turnId: parsed.data.turnId,
+          turnId: data.turnId,
           waiting: false,
         })
         if (!updated) {
           return c.json({ error: "Turn is no longer active" }, 409)
         }
         await dispatchWorkCommand(c.env, machine.id, {
-          type: "work:respond",
-          channelId,
-          turnId: parsed.data.turnId,
-          requestId: parsed.data.requestId,
-          ...(parsed.data.optionId !== undefined ? { optionId: parsed.data.optionId } : {}),
-          ...(parsed.data.text !== undefined ? { text: parsed.data.text } : {}),
-          ...(parsed.data.approved !== undefined ? { approved: parsed.data.approved } : {}),
+          ...respondCommand,
           skipDaemonForward: true,
         })
         const fanoutDeps = makeFanoutDeps(c, db)
@@ -277,15 +280,7 @@ export const workThreadsRoutes = new Hono<AppEnv>()
       }
     }
 
-    const dispatched = await dispatchWorkCommand(c.env, thread.machineId, {
-      type: "work:respond",
-      channelId,
-      turnId: parsed.data.turnId,
-      requestId: parsed.data.requestId,
-      ...(parsed.data.optionId !== undefined ? { optionId: parsed.data.optionId } : {}),
-      ...(parsed.data.text !== undefined ? { text: parsed.data.text } : {}),
-      ...(parsed.data.approved !== undefined ? { approved: parsed.data.approved } : {}),
-    })
+    const dispatched = await dispatchWorkCommand(c.env, thread.machineId, respondCommand)
     if (!dispatched.ok || dispatched.data.sent === 0) {
       return c.json({ error: "Target machine is offline" }, 503)
     }

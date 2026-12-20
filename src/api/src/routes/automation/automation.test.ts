@@ -1,172 +1,99 @@
-import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
+import {
+  makeHumanSession,
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockListAccessCodes = vi.fn()
-const mockCreateAccessCode = vi.fn()
-const mockUpdateAccessCode = vi.fn()
-const mockDeleteAccessCode = vi.fn()
-const mockExpireAccessCode = vi.fn()
-const mockAuthenticateAccessCode = vi.fn()
-const mockListMachines = vi.fn()
-const mockListFriends = vi.fn()
-const mockGetFriendByHandle = vi.fn()
-const mockGetOwnedBotByHandle = vi.fn()
-const mockListChannelRefDirectoryForUser = vi.fn()
-const mockResolveServerByNameForMember = vi.fn()
-const mockListMembersPaginated = vi.fn()
-const mockCreateServer = vi.fn()
-const mockGetMachineByIdForUser = vi.fn()
-const mockGetMachineForOwner = vi.fn()
-const mockGetBotCapacitySummary = vi.fn()
-const mockCreateBot = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockFindBannedUserIdInServer = vi.fn()
-const mockAddMember = vi.fn()
-const mockIsBotOnline = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockDeleteServerWithMedia = vi.fn()
-const mockListServerInvites = vi.fn()
-const mockCreateInvite = vi.fn()
-const mockCreateOrGetDM = vi.fn()
-const mockEnsureNewSiblingBotFriendships = vi.fn()
-const mockGetBotWakeContext = vi.fn()
-const mockResolveChannelByNameForMember = vi.fn()
-const mockGetChannel = vi.fn()
-const mockGetChannelForMember = vi.fn()
-const mockCanUserWriteChannel = vi.fn()
-const mockCreateMessage = vi.fn()
-const mockGetMessageByAuthorAndNonce = vi.fn()
-const mockListByMessageIds = vi.fn()
-const mockGetMessage = vi.fn()
-
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  automation: {
+    listAccessCodes: vi.fn(),
+    createAccessCode: vi.fn(),
+    updateAccessCode: vi.fn(),
+    deleteAccessCode: vi.fn(),
+    expireAccessCode: vi.fn(),
+    authenticateAccessCode: vi.fn(),
+    listMachines: vi.fn(),
+    listFriends: vi.fn(),
+    getFriendByHandle: vi.fn(),
+    getOwnedBotByHandle: vi.fn(),
+  },
+  communityChannel: {
+    listChannelRefDirectoryForUser: vi.fn(),
+    resolveChannelByNameForMember: vi.fn(),
+    getChannel: vi.fn(),
+    getChannelForMember: vi.fn(),
+    canUserWriteChannel: vi.fn(),
+  },
+  communityServer: {
+    resolveServerByNameForMember: vi.fn(),
+    createServer: vi.fn(),
+  },
+  communityMember: {
+    listMembersPaginated: vi.fn(),
+    addMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+  },
+  communityMachine: {
+    getMachineByIdForUser: vi.fn(),
+    isBotOnline: vi.fn(),
+  },
+  communityBot: {
+    getMachineForOwner: vi.fn(),
+    createBot: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    getBotBinding: vi.fn(),
+    getBotWakeContext: vi.fn(),
+  },
+  productPlan: {
+    getBotCapacitySummary: vi.fn(),
+  },
+  user: {
+    getUserPublic: vi.fn(),
+    getUserInternal: vi.fn(),
+  },
+  communityBan: {
+    findBannedUserIdInServer: vi.fn(),
+  },
+  communityDeleteMedia: {
+    deleteServerWithMedia: vi.fn(),
+  },
+  communityInvite: {
+    listServerInvites: vi.fn(),
+    createInvite: vi.fn(),
+  },
+  communityDm: {
+    createOrGetDM: vi.fn(),
+  },
+  communityFriendship: {
+    ensureNewSiblingBotFriendships: vi.fn(),
+  },
+  communityMessage: {
+    createMessage: vi.fn(),
+    getMessageByAuthorAndNonce: vi.fn(),
+    getMessage: vi.fn(),
+  },
+  communityAttachment: {
+    listByMessageIds: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      automation: {
-        ...actual.queries.automation,
-        listAccessCodes: (...args: unknown[]) => mockListAccessCodes(...args),
-        createAccessCode: (...args: unknown[]) => mockCreateAccessCode(...args),
-        updateAccessCode: (...args: unknown[]) => mockUpdateAccessCode(...args),
-        deleteAccessCode: (...args: unknown[]) => mockDeleteAccessCode(...args),
-        expireAccessCode: (...args: unknown[]) => mockExpireAccessCode(...args),
-        authenticateAccessCode: (...args: unknown[]) => mockAuthenticateAccessCode(...args),
-        listMachines: (...args: unknown[]) => mockListMachines(...args),
-        listFriends: (...args: unknown[]) => mockListFriends(...args),
-        getFriendByHandle: (...args: unknown[]) => mockGetFriendByHandle(...args),
-        getOwnedBotByHandle: (...args: unknown[]) => mockGetOwnedBotByHandle(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listChannelRefDirectoryForUser: (...args: unknown[]) =>
-          mockListChannelRefDirectoryForUser(...args),
-        resolveChannelByNameForMember: (...args: unknown[]) =>
-          mockResolveChannelByNameForMember(...args),
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        getChannelForMember: (...args: unknown[]) => mockGetChannelForMember(...args),
-        canUserWriteChannel: (...args: unknown[]) => mockCanUserWriteChannel(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        resolveServerByNameForMember: (...args: unknown[]) =>
-          mockResolveServerByNameForMember(...args),
-        createServer: (...args: unknown[]) => mockCreateServer(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        listMembersPaginated: (...args: unknown[]) => mockListMembersPaginated(...args),
-        addMember: (...args: unknown[]) => mockAddMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-        isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args),
-        createBot: (...args: unknown[]) => mockCreateBot(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotWakeContext: (...args: unknown[]) => mockGetBotWakeContext(...args),
-      },
-      productPlan: {
-        ...actual.queries.productPlan,
-        getBotCapacitySummary: (...args: unknown[]) => mockGetBotCapacitySummary(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args),
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBan: {
-        ...actual.queries.communityBan,
-        findBannedUserIdInServer: (...args: unknown[]) => mockFindBannedUserIdInServer(...args),
-      },
-      communityDeleteMedia: {
-        ...actual.queries.communityDeleteMedia,
-        deleteServerWithMedia: (...args: unknown[]) => mockDeleteServerWithMedia(...args),
-      },
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        listServerInvites: (...args: unknown[]) => mockListServerInvites(...args),
-        createInvite: (...args: unknown[]) => mockCreateInvite(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        createOrGetDM: (...args: unknown[]) => mockCreateOrGetDM(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        ensureNewSiblingBotFriendships: (...args: unknown[]) =>
-          mockEnsureNewSiblingBotFriendships(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        createMessage: (...args: unknown[]) => mockCreateMessage(...args),
-        getMessageByAuthorAndNonce: (...args: unknown[]) =>
-          mockGetMessageByAuthorAndNonce(...args),
-        getMessage: (...args: unknown[]) => mockGetMessage(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args),
-      },
-    },
-  }
-})
+vi.mock("../../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
 const SECRET = "automation-routes-secret"
 const ACCESS_CODE = "aac_" + "b".repeat(64)
 
-function makeCookie(token = "tok_auto"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
 const HUMAN_HEADERS = {
-  Cookie: makeCookie(),
+  Cookie: makeSignedSessionCookie(SECRET, "tok_auto"),
   [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
 }
 
@@ -210,15 +137,10 @@ function makeEnv(wsFetch?: ReturnType<typeof vi.fn>): ApiEnv {
 describe("community/automation routes (12 routes, 15 handlers)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "u_owner",
-      email: "owner@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    mockAuthenticateAccessCode.mockImplementation(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "u_owner", email: "owner@example.test" }),
+    )
+    q.automation.authenticateAccessCode.mockImplementation(
       async (_db: unknown, _hash: string, permission: string) => ({
         codeId: "code_1",
         ownerId: "u_owner",
@@ -227,11 +149,11 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
         period: "hour",
       }),
     )
-    mockListMemberUserIds.mockResolvedValue(["u_owner"])
-    mockFindBannedUserIdInServer.mockResolvedValue(null)
-    mockIsBotOnline.mockResolvedValue(true)
-    mockListByMessageIds.mockResolvedValue([])
-    mockGetMessageByAuthorAndNonce.mockResolvedValue(null)
+    q.communityMember.listMemberUserIds.mockResolvedValue(["u_owner"])
+    q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
+    q.communityMachine.isBotOnline.mockResolvedValue(true)
+    q.communityAttachment.listByMessageIds.mockResolvedValue([])
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValue(null)
   })
 
   it("handles access-codes CRUD and POST /expire with 401-before-body-parse on bearer auth", async () => {
@@ -243,10 +165,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       expiresAt: null,
       permissions: [{ permission: "server.create", limit: 16, period: "hour" }],
     }
-    mockListAccessCodes.mockResolvedValueOnce([code])
-    mockCreateAccessCode.mockResolvedValueOnce(code)
-    mockUpdateAccessCode.mockResolvedValueOnce({ ...code, name: "Renamed" })
-    mockDeleteAccessCode.mockResolvedValueOnce(true)
+    q.automation.listAccessCodes.mockResolvedValueOnce([code])
+    q.automation.createAccessCode.mockResolvedValueOnce(code)
+    q.automation.updateAccessCode.mockResolvedValueOnce({ ...code, name: "Renamed" })
+    q.automation.deleteAccessCode.mockResolvedValueOnce(true)
 
     const bearerCreate = await app.request(
       "https://alook.ai/api/community/automation/access-codes",
@@ -258,7 +180,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       env,
     )
     expect(bearerCreate.status).toBe(401)
-    expect(mockCreateAccessCode).not.toHaveBeenCalled()
+    expect(q.automation.createAccessCode).not.toHaveBeenCalled()
 
     const listRes = await app.request(
       "https://alook.ai/api/community/automation/access-codes",
@@ -300,7 +222,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(delRes.status).toBe(200)
     await expect(delRes.json()).resolves.toEqual({ deleted: true })
 
-    mockExpireAccessCode.mockResolvedValueOnce(true)
+    q.automation.expireAccessCode.mockResolvedValueOnce(true)
     const expireRes = await app.request(
       "https://alook.ai/api/community/automation/expire",
       { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
@@ -312,13 +234,13 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
 
   it("handles reads (machines, friends, servers, members) and discover-models", async () => {
     const env = makeEnv()
-    mockListMachines.mockResolvedValueOnce([
+    q.automation.listMachines.mockResolvedValueOnce([
       { id: "m1", name: "Mac", status: "online", availableRuntimes: [{ id: "codex-cli", status: "healthy" }] },
     ])
-    mockListFriends.mockResolvedValueOnce([
+    q.automation.listFriends.mockResolvedValueOnce([
       { id: "f1", name: "Alice", discriminator: "0001", isBot: false, ownerUserId: null },
     ])
-    mockListChannelRefDirectoryForUser.mockResolvedValueOnce([
+    q.communityChannel.listChannelRefDirectoryForUser.mockResolvedValueOnce([
       {
         id: "s1",
         name: "demo",
@@ -326,10 +248,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
         channels: [{ name: "general", type: "text" }],
       },
     ])
-    mockResolveServerByNameForMember.mockResolvedValueOnce([
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
       { id: "s1", name: "demo", discriminator: "0001" },
     ])
-    mockListMembersPaginated.mockResolvedValueOnce({
+    q.communityMember.listMembersPaginated.mockResolvedValueOnce({
       members: [{ userName: "Alice", discriminator: "0001", role: "owner" }],
       hasMore: false,
       cursor: null,
@@ -391,7 +313,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       hasMore: false,
     })
 
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({
       id: "m1",
       status: "online",
       availableRuntimes: [{ id: "codex", status: "healthy" }],
@@ -417,7 +339,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
   it("handles POST /servers, POST /bots, POST /servers/:id/invites, POST /messages, and POST /onboard-setup rollback", async () => {
     const env = makeEnv()
 
-    mockCreateServer.mockResolvedValue({
+    q.communityServer.createServer.mockResolvedValue({
       server: { id: "s1", name: "demo", discriminator: "0001" },
       ownerMember: {
         id: "mem_owner",
@@ -439,26 +361,26 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       server: { handle: "demo#0001", url: "https://alook.ai/c/channels/s1" },
     })
 
-    mockGetBotCapacitySummary.mockResolvedValueOnce({
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
       plan: { id: "pro", displayName: "Pro" },
       limit: 5,
       ownedCount: 0,
       activeCount: 0,
     })
-    mockGetMachineForOwner.mockResolvedValueOnce({
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
       id: "m1",
       status: "online",
       availableRuntimes: [{ id: "claude", status: "healthy" }],
     })
-    mockCreateBot.mockResolvedValueOnce({
+    q.communityBot.createBot.mockResolvedValueOnce({
       botId: "b1",
       name: "Helper",
       discriminator: "0042",
       description: "",
       image: null,
     })
-    mockGetUserPublic.mockResolvedValueOnce({ name: "Owner", discriminator: "0001" })
-    mockGetBotWakeContext.mockResolvedValueOnce({ state: "offline" })
+    q.user.getUserPublic.mockResolvedValueOnce({ name: "Owner", discriminator: "0001" })
+    q.communityBot.getBotWakeContext.mockResolvedValueOnce({ state: "offline" })
     const botRes = await app.request(
       "https://alook.ai/api/community/automation/bots",
       {
@@ -471,24 +393,24 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(botRes.status).toBe(201)
     await expect(botRes.json()).resolves.toEqual({ bot: { handle: "Helper#0042" } })
 
-    mockResolveServerByNameForMember.mockResolvedValueOnce([
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
       { id: "s1", name: "demo", discriminator: "0001" },
     ])
-    mockGetFriendByHandle.mockResolvedValueOnce({
+    q.automation.getFriendByHandle.mockResolvedValueOnce({
       id: "b1",
       name: "Helper",
       discriminator: "0042",
       isBot: true,
       ownerUserId: "u_owner",
     })
-    mockGetBotOwnedBy.mockResolvedValueOnce({
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
       id: "b1",
       name: "Helper",
       discriminator: "0042",
       image: null,
       avatarVersion: 0,
     })
-    mockAddMember.mockResolvedValueOnce({
+    q.communityMember.addMember.mockResolvedValueOnce({
       id: "mem_b1",
       serverId: "s1",
       userId: "b1",
@@ -509,13 +431,13 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       invitation: { server: "demo#0001", friend: "Helper#0042", sent: true, joined: true },
     })
 
-    mockResolveServerByNameForMember.mockResolvedValueOnce([
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
       { id: "s1", name: "demo", discriminator: "0001" },
     ])
-    mockResolveChannelByNameForMember.mockResolvedValueOnce([
+    q.communityChannel.resolveChannelByNameForMember.mockResolvedValueOnce([
       { id: "ch_1", serverId: "s1", parentChannelId: null, type: "text" },
     ])
-    mockGetChannel.mockResolvedValueOnce({
+    q.communityChannel.getChannel.mockResolvedValueOnce({
       id: "ch_1",
       serverId: "s1",
       parentChannelId: null,
@@ -524,7 +446,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       postingPolicy: "everyone",
       botDefaultPermission: "write",
     })
-    mockGetChannelForMember.mockResolvedValueOnce({
+    q.communityChannel.getChannelForMember.mockResolvedValueOnce({
       id: "ch_1",
       serverId: "s1",
       parentChannelId: null,
@@ -533,7 +455,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       postingPolicy: "everyone",
       botDefaultPermission: "write",
     })
-    mockCreateMessage.mockResolvedValueOnce({
+    q.communityMessage.createMessage.mockResolvedValueOnce({
       id: "msg_1",
       authorId: "u_owner",
       content: "Hello",
@@ -579,9 +501,9 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(msgRes.status).toBe(201)
     await expect(msgRes.json()).resolves.toEqual({ state: "sent", seq: "#7", deduped: false })
 
-    mockGetOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
-    mockDeleteServerWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
+    q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityDeleteMedia.deleteServerWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
     const rollbackRes = await app.request(
       "https://alook.ai/api/community/automation/onboard-setup",
       {
@@ -600,7 +522,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       error: "Owned bot not found",
       cleanup: "complete",
     })
-    expect(mockDeleteServerWithMedia).toHaveBeenCalledOnce()
+    expect(q.communityDeleteMedia.deleteServerWithMedia).toHaveBeenCalledOnce()
   })
 
   it("bypasses community contract wrapping on bearer automation routes, preserves structured fields, and sets Cache-Control: no-store", async () => {
@@ -660,7 +582,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       error: "Invalid or unauthorized access code",
     })
 
-    mockListMachines.mockResolvedValueOnce([])
+    q.automation.listMachines.mockResolvedValueOnce([])
     const okMachines = await app.request(
       "https://alook.ai/api/community/automation/machines",
       { headers: { Authorization: `Bearer ${ACCESS_CODE}`, ...contractHeader } },
@@ -670,7 +592,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(okMachines.headers.get("Cache-Control")).toBe("no-store")
     expect(okMachines.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
 
-    mockGetMachineByIdForUser.mockResolvedValueOnce({
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({
       id: "m_offline",
       status: "offline",
       availableRuntimes: [],
@@ -692,7 +614,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       machineId: "m_offline",
     })
 
-    mockGetBotCapacitySummary.mockResolvedValueOnce({
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
       isFounder: false,
       plan: { id: "free", displayName: "Free" },
       limit: 2,
@@ -723,14 +645,14 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       activeCount: 2,
     })
 
-    mockGetOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
-    mockGetUserInternal.mockResolvedValueOnce({
+    q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
+    q.user.getUserInternal.mockResolvedValueOnce({
       id: "b1",
       isBot: true,
       ownerUserId: "u_owner",
       deletedAt: null,
     })
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m1", isActive: true })
+    q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m1", isActive: true })
     const messageHintRes = await app.request(
       "https://alook.ai/api/community/automation/messages",
       {
@@ -753,8 +675,8 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       details: expect.any(Array),
     })
 
-    mockGetOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
-    mockCreateServer.mockResolvedValueOnce({
+    q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
+    q.communityServer.createServer.mockResolvedValueOnce({
       server: { id: "s_rollback", name: "demo", discriminator: "0001" },
       ownerMember: {
         id: "mem_owner",
@@ -767,8 +689,8 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       },
       defaultChannel: { id: "ch_all", name: "all" },
     })
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
-    mockDeleteServerWithMedia.mockRejectedValueOnce(new Error("cleanup failed"))
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityDeleteMedia.deleteServerWithMedia.mockRejectedValueOnce(new Error("cleanup failed"))
     const incompleteRollback = await app.request(
       "https://alook.ai/api/community/automation/onboard-setup",
       {
@@ -791,8 +713,8 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       hint: expect.any(String),
     })
 
-    mockGetOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
-    mockCreateServer.mockRejectedValueOnce(new Error("transient d1 error"))
+    q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
+    q.communityServer.createServer.mockRejectedValueOnce(new Error("transient d1 error"))
     const unknownOutcome = await app.request(
       "https://alook.ai/api/community/automation/onboard-setup",
       {
@@ -814,7 +736,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       hint: expect.any(String),
     })
 
-    mockExpireAccessCode.mockResolvedValueOnce(false)
+    q.automation.expireAccessCode.mockResolvedValueOnce(false)
     const expireUnauthorized = await app.request(
       "https://alook.ai/api/community/automation/expire",
       {

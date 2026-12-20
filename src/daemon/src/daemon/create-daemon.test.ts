@@ -4008,189 +4008,223 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
   });
 });
 
+function extractAckBeacon(prompt: string | undefined): string {
+  const match = /\[ack:([a-z0-9]{4})\]/.exec(prompt ?? "");
+  expect(match).not.toBeNull();
+  return match![1]!;
+}
+
+function postProxyJson(
+  fetchImpl: typeof globalThis.fetch,
+  proxyUrl: string,
+  pathname: string,
+  voucher: string,
+  body: Record<string, unknown>,
+  method: "POST" | "PUT" = "POST",
+) {
+  return fetchImpl(`${proxyUrl}${pathname}`, {
+    method,
+    headers: { Authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function emitUnreadWake(
+  socket: FakeSocket,
+  agentId: string,
+  launchId: string,
+  channel: string,
+  latestSeq: number,
+  opts: { runtime?: string; channelId?: string } = {},
+) {
+  socket.emit("message", makeWakeFrame(agentId, {
+    launchId,
+    unreadNotice: {
+      kind: "unread_notice",
+      channel,
+      latestSeq,
+      ...(opts.channelId ? { channelId: opts.channelId } : {}),
+    },
+  }, opts.runtime));
+}
+
 describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
-  it("inlines unread messages on cold wake with a 4-char [ack:<id>] beacon (zero background ack) and expands --ack into ackCursors on proxy send", async () => {
+  async function withJitBeaconHarness(
+    opts: {
+      prefix: string;
+      botId: string;
+      botName: string;
+      discriminator?: string;
+      machineKey: string;
+      runnerKey: string;
+      upstreamHandler?: Parameters<typeof startJsonUpstream>[0];
+      pullRoute: FetchRouteHandler;
+      extraRoutes?: Array<[string, FetchRouteHandler]>;
+      fallback?: Record<string, unknown>;
+      batch?: Parameters<typeof createBatchPreparedSessionFactory>[0];
+      sessionFactory?: SessionFactory;
+    },
+    fn: (ctx: {
+      sockets: FakeSocket[];
+      daemon: RunningDaemon;
+      batch: ReturnType<typeof createBatchPreparedSessionFactory> | null;
+      realFetch: typeof globalThis.fetch;
+      sendWake: (launchId: string, channel: string, latestSeq: number) => void;
+      postProxy: (pathname: string, body: Record<string, unknown>, voucher?: string) => Promise<Response>;
+    }) => Promise<void>,
+  ) {
     const sockets: FakeSocket[] = [];
-    const sessions: DaemonFakeSession[] = [];
+    const workingDirectoryBase = makeTempWorkdir(opts.prefix, opts.botId);
+    const realFetch = globalThis.fetch;
+    const upstream = opts.upstreamHandler ? await startJsonUpstream(opts.upstreamHandler) : null;
+    stubDaemonFetch({
+      ...(upstream ? { passthroughProxyUrl: upstream.url, realFetch } : {}),
+      bots: [{ id: opts.botId, name: opts.botName, discriminator: opts.discriminator ?? "1234", runtime: "codex" }],
+      runnerKey: opts.runnerKey,
+      imTriggers: [],
+      routes: [
+        ["/api/community/users/me/inbox/pull", opts.pullRoute],
+        ...(opts.extraRoutes ?? []),
+      ],
+      ...(opts.fallback ? { fallback: opts.fallback } : {}),
+    });
+    const batch = opts.batch ? createBatchPreparedSessionFactory(opts.batch) : null;
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: opts.machineKey,
+      serverUrl: upstream?.url ?? "http://server.invalid",
+      ...(batch ? { sessionSupportsBatchPreparation: true, sessionFactory: batch.sessionFactory } : { sessionFactory: opts.sessionFactory }),
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+    try {
+      sockets[0]!.emit("open");
+      await fn({
+        sockets,
+        daemon,
+        batch,
+        realFetch,
+        sendWake: (launchId, channel, latestSeq) => emitUnreadWake(sockets[0]!, opts.botId, launchId, channel, latestSeq),
+        postProxy: (pathname, body, voucher) =>
+          postProxyJson(realFetch, daemon.proxyUrl, pathname, voucher ?? batch!.getVoucher(), body),
+      });
+    } finally {
+      await daemon.stop();
+      await upstream?.close();
+    }
+  }
+
+  it("inlines unread messages on cold wake with a 4-char [ack:<id>] beacon (zero background ack) and expands --ack into ackCursors on proxy send", async () => {
     const receivedInputs: string[] = [];
     const sendPayloads: Array<Record<string, unknown>> = [];
     const order: string[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-jit-pull-", "bot_jit");
-
-    const upstream = await startJsonUpstream(({ method, url, body }) => {
-      if (url === "/api/community/channels/resolve/messages" && method === "POST") {
-        order.push("upstream_send");
-        sendPayloads.push(body);
-        return {
-          json: {
-            state: "sent",
-            message: { seq: "#11", channel: "/demo#1234/general" },
-            ackApplied: [{ channel: "/demo#1234/general", seq: 10 }],
-          },
-        };
-      }
-      return null;
-    });
-    const realFetch = globalThis.fetch;
-
     let capturedVoucher = "";
-    stubDaemonFetch({
-      passthroughProxyUrl: upstream.url,
-      realFetch,
-      bots: [{ id: "bot_jit", name: "JitBot", discriminator: "1234", runtime: "codex" }],
+
+    await withJitBeaconHarness({
+      prefix: "daemon-jit-pull-",
+      botId: "bot_jit",
+      botName: "JitBot",
+      machineKey: "cmk_jit",
       runnerKey: "runner_jit",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          order.push("jit_pull");
+      upstreamHandler: ({ method, url, body }) => {
+        if (url === "/api/community/channels/resolve/messages" && method === "POST") {
+          order.push("upstream_send");
+          sendPayloads.push(body);
           return {
-            messages: [{
-              seq: "#10",
-              channel: "/demo#1234/general",
-              sender: "@gus#1813",
-              content: { text: "ping jit" },
-              time: "2026-12-01T10:00:00Z",
-            }],
-            hasMore: false,
-            markedCount: 0,
-            ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+            json: {
+              state: "sent",
+              message: { seq: "#11", channel: "/demo#1234/general" },
+              ackApplied: [{ channel: "/demo#1234/general", seq: 10 }],
+            },
           };
-        }],
+        }
+        return null;
+      },
+      pullRoute: () => {
+        order.push("jit_pull");
+        return {
+          messages: [{ seq: "#10", channel: "/demo#1234/general", sender: "@gus#1813", content: { text: "ping jit" }, time: "2026-12-01T10:00:00Z" }],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+        };
+      },
+      extraRoutes: [
         ["/api/community/users/me/inbox/ack", () => {
           order.push("unexpected_bg_ack");
           return { ok: true, applied: [], failed: [] };
         }],
       ],
-    });
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_jit",
-      serverUrl: upstream.url,
       sessionFactory: ({ ctx }) => {
         if (ctx.credentialProxy) {
           capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_jit_1",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
+            ctx.agentId, "launch_jit_1", ctx.credentialProxy.capabilities, ctx.credentialProxy.runnerKey,
           ).voucher;
         }
-        const session = daemonFakeSession({
+        return daemonFakeSession({
           onStart: (input) => { receivedInputs.push(input.text); },
           onSend: (input) => { receivedInputs.push(input.text); },
         });
-        sessions.push(session);
-        return session;
       },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      sockets[0]!.emit("message", makeWakeFrame("bot_jit", {
-        launchId: "launch_jit_1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
-      }));
-
-      await vi.waitFor(() => {
-        expect(receivedInputs).toHaveLength(1);
-      }, { timeout: 3000 });
+    }, async ({ sendWake, postProxy }) => {
+      sendWake("launch_jit_1", "/demo#1234/general", 10);
+      await vi.waitFor(() => expect(receivedInputs).toHaveLength(1), { timeout: 3000 });
 
       expect(receivedInputs[0]).toContain("ping jit");
       expect(receivedInputs[0]).not.toContain("Use `alook inbox pull`");
-      const beaconMatch = /\[ack:([a-z0-9]{4})\]/.exec(receivedInputs[0]!);
-      expect(beaconMatch).not.toBeNull();
-      const beaconId = beaconMatch![1]!;
+      const beaconId = extractAckBeacon(receivedInputs[0]);
       expect(order).toEqual(["jit_pull"]);
 
-      // Bot sends reply with `--ack <beaconId>` through credentialProxy; proxy strips `ack` and injects `ackCursors` in 1 request.
-      const sendRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "pong jit" }, ack: beaconId }),
-      });
-
+      const sendRes = await postProxy("/api/community/channels/resolve/messages", {
+        channel: "/demo#1234/general",
+        content: { text: "pong jit" },
+        ack: beaconId,
+      }, capturedVoucher);
       expect(sendRes.status).toBe(200);
       expect(order).toEqual(["jit_pull", "upstream_send"]);
-      expect(sendPayloads).toEqual([
-        {
-          channel: "/demo#1234/general",
-          content: { text: "pong jit" },
-          ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
-        },
-      ]);
-    } finally {
-      await daemon.stop();
-      await upstream.close();
-    }
+      expect(sendPayloads).toEqual([{
+        channel: "/demo#1234/general",
+        content: { text: "pong jit" },
+        ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+      }]);
+    });
   });
 
   it("skips empty JIT pull without forging modelSeenSeq and falls back cleanly on pull error", async () => {
-    const sockets: FakeSocket[] = [];
     const receivedInputs: string[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-jit-edge-", "bot_edge");
-
     let pullCalls = 0;
-    stubDaemonFetch({
-      bots: [{ id: "bot_edge", name: "EdgeBot", discriminator: "1234", runtime: "codex" }],
-      runnerKey: "runner_edge",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullCalls += 1;
-          return pullCalls === 1
-            ? { messages: [], hasMore: false, markedCount: 2 }
-            : new Response("upstream error", { status: 503 });
-        }],
-      ],
-    });
 
-    const daemon = await makeTestDaemon(sockets, {
+    await withJitBeaconHarness({
+      prefix: "daemon-jit-edge-",
+      botId: "bot_edge",
+      botName: "EdgeBot",
       machineKey: "cmk_edge",
-      serverUrl: "http://server.invalid",
+      runnerKey: "runner_edge",
+      pullRoute: () => {
+        pullCalls += 1;
+        return pullCalls === 1
+          ? { messages: [], hasMore: false, markedCount: 2 }
+          : new Response("upstream error", { status: 503 });
+      },
       sessionFactory: () => daemonFakeSession({
         onStart: (input) => { receivedInputs.push(input.text); },
         onSend: (input) => { receivedInputs.push(input.text); },
       }),
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      // Wake 1: pull returns empty (even with markedCount=2) -> must skip without delivering or forging modelSeenSeq.
-      sockets[0]!.emit("message", makeWakeFrame("bot_edge", {
-        launchId: "launch_empty_1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
-      }));
-
+    }, async ({ sendWake }) => {
+      sendWake("launch_empty_1", "/demo#1234/general", 20);
       await vi.waitFor(() => expect(pullCalls).toBe(1), { timeout: 3000 });
       await new Promise((r) => setTimeout(r, 80));
       expect(receivedInputs).toHaveLength(0);
 
-      // Wake 2 for SAME seq #20: must be admitted (because seq #20 was NOT forged as modelSeen),
-      // and 503 pull error must fall back cleanly to classic wake notice with `alook inbox pull`.
-      sockets[0]!.emit("message", makeWakeFrame("bot_edge", {
-        launchId: "launch_fallback_2",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
-      }));
-
+      sendWake("launch_fallback_2", "/demo#1234/general", 20);
       await vi.waitFor(() => expect(receivedInputs).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(2);
       expect(receivedInputs[0]).toContain("You have unread messages.");
       expect(receivedInputs[0]).toContain("Use `alook inbox pull` to read your messages.");
-    } finally {
-      await daemon.stop();
-    }
+    });
   });
 
   it("defers JIT pull to dequeue for multi-batch queued wakes + private inbox (external IM & webhook), cancels covered wakes on ack, and keeps mid-pull arrivals", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-jit-queue-merge-", "bot_q");
-
     const serverMessages: Array<{
       seq: string;
       seqNum: number;
@@ -4202,39 +4236,38 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     let readCursor = 0;
     let pullCalls = 0;
     let midPullInjected = false;
+    let activeSockets: FakeSocket[] = [];
 
-    stubDaemonFetch({
-      bots: [{ id: "bot_q", name: "QueueBot", discriminator: "1234", runtime: "codex" }],
+    await withJitBeaconHarness({
+      prefix: "daemon-jit-queue-merge-",
+      botId: "bot_q",
+      botName: "QueueBot",
+      machineKey: "cmk_q",
       runnerKey: "runner_q",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullCalls += 1;
-          const unread = serverMessages.filter((m) => m.seqNum > readCursor);
-          const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seqNum), 0);
-          // On pull #1 (which reads #10 and #11), simulate #12 arriving WHILE pull #1 is in flight!
-          if (pullCalls === 1 && !midPullInjected) {
-            midPullInjected = true;
-            serverMessages.push({
-              seq: "#12",
-              seqNum: 12,
-              channel: "/demo#1234/general",
-              sender: "@gus#1813",
-              content: { text: "arrived during pull 1" },
-              time: "2026-12-01T11:30:05.000Z",
-            });
-            sockets[0]!.emit("message", makeWakeFrame("bot_q", {
-              launchId: "launch_q_12",
-              unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
-            }));
-          }
-          return {
-            messages: unread.map(({ seq, channel, sender, content, time }) => ({ seq, channel, sender, content, time })),
-            hasMore: false,
-            markedCount: 1,
-            ...(maxSeq > 0 ? { ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_q_1", seq: maxSeq }] } : {}),
-          };
-        }],
+      pullRoute: () => {
+        pullCalls += 1;
+        const unread = serverMessages.filter((m) => m.seqNum > readCursor);
+        const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seqNum), 0);
+        if (pullCalls === 1 && !midPullInjected) {
+          midPullInjected = true;
+          serverMessages.push({
+            seq: "#12",
+            seqNum: 12,
+            channel: "/demo#1234/general",
+            sender: "@gus#1813",
+            content: { text: "arrived during pull 1" },
+            time: "2026-12-01T11:30:05.000Z",
+          });
+          emitUnreadWake(activeSockets[0]!, "bot_q", "launch_q_12", "/demo#1234/general", 12);
+        }
+        return {
+          messages: unread.map(({ seq, channel, sender, content, time }) => ({ seq, channel, sender, content, time })),
+          hasMore: false,
+          markedCount: 1,
+          ...(maxSeq > 0 ? { ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_q_1", seq: maxSeq }] } : {}),
+        };
+      },
+      extraRoutes: [
         ["/api/community/users/me/inbox/ack", (_url, init) => {
           const parsed = JSON.parse(String(init?.body ?? "{}")) as { cursors: Array<{ channel: string; seq: number }> };
           for (const c of parsed.cursors) {
@@ -4243,45 +4276,21 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
           return { ok: true, applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })), failed: [] };
         }],
       ],
-    });
-
-    // Build a controllable queued session that exercises `prepareDeliveryBatch` at dequeue time
-    // (mirroring LogicalSession's `next_turn_queue` / `safe_boundary_queue` contract).
-    const batch = createBatchPreparedSessionFactory({ mode: "queued", establishSessionId: "test-session" });
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_q",
-      serverUrl: "http://server.invalid",
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      // Turn 1: start bot with an event so it is actively working.
+      batch: { mode: "queued", establishSessionId: "test-session" },
+    }, async ({ sockets, batch: b, sendWake }) => {
+      activeSockets = sockets;
+      const batch = b!;
       sockets[0]!.emit("message", makeEventFrame("bot_q", "Initial Turn 1 work", { launchId: "launch_q_init" }));
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
-      // While Turn 1 is active:
-      // 1) Alook #10 arrives -> queued in session (ZERO JIT pull while queued!)
       serverMessages.push({
-        seq: "#10",
-        seqNum: 10,
-        channel: "/demo#1234/general",
-        sender: "@gus#1813",
-        content: { text: "batch 1 alook msg" },
-        time: "2026-12-01T11:30:01.000Z",
+        seq: "#10", seqNum: 10, channel: "/demo#1234/general", sender: "@gus#1813",
+        content: { text: "batch 1 alook msg" }, time: "2026-12-01T11:30:01.000Z",
       });
-      sockets[0]!.emit("message", makeWakeFrame("bot_q", {
-        launchId: "launch_q_10",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
-      }));
+      sendWake("launch_q_10", "/demo#1234/general", 10);
       await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(0);
 
-      // 2) External IM (private inbox agent:event) arrives -> queued behind Alook #10
       sockets[0]!.emit("message", makeEventFrame(
         "bot_q",
         '{"kind":"im","platform":"telegram","externalRef":"ext_tg_99","sender":"@alice","text":"ping from telegram"}',
@@ -4289,27 +4298,16 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       ));
       await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(2), { timeout: 3000 });
 
-      // 3) Alook #11 arrives -> coalesced by WakeCoordinator (still ZERO JIT pull!)
       serverMessages.push({
-        seq: "#11",
-        seqNum: 11,
-        channel: "/demo#1234/general",
-        sender: "@gus#1813",
-        content: { text: "batch 2 alook msg" },
-        time: "2026-12-01T11:30:03.000Z",
+        seq: "#11", seqNum: 11, channel: "/demo#1234/general", sender: "@gus#1813",
+        content: { text: "batch 2 alook msg" }, time: "2026-12-01T11:30:03.000Z",
       });
-      sockets[0]!.emit("message", makeWakeFrame("bot_q", {
-        launchId: "launch_q_11",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 11 },
-      }));
+      sendWake("launch_q_11", "/demo#1234/general", 11);
 
-      // 4) Webhook (private inbox agent:event) arrives -> queued behind External IM
       sockets[0]!.emit("message", makeEventFrame("bot_q", "[Webhook: GitHub] PR #1620 opened by Elwira", { launchId: "launch_q_wh" }));
       await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(0);
 
-      // End Turn 1 -> dequeue runs ONE JIT pull fetching BOTH #10 and #11,
-      // merges them with External IM and Webhook into ONE single Turn 2 prompt!
       batch.emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
       await batch.flushQueued();
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
@@ -4324,12 +4322,10 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(turn2Prompt).toContain('"platform":"telegram"');
       expect(turn2Prompt).toContain("[Webhook: GitHub] PR #1620 opened by Elwira");
 
-      // Because pre-pull is read-only (zero background ack), readCursor stays 0 until the bot explicitly acks.
-      // Simulate the bot completing Turn 2 after acking #11: #12 (12 > 11) MUST NOT be cancelled and delivers in Turn 3.
       expect(readCursor).toBe(0);
       readCursor = 11;
       await vi.waitFor(() => expect(batch.queuedMessages).toHaveLength(1), { timeout: 3000 });
-      expect(pullCalls).toBe(1); // still deferred until Turn 2 ends!
+      expect(pullCalls).toBe(1);
 
       batch.emitEvent({ type: "turn_completed", turnId: "turn_2", commandIds: [], result: { outcome: "completed" } });
       await batch.flushQueued();
@@ -4338,52 +4334,32 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(batch.deliveredPrompts[2]).toContain("arrived during pull 1");
       expect(batch.deliveredPrompts[2]).toMatch(/\[ack:[a-z0-9]{4}\]/);
 
-      // Wait briefly to confirm zero spurious extra wakes/pulls.
       await new Promise((r) => setTimeout(r, 80));
       expect(pullCalls).toBe(2);
       expect(batch.queuedMessages).toHaveLength(0);
-    } finally {
-      await daemon.stop();
-    }
+    });
   });
 
   it("preserves external IM and webhook in a mixed queued batch when Alook JIT pull returns empty", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-jit-mixed-empty-", "bot_mix");
-
     let pullCalls = 0;
-    stubDaemonFetch({
-      bots: [{ id: "bot_mix", name: "MixBot", discriminator: "1234", runtime: "codex" }],
-      runnerKey: "runner_mix",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullCalls += 1;
-          return { messages: [], hasMore: false, markedCount: 2 };
-        }],
-      ],
-    });
 
-    const batch = createBatchPreparedSessionFactory({ mode: "queued", establishSessionId: "test-session" });
-    const daemon = await makeTestDaemon(sockets, {
+    await withJitBeaconHarness({
+      prefix: "daemon-jit-mixed-empty-",
+      botId: "bot_mix",
+      botName: "MixBot",
       machineKey: "cmk_mix",
-      serverUrl: "http://server.invalid",
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
+      runnerKey: "runner_mix",
+      pullRoute: () => {
+        pullCalls += 1;
+        return { messages: [], hasMore: false, markedCount: 2 };
+      },
+      batch: { mode: "queued", establishSessionId: "test-session" },
+    }, async ({ sockets, batch: b, sendWake }) => {
+      const batch = b!;
       sockets[0]!.emit("message", makeEventFrame("bot_mix", "Turn 1", { launchId: "launch_mix_init" }));
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
-      sockets[0]!.emit("message", makeWakeFrame("bot_mix", {
-        launchId: "launch_mix_empty",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 5 },
-      }));
+      sendWake("launch_mix_empty", "/demo#1234/general", 5);
       sockets[0]!.emit("message", makeEventFrame(
         "bot_mix",
         '{"kind":"im","platform":"feishu","externalRef":"ext_fs_1","text":"keep me"}',
@@ -4402,15 +4378,10 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(batch.deliveredPrompts[1]).not.toContain("You have 2 marked messages");
       expect(batch.deliveredPrompts[1]).toContain('"platform":"feishu"');
       expect(batch.deliveredPrompts[1]).toContain("[Webhook: Linear] Issue updated");
-    } finally {
-      await daemon.stop();
-    }
+    });
   });
 
   it("runs unified read-only pre-pull with per-bot cumulative --ack beacons on both idle wake and mid-turn steer (zero background ack, zero bodiless steer)", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-jit-steer-skip-", "bot_steer");
-
     const channel = "/demo#1234/general";
     const channelId = "ch_gen_steer";
     let serverReadSeq = 0;
@@ -4418,131 +4389,85 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
     const allMessages: Array<{ seq: number; text: string }> = [{ seq: 10, text: "initial question" }];
     const bgAckCalls: number[] = [];
 
-    const upstream = await startJsonUpstream(({ method, url, body }) => {
-      if (url === "/api/community/channels/resolve/messages" && method === "POST") {
-        const parsed = body as { channel: string; ackCursors?: Array<{ channel: string; channelId?: string; seq: number }> };
-        const latestSeq = allMessages.at(-1)!.seq;
-        const targetAck = (parsed.ackCursors ?? [])
-          .filter((c) => c.channelId === channelId || c.channel === channel)
-          .reduce((acc, c) => Math.max(acc, c.seq), 0);
-        const effectiveSeen = Math.max(serverReadSeq, targetAck);
-        if (latestSeq > effectiveSeen) {
-          return { json: { state: "blocked", reason: "unaligned", unreadCount: latestSeq - effectiveSeen, latestSeq } };
-        }
-        serverReadSeq = Math.max(serverReadSeq, effectiveSeen, latestSeq + 1);
-        return {
-          json: {
-            state: "sent",
-            message: { seq: `#${latestSeq + 1}`, channel },
-            ...(targetAck > 0 ? { ackApplied: [{ channel, seq: targetAck }] } : {}),
-          },
-        };
-      }
-      if (url === "/api/community/users/me/inbox/pull" && method === "POST") {
-        const parsed = body as { ackCursors?: Array<{ channel: string; seq: number }>; ackPulled?: boolean };
-        const applied: Array<{ channel: string; seq: number }> = [];
-        for (const c of parsed.ackCursors ?? []) {
-          if (c.channel === channel) {
-            serverReadSeq = Math.max(serverReadSeq, c.seq);
-            applied.push({ channel: c.channel, seq: c.seq });
-          }
-        }
-        const unread = allMessages.filter((m) => m.seq > serverReadSeq);
-        if (parsed.ackPulled && unread.length > 0) {
-          const maxSeq = unread.at(-1)!.seq;
-          serverReadSeq = Math.max(serverReadSeq, maxSeq);
-          applied.push({ channel, seq: maxSeq });
-        }
-        return {
-          json: {
-            messages: unread.map((m) => ({
-              seq: `#${m.seq}`,
-              channel,
-              sender: "@peer#0001",
-              content: { text: m.text },
-              time: "2026-12-07T08:00:00Z",
-            })),
-            hasMore: false,
-            markedCount: 0,
-            ackApplied: applied,
-            ackFailed: [],
-          },
-        };
-      }
-      return null;
-    });
-    const realFetch = globalThis.fetch;
+    const formatMessages = (rows: typeof allMessages) =>
+      rows.map((m) => ({ seq: `#${m.seq}`, channel, sender: "@peer#0001", content: { text: m.text }, time: "2026-12-07T08:00:00Z" }));
 
-    stubDaemonFetch({
-      passthroughProxyUrl: upstream.url,
-      realFetch,
-      bots: [{ id: "bot_steer", name: "SteerBot", discriminator: "1234", runtime: "codex" }],
+    await withJitBeaconHarness({
+      prefix: "daemon-jit-steer-skip-",
+      botId: "bot_steer",
+      botName: "SteerBot",
+      machineKey: "cmk_steer_skip",
       runnerKey: "runner_steer",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullCalls += 1;
-          const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+      upstreamHandler: ({ method, url, body }) => {
+        if (url === "/api/community/channels/resolve/messages" && method === "POST") {
+          const parsed = body as { channel: string; ackCursors?: Array<{ channel: string; channelId?: string; seq: number }> };
+          const latestSeq = allMessages.at(-1)!.seq;
+          const targetAck = (parsed.ackCursors ?? [])
+            .filter((c) => c.channelId === channelId || c.channel === channel)
+            .reduce((acc, c) => Math.max(acc, c.seq), 0);
+          const effectiveSeen = Math.max(serverReadSeq, targetAck);
+          if (latestSeq > effectiveSeen) {
+            return { json: { state: "blocked", reason: "unaligned", unreadCount: latestSeq - effectiveSeen, latestSeq } };
+          }
+          serverReadSeq = Math.max(serverReadSeq, effectiveSeen, latestSeq + 1);
           return {
-            messages: unread.map((m) => ({
-              seq: `#${m.seq}`,
-              channel,
-              sender: "@peer#0001",
-              content: { text: m.text },
-              time: "2026-12-07T08:00:00Z",
-            })),
-            hasMore: false,
-            markedCount: 0,
-            ackCursors: unread.length > 0 ? [{ channel, channelId, seq: unread.at(-1)!.seq }] : [],
+            json: {
+              state: "sent",
+              message: { seq: `#${latestSeq + 1}`, channel },
+              ...(targetAck > 0 ? { ackApplied: [{ channel, seq: targetAck }] } : {}),
+            },
           };
-        }],
+        }
+        if (url === "/api/community/users/me/inbox/pull" && method === "POST") {
+          const parsed = body as { ackCursors?: Array<{ channel: string; seq: number }>; ackPulled?: boolean };
+          const applied: Array<{ channel: string; seq: number }> = [];
+          for (const c of parsed.ackCursors ?? []) {
+            if (c.channel === channel) {
+              serverReadSeq = Math.max(serverReadSeq, c.seq);
+              applied.push({ channel: c.channel, seq: c.seq });
+            }
+          }
+          const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+          if (parsed.ackPulled && unread.length > 0) {
+            const maxSeq = unread.at(-1)!.seq;
+            serverReadSeq = Math.max(serverReadSeq, maxSeq);
+            applied.push({ channel, seq: maxSeq });
+          }
+          return { json: { messages: formatMessages(unread), hasMore: false, markedCount: 0, ackApplied: applied, ackFailed: [] } };
+        }
+        return null;
+      },
+      pullRoute: () => {
+        pullCalls += 1;
+        const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+        return {
+          messages: formatMessages(unread),
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: unread.length > 0 ? [{ channel, channelId, seq: unread.at(-1)!.seq }] : [],
+        };
+      },
+      extraRoutes: [
         ["/api/community/users/me/inbox/ack", () => {
           bgAckCalls.push(1);
           return { ok: true, applied: [], failed: [] };
         }],
       ],
-    });
+      batch: { mode: "steer", establishSessionId: "steer-sess", mintVoucher: { launchId: "launch_steer_1" } },
+    }, async ({ batch: b, sendWake, postProxy }) => {
+      const batch = b!;
+      sendWake("launch_steer_10", channel, 10);
 
-    const batch = createBatchPreparedSessionFactory({
-      mode: "steer",
-      establishSessionId: "steer-sess",
-      mintVoucher: { launchId: "launch_steer_1" },
-    });
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_steer_skip",
-      serverUrl: upstream.url,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    const sendWake = (seq: number, launchId: string) => {
-      sockets[0]!.emit("message", makeWakeFrame("bot_steer", {
-        launchId,
-        unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
-      }));
-    };
-
-    try {
-      sockets[0]!.emit("open");
-      sendWake(10, "launch_steer_10");
-
-      // Turn 1 starts via delivery="prompt": read-only pre-pull with beacon (ZERO background ack!).
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
       expect(pullCalls).toBe(1);
       expect(serverReadSeq).toBe(0);
       expect(bgAckCalls).toEqual([]);
       expect(batch.deliveredPrompts[0]).toContain("initial question");
       expect(batch.deliveredPrompts[0]).not.toContain("Use `alook inbox pull`");
-      const beacon1 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
-      expect(beacon1).toBeTruthy();
+      const beacon1 = extractAckBeacon(batch.deliveredPrompts[0]);
 
-      // Peer posts #11 while Turn 1 is active: mid-turn steer ALSO runs read-only pre-pull,
-      // deduplicates #10 (already delivered in Turn 1), and inlines ONLY #11 with a new beacon!
       allMessages.push({ seq: 11, text: "peer already replied" });
-      sendWake(11, "launch_steer_11");
+      sendWake("launch_steer_11", channel, 11);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
       expect(pullCalls).toBe(2);
       expect(serverReadSeq).toBe(0);
@@ -4550,175 +4475,105 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(batch.deliveredPrompts[1]).toContain("peer already replied");
       expect(batch.deliveredPrompts[1]).not.toContain("initial question");
       expect(batch.deliveredPrompts[1]).not.toContain("Use `alook inbox pull`");
-      const beacon2 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[1]!)?.[1];
-      expect(beacon2).toBeTruthy();
+      const beacon2 = extractAckBeacon(batch.deliveredPrompts[1]);
       expect(beacon2).not.toBe(beacon1);
 
-      // Pre-steer send using OLD beacon1 sees effectiveSeen=10 < latestSeq=11 and is blocked as unaligned!
-      const blockedRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel, content: { text: "stale reply" }, ack: beacon1 }),
+      const blockedRes = await postProxy("/api/community/channels/resolve/messages", {
+        channel, content: { text: "stale reply" }, ack: beacon1,
       });
       expect(blockedRes.status).toBe(200);
-      expect(await blockedRes.json()).toEqual({
-        state: "blocked",
-        reason: "unaligned",
-        unreadCount: 1,
-        latestSeq: 11,
-      });
+      expect(await blockedRes.json()).toEqual({ state: "blocked", reason: "unaligned", unreadCount: 1, latestSeq: 11 });
 
-      // Send with latest beacon2 aligns + sends in ONE single request!
-      const sentRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel, content: { text: "aligned reply" }, ack: beacon2 }),
+      const sentRes = await postProxy("/api/community/channels/resolve/messages", {
+        channel, content: { text: "aligned reply" }, ack: beacon2,
       });
       expect(sentRes.status).toBe(200);
       expect(await sentRes.json()).toMatchObject({ state: "sent" });
       expect(serverReadSeq).toBeGreaterThanOrEqual(11);
 
-      // Turn 1 ends -> idle. Next wake #12 starts Turn 2 with beacon3, and bot stays silent via single-request inbox pull --ack.
-      const turn1Id = batch.getActiveTurnId()!;
-      batch.emitEvent({ type: "turn_completed", turnId: turn1Id, commandIds: [], result: { outcome: "completed" } });
+      batch.emitEvent({ type: "turn_completed", turnId: batch.getActiveTurnId()!, commandIds: [], result: { outcome: "completed" } });
 
       allMessages.push({ seq: 13, text: "fresh idle turn" });
-      sendWake(13, "launch_steer_13");
+      sendWake("launch_steer_13", channel, 13);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(3), { timeout: 3000 });
       expect(pullCalls).toBe(3);
       expect(batch.deliveredPrompts[2]).toContain("fresh idle turn");
-      const beacon3 = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[2]!)?.[1];
-      expect(beacon3).toBeTruthy();
+      const beacon3 = extractAckBeacon(batch.deliveredPrompts[2]);
 
-      const silentPull = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ ack: beacon3, ackPulled: true }),
-      });
+      const silentPull = await postProxy("/api/community/users/me/inbox/pull", { ack: beacon3, ackPulled: true });
       expect(silentPull.status).toBe(200);
-      expect(await silentPull.json()).toMatchObject({
-        messages: [],
-        ackApplied: [{ channel, seq: 13 }],
-      });
+      expect(await silentPull.json()).toMatchObject({ messages: [], ackApplied: [{ channel, seq: 13 }] });
       expect(serverReadSeq).toBe(13);
       expect(bgAckCalls).toEqual([]);
-    } finally {
-      await daemon.stop();
-      await upstream.close();
-    }
+    });
   });
 
   it("does not enqueue or cumulatively swallow an unaccepted steer beacon when delivery never fires command_accepted", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = makeTempWorkdir("daemon-unaccepted-beacon-", "bot_unacc");
-
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = await startJsonUpstream(({ url, body }) => {
-      if (url === "/api/community/users/me/inbox/pull") {
-        seenPullBodies.push(body);
-        return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] } };
-      }
-      return null;
-    });
-    const realFetch = globalThis.fetch;
-
     let pullStep = 0;
-    stubDaemonFetch({
-      passthroughProxyUrl: upstream.url,
-      realFetch,
-      bots: [{ id: "bot_unacc", name: "UnaccBot", discriminator: "1234", runtime: "codex" }],
+
+    await withJitBeaconHarness({
+      prefix: "daemon-unaccepted-beacon-",
+      botId: "bot_unacc",
+      botName: "UnaccBot",
+      machineKey: "cmk_unacc",
       runnerKey: "runner_unacc",
-      imTriggers: [],
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullStep += 1;
-          if (pullStep === 1) {
-            return {
+      upstreamHandler: ({ url, body }) => {
+        if (url === "/api/community/users/me/inbox/pull") {
+          seenPullBodies.push(body);
+          return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] } };
+        }
+        return null;
+      },
+      pullRoute: () => {
+        pullStep += 1;
+        return pullStep === 1
+          ? {
               messages: [{ seq: "#5", channel: "/demo#1234/ch-unaccepted", sender: "@gus#1813", content: { text: "dropped steer" }, time: "2026-12-10T00:00:00Z" }],
               hasMore: false,
               markedCount: 0,
               ackCursors: [{ channel: "/demo#1234/ch-unaccepted", channelId: "ch_u", seq: 5 }],
+            }
+          : {
+              messages: [{ seq: "#9", channel: "/demo#1234/ch-accepted", sender: "@gus#1813", content: { text: "real delivery" }, time: "2026-12-10T00:00:01Z" }],
+              hasMore: false,
+              markedCount: 0,
+              ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
             };
-          }
-          return {
-            messages: [{ seq: "#9", channel: "/demo#1234/ch-accepted", sender: "@gus#1813", content: { text: "real delivery" }, time: "2026-12-10T00:00:01Z" }],
-            hasMore: false,
-            markedCount: 0,
-            ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
-          };
-        }],
-      ],
-    });
-
-    const batch = createBatchPreparedSessionFactory({
-      mode: "direct",
-      establishSessionId: "unacc-sess",
-      mintVoucher: { launchId: "launch_unacc" },
-      onBeforeAccept: ({ attempt, resolved }) => attempt === 1
-        // Prepare ran and allocated a beacon, then delivery fails BEFORE command_accepted!
-        ? {
-            status: "rejected",
-            commandId: resolved[0]!.id,
-            error: { category: "cancelled", code: "turn_completed_before_command_acceptance", message: "cancelled", retryable: false },
-          }
-        : undefined,
-    });
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_unacc",
-      serverUrl: upstream.url,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      sockets[0]!.emit("message", makeWakeFrame("bot_unacc", {
-        launchId: "launch_u1",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-unaccepted", latestSeq: 5 },
-      }));
+      },
+      batch: {
+        mode: "direct",
+        establishSessionId: "unacc-sess",
+        mintVoucher: { launchId: "launch_unacc" },
+        onBeforeAccept: ({ attempt, resolved }) => attempt === 1
+          ? {
+              status: "rejected",
+              commandId: resolved[0]!.id,
+              error: { category: "cancelled", code: "turn_completed_before_command_acceptance", message: "cancelled", retryable: false },
+            }
+          : undefined,
+      },
+    }, async ({ batch: b, sendWake, postProxy }) => {
+      const batch = b!;
+      sendWake("launch_u1", "/demo#1234/ch-unaccepted", 5);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-      const droppedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
-      expect(droppedBeacon).toBeTruthy();
+      extractAckBeacon(batch.deliveredPrompts[0]);
 
-      // Next wake succeeds and accepts ch-accepted#9 with a second beacon.
-      sockets[0]!.emit("message", makeWakeFrame("bot_unacc", {
-        launchId: "launch_u2",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-accepted", latestSeq: 9 },
-      }));
+      sendWake("launch_u2", "/demo#1234/ch-accepted", 9);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(2), { timeout: 3000 });
-      const acceptedBeacon = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[1]!)?.[1];
-      expect(acceptedBeacon).toBeTruthy();
+      const acceptedBeacon = extractAckBeacon(batch.deliveredPrompts[1]);
 
-      // Acking acceptedBeacon must ONLY include ch-accepted#9 — NEVER ch-unaccepted#5!
-      const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ ack: acceptedBeacon, ackPulled: true }),
-      });
+      const res = await postProxy("/api/community/users/me/inbox/pull", { ack: acceptedBeacon, ackPulled: true });
       expect(res.status).toBe(200);
-      expect(seenPullBodies).toEqual([
-        {
-          ackPulled: true,
-          ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
-        },
-      ]);
-    } finally {
-      await daemon.stop();
-      await upstream.close();
-    }
+      expect(seenPullBodies).toEqual([{
+        ackPulled: true,
+        ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
+      }]);
+    });
   });
 
   it("does not trigger a mid-turn steer storm on truncated delivery (>20 messages) and keeps beacon ackable", async () => {
-    const realFetch = globalThis.fetch;
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = await startJsonUpstream(({ body }) => {
-      seenPullBodies.push(body);
-      return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
-    });
-
     const unread21 = Array.from({ length: 21 }, (_, i) => ({
       channel: "/demo#1234/ch-burst",
       seq: `#${i + 1}`,
@@ -4727,131 +4582,81 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       time: "2026-12-10T10:00:00Z",
     }));
 
-    stubDaemonFetch({
-      passthroughProxyUrl: upstream.url,
-      realFetch,
-      bots: [{ id: "bot_trunc", name: "Trunc", discriminator: "0001", runtime: "codex" }],
-      runnerKey: "rk_trunc",
-      routes: [
-        ["/api/community/users/me/inbox/pull", {
-          messages: unread21,
-          hasMore: true,
-          markedCount: 0,
-          ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 21 }],
-        }],
-      ],
-      fallback: {},
-    });
-
-    const workingDirectoryBase = makeTempWorkdir("daemon-trunc-no-storm-", "bot_trunc");
-    const sockets: FakeSocket[] = [];
-    const batch = createBatchPreparedSessionFactory({
-      mode: "direct",
-      mintVoucher: { capabilities: ["send", "read"] },
-    });
-    const daemon = await makeTestDaemon(sockets, {
+    await withJitBeaconHarness({
+      prefix: "daemon-trunc-no-storm-",
+      botId: "bot_trunc",
+      botName: "Trunc",
+      discriminator: "0001",
       machineKey: "cmk_trunc",
-      serverUrl: upstream.url,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      sockets[0]!.emit("message", makeWakeFrame("bot_trunc", {
-        launchId: "launch_trunc_25",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-burst", latestSeq: 25 },
-      }));
+      runnerKey: "rk_trunc",
+      upstreamHandler: ({ body }) => {
+        seenPullBodies.push(body);
+        return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
+      },
+      pullRoute: {
+        messages: unread21,
+        hasMore: true,
+        markedCount: 0,
+        ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 21 }],
+      },
+      fallback: {},
+      batch: { mode: "direct", mintVoucher: { capabilities: ["send", "read"] } },
+    }, async ({ batch: b, sendWake, postProxy }) => {
+      const batch = b!;
+      sendWake("launch_trunc_25", "/demo#1234/ch-burst", 25);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
-      // Allow any erroneous reconcile() microtasks/timers to run — must NOT steer again!
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(batch.deliveredPrompts).toHaveLength(1);
       expect(batch.deliveredPrompts[0]).toContain("(more unread remain)");
-      const beaconId = /\[ack:([a-z0-9]{4})\]/.exec(batch.deliveredPrompts[0]!)?.[1];
-      expect(beaconId).toBeTruthy();
+      const beaconId = extractAckBeacon(batch.deliveredPrompts[0]);
 
-      const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ ack: beaconId, ackPulled: true }),
-      });
+      const res = await postProxy("/api/community/users/me/inbox/pull", { ack: beaconId, ackPulled: true });
       expect(res.status).toBe(200);
-      expect(seenPullBodies).toEqual([
-        {
-          ackPulled: true,
-          ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 20 }],
-        },
-      ]);
-    } finally {
-      await daemon.stop();
-      await upstream.close();
-    }
+      expect(seenPullBodies).toEqual([{
+        ackPulled: true,
+        ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 20 }],
+      }]);
+    });
   });
 
   it("clears pending inboxAckBeacons on server-initiated agent:reset so a fresh session never swallows pre-reset unreads", async () => {
-    const realFetch = globalThis.fetch;
     const seenPullBodies: Array<Record<string, unknown>> = [];
-    const upstream = await startJsonUpstream(({ body }) => {
-      seenPullBodies.push(body);
-      return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
-    });
-
     let pullNum = 0;
-    stubDaemonFetch({
-      passthroughProxyUrl: upstream.url,
-      realFetch,
-      bots: [{ id: "bot_rst", name: "Rst", discriminator: "0001", runtime: "codex" }],
+
+    await withJitBeaconHarness({
+      prefix: "daemon-reset-clear-beacons-",
+      botId: "bot_rst",
+      botName: "Rst",
+      discriminator: "0001",
+      machineKey: "cmk_rst",
       runnerKey: "rk_rst",
-      routes: [
-        ["/api/community/users/me/inbox/pull", () => {
-          pullNum += 1;
-          if (pullNum === 1) {
-            return {
+      upstreamHandler: ({ body }) => {
+        seenPullBodies.push(body);
+        return { json: { messages: [], hasMore: false, markedCount: 0, ackApplied: body.ackCursors ?? [], ackFailed: [] } };
+      },
+      pullRoute: () => {
+        pullNum += 1;
+        return pullNum === 1
+          ? {
               messages: [{ channel: "/demo#1234/ch-pre-reset", seq: "#5", sender: "@gus#1813", content: { text: "old" }, time: "2026-12-10T10:00:00Z" }],
               hasMore: false,
               markedCount: 0,
               ackCursors: [{ channel: "/demo#1234/ch-pre-reset", channelId: "ch_old", seq: 5 }],
+            }
+          : {
+              messages: [{ channel: "/demo#1234/ch-post-reset", seq: "#2", sender: "@gus#1813", content: { text: "new" }, time: "2026-12-10T10:01:00Z" }],
+              hasMore: false,
+              markedCount: 0,
+              ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
             };
-          }
-          return {
-            messages: [{ channel: "/demo#1234/ch-post-reset", seq: "#2", sender: "@gus#1813", content: { text: "new" }, time: "2026-12-10T10:01:00Z" }],
-            hasMore: false,
-            markedCount: 0,
-            ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
-          };
-        }],
-      ],
+      },
       fallback: {},
-    });
-
-    const workingDirectoryBase = makeTempWorkdir("daemon-reset-clear-beacons-", "bot_rst");
-    const sockets: FakeSocket[] = [];
-    const batch = createBatchPreparedSessionFactory({
-      mode: "direct",
-      mintVoucher: { capabilities: ["send", "read"] },
-    });
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_rst",
-      serverUrl: upstream.url,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: batch.sessionFactory,
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      sockets[0]!.emit("open");
-      sockets[0]!.emit("message", makeWakeFrame("bot_rst", {
-        launchId: "launch_pre",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-pre-reset", latestSeq: 5 },
-      }));
+      batch: { mode: "direct", mintVoucher: { capabilities: ["send", "read"] } },
+    }, async ({ sockets, batch: b, sendWake, postProxy }) => {
+      const batch = b!;
+      sendWake("launch_pre", "/demo#1234/ch-pre-reset", 5);
       await vi.waitFor(() => expect(batch.deliveredPrompts).toHaveLength(1), { timeout: 3000 });
 
-      // Server initiates agent:reset before the old beacon was acked.
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:reset",
         agentId: "bot_rst",
@@ -4860,36 +4665,22 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       }));
       await new Promise((resolve) => setTimeout(resolve, 40));
 
-      // Fresh post-reset session receives ch-post-reset#2.
-      sockets[0]!.emit("message", makeWakeFrame("bot_rst", {
-        launchId: "launch_post",
-        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/ch-post-reset", latestSeq: 2 },
-      }));
+      sendWake("launch_post", "/demo#1234/ch-post-reset", 2);
       let postResetPrompt = "";
       await vi.waitFor(() => {
         const match = batch.deliveredPrompts.find((p) => p.includes("/demo#1234/ch-post-reset"));
         expect(match).toBeTruthy();
         postResetPrompt = match!;
       }, { timeout: 3000 });
-      const postResetBeacon = /\[ack:([a-z0-9]{4})\]/.exec(postResetPrompt)?.[1];
-      expect(postResetBeacon).toBeTruthy();
+      const postResetBeacon = extractAckBeacon(postResetPrompt);
 
-      const res = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${batch.getVoucher()}`, "content-type": "application/json" },
-        body: JSON.stringify({ ack: postResetBeacon, ackPulled: true }),
-      });
+      const res = await postProxy("/api/community/users/me/inbox/pull", { ack: postResetBeacon, ackPulled: true });
       expect(res.status).toBe(200);
-      expect(seenPullBodies).toEqual([
-        {
-          ackPulled: true,
-          ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
-        },
-      ]);
-    } finally {
-      await daemon.stop();
-      await upstream.close();
-    }
+      expect(seenPullBodies).toEqual([{
+        ackPulled: true,
+        ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
+      }]);
+    });
   });
 });
 
@@ -5142,172 +4933,155 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
 });
 
 describe("createDaemon — enrollAgent concurrency", () => {
-  it("coalesces concurrent enrollAgent calls on startup so mintAgentRunnerKey never hard-deletes an active session's key", async () => {
-    const root = makeTempWorkdir("daemon-enroll-dedupe-");
-    writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
+  async function withEnrollHarness(
+    opts: {
+      prefix: string;
+      botId: string;
+      botName: string;
+      machineKey: string;
+      resyncWakes?: Record<string, unknown>;
+      seedDir?: (root: string) => void;
+      onEnroll: () => Response | Record<string, unknown> | Promise<Response | Record<string, unknown>>;
+    },
+    fn: (ctx: {
+      ws: FakeSocket;
+      capturedRunnerKeys: string[];
+      sendWake: (launchId: string, latestSeq: number) => void;
+    }) => Promise<void>,
+  ) {
+    const root = makeTempWorkdir(opts.prefix);
+    opts.seedDir?.(root);
     const sockets: FakeSocket[] = [];
+    const capturedRunnerKeys: string[] = [];
+    stubDaemonFetch({
+      bots: [{ id: opts.botId, name: opts.botName, discriminator: "0001", runtime: "codex-cli" }],
+      follows: {},
+      routes: [
+        ["/resync-wakes", opts.resyncWakes ?? { attempted: 0, markedBotIds: [] }],
+        ["/enroll-agent", opts.onEnroll],
+      ],
+      fallback: {},
+    });
+    const daemon = await makeTestDaemon(sockets, {
+      daemonDir: root,
+      workingDirectoryBase: root,
+      machineKey: opts.machineKey,
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "codex-cli" }],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
+        return daemonFakeSession();
+      },
+    });
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      await fn({
+        ws,
+        capturedRunnerKeys,
+        sendWake: (launchId, latestSeq) => emitUnreadWake(ws, opts.botId, launchId, "/demo#1234/general", latestSeq, { runtime: "codex-cli" }),
+      });
+    } finally {
+      await daemon.stop();
+    }
+  }
+
+  it("coalesces concurrent enrollAgent calls on startup so mintAgentRunnerKey never hard-deletes an active session's key", async () => {
     let enrollCount = 0;
     let releaseEnroll!: () => void;
     const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
-    const capturedRunnerKeys: string[] = [];
 
-    stubDaemonFetch({
-      bots: [{ id: "bot_race", name: "RaceBot", discriminator: "0001", runtime: "codex-cli" }],
-      follows: {},
-      routes: [
-        ["/resync-wakes", { attempted: 1, markedBotIds: ["bot_race"] }],
-        ["/enroll-agent", async () => {
-          enrollCount += 1;
-          const issued = `rk_seq_${enrollCount}`;
-          await enrollGate;
-          return { runnerKey: issued };
-        }],
-      ],
-      fallback: {},
-    });
-
-    const daemon = await makeTestDaemon(sockets, {
-      daemonDir: root,
-      workingDirectoryBase: root,
+    await withEnrollHarness({
+      prefix: "daemon-enroll-dedupe-",
+      botId: "bot_race",
+      botName: "RaceBot",
       machineKey: "cmk_enroll_dedupe",
-      serverUrl: "http://server.invalid",
-      runtimeReport: [{ id: "codex-cli" }],
-      sessionFactory: ({ ctx }) => {
-        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
-        return daemonFakeSession();
+      resyncWakes: { attempted: 1, markedBotIds: ["bot_race"] },
+      seedDir: (root) => {
+        writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
       },
+      onEnroll: async () => {
+        enrollCount += 1;
+        const issued = `rk_seq_${enrollCount}`;
+        await enrollGate;
+        return { runnerKey: issued };
+      },
+    }, async ({ capturedRunnerKeys, sendWake }) => {
+      try {
+        await vi.waitFor(() => expect(enrollCount).toBe(1));
+        sendWake("wake-during-enroll", 12);
+        await drainEventTasks();
+        expect(enrollCount).toBe(1);
+        releaseEnroll();
+        await vi.waitFor(() => expect(capturedRunnerKeys.length).toBeGreaterThanOrEqual(1));
+        expect(new Set(capturedRunnerKeys)).toEqual(new Set(["rk_seq_1"]));
+        expect(enrollCount).toBe(1);
+      } finally {
+        releaseEnroll();
+      }
     });
-    try {
-      sockets[0]!.emit("open");
-      await vi.waitFor(() => expect(enrollCount).toBe(1));
-      sockets[0]!.emit("message", makeWakeFrame("bot_race", {
-        launchId: "wake-during-enroll",
-        unreadNotice: { channel: "/demo#1234/general", latestSeq: 12 },
-      }, "codex-cli"));
-      await drainEventTasks();
-      expect(enrollCount).toBe(1);
-      releaseEnroll();
-      await vi.waitFor(() => expect(capturedRunnerKeys.length).toBeGreaterThanOrEqual(1));
-      expect(new Set(capturedRunnerKeys)).toEqual(new Set(["rk_seq_1"]));
-      expect(enrollCount).toBe(1);
-    } finally {
-      releaseEnroll();
-      await daemon.stop();
-    }
   });
 
   it("clears in-flight enrollAgent state on failure so a subsequent wake retries and succeeds", async () => {
-    const root = makeTempWorkdir("daemon-enroll-retry-");
-    const sockets: FakeSocket[] = [];
     let enrollCount = 0;
-    const capturedRunnerKeys: string[] = [];
-
-    stubDaemonFetch({
-      bots: [{ id: "bot_retry", name: "RetryBot", discriminator: "0001", runtime: "codex-cli" }],
-      follows: {},
-      routes: [
-        ["/resync-wakes", { attempted: 0, markedBotIds: [] }],
-        ["/enroll-agent", () => {
-          enrollCount += 1;
-          return enrollCount === 1
-            ? Response.json({ error: "transient 503" }, { status: 503 })
-            : { runnerKey: "rk_after_retry" };
-        }],
-      ],
-      fallback: {},
-    });
-
-    const daemon = await makeTestDaemon(sockets, {
-      daemonDir: root,
-      workingDirectoryBase: root,
+    await withEnrollHarness({
+      prefix: "daemon-enroll-retry-",
+      botId: "bot_retry",
+      botName: "RetryBot",
       machineKey: "cmk_enroll_retry",
-      serverUrl: "http://server.invalid",
-      runtimeReport: [{ id: "codex-cli" }],
-      sessionFactory: ({ ctx }) => {
-        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
-        return daemonFakeSession();
+      onEnroll: () => {
+        enrollCount += 1;
+        return enrollCount === 1
+          ? Response.json({ error: "transient 503" }, { status: 503 })
+          : { runnerKey: "rk_after_retry" };
       },
-    });
-    try {
-      sockets[0]!.emit("open");
+    }, async ({ capturedRunnerKeys, sendWake }) => {
       await drainEventTasks();
-      sockets[0]!.emit("message", makeWakeFrame("bot_retry", {
-        launchId: "wake-1",
-        unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
-      }, "codex-cli"));
+      sendWake("wake-1", 1);
       await vi.waitFor(() => expect(enrollCount).toBe(1));
       await drainEventTasks();
       expect(capturedRunnerKeys).toEqual([]);
 
-      sockets[0]!.emit("message", makeWakeFrame("bot_retry", {
-        launchId: "wake-2",
-        unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
-      }, "codex-cli"));
+      sendWake("wake-2", 2);
       await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_after_retry"]));
       expect(enrollCount).toBe(2);
-    } finally {
-      await daemon.stop();
-    }
+    });
   });
 
   it("does not cache a stale in-flight enrollAgent key if bot:removed arrived mid-flight", async () => {
-    const root = makeTempWorkdir("daemon-enroll-removed-");
-    const sockets: FakeSocket[] = [];
     let enrollCount = 0;
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
-    const capturedRunnerKeys: string[] = [];
 
-    stubDaemonFetch({
-      bots: [{ id: "bot_rem", name: "RemBot", discriminator: "0001", runtime: "codex-cli" }],
-      follows: {},
-      routes: [
-        ["/resync-wakes", { attempted: 0, markedBotIds: [] }],
-        ["/enroll-agent", async () => {
-          enrollCount += 1;
-          if (enrollCount === 1) {
-            await firstGate;
-            return { runnerKey: "rk_stale_before_remove" };
-          }
-          return { runnerKey: "rk_fresh_after_readd" };
-        }],
-      ],
-      fallback: {},
-    });
-
-    const daemon = await makeTestDaemon(sockets, {
-      daemonDir: root,
-      workingDirectoryBase: root,
+    await withEnrollHarness({
+      prefix: "daemon-enroll-removed-",
+      botId: "bot_rem",
+      botName: "RemBot",
       machineKey: "cmk_enroll_removed",
-      serverUrl: "http://server.invalid",
-      runtimeReport: [{ id: "codex-cli" }],
-      sessionFactory: ({ ctx }) => {
-        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
-        return daemonFakeSession();
+      onEnroll: async () => {
+        enrollCount += 1;
+        if (enrollCount === 1) {
+          await firstGate;
+          return { runnerKey: "rk_stale_before_remove" };
+        }
+        return { runnerKey: "rk_fresh_after_readd" };
       },
-    });
-    try {
-      sockets[0]!.emit("open");
-      await drainEventTasks();
-      sockets[0]!.emit("message", makeWakeFrame("bot_rem", {
-        launchId: "wake-before-remove",
-        unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
-      }, "codex-cli"));
-      await vi.waitFor(() => expect(enrollCount).toBe(1));
-      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
-      releaseFirst();
-      await drainEventTasks();
+    }, async ({ ws, capturedRunnerKeys, sendWake }) => {
+      try {
+        await drainEventTasks();
+        sendWake("wake-before-remove", 1);
+        await vi.waitFor(() => expect(enrollCount).toBe(1));
+        ws.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
+        releaseFirst();
+        await drainEventTasks();
 
-      sockets[0]!.emit("message", makeWakeFrame("bot_rem", {
-        launchId: "wake-after-readd",
-        unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
-      }, "codex-cli"));
-      await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_fresh_after_readd"]));
-      expect(enrollCount).toBe(2);
-    } finally {
-      releaseFirst();
-      await daemon.stop();
-    }
+        sendWake("wake-after-readd", 2);
+        await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_fresh_after_readd"]));
+        expect(enrollCount).toBe(2);
+      } finally {
+        releaseFirst();
+      }
+    });
   });
 });
 

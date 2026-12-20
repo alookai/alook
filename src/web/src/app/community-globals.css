@@ -702,15 +702,6 @@ html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="
   }
 }
 
-@keyframes alook-work-thinking-breathe {
-  0%, 100% {
-    opacity: 0.96;
-  }
-  50% {
-    opacity: 0.72;
-  }
-}
-
 @keyframes alook-work-shimmer-sweep {
   0% {
     background-position: 100% 0;
@@ -847,10 +838,6 @@ html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="
   will-change: transform, opacity;
 }
 
-.alook-work-thinking-text {
-  animation: alook-work-thinking-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
-}
-
 .alook-work-shimmer {
   color: var(--muted-foreground);
   background-image: linear-gradient(
@@ -968,7 +955,6 @@ html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="
   .alook-work-avatar-ring::before,
   .alook-work-avatar-halo,
   .alook-work-avatar-icon,
-  .alook-work-thinking-text,
   .alook-work-shimmer {
     animation: none;
   }

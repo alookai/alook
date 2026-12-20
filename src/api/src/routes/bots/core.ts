@@ -299,38 +299,69 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     let application: "unchanged" | "next_turn" | "saved_not_applied" = "unchanged"
     let runtimeConfigRevision = before.runtimeConfigRevision
 
-    if (restartChanged && before.machineId && before.runtime && targetRuntime) {
-      let wrote: Awaited<ReturnType<typeof queries.communityBot.updateBotRuntimeConfig>>
-      try {
-        wrote = await queries.communityBot.updateBotRuntimeConfig(db, id, authUser.userId, {
-          runtime: targetRuntime,
-          modelName: storedModel,
-          reasoningEffort: storedEffort,
-        })
-      } catch (persistErr) {
-        log.error("bot_runtime_switch_persist_failed", {
-          botId: id,
-          persistErr: String(persistErr),
-        })
-        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 500)
-      }
-      if (!wrote) {
-        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409)
-      }
-      runtimeConfigRevision = wrote.runtimeConfigRevision
-      void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
-        type: WS_EVENTS.BOT_MODEL_CHANGED,
-        botId: id,
-        runtimeConfigRevision,
-      })
-      const config = makeRuntimeConfig({
-        runtime: targetRuntime,
+    const buildBotResponse = (
+      modelName: string | null,
+      state: { applied: boolean; deliveryError: boolean; application: typeof application },
+    ) =>
+      c.json(
+        {
+          bot: {
+            id,
+            name: updated.name,
+            description: updated.description,
+            image: canonicalCommunityUserImage(id, updated.image, updated.avatarVersion),
+            avatarVersion: updated.avatarVersion,
+            runtime: targetRuntime,
+            modelName,
+            reasoningEffort: storedEffort,
+            runtimeConfigRevision,
+            allowRemoteMachines: nextAllowRemoteMachines,
+          },
+          ...state,
+        },
+        200,
+      )
+
+    const buildBotRuntimeConfig = () =>
+      makeRuntimeConfig({
+        runtime: targetRuntime!,
         model: resolveModelConfig(storedModel),
         reasoningEffort: storedEffort ?? undefined,
         runtimeConfigRevision,
         agentName: updated.name,
         agentHandle: `@${formatHandle(updated.name, updated.discriminator)}`,
       })
+
+    const persistRuntimeConfig = async (logEvent: string, errMessage: string) => {
+      try {
+        const wrote = await queries.communityBot.updateBotRuntimeConfig(db, id, authUser.userId, {
+          runtime: targetRuntime!,
+          modelName: storedModel,
+          reasoningEffort: storedEffort,
+        })
+        if (!wrote) {
+          return { ok: false as const, response: c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409) }
+        }
+        return { ok: true as const, revision: wrote.runtimeConfigRevision }
+      } catch (persistErr) {
+        log.error(logEvent, { botId: id, persistErr: String(persistErr) })
+        return { ok: false as const, response: c.json({ error: errMessage }, 500) }
+      }
+    }
+
+    if (restartChanged && before.machineId && before.runtime && targetRuntime) {
+      const persisted = await persistRuntimeConfig(
+        "bot_runtime_switch_persist_failed",
+        "Couldn't save your AI agent settings. Try again.",
+      )
+      if (!persisted.ok) return persisted.response
+      runtimeConfigRevision = persisted.revision
+      void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: id,
+        runtimeConfigRevision,
+      })
+      const config = buildBotRuntimeConfig()
       const launchId = generateApiId()
       let result = { sent: 0, deliveryError: true }
       try {
@@ -373,58 +404,24 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         })
       }
     } else if (effortChanged && before.machineId && targetRuntime) {
-      let wrote: Awaited<ReturnType<typeof queries.communityBot.updateBotRuntimeConfig>>
-      try {
-        wrote = await queries.communityBot.updateBotRuntimeConfig(db, id, authUser.userId, {
-          runtime: targetRuntime,
-          modelName: storedModel,
-          reasoningEffort: storedEffort,
-        })
-      } catch (persistErr) {
-        log.error("bot_reasoning_effort_persist_failed", {
-          botId: id,
-          persistErr: String(persistErr),
-        })
-        return c.json({ error: "Couldn't save reasoning effort settings. Try again." }, 500)
-      }
-      if (!wrote) {
-        return c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409)
-      }
-      runtimeConfigRevision = wrote.runtimeConfigRevision
+      const persisted = await persistRuntimeConfig(
+        "bot_reasoning_effort_persist_failed",
+        "Couldn't save reasoning effort settings. Try again.",
+      )
+      if (!persisted.ok) return persisted.response
+      runtimeConfigRevision = persisted.revision
       if (!botOnline) {
-        return c.json(
-          {
-            bot: {
-              id,
-              name: updated.name,
-              description: updated.description,
-              image: canonicalCommunityUserImage(id, updated.image, updated.avatarVersion),
-              avatarVersion: updated.avatarVersion,
-              runtime: targetRuntime,
-              modelName: storedModel,
-              reasoningEffort: storedEffort,
-              runtimeConfigRevision,
-              allowRemoteMachines: nextAllowRemoteMachines,
-            },
-            applied: false,
-            deliveryError: false,
-            application: "saved_not_applied" as const,
-          },
-          200,
-        )
+        return buildBotResponse(storedModel, {
+          applied: false,
+          deliveryError: false,
+          application: "saved_not_applied",
+        })
       }
       let result = { sent: 0, deliveryError: true }
       try {
         result = await pushAgentRuntimeConfigUpdateToMachine(c.env, before.machineId, {
           agentId: id,
-          config: makeRuntimeConfig({
-            runtime: targetRuntime,
-            model: resolveModelConfig(storedModel),
-            reasoningEffort: storedEffort ?? undefined,
-            runtimeConfigRevision,
-            agentName: updated.name,
-            agentHandle: `@${formatHandle(updated.name, updated.discriminator)}`,
-          }),
+          config: buildBotRuntimeConfig(),
         })
       } catch (pushErr) {
         log.warn("bot_reasoning_effort_delivery_deferred", {
@@ -439,26 +436,11 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       application = applied ? "next_turn" : "saved_not_applied"
     }
 
-    return c.json(
-      {
-        bot: {
-          id,
-          name: updated.name,
-          description: updated.description,
-          image: canonicalCommunityUserImage(id, updated.image, updated.avatarVersion),
-          avatarVersion: updated.avatarVersion,
-          runtime: targetRuntime,
-          modelName: nextModel !== undefined ? nextModel : (before.modelName ?? null),
-          reasoningEffort: storedEffort,
-          runtimeConfigRevision,
-          allowRemoteMachines: nextAllowRemoteMachines,
-        },
-        applied,
-        deliveryError,
-        application,
-      },
-      200,
-    )
+    return buildBotResponse(nextModel !== undefined ? nextModel : (before.modelName ?? null), {
+      applied,
+      deliveryError,
+      application,
+    })
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!

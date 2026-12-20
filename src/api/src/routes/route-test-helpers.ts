@@ -3,6 +3,122 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { vi } from "vitest"
 import type { ApiEnv } from "../types"
 
+export function makeFakeR2Bucket(
+  initialEntries: Record<string, { bytes: Uint8Array; contentType?: string | null; etag?: string }> = {},
+) {
+  const objects = new Map<
+    string,
+    { bytes: Uint8Array; contentType?: string | null; etag: string; customMetadata?: Record<string, string> }
+  >(
+    Object.entries(initialEntries).map(([key, entry]) => [
+      key,
+      {
+        bytes: entry.bytes,
+        contentType: entry.contentType,
+        etag: entry.etag ?? `"etag-${key}"`,
+      },
+    ]),
+  )
+  const cancel = vi.fn(async () => undefined)
+  const put = vi.fn(
+    async (
+      key: string,
+      value: File | ArrayBuffer | Uint8Array | string,
+      opts?: {
+        httpMetadata?: { contentType?: string }
+        customMetadata?: Record<string, string>
+        onlyIf?: { etagMatches?: string }
+      },
+    ) => {
+      if (opts?.onlyIf?.etagMatches) {
+        const existing = objects.get(key)
+        if (!existing || existing.etag !== opts.onlyIf.etagMatches) return null
+      }
+      const bytes =
+        typeof value === "string"
+          ? new TextEncoder().encode(value)
+          : value instanceof Uint8Array
+            ? value
+            : value instanceof ArrayBuffer
+              ? new Uint8Array(value)
+              : new Uint8Array(await value.arrayBuffer())
+      const etag = `etag_${key}_${bytes.byteLength}`
+      const httpEtag = `"${etag}"`
+      objects.set(key, {
+        bytes,
+        contentType: opts?.httpMetadata?.contentType ?? "application/octet-stream",
+        etag,
+        customMetadata: opts?.customMetadata,
+      })
+      return { key, etag, httpEtag, size: bytes.byteLength }
+    },
+  )
+  const head = vi.fn(async (key: string) => {
+    const entry = objects.get(key)
+    if (!entry) return null
+    const httpEtag = entry.etag.startsWith('"') ? entry.etag : `"${entry.etag}"`
+    return {
+      key,
+      etag: entry.etag,
+      httpEtag,
+      size: entry.bytes.byteLength,
+      httpMetadata: entry.contentType === null ? {} : { contentType: entry.contentType ?? "image/png" },
+      customMetadata: entry.customMetadata,
+    }
+  })
+  const get = vi.fn(async (key: string, opts?: { onlyIf?: Headers | { etagDoesNotMatch?: string } }) => {
+    const entry = objects.get(key)
+    if (!entry) return null
+    const httpEtag = entry.etag.startsWith('"') ? entry.etag : `"${entry.etag}"`
+    const httpMetadata = entry.contentType === null ? {} : { contentType: entry.contentType ?? "image/png" }
+    const onlyIf = opts?.onlyIf
+    const inm =
+      onlyIf instanceof Headers
+        ? onlyIf.get("if-none-match")
+        : onlyIf && typeof onlyIf === "object" && "etagDoesNotMatch" in onlyIf
+          ? onlyIf.etagDoesNotMatch?.replace(/^W\//, "")
+          : null
+    if (inm && inm === httpEtag) {
+      return { key, etag: entry.etag, httpEtag, size: entry.bytes.byteLength, httpMetadata }
+    }
+    return {
+      key,
+      etag: entry.etag,
+      httpEtag,
+      size: entry.bytes.byteLength,
+      httpMetadata,
+      customMetadata: entry.customMetadata,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(entry.bytes)
+          controller.close()
+        },
+        cancel,
+      }),
+      text: async () => new TextDecoder().decode(entry.bytes),
+      arrayBuffer: async () =>
+        entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength),
+    }
+  })
+  const del = vi.fn(async (key: string | string[]) => {
+    for (const k of Array.isArray(key) ? key : [key]) objects.delete(k)
+  })
+  const list = vi.fn(async (opts?: { prefix?: string }) => {
+    const prefix = opts?.prefix ?? ""
+    return { objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })), truncated: false }
+  })
+  return {
+    objects,
+    cancel,
+    get,
+    put,
+    head,
+    delete: del,
+    list,
+    bucket: { get, put, head, delete: del, list } as unknown as R2Bucket,
+  }
+}
+
 export function makeSignedSessionCookie(secret: string, token = "tok_test"): string {
   const sig = createHmac("sha256", secret).update(token).digest("base64")
   return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
@@ -130,6 +246,28 @@ type AppLike = {
     Env?: ApiEnv,
     executionCtx?: ExecutionContext,
   ) => Response | Promise<Response>
+}
+
+export function makeMockDbServices(extra: Record<string, unknown> = {}) {
+  return {
+    getDb: vi.fn(() => ({ kind: "read-db", ...extra })),
+    getPrimaryDb: vi.fn(() => ({ kind: "primary-db", ...extra })),
+  }
+}
+
+export async function mockSharedDbQueries(
+  overrides: Record<string, Record<string, unknown>>,
+) {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  const queries = { ...actual.queries } as Record<string, Record<string, unknown>>
+  for (const [group, fns] of Object.entries(overrides)) {
+    queries[group] = { ...queries[group], ...fns }
+  }
+  return {
+    ...actual,
+    withD1Retry: (op: () => unknown) => op(),
+    queries,
+  }
 }
 
 export function createRouteRequester(

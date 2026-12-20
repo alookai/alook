@@ -12,6 +12,44 @@ import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
 
+function makeBroadcastDeps(c: { env: AppEnv["Bindings"]; executionCtx?: unknown }): ApiBroadcastDeps {
+  return {
+    env: c.env,
+    executionCtx: tryGetExecutionCtx(c as never),
+  }
+}
+
+function mapSendRequestError(err: unknown, includeCodes: boolean): Response | null {
+  if (!(err instanceof Error)) return null
+  if (isBlocked(err.message)) {
+    return Response.json(includeCodes ? { error: "blocked", code: "blocked" } : { error: "blocked" }, { status: 403 })
+  }
+  if (err.message === "already friends") {
+    return Response.json(
+      includeCodes ? { error: "already friends", code: "already_friends" } : { error: "already friends" },
+      { status: 409 },
+    )
+  }
+  if (err.message === "friend request already sent") {
+    return Response.json(
+      includeCodes
+        ? { error: "friend request already sent", code: "friend_request_already_sent" }
+        : { error: "friend request already sent" },
+      { status: 409 },
+    )
+  }
+  return null
+}
+
+async function emitFriendshipBroadcasts(
+  broadcastDeps: ApiBroadcastDeps,
+  broadcasts: ReadonlyArray<{ userId: string; event: Parameters<typeof broadcastToUserSafe>[2] }>,
+): Promise<void> {
+  for (const b of broadcasts) {
+    await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
+  }
+}
+
 async function handleHumanFriendRequest(
   req: Request,
   db: Database,
@@ -56,9 +94,7 @@ async function handleHumanFriendRequest(
       requesterId: actor.userId,
       addresseeId: targetUserId,
     })
-    for (const b of result.broadcasts) {
-      await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
-    }
+    await emitFriendshipBroadcasts(broadcastDeps, result.broadcasts)
     const friendshipResponse =
       result.friendship.status === "pending"
         ? { ...result.friendship, needsOwnerApproval: null }
@@ -67,15 +103,8 @@ async function handleHumanFriendRequest(
       status: result.kind === "auto_accepted" ? 200 : 201,
     })
   } catch (err: unknown) {
-    if (err instanceof Error) {
-      if (isBlocked(err.message)) return Response.json({ error: "blocked" }, { status: 403 })
-      if (err.message === "already friends") {
-        return Response.json({ error: "already friends" }, { status: 409 })
-      }
-      if (err.message === "friend request already sent") {
-        return Response.json({ error: "friend request already sent" }, { status: 409 })
-      }
-    }
+    const mapped = mapSendRequestError(err, false)
+    if (mapped) return mapped
     throw err
   }
 }
@@ -155,29 +184,12 @@ async function handleBotFriendRequest(
       addresseeId: target.id,
     })
   } catch (err: unknown) {
-    if (err instanceof Error) {
-      if (isBlocked(err.message)) {
-        return Response.json({ error: "blocked", code: "blocked" }, { status: 403 })
-      }
-      if (err.message === "already friends") {
-        return Response.json(
-          { error: "already friends", code: "already_friends" },
-          { status: 409 },
-        )
-      }
-      if (err.message === "friend request already sent") {
-        return Response.json(
-          { error: "friend request already sent", code: "friend_request_already_sent" },
-          { status: 409 },
-        )
-      }
-    }
+    const mapped = mapSendRequestError(err, true)
+    if (mapped) return mapped
     throw err
   }
 
-  for (const b of result.broadcasts) {
-    await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
-  }
+  await emitFriendshipBroadcasts(broadcastDeps, result.broadcasts)
 
   const owner = await queries.user.getUserPublic(db, ownerUserId)
   const ownerDisplayName = owner?.name ?? "your owner"
@@ -326,10 +338,7 @@ async function handleHumanFriendRemove(
 export const friendsMutationRoutes = new Hono<AppEnv>()
   .post("/request", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    const broadcastDeps: ApiBroadcastDeps = {
-      env: c.env,
-      executionCtx: tryGetExecutionCtx(c),
-    }
+    const broadcastDeps = makeBroadcastDeps(c)
     return withIdempotency(
       c.req.raw,
       {
@@ -355,10 +364,7 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
   .delete("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
-    const broadcastDeps: ApiBroadcastDeps = {
-      env: c.env,
-      executionCtx: tryGetExecutionCtx(c),
-    }
+    const broadcastDeps = makeBroadcastDeps(c)
     const id = c.req.param("id")
     if (actor.kind === "bot") {
       return handleBotFriendRemove(c.req.raw, db, broadcastDeps, actor, id)
@@ -393,13 +399,7 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
     })
     if (!result.ok) return c.json({ error: "request is not pending" }, 400)
 
-    const broadcastDeps: ApiBroadcastDeps = {
-      env: c.env,
-      executionCtx: tryGetExecutionCtx(c),
-    }
-    for (const b of result.broadcasts) {
-      await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
-    }
+    await emitFriendshipBroadcasts(makeBroadcastDeps(c), result.broadcasts)
     return c.json(result.friendship, 200)
   })
   .post("/:id/reject", requireHumanAuth(), async (c) => {
@@ -425,10 +425,7 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
         : await queries.communityFriendship.rejectRequest(db, id)
     if (!row) return c.json({ error: "request is not pending" }, 400)
 
-    const broadcastDeps: ApiBroadcastDeps = {
-      env: c.env,
-      executionCtx: tryGetExecutionCtx(c),
-    }
+    const broadcastDeps = makeBroadcastDeps(c)
     const otherUserId =
       friendship.requesterId === authUser.userId ? friendship.addresseeId : friendship.requesterId
     void broadcastToUserSafe(broadcastDeps, otherUserId, {
@@ -462,12 +459,6 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
       return c.json({ error: "already_resolved" }, 409)
     }
 
-    const broadcastDeps: ApiBroadcastDeps = {
-      env: c.env,
-      executionCtx: tryGetExecutionCtx(c),
-    }
-    for (const b of result.broadcasts) {
-      await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
-    }
+    await emitFriendshipBroadcasts(makeBroadcastDeps(c), result.broadcasts)
     return c.json({ status: result.friendship.status, friendshipId: id }, 200)
   })

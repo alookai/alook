@@ -108,6 +108,164 @@ function makeThread(overrides: Partial<WorkThreadSummary> = {}): WorkThreadSumma
   }
 }
 
+function makeLiveSnapshot(
+  overrides: Partial<WorkLiveTurnSnapshot> & { text?: string } = {},
+): WorkLiveTurnSnapshot {
+  const { text, ...rest } = overrides
+  return {
+    channelId: "ch_wt_1",
+    turnId: "turn_1",
+    runtime: "codex",
+    streamSeq: 0,
+    blocks: text !== undefined ? [{ kind: "text", text }] : [],
+    startedAt: "2026-12-12T08:00:00.000Z",
+    ...rest,
+  }
+}
+
+function makeApprovalInput(overrides: { requestId?: string; turnId?: string; title?: string; createdAt?: string } = {}) {
+  return {
+    requestId: overrides.requestId ?? "req_1",
+    turnId: overrides.turnId ?? "turn_1",
+    kind: "approval" as const,
+    title: overrides.title ?? "Approve?",
+    options: [{ id: "approve", label: "Approve", style: "primary" as const }],
+    createdAt: overrides.createdAt ?? "2026-12-12T08:00:00.000Z",
+  }
+}
+
+function emitTextDelta(
+  text: string,
+  opts: { channelId?: string; turnId?: string; streamSeq?: number } = {},
+) {
+  applyWorkStreamEvent({
+    type: "community:work.stream",
+    channelId: opts.channelId ?? "ch_wt_1",
+    turnId: opts.turnId ?? "turn_1",
+    streamSeq: opts.streamSeq ?? 0,
+    patch: { op: "text_delta", blockIndex: 0, text },
+  })
+}
+
+function emitLocalTurnDone(
+  queryClient: QueryClient,
+  opts: {
+    channelId?: string
+    turnId: string
+    text: string
+    status?: "completed" | "interrupted"
+  },
+) {
+  handleLocalWorkFrame(
+    {
+      type: "work:turn_done",
+      channelId: opts.channelId ?? "ch_wt_1",
+      turnId: opts.turnId,
+      status: opts.status ?? "completed",
+      blocks: [{ kind: "text", text: opts.text }],
+      finalText: opts.text,
+    },
+    { queryClient },
+  )
+}
+
+function mockLocalBridgeCommands(status = 202) {
+  const calls: Array<{ path: string; method?: string; body?: Record<string, unknown> }> = []
+  mocks.tauriInvoke.mockImplementation(
+    async (cmd: string, args?: { path?: string; method?: string; body?: Record<string, unknown> }) => {
+      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
+        calls.push({ path: args.path, method: args.method, body: args.body })
+        return { ok: true, status, body: { ok: true } }
+      }
+      return undefined
+    },
+  )
+  return {
+    calls,
+    paths: () => calls.map((call) => call.path),
+  }
+}
+
+function mockLocalSnapshotOnce(
+  channelId: string,
+  live: WorkLiveTurnSnapshot | null,
+  terminal: Record<string, unknown> | null = null,
+) {
+  mocks.tauriInvoke.mockImplementationOnce(async () => ({
+    ok: true,
+    status: 200,
+    body: { ok: true, channelId, live, terminal },
+  }))
+}
+
+async function flushMicrotasks(count = 2) {
+  await act(async () => {
+    for (let i = 0; i < count; i += 1) {
+      await Promise.resolve()
+    }
+  })
+}
+
+type MutationApi = {
+  send: ReturnType<typeof useSendWorkTurn>["mutateAsync"]
+  respond: ReturnType<typeof useRespondWorkInput>["mutateAsync"]
+  stop: ReturnType<typeof useStopWorkThread>["mutateAsync"]
+}
+
+function MutationProbe({
+  currentUserId = "u_owner",
+  onReady,
+}: {
+  currentUserId?: string
+  onReady: (api: MutationApi) => void
+}) {
+  const send = useSendWorkTurn(currentUserId)
+  const respond = useRespondWorkInput(currentUserId)
+  const stop = useStopWorkThread(currentUserId)
+  onReady({ send: send.mutateAsync, respond: respond.mutateAsync, stop: stop.mutateAsync })
+  return null
+}
+
+function createWorkThreadsHarness(
+  seed?: WorkThreadSummary[] | { projects?: WorkThreadsListData["projects"]; threads?: WorkThreadSummary[] },
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const seedThreads = (threads: WorkThreadSummary[], projects: WorkThreadsListData["projects"] = []) => {
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), { projects, threads })
+  }
+  if (Array.isArray(seed)) {
+    seedThreads(seed)
+  } else if (seed) {
+    seedThreads(seed.threads ?? [], seed.projects ?? [])
+  }
+  return {
+    queryClient,
+    seedThreads,
+    getData: () => queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads()),
+    getThread: (index = 0) => queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[index],
+    render: (node: ReactNode) => render(withQueryClient(queryClient, node)),
+    renderLiveProbe(props: {
+      channelId: string | null
+      thread: WorkThreadSummary | null
+      machineOnline: boolean
+      currentUserId?: string | null
+    }) {
+      const view = render(withQueryClient(queryClient, <LiveSnapshotProbe {...props} />))
+      return {
+        ...view,
+        rerenderProbe: (next: typeof props) => view.rerender(withQueryClient(queryClient, <LiveSnapshotProbe {...next} />)),
+      }
+    },
+    mountMutations(currentUserId = "u_owner") {
+      let api!: MutationApi
+      const view = render(withQueryClient(queryClient, <MutationProbe currentUserId={currentUserId} onReady={(a) => { api = a }} />))
+      return { get api() { return api }, view }
+    },
+  }
+}
+
 function LiveSnapshotProbe({
   channelId,
   thread,
@@ -145,25 +303,13 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("preserves live blocks when /live returns null while offline and refetches + hydrates metadata when machine reconnects", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
     const thread = makeThread({ status: "running", activeTurnId: "turn_1" })
-    queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [thread] })
-
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Before disconnect." },
-    })
+    const h = createWorkThreadsHarness([thread])
+    emitTextDelta("Before disconnect.")
 
     // First fetch while machine is offline returns live: null, thread still active -> must NOT clear live turn
     mocks.apiFetch.mockResolvedValueOnce({ thread, live: null })
-    const view = render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={thread} machineOnline={false} />),
-    )
+    const view = h.renderLiveProbe({ channelId: "ch_wt_1", thread, machineOnline: false })
 
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
@@ -171,34 +317,24 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Before disconnect." }])
 
     // Machine transitions offline -> online: triggers immediate /live refetch and reconciles snapshot metadata
-    const pendingInput = {
+    const pendingInput = makeApprovalInput({
       requestId: "req_reconnect",
-      turnId: "turn_1",
-      kind: "approval" as const,
       title: "Approve push?",
-      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
       createdAt: "2026-12-12T08:01:00.000Z",
-    }
-    const reconnectedSnapshot: WorkLiveTurnSnapshot = {
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      runtime: "codex",
-      streamSeq: 1,
-      blocks: [{ kind: "text", text: "Before disconnect. After reconnect." }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-      pendingInput,
-      sessionPhase: "waiting_input",
-      usage: { inputTokens: 10_000, outputTokens: 2_000, contextPercent: 30 },
-      subagents: [{ id: "sub_1", label: "Tester", status: "completed" }],
-    }
+    })
     mocks.apiFetch.mockResolvedValueOnce({
       thread: makeThread({ status: "waiting_input", activeTurnId: "turn_1", updatedAt: "2026-12-12T08:01:00.000Z" }),
-      live: reconnectedSnapshot,
+      live: makeLiveSnapshot({
+        streamSeq: 1,
+        text: "Before disconnect. After reconnect.",
+        pendingInput,
+        sessionPhase: "waiting_input",
+        usage: { inputTokens: 10_000, outputTokens: 2_000, contextPercent: 30 },
+        subagents: [{ id: "sub_1", label: "Tester", status: "completed" }],
+      }),
     })
 
-    view.rerender(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={thread} machineOnline={true} />),
-    )
+    view.rerenderProbe({ channelId: "ch_wt_1", thread, machineOnline: true })
 
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
@@ -213,38 +349,19 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("preserves buffered gapped work:stream patches across a null /live response until retry returns the full snapshot", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
     const thread = makeThread({ status: "running", activeTurnId: "turn_gap" })
-    queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [thread] })
-
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_gap",
-      streamSeq: 2,
-      patch: { op: "text_delta", blockIndex: 0, text: " world!" },
-    })
+    const h = createWorkThreadsHarness([thread])
+    emitTextDelta(" world!", { turnId: "turn_gap", streamSeq: 2 })
     expect(workStreamStore.state.get("ch_wt_1")?.needsHydration).toBe(true)
 
     mocks.apiFetch
       .mockResolvedValueOnce({ thread, live: null })
       .mockResolvedValueOnce({
         thread,
-        live: {
-          channelId: "ch_wt_1",
-          turnId: "turn_gap",
-          runtime: "codex",
-          streamSeq: 1,
-          blocks: [{ kind: "text", text: "Hello" }],
-          startedAt: "2026-12-12T08:00:00.000Z",
-        } satisfies WorkLiveTurnSnapshot,
+        live: makeLiveSnapshot({ turnId: "turn_gap", streamSeq: 1, text: "Hello" }),
       })
 
-    render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={thread} machineOnline={true} />),
-    )
+    h.renderLiveProbe({ channelId: "ch_wt_1", thread, machineOnline: true })
 
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
@@ -255,69 +372,37 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("reconciles messages, updates thread cache to idle, and clears stale live stream when reconnect /live returns idle", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
     const activeThread = makeThread({ status: "running", activeTurnId: "turn_1" })
-    queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [activeThread] })
-
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Streaming before offline." },
-    })
+    const h = createWorkThreadsHarness([activeThread])
+    emitTextDelta("Streaming before offline.")
 
     mocks.apiFetch.mockResolvedValueOnce({ thread: activeThread, live: null })
-    const view = render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={activeThread} machineOnline={false} />),
-    )
+    const view = h.renderLiveProbe({ channelId: "ch_wt_1", thread: activeThread, machineOnline: false })
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     })
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_1")
 
-    const idleThread = makeThread({
-      status: "idle",
-      activeTurnId: null,
-      updatedAt: "2026-12-12T08:02:00.000Z",
-    })
+    const idleThread = makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:02:00.000Z" })
     mocks.apiFetch.mockResolvedValueOnce({ thread: idleThread, live: null })
-
-    view.rerender(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={activeThread} machineOnline={true} />),
-    )
+    view.rerenderProbe({ channelId: "ch_wt_1", thread: activeThread, machineOnline: true })
 
     await waitFor(() => {
-      expect(mocks.reconcile).toHaveBeenCalledWith(queryClient, "dm", "ch_wt_1")
+      expect(mocks.reconcile).toHaveBeenCalledWith(h.queryClient, "dm", "ch_wt_1")
       expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
     })
-    const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
-    expect(cached?.threads[0]?.status).toBe("idle")
-    expect(cached?.threads[0]?.activeTurnId).toBeNull()
+    expect(h.getThread()?.status).toBe("idle")
+    expect(h.getThread()?.activeTurnId).toBeNull()
   })
 
   it("clears live turn and invalidates work threads list on /live HTTP 404", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
     const thread = makeThread({ status: "running", activeTurnId: "turn_404" })
-    queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [thread] })
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
-
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_404",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Stale live output" },
-    })
+    const h = createWorkThreadsHarness([thread])
+    const invalidateSpy = vi.spyOn(h.queryClient, "invalidateQueries")
+    emitTextDelta("Stale live output", { turnId: "turn_404" })
 
     mocks.apiFetch.mockRejectedValueOnce(new ApiError("Thread not found", 404))
-    render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={thread} machineOnline={true} />),
-    )
+    h.renderLiveProbe({ channelId: "ch_wt_1", thread, machineOnline: true })
 
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
@@ -326,37 +411,23 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("does not fire duplicate /live fetches when switching channelId from an offline thread to an online thread", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
     const offlineThread = makeThread({ channelId: "ch_offline", machineId: "m_off", status: "running", activeTurnId: "turn_off" })
     const onlineThread = makeThread({ channelId: "ch_online", machineId: "m_on", status: "running", activeTurnId: "turn_on" })
-    queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [offlineThread, onlineThread] })
+    const h = createWorkThreadsHarness([offlineThread, onlineThread])
 
     mocks.apiFetch
       .mockResolvedValueOnce({ thread: offlineThread, live: null })
       .mockResolvedValueOnce({
         thread: onlineThread,
-        live: {
-          channelId: "ch_online",
-          turnId: "turn_on",
-          runtime: "codex",
-          streamSeq: 0,
-          blocks: [{ kind: "text", text: "Online output" }],
-          startedAt: "2026-12-12T08:00:00.000Z",
-        } satisfies WorkLiveTurnSnapshot,
+        live: makeLiveSnapshot({ channelId: "ch_online", turnId: "turn_on", text: "Online output" }),
       })
 
-    const view = render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_offline" thread={offlineThread} machineOnline={false} />),
-    )
+    const view = h.renderLiveProbe({ channelId: "ch_offline", thread: offlineThread, machineOnline: false })
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     })
 
-    view.rerender(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_online" thread={onlineThread} machineOnline={true} />),
-    )
+    view.rerenderProbe({ channelId: "ch_online", thread: onlineThread, machineOnline: true })
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_online")?.turnId).toBe("turn_on")
     })
@@ -365,23 +436,13 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("preserves ephemeral pendingInput, sessionPhase, and subagents across D1 useWorkThreads refetch before first work:stream", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-    const baseThread = makeThread({ status: "running", activeTurnId: "turn_meta" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [baseThread],
-    })
-
-    const pendingInput = {
+    const h = createWorkThreadsHarness([makeThread({ status: "running", activeTurnId: "turn_meta" })])
+    const pendingInput = makeApprovalInput({
       requestId: "req_early",
       turnId: "turn_meta",
-      kind: "approval" as const,
       title: "Approve migration?",
-      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
       createdAt: "2026-12-12T08:00:10.000Z",
-    }
+    })
     const subagents = [
       { id: "sub_early", label: "Reviewer", status: "running" as const, detail: "Checking schema" },
     ]
@@ -398,29 +459,25 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
           subagents,
         }),
       },
-      { queryClient },
+      { queryClient: h.queryClient },
     )
 
     // No work:stream has arrived yet, and D1 refetch returns raw row without ephemeral fields
     mocks.apiFetch.mockResolvedValueOnce({
       projects: [],
       threads: [
-        makeThread({
-          status: "waiting_input",
-          activeTurnId: "turn_meta",
-          updatedAt: "2026-12-12T08:00:15.000Z",
-        }),
+        makeThread({ status: "waiting_input", activeTurnId: "turn_meta", updatedAt: "2026-12-12T08:00:15.000Z" }),
       ],
     } satisfies WorkThreadsListData)
 
-    render(withQueryClient(queryClient, <ThreadsListProbe />))
-    await queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
+    h.render(<ThreadsListProbe />)
+    await h.queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
 
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     })
 
-    const merged = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
+    const merged = h.getThread()
     expect(merged?.pendingInput).toEqual(pendingInput)
     expect(merged?.sessionPhase).toBe("waiting_input")
     expect(merged?.subagents).toEqual(subagents)
@@ -430,36 +487,13 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
   })
 
   it("triggers a second /live fetch and hydrates when WORK_THREAD_UPDATED(T1) arrives while reconnect /live is in flight and settles with stale { T0, live: null }", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-    const threadT0 = makeThread({
-      status: "running",
-      activeTurnId: "turn_1",
-      updatedAt: "2026-12-12T08:00:00.000Z",
-    })
-    const threadT1 = makeThread({
-      status: "running",
-      activeTurnId: "turn_1",
-      updatedAt: "2026-12-12T08:01:00.000Z",
-    })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [threadT0],
-    })
-
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Before disconnect." },
-    })
+    const threadT0 = makeThread({ status: "running", activeTurnId: "turn_1", updatedAt: "2026-12-12T08:00:00.000Z" })
+    const threadT1 = makeThread({ status: "running", activeTurnId: "turn_1", updatedAt: "2026-12-12T08:01:00.000Z" })
+    const h = createWorkThreadsHarness([threadT0])
+    emitTextDelta("Before disconnect.")
 
     mocks.apiFetch.mockResolvedValueOnce({ thread: threadT0, live: null })
-    const view = render(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={threadT0} machineOnline={false} />),
-    )
+    const view = h.renderLiveProbe({ channelId: "ch_wt_1", thread: threadT0, machineOnline: false })
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     })
@@ -468,24 +502,20 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
     const inFlightReconnect = new Promise<{ thread?: WorkThreadSummary; live: WorkLiveTurnSnapshot | null }>(
       (resolve) => { resolveInFlight = resolve },
     )
-    const recoveredSnapshot: WorkLiveTurnSnapshot = {
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      runtime: "codex",
-      streamSeq: 1,
-      blocks: [{ kind: "text", text: "Before disconnect. Recovered on second /live." }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-      sessionPhase: "running",
-      usage: { inputTokens: 8_000, outputTokens: 1_500, contextPercent: 24 },
-    }
     mocks.apiFetch
       .mockReturnValueOnce(inFlightReconnect)
-      .mockResolvedValueOnce({ thread: threadT1, live: recoveredSnapshot })
+      .mockResolvedValueOnce({
+        thread: threadT1,
+        live: makeLiveSnapshot({
+          streamSeq: 1,
+          text: "Before disconnect. Recovered on second /live.",
+          sessionPhase: "running",
+          usage: { inputTokens: 8_000, outputTokens: 1_500, contextPercent: 24 },
+        }),
+      })
 
     // Machine comes online -> starts in-flight reconnect /live fetch #2
-    view.rerender(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={threadT0} machineOnline={true} />),
-    )
+    view.rerenderProbe({ channelId: "ch_wt_1", thread: threadT0, machineOnline: true })
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
     })
@@ -493,17 +523,11 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
     // While fetch #2 is still in flight, WORK_THREAD_UPDATED(T1) arrives
     act(() => {
       handleWorkThreadUpdated(
-        {
-          type: "community:work_thread.updated",
-          channelId: "ch_wt_1",
-          thread: threadT1,
-        },
-        { queryClient },
+        { type: "community:work_thread.updated", channelId: "ch_wt_1", thread: threadT1 },
+        { queryClient: h.queryClient },
       )
     })
-    view.rerender(
-      withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={threadT1} machineOnline={true} />),
-    )
+    view.rerenderProbe({ channelId: "ch_wt_1", thread: threadT1, machineOnline: true })
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
 
     // In-flight fetch #2 settles with stale { T0, live: null } -> must trigger fetch #3 and hydrate
@@ -519,110 +543,60 @@ describe("useWorkLiveSnapshot (reconnect reconcile & disconnect preservation)", 
       ])
     })
     expect(workStreamStore.state.get("ch_wt_1")?.usage?.contextPercent).toBe(24)
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.updatedAt).toBe(
-      "2026-12-12T08:01:00.000Z",
-    )
+    expect(h.getThread()?.updatedAt).toBe("2026-12-12T08:01:00.000Z")
   })
 
   it("schedules 600ms timed retry when reconnect /live returns { active, live: null } (including olderThanCurrent) and recovers cleanly on retry", async () => {
     vi.useFakeTimers()
     try {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      })
-      const threadT0 = makeThread({
-        status: "running",
-        activeTurnId: "turn_1",
-        updatedAt: "2026-12-12T08:00:00.000Z",
-      })
-      const threadT1 = makeThread({
-        status: "running",
-        activeTurnId: "turn_1",
-        updatedAt: "2026-12-12T08:01:00.000Z",
-      })
-      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-        projects: [],
-        threads: [threadT1],
-      })
+      const threadT0 = makeThread({ status: "running", activeTurnId: "turn_1", updatedAt: "2026-12-12T08:00:00.000Z" })
+      const threadT1 = makeThread({ status: "running", activeTurnId: "turn_1", updatedAt: "2026-12-12T08:01:00.000Z" })
+      const h = createWorkThreadsHarness([threadT1])
+      emitTextDelta("Before reconnect.")
 
-      applyWorkStreamEvent({
-        type: "community:work.stream",
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        streamSeq: 0,
-        patch: { op: "text_delta", blockIndex: 0, text: "Before reconnect." },
-      })
-
-      const recoveredSnapshot: WorkLiveTurnSnapshot = {
-        channelId: "ch_wt_1",
-        turnId: "turn_1",
-        runtime: "codex",
+      const recoveredSnapshot = makeLiveSnapshot({
         streamSeq: 1,
-        blocks: [{ kind: "text", text: "Before reconnect. Recovered on 600ms retry." }],
-        startedAt: "2026-12-12T08:00:00.000Z",
+        text: "Before reconnect. Recovered on 600ms retry.",
         sessionPhase: "running",
-      }
-
+      })
       mocks.apiFetch
         .mockResolvedValueOnce({ thread: threadT1, live: null })
         .mockResolvedValueOnce({ thread: threadT1, live: null })
         .mockResolvedValueOnce({ thread: threadT0, live: null })
         .mockResolvedValueOnce({ thread: threadT1, live: recoveredSnapshot })
 
-      const view = render(
-        withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={threadT1} machineOnline={false} />),
-      )
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+      const view = h.renderLiveProbe({ channelId: "ch_wt_1", thread: threadT1, machineOnline: false })
+      await advance(1)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
 
       // Machine comes online -> immediate /live returns { active, live: null } -> schedules 600ms retry #1
-      view.rerender(
-        withQueryClient(queryClient, <LiveSnapshotProbe channelId="ch_wt_1" thread={threadT1} machineOnline={true} />),
-      )
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
+      view.rerenderProbe({ channelId: "ch_wt_1", thread: threadT1, machineOnline: true })
+      await advance(1)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(590)
-      })
+      await advance(590)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
 
       // 600ms retry #1 returns stale { T0, live: null } (olderThanCurrent) -> still schedules 600ms retry #2
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15)
-      })
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
+      await advance(15)
+      await advance(1)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(3)
-      expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.updatedAt).toBe(
-        "2026-12-12T08:01:00.000Z",
-      )
+      expect(h.getThread()?.updatedAt).toBe("2026-12-12T08:01:00.000Z")
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(590)
-      })
+      await advance(590)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(3)
 
       // 600ms retry #2 returns live snapshot -> recovers cleanly and stops retrying
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15)
-      })
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
+      await advance(15)
+      await advance(1)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(4)
       expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([
         { kind: "text", text: "Before reconnect. Recovered on 600ms retry." },
       ])
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000)
-      })
+      await advance(2000)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(4)
     } finally {
       vi.useRealTimers()
@@ -653,47 +627,14 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     await refreshLocalBridgeStatus()
   }
 
-  function MutationProbe({
-    currentUserId = "u_owner",
-    onReady,
-  }: {
-    currentUserId?: string
-    onReady: (api: {
-      send: ReturnType<typeof useSendWorkTurn>["mutateAsync"]
-      respond: ReturnType<typeof useRespondWorkInput>["mutateAsync"]
-      stop: ReturnType<typeof useStopWorkThread>["mutateAsync"]
-    }) => void
-  }) {
-    const send = useSendWorkTurn(currentUserId)
-    const respond = useRespondWorkInput(currentUserId)
-    const stop = useStopWorkThread(currentUserId)
-    onReady({ send: send.mutateAsync, respond: respond.mutateAsync, stop: stop.mutateAsync })
-    return null
-  }
-
   it("local send succeeds immediately, optimistically starts live turn, syncs cloud with localDispatched:true + header, and sends ack-sync on 201", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const idleThread = makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
-
-    const localCalls: Array<{ path: string; method?: string; body?: Record<string, unknown> }> = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string; method?: string; body?: Record<string, unknown> }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
-        localCalls.push({ path: args.path, method: args.method, body: args.body })
-        return { ok: true, status: 202, body: { ok: true } }
-      }
-      return undefined
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })])
+    const local = mockLocalBridgeCommands(202)
 
     let resolveCloud!: (v: unknown) => void
     mocks.apiFetch.mockImplementationOnce(() => new Promise((r) => { resolveCloud = r }))
-
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     const result = await act(async () =>
       api.send({ channelId: "ch_wt_1", content: "Fix bug", clientNonce: "nonce_1" }),
@@ -702,12 +643,9 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     expect(result.turnId).toMatch(WORK_TURN_ID_REGEX)
     // Optimistically started BEFORE cloud settles
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe(result.turnId)
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
-      status: "running",
-      activeTurnId: result.turnId,
-    })
+    expect(h.getThread()).toMatchObject({ status: "running", activeTurnId: result.turnId })
 
-    expect(localCalls[0]).toEqual({
+    expect(local.calls[0]).toEqual({
       path: "/v1/work/send",
       method: "POST",
       body: expect.objectContaining({
@@ -747,90 +685,53 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
 
     await waitFor(() => {
-      expect(localCalls).toContainEqual({
+      expect(local.calls).toContainEqual({
         path: "/v1/work/ack-sync",
         method: "POST",
         body: { machineId: "m_1", channelId: "ch_wt_1", turnId: result.turnId },
       })
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.title).toBe("Fix bug")
+    expect(h.getThread()?.title).toBe("Fix bug")
   })
 
   it("calls cancel-unsynced, clears optimistic live turn, rolls back cache, and surfaces error on cloud 409 / 403", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const idleThread = makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
-
-    const localPaths: string[] = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
-        localPaths.push(args.path)
-        return { ok: true, status: 200, body: { ok: true } }
-      }
-      return undefined
-    })
-
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })])
+    const invalidateSpy = vi.spyOn(h.queryClient, "invalidateQueries")
+    const local = mockLocalBridgeCommands(200)
     mocks.apiFetch.mockRejectedValueOnce(new ApiError("A turn is already running", 409))
-
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     const res = await act(async () => api.send({ channelId: "ch_wt_1", content: "Conflict" }))
     await waitFor(() => {
-      expect(localPaths).toContain("/v1/work/cancel-unsynced")
+      expect(local.paths()).toContain("/v1/work/cancel-unsynced")
       expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
       expect(mocks.toastApiError).toHaveBeenCalled()
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+    expect(h.getThread()?.status).toBe("idle")
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: communityKeys.workThreads(), exact: true })
     expect(res.turnId).toBeTruthy()
   })
 
   it("does NOT cancel local turn on cloud 500 or network error so local SSE keeps streaming for localOrigin reconciliation", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
-
-    const localPaths: string[] = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
-        localPaths.push(args.path)
-        return { ok: true, status: 202, body: { ok: true } }
-      }
-      return undefined
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
+    const local = mockLocalBridgeCommands(202)
     mocks.apiFetch.mockRejectedValueOnce(new ApiError("Gateway timeout", 502))
-
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     const res = await act(async () => api.send({ channelId: "ch_wt_1", content: "Offline resilient" }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await flushMicrotasks()
 
-    expect(localPaths).toEqual(["/v1/work/send"])
-    expect(localPaths).not.toContain("/v1/work/cancel-unsynced")
+    expect(local.paths()).toEqual(["/v1/work/send"])
+    expect(local.paths()).not.toContain("/v1/work/cancel-unsynced")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe(res.turnId)
     expect(mocks.toastApiError).not.toHaveBeenCalled()
   })
 
   it("falls back seamlessly to normal cloud send when local /v1/work/send fails immediately", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
 
     mocks.tauriInvoke.mockResolvedValueOnce({ ok: false, status: 503, body: { error: "busy" } })
     mocks.apiFetch.mockResolvedValueOnce({
@@ -838,9 +739,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       turnId: "cloud_turn_1",
       localDispatched: false,
     })
-
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     const res = await act(async () =>
       api.send({
@@ -866,14 +765,8 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("falls back to cloud send on local status 0 (transport) and status 404 (older daemon)", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
-
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
+    const { api } = h.mountMutations()
 
     for (const status of [0, 404] as const) {
       mocks.apiFetch.mockReset()
@@ -892,12 +785,8 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("does NOT fall back to cloud on local HTTP 409 for send, steer, or respond; invalidates workThreads and hydrates snapshot on send", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
+    const invalidateSpy = vi.spyOn(h.queryClient, "invalidateQueries")
 
     const snapshotPaths: string[] = []
     mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
@@ -915,21 +804,21 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       return undefined
     })
 
-    let api!: {
-      send: ReturnType<typeof useSendWorkTurn>["mutateAsync"]
-      respond: ReturnType<typeof useRespondWorkInput>["mutateAsync"]
+    const { api } = h.mountMutations()
+    const catchError = async (fn: () => Promise<unknown>) => {
+      let caught: unknown
+      await act(async () => {
+        try {
+          await fn()
+        } catch (err) {
+          caught = err
+        }
+      })
+      return caught
     }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
 
     // 1. Local send 409 -> rejects ApiError(409), 0 cloud calls, invalidates workThreads, hydrates snapshot
-    let sendError: unknown
-    await act(async () => {
-      try {
-        await api.send({ channelId: "ch_wt_1", content: "Duplicate prompt" })
-      } catch (err) {
-        sendError = err
-      }
-    })
+    const sendError = await catchError(() => api.send({ channelId: "ch_wt_1", content: "Duplicate prompt" }))
     expect(sendError).toBeInstanceOf(ApiError)
     expect((sendError as ApiError).status).toBe(409)
     expect((sendError as ApiError).message).toBe("Phone turn already running")
@@ -940,31 +829,16 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
 
     // 2. Local steer 409 -> rejects ApiError(409), 0 cloud calls
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_active_1234" })],
-    })
-    let steerError: unknown
-    await act(async () => {
-      try {
-        await api.send({ channelId: "ch_wt_1", content: "Steer stale", mode: "steer" })
-      } catch (err) {
-        steerError = err
-      }
-    })
+    h.seedThreads([makeThread({ status: "running", activeTurnId: "wt_active_1234" })])
+    const steerError = await catchError(() => api.send({ channelId: "ch_wt_1", content: "Steer stale", mode: "steer" }))
     expect(steerError).toBeInstanceOf(ApiError)
     expect((steerError as ApiError).status).toBe(409)
     expect(mocks.apiFetch).not.toHaveBeenCalled()
 
     // 3. Local respond 409 -> rejects ApiError(409), 0 cloud calls
-    let respondError: unknown
-    await act(async () => {
-      try {
-        await api.respond({ channelId: "ch_wt_1", requestId: "req_1", turnId: "wt_active_1234", approved: true })
-      } catch (err) {
-        respondError = err
-      }
-    })
+    const respondError = await catchError(() =>
+      api.respond({ channelId: "ch_wt_1", requestId: "req_1", turnId: "wt_active_1234", approved: true }),
+    )
     expect(respondError).toBeInstanceOf(ApiError)
     expect((respondError as ApiError).status).toBe(409)
     expect(mocks.apiFetch).not.toHaveBeenCalled()
@@ -972,12 +846,8 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("executes local-first steer, respond, parallel stop, and check-cwd with seamless cloud fallback", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const running = makeThread({ status: "waiting_input", activeTurnId: "wt_active_1234" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [running],
-    })
+    const h = createWorkThreadsHarness([running])
 
     const localCalls: Array<{ path: string; body?: Record<string, unknown> }> = []
     mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string; body?: Record<string, unknown> }) => {
@@ -991,13 +861,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       return undefined
     })
     mocks.apiFetch.mockResolvedValue({ ok: true, thread: running })
-
-    let api!: {
-      send: ReturnType<typeof useSendWorkTurn>["mutateAsync"]
-      respond: ReturnType<typeof useRespondWorkInput>["mutateAsync"]
-      stop: ReturnType<typeof useStopWorkThread>["mutateAsync"]
-    }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     // 1. Steer
     const steerRes = await act(async () =>
@@ -1025,7 +889,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       path: "/v1/work/respond",
       body: expect.objectContaining({ requestId: "req_1", turnId: "wt_active_1234", approved: true }),
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("running")
+    expect(h.getThread()?.status).toBe("running")
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledWith(
         "/api/work/threads/ch_wt_1/respond",
@@ -1061,42 +925,19 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("hydrates recently-finished (~30s) local terminal turn from /v1/work/snapshot on reload even before cloud commits", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const idleThread = makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
+    const h = createWorkThreadsHarness([idleThread])
+
+    mockLocalSnapshotOnce("ch_wt_1", null, {
+      type: "work:turn_done",
+      channelId: "ch_wt_1",
+      turnId: "wt_recent_done_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Finished 5s ago locally!" }],
+      finalText: "Finished 5s ago locally!",
     })
 
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path?.startsWith("/v1/work/snapshot")) {
-        return {
-          ok: true,
-          status: 200,
-          body: {
-            ok: true,
-            channelId: "ch_wt_1",
-            live: null,
-            terminal: {
-              type: "work:turn_done",
-              channelId: "ch_wt_1",
-              turnId: "wt_recent_done_1",
-              status: "completed",
-              blocks: [{ kind: "text", text: "Finished 5s ago locally!" }],
-              finalText: "Finished 5s ago locally!",
-            },
-          },
-        }
-      }
-      return undefined
-    })
-
-    render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe channelId="ch_wt_1" thread={idleThread} machineOnline={true} currentUserId="u_owner" />,
-      ),
-    )
+    h.renderLiveProbe({ channelId: "ch_wt_1", thread: idleThread, machineOnline: true, currentUserId: "u_owner" })
 
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_wt_1")?.terminal).toMatchObject({
@@ -1106,18 +947,13 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Finished 5s ago locally!" }])
     // P1-5: hydrating snap.terminal on idle thread must preserve lastMessageAt and updatedAt without fake nowIso
-    const cachedAfterTerminalSnap = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
-    expect(cachedAfterTerminalSnap?.updatedAt).toBe("2026-12-12T08:00:00.000Z")
-    expect(cachedAfterTerminalSnap?.lastMessageAt).toBe("2026-12-12T08:00:00.000Z")
+    expect(h.getThread()?.updatedAt).toBe("2026-12-12T08:00:00.000Z")
+    expect(h.getThread()?.lastMessageAt).toBe("2026-12-12T08:00:00.000Z")
   })
 
   it("keeps localPendingSync turn alive and streaming after cloud 502 even when useWorkThreads refetches idle and skips cloud /live", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
 
     mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
       if (cmd === "daemon_local_bridge_work_command" && args?.path === "/v1/work/send") {
@@ -1148,35 +984,26 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       return {}
     })
 
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
-
+    const { api } = h.mountMutations()
     const res = await act(async () => api.send({ channelId: "ch_wt_1", content: "Weak network prompt" }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await flushMicrotasks()
 
-    const activeThread = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0] ?? null
+    const activeThread = h.getThread() ?? null
     expect(activeThread?.status).toBe("running")
     expect(activeThread?.activeTurnId).toBe(res.turnId)
 
     // Mount both useWorkThreads and useWorkLiveSnapshot -> cloud /live must stay disabled while localPendingSync
-    render(
-      withQueryClient(
-        queryClient,
-        <>
-          <ThreadsListProbe />
-          <LiveSnapshotProbe channelId="ch_wt_1" thread={activeThread} machineOnline={true} currentUserId="u_owner" />
-        </>,
-      ),
+    h.render(
+      <>
+        <ThreadsListProbe />
+        <LiveSnapshotProbe channelId="ch_wt_1" thread={activeThread} machineOnline={true} currentUserId="u_owner" />
+      </>,
     )
-    await queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
+    await h.queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
 
     expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
-    const threadAfterRefetch = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
-    expect(threadAfterRefetch?.status).toBe("running")
-    expect(threadAfterRefetch?.activeTurnId).toBe(res.turnId)
+    expect(h.getThread()?.status).toBe("running")
+    expect(h.getThread()?.activeTurnId).toBe(res.turnId)
 
     // Subsequent local SSE frame still streams into wt_1
     act(() => {
@@ -1188,76 +1015,35 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
           streamSeq: 0,
           patch: { op: "text_delta", blockIndex: 0, text: "Still streaming offline!" },
         },
-        { queryClient },
+        { queryClient: h.queryClient },
       )
     })
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([{ kind: "text", text: "Still streaming offline!" }])
   })
 
   it("keeps thread idle when useWorkThreads refetches stale running/wt_1 after local work:turn_done(wt_1)", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_1" })],
-    })
-
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Done locally" }],
-        finalText: "Done locally",
-      },
-      { queryClient },
-    )
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+    const h = createWorkThreadsHarness([makeThread({ status: "running", activeTurnId: "wt_1" })])
+    emitLocalTurnDone(h.queryClient, { turnId: "wt_1", text: "Done locally" })
+    expect(h.getThread()?.status).toBe("idle")
 
     mocks.apiFetch.mockResolvedValueOnce({
       projects: [],
       threads: [makeThread({ title: "Server title", status: "running", activeTurnId: "wt_1" })],
     } satisfies WorkThreadsListData)
 
-    render(withQueryClient(queryClient, <ThreadsListProbe />))
-    await queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
+    h.render(<ThreadsListProbe />)
+    await h.queryClient.refetchQueries({ queryKey: communityKeys.workThreads(), exact: true })
 
-    const threadAfter = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
-    expect(threadAfter?.status).toBe("idle")
-    expect(threadAfter?.activeTurnId).toBeNull()
-    expect(threadAfter?.title).toBe("Server title")
+    expect(h.getThread()).toMatchObject({ status: "idle", activeTurnId: null, title: "Server title" })
   })
 
   it("retries transient Turn-1-lag cloud 409 once after Turn 1 finalizes instead of aborting Turn 2 with cancel-unsynced", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_turn_1" })],
-    })
-
+    const h = createWorkThreadsHarness([makeThread({ status: "running", activeTurnId: "wt_turn_1" })])
     // Turn 1 finishes locally (not yet persisted on cloud)
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_turn_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Turn 1 answer" }],
-        finalText: "Turn 1 answer",
-      },
-      { queryClient },
-    )
+    emitLocalTurnDone(h.queryClient, { turnId: "wt_turn_1", text: "Turn 1 answer" })
 
-    const localPaths: string[] = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
-        localPaths.push(args.path)
-        return { ok: true, status: 202, body: { ok: true } }
-      }
-      return undefined
-    })
-
+    const local = mockLocalBridgeCommands(202)
     mocks.apiFetch
       .mockRejectedValueOnce(new ApiError("Turn 1 still committing", 409))
       .mockResolvedValueOnce({
@@ -1265,41 +1051,32 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
         localDispatched: true,
       })
 
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
-
+    const { api } = h.mountMutations()
     const res = await act(async () => api.send({ channelId: "ch_wt_1", content: "Immediate Turn 2" }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await flushMicrotasks()
 
     // Turn 1 stays preserved in pending terminal store; Turn 2 is NOT aborted by transient 409
     expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["wt_turn_1"])
-    expect(localPaths).not.toContain("/v1/work/cancel-unsynced")
+    expect(local.paths()).not.toContain("/v1/work/cancel-unsynced")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe(res.turnId)
 
     // Turn 1 finalizes on cloud -> Turn 2 retries POST /send and receives ack-sync
     act(() => {
-      markWorkThreadTurnPersisted(queryClient, "ch_wt_1", "wt_turn_1")
+      markWorkThreadTurnPersisted(h.queryClient, "ch_wt_1", "wt_turn_1")
     })
 
     await waitFor(() => {
       expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
-      expect(localPaths).toContain("/v1/work/ack-sync")
+      expect(local.paths()).toContain("/v1/work/ack-sync")
     })
-    expect(localPaths).not.toContain("/v1/work/cancel-unsynced")
+    expect(local.paths()).not.toContain("/v1/work/cancel-unsynced")
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe(res.turnId)
     expect(workStreamStore.state.get("ch_wt_1")?.localPendingSync).toBe(false)
   })
 
   it("preserves early local SSE work:waiting_input and work:session arriving before localWorkSend resolves", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "idle", activeTurnId: null })],
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "idle", activeTurnId: null })])
 
     let resolveLocalSend!: (value: { ok: boolean; status: number; body: unknown }) => void
     let capturedTurnId = ""
@@ -1314,9 +1091,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
     mocks.apiFetch.mockImplementation(() => new Promise(() => {}))
 
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
-
+    const { api } = h.mountMutations()
     let sendPromise!: Promise<unknown>
     act(() => {
       sendPromise = api.send({ channelId: "ch_wt_1", content: "Needs approval immediately" })
@@ -1325,14 +1100,12 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       expect(capturedTurnId).toMatch(WORK_TURN_ID_REGEX)
     })
 
-    const earlyPendingInput = {
+    const earlyPendingInput = makeApprovalInput({
       requestId: "req_early_sse",
       turnId: capturedTurnId,
-      kind: "approval" as const,
       title: "Run rm?",
-      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
       createdAt: "2026-12-12T08:05:00.000Z",
-    }
+    })
 
     // Early local SSE arrives BEFORE localWorkSend resolves
     act(() => {
@@ -1346,7 +1119,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
           sessionPhase: "running",
           subagents: [{ id: "sa_1", label: "Planner", status: "running" }],
         },
-        { queryClient },
+        { queryClient: h.queryClient },
       )
       handleLocalWorkFrame(
         {
@@ -1355,7 +1128,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
           turnId: capturedTurnId,
           pendingInput: earlyPendingInput,
         },
-        { queryClient },
+        { queryClient: h.queryClient },
       )
     })
 
@@ -1364,13 +1137,14 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       await sendPromise
     })
 
-    const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]
-    expect(cached?.status).toBe("waiting_input")
-    expect(cached?.pendingInput).toEqual(earlyPendingInput)
-    expect(cached?.sessionPhase).toBe("waiting_input")
-    expect(cached?.model).toBe("gpt-5.4-pro")
-    expect(cached?.gitBranch).toBe("feat/early")
-    expect(cached?.subagents).toEqual([{ id: "sa_1", label: "Planner", status: "running" }])
+    expect(h.getThread()).toMatchObject({
+      status: "waiting_input",
+      pendingInput: earlyPendingInput,
+      sessionPhase: "waiting_input",
+      model: "gpt-5.4-pro",
+      gitBranch: "feat/early",
+      subagents: [{ id: "sa_1", label: "Planner", status: "running" }],
+    })
     expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
       turnId: capturedTurnId,
       pendingInput: earlyPendingInput,
@@ -1381,11 +1155,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("ref-counts useLocalWorkBridgeSubscription per QueryClient, dedupes work:turn_done, and keeps SSE alive across transient bridge dips", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_dedupe_1" })],
-    })
+    const h = createWorkThreadsHarness([makeThread({ status: "running", activeTurnId: "wt_dedupe_1" })])
 
     const createdChannels: Array<{ onmessage: (payload: LocalWorkBridgeChannelEvent) => void }> = []
     class FakeChannel {
@@ -1398,10 +1168,9 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     ;(window as unknown as { __TAURI__?: unknown }).__TAURI__ = { core: { Channel: FakeChannel } }
 
     try {
-      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-        if (cmd === "daemon_local_bridge_work_subscribe") return 7
-        return undefined
-      })
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) =>
+        cmd === "daemon_local_bridge_work_subscribe" ? 7 : undefined,
+      )
 
       function DualSubProbe() {
         useLocalWorkBridgeSubscription(true, "u_owner")
@@ -1409,8 +1178,8 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
         return null
       }
 
-      const setQueryDataSpy = vi.spyOn(queryClient, "setQueryData")
-      const view = render(withQueryClient(queryClient, <DualSubProbe />))
+      const setQueryDataSpy = vi.spyOn(h.queryClient, "setQueryData")
+      const view = h.render(<DualSubProbe />)
 
       await waitFor(() => {
         expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_work_subscribe", {
@@ -1423,37 +1192,28 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       const unsubStore = workStreamStore.subscribe(() => {
         storeUpdates += 1
       })
-
-      act(() => {
-        createdChannels[0]?.onmessage({
-          type: "frame",
-          frame: {
-            type: "work:turn_done",
-            channelId: "ch_wt_1",
-            turnId: "wt_dedupe_1",
-            status: "completed",
-            blocks: [{ kind: "text", text: "Delivered once" }],
-            finalText: "Delivered once",
-          },
+      const sendDoneFrame = (text: string) => {
+        act(() => {
+          createdChannels[0]?.onmessage({
+            type: "frame",
+            frame: {
+              type: "work:turn_done",
+              channelId: "ch_wt_1",
+              turnId: "wt_dedupe_1",
+              status: "completed",
+              blocks: [{ kind: "text", text }],
+              finalText: text,
+            },
+          })
         })
-      })
+      }
+
+      sendDoneFrame("Delivered once")
       expect(storeUpdates).toBe(1)
       expect(setQueryDataSpy).toHaveBeenCalledTimes(1)
 
       // Duplicate work:turn_done is ignored
-      act(() => {
-        createdChannels[0]?.onmessage({
-          type: "frame",
-          frame: {
-            type: "work:turn_done",
-            channelId: "ch_wt_1",
-            turnId: "wt_dedupe_1",
-            status: "completed",
-            blocks: [{ kind: "text", text: "Duplicate" }],
-            finalText: "Duplicate",
-          },
-        })
-      })
+      sendDoneFrame("Duplicate")
       expect(storeUpdates).toBe(1)
       expect(setQueryDataSpy).toHaveBeenCalledTimes(1)
 
@@ -1473,65 +1233,25 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("ignores stale snap.live for wt_old when wt_new is active and honors unmount cancellation after localWorkSnapshot", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const activeNewThread = makeThread({ status: "running", activeTurnId: "wt_new_1234" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [activeNewThread],
-    })
+    const h = createWorkThreadsHarness([activeNewThread])
 
     // 1. snap.live for wt_old must NOT overwrite active wt_new
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: true,
-      status: 200,
-      body: {
-        ok: true,
-        channelId: "ch_wt_1",
-        live: {
-          channelId: "ch_wt_1",
-          turnId: "wt_old_1234",
-          runtime: "codex",
-          streamSeq: 3,
-          blocks: [{ kind: "text", text: "Stale old turn" }],
-          startedAt: "2026-12-12T08:00:00.000Z",
-        },
-        terminal: null,
-      },
-    }))
+    mockLocalSnapshotOnce("ch_wt_1", makeLiveSnapshot({ turnId: "wt_old_1234", streamSeq: 3, text: "Stale old turn" }))
     mocks.apiFetch.mockResolvedValue({ thread: activeNewThread, live: null })
 
-    const view = render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe channelId="ch_wt_1" thread={activeNewThread} machineOnline={true} currentUserId="u_owner" />,
-      ),
-    )
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    const view = h.renderLiveProbe({ channelId: "ch_wt_1", thread: activeNewThread, machineOnline: true, currentUserId: "u_owner" })
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.activeTurnId).toBe(
-      "wt_new_1234",
-    )
+    expect(h.getThread()?.activeTurnId).toBe("wt_new_1234")
     view.unmount()
 
     // 2. Unmounting while localWorkSnapshot is in flight cancels hydration
     const idleThread = makeThread({ channelId: "ch_wt_2", status: "idle", activeTurnId: null })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
+    h.seedThreads([idleThread])
     let resolveSnap!: (v: unknown) => void
-    mocks.tauriInvoke.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveSnap = resolve }),
-    )
-    const view2 = render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe channelId="ch_wt_2" thread={idleThread} machineOnline={true} currentUserId="u_owner" />,
-      ),
-    )
+    mocks.tauriInvoke.mockImplementationOnce(() => new Promise((resolve) => { resolveSnap = resolve }))
+    const view2 = h.renderLiveProbe({ channelId: "ch_wt_2", thread: idleThread, machineOnline: true, currentUserId: "u_owner" })
     view2.unmount()
     await act(async () => {
       resolveSnap({
@@ -1540,14 +1260,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
         body: {
           ok: true,
           channelId: "ch_wt_2",
-          live: {
-            channelId: "ch_wt_2",
-            turnId: "wt_after_unmount",
-            runtime: "codex",
-            streamSeq: 0,
-            blocks: [{ kind: "text", text: "Should be ignored" }],
-            startedAt: "2026-12-12T08:00:00.000Z",
-          },
+          live: makeLiveSnapshot({ channelId: "ch_wt_2", turnId: "wt_after_unmount", text: "Should be ignored" }),
           terminal: null,
         },
       })
@@ -1559,21 +1272,9 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("cancels unsynced local turn in onUnauthorized before redirect and preserves partial output when cloud stop returns stopped:false", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const idleThread = makeThread({ status: "idle", activeTurnId: null, externalSessionId: "ext_sess_resume_1" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
-
-    const localCalls: Array<{ path: string; body?: Record<string, unknown> }> = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string; body?: Record<string, unknown> }) => {
-      if (cmd === "daemon_local_bridge_work_command" && args?.path) {
-        localCalls.push({ path: args.path, body: args.body })
-        return { ok: true, status: 202, body: { ok: true } }
-      }
-      return undefined
-    })
+    const h = createWorkThreadsHarness([idleThread])
+    const local = mockLocalBridgeCommands(202)
 
     let capturedOnUnauthorized: (() => Promise<boolean>) | undefined
     mocks.apiFetch.mockImplementationOnce(async (_path: string, init?: { onUnauthorized?: () => Promise<boolean> }) => {
@@ -1581,16 +1282,9 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       throw new ApiError("Bad gateway", 502)
     })
 
-    let api!: {
-      send: ReturnType<typeof useSendWorkTurn>["mutateAsync"]
-      stop: ReturnType<typeof useStopWorkThread>["mutateAsync"]
-    }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
-
+    const { api } = h.mountMutations()
     const sent = await act(async () => api.send({ channelId: "ch_wt_1", content: "Stoppable local turn" }))
-    await act(async () => {
-      await Promise.resolve()
-    })
+    await flushMicrotasks(1)
     expect(capturedOnUnauthorized).toBeTypeOf("function")
 
     // P2-4: Stop while localPendingSync -> cloud returns stopped:false + idle -> must NOT finalize live turn
@@ -1602,17 +1296,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
     // Daemon's work:turn_done(interrupted) partial output still renders
     act(() => {
-      handleLocalWorkFrame(
-        {
-          type: "work:turn_done",
-          channelId: "ch_wt_1",
-          turnId: sent.turnId!,
-          status: "interrupted",
-          blocks: [{ kind: "text", text: "Partial interrupted output" }],
-          finalText: "Partial interrupted output",
-        },
-        { queryClient },
-      )
+      emitLocalTurnDone(h.queryClient, { turnId: sent.turnId!, status: "interrupted", text: "Partial interrupted output" })
     })
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toMatchObject({
       status: "interrupted",
@@ -1622,40 +1306,25 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     // P2-3: Invoking onUnauthorized awaits localWorkCancelUnsynced and returns true
     const shouldRedirect = await capturedOnUnauthorized?.()
     expect(shouldRedirect).toBe(true)
-    expect(localCalls).toContainEqual({
+    expect(local.calls).toContainEqual({
       path: "/v1/work/cancel-unsynced",
+      method: "POST",
       body: { machineId: "m_1", channelId: "ch_wt_1", turnId: sent.turnId },
     })
   })
 
   it("keeps unpersisted wt_1 in workPendingTerminalStore across stop without active turnId or stopping wt_2", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const idleThread = makeThread({ status: "idle", activeTurnId: null })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ status: "running", activeTurnId: "wt_1" })],
-    })
-
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_wt_1",
-        turnId: "wt_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Turn 1 pending persistence" }],
-        finalText: "Turn 1 pending persistence",
-      },
-      { queryClient },
-    )
+    const h = createWorkThreadsHarness([makeThread({ status: "running", activeTurnId: "wt_1" })])
+    emitLocalTurnDone(h.queryClient, { turnId: "wt_1", text: "Turn 1 pending persistence" })
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_2", { sessionPhase: "running", localPendingSync: false })
     expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["wt_1"])
 
     mocks.tauriInvoke.mockResolvedValue({ ok: true, status: 200, body: { ok: true } })
     mocks.apiFetch.mockResolvedValue({ stopped: true, thread: idleThread })
 
-    let api!: { stop: ReturnType<typeof useStopWorkThread>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+    const { api } = h.mountMutations()
 
     // Stopping wt_2 clears only wt_2, preserving unpersisted wt_1 in workPendingTerminalStore
     await act(async () => {
@@ -1671,143 +1340,64 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
     expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["wt_1"])
 
-    markWorkThreadTurnPersisted(queryClient, "ch_wt_1", "wt_1")
+    markWorkThreadTurnPersisted(h.queryClient, "ch_wt_1", "wt_1")
     expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
   })
 
   it("does NOT fire a zombie retry POST /send after waitForWorkTurnFinalized on delayed 409 when thread is deleted or Turn 2 is finalized", async () => {
     await primeHealthyBridge("m_1", "u_owner")
+    const setupDelayed409 = async (channelId: string, priorTurnId: string, prompt: string) => {
+      const h = createWorkThreadsHarness([makeThread({ channelId, status: "running", activeTurnId: priorTurnId })])
+      emitLocalTurnDone(h.queryClient, { channelId, turnId: priorTurnId, text: "Prior answer" })
+      mocks.tauriInvoke.mockResolvedValue({ ok: true, status: 202, body: { ok: true } })
+      mocks.apiFetch.mockRejectedValueOnce(new ApiError("Prior turn committing", 409))
+      const { api, view } = h.mountMutations()
+      const sent = await act(async () => api.send({ channelId, content: prompt }))
+      await flushMicrotasks()
+      expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+      return { h, view, sent }
+    }
 
     // Case 1: thread deleted while awaiting waitForWorkTurnFinalized
-    const queryClient1 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient1.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ channelId: "ch_del_409", status: "running", activeTurnId: "wt_prior_1" })],
-    })
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_del_409",
-        turnId: "wt_prior_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Prior answer" }],
-        finalText: "Prior answer",
-      },
-      { queryClient: queryClient1 },
-    )
-    mocks.tauriInvoke.mockResolvedValue({ ok: true, status: 202, body: { ok: true } })
-    mocks.apiFetch.mockRejectedValueOnce(new ApiError("Prior turn committing", 409))
-
-    let api1!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    const view1 = render(withQueryClient(queryClient1, <MutationProbe onReady={(a) => { api1 = a }} />))
-    await act(async () => {
-      await api1.send({ channelId: "ch_del_409", content: "Turn 2 before delete" })
-    })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
-
-    // Deleting the thread resolves waitForWorkTurnFinalized; retry POST /send must NOT fire
+    const c1 = await setupDelayed409("ch_del_409", "wt_prior_1", "Turn 2 before delete")
     act(() => {
-      pruneWorkThreadFromCache(queryClient1, "ch_del_409")
+      pruneWorkThreadFromCache(c1.h.queryClient, "ch_del_409")
     })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await flushMicrotasks(3)
     expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     expect(mocks.toastApiError).not.toHaveBeenCalled()
-    view1.unmount()
+    c1.view.unmount()
 
     // Case 2: Turn 2 itself is finalized before Turn 1 finishes committing
     mocks.apiFetch.mockReset()
-    const queryClient2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient2.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [makeThread({ channelId: "ch_fin_409", status: "running", activeTurnId: "wt_prior_2" })],
-    })
-    handleLocalWorkFrame(
-      {
-        type: "work:turn_done",
-        channelId: "ch_fin_409",
-        turnId: "wt_prior_2",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Prior answer 2" }],
-        finalText: "Prior answer 2",
-      },
-      { queryClient: queryClient2 },
-    )
-    mocks.apiFetch.mockRejectedValueOnce(new ApiError("Prior turn committing", 409))
-
-    let api2!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient2, <MutationProbe onReady={(a) => { api2 = a }} />))
-    const sent2 = await act(async () => api2.send({ channelId: "ch_fin_409", content: "Turn 2 cancelled" }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
-
+    const c2 = await setupDelayed409("ch_fin_409", "wt_prior_2", "Turn 2 cancelled")
     act(() => {
-      clearWorkLiveTurn("ch_fin_409", sent2.turnId!)
-      markWorkThreadTurnPersisted(queryClient2, "ch_fin_409", "wt_prior_2")
+      clearWorkLiveTurn("ch_fin_409", c2.sent.turnId!)
+      markWorkThreadTurnPersisted(c2.h.queryClient, "ch_fin_409", "wt_prior_2")
     })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await flushMicrotasks(3)
     expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     expect(mocks.toastApiError).not.toHaveBeenCalled()
   })
 
   it("ignores snap.terminal when an active non-terminal live turn exists on the same channel, and clears externalSessionId on runtime change", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const idleThread = makeThread({
-      runtime: "codex",
-      externalSessionId: "ext_codex_9",
-      status: "idle",
-      activeTurnId: null,
-    })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
+    const idleThread = makeThread({ runtime: "codex", externalSessionId: "ext_codex_9", status: "idle", activeTurnId: null })
+    const h = createWorkThreadsHarness([idleThread])
 
     // Active non-terminal live turn wt_active_2 must NOT be clobbered by snap.terminal for wt_old_1
     startOptimisticWorkLiveTurn("ch_wt_1", "wt_active_2", { sessionPhase: "running", localPendingSync: true })
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: true,
-      status: 200,
-      body: {
-        ok: true,
-        channelId: "ch_wt_1",
-        live: null,
-        terminal: {
-          type: "work:turn_done",
-          channelId: "ch_wt_1",
-          turnId: "wt_old_1",
-          status: "completed",
-          blocks: [{ kind: "text", text: "Old terminal" }],
-          finalText: "Old terminal",
-        },
-      },
-    }))
-
-    render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe channelId="ch_wt_1" thread={idleThread} machineOnline={true} currentUserId="u_owner" />,
-      ),
-    )
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
+    mockLocalSnapshotOnce("ch_wt_1", null, {
+      type: "work:turn_done",
+      channelId: "ch_wt_1",
+      turnId: "wt_old_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Old terminal" }],
+      finalText: "Old terminal",
     })
+
+    h.renderLiveProbe({ channelId: "ch_wt_1", thread: idleThread, machineOnline: true, currentUserId: "u_owner" })
+    await flushMicrotasks()
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("wt_active_2")
     expect(workStreamStore.state.get("ch_wt_1")?.terminal).toBeUndefined()
 
@@ -1817,38 +1407,25 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
 
     // useUpdateWorkThread preserves externalSessionId on title update, clears it to null on runtime change
-    function UpdateProbe({
-      onReady,
-    }: {
-      onReady: (update: ReturnType<typeof useUpdateWorkThread>["mutateAsync"]) => void
-    }) {
-      const update = useUpdateWorkThread()
-      onReady(update.mutateAsync)
-      return null
-    }
-    let updateThread!: ReturnType<typeof useUpdateWorkThread>["mutateAsync"]
-    render(withQueryClient(queryClient, <UpdateProbe onReady={(u) => { updateThread = u }} />))
+    const { result: updateResult } = renderHook(() => useUpdateWorkThread().mutateAsync, {
+      wrapper: ({ children }) => withQueryClient(h.queryClient, children),
+    })
 
     mocks.apiFetch.mockResolvedValueOnce({
       thread: makeThread({ runtime: "codex", title: "Renamed", status: "idle", activeTurnId: null }),
     })
     await act(async () => {
-      await updateThread({ channelId: "ch_wt_1", title: "Renamed" })
+      await updateResult.current({ channelId: "ch_wt_1", title: "Renamed" })
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
-      "ext_codex_9",
-    )
+    expect(h.getThread()?.externalSessionId).toBe("ext_codex_9")
 
     mocks.apiFetch.mockResolvedValueOnce({
       thread: makeThread({ runtime: "claude", title: "Renamed", status: "idle", activeTurnId: null }),
     })
     await act(async () => {
-      await updateThread({ channelId: "ch_wt_1", runtime: "claude" })
+      await updateResult.current({ channelId: "ch_wt_1", runtime: "claude" })
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
-      runtime: "claude",
-      externalSessionId: null,
-    })
+    expect(h.getThread()).toMatchObject({ runtime: "claude", externalSessionId: null })
 
     // Stale ended codex WS event carrying old externalSessionId must NOT leak onto the switched claude thread
     act(() => {
@@ -1863,59 +1440,29 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
             activeTurnId: "wt_active_2",
           }),
         },
-        { queryClient },
+        { queryClient: h.queryClient },
       )
     })
-    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
-      runtime: "claude",
-      externalSessionId: null,
-    })
+    expect(h.getThread()).toMatchObject({ runtime: "claude", externalSessionId: null })
   })
 
   it("gates cloud /live fetch on !isLocal and falls back to cloud /live only when local snapshot fails", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const localRunningThread = makeThread({
       channelId: "ch_local_ok",
       machineId: "m_1",
       status: "running",
       activeTurnId: "wt_local_ok",
     })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [localRunningThread],
-    })
+    const h = createWorkThreadsHarness([localRunningThread])
 
     // 1. Healthy local snapshot succeeds -> ZERO cloud /live requests
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: true,
-      status: 200,
-      body: {
-        ok: true,
-        channelId: "ch_local_ok",
-        live: {
-          channelId: "ch_local_ok",
-          turnId: "wt_local_ok",
-          runtime: "codex",
-          streamSeq: 2,
-          blocks: [{ kind: "text", text: "Hydrated from local daemon" }],
-          startedAt: "2026-12-12T08:00:00.000Z",
-        },
-        terminal: null,
-      },
-    }))
-
-    const view = render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe
-          channelId="ch_local_ok"
-          thread={localRunningThread}
-          machineOnline={true}
-          currentUserId="u_owner"
-        />,
-      ),
+    mockLocalSnapshotOnce(
+      "ch_local_ok",
+      makeLiveSnapshot({ channelId: "ch_local_ok", turnId: "wt_local_ok", streamSeq: 2, text: "Hydrated from local daemon" }),
     )
+
+    const view = h.renderLiveProbe({ channelId: "ch_local_ok", thread: localRunningThread, machineOnline: true, currentUserId: "u_owner" })
 
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_local_ok")?.blocks).toEqual([
@@ -1931,38 +1478,14 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       status: "running",
       activeTurnId: "wt_local_fail",
     })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [localRunningThread, localFailingThread],
-    })
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: false,
-      status: 500,
-      body: null,
-    }))
+    h.seedThreads([localRunningThread, localFailingThread])
+    mocks.tauriInvoke.mockImplementationOnce(async () => ({ ok: false, status: 500, body: null }))
     mocks.apiFetch.mockResolvedValueOnce({
       thread: localFailingThread,
-      live: {
-        channelId: "ch_local_fail",
-        turnId: "wt_local_fail",
-        runtime: "codex",
-        streamSeq: 1,
-        blocks: [{ kind: "text", text: "Fallback from cloud /live" }],
-        startedAt: "2026-12-12T08:00:00.000Z",
-      } satisfies WorkLiveTurnSnapshot,
+      live: makeLiveSnapshot({ channelId: "ch_local_fail", turnId: "wt_local_fail", streamSeq: 1, text: "Fallback from cloud /live" }),
     })
 
-    view.rerender(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe
-          channelId="ch_local_fail"
-          thread={localFailingThread}
-          machineOnline={true}
-          currentUserId="u_owner"
-        />,
-      ),
-    )
+    view.rerenderProbe({ channelId: "ch_local_fail", thread: localFailingThread, machineOnline: true, currentUserId: "u_owner" })
 
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_local_fail")?.blocks).toEqual([
@@ -1978,43 +1501,30 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
   it("retries cloud /live on Client B when an active turn initially returns live: null and then applies subsequent live WORK_STREAM deltas", async () => {
     vi.useFakeTimers()
     try {
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
       const runningThread = makeThread({
         channelId: "ch_xclient",
         machineId: "m_remote",
         status: "running",
         activeTurnId: "turn_x_1",
       })
-      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-        projects: [],
-        threads: [runningThread],
-      })
+      const h = createWorkThreadsHarness([runningThread])
 
       mocks.apiFetch
         .mockResolvedValueOnce({ thread: runningThread, live: null })
         .mockResolvedValueOnce({
           thread: runningThread,
-          live: {
+          live: makeLiveSnapshot({
             channelId: "ch_xclient",
             turnId: "turn_x_1",
             runtime: "claude",
             streamSeq: 2,
-            blocks: [{ kind: "text", text: "Started on Client A. " }],
-            startedAt: "2026-12-12T08:00:00.000Z",
+            text: "Started on Client A. ",
             sessionPhase: "running",
-          } satisfies WorkLiveTurnSnapshot,
+          }),
         })
 
-      render(
-        withQueryClient(
-          queryClient,
-          <LiveSnapshotProbe channelId="ch_xclient" thread={runningThread} machineOnline={true} />,
-        ),
-      )
-
-      await act(async () => {
-        await Promise.resolve()
-      })
+      h.renderLiveProbe({ channelId: "ch_xclient", thread: runningThread, machineOnline: true })
+      await flushMicrotasks(1)
       expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
 
       await act(async () => {
@@ -2026,13 +1536,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       ])
 
       act(() => {
-        applyWorkStreamEvent({
-          type: "community:work.stream",
-          channelId: "ch_xclient",
-          turnId: "turn_x_1",
-          streamSeq: 3,
-          patch: { op: "text_delta", blockIndex: 0, text: "Continuing live on Client B." },
-        })
+        emitTextDelta("Continuing live on Client B.", { channelId: "ch_xclient", turnId: "turn_x_1", streamSeq: 3 })
       })
       expect(workStreamStore.state.get("ch_xclient")?.blocks).toEqual([
         { kind: "text", text: "Started on Client A. Continuing live on Client B." },
@@ -2044,36 +1548,12 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("re-hydrates local Desktop Client B when another client starts a turn on an already-open idle thread", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const idleThread = makeThread({
-      channelId: "ch_local_x",
-      machineId: "m_1",
-      status: "idle",
-      activeTurnId: null,
-    })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [idleThread],
-    })
+    const idleThread = makeThread({ channelId: "ch_local_x", machineId: "m_1", status: "idle", activeTurnId: null })
+    const h = createWorkThreadsHarness([idleThread])
 
     // Initial mount while idle -> local snapshot is empty
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: true,
-      status: 200,
-      body: { ok: true, channelId: "ch_local_x", live: null, terminal: null },
-    }))
-
-    const view = render(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe
-          channelId="ch_local_x"
-          thread={idleThread}
-          machineOnline={true}
-          currentUserId="u_owner"
-        />,
-      ),
-    )
+    mockLocalSnapshotOnce("ch_local_x", null)
+    const view = h.renderLiveProbe({ channelId: "ch_local_x", thread: idleThread, machineOnline: true, currentUserId: "u_owner" })
 
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_work_command", {
@@ -2084,45 +1564,20 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
 
     // Client A starts turn_remote_2 -> WORK_THREAD_UPDATED flips thread running on Client B
-    const activeThread = makeThread({
-      channelId: "ch_local_x",
-      machineId: "m_1",
-      status: "running",
-      activeTurnId: "turn_remote_2",
-    })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [activeThread],
-    })
-    mocks.tauriInvoke.mockImplementationOnce(async () => ({
-      ok: true,
-      status: 200,
-      body: {
-        ok: true,
+    const activeThread = makeThread({ channelId: "ch_local_x", machineId: "m_1", status: "running", activeTurnId: "turn_remote_2" })
+    h.seedThreads([activeThread])
+    mockLocalSnapshotOnce(
+      "ch_local_x",
+      makeLiveSnapshot({
         channelId: "ch_local_x",
-        live: {
-          channelId: "ch_local_x",
-          turnId: "turn_remote_2",
-          runtime: "codex",
-          streamSeq: 4,
-          blocks: [{ kind: "text", text: "Started on mobile, live on desktop" }],
-          startedAt: "2026-12-12T08:05:00.000Z",
-        },
-        terminal: null,
-      },
-    }))
-
-    view.rerender(
-      withQueryClient(
-        queryClient,
-        <LiveSnapshotProbe
-          channelId="ch_local_x"
-          thread={activeThread}
-          machineOnline={true}
-          currentUserId="u_owner"
-        />,
-      ),
+        turnId: "turn_remote_2",
+        streamSeq: 4,
+        text: "Started on mobile, live on desktop",
+        startedAt: "2026-12-12T08:05:00.000Z",
+      }),
     )
+
+    view.rerenderProbe({ channelId: "ch_local_x", thread: activeThread, machineOnline: true, currentUserId: "u_owner" })
 
     await waitFor(() => {
       expect(workStreamStore.state.get("ch_local_x")?.blocks).toEqual([
@@ -2134,21 +1589,9 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
 
   it("forwards retryMessageId on local-bridge localDispatched mirror without bogus clientNonce and invokes onLocalHardReject on cloud 409", async () => {
     await primeHealthyBridge("m_1", "u_owner")
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const failedThread = makeThread({ status: "failed", activeTurnId: null, lastError: "Timed out" })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [failedThread],
-    })
-
-    const localCalls: Array<{ path?: string; body?: Record<string, unknown> }> = []
-    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string; body?: Record<string, unknown> }) => {
-      if (cmd === "daemon_local_bridge_work_command") {
-        localCalls.push({ path: args?.path, body: args?.body })
-        return { ok: true, status: 202, body: { ok: true } }
-      }
-      return undefined
-    })
+    const h = createWorkThreadsHarness([failedThread])
+    const local = mockLocalBridgeCommands(202)
 
     mocks.apiFetch.mockResolvedValueOnce({
       thread: makeThread({ status: "running", activeTurnId: "wt_local_retry" }),
@@ -2157,9 +1600,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       clearedMessageIds: ["m_err_1"],
     })
 
-    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
-    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
-
+    const { api } = h.mountMutations()
     const res = await act(async () =>
       api.send({
         channelId: "ch_wt_1",
@@ -2170,8 +1611,8 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       }),
     )
     expect(res.localDispatched).toBe(true)
-    expect(localCalls[0]?.path).toBe("/v1/work/send")
-    expect(localCalls[0]?.body).toMatchObject({
+    expect(local.calls[0]?.path).toBe("/v1/work/send")
+    expect(local.calls[0]?.body).toMatchObject({
       channelId: "ch_wt_1",
       prompt: "Retry me",
       clientNonce: "cn_orig_1",
@@ -2192,10 +1633,7 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     // Hard 409 cloud rejection on retry invokes onLocalHardReject callback
     mocks.apiFetch.mockRejectedValueOnce(new ApiError("Only failed work turns can be retried", 409))
     const onLocalHardReject = vi.fn()
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
-      projects: [],
-      threads: [failedThread],
-    })
+    h.seedThreads([failedThread])
     await act(async () =>
       api.send({
         channelId: "ch_wt_1",

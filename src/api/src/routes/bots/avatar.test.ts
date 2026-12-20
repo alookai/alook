@@ -1,10 +1,10 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
+import { makeFakeR2Bucket, makeSignedSessionCookie } from "../route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockGetLiveBotAvatar = vi.fn()
@@ -67,58 +67,8 @@ import { app } from "../../app"
 
 const SECRET = "bots-avatar-test-secret"
 
-function makeCookie(token = "tok_avatar"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeBucket() {
-  const objects = new Map<string, { bytes: Uint8Array; contentType: string; etag: string }>()
-  return {
-    objects,
-    bucket: {
-      put: vi.fn(async (key: string, value: File | ArrayBuffer | Uint8Array, opts?: { httpMetadata?: { contentType?: string } }) => {
-        const bytes =
-          value instanceof Uint8Array
-            ? value
-            : value instanceof ArrayBuffer
-              ? new Uint8Array(value)
-              : new Uint8Array(await value.arrayBuffer())
-        objects.set(key, {
-          bytes,
-          contentType: opts?.httpMetadata?.contentType ?? "image/png",
-          etag: `"etag-${key}"`,
-        })
-      }),
-      head: vi.fn(async (key: string) => {
-        const found = objects.get(key)
-        return found ? { httpEtag: found.etag, httpMetadata: { contentType: found.contentType } } : null
-      }),
-      get: vi.fn(async (key: string, opts?: { onlyIf?: Headers }) => {
-        const found = objects.get(key)
-        if (!found) return null
-        const inm = opts?.onlyIf?.get("if-none-match")
-        if (inm && inm === found.etag) {
-          return { httpEtag: found.etag, httpMetadata: { contentType: found.contentType } }
-        }
-        return {
-          httpEtag: found.etag,
-          httpMetadata: { contentType: found.contentType },
-          body: new ReadableStream({
-            start(controller) {
-              controller.enqueue(found.bytes)
-              controller.close()
-            },
-          }),
-          arrayBuffer: async () => found.bytes.buffer.slice(found.bytes.byteOffset, found.bytes.byteOffset + found.bytes.byteLength),
-        }
-      }),
-      delete: vi.fn(async (key: string | string[]) => {
-        for (const k of Array.isArray(key) ? key : [key]) objects.delete(k)
-      }),
-    } as unknown as R2Bucket,
-  }
-}
+const makeCookie = (token = "tok_avatar") => makeSignedSessionCookie(SECRET, token)
+const makeBucket = () => makeFakeR2Bucket()
 
 describe("community bots avatar routes", () => {
   beforeEach(() => {

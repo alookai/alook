@@ -891,6 +891,17 @@ export type AgentWakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
  * decides whether to spawn a fresh process, notify an already-running one, or
  * coalesce the notice for the next turn (see `AgentProcessManager`).
  */
+interface BotLifecycleProfileFields {
+  botId: AgentId;
+  name: string;
+  /** 4-digit tag (`computeDiscriminator`) — pairs with `name` for the bot's global handle. */
+  discriminator: string;
+  description?: string;
+  /** The owning user's name + discriminator — pairs into the owner's global handle. Required — see BotAddedFrame. */
+  ownerName: string;
+  ownerDiscriminator: string;
+}
+
 export type HostCommand =
   | { type: "machine:heartbeat"; nonce: string }
   | RuntimeModelDiscoveryCommand
@@ -979,28 +990,7 @@ export type HostCommand =
   // the specific machine's daemon connection via the WS DO. On the daemon,
   // these mutate the in-memory `botsById` cache and trigger `manager.stop`
   // when a running bot's config changes.
-  | {
-    type: "bot:added";
-    botId: AgentId;
-    name: string;
-    /** 4-digit tag (`computeDiscriminator`) — pairs with `name` for the bot's global handle. */
-    discriminator: string;
-    description?: string;
-    /** The owning user's name + discriminator — pairs into the owner's global handle. Required — see BotAddedFrame. */
-    ownerName: string;
-    ownerDiscriminator: string;
-  }
-  | {
-    type: "bot:updated";
-    botId: AgentId;
-    name: string;
-    /** 4-digit tag (`computeDiscriminator`) — pairs with `name` for the bot's global handle. */
-    discriminator: string;
-    description?: string;
-    /** The owning user's name + discriminator — pairs into the owner's global handle. Required — see BotUpdatedFrame. */
-    ownerName: string;
-    ownerDiscriminator: string;
-  }
+  | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
   | DiagnosticCollectCommand | RemoteClonesHostCommand;
 

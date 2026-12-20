@@ -1,11 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  createRouterTestContext,
-  loadRouter,
-  getSharedMocks,
-  type RouterHandler,
-  type RouterTestContext,
-} from "./test-harness"
+import { describe, expect, it, vi } from "vitest"
+import { getRouterSharedMocks, useRouterSuite } from "./test-harness"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import { FANOUT_STUB_FETCH_TIMEOUT_MS } from "../stub-fetch"
 import {
@@ -18,13 +12,7 @@ import {
 } from "@alook/shared"
 import { communityWsEventFixtures } from "../../../shared/test/community-ws-events.fixtures"
 
-const sharedMocks = getSharedMocks()
-const loggerMocks = {
-  child: sharedMocks.loggerChild,
-  debug: sharedMocks.loggerDebug,
-  info: sharedMocks.loggerInfo,
-  warn: sharedMocks.loggerWarn,
-}
+const { loggerMocks } = getRouterSharedMocks()
 
 function makeBulkRequest(body: string): Request {
   return new Request("http://localhost/broadcast/users", {
@@ -73,41 +61,17 @@ function worstEscapingTarget(index: number) {
 }
 
 describe("ws-do router", () => {
-  let handler: RouterHandler
-  let doMock: RouterTestContext["doMock"]
-  let rateLimitMock: RouterTestContext["rateLimitMock"]
-  let env: RouterTestContext["env"]
-
-  beforeEach(async () => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    const context = createRouterTestContext()
-    doMock = context.doMock
-    rateLimitMock = context.rateLimitMock
-    env = context.env
-    handler = await loadRouter()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.restoreAllMocks()
-    vi.clearAllMocks()
-    vi.resetModules()
-    doMock = undefined as unknown as RouterTestContext["doMock"]
-    rateLimitMock = undefined as unknown as RouterTestContext["rateLimitMock"]
-    env = undefined as unknown as RouterTestContext["env"]
-    handler = undefined as unknown as RouterHandler
-  })
+  const suite = useRouterSuite()
 
   describe("broadcast route", () => {
     it("does not route retired daemon broadcasts", async () => {
-      const res = await handler.fetch(new Request("http://localhost/broadcast/daemon/retired", { method: "POST", body: "{}" }), env as any)
+      const res = await suite.handler.fetch(new Request("http://localhost/broadcast/daemon/retired", { method: "POST", body: "{}" }), suite.env as any)
       expect(res.status).toBe(405)
-      expect(doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
     })
 
     it("forwards POST /broadcast/user/:userId with a router-owned target marker", async () => {
-      doMock.stubFetch.mockResolvedValue(new Response("ok"))
+      suite.doMock.stubFetch.mockResolvedValue(new Response("ok"))
       const body = JSON.stringify({ type: "runtime.status", daemonId: "d1", workspaceId: "w1", status: "online" })
       const req = new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
@@ -115,12 +79,12 @@ describe("ws-do router", () => {
         body,
       })
 
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
-      expect(doMock.idFromName).toHaveBeenCalledWith("user:user-123")
-      expect(doMock.get).toHaveBeenCalledWith("mock-do-id")
-      expect(doMock.stubFetch).toHaveBeenCalled()
-      const stubReq = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:user-123")
+      expect(suite.doMock.get).toHaveBeenCalledWith("mock-do-id")
+      expect(suite.doMock.stubFetch).toHaveBeenCalled()
+      const stubReq = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(stubReq.url).toBe("http://internal/broadcast")
       expect(stubReq.method).toBe("POST")
       expect(stubReq.headers.get(INTERNAL_USER_TARGET_HEADER)).toBe("user-123")
@@ -129,16 +93,16 @@ describe("ws-do router", () => {
     })
 
     it("keeps the generic user door byte-transparent regardless of a spoofed family header", async () => {
-      doMock.stubFetch.mockResolvedValue(new Response("ok"))
+      suite.doMock.stubFetch.mockResolvedValue(new Response("ok"))
       const body = JSON.stringify({ type: "community:unknown", secret: "generic-legacy-byte-contract" })
-      const res = await handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
+      const res = await suite.handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
         headers: { "x-alook-ws-message-type": "community" },
         body,
-      }), env as any)
+      }), suite.env as any)
 
       expect(res.status).toBe(200)
-      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/broadcast")
       expect(await internal.text()).toBe(body)
     })
@@ -146,17 +110,17 @@ describe("ws-do router", () => {
     it.each(["€€/space value", ".", "..", "%2E"])(
       "validates and forwards framed strict community target %j without URL dot normalization",
       async (target) => {
-      doMock.stubFetch.mockImplementation(async () => Response.json({ sent: 1 }))
+      suite.doMock.stubFetch.mockImplementation(async () => Response.json({ sent: 1 }))
       const req = new Request(
         `http://localhost/broadcast/community/user/${encodeCommunityUserTargetPathSegment(target)}`,
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
       )
 
-      const res = await handler.fetch(req, env as any)
+      const res = await suite.handler.fetch(req, suite.env as any)
 
       expect(res.status).toBe(200)
-      expect(doMock.idFromName).toHaveBeenCalledWith(`user:${target}`)
-      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith(`user:${target}`)
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/community-broadcast")
       expect(internal.headers.get(INTERNAL_USER_TARGET_HEADER)).toBe(encodeURIComponent(target))
       await expect(internal.json()).resolves.toEqual(communityPresenceEvent)
@@ -168,40 +132,40 @@ describe("ws-do router", () => {
       ["removed version field", { ...communityPresenceEvent, contractVersion: 1 }],
       ["extra event field", { ...communityPresenceEvent, secret: "nope" }],
     ])("rejects a %s before Durable Object access", async (_label, event) => {
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(event) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(400)
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("canonicalizes a current event before Durable Object access", async () => {
-      doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
-      const res = await handler.fetch(new Request(
+      suite.doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(200)
-      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       await expect(internal.json()).resolves.toEqual(communityPresenceEvent)
     })
 
     it("rejects malformed target escapes and generic bodies on the strict route", async () => {
-      const malformedTarget = await handler.fetch(new Request(
+      const malformedTarget = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:%zz",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(communityPresenceEvent) },
-      ), env as any)
-      const spoofedGeneric = await handler.fetch(new Request(
+      ), suite.env as any)
+      const spoofedGeneric = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
           method: "POST",
           headers: { "x-alook-ws-message-type": "generic", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           body: JSON.stringify({ type: "task.updated", taskId: "t1", schemaVersion: BUSINESS_SCHEMA_VERSION }),
         },
-      ), env as any)
+      ), suite.env as any)
 
       expect(malformedTarget.status).toBe(400)
       await expect(malformedTarget.json()).resolves.toEqual({
@@ -213,22 +177,22 @@ describe("ws-do router", () => {
         error: "Invalid community browser event",
         reason: "wrong-family",
       })
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("rejects an oversized strict community frame before Durable Object access", async () => {
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: "x".repeat(65_537) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(400)
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("validates, dedupes, and forwards strict community bulk broadcasts", async () => {
-      doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
-      const res = await handler.fetch(new Request(
+      suite.doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
@@ -238,11 +202,11 @@ describe("ws-do router", () => {
             message: communityPresenceEvent,
           }),
         },
-      ), env as any)
+      ), suite.env as any)
 
       await expect(res.json()).resolves.toEqual({ sent: 1 })
-      expect(doMock.idFromName).toHaveBeenCalledWith("user:u2")
-      const internal = doMock.stubFetch.mock.calls[0][0] as Request
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:u2")
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/community-broadcast")
       await expect(internal.json()).resolves.toEqual(communityPresenceEvent)
     })
@@ -255,20 +219,20 @@ describe("ws-do router", () => {
         method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
         body: JSON.stringify({ userIds: ["viewer"], message }),
       })
-      const refused = await handler.fetch(request(encoded.event), env as any)
+      const refused = await suite.handler.fetch(request(encoded.event), suite.env as any)
       expect(refused.status).toBe(400)
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
-      doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
-      const accepted = await handler.fetch(request(encoded.envelope), env as any)
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
+      suite.doMock.stubFetch.mockResolvedValue(Response.json({ sent: 1 }))
+      const accepted = await suite.handler.fetch(request(encoded.envelope), suite.env as any)
       expect(accepted.status).toBe(200)
-      expect(doMock.idFromName).toHaveBeenCalledWith("user:viewer")
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
-      await expect((doMock.stubFetch.mock.calls[0][0] as Request).json()).resolves.toEqual(encoded.envelope)
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:viewer")
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(1)
+      await expect((suite.doMock.stubFetch.mock.calls[0][0] as Request).json()).resolves.toEqual(encoded.envelope)
     })
 
     it("accepts a worst-case 400-target strict bulk body", async () => {
-      doMock.stubFetch.mockImplementation(async () => Response.json({ sent: 1 }))
+      suite.doMock.stubFetch.mockImplementation(async () => Response.json({ sent: 1 }))
       const body = JSON.stringify({
         userIds: Array.from({ length: 400 }, (_, index) => worstEscapingTarget(index)),
         message: maximumAuditEnvelope(),
@@ -276,14 +240,14 @@ describe("ws-do router", () => {
       })
       expect(utf8ByteLength(body)).toBeLessThanOrEqual(COMMUNITY_BULK_BODY_MAX_BYTES)
 
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 400 })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(400)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(400)
     })
 
     it.each([
@@ -291,13 +255,13 @@ describe("ws-do router", () => {
       ["oversized target", { userIds: ["x".repeat(129)], message: communityPresenceEvent }],
       ["extra outer field", { userIds: ["u1"], message: communityPresenceEvent, extra: true }],
     ])("rejects strict community bulk with %s", async (_label, body) => {
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(400)
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -306,19 +270,19 @@ describe("ws-do router", () => {
       ["unpaired high surrogate exclusion", { userIds: ["u1"], excludeUserId: "\ud800", message: communityPresenceEvent }],
       ["unpaired low surrogate exclusion", { userIds: ["u1"], excludeUserId: "\udfff", message: communityPresenceEvent }],
     ])("rejects %s as invalid-target before namespace access", async (_label, body) => {
-      const res = await handler.fetch(new Request(
+      const res = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/users",
         { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, method: "POST", body: JSON.stringify(body) },
-      ), env as any)
+      ), suite.env as any)
 
       expect(res.status).toBe(400)
       await expect(res.json()).resolves.toEqual({
         error: "Invalid community browser event",
         reason: "invalid-target",
       })
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.get).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.get).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -339,49 +303,49 @@ describe("ws-do router", () => {
       ["empty exclusion", JSON.stringify({ userIds: [], message: { type: "event" }, excludeUserId: "" })],
       ["non-string exclusion", JSON.stringify({ userIds: [], message: { type: "event" }, excludeUserId: 1 })],
     ])("rejects %s before Durable Object access", async (_label, body) => {
-      const res = await handler.fetch(makeBulkRequest(body), env as any)
+      const res = await suite.handler.fetch(makeBulkRequest(body), suite.env as any)
 
       expect(res.status).toBe(400)
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.get).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.get).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("rejects 401 raw duplicate ids before dedupe or Durable Object access", async () => {
-      const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: Array.from({ length: 401 }, () => "duplicate"),
         message: { type: "event" },
-      })), env as any)
+      })), suite.env as any)
 
       expect(res.status).toBe(400)
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("accepts exactly 400 raw ids", async () => {
-      doMock.stubFetch.mockImplementation(async () =>
+      suite.doMock.stubFetch.mockImplementation(async () =>
         new Response(JSON.stringify({ sent: 1 }), { status: 200 }),
       )
-      const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: Array.from({ length: 400 }, (_, index) => `u${index}`),
         message: { type: "event" },
-      })), env as any)
+      })), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 400 })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(400)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(400)
     })
 
     it("returns sent zero for an empty target list without namespace access", async () => {
-      const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: [],
         message: { type: "event" },
-      })), env as any)
+      })), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 0 })
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
       expect(loggerMocks.info).toHaveBeenCalledWith(
         "bulk user broadcast complete",
         expect.objectContaining({
@@ -405,20 +369,20 @@ describe("ws-do router", () => {
     })
 
     it("returns sent zero when exclusion removes the only unique target", async () => {
-      const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: ["u1", "u1"],
         message: { type: "event" },
         excludeUserId: "u1",
-      })), env as any)
+      })), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 0 })
-      expect(doMock.idFromName).not.toHaveBeenCalled()
-      expect(doMock.stubFetch).not.toHaveBeenCalled()
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("dedupes in first-seen order, excludes afterward, serializes once, and creates fresh requests", async () => {
-      doMock.stubFetch.mockImplementation(async () =>
+      suite.doMock.stubFetch.mockImplementation(async () =>
         new Response(JSON.stringify({ sent: 1 }), { status: 200 }),
       )
       const request = makeBulkRequest(JSON.stringify({
@@ -428,7 +392,7 @@ describe("ws-do router", () => {
       }))
       const stringify = vi.spyOn(JSON, "stringify")
 
-      const res = await handler.fetch(request, env as any)
+      const res = await suite.handler.fetch(request, suite.env as any)
       const messageStringifyCount = stringify.mock.calls.filter(([value]) => (
         typeof value === "object" && value !== null && !Array.isArray(value)
         && (value as Record<string, unknown>).type === "event"
@@ -436,10 +400,10 @@ describe("ws-do router", () => {
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 2 })
-      expect(doMock.idFromName.mock.calls.map(([name]) => name)).toEqual(["user:u2", "user:u3"])
-      expect(doMock.get).toHaveBeenCalledTimes(2)
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
-      const internalRequests = doMock.stubFetch.mock.calls.map(([internal]) => internal as Request)
+      expect(suite.doMock.idFromName.mock.calls.map(([name]) => name)).toEqual(["user:u2", "user:u3"])
+      expect(suite.doMock.get).toHaveBeenCalledTimes(2)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
+      const internalRequests = suite.doMock.stubFetch.mock.calls.map(([internal]) => internal as Request)
       expect(new Set(internalRequests).size).toBe(2)
       expect(internalRequests.map((internal) => internal.url)).toEqual([
         "http://internal/broadcast",
@@ -470,7 +434,7 @@ describe("ws-do router", () => {
         let completed = 0
         let maximum = 0
         const startedAfterCompleted: number[] = []
-        doMock.stubFetch.mockImplementation(async () => {
+        suite.doMock.stubFetch.mockImplementation(async () => {
           startedAfterCompleted.push(completed)
           active += 1
           maximum = Math.max(maximum, active)
@@ -481,10 +445,10 @@ describe("ws-do router", () => {
         })
         const userIds = Array.from({ length: targetCount }, (_, index) => `u${index}`)
 
-        const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+        const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
           userIds,
           message: { type: "event" },
-        })), env as any)
+        })), suite.env as any)
 
         await expect(res.json()).resolves.toEqual({ sent: targetCount })
         expect(maximum).toBe(Math.min(targetCount, 40))
@@ -508,8 +472,8 @@ describe("ws-do router", () => {
     )
 
     it("continues after every failure shape and aggregates authenticated-tab sent counts", async () => {
-      doMock.stubFetch.mockImplementation(async () => {
-        const index = doMock.stubFetch.mock.calls.length - 1
+      suite.doMock.stubFetch.mockImplementation(async () => {
+        const index = suite.doMock.stubFetch.mock.calls.length - 1
         if (index === 0) throw new Error("stub down")
         if (index === 1) return new Response("no", { status: 503 })
         if (index === 2) return new Response("not-json", { status: 200 })
@@ -518,14 +482,14 @@ describe("ws-do router", () => {
         return new Response(JSON.stringify({ sent: 3 }), { status: 200 })
       })
 
-      const res = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const res = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: ["throws", "non-ok", "bad-json", "bad-sent", "good-two", "good-three"],
         message: { type: "event" },
-      })), env as any)
+      })), suite.env as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ sent: 5 })
-      expect(doMock.stubFetch).toHaveBeenCalledTimes(6)
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(6)
       expect(loggerMocks.warn.mock.calls.map(([, fields]) => (
         fields as { failureKind?: string }
       ).failureKind)).toEqual(["throw", "non-ok", "invalid-json", "invalid-sent"])
@@ -557,13 +521,13 @@ describe("ws-do router", () => {
     })
 
     it("rejects bulk broadcasts above 400 users and delivers distinct per-user envelopes via /broadcast/community/deliveries", async () => {
-      const overLimitRaw = await handler.fetch(makeBulkRequest(JSON.stringify({
+      const overLimitRaw = await suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: Array.from({ length: 401 }, (_, i) => `u-${i}`),
         message: { type: "test" },
-      })), env as any)
+      })), suite.env as any)
       expect(overLimitRaw.status).toBe(400)
 
-      const overLimitCommunity = await handler.fetch(new Request("http://localhost/broadcast/community/users", {
+      const overLimitCommunity = await suite.handler.fetch(new Request("http://localhost/broadcast/community/users", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -573,11 +537,11 @@ describe("ws-do router", () => {
           userIds: Array.from({ length: 401 }, (_, i) => `u-${i}`),
           message: communityPresenceEvent,
         }),
-      }), env as any)
+      }), suite.env as any)
       expect(overLimitCommunity.status).toBe(400)
 
       const deliveredBodies: Array<{ target: string | null; body: Record<string, unknown> }> = []
-      doMock.stubFetch.mockImplementation(async (req: Request) => {
+      suite.doMock.stubFetch.mockImplementation(async (req: Request) => {
         deliveredBodies.push({
           target: req.headers.get(INTERNAL_USER_TARGET_HEADER),
           body: await req.json() as Record<string, unknown>,
@@ -594,14 +558,14 @@ describe("ws-do router", () => {
         if (!encoded.ok) throw new Error(encoded.reason)
         return { userId: `u-${i}`, event: encoded.envelope }
       })
-      const deliveriesRes = await handler.fetch(new Request("http://localhost/broadcast/community/deliveries", {
+      const deliveriesRes = await suite.handler.fetch(new Request("http://localhost/broadcast/community/deliveries", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
         },
         body: JSON.stringify({ deliveries }),
-      }), env as any)
+      }), suite.env as any)
       expect(deliveriesRes.status).toBe(200)
       await expect(deliveriesRes.json()).resolves.toEqual({ sent: 10 })
       expect(deliveredBodies).toHaveLength(10)
@@ -610,11 +574,11 @@ describe("ws-do router", () => {
     })
 
     it("returns 503 and logs warn when POST /broadcast/user/:userId encounters a DO disconnect", async () => {
-      doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
-      const res = await handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
+      suite.doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const res = await suite.handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
         body: JSON.stringify({ type: "runtime.status" }),
-      }), env as any)
+      }), suite.env as any)
 
       expect(res.status).toBe(503)
       expect(loggerMocks.warn).toHaveBeenCalledWith("user_broadcast_failed", {
@@ -626,15 +590,15 @@ describe("ws-do router", () => {
     it("returns 503 and aborts when POST /broadcast/user/:userId stalls past the fanout timeout", async () => {
       vi.useFakeTimers()
       let seenSignal: AbortSignal | undefined
-      doMock.stubFetch.mockImplementation((request: Request) => {
+      suite.doMock.stubFetch.mockImplementation((request: Request) => {
         seenSignal = request.signal
         return new Promise<Response>(() => {})
       })
 
-      const resPromise = handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
+      const resPromise = suite.handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
         method: "POST",
         body: JSON.stringify({ type: "runtime.status" }),
-      }), env as any)
+      }), suite.env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
       const res = await resPromise
 
@@ -647,15 +611,15 @@ describe("ws-do router", () => {
     })
 
     it("returns 503 and logs warn when POST /broadcast/community/user/:target disconnects or stalls", async () => {
-      doMock.stubFetch.mockRejectedValueOnce(new Error("Network connection lost."))
-      const disconnectRes = await handler.fetch(new Request(
+      suite.doMock.stubFetch.mockRejectedValueOnce(new Error("Network connection lost."))
+      const disconnectRes = await suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
           headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
           body: JSON.stringify(communityPresenceEvent),
         },
-      ), env as any)
+      ), suite.env as any)
 
       expect(disconnectRes.status).toBe(503)
       expect(loggerMocks.warn).toHaveBeenCalledWith("community_user_broadcast_failed", {
@@ -665,18 +629,18 @@ describe("ws-do router", () => {
 
       vi.useFakeTimers()
       let seenSignal: AbortSignal | undefined
-      doMock.stubFetch.mockImplementationOnce((request: Request) => {
+      suite.doMock.stubFetch.mockImplementationOnce((request: Request) => {
         seenSignal = request.signal
         return new Promise<Response>(() => {})
       })
-      const stallPromise = handler.fetch(new Request(
+      const stallPromise = suite.handler.fetch(new Request(
         "http://localhost/broadcast/community/user/u:user-1",
         {
           headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
           method: "POST",
           body: JSON.stringify(communityPresenceEvent),
         },
-      ), env as any)
+      ), suite.env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
       const stallRes = await stallPromise
 
@@ -691,7 +655,7 @@ describe("ws-do router", () => {
     it("bounds stalled targets and isolates disconnects in /broadcast/users", async () => {
       vi.useFakeTimers()
       let stalledSignal: AbortSignal | undefined
-      doMock.stubFetch.mockImplementation((request: Request) => {
+      suite.doMock.stubFetch.mockImplementation((request: Request) => {
         const target = request.headers.get(INTERNAL_USER_TARGET_HEADER)
         if (target === "stalled") {
           stalledSignal = request.signal
@@ -703,10 +667,10 @@ describe("ws-do router", () => {
         return Promise.resolve(Response.json({ sent: 2 }))
       })
 
-      const resPromise = handler.fetch(makeBulkRequest(JSON.stringify({
+      const resPromise = suite.handler.fetch(makeBulkRequest(JSON.stringify({
         userIds: ["stalled", "disconnected", "healthy"],
         message: { type: "event" },
-      })), env as any)
+      })), suite.env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
       const res = await resPromise
 
@@ -726,7 +690,7 @@ describe("ws-do router", () => {
     it("bounds stalled targets and isolates disconnects in community bulk broadcasts", async () => {
       vi.useFakeTimers()
       const stalledSignals: AbortSignal[] = []
-      doMock.stubFetch.mockImplementation((request: Request) => {
+      suite.doMock.stubFetch.mockImplementation((request: Request) => {
         const target = request.headers.get(INTERNAL_USER_TARGET_HEADER)
         if (target === "u-stalled") {
           stalledSignals.push(request.signal)
@@ -738,7 +702,7 @@ describe("ws-do router", () => {
         return Promise.resolve(Response.json({ sent: 1 }))
       })
 
-      const usersPromise = handler.fetch(new Request("http://localhost/broadcast/community/users", {
+      const usersPromise = suite.handler.fetch(new Request("http://localhost/broadcast/community/users", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -748,7 +712,7 @@ describe("ws-do router", () => {
           userIds: ["u-stalled", "u-disconnect", "u-ok"],
           message: communityPresenceEvent,
         }),
-      }), env as any)
+      }), suite.env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
       const usersRes = await usersPromise
 
@@ -762,7 +726,7 @@ describe("ws-do router", () => {
         inboxChanged: true,
       })
       if (!encoded.ok) throw new Error(encoded.reason)
-      const deliveriesPromise = handler.fetch(new Request("http://localhost/broadcast/community/deliveries", {
+      const deliveriesPromise = suite.handler.fetch(new Request("http://localhost/broadcast/community/deliveries", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -775,7 +739,7 @@ describe("ws-do router", () => {
             { userId: "u-ok", event: encoded.envelope },
           ],
         }),
-      }), env as any)
+      }), suite.env as any)
       await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
       const deliveriesRes = await deliveriesPromise
 

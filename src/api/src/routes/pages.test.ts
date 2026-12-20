@@ -1,9 +1,9 @@
-import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { OPEN_ARTIFACT_FRAME_ALLOW } from "@alook/shared/public-share-constants"
 import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeFakeR2Bucket, makeHumanSession, makeSignedSessionCookie } from "./route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockResolveBotActor = vi.fn()
@@ -72,92 +72,8 @@ import { resolveDocAccess } from "@alook/shared/doc-storage"
 const SECRET = "pages-test-secret"
 const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"
 
-function humanCookie(token = "tok_pg"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-function makeFakeR2(): R2Bucket {
-  const store = new Map<string, { bytes: Uint8Array; etag: string; contentType: string; customMetadata?: Record<string, string> }>()
-  return {
-    async put(
-      key: string,
-      value: ArrayBuffer | Uint8Array | string,
-      opts?: {
-        httpMetadata?: { contentType?: string }
-        customMetadata?: Record<string, string>
-        onlyIf?: { etagMatches?: string }
-      },
-    ) {
-      if (opts?.onlyIf?.etagMatches) {
-        const existing = store.get(key)
-        if (!existing || existing.etag !== opts.onlyIf.etagMatches) {
-          return null
-        }
-      }
-      const bytes = typeof value === "string"
-        ? new TextEncoder().encode(value)
-        : value instanceof Uint8Array
-          ? value
-          : new Uint8Array(value)
-      const etag = `etag_${key}_${bytes.byteLength}`
-      store.set(key, {
-        bytes,
-        etag,
-        contentType: opts?.httpMetadata?.contentType ?? "application/octet-stream",
-        customMetadata: opts?.customMetadata,
-      })
-      return { key, etag, httpEtag: `"${etag}"`, size: bytes.byteLength }
-    },
-    async head(key: string) {
-      const entry = store.get(key)
-      if (!entry) return null
-      return {
-        key,
-        etag: entry.etag,
-        httpEtag: `"${entry.etag}"`,
-        size: entry.bytes.byteLength,
-        customMetadata: entry.customMetadata,
-      }
-    },
-    async get(key: string, opts?: { onlyIf?: { etagDoesNotMatch?: string } }) {
-      const entry = store.get(key)
-      if (!entry) return null
-      const httpEtag = `"${entry.etag}"`
-      if (opts?.onlyIf?.etagDoesNotMatch && opts.onlyIf.etagDoesNotMatch.replace(/^W\//, "") === httpEtag) {
-        return { key, etag: entry.etag, httpEtag, size: entry.bytes.byteLength }
-      }
-      return {
-        key,
-        etag: entry.etag,
-        httpEtag,
-        size: entry.bytes.byteLength,
-        httpMetadata: { contentType: entry.contentType },
-        customMetadata: entry.customMetadata,
-        body: new ReadableStream({
-          start(ctrl) {
-            ctrl.enqueue(entry.bytes)
-            ctrl.close()
-          },
-        }),
-        async text() {
-          return new TextDecoder().decode(entry.bytes)
-        },
-        async arrayBuffer() {
-          return entry.bytes.slice().buffer
-        },
-      }
-    },
-    async delete(key: string | string[]) {
-      for (const k of Array.isArray(key) ? key : [key]) store.delete(k)
-    },
-    async list(opts?: { prefix?: string }) {
-      const prefix = opts?.prefix ?? ""
-      const objects = [...store.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key }))
-      return { objects, truncated: false }
-    },
-  } as unknown as R2Bucket
-}
+const humanCookie = (token = "tok_pg") => makeSignedSessionCookie(SECRET, token)
+const makeFakeR2 = (): R2Bucket => makeFakeR2Bucket().bucket
 
 describe("pages & public-pages routes", () => {
   let env: ApiEnv
@@ -165,14 +81,9 @@ describe("pages & public-pages routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "owner_1",
-      email: "owner@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "owner_1", email: "owner@example.test" }),
+    )
     env = {
       DB: {} as D1Database,
       COMMUNITY_MEDIA: makeFakeR2(),
