@@ -91,8 +91,7 @@ export const INBOX_TOGGLE_FLOOR_BUDGET = {
   maxLoadErrors: 0,
   maxSkeletonFlashes: 0,
   maxAttentionRequestsOnCachedReopen: 0,
-  // 1-line switch: flip to `true` after PR #2378 lands to enforce 0 `/messages` waterfall on Inbox reopen.
-  forbidMessagesWaterfall: false,
+  forbidMessagesWaterfall: true,
 }
 
 export const LEAK_PROBE_STEADY_BUDGET = {

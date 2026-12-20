@@ -426,9 +426,44 @@ export async function runChannelInteractionProbes({
           await settleFrames(page, 2)
         }
       }
-      await inboxBtn.click()
-      await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-      await settleFrames(page, 2)
+      let warmInboxInFlight = 0
+      let resolveWarmInboxIdle = null
+      const isWarmInboxReq = req => {
+        if (req.method() !== 'GET') return false
+        try {
+          const { pathname } = new URL(req.url())
+          return pathname === '/api/community/users/me/attention' || /^\/api\/community\/channels\/[^/]+\/messages$/.test(pathname)
+        } catch { return false }
+      }
+      const onWarmInboxReq = req => {
+        if (isWarmInboxReq(req)) warmInboxInFlight += 1
+      }
+      const onWarmInboxDone = req => {
+        if (!isWarmInboxReq(req)) return
+        warmInboxInFlight = Math.max(0, warmInboxInFlight - 1)
+        if (warmInboxInFlight === 0 && resolveWarmInboxIdle) resolveWarmInboxIdle()
+      }
+      page.on('request', onWarmInboxReq)
+      page.on('requestfinished', onWarmInboxDone)
+      page.on('requestfailed', onWarmInboxDone)
+      try {
+        await inboxBtn.click()
+        await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+        await settleFrames(page, 2)
+        await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+        if (warmInboxInFlight > 0) {
+          await Promise.race([
+            new Promise(r => { resolveWarmInboxIdle = r }),
+            page.waitForTimeout(5000),
+          ])
+        }
+        await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+        await settleFrames(page, 2)
+      } finally {
+        page.off('request', onWarmInboxReq)
+        page.off('requestfinished', onWarmInboxDone)
+        page.off('requestfailed', onWarmInboxDone)
+      }
       await ensureInboxClosed()
 
       let latestInboxFloor = null

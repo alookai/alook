@@ -281,12 +281,12 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
     'runtime-composer-mention-network-fetch',
   ])
 
-  assert.equal(INBOX_TOGGLE_FLOOR_BUDGET.forbidMessagesWaterfall, false)
+  assert.equal(INBOX_TOGGLE_FLOOR_BUDGET.forbidMessagesWaterfall, true)
   const inboxClean = analyzeInboxToggleFloor({
     loadErrorCount: 0,
     skeletonCount: 0,
     attentionRequests: [],
-    messageRequests: ['/api/community/channels/ch1/messages'],
+    messageRequests: [],
   })
   assert.equal(inboxClean.hazards.length, 0)
   const inboxBad = analyzeInboxToggleFloor({
@@ -294,7 +294,6 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
     skeletonCount: 1,
     attentionRequests: ['/api/community/users/me/attention'],
     messageRequests: ['/api/community/channels/ch1/messages'],
-    budget: { ...INBOX_TOGGLE_FLOOR_BUDGET, forbidMessagesWaterfall: true },
   })
   assert.deepEqual(inboxBad.hazards.map(h => h.ruleId), [
     'runtime-inbox-load-error-flash',
