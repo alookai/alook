@@ -34,6 +34,11 @@ import {
   listUnreadMentions,
 } from "./mention"
 import { listActionableIncomingRequests } from "./friendship"
+import {
+  accountReadStateDeltaRowsBuilder, accountReadStateRevisionBuilder, accountReadStateRevisionMetaBuilder,
+  accountReadStateRowsBuilder, getAccountReadStateSnapshot, resolveDeltaReadStateOrNull,
+  type AccountReadState, type AccountReadStateSnapshot,
+} from "./read-state"
 import { getServersByIds } from "./server"
 import {
   buildAttentionWorkThreadsQuery,
@@ -55,9 +60,61 @@ type IncludedMessage = AccountAttentionProjection["included"]["messages"][number
  * D1 scans and downstream channel/DM/message hydration stay bounded;
  * actionable friend requests stay complete.
  */
+function parseRawEmbeds(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? undefined
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+function buildPrefetchedMessages(
+  mentions: ReadonlyArray<Awaited<ReturnType<typeof listUnreadMentions>>[number]>,
+  questions: readonly PendingQuestionRow[],
+) {
+  const seen = new Set<string>()
+  const out = []
+  for (const { message: m, author: a } of mentions) {
+    if (!m.channelId || typeof m.authorId !== "string" || typeof m.seq !== "number") continue
+    if (typeof a.name !== "string" || typeof a.avatarVersion !== "number") continue
+    seen.add(m.id)
+    out.push({
+      ...m,
+      channelId: m.channelId,
+      authorName: a.name,
+      authorImage: a.image ?? null,
+      authorAvatarVersion: a.avatarVersion,
+      authorOwnerUserId: a.ownerUserId ?? null,
+      embeds: parseRawEmbeds(m.embeds),
+    })
+  }
+  for (const q of questions) {
+    if (seen.has(q.id) || !("authorOwnerUserId" in q) || typeof q.seq !== "number") continue
+    if (typeof q.authorAvatarVersion !== "number") continue
+    seen.add(q.id)
+    out.push({
+      ...q,
+      authorImage: q.authorImage ?? null,
+      authorOwnerUserId: q.authorOwnerUserId ?? null,
+      type: DECISION_CARD_MESSAGE_TYPE,
+      mentionType: q.mentionType ?? null,
+      replyToId: q.replyToId ?? null,
+      embeds: parseRawEmbeds(q.embeds),
+      clientNonce: q.clientNonce ?? null,
+      friendshipId: q.friendshipId ?? null,
+      deletedAt: null,
+    })
+  }
+  return out
+}
+
 export type AccountAttentionProjectionWithChannels = {
   projection: AccountAttentionProjection
   prefetchedChannels: CommunityChannelRow[]
+  prefetchedMessages?: ReturnType<typeof buildPrefetchedMessages>
+  viewerServerIds?: string[]
+  readState?: AccountReadStateSnapshot
 }
 
 export async function getAccountAttentionProjection(
@@ -72,9 +129,18 @@ export async function getAccountAttentionProjectionWithChannels(
   db: Database,
   userId: string,
   requestedLimit = DEFAULT_ATTENTION_ITEM_LIMIT,
+  opts?: { includeReadState?: boolean; sinceReadRevision?: number },
 ): Promise<AccountAttentionProjectionWithChannels> {
   const limit = Math.max(1, Math.min(requestedLimit, MAX_ATTENTION_ITEM_LIMIT))
   const todoLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_TODO_LIMIT))
+  const includeReadState = opts?.includeReadState === true
+  const sinceReadRevision =
+    includeReadState
+    && typeof opts?.sinceReadRevision === "number"
+    && Number.isSafeInteger(opts.sinceReadRevision)
+    && opts.sinceReadRevision >= 0
+      ? opts.sinceReadRevision
+      : undefined
   const [visibleTopLevelChannels, { dmChannelIds: readableDmChannelIds, groupDmChannelIds }, notificationSettings] = await Promise.all([
     listVisibleTopLevelChannelsForUser(db, userId),
     listReadableDmAndGroupDmChannelIds(db, userId),
@@ -112,9 +178,35 @@ export async function getAccountAttentionProjectionWithChannels(
         statements.push(pendingQuery)
       }
     }
+    const readRevIdx = includeReadState ? statements.length : -1
+    if (includeReadState) {
+      statements.push(
+        ...(sinceReadRevision !== undefined
+          ? [accountReadStateRevisionMetaBuilder(db, userId), accountReadStateDeltaRowsBuilder(db, userId, sinceReadRevision)]
+          : [accountReadStateRevisionBuilder(db, userId), accountReadStateRowsBuilder(db, userId)]),
+      )
+    }
     const results = await runBatchDynamic(db, statements)
     type FriendRow = Awaited<ReturnType<typeof listActionableIncomingRequests>>[number]
     type MentionScopeRow = Awaited<ReturnType<typeof buildUnreadMentionScopesAnchorScopedQuery>>[number]
+    let readState: AccountReadStateSnapshot | undefined
+    let needsFullReadStateFallback = false
+    if (includeReadState) {
+      if (sinceReadRevision !== undefined) {
+        const delta = resolveDeltaReadStateOrNull(
+          results[readRevIdx] as Array<{ revision: number; fullSyncRevision: number }>,
+          results[readRevIdx + 1] as AccountReadState[],
+          sinceReadRevision,
+        )
+        if (delta) readState = delta
+        else needsFullReadStateFallback = true
+      } else {
+        readState = {
+          revision: (results[readRevIdx] as Array<{ revision: number }>)[0]?.revision ?? 0,
+          readStates: results[readRevIdx + 1] as AccountReadState[],
+        }
+      }
+    }
     return {
       friendRows: results[0] as FriendRow[],
       rawWorkThreadRows: results[workThreadIdx] as RawAttentionWorkThreadRow[],
@@ -124,6 +216,8 @@ export async function getAccountAttentionProjectionWithChannels(
       rawPendingQuestionRows: questionIdx >= 0
         ? (results[questionIdx] as PendingQuestionRow[])
         : [],
+      readState,
+      needsFullReadStateFallback,
     }
   }
 
@@ -143,7 +237,7 @@ export async function getAccountAttentionProjectionWithChannels(
     }),
     batchWave2(),
   ])
-  const { friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows } = secondary
+  const { friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows, readState, needsFullReadStateFallback } = secondary
   const { workThreads: includedWorkThreads, channels: workThreadChannels } = mapAttentionWorkThreadRows(rawWorkThreadRows)
   const workThreadOwnerById = new Map(includedWorkThreads.map((wt) => [wt.channelId, wt]))
   const allAssignedQuestionRows = rawPendingQuestionRows.filter((row) => (
@@ -344,6 +438,7 @@ export async function getAccountAttentionProjectionWithChannels(
     extraQuestionDmRows,
     groupDmSummaries,
     preliminaryOwners,
+    fallbackReadState,
   ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, {
       limit: limit + 1,
@@ -366,7 +461,11 @@ export async function getAccountAttentionProjectionWithChannels(
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
       : Promise.resolve([]),
     batchPreliminaryOwners(),
+    needsFullReadStateFallback
+      ? getAccountReadStateSnapshot(db, userId).then((full) => ({ ...full, mode: "full" as const }))
+      : Promise.resolve(undefined),
   ])
+  const resolvedReadState = fallbackReadState ?? readState
   const { prefetchedChannelOwners, prefetchedServerOwners } = preliminaryOwners
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)
@@ -703,6 +802,9 @@ export async function getAccountAttentionProjectionWithChannels(
     })
   }
 
+  const prefetchedMessages = buildPrefetchedMessages(displayedMentionRows, eligibleQuestionRows)
+  const viewerServerIds = notificationSettings.viewerServerIds
+
   const prefetchedChannels: CommunityChannelRow[] = [
     ...new Map(
       [
@@ -731,5 +833,8 @@ export async function getAccountAttentionProjectionWithChannels(
       },
     },
     prefetchedChannels,
+    ...(prefetchedMessages.length > 0 ? { prefetchedMessages } : {}),
+    ...(viewerServerIds ? { viewerServerIds } : {}),
+    ...(resolvedReadState ? { readState: resolvedReadState } : {}),
   }
 }

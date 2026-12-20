@@ -40,6 +40,7 @@ export type NotificationSettingLookup = {
   byServerId: Map<string, NotificationLevelValue>;
   serverDefaultByServerId?: Map<string, NotificationLevelValue>;
   channelDefaultByChannelId?: Map<string, NotificationLevelValue>;
+  viewerServerIds?: string[];
 };
 
 export async function loadUserNotificationSettingLookup(
@@ -107,6 +108,9 @@ export async function loadUserNotificationSettingLookup(
     byServerId,
     ...(serverDefaultByServerId.size > 0 ? { serverDefaultByServerId } : {}),
     ...(channelDefaultByChannelId.size > 0 ? { channelDefaultByChannelId } : {}),
+    ...(opts?.includeServerDefaults
+      ? { viewerServerIds: [...new Set(serverDefaultRows.map((row) => row.serverId))] }
+      : {}),
   };
 }
 

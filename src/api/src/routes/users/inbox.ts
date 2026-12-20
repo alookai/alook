@@ -12,6 +12,7 @@ import { applyBotAckCursors, mergeAckCursorResults } from "../../services/bot-in
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
+import { getAccountReadState, parseSinceRevision } from "../../services/read-state"
 import { emitWorkThreadAckReceipt } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import { makeDispatchDeps, makeFanoutDeps, requireBotOrWorkThreadActor } from "../route-helpers"
@@ -67,29 +68,28 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       MAX_INBOX_PAGE_SIZE,
     )
     const includeCategories = c.req.raw.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER) === "1"
+    const includeReadState = c.req.query("includeReadState") === "1"
+    const sinceReadRevision = includeReadState ? parseSinceRevision(c.req.query("sinceReadRevision")) : undefined
     const { value, stale } = await readOrStale(
       async () => {
         if (typeof queries.communityAttention.getAccountAttentionProjectionWithChannels === "function") {
-          const { projection, prefetchedChannels } =
-            await queries.communityAttention.getAccountAttentionProjectionWithChannels(
-              db,
-              auth.userId,
-              limit,
-            )
-          return hydrateAttentionResources(
+          const result = await queries.communityAttention.getAccountAttentionProjectionWithChannels(
             db,
             auth.userId,
-            projection,
-            includeCategories,
-            prefetchedChannels,
+            limit,
+            ...(includeReadState ? [{ includeReadState: true as const, sinceReadRevision }] : []),
           )
+          return hydrateAttentionResources(db, auth.userId, result.projection, includeCategories, result.prefetchedChannels, {
+            prefetchedMessages: result.prefetchedMessages,
+            preloadedViewerServerIds: result.viewerServerIds,
+            readState: result.readState,
+          })
         }
-        return hydrateAttentionResources(
-          db,
-          auth.userId,
-          await queries.communityAttention.getAccountAttentionProjection(db, auth.userId, limit),
-          includeCategories,
-        )
+        const [projection, readState] = await Promise.all([
+          queries.communityAttention.getAccountAttentionProjection(db, auth.userId, limit),
+          includeReadState ? getAccountReadState(db, auth.userId, sinceReadRevision) : Promise.resolve(undefined),
+        ])
+        return hydrateAttentionResources(db, auth.userId, projection, includeCategories, undefined, { readState })
       },
       {
         resources: {

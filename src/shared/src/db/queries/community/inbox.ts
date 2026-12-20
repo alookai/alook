@@ -770,6 +770,11 @@ export interface PendingQuestionRow {
   authorDiscriminator: string;
   authorImage: string | null;
   authorAvatarVersion: number;
+  mentionType?: string | null;
+  replyToId?: string | null;
+  clientNonce?: string | null;
+  friendshipId?: string | null;
+  authorOwnerUserId?: string | null;
 }
 
 /**
@@ -811,6 +816,9 @@ export function listPendingQuestionMessages(
     seq: communityMessage.seq, content: communityMessage.content, embeds: communityMessage.embeds,
     createdAt: communityMessage.createdAt, authorId: communityMessage.authorId, authorName: user.name,
     authorDiscriminator: user.discriminator, authorImage: user.image, authorAvatarVersion: user.avatarVersion,
+    mentionType: communityMessage.mentionType, replyToId: communityMessage.replyToId,
+    clientNonce: communityMessage.clientNonce, friendshipId: communityMessage.friendshipId,
+    authorOwnerUserId: user.ownerUserId,
   };
   if (opts?.anchorScoped) {
     const query = db

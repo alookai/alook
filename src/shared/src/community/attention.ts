@@ -1,5 +1,8 @@
 import { z } from "zod"
-import { CommunityResourceBundleSchema, CommunityServerResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityResourceProfileSchema } from "./resources"
+import {
+  CommunityReadStateResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema,
+  CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityResourceProfileSchema,
+} from "./resources"
 import { WorkThreadStatusSchema } from "./work-threads"
 
 const id = z.string().min(1)
@@ -147,8 +150,15 @@ export const AccountAttentionProjectionSchema = z.strictObject({
   included: AttentionIncludedSchema,
 })
 
+export const CommunityReadStateSnapshotSchema = z.strictObject({
+  revision: z.number().int().nonnegative(),
+  readStates: z.array(CommunityReadStateResourceSchema),
+  mode: z.enum(["full", "delta"]).optional(),
+})
+
 export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.extend({
   resources: CommunityResourceBundleSchema,
+  readState: CommunityReadStateSnapshotSchema.optional(),
 }).superRefine((snapshot, ctx) => {
   const resources = snapshot.resources
   const groupDms = snapshot.included.groupDms ?? []
@@ -377,5 +387,6 @@ export type AttentionScope = z.infer<typeof AttentionScopeSchema>
 export type AttentionItem = z.infer<typeof AttentionItemSchema>
 export type AttentionIncludedWorkThreadPendingInput = z.infer<typeof AttentionIncludedWorkThreadPendingInputSchema>
 export type AttentionIncludedWorkThread = z.infer<typeof AttentionIncludedWorkThreadSchema>
+export type CommunityReadStateSnapshot = z.infer<typeof CommunityReadStateSnapshotSchema>
 export type AccountAttentionProjection = z.infer<typeof AccountAttentionProjectionSchema>
 export type AccountAttentionSnapshot = z.infer<typeof AccountAttentionSnapshotSchema>

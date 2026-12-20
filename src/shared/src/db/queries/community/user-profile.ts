@@ -123,53 +123,82 @@ export async function resolveHiddenBotIdsForViewer(
   if (otherBots.size === 0) return hidden;
 
   const otherBotIds = [...otherBots.keys()];
-  const [reqRows, addrRows] = await runBatch(db, [
-    db
-      .select({ peerId: communityFriendship.addresseeId })
-      .from(communityFriendship)
-      .where(and(eq(communityFriendship.requesterId, viewerId), eq(communityFriendship.status, "accepted"), inArray(communityFriendship.addresseeId, jsonTextSet(db, otherBotIds)))),
-    db
-      .select({ peerId: communityFriendship.requesterId })
-      .from(communityFriendship)
-      .where(and(eq(communityFriendship.addresseeId, viewerId), eq(communityFriendship.status, "accepted"), inArray(communityFriendship.requesterId, jsonTextSet(db, otherBotIds)))),
-  ]);
-  const friendIds = new Set([...reqRows, ...addrRows].map((r) => r.peerId));
-  const nonFriendBots = [...otherBots.values()].filter((b) => !friendIds.has(b.id));
-  if (nonFriendBots.length === 0) return hidden;
+  const reqQuery = db
+    .select({ peerId: communityFriendship.addresseeId })
+    .from(communityFriendship)
+    .where(and(
+      eq(communityFriendship.requesterId, viewerId),
+      eq(communityFriendship.status, "accepted"),
+      inArray(communityFriendship.addresseeId, jsonTextSet(db, otherBotIds)),
+    ));
+  const addrQuery = db
+    .select({ peerId: communityFriendship.requesterId })
+    .from(communityFriendship)
+    .where(and(
+      eq(communityFriendship.addresseeId, viewerId),
+      eq(communityFriendship.status, "accepted"),
+      inArray(communityFriendship.requesterId, jsonTextSet(db, otherBotIds)),
+    ));
+  const preloadedServerIds = opts?.preloadedViewerServerIds ? [...new Set(opts.preloadedViewerServerIds)] : undefined;
+  const canSingleBatch = !opts?.alwaysHideNonFriends && Boolean(preloadedServerIds && preloadedServerIds.length > 0);
+  let viewerServerIds = preloadedServerIds;
+  let lookupUserIds = canSingleBatch
+    ? [...new Set([
+        ...otherBotIds,
+        ...[...otherBots.values()].map((b) => b.ownerUserId).filter((id): id is string => Boolean(id)),
+      ])]
+    : [];
 
-  if (opts?.alwaysHideNonFriends) {
-    for (const bot of nonFriendBots) hidden.add(bot.id);
-    return hidden;
-  }
+  let reqRows: Array<{ peerId: string }> = [];
+  let addrRows: Array<{ peerId: string }> = [];
+  let sharedRows: Array<{ serverId: string; userId: string; hideMyBots: boolean }> = [];
+  let nonFriendBots: Array<{ id: string; ownerUserId: string | null }> = [];
 
-  const viewerServerIds = opts?.preloadedViewerServerIds
-    ? [...opts.preloadedViewerServerIds]
-    : (
-        await db
-          .select({ serverId: communityServerMember.serverId })
+  for (let pass = 0; pass < 2; pass += 1) {
+    const sharedQuery = viewerServerIds && viewerServerIds.length > 0 && lookupUserIds.length > 0
+      ? db
+          .select({
+            serverId: communityServerMember.serverId,
+            userId: communityServerMember.userId,
+            hideMyBots: communityServerMember.hideMyBots,
+          })
           .from(communityServerMember)
-          .where(eq(communityServerMember.userId, viewerId))
-      ).map((r) => r.serverId);
-  if (viewerServerIds.length === 0) {
-    for (const bot of nonFriendBots) hidden.add(bot.id);
-    return hidden;
+          .where(and(
+            inArray(communityServerMember.serverId, jsonTextSet(db, viewerServerIds)),
+            inArray(communityServerMember.userId, jsonTextSet(db, lookupUserIds)),
+          ))
+      : null;
+    if (pass === 0) {
+      if (sharedQuery) {
+        [reqRows, addrRows, sharedRows] = await runBatch(db, [reqQuery, addrQuery, sharedQuery]);
+      } else {
+        [reqRows, addrRows] = await runBatch(db, [reqQuery, addrQuery]);
+      }
+      const friendIds = new Set([...reqRows, ...addrRows].map((r) => r.peerId));
+      nonFriendBots = [...otherBots.values()].filter((b) => !friendIds.has(b.id));
+      if (nonFriendBots.length === 0) return hidden;
+      if (opts?.alwaysHideNonFriends) {
+        for (const bot of nonFriendBots) hidden.add(bot.id);
+        return hidden;
+      }
+      if (sharedQuery) break;
+      viewerServerIds = preloadedServerIds
+        ?? (
+          await db
+            .select({ serverId: communityServerMember.serverId })
+            .from(communityServerMember)
+            .where(eq(communityServerMember.userId, viewerId))
+        ).map((r) => r.serverId);
+      if (viewerServerIds.length === 0) {
+        for (const bot of nonFriendBots) hidden.add(bot.id);
+        return hidden;
+      }
+      const ownerIds = [...new Set(nonFriendBots.map((b) => b.ownerUserId).filter((id): id is string => Boolean(id)))];
+      lookupUserIds = [...new Set([...nonFriendBots.map((b) => b.id), ...ownerIds])];
+    } else {
+      sharedRows = await sharedQuery!;
+    }
   }
-
-  const ownerIds = [...new Set(nonFriendBots.map((b) => b.ownerUserId).filter((id): id is string => Boolean(id)))];
-  const lookupUserIds = [...new Set([...nonFriendBots.map((b) => b.id), ...ownerIds])];
-  const sharedRows = await db
-    .select({
-      serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
-      hideMyBots: communityServerMember.hideMyBots,
-    })
-    .from(communityServerMember)
-    .where(
-      and(
-        inArray(communityServerMember.serverId, jsonTextSet(db, viewerServerIds)),
-        inArray(communityServerMember.userId, jsonTextSet(db, lookupUserIds)),
-      ),
-    );
 
   const botServers = new Map<string, Set<string>>();
   const visibleOwnerServers = new Map<string, Set<string>>();
