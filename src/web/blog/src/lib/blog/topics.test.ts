@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 59 published slugs exactly once", () => {
+  it("covers all 60 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(59);
-    expect(new Set(slugs).size).toBe(59);
+    expect(slugs).toHaveLength(60);
+    expect(new Set(slugs).size).toBe(60);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -101,6 +101,7 @@ describe("blogTopics", () => {
         "codex-memory",
         "claude-code-memory",
         "claude-md-vs-agents-md-vs-skill-md",
+        "claude-code-skills-team-guide",
         "share-claude-code-session",
         "remote-control-claude-code-and-codex-from-phone",
         "multiple-ai-agents-edit-same-repository",
@@ -209,6 +210,8 @@ describe("blogTopics", () => {
         "Verify Claude Code memory across fresh sessions and fix stale notes",
       "claude-md-vs-agents-md-vs-skill-md":
         "Decide what goes in CLAUDE.md, AGENTS.md, and SKILL.md across coding agents without rule drift",
+      "claude-code-skills-team-guide":
+        "Author, review, version, and share a team SKILL.md library across Claude Code repos, private marketplaces, and mixed CLIs",
       "share-claude-code-session":
         "Share a Claude Code session or transcript so a teammate can review or continue the work",
       "remote-control-claude-code-and-codex-from-phone":

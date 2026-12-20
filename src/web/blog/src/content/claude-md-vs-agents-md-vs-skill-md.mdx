@@ -170,7 +170,7 @@ If teammates run Codex, folder naming matters more than it used to. Starting in 
 
 The last practical wrinkle with skills is where each tool looks for them. Codex and Google Antigravity scan `.agents/skills/` and ignore `.claude/skills/`, while Claude Code scans `.claude/skills/` and skips `.agents/skills/`. Grok Build's desktop app (which reads `.agents/skills/`, `.cursor/skills/`, plus `.claude/skills/` and `.codex/skills/` for compatibility), GitHub Copilot, and OpenCode read both. Keep your canonical skill files in `.agents/skills/` and mirror or symlink them into `.claude/skills/` so you aren't editing two copies by hand. On Windows teams, a tiny sync script or CI check beats committed symlinks.
 
-When you're pulling a long checklist out of `AGENTS.md` or debugging a skill that won't load, our browser-local [SKILL.md generator and linter](/tools/skill-md-generator) builds valid frontmatter and flags broken triggers right away.
+When you're pulling a long checklist out of `AGENTS.md` or debugging a skill that won't load, our browser-local [SKILL.md generator and linter](/tools/skill-md-generator) builds valid frontmatter and flags broken triggers right away. Once your team moves from one skill to a versioned multi-repo catalog, see our [Claude Code skills team guide](/blog/claude-code-skills-team-guide) for PR review checklists, private plugin marketplaces, and cross-CLI mirroring.
 
 ## What Agent Instruction Files Cannot Enforce
 
