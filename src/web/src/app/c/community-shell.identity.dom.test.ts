@@ -14,7 +14,7 @@ import { CommunityLayoutClient } from "./community-layout-client"
 const fixtures = vi.hoisted(() => ({
   user: { id: "user-a", name: "A", email: "a@example.test", avatar: "A" },
   pending: false, signedIn: true, sessionError: null as Error | null, refetch: vi.fn(async () => {}),
-  fetch: vi.fn(), notifications: vi.fn(), ws: vi.fn(), attention: vi.fn(), projectionError: false,
+  fetch: vi.fn(), notifications: vi.fn(), ws: vi.fn(), attention: vi.fn(() => ({ isError: false, isSuccess: true, hasEmbeddedReadState: false })), projectionError: false,
 }))
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: fixtures.signedIn ? { user: fixtures.user } : null, isPending: fixtures.pending, error: fixtures.sessionError, refetch: fixtures.refetch }),
@@ -204,7 +204,7 @@ it("mounts the first full-user consumer only after native full self publication"
   await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
   expect(fixtures.notifications).toHaveBeenCalled()
   expect(fixtures.attention).toHaveBeenCalled()
-  expect(fixtures.ws).toHaveBeenCalledWith({ viewerUserId: "user-a" })
+  expect(fixtures.ws).toHaveBeenCalledWith({ viewerUserId: "user-a", deferInitialReadStateToAttention: true })
   await waitFor(() => expect(fixtures.fetch.mock.calls.some(([path]) => path === "/api/community/users/me/read-state")).toBe(true))
   expect(view.queryByTestId("full-user-child")).toBeNull()
   act(() => registries.get("user-a")!.runtime.ws.actions.setPresence("user-a", "online"))
@@ -396,6 +396,18 @@ it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 
     expect(alert.textContent).toContain("Could not load your profile")
     expect(view.getByRole("button", { name: "Try again" })).toBeEnabled()
     expect(view.getByRole("button", { name: "Reload" })).toBeEnabled()
+  } finally {
+    view.unmount()
+  }
+})
+
+it("skips boot /me/read-state when /me/attention embeds readState and gates both while session is pending", async () => {
+  fixtures.attention.mockReturnValue({ isError: false, isSuccess: true, hasEmbeddedReadState: true })
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    expect(fixtures.attention).toHaveBeenLastCalledWith({ enabled: true })
+    expect(fixtures.fetch.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)
   } finally {
     view.unmount()
   }

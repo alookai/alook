@@ -183,6 +183,23 @@ export function messagePageNeighbors(data: MessageWindowData, page: string, bott
 }
 
 
+export function messageWindowNewestSeq(
+  first: MessageWindowData["pages"][number] | undefined,
+  canonical?: { get(id: string): { seq?: number | null } | undefined },
+): number {
+  if (!first) return 0
+  const newerId = first.hasMoreNewer ? first.newerCursor?.split("|").at(-1) : undefined
+  if (newerId) {
+    return first.messages.find((message) => message.id === newerId)?.seq
+      ?? canonical?.get(newerId)?.seq
+      ?? 0
+  }
+  return first.messages.reduce(
+    (latest, message) => Math.max(latest, message.seq ?? canonical?.get(message.id)?.seq ?? 0),
+    first.hasMoreNewer ? 0 : first.latestSeq ?? 0,
+  )
+}
+
 export function messageWindowOptions(
   client: QueryClient,
   channelId: string,

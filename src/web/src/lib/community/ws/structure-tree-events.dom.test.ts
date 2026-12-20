@@ -1104,7 +1104,7 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
       included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
     }, "u_me")
     getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
-      if (path === "/api/community/users/me/attention") return emptyAttention
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return emptyAttention
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       return { messages: [], hasMore: false }
     })
@@ -1126,7 +1126,7 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
 
     await vi.waitFor(() => {
       expect(
-        getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention"),
+        getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention")),
       ).toHaveLength(1)
       expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
     })
@@ -1181,12 +1181,12 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     }, "u_me")
     let attentionResponse = emptyAttention
     getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
-      if (path === "/api/community/users/me/attention") return attentionResponse
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return attentionResponse
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       return { messages: [], hasMore: false }
     })
     const attentionCallCount = () =>
-      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention").length
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention")).length
     const tree = await mountCanonicalHook(() => useServerTreeProjection("srv_1"))
     await vi.waitFor(() => {
       expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(true)

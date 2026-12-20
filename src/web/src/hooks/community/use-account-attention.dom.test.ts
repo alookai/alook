@@ -31,7 +31,7 @@ function snapshot(lastUnreadSeq = 4): AccountAttentionSnapshot {
 async function mountOwner(value: AccountAttentionSnapshot) {
   const owner = await createCommunityQueryOwner()
   apiFetchMock.mockImplementation(async (path) => {
-    if (path === "/api/community/users/me/attention") return value
+    if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return value
     if (path === "/api/community/channels/channel/messages?limit=1") return { messages: [message], profiles: messageProfilesFixture([message]) }
     if (path === "/api/community/messages/message") return singleMessageReadFixture(message)
     throw new Error(`Unexpected content read ${path}`)
@@ -172,7 +172,7 @@ describe("closed-Inbox account attention message hydration", () => {
       await act(async () => { releaseRead!(); expect(await settled).toBeNull() })
       expect(owner.client.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })).toBe(original)
       expect(accountAttentionMatchesReadState(owner.registry)).toBe(true)
-      expect(apiFetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/community/users/me/read-state", "/api/community/users/me/attention"])
+      expect(apiFetchMock.mock.calls.map(([path]) => String(path).split("?")[0])).toEqual(["/api/community/users/me/read-state", "/api/community/users/me/attention"])
       expect(owner.registry.collections.attentionScopes.get("channel")?.ordinaryUnread).toBe(true)
     } finally {
       releaseRead?.()
@@ -185,7 +185,7 @@ describe("closed-Inbox account attention message hydration", () => {
 
   it("hydrates an ID-bearing mention without any Inbox component or message window", async () => {
     const owner = await mountOwner(snapshot())
-    const attentionCall = apiFetchMock.mock.calls.find(([path]) => path.endsWith("/attention"))!
+    const attentionCall = apiFetchMock.mock.calls.find(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))!
     expect(new Headers(attentionCall[1].headers).get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
     scheduleAccountAttentionReconcile(owner.client, { messageId: message.id, channelId: "channel" })
     await waitFor(() => expect(owner.registry.collections.messages.get(message.id)).toMatchObject(message))
@@ -200,7 +200,7 @@ describe("closed-Inbox account attention message hydration", () => {
     expect(owner.registry.collections.messages.get(message.id)).toBeUndefined()
     let release!: (value: AccountAttentionSnapshot) => void
     apiFetchMock.mockImplementation(async (path) => {
-      if (path.endsWith("/attention")) return new Promise((resolve) => { release = resolve })
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return new Promise((resolve) => { release = resolve })
       if (path === "/api/community/channels/channel/messages?limit=1") return { messages: [message], profiles: messageProfilesFixture([message]) }
       throw new Error(`Unexpected content read ${path}`)
     })
@@ -219,7 +219,7 @@ describe("closed-Inbox account attention message hydration", () => {
     const other = { ...message, id: "other", channelId: "other-channel" }
     const reads: Array<{ signal: AbortSignal; release: (value: AccountAttentionSnapshot) => void }> = []
     apiFetchMock.mockImplementation(async (path, options) => {
-      if (path.endsWith("/attention")) return new Promise((resolve) => { reads.push({ signal: options.signal, release: resolve }) })
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return new Promise((resolve) => { reads.push({ signal: options.signal, release: resolve }) })
       if (path === "/api/community/channels/channel/messages?limit=1") return { messages: [message], profiles: messageProfilesFixture([message]) }
       if (path === "/api/community/channels/other-channel/messages?limit=1") return { messages: [other], profiles: messageProfilesFixture([other]) }
       throw new Error(`Unexpected content read ${path}`)
@@ -257,7 +257,7 @@ describe("closed-Inbox account attention message hydration", () => {
     if (mode === "inactive") owner.runtime.lifecycle.setState((state) => ({ active: false, generation: state.generation + 1 }))
     scheduleAccountAttentionReconcile(owner.client, mode === "no-hint" ? undefined : { channelId: "channel" })
     if (mode !== "inactive") {
-      await waitFor(() => expect(apiFetchMock.mock.calls.filter(([path]) => path.endsWith("/attention"))).toHaveLength(2))
+      await waitFor(() => expect(apiFetchMock.mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))).toHaveLength(2))
       await waitFor(() => expect(owner.hook.result.current.isFetching).toBe(false))
     }
     expect(apiFetchMock.mock.calls.filter(([path]) => path.includes("/messages"))).toHaveLength(0)
@@ -267,8 +267,8 @@ describe("closed-Inbox account attention message hydration", () => {
   it("fires /users/me/attention only once on cold boot when gated behind initial read-state settlement", async () => {
     const owner = await createCommunityQueryOwner()
     apiFetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith("/read-state")) return { revision: 3, readStates: [] }
-      if (path.endsWith("/attention")) return snapshot()
+      if (path.startsWith("/api/community/users/me/read-state")) return { revision: 3, readStates: [] }
+      if (path.startsWith("/api/community/users/me/attention")) return snapshot()
       throw new Error(`Unexpected path ${path}`)
     })
     function Wrapper({ children }: PropsWithChildren) {
@@ -282,8 +282,8 @@ describe("closed-Inbox account attention message hydration", () => {
     try {
       await waitFor(() => expect(hook.result.current.attention.isSuccess).toBe(true))
       expect(hook.result.current.attention.data).toEqual({ loaded: true, readRevision: 3, todosTruncated: false })
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/attention"))).toHaveLength(1)
     } finally {
       hook.unmount()
       await owner.client.cancelQueries()
@@ -295,14 +295,14 @@ describe("closed-Inbox account attention message hydration", () => {
   it("does not refetch /users/me/attention when initial read-state settles at empty revision 0", async () => {
     const owner = await createCommunityQueryOwner()
     apiFetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith("/read-state")) return { revision: 0, readStates: [] }
-      if (path.endsWith("/attention")) return snapshot()
+      if (path.startsWith("/api/community/users/me/read-state")) return { revision: 0, readStates: [] }
+      if (path.startsWith("/api/community/users/me/attention")) return snapshot()
       throw new Error(`Unexpected path ${path}`)
     })
     try {
       await reconcileAccountReadState(owner.client)
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/attention"))).toHaveLength(1)
       expect(accountAttentionMatchesReadState(owner.registry)).toBe(true)
     } finally {
       await owner.client.cancelQueries()
@@ -315,8 +315,8 @@ describe("closed-Inbox account attention message hydration", () => {
     const owner = await createCommunityQueryOwner()
     let releaseReadState!: (value: { revision: number; readStates: [] }) => void
     apiFetchMock.mockImplementation(async (path: string) => {
-      if (path.endsWith("/read-state")) return new Promise((resolve) => { releaseReadState = resolve })
-      if (path.endsWith("/attention")) return snapshot()
+      if (path.startsWith("/api/community/users/me/read-state")) return new Promise((resolve) => { releaseReadState = resolve })
+      if (path.startsWith("/api/community/users/me/attention")) return snapshot()
       throw new Error(`Unexpected path ${path}`)
     })
     function Wrapper({ children }: PropsWithChildren) {
@@ -330,17 +330,73 @@ describe("closed-Inbox account attention message hydration", () => {
     try {
       await waitFor(() => expect(releaseReadState).toBeTypeOf("function"))
       const reconcile = reconcileAccountReadState(owner.client)
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(0)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/attention"))).toHaveLength(0)
       await act(async () => {
         releaseReadState({ revision: 5, readStates: [] })
         await reconcile
       })
       await waitFor(() => expect(hook.result.current.attention.isSuccess).toBe(true))
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
-      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => String(path).startsWith("/api/community/users/me/attention"))).toHaveLength(1)
     } finally {
       hook.unmount()
       await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("publishes folded readState from /me/attention?includeReadState=1 and retries revision races at 0ms", async () => {
+    const owner = await createCommunityQueryOwner()
+    let releaseFirst!: (value: unknown) => void
+    let call = 0
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/community/users/me/read-state")) {
+        return { revision: 4, readStates: [{ channelId: "channel", lastReadMessageId: "m-2", lastReadAt: "2026-10-24T00:00:00Z", lastReadSeq: 2 }] }
+      }
+      if (path.startsWith("/api/community/users/me/attention")) {
+        call += 1
+        if (call === 1) return new Promise((resolve) => { releaseFirst = resolve })
+        return {
+          ...snapshot(4),
+          readState: {
+            revision: 5,
+            mode: "full",
+            readStates: [{ channelId: "channel", lastReadMessageId: "m-3", lastReadAt: "2026-10-24T00:00:01Z", lastReadSeq: 3 }],
+          },
+        }
+      }
+      throw new Error(`Unexpected path ${path}`)
+    })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+    }
+    vi.useFakeTimers()
+    const hook = renderHook(() => useAccountAttention(), { wrapper: Wrapper })
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(releaseFirst).toBeTypeOf("function")
+      // Advance local readStateClock to revision 4 while the first /attention call is in-flight
+      await reconcileAccountReadState(owner.client, { reconcileAttention: false })
+      // First response carries older revision 2 -> StaleAttentionReadError("revision") retries at 0ms (no 1,000ms sleep)
+      await act(async () => {
+        releaseFirst({ ...snapshot(4), readState: { revision: 2, mode: "full", readStates: [] } })
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      if (hook.result.current.error) throw hook.result.current.error
+      expect(call).toBe(2)
+      expect(hook.result.current.isSuccess).toBe(true)
+      expect(hook.result.current.hasEmbeddedReadState).toBe(true)
+      expect(hook.result.current.data).toEqual({ loaded: true, readRevision: 5, todosTruncated: false })
+      expect(owner.registry.collections.readStateClock.get("account")?.revision).toBe(5)
+      expect(owner.registry.collections.readStates.get("channel")?.lastReadSeq).toBe(3)
+      expect(owner.client.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 5 })
+      expect(apiFetchMock.mock.calls.filter(([p]) => String(p).startsWith("/api/community/users/me/attention"))[1]?.[0])
+        .toBe("/api/community/users/me/attention?includeReadState=1&sinceReadRevision=4")
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      vi.useRealTimers()
       await owner.registry.cleanup()
       owner.client.clear()
     }

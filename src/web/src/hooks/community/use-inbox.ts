@@ -1,6 +1,7 @@
 "use client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { useMemo } from "react"
+import { createStore, useSelector } from "@tanstack/react-store"
 import {
 useQuery,
 useMutationState,
@@ -9,6 +10,7 @@ type QueryClient,
 type QueryFunctionContext,
 type UseQueryResult,
 } from "@tanstack/react-query"
+import { isAbortError } from "@/lib/errors"
 
 import { apiFetch } from "@/lib/api/client"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
@@ -57,6 +59,7 @@ function throwIfStale<T extends { stale?: boolean }>(value: T): T {
 }
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
+const EMPTY_RESTORATION = createStore({ captured: false, names: new Set<string>(), hasData: false })
 
 
 /**
@@ -68,6 +71,10 @@ export function useInboxAttention() {
   const query = useAccountAttentionProjection()
   const registry = useOptionalCommunityDbRegistry()
   const viewerId = registry?.accountId ?? null
+  const hasRestoredAttention = useSelector(
+    registry ? registry.restoration : EMPTY_RESTORATION,
+    (state) => state.names.has("attentionScopes") || state.names.has("readStateClock"),
+  )
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
     for (const scope of query.scopes) {
@@ -355,18 +362,24 @@ export function useInboxAttention() {
     viewerId,
   ])
 
+  const hasProjectedUnread = projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0
+  const hasProjectedMention = projected.mentions.length > 0
+  const hasOutstandingFriendRequest = projected.friendRequests.length > 0
+  const isDisplayReady = query.data !== undefined || hasRestoredAttention || hasProjectedUnread || hasProjectedMention || hasOutstandingFriendRequest
+  const isInitialError = !isDisplayReady && query.isError && !isAbortError(query.error)
+
   return {
     ...query,
     ...projected,
-    hasUnread: projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0,
-    hasMention: projected.mentions.length > 0,
+    hasUnread: hasProjectedUnread,
+    hasMention: hasProjectedMention,
     hasTodo: projected.todos.length > 0,
     todosTruncated: Boolean(query.data?.todosTruncated),
-    hasProjectedUnread: projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0,
-    hasProjectedMention: projected.mentions.length > 0,
-    hasOutstandingFriendRequest: projected.friendRequests.length > 0,
-    isLoading: query.data === undefined && !query.isError,
-    isInitialError: query.data === undefined && query.isError,
+    hasProjectedUnread,
+    hasProjectedMention,
+    hasOutstandingFriendRequest,
+    isLoading: !isDisplayReady && !isInitialError,
+    isInitialError,
   }
 }
 

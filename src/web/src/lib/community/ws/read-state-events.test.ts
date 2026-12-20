@@ -30,10 +30,10 @@ it.each(["community:read_state.advanced", "community:inbox.changed"] as const)("
   await vi.waitFor(() => expect(owner.registry.collections.readStateClock.get("account")?.revision).toBe(8))
   expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(8)
   expect(currentConversationReadState(owner.client, "c2")?.lastReadSeq).toBe(7)
-  await vi.waitFor(() => expect(apiFetch.mock.calls.filter(([path]) => path.endsWith("/attention"))).toHaveLength(1))
+  await vi.waitFor(() => expect(apiFetch.mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))).toHaveLength(1))
   dispatchCommunityWsEvent(event, context())
   expect(apiFetch.mock.calls.filter(([path]) => path.endsWith("/read-state"))).toHaveLength(1)
-  expect(apiFetch.mock.calls.filter(([path]) => path.endsWith("/attention"))).toHaveLength(1)
+  expect(apiFetch.mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))).toHaveLength(1)
   expect(apiFetch.mock.calls.some(([path]) => path === "/api/community/servers" || path.endsWith("/dms"))).toBe(false)
 })
 

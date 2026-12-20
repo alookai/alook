@@ -52,10 +52,11 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
   })
 }
 
-export function useAccountReadState() {
+export function useAccountReadState(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient()
   return useQuery({
     ...accountReadStateOptions(queryClient),
+    enabled: options?.enabled ?? true,
     refetchInterval: (query) => query.state.status === "error" && !isConversationAccessError(query.state.error) && !isAbortError(query.state.error) ? 5_000 : false,
     refetchOnWindowFocus: false,
   })

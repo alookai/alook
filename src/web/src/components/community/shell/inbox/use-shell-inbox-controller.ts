@@ -27,6 +27,9 @@ import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account
 import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
 import { communityKeys } from "@/lib/query-keys"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
+import { useInboxWarmup } from "@/hooks/community/use-inbox-warmup"
+import { preloadInboxPopover } from "./community-inbox-popover-lazy"
+import { selectInboxWarmupTargets } from "./inbox-unread-deck-entries"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
 import { useInboxReplyJumpGuard } from "@/hooks/community/use-inbox-reply-jump-guard"
@@ -850,6 +853,12 @@ export function useShellInboxController({
     inboxOnOpenChange(open)
   }, [inboxOnOpenChange, setActiveTab])
 
+  const warmupTargets = useMemo(
+    () => selectInboxWarmupTargets({ workThreads: unreadWorkThreads, todos, dms: unreadDms, servers: unreadFeed }),
+    [todos, unreadDms, unreadFeed, unreadWorkThreads],
+  )
+  const onPrefetch = useInboxWarmup(queryClient, inbox.open, warmupTargets, preloadInboxPopover)
+
   const todoCount = todos.length + (attention.needsInputWorkThreadCount ?? 0)
   return useMemo(() => ({
     popoverProps,
@@ -859,5 +868,6 @@ export function useShellInboxController({
     hasUnread: unreadCount > 0,
     open: inbox.open,
     onOpenChange: handleOpenChange,
-  }), [attention.todosTruncated, handleOpenChange, inbox.open, popoverProps, todoCount, unreadCount])
+    onPrefetch,
+  }), [attention.todosTruncated, handleOpenChange, inbox.open, onPrefetch, popoverProps, todoCount, unreadCount])
 }

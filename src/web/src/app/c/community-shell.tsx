@@ -25,6 +25,7 @@ import { useCommunityWs } from "@/hooks/community/use-community-ws"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
+import { useCommunityOnlineAccount } from "@/hooks/community/use-online-account"
 import { PerfTraceBootstrap } from "@/components/perf/perf-trace-bootstrap"
 import { CommunityWsReconnectBoundary } from "@/components/community/shell/community-ws-reconnect-overlay"
 import { useCommunityWsStore } from "@/stores/community/ws"
@@ -79,13 +80,18 @@ function ProfileAccountBoundary({
 function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewerId: string }) {
   const profileQueryClient = useQueryClient()
   const pathname = usePathname()
+  const registry = getCommunityDbRegistry(profileQueryClient)
+  const onlineAccount = useCommunityOnlineAccount(registry)
 
   useNotificationSettings()
-  const readStateQuery = useAccountReadState()
-  useAccountAttention({ enabled: !readStateQuery.isPending })
-  useCommunityWs({ viewerUserId: viewerId })
+  const attentionQuery = useAccountAttention({ enabled: onlineAccount })
+  const needsReadStateFallback = onlineAccount && (
+    attentionQuery.isError
+    || (attentionQuery.isSuccess && !attentionQuery.hasEmbeddedReadState)
+  )
+  useAccountReadState({ enabled: needsReadStateFallback })
+  useCommunityWs({ viewerUserId: viewerId, deferInitialReadStateToAttention: true })
 
-  const registry = getCommunityDbRegistry(profileQueryClient)
   const projection = useCanonicalProfilesProjection([viewerId])
   const projectedSelf = canonicalSelfProfileSchema.safeParse(projection.resourceProfiles.get(viewerId))
   const selfReady = projection.isReady && !projection.isError && projectedSelf.success && projectedSelf.data.id === viewerId

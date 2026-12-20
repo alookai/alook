@@ -143,7 +143,10 @@ function ScopedQueryProvider({
   }, [communityDb, sessionViewer, persister, userId])
   useLayoutEffect(() => {
     if (!communityDb.confirmAuthentication()) return
-    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "community" || query.queryKey[1] !== "db" }).catch(() => undefined)
+    void queryClient.invalidateQueries(
+      { predicate: (query) => query.queryKey[0] !== "community" || query.queryKey[1] !== "db" },
+      { cancelRefetch: false },
+    ).catch(() => undefined)
   }, [communityDb, queryClient, session.data?.user.id, session.error, session.isPending])
   useLayoutEffect(() => {
     const unregisterOwner = registerBusinessSchemaOwner(async invalidatePersisted => {

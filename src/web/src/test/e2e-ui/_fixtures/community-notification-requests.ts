@@ -80,18 +80,14 @@ export async function gotoAfterNotificationStartup(
   const proxy = await proxyCommunityWebSockets(context, {
     decideConnectionFrame: (frame) => frame.type === "auth.ok" && holdAuthentication ? "hold" : "forward",
   })
-  const initial = notificationResponsesFinished(page, accountStartupPaths)
+  const initial = notificationResponsesFinished(page, notificationPaths)
   await page.goto("/c/me", { waitUntil: "commit" })
   await initial
   await expect.poll(() => proxy.heldConnectionCount()).toBe(1)
   trace.phase("auth-release")
-  const authenticatedRefresh = notificationResponsesFinished(
-    page,
-    accountStartupPaths.filter((path) => !path.endsWith("/dms")),
-  )
   holdAuthentication = false
   expect(proxy.releaseHeldConnections((frame) => frame.type === "auth.ok")).toBe(1)
-  await authenticatedRefresh
+  await trace.framesSettled()
   await expect.poll(() => trace.pendingNotifications.size).toBe(0)
   return proxy
 }

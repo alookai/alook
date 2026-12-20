@@ -19,7 +19,7 @@ import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { registerReadSurface, releaseReadSurface, submitReadIntent } from "./read-coordinator"
 
 const emptyAttention = { resources: resourceBundleFixture({ viewerId: "u_me" }), scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
-const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention")
+const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))
 beforeEach(async () => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
   await resetCommunityWsHarness()
@@ -41,7 +41,7 @@ describe("community read-state lifecycle reconciliation", () => {
         expect(canonicalRegistry!.collections.readStates.get("ch-1")).toMatchObject({ lastReadMessageId: "message-1", lastReadSeq: 1, observedRevision: 1 })
         return { revision: 1, readStates: [{ channelId: "ch-1", lastReadMessageId: "message-1", lastReadAt: "2026-08-27T00:00:00.000Z", lastReadSeq: 1 }] }
       }
-      if (url === "/api/community/users/me/attention") return emptyAttention
+      if (typeof url === "string" && url.startsWith("/api/community/users/me/attention")) return emptyAttention
       throw new Error(`unexpected API fetch: ${String(url)}`)
     })
     const invalidate = vi.spyOn(capturedQueryClient, "invalidateQueries")
@@ -115,5 +115,25 @@ describe("community read-state lifecycle reconciliation", () => {
     await vi.waitFor(() => expect(attentionCalls()).toHaveLength(1))
     expect(canonicalRegistry!.collections.attentionScopes.size).toBe(0)
     expect(capturedQueryClient.getQueryState(communityKeys.accountAttention())?.status).toBe("success")
+  })
+
+  it("defers initial WS read-state reconciliation to /me/attention while still reconciling reconnects", async () => {
+    vi.useFakeTimers()
+    await mountHook({ viewerUserId: "u_me", deferInitialReadStateToAttention: true })
+    act(() => getCapturedRuntime().ws.actions.setPresence("u_me", "offline"))
+    await act(async () => {
+      await capturedUseUserWsOptions!.onAuthenticated!()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("u_me")).toBe("online")
+    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)
+
+    await act(async () => {
+      capturedUseUserWsOptions!.onDisconnect?.()
+      await capturedUseUserWsOptions!.onAuthenticated!()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
+    expect(attentionCalls()).toHaveLength(1)
   })
 })

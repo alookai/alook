@@ -25,7 +25,7 @@ import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
-import { LazyInboxPopover, preloadInboxPopover } from "./inbox/community-inbox-popover-lazy"
+import { LazyInboxPopover } from "./inbox/community-inbox-popover-lazy"
 import { InboxDockTrigger } from "./inbox/inbox-dock-trigger"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 import { CommunityShellLayout } from "./community-shell-layout"
@@ -284,12 +284,13 @@ export function ShellFrameView({
       todoCount={inbox.todoCount}
       open={inboxActive}
       opening={inboxOpening}
-      onPrefetch={preloadInboxPopover}
+      onPrefetch={inbox.onPrefetch}
       onOpenChange={onUserBarInboxOpenChange}
     />
   ), [
     breakpoint,
     inbox.hasUnread,
+    inbox.onPrefetch,
     inbox.todoCount,
     inbox.unreadCount,
     inbox.unreadCountPartial,
@@ -492,7 +493,7 @@ export function ShellFrameView({
           inboxOpen={inboxActive}
           inboxOpening={inboxOpening}
           onInboxOpenChange={onUserBarInboxOpenChange}
-          onInboxPrefetch={preloadInboxPopover}
+          onInboxPrefetch={inbox.onPrefetch}
           extension={userBarExtensionProp}
         />
       )}

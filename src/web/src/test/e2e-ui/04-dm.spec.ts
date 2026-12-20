@@ -215,7 +215,7 @@ test.describe("direct messages", () => {
 
     try {
       await alice.page.goto(`/c/me/${missingDmId}`)
-      await expect.poll(() => wsProxy.heldConnectionCount()).toBe(1)
+      await expect.poll(() => wsProxy.heldConnectionCount(), { intervals: [50] }).toBe(1)
       expect(wsProxy.releaseHeldConnections((frame) => frame.type === "auth.ok")).toBe(1)
       await expect(alice.page.getByTestId(tid.wsReconnectOverlay)).toHaveCount(0)
 

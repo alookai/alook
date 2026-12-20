@@ -2,12 +2,14 @@
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { z } from "zod"
 import {
   AccountAttentionSnapshotSchema,
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_INBOX_CONTEXT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   type AccountAttentionSnapshot,
+  type AccountReadStateSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
@@ -23,30 +25,61 @@ import {
   assertCommunityLiveSnapshotOwnerCurrent,
   assertCommunityLiveSnapshotTokenCurrent,
   publishAccountAttentionSnapshot,
+  publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
 import {
   getCommunityDbRegistry,
   type CommunityDbRegistry,
 } from "@/lib/community-db/collections"
+import { projectReadCoordinatorSnapshot } from "./read-coordinator-snapshot-projection"
 import { prefetchCommunityMessage, prefetchCommunityLatestMessage } from "./use-message"
 
+const EmbeddedReadStateSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  mode: z.enum(["full", "delta"]).optional(),
+  readStates: z.array(z.object({
+    channelId: z.string().min(1),
+    lastReadMessageId: z.string().nullable(),
+    lastReadAt: z.string().nullable().optional().transform((v) => v ?? ""),
+    lastReadSeq: z.number().int().nonnegative(),
+  })),
+})
+
 class StaleAttentionReadError extends Error {
-  constructor() {
+  constructor(readonly reason: "stale" | "revision" = "stale") {
     super("stale D1 attention read")
     this.name = "StaleAttentionReadError"
   }
 }
 
-async function fetchAccountAttention(options: ApiRequestOptions): Promise<AccountAttentionSnapshot> {
+const attentionReadRetryDelay = (attemptIndex: number, error: Error) =>
+  error instanceof StaleAttentionReadError
+    ? (error.reason === "revision" ? 0 : 50)
+    : Math.min(1_000 * 2 ** attemptIndex, 30_000)
+
+function attentionRequestUrl(sinceReadRevision: number | undefined): string {
+  const params = new URLSearchParams({ includeReadState: "1" })
+  if (typeof sinceReadRevision === "number" && sinceReadRevision > 0) {
+    params.set("sinceReadRevision", String(sinceReadRevision))
+  }
+  return `/api/community/users/me/attention?${params.toString()}`
+}
+
+async function fetchAccountAttention(
+  options: ApiRequestOptions,
+  sinceReadRevision?: number,
+): Promise<{ snapshot: AccountAttentionSnapshot; readState?: AccountReadStateSnapshot }> {
   const headers = new Headers(options.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
-  const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
-    "/api/community/users/me/attention",
+  const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean; readState?: unknown }>(
+    attentionRequestUrl(sinceReadRevision),
     { ...options, headers },
   )
-  if (response.stale) throw new StaleAttentionReadError()
-  return AccountAttentionSnapshotSchema.parse(response)
+  if (response.stale) throw new StaleAttentionReadError("stale")
+  const { stale: _stale, readState: rawReadState, ...payload } = response
+  const readState = rawReadState === undefined ? undefined : EmbeddedReadStateSchema.parse(rawReadState)
+  return { snapshot: AccountAttentionSnapshotSchema.parse(payload), readState }
 }
 
 function currentReadRevision(registry: CommunityDbRegistry | null) {
@@ -124,17 +157,38 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     const liveToken = captureCommunityLiveSnapshotToken(queryClient)
     const requestToken = beginCommunityCommandRevision(queryClient, liveToken)
     const readRevision = currentReadRevision(token.registry)
+    const sinceReadRevision = token.registry?.collections.readStateClock.get("account")?.revision
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
     if (meta) meta.attentionReadRevision = readRevision
-    const snapshot = await fetchAccountAttention(communityRequestOptions(queryClient, requestToken, signal))
+    const { snapshot, readState } = await fetchAccountAttention(
+      communityRequestOptions(queryClient, requestToken, signal),
+      sinceReadRevision,
+    )
     assertCommunityLiveSnapshotTokenCurrent(queryClient, liveToken, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
-    if (!readRevisionMatches(readRevision, currentReadRevision(token.registry), token.registry)) throw new StaleAttentionReadError()
-    if (meta) meta.attentionTruncated = Boolean(snapshot.truncated)
+    const currentRevision = currentReadRevision(token.registry)
+    let effectiveRevision = readRevision
+    if (readState) {
+      if (readState.revision < currentRevision) throw new StaleAttentionReadError("revision")
+      const readStatePublication = await publishCommunityLiveSnapshot(queryClient, {
+        snapshot: { kind: "read-state", data: readState },
+        proof: { kind: "read-state", token: requestToken, signal, requestGeneration: 0, currentRequestGeneration: 0, targetRevision: null },
+      })
+      if (readStatePublication === "superseded") throw new StaleAttentionReadError("revision")
+      projectReadCoordinatorSnapshot(queryClient, { readStates: [...token.registry!.collections.readStates.values()] })
+      effectiveRevision = token.registry!.collections.readStateClock.get("account")?.revision ?? readState.revision
+      queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision: effectiveRevision })
+    } else if (!readRevisionMatches(readRevision, currentRevision, token.registry)) {
+      throw new StaleAttentionReadError("revision")
+    }
+    if (meta) {
+      meta.attentionTruncated = Boolean(snapshot.truncated)
+      meta.embeddedReadState = Boolean(readState)
+    }
     await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal }, alreadyValidated: true })
     return {
       loaded: true,
-      readRevision,
+      readRevision: effectiveRevision,
       todosTruncated: Boolean(snapshot.todosTruncated),
     }
   }
@@ -147,6 +201,7 @@ function accountAttentionOptions(queryClient: QueryClient) {
     queryFn: accountAttentionQueryFn(queryClient),
     meta,
     retry: attentionReadRetryPolicy(queryClient),
+    retryDelay: attentionReadRetryDelay,
     staleTime: 0,
   }
 }
@@ -168,7 +223,10 @@ export function useAccountAttention(options?: { enabled?: boolean }) {
     },
     refetchInterval: query => query.state.status === "error" && !isAbortError(query.state.error) ? 5_000 : false,
   })
-  return { ...query, scopes, items }
+  const hasEmbeddedReadState = Boolean(
+    queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta?.embeddedReadState,
+  )
+  return { ...query, scopes, items, hasEmbeddedReadState }
 }
 
 /**

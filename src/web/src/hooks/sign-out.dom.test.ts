@@ -55,9 +55,9 @@ describe.each(["community"] as const)("Native %s sign-out facade", (domain) => {
   it("restores actual page readers after failed logout, including retry-disabled queries", async () => {
     const owner = await setup(domain), held = deferred()
     const native = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input)
-      return Response.json(path.endsWith("read-state") ? { revision: 8, readStates: [] }
-        : path.endsWith("attention") ? attentionSnapshotScenarioFixture({ scopes: [], items: [], limit: 100, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } })
+      const pathname = new URL(String(input), "http://localhost").pathname
+      return Response.json(pathname.endsWith("/read-state") ? { revision: 8, readStates: [] }
+        : pathname.endsWith("/attention") ? attentionSnapshotScenarioFixture({ scopes: [], items: [], limit: 100, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } })
         : { value: "fresh" })
     })
     const transport = createSessionTransport(native, "http://localhost")
