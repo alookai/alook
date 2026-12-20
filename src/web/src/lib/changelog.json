@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.109",
+    "date": "2026-12-21",
+    "summary": "Desktop Cache Recovery, Faster Stickers & Memes, Active Sessions Hierarchy, and Security Hardening",
+    "highlights": [
+      "Shipped the v0.1.109 Desktop release (macOS, Windows, Linux) with selective Reset Cache & Reload in the system tray and View menu, automatic one-time Service Worker cache cleanup on app upgrades without signing you out, and hardened Web, Desktop, and Mobile update recovery verified across real WebView2, WKWebView, and Mobile WebKit.",
+      "Made built-in memes 64% smaller with Animated WebP, switched opaque static stickers to fast thumbnails with automatic <=512px WebP compression on upload, sent built-in memes directly from shared storage with zero mobile re-upload, and hardened iOS sticker long-press actions.",
+      "Added a subtle tinted task well hierarchy and rotating working-status avatar ring in Active Sessions while keeping DM sidebar rows compact.",
+      "Tightened rate limiting, push notification device limits, Alook Page XML sandboxing, private channel isolation, and local CLI proxy configuration isolation."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.109"
+  },
+  {
     "version": "v0.1.108",
     "date": "2026-12-20",
     "summary": "Desktop Release, Instant Inbox, Cross-Machine Parallel Tasks, and Legacy Update Recovery",
