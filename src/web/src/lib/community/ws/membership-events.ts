@@ -102,7 +102,7 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
   if (event.relation === "notify") projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(event.channelId) })
   if (!isViewer) return
   if (event.serverId && event.relation === "access") refreshForumPostCounts(queryClient, event.serverId)
-  invalidateInbox(projection)
+  if (event.present) invalidateInbox(projection)
   invalidateServersList(projection)
   if (event.serverId && !isKnownNonForumSidebarChannel(queryClient, event.serverId, event.channelId)) {
     invalidateForumSidebar(projection, event.serverId)

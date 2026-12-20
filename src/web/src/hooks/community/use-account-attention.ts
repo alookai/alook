@@ -20,6 +20,7 @@ import {
 import {
   beginCommunityCommandRevision,
   captureCommunityLiveSnapshotToken,
+  assertCommunityLiveSnapshotOwnerCurrent,
   assertCommunityLiveSnapshotTokenCurrent,
   publishAccountAttentionSnapshot,
 } from "@/lib/community-db/sync"
@@ -116,16 +117,17 @@ export function advanceAccountAttentionReadRevisionIfContiguous(
 }
 
 const accountAttentionQueryFn = (queryClient: QueryClient) => {
+  const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
   return async ({ signal, meta }: { signal?: AbortSignal; meta?: Record<string, unknown> } = {}) => {
-    const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
     if (!token) throw new DOMException("Attention owner retired", "AbortError")
-    assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
-    const requestToken = beginCommunityCommandRevision(queryClient, token)
+    assertCommunityLiveSnapshotOwnerCurrent(queryClient, token, signal)
+    const liveToken = captureCommunityLiveSnapshotToken(queryClient)
+    const requestToken = beginCommunityCommandRevision(queryClient, liveToken)
     const readRevision = currentReadRevision(token.registry)
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
     if (meta) meta.attentionReadRevision = readRevision
     const snapshot = await fetchAccountAttention(communityRequestOptions(queryClient, requestToken, signal))
-    assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
+    assertCommunityLiveSnapshotTokenCurrent(queryClient, liveToken, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
     if (!readRevisionMatches(readRevision, currentReadRevision(token.registry), token.registry)) throw new StaleAttentionReadError()
     if (meta) meta.attentionTruncated = Boolean(snapshot.truncated)
