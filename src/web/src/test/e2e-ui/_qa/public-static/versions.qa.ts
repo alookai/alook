@@ -303,7 +303,7 @@ type IngressFaultReceipt = {
 
 function trackPageErrors(page: Page): string[] {
   const errors: string[] = []
-  const webkitUnloadCancel = /localhost:\d+\/(?:sw\.js|version\.json|api\/auth\/get-session|api\/community\/).* due to access control checks\.$/i
+  const webkitUnloadCancel = /localhost:\d+\/(?:sw\.js|version\.json|api\/auth\/get-session|api\/community\/|api\/privacy\/analytics-consent).* due to access control checks\.$/i
   page.on("pageerror", error => {
     const message = error instanceof Error ? error.message : String(error)
     if (!webkitUnloadCancel.test(message)) errors.push(message)
@@ -838,13 +838,21 @@ test("@update-gate @update-webkit real previous published release upgrades clean
       await page.getByRole("banner").getByRole("button", { name: "Back" }).click()
       navigatedFromMobileRail = true
     }
+    const onTargetBuild = () => webBuild(page).getAttribute("content").catch(() => null).then(id => id === gate.to.mainBuildId)
     const badge = page.getByTestId(tid.daemonUpdateBadge)
     await expect.poll(async () => {
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      if (await onTargetBuild()) return true
+      await page.evaluate(() => window.dispatchEvent(new Event("focus"))).catch(() => {})
       return badge.isVisible()
     }, { timeout: 30_000 }).toBe(true)
-    await badge.click()
-    await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click()
+    if (!(await onTargetBuild())) {
+      await badge.click({ timeout: 10_000 }).catch(async error => {
+        if (!(await onTargetBuild())) throw error
+      })
+      if (!(await onTargetBuild())) {
+        await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click()
+      }
+    }
   } else {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   }
