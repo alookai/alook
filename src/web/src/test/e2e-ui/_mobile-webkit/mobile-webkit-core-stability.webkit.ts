@@ -24,6 +24,7 @@ const BUILTIN_STICKER_GIF = Buffer.from(
 )
 
 const BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/
+const BENIGN_WEBKIT_VIEWPORT_CONSOLE_ERROR = 'Viewport argument key "interactive-widget" not recognized and ignored.'
 
 const ERROR_OVERLAY_TEXTS = [
   "Couldn't finish updating",
@@ -37,10 +38,22 @@ type StabilityTrackers = {
   pageErrors: string[]
   serverErrors: string[]
   consoleErrors: string[]
+  inflightVersionChecks: number
 }
 
 function attachStabilityTrackers(page: Page): StabilityTrackers {
-  const trackers: StabilityTrackers = { pageErrors: [], serverErrors: [], consoleErrors: [] }
+  const trackers: StabilityTrackers = { pageErrors: [], serverErrors: [], consoleErrors: [], inflightVersionChecks: 0 }
+  const isVersionRequest = (url: string) => {
+    try { return new URL(url).pathname === "/version.json" } catch { return false }
+  }
+  page.on("request", (request) => {
+    if (isVersionRequest(request.url())) trackers.inflightVersionChecks += 1
+  })
+  const settleVersionRequest = (url: string) => {
+    if (isVersionRequest(url)) trackers.inflightVersionChecks = Math.max(0, trackers.inflightVersionChecks - 1)
+  }
+  page.on("requestfinished", (request) => settleVersionRequest(request.url()))
+  page.on("requestfailed", (request) => settleVersionRequest(request.url()))
   page.on("pageerror", (error) => {
     if (BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR.test(error.message)) return
     trackers.pageErrors.push(error.message)
@@ -52,7 +65,9 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
   })
   page.on("console", (message) => {
     if (message.type() === "error") {
-      trackers.consoleErrors.push(message.text())
+      const text = message.text()
+      if (text === BENIGN_WEBKIT_VIEWPORT_CONSOLE_ERROR) return
+      trackers.consoleErrors.push(text)
     }
   })
   return trackers
@@ -275,20 +290,36 @@ test.describe("Mobile WebKit real touch core stability", () => {
     const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
     const authTrackers = attachStabilityTrackers(page)
 
-    await page.goto("/c", { waitUntil: "domcontentloaded" })
+    const initialVersionResponse = page.waitForResponse((response) => (
+      new URL(response.url()).pathname === "/version.json" && response.ok()
+    ))
+    await page.goto("/c", { waitUntil: "load" })
     await expect(page.getByTestId(tid.homeButton)).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId(tid.serverIcon(serverId))).toBeVisible({ timeout: 20_000 })
+    await initialVersionResponse
+    await page.evaluate(() => navigator.serviceWorker?.ready.then(() => undefined).catch(() => undefined))
+    await expect.poll(() => authTrackers.inflightVersionChecks).toBe(0)
     await expectNoErrorOverlays(page)
 
-    await page.goto(`/c/channels/${serverId}/${channelId}`, { waitUntil: "domcontentloaded" })
+    const channelVersionResponse = page.waitForResponse((response) => (
+      new URL(response.url()).pathname === "/version.json" && response.ok()
+    ))
+    await page.goto(`/c/channels/${serverId}/${channelId}`, { waitUntil: "load" })
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
     await expectMessageVisible(page, "mobile webkit boot check")
+    await channelVersionResponse
+    await expect.poll(() => authTrackers.inflightVersionChecks).toBe(0)
     await expectNoErrorOverlays(page)
 
-    await page.reload({ waitUntil: "domcontentloaded" })
+    const reloadVersionResponse = page.waitForResponse((response) => (
+      new URL(response.url()).pathname === "/version.json" && response.ok()
+    ))
+    await page.reload({ waitUntil: "load" })
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId(tid.messageScroller)).toBeVisible()
     await expectMessageVisible(page, "mobile webkit boot check")
+    await reloadVersionResponse
+    await expect.poll(() => authTrackers.inflightVersionChecks).toBe(0)
     await expectNoErrorOverlays(page)
 
     expect(authTrackers.pageErrors).toEqual([])
