@@ -164,6 +164,57 @@ function buildArmTrapFragmentScript() {
 const REFETCH_ONLINE_SCRIPT =
   "window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'));";
 
+function buildClickAppUpdateReloadScript() {
+  return `(async () => {
+  const findReload = () => {
+    const popover = document.querySelector('[data-testid="community-server-rail-daemon-update-popover"]');
+    if (!popover) return null;
+    return Array.from(popover.querySelectorAll("button")).find((btn) =>
+      /^\\s*reload\\s*$/i.test(btn.textContent || ""),
+    ) ?? null;
+  };
+  let reloadBtn = findReload();
+  let badgeLabel = null;
+  if (!reloadBtn) {
+    const badge = document.querySelector('[data-testid="daemon-update-badge"]');
+    if (!badge) {
+      throw new Error("Missing daemon-update-badge in visible PrevRelease UI");
+    }
+    badgeLabel = badge.getAttribute("aria-label") || (badge.textContent || "").trim();
+    badge.click();
+    for (let i = 0; i < 40 && !reloadBtn; i += 1) {
+      await new Promise((r) => setTimeout(r, 50));
+      reloadBtn = findReload();
+    }
+  }
+  if (!reloadBtn) {
+    throw new Error("AppUpdatePanel Reload button did not appear after clicking daemon-update-badge");
+  }
+  const reloadText = (reloadBtn.textContent || "").trim();
+  reloadBtn.click();
+  await fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "probe",
+      probeId: "action:click-app-update-reload",
+      badgeLabel,
+      reloadText,
+    }),
+  });
+})().catch((err) => {
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "probe-error",
+      probeId: "action:click-app-update-reload",
+      message: String(err),
+    }),
+  }).catch(() => {});
+});`;
+}
+
 function resolveBinaryPath() {
   if (process.env.ALOOK_DESKTOP_BIN) {
     return path.resolve(process.env.ALOOK_DESKTOP_BIN);
@@ -536,7 +587,8 @@ async function main() {
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
         probe.hasController &&
-        probe.controllerVersion?.buildId === releases.PrevRelease.mainBuildId,
+        probe.controllerVersion?.buildId === releases.PrevRelease.mainBuildId &&
+        probe.href.includes("/c/me/"),
       LAUNCH_TIMEOUT_MS,
     );
     log(
@@ -545,7 +597,7 @@ async function main() {
 
     controller.resetCounters();
     controller.setRelease("N", { seedCookies: false });
-    await sendAction(run1Dir, "reload-c");
+    await sendEval(run1Dir, "window.dispatchEvent(new Event('pointerdown')); window.dispatchEvent(new Event('online'));");
     await waitForCondition(
       run1Dir,
       bus,
@@ -572,12 +624,22 @@ async function main() {
         5_000,
       );
     } catch {
-      // On headless Windows Server DWM, window.hide()/minimize() may leave visibilityState="visible".
-      // Reopen /c with the same Desktop stamp so Build N's newly activated SW serves Build N cleanly.
+      // On headless Windows Server DWM, window.hide()/minimize() leaves visibilityState="visible",
+      // so v0.1.108 intentionally keeps 0ms Cache-First and renders the real in-app Update badge.
+      // Click the real daemon-update-badge -> AppUpdatePanel "Reload" button (reloadForLatestDocument).
       const checkProbe = await probeOnce(run1Dir, bus, activeProcess);
       if (checkProbe.visibilityState === "visible") {
-        log("Case 1b: visibilityState remained visible after hide-window; triggering same-stamp reload-c");
-        await sendAction(run1Dir, "reload-c");
+        const clickWait = bus.waitReport("action:click-app-update-reload", 10_000);
+        await sendEval(run1Dir, buildClickAppUpdateReloadScript());
+        const clickReport = await clickWait;
+        assert.equal(
+          clickReport.event,
+          "probe",
+          `Case 1b visible-window update button click failed: ${JSON.stringify(clickReport)}`,
+        );
+        log(
+          `Case 1b: visibilityState remained visible after hide-window; clicked real in-app update UI (badge=${JSON.stringify(clickReport.badgeLabel)}, button=${JSON.stringify(clickReport.reloadText)})`,
+        );
       }
       case1b = await waitForCondition(
         run1Dir,
