@@ -3,7 +3,8 @@
 import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
+import { modelLogoProvider, resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./dm-sidebar-bot-tasks.module.css"
@@ -56,10 +57,13 @@ export function DmSidebarBotTasksFolder({
       <ul className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
+          const taskBackend = task.backend?.trim() || null
           const modelProvider = showModelIcon
-            ? resolveKnownRuntimeLogoProvider(fallbackModelProvider)
+            ? (taskBackend
+                ? resolveKnownRuntimeLogoProvider(taskBackend)
+                : resolveKnownRuntimeLogoProvider(modelLogoProvider(task.model ?? null, fallbackModelProvider ?? "")))
             : null
-          const modelTitle = task.model?.trim() || fallbackModelLabel || undefined
+          const modelTitle = task.model?.trim() || (taskBackend ? runtimeLabel(taskBackend) : null) || fallbackModelLabel || undefined
           return (
             <li
               key={task.id}

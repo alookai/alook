@@ -46,6 +46,7 @@ async function sanitizeCloneSnapshots(
       status: clone.status,
       createdAt: clone.createdAt,
       ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
+      ...(clone.backend !== undefined ? { backend: clone.backend } : {}),
       ...(clone.model !== undefined ? { model: clone.model } : {}),
     })),
   )

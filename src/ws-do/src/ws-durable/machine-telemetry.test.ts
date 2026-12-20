@@ -1469,6 +1469,7 @@ describe("WebSocketDurableObject", () => {
           status: "working",
           createdAt: "2026-12-13T10:00:00.000Z",
           workingSince: "2026-12-13T10:01:00.000Z",
+          backend: "claude",
           model: "gpt-5.4",
         }],
       })
@@ -1501,6 +1502,7 @@ describe("WebSocketDurableObject", () => {
         status: "working",
         createdAt: "2026-12-13T10:00:00.000Z",
         workingSince: "2026-12-13T10:01:00.000Z",
+        backend: "claude",
         model: "gpt-5.4",
       })
 
@@ -1512,6 +1514,44 @@ describe("WebSocketDurableObject", () => {
         expect(status.body.clones).toBeUndefined()
         expect(JSON.stringify(status.body)).not.toContain("Audit avatar pulse")
       }
+    })
+
+    it("omits backend on legacy daemon clone snapshots and forwards updates when only clone.backend changes", async () => {
+      const { durable, ws } = setupCloneRouting()
+
+      await sendActivity(durable, ws, {
+        clones: [{
+          handle: "Bot#1001#2147",
+          purpose: "Legacy daemon clone",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          model: "claude-sonnet-4-5-20250929",
+        }],
+      })
+      const firstMutations = await readRuntimeMutations()
+      expect(firstMutations).toHaveLength(1)
+      const firstClone = (firstMutations[0]!.body.clones as Array<Record<string, unknown>>)[0]!
+      expect(firstClone).not.toHaveProperty("backend")
+      expect(firstClone.model).toBe("claude-sonnet-4-5-20250929")
+
+      // Updating only clone.backend bypasses the telemetry dedup cache and forwards the new backend
+      mockStubFetch.mockClear()
+      await sendActivity(durable, ws, {
+        clones: [{
+          handle: "Bot#1001#2147",
+          purpose: "Legacy daemon clone",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          backend: "claude",
+          model: "claude-sonnet-4-5-20250929",
+        }],
+      })
+      const secondMutations = await readRuntimeMutations()
+      expect(secondMutations).toHaveLength(1)
+      expect((secondMutations[0]!.body.clones as Array<Record<string, unknown>>)[0]).toMatchObject({
+        backend: "claude",
+        model: "claude-sonnet-4-5-20250929",
+      })
     })
 
     it("forwards runtime updates even when profile status stays unchanged (running -> running)", async () => {

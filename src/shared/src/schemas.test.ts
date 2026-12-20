@@ -127,6 +127,7 @@ describe("AgentActivityMessageSchema", () => {
       status: index % 2 === 0 ? "working" as const : "idle" as const,
       createdAt: "2026-12-13T10:00:00.000Z",
       workingSince: index % 2 === 0 ? "2026-12-13T10:01:00.000Z" : null,
+      backend: index % 2 === 0 ? "claude" : null,
       model: "gpt-5.4",
     })
     const frame = {
@@ -138,6 +139,10 @@ describe("AgentActivityMessageSchema", () => {
     expect(AgentActivityMessageSchema.safeParse(frame).success).toBe(true)
     expect(AgentActivityMessageSchema.safeParse({
       ...frame,
+      clones: [{ ...clone(0), backend: "" }],
+    }).success).toBe(false)
+    expect(AgentActivityMessageSchema.safeParse({
+      ...frame,
       clones: [...frame.clones, clone(32)],
     }).success).toBe(false)
   })
@@ -145,7 +150,7 @@ describe("AgentActivityMessageSchema", () => {
 
 describe("BOT_RUNTIME_SNAPSHOT and BOT_RUNTIME_UPDATE wire events", () => {
   it("encodes and decodes sanitized bot runtimes and rejects raw handle fields", () => {
-    const clone = { id: "c_0123456789abcdef", purpose: "Audit avatar pulse", status: "working" as const, createdAt: "2026-12-13T10:00:00.000Z", workingSince: "2026-12-13T10:01:00.000Z", model: "gpt-5.4" }
+    const clone = { id: "c_0123456789abcdef", purpose: "Audit avatar pulse", status: "working" as const, createdAt: "2026-12-13T10:00:00.000Z", workingSince: "2026-12-13T10:01:00.000Z", backend: "claude", model: "gpt-5.4" }
     const encodedSnapshot = encodeCommunityBrowserEvent({
       type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
       bots: [{ botId: "bot_1", machineId: "machine_1", online: true, state: "working", clones: [clone] }],

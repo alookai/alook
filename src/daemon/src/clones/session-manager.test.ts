@@ -2107,6 +2107,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       handle: c2.handle,
       purpose: "Working clone second",
       status: "working",
+      backend: "codex-cli",
       model: "gpt-5.4",
     });
     expect(typeof snapshots[0]!.workingSince).toBe("string");
@@ -2114,6 +2115,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       handle: c1.handle,
       purpose: "Idle clone first",
       status: "idle",
+      backend: "codex-cli",
       workingSince: null,
     });
 
@@ -2129,6 +2131,74 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await runtime.deleteClone("bot-1", c1.handle);
     expect(changedAgents).toEqual(["bot-1"]);
     expect(runtime.listCloneSnapshots("bot-1").map((c) => c.handle)).toEqual([c2.handle]);
+
+    await runtime.closeAll();
+  });
+
+  it("listCloneSnapshots emits explicit backend override for both live and hibernated idle clones", async () => {
+    const { runtime, sessions } = createTestCloneRuntime({
+      mainAgent: { handle: "Parent#1001", name: "Parent", runnerKey: "rk-backend", backendId: "agy" },
+      onSession: (session, input) => {
+        session.backendId = (input.clone.override?.backendId ?? "agy") as "agy" | "claude";
+        session.configuredModel = input.clone.override?.model ?? "Gemini Neon (High)";
+      },
+    });
+
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Root #1" });
+    const claudeClone = await runtime.createClone("bot-1", "Claude override clone", {
+      backend: "claude",
+      model: "claude-sonnet-4-5-20250929",
+    });
+    const agyClone = await runtime.createClone("bot-1", "Inherited agy clone");
+
+    // Wake claude clone so it becomes live working while inherited clone stays live idle
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${claudeClone.handle} run task` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+
+    const liveSnapshots = runtime.listCloneSnapshots("bot-1");
+    expect(liveSnapshots).toEqual([
+      expect.objectContaining({
+        handle: claudeClone.handle,
+        status: "working",
+        backend: "claude",
+        model: "claude-sonnet-4-5-20250929",
+      }),
+      expect.objectContaining({
+        handle: agyClone.handle,
+        status: "idle",
+        backend: "agy",
+        model: "Gemini Neon (High)",
+      }),
+    ]);
+
+    // Finish turn with session_started so both clones transition to idle and persist backendId
+    finishTurn(sessions[0]!, "sess_claude_1");
+    sessions[1]!.emit({ type: "session_started", externalSessionId: "sess_agy_1" });
+    await vi.waitFor(() => {
+      const idleSnapshots = runtime.listCloneSnapshots("bot-1");
+      expect(idleSnapshots.every((c) => c.status === "idle")).toBe(true);
+    });
+    expect(runtime.listCloneSnapshots("bot-1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ handle: claudeClone.handle, status: "idle", backend: "claude" }),
+      expect.objectContaining({ handle: agyClone.handle, status: "idle", backend: "agy" }),
+    ]));
+
+    // Hibernate all live entries -> persisted idle clones still emit accurate backend
+    await runtime.hibernateAgentClones("bot-1");
+    expect(runtime.listCloneSnapshots("bot-1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        handle: claudeClone.handle,
+        status: "idle",
+        backend: "claude",
+        model: "claude-sonnet-4-5-20250929",
+      }),
+      expect.objectContaining({
+        handle: agyClone.handle,
+        status: "idle",
+        backend: "agy",
+        model: null,
+      }),
+    ]));
 
     await runtime.closeAll();
   });

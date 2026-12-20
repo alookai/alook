@@ -47,6 +47,7 @@ function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): strin
       clone.status,
       clone.createdAt,
       clone.workingSince ?? null,
+      clone.backend ?? null,
       clone.model ?? null,
     ]),
   )

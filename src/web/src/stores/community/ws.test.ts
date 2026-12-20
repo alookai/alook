@@ -192,15 +192,29 @@ describe("useCommunityWsStore", () => {
       expect(nativeStore.get().botRuntimeById).toBe(afterSnapshotBots)
       expect(nativeStore.get().activeWorkThreadsById).toBe(afterSnapshotThreads)
 
+      // Backend-only clone mutation updates botRuntimeById; identical resend stays a no-op
+      const cloneWithBackend = { ...cloneA, backend: "claude" }
+      nativeStore.actions.applyBotRuntimeUpdate([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneWithBackend] },
+      ])
+      expect(notifications).toBe(2)
+      expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]?.backend).toBe("claude")
+      const afterBackendBots = nativeStore.get().botRuntimeById
+      nativeStore.actions.applyBotRuntimeUpdate([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [{ ...cloneWithBackend }] },
+      ])
+      expect(notifications).toBe(2)
+      expect(nativeStore.get().botRuntimeById).toBe(afterBackendBots)
+
       // Incremental update mutates once; identical resend is a no-op
       nativeStore.actions.applyBotRuntimeUpdate([
         { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
       ])
-      expect(notifications).toBe(2)
+      expect(notifications).toBe(3)
       nativeStore.actions.applyBotRuntimeUpdate([
         { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
       ])
-      expect(notifications).toBe(2)
+      expect(notifications).toBe(3)
 
       // Transient WS disconnect preserves botRuntimeById, activeWorkThreadsById, and botRuntimeHydrated
       nativeStore.actions.markAccessConnected()
