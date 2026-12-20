@@ -287,6 +287,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
                 .iter()
                 .find(|window| window.label == "main")
             {
+                #[allow(unused_mut)]
                 let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
                 #[cfg(all(target_os = "macos", debug_assertions))]
