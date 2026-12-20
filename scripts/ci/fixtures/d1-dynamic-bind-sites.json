@@ -333,6 +333,9 @@
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:values:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-remote.ts:updateBotAllowRemoteMachines:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-trigger-request.ts:hydrateBotTriggerRequestsForDmMessages:inArray:1"
   },
   {

@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { LOCAL_CLONES_PATH } from "../credentials/local-paths.js";
+import { isValidLocalMachineId } from "../server/contract.js";
 import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
@@ -17,6 +18,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover <handle>` to resume it).",
         "  - `clone delete <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
         "  - Inspect active clones (handle, status, purpose, backend, model) with `alook clone list`.",
+        "  - Cross-machine: pass `--machine <cm_id>` to `clone list|create|delete|recover` (run `alook platform machine --list` to list online machines) and chat in `/.local/<cm_id>` (or `/.local/<cm_id>/#N`).",
       ].join("\n"),
     )
     .exitOverride();
@@ -27,7 +29,20 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     return clean;
   };
 
-  const requestJson = async (endpointPath: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<unknown> => {
+  const resolveMachineQuery = (raw?: string): { query: string; isRemote: boolean } => {
+    if (raw === undefined) return { query: "", isRemote: false };
+    const clean = raw.trim();
+    if (clean === "self") return { query: "?machine=self", isRemote: false };
+    if (!isValidLocalMachineId(clean)) throw Object.assign(new Error('--machine must be "self" or a valid machine ID (cm_<id>)'), { code: "invalid_machine" });
+    return { query: `?machine=${encodeURIComponent(clean)}`, isRemote: true };
+  };
+
+  const requestJson = async (
+    endpointPath: string,
+    method: "GET" | "POST" | "DELETE",
+    body?: unknown,
+    isRemote = false,
+  ): Promise<unknown> => {
     const proxyEnv = resolveProxyEnv();
     if (!proxyEnv) throw new Error("clone commands require the running bot's local daemon proxy");
     const response = await fetch(`${proxyEnv.baseUrl}${endpointPath}`, {
@@ -37,7 +52,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         body === undefined ? undefined : { "content-type": "application/json" },
       ),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(isRemote ? 35_000 : 15_000),
     });
     const text = await response.text();
     let parsed: unknown;
@@ -72,12 +87,14 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     .command("list")
     .description("list active local clones in /.local/clones (or soft-deleted recoverable clones with --deleted)")
     .option("--deleted", "list soft-deleted clones recoverable within 72h")
+    .option("--machine <id>", 'optional target machine ID ("self" or "cm_<id>")')
     .exitOverride();
 
   list.action(async () => {
-    const opts = list.opts<{ deleted?: boolean }>();
-    const endpoint = opts.deleted ? `${LOCAL_CLONES_PATH}/deleted` : LOCAL_CLONES_PATH;
-    const parsed = (await requestJson(endpoint, "GET")) as { clones?: unknown[] } | undefined;
+    const opts = list.opts<{ deleted?: boolean; machine?: string }>();
+    const target = resolveMachineQuery(opts.machine);
+    const endpoint = `${opts.deleted ? `${LOCAL_CLONES_PATH}/deleted` : LOCAL_CLONES_PATH}${target.query}`;
+    const parsed = (await requestJson(endpoint, "GET", undefined, target.isRemote)) as { clones?: unknown[] } | undefined;
     output({ success: { clones: parsed?.clones ?? [] } });
   });
 
@@ -87,43 +104,47 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created")
     .option("--backend <id>", "optional agent backend ID for this clone (defaults to host bot's backend; run `alook platform machine --backends` to inspect)")
-    .option("--model <id>", "optional full model ID for this clone (defaults to host bot's model when --backend is omitted, or the target backend's default when --backend is set)");
+    .option("--model <id>", "optional full model ID for this clone (defaults to host bot's model when --backend is omitted, or the target backend's default when --backend is set)")
+    .option("--machine <id>", 'optional target machine ID ("self" or "cm_<id>")');
 
   create.action(async () => {
-    const opts = create.opts<{ purpose: string; backend?: string; model?: string }>();
+    const opts = create.opts<{ purpose: string; backend?: string; model?: string; machine?: string }>();
+    const target = resolveMachineQuery(opts.machine);
     if (opts.backend !== undefined && opts.backend.trim() === "") {
       throw Object.assign(new Error("--backend must be a non-empty backend ID"), { code: "invalid_backend" });
     }
     if (opts.model !== undefined && opts.model.trim() === "") {
       throw Object.assign(new Error("--model must be a non-empty model ID"), { code: "invalid_model" });
     }
-    const created = await requestJson(LOCAL_CLONES_PATH, "POST", {
+    const created = await requestJson(`${LOCAL_CLONES_PATH}${target.query}`, "POST", {
       purpose: opts.purpose,
       ...(opts.backend !== undefined ? { backend: opts.backend } : {}),
       ...(opts.model !== undefined ? { model: opts.model } : {}),
-    });
+    }, target.isRemote);
     output({ success: created });
   });
 
   const del = clone
     .command("delete <handle...>")
     .description("soft-delete a local clone (stops it and removes it from /.local/clones; keeps handle and session context for 72h before automatic hard-delete; optional leading @ and spaced handles supported)")
+    .option("--machine <id>", 'optional target machine ID ("self" or "cm_<id>")')
     .exitOverride();
 
   del.action(async (handleParts: string[]) => {
+    const target = resolveMachineQuery(del.opts<{ machine?: string }>().machine);
     const clean = parseHandleArg(handleParts, "delete");
-    const deleted = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}`, "DELETE");
-    output({ success: deleted });
+    output({ success: await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}${target.query}`, "DELETE", undefined, target.isRemote) });
   });
 
   const recover = clone
     .command("recover <handle...>")
     .description("recover a soft-deleted local clone within 72h with its prior session context intact (optional leading @ and spaced handles supported)")
+    .option("--machine <id>", 'optional target machine ID ("self" or "cm_<id>")')
     .exitOverride();
 
   recover.action(async (handleParts: string[]) => {
+    const target = resolveMachineQuery(recover.opts<{ machine?: string }>().machine);
     const clean = parseHandleArg(handleParts, "recover");
-    const recovered = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}/recover`, "POST");
-    output({ success: recovered });
+    output({ success: await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}/recover${target.query}`, "POST", undefined, target.isRemote) });
   });
 }

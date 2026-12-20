@@ -1,5 +1,5 @@
 import { publishMachinePresence } from "./machine-presence"
-import { IM_CONNECTOR_CAPABILITY, PII_CAPABILITY } from "@alook/shared"
+import { IM_CONNECTOR_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY } from "@alook/shared"
 import {
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
   CONTROL_HEARTBEAT_CAPABILITY,
@@ -31,6 +31,7 @@ import {
   markIdentityOffline,
   scheduleHeartbeatAlarm,
 } from "./machine-lifecycle"
+import { clearPendingTunnels } from "./machine-control"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
@@ -158,6 +159,7 @@ export async function handleReadyFrame(
       runtimeUpdate: ready.capabilities.includes(RUNTIME_UPDATE_CAPABILITY),
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
+      remoteClones: ready.capabilities.includes(REMOTE_CLONES_CAPABILITY),
       ...(controlHeartbeat ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
     })
@@ -189,6 +191,12 @@ export async function handleReadyFrame(
     const availableRuntimes: CommunityMachineRuntime[] = ready.runtimeReport
     const deviceFingerprint = ready.deviceFingerprint
 
+    const metadataPatch: Record<string, string> = {}
+    if (ready.e2eePubKey) metadataPatch.e2eePubKey = ready.e2eePubKey
+    if (ready.hostFingerprint) metadataPatch.hostFingerprint = ready.hostFingerprint
+    const serializedMetadata =
+      Object.keys(metadataPatch).length > 0 ? JSON.stringify(metadataPatch) : undefined
+
     const db = createDb(context.env.DB)
     const result = await withD1Retry(
       () => queries.communityMachineSession.transitionMachineSessionEpoch(db, {
@@ -202,6 +210,7 @@ export async function handleReadyFrame(
           osRelease,
           timeZone,
           ...(deviceFingerprint ? { deviceFingerprint } : {}),
+          ...(serializedMetadata ? { metadata: serializedMetadata } : {}),
           availableRuntimes,
         },
       }),
@@ -213,6 +222,9 @@ export async function handleReadyFrame(
         ws.send(JSON.stringify({ type: "error", code: "AUTH_REJECTED" }))
       } catch { }
       try { ws.close(1008, "Credential no longer current") } catch { }
+      if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, ws)) {
+        clearPendingTunnels(context)
+      }
       return true
     }
     if (!(await isReadyEpochStillLive(context, identity))) {

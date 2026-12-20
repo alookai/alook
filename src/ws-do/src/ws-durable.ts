@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
+import { createLogger, TYPING_INDICATOR_THROTTLE_MS, type MachineTunnelResFrame } from "@alook/shared"
 import type { MachineIdentityCache, UserAuthAlarmState, WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
@@ -56,6 +56,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private ownedBotRuntime = createOwnedBotRuntimeState()
   private workState = createWorkMachineState()
+  private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
   private userAuthAlarm: UserAuthAlarmState = { isUserDo: false }
 
@@ -77,6 +78,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       scopeRoom: this.scopeRoom,
       ownedBotRuntime: this.ownedBotRuntime,
       workState: this.workState,
+      pendingTunnels: this.pendingTunnels,
       machineIdentityCache: this.machineIdentityCache,
       userAuthAlarm: this.userAuthAlarm,
     }

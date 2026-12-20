@@ -804,7 +804,11 @@ describe("alook-api workerd runtime", () => {
       new Request("https://alook.ai/api/community/daemon/bots", { headers: daemonHeaders }),
     )
     expect(botsRes.status).toBe(200)
-    await expect(botsRes.json()).resolves.toEqual({ bots: [] })
+    await expect(botsRes.json()).resolves.toEqual({
+      bots: [],
+      allowedRemoteBotIds: [],
+      serverTimeMs: expect.any(Number),
+    })
 
     const createdBot = await queries.communityBot.createBot(primaryDb, {
       ownerId: owner.id,

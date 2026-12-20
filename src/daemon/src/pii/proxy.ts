@@ -163,7 +163,7 @@ export async function handleLocalPii(request: IncomingMessage, response: ServerR
   } catch (error) { writePiiError(response, error); }
 }
 
-async function checkTextsForPii(pii: PiiProxy, botId: string, texts: readonly string[]): Promise<void> {
+export async function checkTextsForPii(pii: PiiProxy, botId: string, texts: readonly string[]): Promise<void> {
   if (texts.length === 0) return;
   let triggeredFilters: { id: string; name: string }[];
   if (pii.filterBatchWithResult) {

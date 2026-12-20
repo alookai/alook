@@ -50,7 +50,6 @@ import { communityBotSyntheticEmail } from "../../../constants";
 import { withUniqueDiscriminator } from "../user";
 import { nanoid } from "nanoid";
 import type { ReasoningEffort } from "../../../runtime-config";
-import { CommunityMachineRuntimeSchema, type CommunityMachineRuntime } from "../../../schemas";
 import { getBotCapacitySummary } from "../product-plan";
 import type { BotCapacitySummary } from "../../../billing/product-entitlements";
 import { isPresenceOnline } from "../../../lib/status";
@@ -59,7 +58,20 @@ import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
 
+import {
+  getMachineForOwner,
+  listAllowedRemoteBotIdsForMachine,
+  normalizeMachineRuntimes,
+  updateBotAllowRemoteMachines,
+} from "./bot-remote";
+
 export { recordBotModelObservation } from "./bot-model-observation";
+export {
+  getMachineForOwner,
+  listAllowedRemoteBotIdsForMachine,
+  normalizeMachineRuntimes,
+  updateBotAllowRemoteMachines,
+};
 
 export type BotRow = {
   id: string;
@@ -88,6 +100,7 @@ export type BotBinding = {
   reasoningEffort: ReasoningEffort | null;
   runtimeConfigRevision: number;
   isActive: boolean;
+  allowRemoteMachines: boolean;
   createdAt: string;
 };
 
@@ -100,7 +113,9 @@ export function isBotEntitlementLimitError(error: unknown): boolean {
 export async function listBotsForOwner(db: Database, ownerId: string): Promise<Array<BotRow & {
   machineId: string; runtime: string; modelName: string | null;
   reasoningEffort: ReasoningEffort | null; runtimeConfigRevision: number;
-  isActive: boolean; presence: "online" | "offline";
+  isActive: boolean;
+  allowRemoteMachines: boolean;
+  presence: "online" | "offline";
   statusEmoji: string | null; statusText: string | null;
   tokenUsageTimeZone: string | null; modelObservation?: StoredModelObservation; modelPending?: true;
 }>> {
@@ -124,6 +139,7 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
       reasoningEffort: communityBotBinding.reasoningEffort,
       runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
       isActive: communityBotBinding.isActive,
+      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
       machineStatus: communityMachine.status,
       tokenUsageTimeZone: communityMachine.timeZone,
       modelObservation: communityBotBinding.modelObservation,
@@ -152,6 +168,7 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
       reasoningEffort: r.reasoningEffort ?? null,
       runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
       isActive: r.isActive,
+      allowRemoteMachines: r.allowRemoteMachines ?? true,
       presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
       statusEmoji: r.statusEmoji ?? null,
       statusText: r.statusText ? r.statusText : null,
@@ -231,6 +248,7 @@ export async function getBotOwnedBy(
   reasoningEffort: ReasoningEffort | null;
   runtimeConfigRevision: number;
   isActive: boolean;
+  allowRemoteMachines: boolean;
   avatarObjectKey: string | null;
 }) | null> {
   const rows = await db
@@ -252,6 +270,7 @@ export async function getBotOwnedBy(
       reasoningEffort: communityBotBinding.reasoningEffort,
       runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
       isActive: communityBotBinding.isActive,
+      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
     })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
@@ -287,6 +306,7 @@ export async function getBotOwnedBy(
     reasoningEffort: r.reasoningEffort ?? null,
     runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
     isActive: r.isActive ?? false,
+    allowRemoteMachines: r.allowRemoteMachines ?? true,
   };
 }
 
@@ -384,6 +404,7 @@ export async function getBotBinding(
   reasoningEffort: ReasoningEffort | null;
   runtimeConfigRevision: number;
   isActive: boolean;
+  allowRemoteMachines: boolean;
 } | null> {
   const rows = await db
     .select({
@@ -394,6 +415,7 @@ export async function getBotBinding(
       reasoningEffort: communityBotBinding.reasoningEffort,
       runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
       isActive: communityBotBinding.isActive,
+      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
     })
     .from(communityBotBinding)
     .leftJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
@@ -409,6 +431,7 @@ export async function getBotBinding(
     reasoningEffort: r.reasoningEffort ?? null,
     runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
     isActive: r.isActive,
+    allowRemoteMachines: r.allowRemoteMachines ?? true,
   };
 }
 
@@ -933,6 +956,7 @@ export type CreateBotInput = {
   image?: string | null;
   modelName?: string | null;
   reasoningEffort?: ReasoningEffort | null;
+  allowRemoteMachines?: boolean;
 };
 
 /**
@@ -973,6 +997,7 @@ export function buildBotCreationStatements(
       runtime: data.runtime,
       modelName: data.modelName ?? null,
       reasoningEffort: data.reasoningEffort ?? null,
+      allowRemoteMachines: data.allowRemoteMachines ?? true,
       createdAt: nowIso,
     }),
     db.insert(communityUserProfile).values({ userId: botId, aboutMe: description })
@@ -1302,49 +1327,4 @@ export async function softDeleteBot(
   // means the predicate didn't match (cross-owner or already-tombstoned).
   const firstRows = Array.isArray(results?.[0]) ? results[0] : [];
   return firstRows.length > 0;
-}
-
-/**
- * Verify a machine belongs to `ownerId` — used by /api/community/bots create
- * to gate machine ownership + look up available runtimes.
- */
-export async function getMachineForOwner(
-  db: Database,
-  machineId: string,
-  ownerId: string
-): Promise<{
-  id: string;
-  displayName: string;
-  status: string;
-  availableRuntimes: CommunityMachineRuntime[];
-} | null> {
-  const rows = await db
-    .select({
-      id: communityMachine.id,
-      displayName: communityMachine.displayName,
-      status: communityMachine.status,
-      availableRuntimes: communityMachine.availableRuntimes,
-    })
-    .from(communityMachine)
-    .where(and(eq(communityMachine.id, machineId), eq(communityMachine.userId, ownerId)))
-    .limit(1);
-  const r = rows[0];
-  if (!r) return null;
-  // Normalize: legacy rows store `string[]`, current rows store
-  // `{id, version?, status?, lastError?, lastErrorAt?}[]`. Drop empty ids so
-  // the route's `.includes()` / `.find()` checks can't be fooled by `""`.
-  return { id: r.id, displayName: r.displayName, status: r.status, availableRuntimes: normalizeMachineRuntimes(r.availableRuntimes ?? []) };
-}
-
-export function normalizeMachineRuntimes(raw: unknown[]): CommunityMachineRuntime[] {
-  const normalized: CommunityMachineRuntime[] = [];
-  for (const entry of raw) {
-    if (typeof entry === "string") {
-      if (entry.length > 0) normalized.push({ id: entry, status: "healthy" });
-    } else if (entry && typeof entry === "object") {
-      const parsed = CommunityMachineRuntimeSchema.safeParse(entry);
-      if (parsed.success) normalized.push(parsed.data);
-    }
-  }
-  return normalized;
 }

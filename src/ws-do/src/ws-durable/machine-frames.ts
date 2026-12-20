@@ -2,6 +2,7 @@ import { handlePiiResultFrame } from "./machine-pii"
 import { handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleWorkUplinkFrame } from "./machine-work"
+import { handleMachineTunnelUplinkFrame } from "./machine-control"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { handleReadyFrame } from "./machine-ready"
@@ -97,6 +98,10 @@ export async function handleCommunityMachineMessage(
     case "work:check_cwd_result":
     case "work:list_dirs_result":
       await handleWorkUplinkFrame(context, parsed, identity, ws)
+      return
+    case "machine:tunnel_req":
+    case "machine:tunnel_res":
+      await handleMachineTunnelUplinkFrame(context, parsed, identity, ws)
       return
     case "ready":
       await handleReadyFrame(context, parsed, identity, ws)

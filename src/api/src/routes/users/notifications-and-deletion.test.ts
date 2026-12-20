@@ -379,7 +379,7 @@ describe("community/users notifications & account deletion routes", () => {
     )
     expect(forceCloseRequests).toEqual(expect.arrayContaining([
       { url: expect.stringContaining("/community-machine/do_1/force-close"), body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] } },
-      { url: expect.stringContaining("/community-machine/do_2/force-close"), body: { reason: "machine_deleted" } },
+      { url: expect.stringContaining("/community-machine/do_2/force-close"), body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] } },
     ]))
   })
 

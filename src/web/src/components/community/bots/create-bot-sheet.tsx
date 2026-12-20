@@ -29,7 +29,7 @@ import { randomBotName } from "@/lib/community/bots/bot-random-name"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCreateBot, useUploadBotAvatar } from "@/hooks/community/use-bots"
 import { useUiHandlers } from "@/stores/community"
-import { BotFormFields } from "./bot-form-fields"
+import { BotFormFields, BotRemoteMachinesField } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import {
   type BotCreateFieldErrors,
@@ -84,6 +84,7 @@ export function CreateBotSheet({
   const [runtime, setRuntime] = useAtom(useCreateAtom<string>(""))
   const [model, setModel] = useAtom(useCreateAtom<string | null>(null))
   const [reasoningEffort, setReasoningEffort] = useAtom(useCreateAtom<ReasoningEffort | null>(null))
+  const [allowRemoteMachines, setAllowRemoteMachines] = useAtom(useCreateAtom(true))
   const [fieldErrors, setFieldErrors] = useAtom(useCreateAtom<BotCreateFieldErrors>({}))
   const [avatarDraft, setAvatarDraft] = useAtom(useCreateAtom<AvatarDraft>({
     kind: "procedural",
@@ -112,6 +113,7 @@ export function CreateBotSheet({
     setRuntime("")
     setModel(null)
     setReasoningEffort(null)
+    setAllowRemoteMachines(true)
     setFieldErrors({})
     setBaseline({
       signal: source.signal,
@@ -120,7 +122,7 @@ export function CreateBotSheet({
       machineId: "",
       runtime: "",
     })
-  }, [open, avatarSeed, initialization, source.signal, setName, setAvatarDraft, setDescription, setMachineId, setRuntime, setModel, setReasoningEffort, setFieldErrors, setBaseline])
+  }, [open, avatarSeed, initialization, source.signal, setName, setAvatarDraft, setDescription, setMachineId, setRuntime, setModel, setReasoningEffort, setAllowRemoteMachines, setFieldErrors, setBaseline])
 
   // Auto-select sensible defaults once machine data arrives. useMachines()
   // loads async, so `machines` is often [] on the open transition and
@@ -165,6 +167,7 @@ export function CreateBotSheet({
       runtime !== baseline.runtime ||
       model !== null ||
       reasoningEffort !== null ||
+      !allowRemoteMachines ||
       avatarDraft.kind !== "procedural" ||
       avatarDraft.image !== baseline.avatarImage
     ),
@@ -216,6 +219,7 @@ export function CreateBotSheet({
         image: avatarDraft.kind === "procedural" ? avatarDraft.image : undefined,
         model,
         reasoningEffort,
+        allowRemoteMachines,
       })
       assert()
       // Bots don't have an id until creation resolves — the photo upload is
@@ -341,6 +345,12 @@ export function CreateBotSheet({
               />
             </div>
           )}
+
+          <BotRemoteMachinesField
+            checked={allowRemoteMachines}
+            onCheckedChange={setAllowRemoteMachines}
+            disabled={isSubmitting}
+          />
     </CommunitySheet>
   )
 }

@@ -18,6 +18,7 @@ import {
 
 const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 
 export type LocalExternalSendAttachment = CachedSelfUploadAttachment;
 
@@ -26,6 +27,7 @@ export interface UpstreamFetchInit {
   headers?: Record<string, string>;
   body?: string;
   signal?: AbortSignal;
+  maxBytes?: number;
 }
 
 export interface UpstreamFetchResponse {
@@ -292,8 +294,39 @@ export function createUpstreamFetch(
           agent: upstreamAgent,
         },
         (upstreamRes) => {
+          const maxBytes = init.maxBytes ?? DEFAULT_UPSTREAM_FETCH_MAX_BYTES;
+          const declaredLength = Number(firstHeaderValue(upstreamRes.headers["content-length"]) ?? "");
+          if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+            settled = true;
+            cleanupAbort();
+            upstreamRes.destroy();
+            reject(
+              Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
+                status: 413,
+                code: "payload_too_large",
+              }),
+            );
+            return;
+          }
           const chunks: Buffer[] = [];
-          upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
+          let totalBytes = 0;
+          upstreamRes.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            totalBytes += chunk.byteLength;
+            if (totalBytes > maxBytes) {
+              settled = true;
+              cleanupAbort();
+              upstreamRes.destroy();
+              reject(
+                Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
+                  status: 413,
+                  code: "payload_too_large",
+                }),
+              );
+              return;
+            }
+            chunks.push(chunk);
+          });
           upstreamRes.on("error", (err) => {
             if (settled) return;
             settled = true;
@@ -305,11 +338,11 @@ export function createUpstreamFetch(
             settled = true;
             cleanupAbort();
             const status = upstreamRes.statusCode ?? 0;
-            const raw = Buffer.concat(chunks).toString("utf8");
+            const combined = Buffer.concat(chunks, totalBytes);
             resolve({
               ok: status >= 200 && status < 300,
               status,
-              json: async () => JSON.parse(raw),
+              json: async () => JSON.parse(combined.toString("utf8")),
             });
           });
         },

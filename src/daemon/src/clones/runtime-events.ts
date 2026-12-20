@@ -56,6 +56,7 @@ export interface CloneEventHost {
   onCloneModelObserved?: (entry: ActiveCloneEntry) => void;
   fallbackFromStaleResume(entry: ActiveCloneEntry): void;
   terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
+  postCloneNoticeAndWake(agentId: string, handle: string, mainHandle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -280,14 +281,12 @@ export function handleCloneSessionEvent(
       if (!host.isClosing()) {
         const mainHandle = host.resolveMainHandle(entry.agentId);
         if (mainHandle) {
-          host.store.appendCloneNotice(
+          void host.postCloneNoticeAndWake(
             entry.agentId,
             entry.handle,
             mainHandle,
-            null,
             `Local clone @${entry.handle} hit a mid-turn error (${event.reason}) and is now idle.`,
           );
-          host.wakeMainBot(entry.agentId, mainHandle);
         }
       }
       if (entry.dirty) {

@@ -2,8 +2,10 @@
 
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Dices } from "@/components/icons/lucide"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
+import { tid } from "@/lib/community/testids"
 import type { AvatarDraft } from "@/components/avatar"
 import { BotAvatarPickerDialog } from "@/components/avatar/bot-avatar-picker-dialog"
 import {
@@ -86,6 +88,34 @@ export function BotFormFields({
         placeholder="What is this bot for?"
         rows={1}
         className="-mx-1.5 w-[calc(100%+0.75rem)] rounded-md border-0 bg-transparent px-1.5 py-1 text-sm text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-0"
+      />
+    </div>
+  )
+}
+
+export function BotRemoteMachinesField({
+  checked,
+  onCheckedChange,
+  disabled = false,
+}: {
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+  disabled?: boolean
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-4">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="text-sm font-medium text-foreground">Work on other machines</div>
+        <p className="text-xs leading-snug text-muted-foreground">
+          Allow this bot to work on your other online machines. Turning this off stops it on other machines right away.
+        </p>
+      </div>
+      <Switch
+        data-testid={tid.botAllowRemoteMachinesSwitch}
+        aria-label="Work on other machines"
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onCheckedChange}
       />
     </div>
   )

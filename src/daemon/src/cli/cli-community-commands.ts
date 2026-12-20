@@ -1,6 +1,12 @@
 import type { Command } from "commander";
 import type { AckFailure } from "../server/contract.js";
-import { DM_SERVER, formatRef, isLocalRef, parseRef } from "../server/contract.js";
+import {
+  DM_SERVER,
+  formatRef,
+  isLocalRef,
+  parseLocalClonesTarget,
+  parseRef,
+} from "../server/contract.js";
 import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared/constants/community";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { nowLocalISO } from "../util/local-time.js";
@@ -54,7 +60,10 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   }
 
   const max = opts.max ? Number(opts.max) : undefined;
-  const ack = parseAckBeaconOption(opts.ack, "inbox pull");
+  const localAckTarget = rawAckOpt ? parseLocalClonesTarget(rawAckOpt) : null;
+  const ack = localAckTarget && localAckTarget.seq === null
+    ? rawAckOpt
+    : parseAckBeaconOption(opts.ack, "inbox pull");
   const pullStartedAt = performance.now();
   const { messages, hasMore, markedCount, ackCursors, ackBeacon, ackApplied, ackFailed } = await api.inboxPull({
     agentId: agent,

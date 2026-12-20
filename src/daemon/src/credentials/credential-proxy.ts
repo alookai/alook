@@ -16,7 +16,8 @@ import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
-  handleCloneOrLocalBeaconInboxPull,
+  createRemoteTunnelClient,
+  dispatchLocalOrRemoteInboxPull,
   hasLocalRefInQuery,
 } from "./proxy-local-clones.js";
 import {
@@ -110,8 +111,18 @@ export async function startCredentialProxy(
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
+  const machineApiKey = localServices?.machineApiKey;
   const selfUploads = localServices?.selfUploads;
+  const fetchUpstream = createUpstreamFetch(upstream, upstreamClient, upstreamAgent);
   const ackBeacons = localServices?.ackBeacons ?? options.ackBeacons;
+  const remoteTunnel = createRemoteTunnelClient({
+    fetchUpstream,
+    broker,
+    selfMachineId,
+    selfHostFingerprint: localServices?.hostFingerprint,
+    e2eeKey: localServices?.e2eeKey,
+    ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
+  });
   const wakeIngress = localServices?.wakeIngress;
   const recordLocalWakeError = localServices?.recordLocalWakeError;
 
@@ -176,7 +187,10 @@ export async function startCredentialProxy(
           memoryCommitResetError,
           piiProxy,
           clonesService,
+          selfUploads,
           pullSendAlignmentGuard,
+          selfMachineId,
+          remoteTunnel,
         });
         return;
       }
@@ -191,6 +205,9 @@ export async function startCredentialProxy(
       const reg = rawAuth.reg;
 
       // ── 2b. Local clone inbox pull + fail-closed cloud read-only gate ────
+      let remoteCloneAttachmentOverride:
+        | { rawUrl: string; authToken: string; extraHeaders: Record<string, string> }
+        | undefined;
       if (reg.clone) {
         if (matched?.spec.id === "users.inbox.pull" && clonesService) {
           const requiredCap = resolveCap ? resolveCap(method, pathname) : matched.capability;
@@ -199,10 +216,54 @@ export async function startCredentialProxy(
             req.resume();
             return;
           }
-          await handleCloneOrLocalBeaconInboxPull({ req, res, reg, clonesService, pullSendAlignmentGuard });
+          await dispatchLocalOrRemoteInboxPull({
+            req,
+            res,
+            reg,
+            clonesService,
+            selfMachineId,
+            pullSendAlignmentGuard,
+          });
           return;
         }
-        if (!(matched?.spec.cloneReadAllowed === true && method === "GET")) {
+        if (reg.clone.remoteLocalOnly) {
+          const isUpload =
+            matched.spec.id === "channels.attachments.upload"
+            && method === "POST"
+            && matched.params.channelId === "resolve"
+            && ![...requestUrl.searchParams.keys()].some((k) =>
+              /^(?:target|ref|channel|channelid|channel_id)$/i.test(k),
+            );
+          const isDownload =
+            matched.spec.id === "channels.attachments.download"
+            && method === "GET"
+            && matched.params.channelId === "resolve"
+            && Boolean(matched.params.attachmentId);
+          if (isUpload || isDownload) {
+            if (!machineApiKey) {
+              writeJson(res, 503, {
+                error: "remote clone attachment transport unavailable",
+                code: "clones_unavailable",
+              });
+              req.resume();
+              return;
+            }
+            remoteCloneAttachmentOverride = {
+              rawUrl: isUpload
+                ? "/api/community/machines/self/local-clones/attachments"
+                : `/api/community/machines/self/local-clones/attachments/${encodeURIComponent(matched.params.attachmentId!)}`,
+              authToken: machineApiKey,
+              extraHeaders: { "x-alook-remote-bot-id": reg.agentId },
+            };
+          } else {
+            writeJson(res, 403, {
+              error: "remote local clone cannot access Alook cloud APIs",
+              code: "clone_read_only",
+            });
+            req.resume();
+            return;
+          }
+        } else if (!(matched?.spec.cloneReadAllowed === true && method === "GET")) {
           writeJson(res, 403, {
             error: "local clone cannot perform Alook cloud writes or main-bot management actions",
             code: "clone_read_only",
@@ -330,13 +391,15 @@ export async function startCredentialProxy(
       if (bodyBarrier.handled) return;
       if (!filteredBody && bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
 
-      // Main-bot `inbox pull --ack <localBeacon>` is resolved 100% locally.
-      if (!reg.clone && !reg.workThread && matched.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
-        const handledLocally = await handleCloneOrLocalBeaconInboxPull({
+      // Main-bot `inbox pull --ack <localBeacon>` is resolved locally or routed to the issuing remote machine.
+      if (!reg.clone && !reg.workThread && matched.spec.id === "users.inbox.pull" && rawPullAck) {
+        const handled = await dispatchLocalOrRemoteInboxPull({
           req,
           res,
           reg,
           clonesService,
+          selfMachineId,
+          remoteTunnel,
           pullSendAlignmentGuard,
           parsed: {
             ack: rawPullAck,
@@ -345,7 +408,7 @@ export async function startCredentialProxy(
             hasCloudBeacon: requestHasAckCursors,
           },
         });
-        if (handledLocally) return;
+        if (handled) return;
       }
 
       // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
@@ -473,6 +536,7 @@ export async function startCredentialProxy(
         sentAttachmentIds,
         onWorkThreadAttachmentUploaded: options.onWorkThreadAttachmentUploaded,
         onWorkThreadAttachmentsConsumed: options.onWorkThreadAttachmentsConsumed,
+        ...(remoteCloneAttachmentOverride ? { upstreamOverride: remoteCloneAttachmentOverride } : {}),
         pendingPullObservations,
         reportInboxPullObservationError,
         ...(isInboxPull && !reg.clone && !reg.workThread && clonesService
@@ -518,7 +582,6 @@ export async function startCredentialProxy(
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : (options.port ?? 0);
   const url = `http://${host}:${port}`;
-  const fetchUpstream = createUpstreamFetch(upstream, upstreamClient, upstreamAgent);
 
   return {
     url,

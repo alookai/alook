@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import { isMentionEndBoundary, isMentionStartBoundary } from "@alook/shared";
-import { LOCAL_CLONES_REF, type Message } from "../server/contract.js";
+import { LOCAL_CLONES_REF, type AgentAttachmentRef, type Message } from "../server/contract.js";
 
 // Mirrors @alook/shared `validateCommunityName` / `chat-syntax-plugin.ts`:
 // display names forbid `#`, `@`, and C0/C1 control chars, are trimmed non-empty,
@@ -36,8 +36,8 @@ export function sanitizeAgentId(agentId: string): string {
   return agentId.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
 }
 
-export function formatLocalChannelRef(threadSeq: number | null): string {
-  return threadSeq === null ? LOCAL_CLONES_REF : `${LOCAL_CLONES_REF}/#${threadSeq}`;
+export function formatLocalChannelRef(threadSeq: number | null, channelBase = LOCAL_CLONES_REF): string {
+  return threadSeq === null ? channelBase : `${channelBase}/#${threadSeq}`;
 }
 
 export function cursorKey(memberLower: string, threadSeq: number | null): string {
@@ -56,8 +56,8 @@ export function inferSenderRole(parsed: StoredLocalMessage, senderNorm: string):
   return CLONE_HANDLE_RE.test(senderNorm) ? "clone" : "main";
 }
 
-export function toWireMessage(row: StoredLocalMessage): Message {
-  const channel = formatLocalChannelRef(row.threadSeq);
+export function toWireMessage(row: StoredLocalMessage, channelBase = LOCAL_CLONES_REF): Message {
+  const channel = formatLocalChannelRef(row.threadSeq, channelBase);
   const sender = row.sender.startsWith("@") ? row.sender : `@${row.sender}`;
   return {
     seq: `#${row.seq}`,
@@ -65,6 +65,7 @@ export function toWireMessage(row: StoredLocalMessage): Message {
     sender,
     content: {
       text: row.text,
+      ...(row.attachments?.length ? { attachments: row.attachments } : {}),
       ...(row.replyTo ? { replyTo: row.replyTo } : {}),
     },
     time: row.time,
@@ -144,6 +145,7 @@ export interface StoredLocalMessage {
   senderRole?: "main" | "clone" | "system";
   mainOnly?: true;
   text: string;
+  attachments?: AgentAttachmentRef[];
   replyTo?: { seq: string; sender: string };
   time: string;
 }

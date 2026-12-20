@@ -111,6 +111,7 @@ export type CreateBotMutationInput = BotViewInput & {
   image?: string
   model?: string | null
   reasoningEffort?: ReasoningEffort | null
+  allowRemoteMachines?: boolean
   greet?: boolean
 }
 
@@ -156,6 +157,7 @@ export type UpdateBotInput = {
   model?: string | null
   runtime?: string
   reasoningEffort?: ReasoningEffort | null
+  allowRemoteMachines?: boolean
 }
 export type UpdateBotResponse = {
   bot: Pick<
@@ -169,6 +171,7 @@ export type UpdateBotResponse = {
     | "modelName"
     | "reasoningEffort"
     | "runtimeConfigRevision"
+    | "allowRemoteMachines"
   >
   applied?: boolean
   deliveryError?: boolean
@@ -185,13 +188,18 @@ export function useUpdateBot() {
       ...current,
       bots: current.bots.map(bot => {
         const saved = data.bot
-        if (bot.id !== id || saved.id !== id || bot.runtimeConfigRevision >= saved.runtimeConfigRevision) return bot
+        if (bot.id !== id || saved.id !== id) return bot
+        const nextRemote = saved.allowRemoteMachines !== undefined ? { allowRemoteMachines: saved.allowRemoteMachines } : {}
+        if (bot.runtimeConfigRevision >= saved.runtimeConfigRevision) {
+          return saved.allowRemoteMachines !== undefined ? { ...bot, ...nextRemote } : bot
+        }
         const changed = bot.runtime !== saved.runtime || bot.modelName !== saved.modelName
         const prior = currentModelObservation(bot, bot.modelObservation)
         const effortOnly = !changed && saved.runtimeConfigRevision === bot.runtimeConfigRevision + 1
         const keep = effortOnly && prior
         return {
           ...bot,
+          ...nextRemote,
           runtime: saved.runtime,
           modelName: saved.modelName,
           reasoningEffort: saved.reasoningEffort,

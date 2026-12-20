@@ -18,6 +18,7 @@ import {
 import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
 import { BotMemoryUpdatePayloadSchema } from "./community/bot-memory-update";
+import { E2EE_PUBKEY_RE, HOST_FINGERPRINT_RE } from "./contracts/remote-clones-contract";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
   PiiRedactionSpansInputSchema,
@@ -218,6 +219,8 @@ export const HostReadyMessageSchema = z.object({
   daemonVersion: z.string().optional(),
   timeZone: z.string().min(1).max(128).optional(),
   deviceFingerprint: DeviceFingerprintSchema.optional(),
+  e2eePubKey: z.string().regex(E2EE_PUBKEY_RE).optional(),
+  hostFingerprint: z.string().regex(HOST_FINGERPRINT_RE).optional(),
   providerQuotas: ProviderQuotaSnapshotListSchema.optional().default([]),
 });
 export type HostReadyMessage = z.infer<typeof HostReadyMessageSchema>;
@@ -395,6 +398,7 @@ export const CommunityBotCreateRequestSchema = z.object({
   // ⇒ untouched (default), explicit `null` ⇒ default.
   model: z.string().trim().min(1).max(BOT_MODEL_NAME_MAX_LENGTH).nullable().optional(),
   reasoningEffort: ReasoningEffortSchema.nullable().optional(),
+  allowRemoteMachines: z.boolean().optional(),
   greet: z.boolean().optional(),
 });
 export type CommunityBotCreateRequest = z.infer<typeof CommunityBotCreateRequestSchema>;
@@ -415,6 +419,7 @@ export const CommunityBotPatchRequestSchema = z
     model: z.string().trim().min(1).max(BOT_MODEL_NAME_MAX_LENGTH).nullable().optional(),
     runtime: z.string().trim().min(1).max(COMMUNITY_RUNTIME_ID_MAX).optional(),
     reasoningEffort: ReasoningEffortSchema.nullable().optional(),
+    allowRemoteMachines: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -422,6 +427,7 @@ export const CommunityBotPatchRequestSchema = z
       v.description !== undefined ||
       v.image !== undefined ||
       v.runtime !== undefined ||
+      v.allowRemoteMachines !== undefined ||
       "reasoningEffort" in v ||
       // `model` alone is a valid patch. An explicit `null` must count as
       // present — hence the `in` form, not a truthiness check.

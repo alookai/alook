@@ -2,6 +2,7 @@ import { projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityW
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { fanOutRemoteLocalClonesTeardown } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
 import {
@@ -72,7 +73,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const id = c.req.param("id")
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
-    const machine = await queries.communityBot.getMachineForOwner(getDb(c.env.DB), id, ownerId)
+    const machine = await queries.communityBot.getMachineForOwner(getPrimaryDb(c.env.DB), id, ownerId)
     if (!machine) {
       return c.json({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: id }, 404)
     }
@@ -87,6 +88,8 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         machineId: machine.id,
         status: machine.status,
         backends: projectMachineBackends(machine.availableRuntimes),
+        ...(machine.e2eePubKey ? { e2eePubKey: machine.e2eePubKey } : {}),
+        ...(machine.hostFingerprint ? { hostFingerprint: machine.hostFingerprint } : {}),
       },
       200,
     )
@@ -136,6 +139,11 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         const deleted = await queries.communityBot.softDeleteBot(db, bot.id, human.userId)
         if (!deleted) continue
         deletedBotIds.push(bot.id)
+        fanoutTasks.push(() =>
+          fanOutRemoteLocalClonesTeardown(c.env, db, human.userId, bot.id, id, {
+            includeHostMachine: false,
+          }),
+        )
         if (before.avatarObjectKey && isOwnedBotAvatarObjectKey(before.avatarObjectKey, bot.id)) {
           avatarKeys.push(before.avatarObjectKey)
         }

@@ -32,7 +32,7 @@ import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { useUpdateBot, useUploadBotAvatar, type BotSummary } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useUiHandlers } from "@/stores/community"
-import { BotFormFields } from "./bot-form-fields"
+import { BotFormFields, BotRemoteMachinesField } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bots/bot-random-name"
@@ -53,6 +53,7 @@ type EditBotBaseline = {
   model: string | null
   reasoningEffort: ReasoningEffort | null
   runtime: string
+  allowRemoteMachines: boolean
   avatarDraft: AvatarDraft
 }
 
@@ -92,6 +93,7 @@ export function EditBotSheet({
   const [model, setModel] = useAtom(useCreateAtom<string | null>(bot?.modelName ?? null))
   const [reasoningEffort, setReasoningEffort] = useAtom(useCreateAtom<ReasoningEffort | null>(bot?.reasoningEffort ?? null))
   const [runtime, setRuntime] = useAtom(useCreateAtom(bot?.runtime ?? ""))
+  const [allowRemoteMachines, setAllowRemoteMachines] = useAtom(useCreateAtom(bot?.allowRemoteMachines ?? true))
   const [confirmProviderSwitch, setConfirmProviderSwitch] = useAtom(useCreateAtom(false))
   const [nameError, setNameError] = useAtom(useCreateAtom<string | undefined>(undefined))
   const [avatarDraft, setAvatarDraft] = useAtom(useCreateAtom<AvatarDraft>(((): AvatarDraft =>
@@ -105,6 +107,7 @@ export function EditBotSheet({
           model: bot.modelName ?? null,
           reasoningEffort: bot.reasoningEffort ?? null,
           runtime: bot.runtime,
+          allowRemoteMachines: bot.allowRemoteMachines ?? true,
           avatarDraft: draftFromBot(bot),
         }
       : null)()))
@@ -135,11 +138,13 @@ export function EditBotSheet({
     const initialDescription = bot.description ?? ""
     const initialModel = bot.modelName ?? null
     const initialEffort = bot.reasoningEffort ?? null
+    const initialAllowRemote = bot.allowRemoteMachines ?? true
     setName(bot.name)
     setDescription(initialDescription)
     setModel(initialModel)
     setReasoningEffort(initialEffort)
     setRuntime(bot.runtime)
+    setAllowRemoteMachines(initialAllowRemote)
     setAvatarDraft(initialAvatar)
     setBaseline({
       botId: bot.id,
@@ -148,11 +153,12 @@ export function EditBotSheet({
       model: initialModel,
       reasoningEffort: initialEffort,
       runtime: bot.runtime,
+      allowRemoteMachines: initialAllowRemote,
       avatarDraft: initialAvatar,
     })
     setNameError(undefined)
     setConfirmProviderSwitch(false)
-  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAvatarDraft, setBaseline, setNameError, setConfirmProviderSwitch])
+  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAllowRemoteMachines, setAvatarDraft, setBaseline, setNameError, setConfirmProviderSwitch])
 
   const isSubmitting = update.isPending || uploadBotAvatar.isPending
   const dirty = Boolean(
@@ -166,6 +172,7 @@ export function EditBotSheet({
       model !== baseline.model ||
       reasoningEffort !== baseline.reasoningEffort ||
       runtime !== baseline.runtime ||
+      allowRemoteMachines !== baseline.allowRemoteMachines ||
       !isAvatarDraftEqual(avatarDraft, baseline.avatarDraft)
     ),
   )
@@ -196,6 +203,7 @@ export function EditBotSheet({
     const modelChanged = model !== (bot.modelName ?? null)
     const runtimeChanged = runtime !== bot.runtime
     const reasoningEffortChanged = reasoningEffort !== (bot.reasoningEffort ?? null)
+    const remoteMachinesChanged = allowRemoteMachines !== (bot.allowRemoteMachines ?? true)
     try {
       // Sequence matters — only attempt the avatar upload AFTER the
       // name/description update resolves, inside the same try block, so a
@@ -211,6 +219,7 @@ export function EditBotSheet({
         ...(modelChanged ? { model } : {}),
         ...(runtimeChanged ? { runtime } : {}),
         ...(reasoningEffortChanged ? { reasoningEffort } : {}),
+        ...(remoteMachinesChanged ? { allowRemoteMachines } : {}),
       })
       assert()
       let avatarFailed = false
@@ -238,6 +247,8 @@ export function EditBotSheet({
               ? "Reasoning effort saved — applies on the next reply."
               : "Reasoning effort saved — applies when the bot comes online.",
           )
+        } else if (remoteMachinesChanged && !allowRemoteMachines) {
+          toast.success("Stopped this bot from working on other machines.")
         } else {
           toast.success("Bot updated")
         }
@@ -339,6 +350,11 @@ export function EditBotSheet({
                 onModelChange={setModel}
                 onReasoningEffortChange={setReasoningEffort}
                 onOpenMachines={() => handleOpenMachines()}
+              />
+              <BotRemoteMachinesField
+                checked={allowRemoteMachines}
+                onCheckedChange={setAllowRemoteMachines}
+                disabled={isSubmitting}
               />
             </div>
           )}

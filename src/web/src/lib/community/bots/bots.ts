@@ -39,6 +39,7 @@ export type BotSummary = {
   modelPending?: boolean
   reasoningEffort: ReasoningEffort | null
   runtimeConfigRevision: number
+  allowRemoteMachines?: boolean
   isActive?: boolean
   presence?: "online" | "offline"
   statusEmoji?: string | null

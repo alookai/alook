@@ -14,9 +14,11 @@ import type {
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
   ImStatusFrame,
+  MachineTunnelReqFrame,
+  MachineTunnelResFrame,
   MachineUpdateStatusFrame,
 } from "./contract.js";
-import { HostCommandSchema } from "./contract.js";
+import { HostCommandSchema, MachineTunnelResFrameSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
 import { WakeCoordinator, type PullObservationToken } from "../manager/wake-coordinator.js";
 
@@ -142,6 +144,8 @@ type OutboundFrame =
   | ImStatusFrame
   | MachineUpdateStatusFrame
   | WorkUplinkFrame
+  | MachineTunnelReqFrame
+  | MachineTunnelResFrame
   | SessionErrorFrame;
 
 type ResyncProvider = () => {
@@ -174,6 +178,7 @@ export class WsControlChannel implements HostControlChannel {
   private resyncProvider: ResyncProvider | null = null;
   private workReconcileProvider: WorkReconcileProvider | null = null;
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
+  private readonly pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame | null) => void; timer: ReturnType<typeof setTimeout> }>();
   private readonly log: Logger;
   private readonly wakeCoordinator = new WakeCoordinator();
   private readonly wakeCounters: LocalWakeBoundaryCounters = {
@@ -205,6 +210,7 @@ export class WsControlChannel implements HostControlChannel {
   close(): void {
     this.closedByUser = true;
     this.pendingWorkTurnDone.length = 0;
+    this.clearPendingTunnels();
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
@@ -457,6 +463,40 @@ export class WsControlChannel implements HostControlChannel {
     this.sendFrame(frame);
   }
 
+  reportMachineTunnelRes(frame: MachineTunnelResFrame): boolean {
+    return this.sendFrame(frame);
+  }
+
+  sendMachineTunnelReq(
+    frame: MachineTunnelReqFrame,
+    timeoutMs = 15_000,
+  ): Promise<MachineTunnelResFrame | null> {
+    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const settle = (value: MachineTunnelResFrame | null) => {
+        const pending = this.pendingTunnels.get(frame.requestId);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.pendingTunnels.delete(frame.requestId);
+        resolve(value);
+      };
+      const timer = setTimeout(() => settle(null), timeoutMs);
+      timer.unref?.();
+      this.pendingTunnels.set(frame.requestId, { resolve, timer });
+      if (!this.sendFrame(frame)) settle(null);
+    });
+  }
+
+  private clearPendingTunnels(): void {
+    for (const [id, pending] of this.pendingTunnels) {
+      clearTimeout(pending.timer);
+      this.pendingTunnels.delete(id);
+      pending.resolve(null);
+    }
+  }
+
   /** Restore one completion from the timeline's durable outbox after startup. */
   restorePendingBotAuditEvent(frame: HostBotAuditEventFrame): void {
     if (!frame.eventId || !frame.occurredAt) return;
@@ -637,6 +677,20 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
 
+    if (frame.type === "machine:tunnel_res") {
+      const res = MachineTunnelResFrameSchema.safeParse(frame);
+      if (res.success) {
+        this.attempt = 0;
+        const pending = this.pendingTunnels.get(res.data.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingTunnels.delete(res.data.requestId);
+          pending.resolve(res.data);
+        }
+      }
+      return;
+    }
+
     const auditAck = BotAuditEventAckFrameSchema.safeParse(frame);
     if (auditAck.success) {
       this.attempt = 0;
@@ -762,6 +816,7 @@ export class WsControlChannel implements HostControlChannel {
   private onSocketClosed(socket: WebSocketLike, code?: number, reason?: unknown): void {
     if (this.ws !== socket) return;
     this.log.warn("control channel closed", { code, reason: reason ? String(reason) : "" });
+    this.clearPendingTunnels();
     this.clearHeartbeat();
     this.clearAuditRetry();
     this.ws = null;

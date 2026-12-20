@@ -263,7 +263,8 @@ export {
   parseSeq,
   formatSeq,
 } from "./community/cli-contract";
-export { isLocalRef, isLocalClonesRef } from "./community/local-clones-ref";
+export * from "./community/local-clones-ref";
+export * from "./contracts/remote-clones-contract";
 
 export type {
   ReasoningEffort,

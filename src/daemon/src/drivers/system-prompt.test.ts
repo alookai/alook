@@ -96,7 +96,26 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(realistic);
     const mainBytes = Buffer.byteLength(mainRendered, "utf8");
     expect(mainBytes).toBeGreaterThan(0);
-    expect(mainBytes).toBeLessThan(14 * 1024);
+    expect(mainBytes).toBeLessThanOrEqual(14_116);
+
+    const remoteCloneRendered = buildCliSystemPrompt(realistic, {
+      clone: {
+        cloneHandle: "Nova#7392#0261",
+        parentHandle: "Nova#7392",
+        purpose: "Run remote task",
+        channelBase: "/.local/cm_remote_1",
+        remoteLocalOnly: true,
+      },
+    });
+    expect(remoteCloneRendered).toContain("message attachment upload|download");
+    expect(remoteCloneRendered).toContain("403 clone_read_only");
+    expect(remoteCloneRendered).toContain("text and `-a <id>` attachments with no 1 KiB body cap");
+    expect(remoteCloneRendered).not.toContain("text-only");
+    expect(remoteCloneRendered).not.toContain("return concise summaries with paths");
+    expect(remoteCloneRendered).not.toContain("/.dm/<peer>");
+    expect(remoteCloneRendered).not.toContain("/.group/<id>");
+    expect(remoteCloneRendered).not.toContain("/.work/<id>");
+    expect(remoteCloneRendered).not.toContain("## Memory (Read-Only)");
 
     const cloneRendered = buildCliSystemPrompt(realistic, {
       clone: {
@@ -173,7 +192,7 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).toContain("/.work/<id>");
     expect(mainRendered).toContain("setting notification --target /.work/<id> --level all");
-    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, `\/\.work\/<id>`, or `\/\.local\/clones` refs/);
+    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, `\/\.work\/<id>`, or `\/\.local\/\*` refs/);
     // Keep AGENTS.md concise: beacon rules apply when a beacon is present (no verbose idle/steer explanations).
     expect(mainRendered).toContain("When an incoming message carries a 4-char beacon");
     expect(mainRendered).not.toContain("Messages arriving while idle");

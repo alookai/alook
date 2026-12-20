@@ -12,6 +12,7 @@ const BotCreationBaseShape = CommunityBotCreateRequestSchema.omit({
   runtime: true,
   image: true,
   greet: true,
+  allowRemoteMachines: true,
 }).shape
 
 export const BotCreationCliInputSchema = z.strictObject({

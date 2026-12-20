@@ -44,6 +44,8 @@ import {
   handleOwnedBotRuntimeRequest,
   sendOwnedBotRuntimeSnapshot,
 } from "./owned-bot-runtime"
+import { clearPendingTunnels } from "./machine-control"
+import { hasLiveMachineSocket } from "./machine-lifecycle"
 import {
   USER_SESSION_CHECK_INTERVAL_MS,
   refreshSockets,
@@ -540,6 +542,13 @@ export async function handleWebSocketError(
     await syncUserAuthAlarm(context, ws).catch(() => { })
   }
   try { ws.close(1011, "Internal error") } catch { }
+  if (
+    state?.type === "community-machine"
+    && state.authenticated
+    && !hasLiveMachineSocket(context, state.userId, state.machineId, ws)
+  ) {
+    clearPendingTunnels(context)
+  }
 }
 
 function hasAuthenticatedTargetSocket(context: WsDurableContext, targetUserId: string): boolean {

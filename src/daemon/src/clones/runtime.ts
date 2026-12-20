@@ -15,6 +15,8 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
   LOCAL_CLONES_REF,
+  parseLocalClonesTarget,
+  type AgentAttachmentRef,
   type ChannelMemberResult,
   type Message,
   type Page,
@@ -38,6 +40,7 @@ import {
 import {
   assertBackendAvailable,
   validateCloneOverride,
+  validateDefaultRemoteBackend,
   type CloneMachineRuntimeReader,
   type CreateCloneOptions,
 } from "./clone-validation.js";
@@ -98,7 +101,9 @@ export interface OpenCloneSessionInput {
 export interface MainAgentCloneContext {
   handle: string;
   name: string;
-  runnerKey: string;
+  runnerKey?: string;
+  remoteLocalOnly?: boolean;
+  channelBase?: string;
   capabilities?: readonly string[];
   online: boolean;
   idle?: boolean;
@@ -109,6 +114,8 @@ export interface MainAgentCloneContext {
   hostConfig?: HostLaunchContext["config"];
 }
 
+export interface MainWakeBatchMeta { channel: string; messages: Message[]; hasMore: boolean; ackBeaconId: string | null }
+
 export interface LocalCloneRuntimeOptions {
   stateDir: string;
   broker: CredentialBroker;
@@ -116,9 +123,11 @@ export interface LocalCloneRuntimeOptions {
   storeOptions?: LocalClonesStoreOptions;
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
-  deliverToMain: (agentId: string, message: AgentMsg) => boolean | void | Promise<boolean | void>;
+  deliverToMain: (agentId: string, message: AgentMsg, batchMeta?: MainWakeBatchMeta) => boolean | void | Promise<boolean | void>;
+  scrubNoticeText?: (agentId: string, handle: string, text: string) => Promise<string>;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
+  onAllClonesPurged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -179,6 +188,10 @@ export class LocalCloneRuntime {
     // and prune orphaned workspace directories lazily when each agent is first loaded.
     this.store = new LocalClonesStore(opts.stateDir, {
       ...opts.storeOptions,
+      resolveChannelBase: (agentId) =>
+        this.opts.resolveMainAgent(agentId)?.channelBase
+        ?? opts.storeOptions?.resolveChannelBase?.(agentId)
+        ?? LOCAL_CLONES_REF,
       ...(opts.softDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.softDeleteTtlMs } : {}),
       onAgentLoaded: (agentId) => {
         this.expireInactiveClones(agentId);
@@ -208,6 +221,8 @@ export class LocalCloneRuntime {
       fallbackFromStaleResume: (entry) => this.fallbackFromStaleResume(entry),
       terminateCloneWithNotice: (agentId, handle, reasonText) =>
         this.terminateCloneWithNotice(agentId, handle, reasonText),
+      postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
+        this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
@@ -236,6 +251,8 @@ export class LocalCloneRuntime {
       onError: opts.onError,
       clearGcTimer: (key) => this.clearGcTimer(key),
       wakeMainBot: (agentId, mainHandle) => this.wakeMainBot(agentId, mainHandle),
+      postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
+        this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       wakeClone: (agentId, cloneHandle) => this.wakeClone(agentId, cloneHandle),
       hardDeleteClone: (agentId, handleRaw) => this.hardDeleteClone(agentId, handleRaw),
     };
@@ -267,6 +284,7 @@ export class LocalCloneRuntime {
     }
     if (handles.length > 0 && !hasRemainingClones) {
       try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      this.opts.onAllClonesPurged?.(agentId);
     }
   }
 
@@ -308,16 +326,14 @@ export class LocalCloneRuntime {
   workingCloneAgentIds(): string[] {
     const ids = new Set<string>();
     for (const entry of this.entries.values()) {
-      if (!entry.stopping && entry.busy) ids.add(entry.agentId);
+      if (!entry.stopping && entry.busy && !this.opts.resolveMainAgent(entry.agentId)?.remoteLocalOnly) ids.add(entry.agentId);
     }
     return [...ids];
   }
 
   loadedCloneAgentIds(): string[] {
-    const ids = new Set<string>(this.store.loadedAgentIdsWithClones());
-    for (const entry of this.entries.values()) {
-      if (!entry.stopping) ids.add(entry.agentId);
-    }
+    const ids = new Set<string>(this.store.loadedAgentIdsWithClones().filter((id) => !this.opts.resolveMainAgent(id)?.remoteLocalOnly));
+    for (const entry of this.entries.values()) if (!entry.stopping && !this.opts.resolveMainAgent(entry.agentId)?.remoteLocalOnly) ids.add(entry.agentId);
     return [...ids];
   }
 
@@ -363,6 +379,28 @@ export class LocalCloneRuntime {
     this.emitCloneActivity(entry, working);
   }
 
+  private async postCloneNoticeAndWake(
+    agentId: string,
+    handle: string,
+    mainHandle: string,
+    reasonText: string,
+  ): Promise<void> {
+    if (this.closing) return;
+    const main = this.opts.resolveMainAgent(agentId);
+    if (!main) return;
+    let safeText = reasonText;
+    if (main.remoteLocalOnly && this.opts.scrubNoticeText) {
+      try {
+        safeText = await this.opts.scrubNoticeText(agentId, handle, reasonText);
+      } catch {
+        safeText = `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
+      }
+    }
+    if (this.closing || !this.opts.resolveMainAgent(agentId)) return;
+    this.store.appendCloneNotice(agentId, handle, mainHandle, null, safeText);
+    this.wakeMainBot(agentId, mainHandle);
+  }
+
   private async terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void> {
     const epoch = this.clearEpochs.get(agentId) ?? 0;
     try {
@@ -374,8 +412,7 @@ export class LocalCloneRuntime {
     if (this.closing || (this.clearEpochs.get(agentId) ?? 0) !== epoch) return;
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) return;
-    this.store.appendCloneNotice(agentId, handle, main.handle, null, reasonText);
-    this.wakeMainBot(agentId, main.handle);
+    await this.postCloneNoticeAndWake(agentId, handle, main.handle, reasonText);
   }
 
   private wakeMainBot(agentId: string, mainHandle: string): void {
@@ -384,7 +421,8 @@ export class LocalCloneRuntime {
       this.mainWakeDirty.set(agentId, mainHandle);
       return;
     }
-    const autoAck = this.opts.resolveMainAgent(agentId)?.idle === true;
+    const main = this.opts.resolveMainAgent(agentId);
+    const autoAck = !main?.remoteLocalOnly && main?.idle === true;
     const batch = this.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20, autoAck });
     if (batch.messages.length === 0) return;
     const msg: AgentMsg = {
@@ -392,9 +430,15 @@ export class LocalCloneRuntime {
       text: formatLocalUnreadPrompt(batch.messages, batch.hasMore, batch.ackBeaconId),
       includeWakeFooter: false,
     };
+    const batchMeta: MainWakeBatchMeta = {
+      channel: main?.channelBase ?? LOCAL_CLONES_REF,
+      messages: batch.messages,
+      hasMore: batch.hasMore,
+      ackBeaconId: batch.ackBeaconId,
+    };
     let res: boolean | void | Promise<boolean | void>;
     try {
-      res = this.opts.deliverToMain(agentId, msg);
+      res = this.opts.deliverToMain(agentId, msg, batchMeta);
     } catch (err) {
       this.opts.onError?.(agentId, mainHandle, err);
       return;
@@ -448,6 +492,9 @@ export class LocalCloneRuntime {
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
 
     const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
+    if (!override && main.remoteLocalOnly) {
+      validateDefaultRemoteBackend(main.backendId, main.model, this.opts.machineService);
+    }
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
     const record = this.store.createClone(agentId, main.handle, purpose, override);
@@ -456,7 +503,7 @@ export class LocalCloneRuntime {
     return {
       handle: record.handle,
       purpose: record.purpose,
-      channel: LOCAL_CLONES_REF,
+      channel: main.channelBase ?? LOCAL_CLONES_REF,
       status: "idle",
       ...this.describeCloneRuntime(record, main, this.entries.get(entryKey(agentId, record.handle))),
       createdAt: record.createdAt,
@@ -544,6 +591,7 @@ export class LocalCloneRuntime {
           cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
           if (this.store.listPreservedCloneHandles(agentId).length === 0) {
             try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+            this.opts.onAllClonesPurged?.(agentId);
           }
         }
       }
@@ -596,7 +644,7 @@ export class LocalCloneRuntime {
       recovered: record.handle,
       handle: record.handle,
       purpose: record.purpose,
-      channel: LOCAL_CLONES_REF,
+      channel: main.channelBase ?? LOCAL_CLONES_REF,
       status: "idle",
       ...this.describeCloneRuntime(record, main),
       createdAt: record.createdAt,
@@ -690,7 +738,7 @@ export class LocalCloneRuntime {
   sendMessage(
     agentId: string,
     sender: { isMain: boolean; cloneHandle?: string },
-    input: { threadSeq: number | null; text: string; replyToSeq?: number; ack?: string },
+    input: { threadSeq: number | null; text: string; attachments?: AgentAttachmentRef[]; replyToSeq?: number; ack?: string },
   ): SendResponse {
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
@@ -711,13 +759,21 @@ export class LocalCloneRuntime {
 
     const alignment = this.store.checkAlignment(agentId, senderHandle, input.threadSeq, sender.isMain);
     if (alignment.blocked) {
-      const ackFlag = acked === null && typeof input.ack === "string" && input.ack.trim().length > 0
-        ? ` --ack ${input.ack.trim()}`
-        : "";
+      const isRemoteMain = sender.isMain && parseLocalClonesTarget(alignment.channel)?.machineId !== null;
+      const ackFlag = isRemoteMain
+        ? ` --ack ${alignment.channel}`
+        : acked === null && typeof input.ack === "string" && input.ack.trim().length > 0
+          ? ` --ack ${input.ack.trim()}`
+          : "";
+      const hint =
+        `Run \`alook inbox pull${ackFlag}\` and READ the new messages `
+        + "before deciding whether to resend, adjust, or skip your message.";
       throw new LocalClonesError(
         409,
         "channel_not_aligned",
-        `channel not aligned: ${alignment.unreadCount} unread message(s) in ${alignment.channel} (latest ${alignment.latestMsgRef}). Run \`alook inbox pull${ackFlag}\` and READ the new messages before deciding whether to resend, adjust, or skip your message.`,
+        `channel not aligned: ${alignment.unreadCount} unread message(s) in ${alignment.channel}`
+          + ` (latest ${alignment.latestMsgRef}). ${hint}`,
+        { hint },
       );
     }
 
@@ -727,6 +783,7 @@ export class LocalCloneRuntime {
       mainHandle: main.handle,
       threadSeq: input.threadSeq,
       text: input.text,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       replyToSeq: input.replyToSeq,
     });
 
@@ -762,7 +819,7 @@ export class LocalCloneRuntime {
   pullInbox(
     agentId: string,
     sender: { isMain: boolean; cloneHandle?: string },
-    options: { ack?: string; max?: number } = {},
+    options: { ack?: string; max?: number; threadSeq?: number | null } = {},
   ) {
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
@@ -777,6 +834,7 @@ export class LocalCloneRuntime {
       isMain: sender.isMain,
       ack: options.ack,
       max: options.max,
+      ...(options.threadSeq !== undefined ? { threadSeq: options.threadSeq } : {}),
     });
   }
 

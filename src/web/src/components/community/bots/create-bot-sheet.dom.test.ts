@@ -153,6 +153,16 @@ vi.mock("./bot-form-fields", () => ({
     if (avatarFixture.renderPicker) return React.createElement(BotAvatarPickerDialog, { image: avatarDraft.kind === "photo" ? avatarDraft.previewUrl : avatarDraft.image, onChange: onAvatarChange })
     return React.createElement("div", { "data-mock": "form-fields" })
   },
+  BotRemoteMachinesField: ({ checked, onCheckedChange, disabled }: { checked: boolean; onCheckedChange: (v: boolean) => void; disabled?: boolean }) =>
+    React.createElement("button", {
+      type: "button",
+      role: "switch",
+      "aria-label": "Work on other machines",
+      "aria-checked": checked,
+      "data-testid": "bot-allow-remote-machines-switch",
+      disabled,
+      onClick: () => onCheckedChange(!checked),
+    }),
 }))
 
 // Capture ModelField's incoming `value` so we can assert the create sheet
@@ -700,5 +710,34 @@ describe("CreateBotSheet — success toast Open DM action", () => {
     fireEvent.click(noRuntimeView.getByRole("button", { name: "Open Machines" }))
     expect(onOpenMachines).toHaveBeenCalledTimes(3)
     noRuntimeView.unmount()
+  })
+
+  it("defaults Work on other machines switch to ON, sends allowRemoteMachines: false when toggled off", async () => {
+    useMachinesMock.mockReturnValue({
+      machines: [
+        machine({
+          id: "mac",
+          status: "online",
+          availableRuntimes: [
+            { id: "claude", status: "healthy" },
+          ] as unknown as CommunityMachineSummary["availableRuntimes"],
+        }),
+      ],
+    })
+    createMutateAsync.mockResolvedValue({ bot: { id: "b1", name: "MyBot" }, dmId: null })
+    const view = render()
+    try {
+      await waitFor(() => expect(checkedValue(view, "bot-runtime")).toBe("claude"))
+      const toggle = view.getByTestId("bot-allow-remote-machines-switch")
+      expect(toggle).toHaveAttribute("aria-checked", "true")
+
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute("aria-checked", "false")
+      fireEvent.click(view.getByRole("button", { name: "Create bot" }))
+      await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1))
+      expect(createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ allowRemoteMachines: false }))
+    } finally {
+      view.unmount()
+    }
   })
 })

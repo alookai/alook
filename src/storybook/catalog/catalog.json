@@ -2189,7 +2189,8 @@
       "source": "src/web/src/components/community/bots/bot-form-fields.tsx",
       "application": "Web",
       "candidates": [
-        "BotFormFields"
+        "BotFormFields",
+        "BotRemoteMachinesField"
       ],
       "kind": "composition",
       "examples": [

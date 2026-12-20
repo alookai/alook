@@ -12,11 +12,28 @@
  * attachment, reply-not-found, forbidden) come back as thrown Errors with the
  * server's message and are deterministic — retrying would just re-fail.
  */
+const NON_RETRYABLE_REMOTE_CODES = new Set([
+  "MACHINE_OFFLINE",
+  "RPC_TIMEOUT",
+  "TUNNEL_TIMEOUT",
+  "clones_unavailable",
+  "daemon_stopping",
+  "RPC_UNAVAILABLE",
+  "TOO_MANY_CONCURRENT_REQUESTS",
+]);
+
 function isTransientMutationError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  const status = typeof err === "object" && err !== null && "status" in err
-    ? (err as { status?: unknown }).status
-    : undefined;
+  const { status, code } = (typeof err === "object" && err !== null ? err : {}) as {
+    status?: unknown;
+    code?: unknown;
+  };
+  if (
+    status === 504
+    || (typeof code === "string" && NON_RETRYABLE_REMOTE_CODES.has(code))
+  ) {
+    return false;
+  }
   return (
     (typeof status === "number" && status >= 500 && status <= 599) ||
     /upstream returned 5\d\d/.test(msg) ||

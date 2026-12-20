@@ -16,7 +16,11 @@ import {
   type LocalExternalSendAttachment,
 } from "./proxy-attachment-transport.js";
 import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
-import { handleClonesChatRoute, handleClonesManageRoute } from "./proxy-local-clones.js";
+import {
+  handleClonesChatRoute,
+  handleClonesManageRoute,
+  type RemoteTunnelClient,
+} from "./proxy-local-clones.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   type LocalityPredicateContext,
@@ -38,7 +42,10 @@ export interface LocalOnlyRouteContext {
   memoryCommitResetError: ((agentId: string, error: unknown) => void) | undefined;
   piiProxy: PiiProxy | undefined;
   clonesService: DaemonLocalServices["clones"] | undefined;
+  selfUploads?: DaemonLocalServices["selfUploads"];
   pullSendAlignmentGuard: PullSendAlignmentGuard;
+  selfMachineId?: string;
+  remoteTunnel?: RemoteTunnelClient;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
@@ -53,7 +60,10 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     memoryCommitResetError,
     piiProxy,
     clonesService,
+    selfUploads,
     pullSendAlignmentGuard,
+    selfMachineId,
+    remoteTunnel,
   } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
@@ -129,9 +139,13 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         req,
         res,
         method,
+        requestUrl,
         matched,
-        agentId: localVerdict.reg.agentId,
+        reg: localVerdict.reg,
         clonesService,
+        selfMachineId,
+        remoteTunnel,
+        piiProxy,
       });
       return;
     case "clonesChat":
@@ -144,6 +158,10 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         reg: localVerdict.reg,
         clonesService,
         pullSendAlignmentGuard,
+        selfMachineId,
+        remoteTunnel,
+        piiProxy,
+        selfUploads,
       });
       return;
     default:

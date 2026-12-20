@@ -7,6 +7,7 @@ import {
   communityMachineToken,
 } from "../../community-machine-schema";
 import type { Database } from "../..";
+import { mergeMachineMetadata } from "../../../contracts/remote-clones-contract";
 import { DeviceFingerprintSchema } from "../../../schemas";
 import {
   doNameFromHash,
@@ -186,9 +187,7 @@ async function transitionLiveLease(
       const nextTimeZone = command.metadata.timeZone ?? prior.timeZone;
       const incomingFingerprint = normalizeDeviceFingerprint(command.metadata.deviceFingerprint);
       const nextDeviceFingerprint = prior.deviceFingerprint ?? incomingFingerprint ?? null;
-      const nextMetadata = command.metadata.metadata !== undefined
-        ? command.metadata.metadata
-        : prior.metadata;
+      const nextMetadata = mergeMachineMetadata(prior.metadata, command.metadata.metadata);
       const nextAvailableRuntimes = command.metadata.availableRuntimes !== undefined
         ? command.metadata.availableRuntimes
         : prior.availableRuntimes;

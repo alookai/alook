@@ -1,4 +1,5 @@
-import { MachineUpdateRuntimeCommandSchema } from "@alook/shared"
+import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
+import { relayTunnelToMachine } from "../ws-durable/machine-control"
 import {
   dispatchMachineCommandRoute,
   forwardMachineCommand,
@@ -148,4 +149,24 @@ export async function handleMachineForceClose({ request, env, url, traceId, log 
       ? { method: "POST", headers: { "content-type": "application/json" }, body }
       : { method: "POST" },
   ))
+}
+
+export async function handleMachineTunnel({ request, env, url }: RouterContext): Promise<Response | null> {
+  const match = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/tunnel$/)
+  if (!match || request.method !== "POST") return null
+
+  const machineId = decodePathSegment(match[1])
+  if (!machineId || !isValidLocalMachineId(machineId)) {
+    return Response.json(
+      { error: "invalid machineId", code: "INVALID_MACHINE_ID" },
+      { status: 400 },
+    )
+  }
+
+  const body = await request.text()
+  const relayed = await relayTunnelToMachine(env, machineId, body)
+  return new Response(relayed.text, {
+    status: relayed.status,
+    headers: { "content-type": "application/json" },
+  })
 }

@@ -1,7 +1,14 @@
 import type { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import type { ServerApi } from "../server/contract.js";
-import { formatCanonicalMessageRef, formatRef, isLocalClonesRef, parseFullMessageRef, parseRef } from "../server/contract.js";
+import {
+  LOCAL_CLONES_MAX_TEXT_BYTES,
+  formatCanonicalMessageRef,
+  formatRef,
+  isLocalClonesRef,
+  parseFullMessageRef,
+  parseRef,
+} from "../server/contract.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { silentCommand } from "./command-helpers.js";
@@ -18,7 +25,6 @@ import {
 
 const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
 const CLIENT_MAX_STDIN_READ_BYTES = 64 * 1024;
-const CLIENT_MAX_LOCAL_CLONES_STDIN_READ_BYTES = 16 * 1024 * 1024;
 
 /**
  * Send with a bounded, same-nonce internal retry (mutation-idempotency plan,
@@ -192,7 +198,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   }
 
   const isLocalTarget = isLocalClonesRef(channel);
-  const stdinMaxBytes = isLocalTarget ? CLIENT_MAX_LOCAL_CLONES_STDIN_READ_BYTES : CLIENT_MAX_STDIN_READ_BYTES;
+  const stdinMaxBytes = isLocalTarget ? LOCAL_CLONES_MAX_TEXT_BYTES : CLIENT_MAX_STDIN_READ_BYTES;
   let literalText: string | undefined;
   try {
     literalText = await readLiteralInput({
@@ -208,17 +214,26 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
         `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
       );
     }
+    if (isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes`)) {
+      throw new CliError(
+        `message send: --stdin body exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) limit for local clone chat. `
+          + "Write long content to a file or upload an attachment instead.",
+      );
+    }
     throw err;
   }
   const text = stripMalformedAlookHeredocTail(literalText ?? "");
-  if (!isLocalTarget) {
-    const textBytes = Buffer.byteLength(text, "utf8");
-    if (textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
-      throw new CliError(
-        `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
-          `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
-      );
-    }
+  const textBytes = Buffer.byteLength(text, "utf8");
+  if (!isLocalTarget && textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
+    throw new CliError(
+      `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
+        `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+    );
+  }
+  if (isLocalTarget && textBytes > LOCAL_CLONES_MAX_TEXT_BYTES) {
+    throw new CliError(
+      `message send: --stdin body is ${textBytes} bytes; max 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) for local clone chat.`,
+    );
   }
 
   const hasText = text.trim().length > 0;
@@ -254,14 +269,14 @@ export function registerMessageSendCommand(message: Command, program: Command, s
   silentCommand(
     message,
     "send",
-    "send plain text (max 1 KiB via --stdin; unlimited text-only in /.local/clones), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM reply (--external-ref, max 4 KiB / 4 attachments); pass --ack <id> to align in one step",
+    "send plain text (max 1 KiB via --stdin; up to 256 KiB in /.local/*), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM reply (--external-ref, max 4 KiB / 4 attachments); pass --ack <id> to align in one step",
   )
     .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
       "--external-ref <ref>",
       "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; max 4 KiB UTF-8 and 4 attachments; read inbound attachments via message attachment download or local path for WeChat)",
     )
-    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, 8 KiB JSON with --ask, or unlimited text-only in /.local/clones)")
+    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, 8 KiB JSON with --ask, or up to 256 KiB in /.local/*)")
     .option(
       "--page <id>",
       "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",

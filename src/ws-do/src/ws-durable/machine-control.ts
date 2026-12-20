@@ -4,16 +4,25 @@ import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machin
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
 import {
+  extractMachineE2eePubKey,
   ImCommandSchema,
+  isSamePhysicalHost,
   isValidCommunityUserTarget,
   MachineRefreshCommandSchema,
+  MachineTunnelReqFrameSchema,
+  MachineTunnelResFrameSchema,
   MachineUpdateRuntimeCommandSchema,
   PII_REQUEST_MAX_BYTES,
   PiiCommandSchema,
   DiagnosticCollectCommandSchema,
+  REMOTE_TUNNEL_INTERNAL_MAX_BYTES,
+  REMOTE_TUNNEL_TIMEOUT_MS,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
+  sameHostForbiddenBody,
   WS_EVENTS,
+  type MachineTunnelReqFrame,
+  type MachineTunnelResFrame,
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
@@ -138,6 +147,14 @@ export async function handleMachineControlFetch(
     forwardToCommunityMachine(context, frame),
   )
   if (workResponse) return workResponse
+
+  if (url.pathname === "/tunnel" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, REMOTE_TUNNEL_INTERNAL_MAX_BYTES)
+    const parsed = MachineTunnelReqFrameSchema.safeParse(input.ok ? input.value : null)
+    if (!parsed.success) return Response.json({ error: "invalid tunnel request", code: "INVALID_TUNNEL" }, { status: 400 })
+    const res = await dispatchMachineTunnel(context, parsed.data)
+    return Response.json(res, { status: res.status })
+  }
 
   if (url.pathname === "/im" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, 16 * 1024)
@@ -427,6 +444,7 @@ async function forceCloseCommunityMachine(
       } catch { /* ok */ }
     }
   }
+  clearPendingTunnels(context)
   if (identity) {
     await clearWorkStateOnMachineOffline(context, identity)
   }
@@ -443,7 +461,20 @@ async function forceCloseCommunityMachine(
   return closed
 }
 
-function forwardToCommunityMachine(context: WsDurableContext, message: string, capability?: "modelDiscovery" | "runtimeUpdate" | "machineStop" | "machineRefresh" | "pii" | "imConnector"): { sent: number; unsupported: number } {
+type MachineForwardCapability =
+  | "modelDiscovery"
+  | "runtimeUpdate"
+  | "machineStop"
+  | "machineRefresh"
+  | "pii"
+  | "imConnector"
+  | "remoteClones"
+
+function forwardToCommunityMachine(
+  context: WsDurableContext,
+  message: string,
+  capability?: MachineForwardCapability,
+): { sent: number; unsupported: number } {
   let sent = 0
   let unsupported = 0
   for (const ws of context.ctx.getWebSockets()) {
@@ -476,4 +507,247 @@ function forwardBatchToCommunityMachine(context: WsDurableContext, frames: reado
     if (deliveredAll) sent++
   }
   return { sent }
+}
+
+const MAX_PENDING_TUNNELS = 64
+
+function tunnelErr(
+  requestId: string,
+  status: number,
+  error: string,
+  code: string,
+  extra?: { hint?: string; targetPubKey?: string },
+): MachineTunnelResFrame {
+  return {
+    type: "machine:tunnel_res",
+    requestId,
+    status,
+    error,
+    code,
+    ...(extra?.hint ? { hint: extra.hint } : {}),
+    ...(extra?.targetPubKey ? { targetPubKey: extra.targetPubKey } : {}),
+  }
+}
+
+export function clearPendingTunnels(context: WsDurableContext): void {
+  const pending = context.pendingTunnels
+  if (!pending) return
+  for (const [id, entry] of pending) {
+    clearTimeout(entry.timer)
+    entry.resolve(tunnelErr(id, 503, "target machine disconnected", "MACHINE_OFFLINE"))
+  }
+  pending.clear()
+}
+
+async function dispatchMachineTunnel(
+  context: WsDurableContext,
+  frame: MachineTunnelReqFrame,
+): Promise<MachineTunnelResFrame> {
+  const pending = context.pendingTunnels
+  if (!pending) {
+    return tunnelErr(frame.requestId, 503, "tunnel state unavailable", "MACHINE_OFFLINE")
+  }
+  if (pending.size >= MAX_PENDING_TUNNELS) {
+    return tunnelErr(
+      frame.requestId,
+      503,
+      "too many concurrent tunnel requests",
+      "TOO_MANY_CONCURRENT_REQUESTS",
+    )
+  }
+  if (pending.has(frame.requestId)) {
+    return tunnelErr(frame.requestId, 409, "duplicate tunnel requestId", "DUPLICATE_REQUEST_ID")
+  }
+  return new Promise((resolve) => {
+    const entry = {
+      resolve,
+      timer: setTimeout(() => {
+        if (pending.get(frame.requestId) === entry) {
+          pending.delete(frame.requestId)
+          resolve(tunnelErr(frame.requestId, 504, "remote tunnel timed out", "TUNNEL_TIMEOUT"))
+        }
+      }, REMOTE_TUNNEL_TIMEOUT_MS),
+    }
+    pending.set(frame.requestId, entry)
+    const { sent, unsupported } = forwardToCommunityMachine(
+      context,
+      JSON.stringify(frame),
+      "remoteClones",
+    )
+    if (sent === 0) {
+      pending.delete(frame.requestId)
+      clearTimeout(entry.timer)
+      resolve(
+        unsupported > 0
+          ? tunnelErr(
+              frame.requestId,
+              409,
+              "target machine daemon requires upgrade for remote clones",
+              "UPGRADE_REQUIRED",
+            )
+          : tunnelErr(frame.requestId, 503, "target machine is offline", "MACHINE_OFFLINE"),
+      )
+    }
+  })
+}
+
+export async function relayTunnelToMachine(
+  env: { DB: D1Database; WS_DO: DurableObjectNamespace },
+  machineId: string,
+  body: string,
+): Promise<{ status: number; text: string; parsed: Record<string, unknown> | null }> {
+  const doNames = await queries.communityMachine.getActiveDoNamesForMachine(
+    createDb(env.DB),
+    machineId,
+  )
+  let unsupported: { status: number; text: string; parsed: Record<string, unknown> | null } | null = null
+  for (const doName of doNames) {
+    try {
+      const stub = env.WS_DO.get(env.WS_DO.idFromName(`community-machine:${doName}`))
+      const res = await stub.fetch(
+        new Request("http://internal/tunnel", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(REMOTE_TUNNEL_TIMEOUT_MS + 2_000),
+        }),
+      )
+      const text = await res.text().catch(() => "")
+      let parsed: Record<string, unknown> | null = null
+      try {
+        const raw = JSON.parse(text) as unknown
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsed = raw as Record<string, unknown>
+        }
+      } catch {}
+      const code = typeof parsed?.code === "string" ? parsed.code : undefined
+      if (res.status === 409 && code === "UPGRADE_REQUIRED") {
+        if (!unsupported) unsupported = { status: res.status, text, parsed }
+        continue
+      }
+      if (res.status === 503 && code === "MACHINE_OFFLINE") {
+        continue
+      }
+      return { status: res.status, text, parsed }
+    } catch (err) {
+      if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+        const timeoutBody = { error: "remote tunnel timed out", code: "TUNNEL_TIMEOUT" }
+        return { status: 504, text: JSON.stringify(timeoutBody), parsed: timeoutBody }
+      }
+      continue
+    }
+  }
+  if (unsupported) return unsupported
+  const fallback = { error: "target machine is offline", code: "MACHINE_OFFLINE" }
+  return { status: 503, text: JSON.stringify(fallback), parsed: fallback }
+}
+
+export async function handleMachineTunnelUplinkFrame(
+  context: WsDurableContext,
+  parsed: unknown,
+  identity: CommunityMachineIdentity,
+  ws: WebSocket,
+): Promise<void> {
+  const frameType = (parsed as { type?: unknown })?.type
+  if (frameType === "machine:tunnel_res") {
+    const res = MachineTunnelResFrameSchema.safeParse(parsed)
+    const entry = res.success ? context.pendingTunnels?.get(res.data.requestId) : undefined
+    if (res.success && entry) {
+      context.pendingTunnels?.delete(res.data.requestId)
+      clearTimeout(entry.timer)
+      entry.resolve(res.data)
+    }
+    return
+  }
+
+  const req = frameType === "machine:tunnel_req"
+    ? MachineTunnelReqFrameSchema.safeParse(parsed)
+    : null
+  if (!req?.success || req.data.kind !== "wake" || req.data.sourceMachineId !== identity.machineId) {
+    return
+  }
+
+  const send = (frame: unknown) => {
+    try {
+      ws.send(JSON.stringify(frame))
+    } catch {}
+  }
+
+  let bot: Awaited<ReturnType<typeof queries.communityBot.getBotOwnedBy>>
+  let src: Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
+  let targetMachine: Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>> = null
+  try {
+    const db = createDb(context.env.DB)
+    ;[bot, src] = await Promise.all([
+      queries.communityBot.getBotOwnedBy(db, req.data.agentId, identity.userId),
+      queries.communityMachine.getMachineByIdForUser(db, identity.userId, identity.machineId),
+    ])
+    if (
+      !bot
+      || !bot.isActive
+      || !bot.allowRemoteMachines
+      || !bot.machineId
+      || bot.machineId === identity.machineId
+    ) {
+      send({
+        type: "local_clones:teardown_remote",
+        agentId: req.data.agentId,
+        issuedAt: Date.now(),
+      })
+      send(tunnelErr(req.data.requestId, 403, "remote machine access disabled", "REMOTE_MACHINES_DISABLED"))
+      return
+    }
+    targetMachine = await queries.communityMachine.getMachineByIdForUser(
+      db,
+      identity.userId,
+      bot.machineId,
+    )
+  } catch {
+    send(tunnelErr(req.data.requestId, 503, "failed to verify remote clone wake", "RPC_UNAVAILABLE"))
+    return
+  }
+
+  if (isSamePhysicalHost(src, targetMachine)) {
+    const sameHost = sameHostForbiddenBody()
+    send({
+      type: "local_clones:teardown_remote",
+      agentId: req.data.agentId,
+      issuedAt: Date.now(),
+    })
+    send(tunnelErr(req.data.requestId, 400, sameHost.error, sameHost.code, { hint: sameHost.hint }))
+    return
+  }
+
+  const sourcePubKey = extractMachineE2eePubKey(src?.metadata)
+  if (!sourcePubKey || sourcePubKey !== req.data.sourcePubKey) {
+    send(tunnelErr(req.data.requestId, 409, "E2EE key mismatch", "E2EE_KEY_MISMATCH"))
+    return
+  }
+
+  const targetPubKey = extractMachineE2eePubKey(targetMachine?.metadata)
+  const body = JSON.stringify({
+    type: "machine:tunnel_req" as const,
+    requestId: req.data.requestId,
+    kind: "wake" as const,
+    agentId: req.data.agentId,
+    sourceMachineId: identity.machineId,
+    sourcePubKey,
+    envelope: req.data.envelope,
+  })
+  try {
+    const relayed = await relayTunnelToMachine(context.env, bot.machineId, body)
+    const valid = MachineTunnelResFrameSchema.safeParse(relayed.parsed)
+    if (valid.success && valid.data.code !== "MACHINE_OFFLINE") {
+      send({
+        ...valid.data,
+        requestId: req.data.requestId,
+        ...(valid.data.status === 409 && valid.data.code === "E2EE_KEY_MISMATCH" && targetPubKey
+          ? { targetPubKey }
+          : {}),
+      })
+      return
+    }
+  } catch {}
+
+  send(tunnelErr(req.data.requestId, 503, "host machine is offline", "MACHINE_OFFLINE"))
 }
