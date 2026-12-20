@@ -175,6 +175,7 @@ describe("static HTML page host", () => {
       { name: "site/index.html", data: "<!doctype html><title>Quarterly Report</title><h1>Hi</h1>", deflate: true },
       { name: "site/app.js", data: "window.__ok = true;", deflate: true },
       { name: "site/diagram.svg", data: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', deflate: true },
+      { name: "site/feed.xml", data: '<?xml version="1.0"?><root/>', deflate: true },
     ]);
 
     const imp = await handleStaticPageHostRequest(
@@ -234,6 +235,25 @@ describe("static HTML page host", () => {
     expect(svgRes.headers.get("content-security-policy")).toBe(
       "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors https://alook.ai https://alook.page",
     );
+
+    const xmlUrl = openData.directUrl.replace(/index\.html$/, "feed.xml");
+    const xmlRes = await handleStaticPageHostRequest(
+      new Request(xmlUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+      env,
+    );
+    expect(xmlRes.status).toBe(200);
+    expect(xmlRes.headers.get("content-type")).toBe("application/xml; charset=utf-8");
+    expect(xmlRes.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none'; frame-ancestors https://alook.ai https://alook.page",
+    );
+
+    const directDocRes = await handleStaticPageHostRequest(
+      new Request(openData.directUrl, {
+        headers: { referer: "https://alook.ai/", "sec-fetch-dest": "document", "sec-fetch-site": "cross-site" },
+      }),
+      env,
+    );
+    expect(directDocRes.status).toBe(403);
 
     const evilRes = await handleStaticPageHostRequest(
       new Request(openData.directUrl, {

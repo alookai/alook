@@ -381,6 +381,15 @@ describe("community/users notifications & account deletion routes", () => {
       { url: expect.stringContaining("/community-machine/do_1/force-close"), body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] } },
       { url: expect.stringContaining("/community-machine/do_2/force-close"), body: { reason: "machine_deleted", deletedBotIds: ["bot_a", "bot_b"] } },
     ]))
+    const revokeRequests = await Promise.all(
+      wsFetchCalls
+        .map(([input, init]) => (input instanceof Request ? input : new Request(String(input), init)))
+        .filter((r) => r.url.includes("/revoke-session"))
+        .map(async (r) => ({ url: r.url, body: JSON.parse(await r.clone().text()) as Record<string, unknown> })),
+    )
+    expect(revokeRequests).toEqual([
+      { url: expect.stringContaining("/user/u_alice/revoke-session"), body: {} },
+    ])
   })
 
   it("cleans up orphaned meme R2 keys when deleteAccountRows throws ambiguously after committing deletion", async () => {

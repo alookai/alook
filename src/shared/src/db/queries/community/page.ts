@@ -51,6 +51,22 @@ export async function getReadableResource(db: Database, id: string, readerId: st
   return row ?? null;
 }
 
+export async function getHouseholdResource(db: Database, id: string, actorId: string) {
+  const [row] = await db.select(getTableColumns(communityPage))
+    .from(communityPage)
+    .innerJoin(user, and(
+      eq(user.id, actorId),
+      isNull(user.deletedAt),
+      or(
+        eq(user.id, communityPage.ownerUserId),
+        and(eq(user.isBot, true), eq(user.ownerUserId, communityPage.ownerUserId)),
+      ),
+    ))
+    .where(eq(communityPage.id, id))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function createPage(db: Database, data: {
   id: string;
   artifactId: string;

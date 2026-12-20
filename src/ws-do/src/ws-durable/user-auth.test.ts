@@ -2034,5 +2034,71 @@ describe("current socket frame version admission", () => {
       }))
       expect(spoofedRpc.status).toBe(101)
     })
+
+    it("ignores duplicate auth on an authenticated socket without clobbering focusedChannelIds or re-emitting snapshots", async () => {
+      const { durable, ws } = setupAuthUserDO("user-42", 1, {
+        targetUserId: "user-42",
+        focusedServerId: "srv-1",
+        focusedChannelIds: ["ch-1", "ch-2"],
+      })
+      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
+      mockGetValidSessionWithIdentity.mockClear()
+      ws.send.mockClear()
+
+      await sendAuth(durable, ws, { token: "valid-token" })
+      await flushAsyncWork()
+
+      expect(ws.deserializeAttachment()).toMatchObject({
+        authenticated: true,
+        userId: "user-42",
+        focusedServerId: "srv-1",
+        focusedChannelIds: ["ch-1", "ch-2"],
+      })
+      expect(readSentFrames(ws)).toEqual([])
+      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+    })
+
+    it("revokes matching session sockets immediately via POST /revoke-session and all sockets when sessionId is omitted", async () => {
+      const { durable, getWebSockets } = createDO()
+      const ws1 = createUserSocket({
+        userId: "user-42",
+        targetUserId: "user-42",
+        authenticated: true,
+        sessionId: "sess-1",
+        sessionValidUntil: Date.now() + 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        focusedServerId: "srv-1",
+        focusedChannelIds: ["ch-1"],
+      })
+      const ws2 = createUserSocket({
+        userId: "user-42",
+        targetUserId: "user-42",
+        authenticated: true,
+        sessionId: "sess-2",
+        sessionValidUntil: Date.now() + 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+      getWebSockets.mockReturnValue([ws1, ws2])
+
+      const singleRes = await durable.fetch(new Request("http://internal/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-42", sessionId: "sess-1" }),
+      }))
+      expect(singleRes.status).toBe(200)
+      expect(await singleRes.json()).toEqual({ closed: 1 })
+      expect(ws1.close).toHaveBeenCalledWith(1008, "Session revoked")
+      expect(ws1.deserializeAttachment()).toMatchObject({ authenticated: false })
+      expect(ws2.close).not.toHaveBeenCalled()
+
+      const allRes = await durable.fetch(new Request("http://internal/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-42" }),
+      }))
+      expect(allRes.status).toBe(200)
+      expect(await allRes.json()).toEqual({ closed: 1 })
+      expect(ws2.close).toHaveBeenCalledWith(1008, "Session revoked")
+    })
   })
 })

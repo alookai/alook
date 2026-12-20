@@ -384,7 +384,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         targetUserId,
       )
       targetHideMyBots = targetServerMember ? Boolean(targetServerMember.hideMyBots) : true
-      if (targetServerMember && !targetServerMember.allowBotInPrivateWithoutOwner) {
+      if (targetServerMember && !targetHideMyBots && !targetServerMember.allowBotInPrivateWithoutOwner) {
         cascadedBots = await queries.communityMember.listOwnerBotsInPrivateChannel(
           db,
           channel.serverId,

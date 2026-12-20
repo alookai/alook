@@ -275,4 +275,37 @@ describe("rate-limit sharding", () => {
       allowed: true,
     })
   })
+
+  it("breaks 2-hit shard pinning in O(1) while preserving locked-out abusers and supports keyed shard salting", () => {
+    const store = new ShardedFixedWindowStore({ maxKeysPerScope: 4 })
+    for (let i = 0; i < 5; i += 1) {
+      expect(store.check("auth:otpSendIp", "locked_abuser", 60_000, 5, 10_000 + i)).toEqual({ allowed: true })
+    }
+    expect(store.check("auth:otpSendIp", "locked_abuser", 60_000, 5, 10_005)).toEqual({
+      allowed: false,
+      retryAfterSec: 60,
+    })
+    for (let i = 0; i < 3; i += 1) {
+      expect(store.check("auth:otpSendIp", `two_hit_${i}`, 60_000, 5, 10_010 + i)).toEqual({ allowed: true })
+      expect(store.check("auth:otpSendIp", `two_hit_${i}`, 60_000, 5, 10_020 + i)).toEqual({ allowed: true })
+    }
+
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      expect(store.check("auth:otpSendIp", "brand_new_user", 60_000, 5, 10_030)).toEqual({ allowed: true })
+      expect(mapIterSpy).not.toHaveBeenCalled()
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+    expect(store.check("auth:otpSendIp", "locked_abuser", 60_000, 5, 10_031)).toEqual({
+      allowed: false,
+      retryAfterSec: 60,
+    })
+
+    const shardsA = Array.from({ length: 32 }, (_, i) => resolveRateLimitShardName("auth:otpSendIp", `k_${i}`, "salt-a"))
+    const shardsB = Array.from({ length: 32 }, (_, i) => resolveRateLimitShardName("auth:otpSendIp", `k_${i}`, "salt-b"))
+    const unsalted = Array.from({ length: 32 }, (_, i) => resolveRateLimitShardName("auth:otpSendIp", `k_${i}`))
+    expect(shardsA).not.toEqual(shardsB)
+    expect(shardsA).not.toEqual(unsalted)
+  })
 })

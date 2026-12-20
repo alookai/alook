@@ -42,6 +42,25 @@ describe("Alook Doc table scroll wrappers", () => {
     expect(table?.querySelector("tbody td code")?.textContent).toBe("00:00–01:00")
   })
 
+  it("renders uppercase HTTPS links via MessageExternalLink with target=_blank and rel=noopener noreferrer", () => {
+    const upperUrl = "HTTPS://art-test.alook.page/_pub/abc12345/hash/sig/index.html"
+    const doc: DocNode = {
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        content: [{ type: "text", text: "Artifact", marks: [{ type: "link", attrs: { href: upperUrl } }] }],
+      }],
+    }
+    const { container } = render(
+      <AlookDocReader title="Links" markdown="Artifact" parsedDoc={doc} fullscreen={false} />,
+    )
+    const anchor = container.querySelector("a[data-message-external-link]")
+    expect(anchor).not.toBeNull()
+    expect(anchor?.getAttribute("target")).toBe("_blank")
+    expect(anchor?.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(anchor?.getAttribute("href")?.toLowerCase()).toBe(upperUrl.toLowerCase())
+  })
+
   it("wraps TipTap DocTable in .tableWrapper and round-trips HTML and Markdown without wrapper duplication", () => {
     const initialDoc = markdownToDocJson(SAMPLE_TABLE_MD)
     const extensions = [StarterKit, DocTable, DocTableRow, DocTableHeader, DocTableCell]

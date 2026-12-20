@@ -237,6 +237,7 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
 
   it("handles POST /notifications/devices and DELETE /notifications/devices/:installationId", async () => {
     const env = makeEnv()
+    const validIosToken = "a1b2c3d4".repeat(8)
 
     expect((await req.human("POST", "/api/community/notifications/devices", {
       headers: SAME_ORIGIN,
@@ -244,12 +245,36 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       env,
     })).status).toBe(400)
 
+    expect((await req.human("POST", "/api/community/notifications/devices", {
+      headers: SAME_ORIGIN,
+      body: { installationId: "inst-12345678", platform: "ios", providerEnvironment: "production", providerToken: "not-hex-token-12345678" },
+      env,
+    })).status).toBe(400)
+
+    expect((await req.human("POST", "/api/community/notifications/devices", {
+      headers: SAME_ORIGIN,
+      body: { installationId: "inst-12345678", platform: "android", providerEnvironment: "production", providerToken: "bad token with spaces!!" },
+      env,
+    })).status).toBe(400)
+
     m.registerPushDevice.mockResolvedValue({ ok: true, device: { installationId: "inst-12345678" } })
     expect((await req.human("POST", "/api/community/notifications/devices", {
       headers: SAME_ORIGIN,
-      body: { installationId: "inst-12345678", platform: "ios", providerEnvironment: "production", providerToken: "token-1234567890abcdef" },
+      body: { installationId: "inst-12345678", platform: "ios", providerEnvironment: "production", providerToken: validIosToken },
       env,
     })).status).toBe(200)
+
+    const limitedEnv = makeApiEnv(SECRET, {
+      wsFetch: async () => Response.json({ allowed: false, retryAfterSec: 42 }),
+      overrides: { ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+    })
+    const limitedRes = await req.human("POST", "/api/community/notifications/devices", {
+      headers: SAME_ORIGIN,
+      body: { installationId: "inst-12345678", platform: "ios", providerEnvironment: "production", providerToken: validIosToken },
+      env: limitedEnv,
+    })
+    expect(limitedRes.status).toBe(429)
+    expect(limitedRes.headers.get("Retry-After")).toBe("42")
 
     expect((await req.human("DELETE", "/api/community/notifications/devices/inst-12345678", {
       headers: { Origin: "https://evil.test" },
@@ -258,7 +283,7 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
 
     expect((await req.human("DELETE", "/api/community/notifications/devices/inst-12345678", {
       headers: SAME_ORIGIN,
-      rawBody: JSON.stringify({ providerToken: "token-1234567890abcdef" }),
+      rawBody: JSON.stringify({ providerToken: validIosToken }),
       env,
     })).status).toBe(204)
     expect(m.disablePushDevice).toHaveBeenCalledOnce()

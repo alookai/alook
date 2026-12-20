@@ -84,7 +84,8 @@ function convertPhrasing(nodes: readonly PhrasingContent[], marks: DocMark[] = [
       case "link": {
         const linkNode = node as Link
         if (isSafeDocUrl(linkNode.url, true)) {
-          const linkMark: DocMark = { type: "link", attrs: { href: linkNode.url.trim() } }
+          const href = linkNode.url.trim().replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())
+          const linkMark: DocMark = { type: "link", attrs: { href } }
           out.push(...convertPhrasing(linkNode.children, [...marks, linkMark]))
         } else {
           out.push(...convertPhrasing(linkNode.children, marks))
@@ -314,11 +315,14 @@ function renderInlineHtml(nodes: readonly DocNode[] | undefined): string {
     if (marks.some((m) => m.type === "italic")) chunk = `<em>${chunk}</em>`
     if (marks.some((m) => m.type === "strike")) chunk = `<del>${chunk}</del>`
     const linkMark = marks.find((m) => m.type === "link")
-    const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href : ""
+    const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href.trim() : ""
     if (href && isSafeDocUrl(href, true)) {
-      const external = href.startsWith("http://") || href.startsWith("https://")
+      const external = /^https?:\/\//i.test(href)
+      const normalizedHref = external
+        ? href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())
+        : href
       const rel = external ? ' target="_blank" rel="noopener noreferrer"' : ""
-      chunk = `<a href="${escapeHtmlText(href)}"${rel}>${chunk}</a>`
+      chunk = `<a href="${escapeHtmlText(normalizedHref)}"${rel}>${chunk}</a>`
     }
     html += chunk
   }

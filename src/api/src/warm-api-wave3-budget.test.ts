@@ -647,7 +647,21 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const forbiddenRes = await callApi("/api/community/channel-ref?ref=%2Fstudio%230042%2Fsecret", {
       headers: humanHeaders("tok-bob"),
     })
-    expect(forbiddenRes.status).toBe(403)
+    expect(forbiddenRes.status).toBe(404)
+
+    for (const probeRef of [
+      "/studio#0042/secret",
+      "/studio#0042/secret/#5",
+      "/studio#0042/secret/#7",
+      "/studio#0042/secret/#99",
+      "/studio#0042/no-such-channel",
+    ]) {
+      const notifRes = await callApi(
+        `/api/community/users/me/notifications?ref=${encodeURIComponent(probeRef)}`,
+        { headers: humanHeaders("tok-bob") },
+      )
+      expect(notifRes.status, probeRef).toBe(404)
+    }
 
     const missingRes = await callApi("/api/community/channel-ref?ref=%2Fstudio%230042%2Fno-such-channel", {
       headers: humanHeaders("tok-alice"),

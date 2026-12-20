@@ -42,7 +42,7 @@ export function ensurePrivateDir(dirPath: string): void {
   }
 }
 
-function assertPrivateRegularFile(filePath: string, label: string, allowMissing = false): void {
+export function assertPrivateRegularFile(filePath: string, label: string, allowMissing = false): void {
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(filePath);
@@ -58,7 +58,7 @@ function assertPrivateRegularFile(filePath: string, label: string, allowMissing 
   }
 }
 
-function writePrivateFile(filePath: string, content: string): void {
+export function writePrivateFile(filePath: string, content: string): void {
   ensurePrivateDir(dirname(filePath));
   assertPrivateRegularFile(filePath, "self-hosted file", true);
   writeFileSync(filePath, content, { mode: 0o600 });
@@ -154,6 +154,7 @@ export function ensureSecrets(webPort: number): void {
       );
     } else if (process.platform !== "win32") {
       ensurePrivateDir(dirname(webVars));
+      assertPrivateRegularFile(webVars, "self-hosted file");
       chmodSync(webVars, 0o600);
     }
   }

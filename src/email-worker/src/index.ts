@@ -1,4 +1,11 @@
-import { guardInternalWorkerHttpRequest, isJsonContentType, toAlookAddress } from "@alook/shared"
+import {
+  guardInternalWorkerHttpRequest,
+  isJsonContentType,
+  readBoundedJsonRequest,
+  toAlookAddress,
+} from "@alook/shared"
+
+const MAX_OTP_BODY_BYTES = 64 * 1024
 
 export { ImapPollerDO } from "./imap-poller-do"
 
@@ -26,12 +33,13 @@ export default {
   },
 
   async handleSendOtp(request: Request, env: Env): Promise<Response> {
-    let raw: unknown
-    try {
-      raw = await request.json()
-    } catch {
-      return Response.json({ error: "invalid json body" }, { status: 400 })
+    const parsed = await readBoundedJsonRequest(request, MAX_OTP_BODY_BYTES)
+    if (!parsed.ok) {
+      return parsed.reason === "oversized"
+        ? Response.json({ error: "payload too large" }, { status: 413 })
+        : Response.json({ error: "invalid json body" }, { status: 400 })
     }
+    const raw = parsed.value
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return Response.json({ error: "invalid json body" }, { status: 400 })
     }

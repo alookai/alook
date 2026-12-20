@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, existsSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, existsSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
 
@@ -116,6 +116,25 @@ describe("install", () => {
       expect(() => assertInstallationComplete(bundleDir, testDir)).toThrow(
         /, and 7 more\. Reinstall @alook\/app and try again\.$/,
       );
+    });
+  });
+
+  describe("symlink safety", () => {
+    it("refuses a symlinked SELF_HOSTED_DIR before installing bundled files", async () => {
+      if (process.platform === "win32") return;
+      rmSync(testDir, { recursive: true, force: true });
+      const targetDir = join(tmpdir(), `alook-test-symlink-target-${process.pid}`);
+      mkdirSync(targetDir, { recursive: true });
+      symlinkSync(targetDir, testDir);
+      try {
+        const { prepareSelfHosted } = await import("../src/lib/prepare-self-hosted.js");
+        expect(() =>
+          prepareSelfHosted({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 }),
+        ).toThrow(/Refusing non-directory self-hosted path/);
+      } finally {
+        rmSync(testDir, { force: true });
+        rmSync(targetDir, { recursive: true, force: true });
+      }
     });
   });
 });

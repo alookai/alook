@@ -338,7 +338,7 @@ async function resolveChannelRefTargetsBatch(
         })
       : true
     if (!hasAccess) {
-      outcomes.set(refKey, { ref: refKey, status: "forbidden" })
+      outcomes.set(refKey, { ref: refKey, status: "missing" })
       continue
     }
     if (destination.threadRootSeq === undefined) {
@@ -583,7 +583,7 @@ export async function resolveChannelRefTarget(
   if ("error" in base) return { error: base.error }
   if (base.kind !== "channel") return { error: 400 }
   const parentAccess = await requireChannelAccess(db, base.channelId, userId)
-  if (!parentAccess.ok) return { error: 403 }
+  if (!parentAccess.ok) return { error: 404 }
   const parentChannel = parentAccess.value.channel
   let channel = parentChannel
   let role = parentAccess.value.member.role
@@ -605,7 +605,7 @@ export async function resolveChannelRefTarget(
     )
     if (!thread) return { error: 404 }
     const access = await requireChannelAccess(db, thread.id, userId)
-    if (!access.ok) return { error: 403 }
+    if (!access.ok) return { error: 404 }
     channel = access.value.channel
     role = access.value.member.role
   }

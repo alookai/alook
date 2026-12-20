@@ -198,6 +198,32 @@ export async function handleUserFetch(
     return Response.json({ sent: broadcast(context, body, getInternalUserTarget(request), unverifiedSockets) })
   }
 
+  if (url.pathname === "/revoke-session" && request.method === "POST") {
+    let payload: { userId?: unknown; sessionId?: unknown }
+    try {
+      payload = (await request.json()) as { userId?: unknown; sessionId?: unknown }
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400)
+    }
+    const targetUserId = typeof payload?.userId === "string" && payload.userId.length > 0 ? payload.userId : null
+    const sessionId = typeof payload?.sessionId === "string" && payload.sessionId.length > 0 ? payload.sessionId : null
+    const targets: WebSocket[] = []
+    for (const ws of context.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as ConnectionState
+      if (state?.type !== "user" || !state.authenticated) continue
+      if (targetUserId && state.userId !== targetUserId) continue
+      if (sessionId && state.sessionId !== sessionId) continue
+      targets.push(ws)
+    }
+    if (targets.length > 0) {
+      await Promise.all(targets.map((ws) => deactivateUserSocket(context, ws)))
+      for (const ws of targets) {
+        try { ws.close(1008, "Session revoked") } catch { }
+      }
+    }
+    return Response.json({ closed: targets.length })
+  }
+
   if (url.pathname === "/check-user-online") {
     const targetUserId = url.searchParams.get("userId")
     let hasAuthUser = false
@@ -411,6 +437,13 @@ export async function handleWebSocketMessage(
   }
 
   if (msg.type === "auth") {
+    if (state?.type === "user" && state.authenticated) {
+      if (!state.targetUserId || state.userId !== state.targetUserId) {
+        ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
+        ws.close(1008, "Unauthorized")
+      }
+      return
+    }
     if (!msg.token) {
       ws.close(1008, "Unauthorized")
       return

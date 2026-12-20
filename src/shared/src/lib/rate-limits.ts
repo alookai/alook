@@ -55,7 +55,9 @@ export const RATE_LIMITS = {
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "community:pushDeviceRegister": { windowMs: 60_000, max: 20, failClosed: false, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "newsletter:subscribe": { windowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "releases:syncIp": { windowMs: 60_000, max: 30, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "token", storage: "sharded" },
   /**
    * IP-scoped webhook ingest limit checked before per-token shard tracking.

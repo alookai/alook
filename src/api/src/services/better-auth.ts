@@ -48,6 +48,7 @@ import { sendEmailWorkerOtp } from "./email-worker-client"
 import { checkRateLimit } from "./rate-limit"
 import { extractRequestSecurityContext } from "./request-security"
 import { syncResendSignupContact } from "./resend-contacts"
+import { revokeUserSessionsInWsDo } from "./ws-do-client"
 import type { ApiEnv } from "../types"
 
 const log = createLogger({ service: "auth" })
@@ -698,6 +699,10 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         },
         delete: {
           after: async (session, ctx) => {
+            await scheduleAuthBackgroundTask(
+              revokeUserSessionsInWsDo(env, session.userId, session.id),
+              deps,
+            )
             const rawInstallationId = ctx?.request?.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
             if (!rawInstallationId) return
             const parsedInstallationId = installationIdSchema.safeParse(rawInstallationId)

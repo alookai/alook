@@ -558,6 +558,15 @@ describe("Page ownership, bindings, and public share", () => {
     );
     expect(extBotRepubScoped).toMatchObject({ canEdit: false, canManageShare: false });
 
+    const { preparePagePublication } = await import("../../src/community/page-publish");
+    expect(await preparePagePublication(store.db, "ext-bot", "doc-authz")).toEqual({
+      ok: false,
+      status: 404,
+      error: "Page not found",
+    });
+    expect(await preparePagePublication(store.db, "bot", "doc-authz")).toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "sibling-bot", "doc-authz")).toMatchObject({ ok: true });
+
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

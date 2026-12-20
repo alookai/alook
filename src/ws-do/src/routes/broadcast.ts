@@ -260,6 +260,46 @@ export async function handleCommunityUserBroadcast({ request, env, url, traceId,
   }
 }
 
+export async function handleUserRevokeSession({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
+  const match = url.pathname.match(/^\/user\/([^/]+)\/revoke-session$/)
+  if (!match || request.method !== "POST") return null
+  let userId: string
+  try {
+    userId = decodeURIComponent(match[1]!)
+  } catch {
+    return Response.json({ error: "Invalid user target" }, { status: 400 })
+  }
+  if (!isValidCommunityUserTarget(userId)) return Response.json({ error: "Invalid user target" }, { status: 400 })
+  const parsed = await readBoundedJsonRequest(request, 4_096)
+  if (!parsed.ok) {
+    return Response.json({ error: "Invalid revoke-session payload" }, { status: parsed.reason === "oversized" ? 413 : 400 })
+  }
+  if (!isRecord(parsed.value)) return Response.json({ error: "Invalid revoke-session payload" }, { status: 400 })
+  const sessionId = parsed.value.sessionId
+  if (sessionId !== undefined && (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 256)) {
+    return Response.json({ error: "Invalid sessionId" }, { status: 400 })
+  }
+  const reqLog = log.child({ traceId, userId })
+  const stub = env.WS_DO.get(env.WS_DO.idFromName("user:" + userId))
+  try {
+    return await fetchStubWithTimeout(
+      stub,
+      (signal) => new Request("http://internal/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, ...(sessionId ? { sessionId } : {}) }),
+        signal,
+      }),
+    )
+  } catch (err) {
+    reqLog.warn("user_revoke_session_failed", {
+      err: String(err),
+      timedOut: err instanceof StubFetchTimeoutError,
+    })
+    return new Response("revoke failed", { status: 503 })
+  }
+}
+
 export async function handleUsersBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   if (url.pathname !== "/broadcast/users" || request.method !== "POST") return null
 

@@ -748,4 +748,34 @@ describe("ws-do router", () => {
       expect(stalledSignals[1]?.aborted).toBe(true)
     })
   })
+
+  describe("POST /user/:userId/revoke-session", () => {
+    it("routes bounded revoke-session payloads to user DO and rejects oversized or invalid bodies", async () => {
+      suite.doMock.stubFetch.mockResolvedValueOnce(Response.json({ closed: 1 }))
+      const res = await suite.handler.fetch(new Request("http://localhost/user/u-42/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "sess-1" }),
+      }), suite.env as any)
+      expect(res.status).toBe(200)
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:u-42")
+      const forwarded = suite.doMock.stubFetch.mock.calls[0]?.[0] as Request
+      expect(forwarded.url).toBe("http://internal/revoke-session")
+      expect(await forwarded.json()).toEqual({ userId: "u-42", sessionId: "sess-1" })
+
+      const badRes = await suite.handler.fetch(new Request("http://localhost/user/u-42/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: 123 }),
+      }), suite.env as any)
+      expect(badRes.status).toBe(400)
+
+      const bigRes = await suite.handler.fetch(new Request("http://localhost/user/u-42/revoke-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "x".repeat(5_000) }),
+      }), suite.env as any)
+      expect(bigRes.status).toBe(413)
+    })
+  })
 })

@@ -1,7 +1,8 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync } from "fs";
+import { cpSync, existsSync, lstatSync, readdirSync } from "fs";
 import { dirname, join, relative } from "path";
 import { fileURLToPath } from "url";
 import { SELF_HOSTED_DIR } from "./constants.js";
+import { ensurePrivateDir } from "./secrets.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -65,7 +66,7 @@ export function assertInstallationComplete(
 
 export function installBundled(): void {
   const src = bundledDir();
-  mkdirSync(SELF_HOSTED_DIR, { recursive: true });
+  ensurePrivateDir(SELF_HOSTED_DIR);
   cpSync(src, SELF_HOSTED_DIR, { recursive: true });
   console.log(`Installed to ${SELF_HOSTED_DIR}`);
 }

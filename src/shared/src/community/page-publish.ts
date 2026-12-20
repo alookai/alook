@@ -550,7 +550,7 @@ export async function preparePagePublication(
   pageId: string,
   env?: DocStorageEnv,
 ) {
-  const page = await queries.communityPage.getReadableResource(db, pageId, botId)
+  const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
   if (!page) return { ok: false as const, status: 404, error: "Page not found" }
   const docMeta = isMarkdownBackedPageType(page.type) && env ? await headDocMetadataFromR2(env, page.id) : null
   const embed = {

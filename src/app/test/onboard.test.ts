@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   checkNodeVersion: vi.fn(),
   checkPorts: vi.fn(),
   createInterface: vi.fn(),
+  ensurePrivateDir: vi.fn(),
   ensureSecrets: vi.fn(),
   getMissingInstallFiles: vi.fn(() => ["queue-worker/wrangler.toml"]),
   installBundled: vi.fn(),
@@ -29,7 +30,10 @@ vi.mock("../src/lib/install.js", () => ({
   installBundled: mocks.installBundled,
   isInstalled: mocks.isInstalled,
 }));
-vi.mock("../src/lib/secrets.js", () => ({ ensureSecrets: mocks.ensureSecrets }));
+vi.mock("../src/lib/secrets.js", () => ({
+  ensurePrivateDir: mocks.ensurePrivateDir,
+  ensureSecrets: mocks.ensureSecrets,
+}));
 vi.mock("../src/lib/migrate.js", () => ({ runMigrations: mocks.runMigrations }));
 vi.mock("../src/lib/services.js", () => ({
   isRunning: mocks.isRunning,

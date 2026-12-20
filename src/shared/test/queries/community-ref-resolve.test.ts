@@ -206,4 +206,60 @@ describe("single-SQL community ref target resolution", () => {
       await resolveGroupRefTargetForMember(db, "outsider", { groupId: "gdm_1" }),
     ).toEqual({ kind: "group_not_found" });
   });
+
+  it("hides private channels, messages, and threads uniformly behind channel_not_found for non-members and unattended bots in 1 SQL query", async () => {
+    sqlite.exec(`
+      INSERT INTO community_category (id, server_id, name, position, private)
+      VALUES ('cat_priv', 'srv_1', 'Private', 1, 1);
+
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, bot_default_permission, created_at)
+      VALUES ('ch_secret', 'srv_1', 'cat_priv', 'secret', 'text', 'owner_1', 'write', '2026-01-01T00:00:00.000Z');
+
+      INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at)
+      VALUES
+        ('smsg_5', 'ch_secret', 'owner_1', 'secret root 5', 5, '2026-01-01T00:05:00.000Z'),
+        ('smsg_7', 'ch_secret', 'owner_1', 'secret root 7', 7, '2026-01-01T00:07:00.000Z');
+
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, parent_channel_id, parent_message_id, created_at)
+      VALUES ('sth_5', 'srv_1', 'cat_priv', 'secret-th-5', 'thread', 'owner_1', 'ch_secret', 'smsg_5', '2026-01-01T00:05:30.000Z');
+    `);
+
+    const prepareSpy = vi.spyOn(sqlite, "prepare");
+    for (const input of [
+      { serverRef: "Alook#5620", channelName: "secret" },
+      { serverRef: "Alook#5620", channelName: "secret", threadRootSeq: 5 },
+      { serverRef: "Alook#5620", channelName: "secret", threadRootSeq: 7 },
+      { serverRef: "Alook#5620", channelName: "secret", threadRootSeq: 99 },
+      { serverRef: "Alook#5620", channelName: "nonexistent" },
+    ]) {
+      prepareSpy.mockClear();
+      expect(await resolveServerRefTargetForMember(db, "human_1", input)).toEqual({
+        kind: "channel_not_found",
+      });
+      expect(prepareSpy).toHaveBeenCalledTimes(1);
+    }
+
+    // Creator can resolve private channel and its thread
+    expect(
+      await resolveServerRefTargetForMember(db, "owner_1", {
+        serverRef: "Alook#5620",
+        channelName: "secret",
+        threadRootSeq: 5,
+      }),
+    ).toEqual({ kind: "channel", channelId: "sth_5", canonicalRef: "/Alook#5620/secret/#5" });
+
+    // Unattended bot with explicit access row but whose owner is NOT in the private channel is denied
+    sqlite.exec(`
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, bot_default_permission, created_at)
+      VALUES ('ch_secret_other', 'srv_1', 'cat_priv', 'secret-other', 'text', 'human_1', 'write', '2026-01-01T00:00:00.000Z');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+      VALUES ('ccm_bot_unatt', 'ch_secret_other', 'bot_1', 'access', '2026-01-01T00:00:00.000Z');
+    `);
+    expect(
+      await resolveServerRefTargetForMember(db, "bot_1", {
+        serverRef: "Alook#5620",
+        channelName: "secret-other",
+      }),
+    ).toEqual({ kind: "channel_not_found" });
+  });
 });

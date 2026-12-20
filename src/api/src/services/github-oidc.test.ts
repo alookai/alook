@@ -148,9 +148,25 @@ describe("verifyGitHubOidcToken", () => {
     expect((await verifyGitHubOidcToken(token1, { fetchFn, nowMs: FIXED_NOW_MS + 1000 })).ok).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(1)
 
-    // New kid triggers a single JWKS refetch and succeeds.
-    expect((await verifyGitHubOidcToken(token2, { fetchFn, nowMs: FIXED_NOW_MS + 2000 })).ok).toBe(true)
+    // New kid after 60s cooldown triggers a single JWKS refetch and succeeds.
+    expect((await verifyGitHubOidcToken(token2, { fetchFn, nowMs: FIXED_NOW_MS + 61_000 })).ok).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
+  it("enforces a 60s JWKS refresh cooldown on unknown-kid floods", async () => {
+    const key1 = await generateTestKey("key-1")
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify({ keys: [key1.publicJwk] }), { status: 200 }),
+    )
+
+    for (let i = 0; i < 5; i += 1) {
+      const unknown = await signJwt(key1.privateKey, { alg: "RS256", kid: `unknown-${i}` }, validClaims())
+      expect(await verifyGitHubOidcToken(unknown, { fetchFn, nowMs: FIXED_NOW_MS + i * 100 })).toMatchObject({
+        ok: false,
+        status: 401,
+      })
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
   it("rejects malformed tokens, bad signatures, and wrong keys with 401", async () => {

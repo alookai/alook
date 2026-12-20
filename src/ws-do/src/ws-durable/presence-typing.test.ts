@@ -1057,16 +1057,21 @@ describe("WebSocketDurableObject", () => {
     it("preserves typingDedup across typing.stop while keeping stop fan-out membership-authorized", async () => {
       const { durable, env } = createDO()
       const typingDedup = (durable as unknown as { typingDedup: Map<string, Map<string, number>> }).typingDedup
-      typingDedup.set("chan-1", new Map([["sender-1", 10_000], ["other-1", 11_000]]))
+      typingDedup.set("chan-1", new Map([["other-1", 11_000]]))
       typingDedup.set("chan-2", new Map([["sender-1", 12_000]]))
       mockGetChannelForMember.mockResolvedValue({ id: "chan-1", serverId: "server-1" })
       mockResolveScopeMemberUserIds.mockResolvedValue(["sender-1", "recipient-1"])
-      const ws = createAuthUserSocket("sender-1")
+      vi.spyOn(Date, "now").mockReturnValue(10_000)
+      const ws = createAuthUserSocket("sender-1", { sessionValidUntil: 60_000 })
+
+      await sendTyping(durable, ws, "chan-1", "start")
+      await flushAsyncWork()
+      mockStubFetch.mockClear()
 
       await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" })
       await flushAsyncWork()
 
-      expect(typingDedup.get("chan-1")).toEqual(new Map([["sender-1", 10_000], ["other-1", 11_000]]))
+      expect(typingDedup.get("chan-1")).toEqual(new Map([["other-1", 11_000], ["sender-1", 10_000]]))
       expect(typingDedup.get("chan-2")).toEqual(new Map([["sender-1", 12_000]]))
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-1", "sender-1")
       expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("room:channel:chan-1")
@@ -1077,11 +1082,34 @@ describe("WebSocketDurableObject", () => {
       })
     })
 
+    it("short-circuits typing.stop without prior active typing.start (zero D1 / zero room fan-out) while preserving start->stop", async () => {
+      const { durable } = createDO()
+      mockGetChannelForMember.mockResolvedValue({ id: "chan-1", serverId: "server-1" })
+      const ws = createAuthUserSocket("sender-1")
+
+      for (let i = 0; i < 10; i += 1) {
+        await sendTyping(durable, ws, "chan-1", "stop")
+      }
+      await flushAsyncWork()
+      expect(mockGetChannelForMember).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+
+      await sendTyping(durable, ws, "chan-1", "start")
+      await sendTyping(durable, ws, "chan-1", "stop")
+      await flushAsyncWork()
+      const frames = await readStubFetchBodies<{ event: { type: string } }>()
+      expect(frames.map((frame) => frame.event.type)).toEqual([
+        "community:typing.start",
+        "community:typing.stop",
+      ])
+    })
+
     it("does not fan out a typing.stop from a non-member", async () => {
       const { durable } = createDO()
       mockGetChannelForMember.mockResolvedValue(null)
       const ws = createAuthUserSocket("attacker")
 
+      await sendTyping(durable, ws, "chan-private", "start")
       await sendTyping(durable, ws, "chan-private", "stop")
       await flushAsyncWork()
 
