@@ -1,0 +1,270 @@
+export const metadata = {
+  slug: "claude-code-skills-team-guide",
+  title: "Claude Code Skills Team Guide: Author, Review & Share SKILL.md Libraries in 2026",
+  seoTitle: "Claude Code Skills Team Guide: Author & Share SKILL.md (2026)",
+  date: "2026-12-20",
+  author: "Alook Team",
+  excerpt:
+    "How engineering teams author, review, version, and distribute Claude Code SKILL.md libraries across repos, private marketplaces, org policies, and mixed CLIs.",
+  readingTime: "11 min read",
+  image: "/blog/claude-code-skills-team-guide/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "How should an engineering team share Claude Code skills across multiple repositories?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Commit repo-specific workflows such as release checks or database migrations directly in .claude/skills/your-skill/SKILL.md inside that repository. Once three or more repositories need the same skills, hooks, or subagents, package them into a private Git plugin marketplace using .claude-plugin/marketplace.json so teammates install versioned updates as /plugin-name:skill-name without copying Markdown folders by hand.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What size and frontmatter limits should a team enforce on SKILL.md pull requests?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Keep SKILL.md under 500 lines and offload deep API tables, examples, and shell helpers into references/ and scripts/. Keep combined description and when_to_use fields well below Claude Code's 1,536-character listing cutoff (the Agent Skills open standard recommends under 1,024 characters for description and 64 characters for name). Set disable-model-invocation: true on any skill with side effects such as deploys or commits.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why does a Claude Code skill fail when uploaded to claude.ai or packaged with package_skill.py?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Claude Code accepts extra frontmatter keys such as context, agent, disable-model-invocation, argument-hint, paths, and hooks. Outside Claude Code, claude.ai skill uploads, the Skills API, and package_skill.py from anthropics/skills only accept the six standard Agent Skills specification keys (name, description, license, compatibility, metadata, and allowed-tools) and reject extra fields with a hard validation error.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Are repository skills safe to run in untrusted folders or headless CI runs?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Anthropic documents that a project skill's allowed-tools grant can apply even during headless -p runs in an untrusted directory, and shell commands injected with dynamic context syntax run with your user privileges. Review SKILL.md files and bundled scripts like executable code, or enforce allowManagedPermissionRulesOnly and strictPluginOnlyCustomization in enterprise managed settings to strip untrusted repo grants.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do mixed teams share one SKILL.md library across Claude Code, Codex, and Antigravity?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Claude Code scans .claude/skills/ and ignores .agents/skills/, while OpenAI Codex and Google Antigravity scan .agents/skills/ and ignore .claude/skills/. Keep canonical skills under .agents/skills/ using the standard Agent Skills frontmatter keys, mirror or sync them into .claude/skills/ in CI (avoiding broken Windows symlinks), and use clear folder names because Codex omits skill descriptions from its initial list by default.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Alook automatically sync SKILL.md files across teammates' computers?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Git and your plugin marketplace stay the source of truth for SKILL.md and AGENTS.md files. Alook keeps repositories, local folders, and CLI logins on each engineer's machine with no automatic disk sync, while connecting teammates' local Claude Code, Codex, Antigravity, Cursor, and OpenCode CLIs into one invite-only room with unlimited human members at $0 per seat, zero token markup, and local privacy blocking.",
+        },
+      },
+    ],
+  },
+];
+
+![Three-stage engineering diagram showing how teams author and lint SKILL.md files, version and ship them through Git and private plugin marketplaces, and run mixed local CLIs together in shared Alook team rooms.](/blog/claude-code-skills-team-guide/hero.webp)
+
+To share Claude Code skills cleanly across an engineering team, commit repo-specific workflows under `.claude/skills/<name>/SKILL.md` (under 500 lines each, with `description` plus `when_to_use` well under Claude Code's 1,536-character listing cutoff) and move cross-repo skills into a versioned private Git plugin marketplace (`.claude-plugin/marketplace.json`). Review `allowed-tools` and `scripts/` in pull requests like executable code, and mirror canonical `.agents/skills/` into `.claude/skills/` when teammates also run Codex or Google Antigravity.
+
+If you are still sorting out what belongs in `CLAUDE.md`, `AGENTS.md`, or `SKILL.md`, start with our [CLAUDE.md vs AGENTS.md vs SKILL.md breakdown](/blog/claude-md-vs-agents-md-vs-skill-md). Once you know a workflow belongs in `SKILL.md`, the real work is getting personal prompts reviewed, versioned, and shared across CLIs without burning everyone's context window.
+
+> **Scenario Match: Pick the right distribution layer for your team**
+> - **Single repository workflows (`/verify`, `/db-migrate`, `/release-notes`):** Commit `.claude/skills/<name>/SKILL.md` directly in Git (automatic updates on `git pull`, works in git worktrees on Claude Code `v2.1.277+` and cloud threads).
+> - **Shared skills, hooks, and subagents across 3+ repos:** Publish a private Git repository with `.claude-plugin/marketplace.json` and validate every PR with `claude plugin validate` (namespaced as `/plugin-name:skill-name`, zero name collisions).
+> - **Security-locked enterprises with untrusted vendor or partner repos:** Deploy enterprise skills via managed settings and enforce `allowManagedPermissionRulesOnly` plus `strictPluginOnlyCustomization` so untrusted repo skills cannot self-approve shell tools.
+> - **Mixed teams running Claude Code alongside Codex, Antigravity, Cursor, or OpenCode:** Keep canonical Agent Skills in `.agents/skills/` synced to `.claude/skills/`, validate files locally in our [SKILL.md generator and linter](/tools/skill-md-generator), and connect everyone's local CLIs into one `$0/seat` [Alook](/pricing) room.
+
+*Specifications, frontmatter limits, and CLI commands verified December 20, 2026 against official Anthropic (`code.claude.com/docs`), Agent Skills (`agentskills.io`), Google Antigravity (`antigravity.google/docs`), OpenAI Codex (`learn.chatgpt.com/docs`), and Grok Build (`docs.grok.com`) documentation.*
+
+## Four ways to distribute a team `SKILL.md` library
+
+Pick the wrong storage layer and you hit one of two failures: half the team runs stale copies out of their home folder, or cloud and worktree runs fail with "skill not found."
+
+| Distribution layer | Storage path | Update path | Cloud & Cowork visibility | Best-fit scenario |
+|---|---|---|---|---|
+| **Personal folder** | `~/.claude/skills/<name>/SKILL.md` | Manual per laptop | Not loaded in Cowork or cloud scheduled tasks | Solo scratch workflows and private experiments |
+| **Repo project skills** | `.claude/skills/<name>/SKILL.md` (and `<subdir>/.claude/skills/`) | `git pull` with code | Loaded in repo cloud sessions; worktrees inherit root checkout on `v2.1.277+` | Build, test, release, and migration playbooks tied to one repo |
+| **Private plugin marketplace** | `.claude-plugin/marketplace.json` + `<plugin>/skills/<name>/SKILL.md` | `claude plugin install <name>@<mkt>` + marketplace refresh | User-only local plugins do not auto-load in cloud sessions; pair with repo or org config | Reusable engineering skills, subagents, hooks, and MCP bundles shared across many repos |
+| **Enterprise managed settings** | Managed settings directory + org marketplace policy | MDM / admin deployment | Enforced org-wide across managed workstations | Regulated teams locking down `allowed-tools`, hooks, and allowed marketplaces |
+
+Three loading details from Anthropic's [Claude Code skills documentation](https://code.claude.com/docs/en/skills) matter before you settle on a monorepo layout:
+
+- **Precedence on name collisions:** Enterprise beats personal, and personal beats project. If a teammate keeps an old `deploy` skill in `~/.claude/skills/`, typing `/deploy` runs their personal copy instead of the team's updated `.claude/skills/deploy/SKILL.md`. Plugin skills avoid this completely because Claude Code namespaces them as `/plugin-name:skill-name`.
+- **Nested skills under sandboxing:** Subdirectory skills (`apps/web/.claude/skills/`) normally lazy-load when Claude opens a file in that folder, unless Bash sandboxing is on. While the sandbox is active, nested skills do not lazy-load unless you start Claude Code inside that subdirectory or move there with `/cd`.
+- **Cloud scheduled tasks:** Cloud runs and Cowork sessions never read your laptop's `~/.claude/skills/` folder. Commit shared automation skills to the repository's `.claude/skills/` directory (or enable them in your claude.ai account) so scheduled jobs do not fail mid-run.
+
+## Authoring checklist for team `SKILL.md` pull requests
+
+A personal skill only has to work on your laptop. Once a whole team runs it across dozens of sessions a day on different models, a sloppy trigger or bloated body burns everyone's quota.
+
+### 1. Keep bodies under 500 lines and split deep material
+
+Every invoked `SKILL.md` enters the conversation as one message and stays there on later turns. During auto-compaction, Claude Code re-attaches invoked skills up to **5,000 tokens per skill** within a **25,000-token combined cap** (starting from the most recent skill and dropping older ones once the budget fills). Split large skills into a small folder using the layout Anthropic and the [Agent Skills specification](https://agentskills.io/specification) recommend:
+
+```text
+.agents/skills/db-migration/
+├── SKILL.md           # < 500 lines: exact steps, guardrails, links to references/
+├── references/
+│   └── postgres-locks.md   # Loaded only when a lock issue appears
+├── examples/
+│   └── expand-contract.sql # Concrete template instead of prose rules
+└── scripts/
+    └── check-migration.sh  # Executed directly instead of pasted into context
+```
+
+### 2. Write narrow descriptions with explicit negative triggers
+
+Every skill that Claude can auto-invoke puts its `name` and `description` into every turn's context. Claude Code cuts combined `description` and `when_to_use` text off at **1,536 characters** in the skill listing, the Agent Skills open standard recommends keeping `name` under 64 characters and `description` under 1,024 characters, and [Google Antigravity's skills loader](https://antigravity.google/docs/skills) shares a **20,000-token** aggregate budget across all active user skills, custom subagents, and MCP tools (dropping the largest descriptions first when over budget).
+
+Once your team passes five skills, add explicit negative triggers (`Do not use for...`) so overlapping keywords stop firing the wrong playbook:
+
+```yaml
+---
+name: cut-release-notes
+description: Draft changelog entries and release notes from merged PRs between two git tags. Use when preparing a version bump or release tag. Do not use for individual PR summaries or commit messages.
+disable-model-invocation: true
+---
+```
+
+Before opening a pull request, paste your draft into Alook's free, browser-local [SKILL.md generator and linter](/tools/skill-md-generator) to check YAML frontmatter, catch XML tag or reserved-name traps, verify character budgets, and auto-fix formatting locally with zero login.
+
+### 3. Lock down side effects with `disable-model-invocation` and `context: fork`
+
+Two frontmatter fields prevent most team incidents in Claude Code:
+
+- **`disable-model-invocation: true`:** Stops Claude from triggering the skill on its own and keeps its description out of passive session context. Require it on any skill that deploys, publishes packages, opens PRs, posts to Slack, or commits code. One useful detail: setting `disable-model-invocation: true` on a skill named `verify` or `simplify` also turns off Claude Code `v2.1.286+`'s habit of auto-running a project `verify` or `simplify` skill right before each commit.
+- **`context: fork` (with `agent`, `model`, `effort`, and `disallowed-tools`):** Runs noisy research, log audits, or security scans in a forked subagent so hundreds of grep matches never crowd the main coding thread. Pair it with `disallowed-tools` to block tools the forked task should not touch.
+
+### 4. Scope `allowed-tools` with `${CLAUDE_SKILL_DIR}` instead of blanket Bash access
+
+Instead of granting broad `Bash(*)` access just to run a helper script in your skill folder, reference `${CLAUDE_SKILL_DIR}` in both the frontmatter and the Markdown body. Claude Code substitutes `${CLAUDE_SKILL_DIR}` in both places so only that bundled script is pre-approved:
+
+```yaml
+---
+name: audit-migrations
+description: Check pending SQL migrations for lock hazards and missing concurrent indexes. Do not use for application code reviews.
+context: fork
+allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/check-migration.sh" *) Read Grep
+---
+
+Run `"${CLAUDE_SKILL_DIR}/scripts/check-migration.sh" $ARGUMENTS` and report every failing check with file and line numbers.
+```
+
+Watch reserved names and invalid characters: Claude Code skips custom skills named `synced`, `anthropic-skills`, `ship`, `ship-local`, or `steward`, and rejects names containing `<`, `>`, zero-width spaces, or double spaces.
+
+## Packaging cross-repo skills in a private plugin marketplace
+
+Copying `.claude/skills/` across six microservices works for two weeks, then every repo drifts onto a different version of the same deploy checklist. Once a skill serves multiple repositories, package it as a [Claude Code plugin](https://code.claude.com/docs/en/plugins/overview) and ship it through a private Git repository acting as a [plugin marketplace](https://code.claude.com/docs/en/plugins/create-marketplace).
+
+A marketplace is just a Git repository with `.claude-plugin/marketplace.json` at its root pointing to one or more plugin folders (or external repos via `github` and `git-subdir` sources):
+
+```text
+team-agent-plugins/
+├── .claude-plugin/
+│   └── marketplace.json
+└── plugins/
+    └── release-kit/
+        ├── .claude-plugin/
+        │   └── plugin.json
+        ├── skills/
+        │   ├── cut-release-notes/SKILL.md
+        │   └── verify-staging/SKILL.md
+        └── hooks/
+            └── hooks.json
+```
+
+```json
+{
+  "name": "acme-eng-marketplace",
+  "description": "Internal engineering skills and review playbooks",
+  "owner": { "name": "Platform Engineering" },
+  "plugins": [
+    {
+      "name": "release-kit",
+      "source": "./plugins/release-kit",
+      "description": "Release verification and changelog skills"
+    }
+  ]
+}
+```
+
+Keep the plugin's `name` in `marketplace.json` identical to the `name` in `plugin.json` (mismatched names fail installs with `Plugin not found`), and wire two checks into your marketplace repo's CI workflow:
+
+```bash
+claude plugin validate ./plugins/release-kit
+claude plugin validate .
+```
+
+Teammates register the private catalog once and pull versioned updates through [Claude Code's plugin installer](https://code.claude.com/docs/en/plugins/install):
+
+```bash
+claude plugin marketplace add acme-org/team-agent-plugins
+claude plugin install release-kit@acme-eng-marketplace
+```
+
+To keep plugin updates from quietly breaking skill trigger accuracy, pair CI validation with [plugin evals](https://code.claude.com/docs/en/plugin-evals) and run `/doctor prompt-audit` (`v2.1.283+`) after major repository refactors to catch skills pointing at deleted scripts or renamed commands.
+
+## Security review and org guardrails for team skills
+
+Review every pull request touching `.claude/skills/`, `.agents/skills/`, or a plugin marketplace with the same care as a CI workflow edit. Under [Claude Code's plugin security model](https://code.claude.com/docs/en/plugins/security), skills and plugins run with your local user permissions, and three details bite teams in practice:
+
+1. **Untrusted repo `allowed-tools` in headless mode:** Anthropic warns that Claude Code applies a repository skill's `allowed-tools` field even during headless `-p` runs in directories you have never trusted. Never run `claude -p` against an unreviewed third-party repo without inspecting `.claude/skills/` first.
+2. **Dynamic context shell injection:** Inline `` !`command` `` blocks execute shell commands before Claude sees the prompt. Reject arbitrary network curls, credential reads, or `eval` statements inside skill bodies during code review.
+3. **Org-level lockdowns in managed settings:** Through [managed settings](https://code.claude.com/docs/en/managed-settings) and [organization plugin controls](https://code.claude.com/docs/en/plugins/org), admins can allowlist internal marketplaces, set `allowManagedPermissionRulesOnly` (`v2.1.282+`) so untrusted project and personal skills cannot self-grant `allowed-tools`, and list `hooks` in `strictPluginOnlyCustomization` so only vetted marketplace plugins can attach lifecycle hooks.
+
+If you do not run enterprise MDM yet still want deterministic local guardrails on every developer's workstation, build and test `.claude/settings.json` deny rules and [`PreToolUse` hooks](https://code.claude.com/docs/en/hooks) offline in our [Claude Code guardrails builder](/tools/claude-code-guardrails-builder), aligned with Claude Code's [permission settings](https://code.claude.com/docs/en/permissions).
+
+## Sharing one `SKILL.md` library across Claude Code, Codex, and Antigravity
+
+Most teams do not standardize on one CLI anymore. One engineer lives in Claude Code, another prefers OpenAI Codex, a frontend teammate runs Google Antigravity (`agy`), and someone else tests Grok Build or OpenCode. Sharing one skill library across all of them hits two concrete compatibility traps:
+
+1. **Frontmatter key strictness:** Claude Code accepts all 20 documented keys (`context`, `agent`, `disable-model-invocation`, `argument-hint`, `paths`, `hooks`, and more). Outside Claude Code, claude.ai uploads, the Skills API, and `package_skill.py` in [`anthropics/skills`](https://github.com/anthropics/skills) accept **only six standard keys** (`name`, `description`, `license`, `compatibility`, `metadata`, and `allowed-tools`) and fail with a hard `Unexpected key(s)` error on anything else. Keep cross-tool skills on the six standard keys from [`agentskills/agentskills`](https://github.com/agentskills/agentskills), and put Claude-only skills (such as `context: fork` or dynamic `` !`command` `` blocks) in a Claude-specific plugin.
+2. **Directory paths and Codex loader defaults:** Claude Code reads `.claude/skills/` and ignores `.agents/skills/`. [OpenAI Codex's skill loader](https://learn.chatgpt.com/docs/build-skills) and [Google Antigravity](https://antigravity.google/docs/skills) read `.agents/skills/` and ignore `.claude/skills/`. [Grok Build](https://docs.grok.com/build/agents-window/skills) reads `.agents/skills/`, `.cursor/skills/`, `.claude/skills/`, and `.codex/skills/`. In addition, Codex CLI `0.176.0+` hides skill descriptions from its initial prompt list by default, so clear kebab-case folder names like `audit-sql-migrations` trigger far more reliably than vague names like `db-check`.
+
+Keep canonical cross-tool skills in `.agents/skills/`, mirror them into `.claude/skills/` with a small sync script checked in CI (more reliable on Windows than committed symlinks), and keep always-on repo rules aligned across `AGENTS.md`, `CLAUDE.md`, and `.cursor/rules/*.mdc` with our free browser-local [agent rules converter and linter](/tools/agent-rules-converter).
+
+## Running shared skills across teammates and mixed CLIs in Alook
+
+Git and private plugin marketplaces keep `SKILL.md` files versioned, yet the actual runs still happen inside isolated terminal windows. Whenever a designer, PM, or founder wants to kick off a release check, inspect a skill's output, or pass a bug from one engineer's Claude Code to another's Codex or Antigravity CLI, someone ends up pasting terminal logs into chat.
+
+[Alook](https://github.com/alookai/alook) (Apache 2.0) connects teammates' local CLIs into shared invite-only channels without changing how you store or version skills in Git:
+
+- **Mix Claude Code with 8+ other local CLIs in one room:** Connect [Claude Code](/agents/claude-code) on one engineer's computer next to [Codex](/agents/codex), [Antigravity](/agents/antigravity), Cursor CLI, OpenCode, Pi, Grok Build, GitHub Copilot, and Qoder on teammates' machines. Each bot runs against its owner's local checkout and installed skills, and teammates can `@mention` two bots in the same thread for implementation and independent review.
+- **Unlimited servers, channels, and human members at $0/seat:** Founders, designers, QA leads, and external clients join invite-only rooms free in any desktop or mobile browser with nothing to install. Bots connected by teammates never count against your quota, and everyone reuses their own Anthropic, OpenAI, or Google plans with **zero token markup**.
+- **Phone remote control, recurring schedules, triggers, and IM bridges:** Steer running skill workflows from your phone or mobile browser. Keep Alook running on an always-on desktop, Mac mini, or Linux machine to turn on recurring schedules, webhook triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel), and IM bridges (reaching your Alook agents from Slack, Telegram, Feishu, or WeChat).
+- **Local privacy blocking and Apache 2.0 custody:** Alook never automatically syncs your local disk or `.claude/skills/` folder to a cloud server. Code, folders, and CLI logins stay on each owner's computer, invite-only rooms control access, and local privacy filters block passwords, API keys, emails, and phone numbers locally before replies send. Start on hosted alook.ai (Free $0/month for 3 active bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) or self-host free under Apache 2.0.
+
+**Honest limitations:** Alook does not sync local `SKILL.md`, `AGENTS.md`, or Git branches across machines, so Git and your plugin marketplace remain your single source of truth. Bot hosts must connect a supported local CLI on an online computer rather than a consumer web chat tab, Alook does not add an OS-level directory sandbox on top of your CLI, and sleeping laptops queue incoming mentions until awake.
+
+If you want live [human-agent collaboration](/blog/human-agent-collaboration) on top of a clean Git skill library, start by linting your first team skill in our [SKILL.md generator](/tools/skill-md-generator), check [Alook pricing](/pricing), or [download Alook](/download) to connect your local Claude Code in under a minute.
+
+## Claude Code skills team guide FAQ
+
+### How should an engineering team share Claude Code skills across multiple repositories?
+
+Commit repo-specific workflows such as release checks or database migrations directly in .claude/skills/your-skill/SKILL.md inside that repository. Once three or more repositories need the same skills, hooks, or subagents, package them into a private Git plugin marketplace using .claude-plugin/marketplace.json so teammates install versioned updates as /plugin-name:skill-name without copying Markdown folders by hand.
+
+### What size and frontmatter limits should a team enforce on SKILL.md pull requests?
+
+Keep SKILL.md under 500 lines and offload deep API tables, examples, and shell helpers into references/ and scripts/. Keep combined description and when_to_use fields well below Claude Code's 1,536-character listing cutoff (the Agent Skills open standard recommends under 1,024 characters for description and 64 characters for name). Set disable-model-invocation: true on any skill with side effects such as deploys or commits.
+
+### Why does a Claude Code skill fail when uploaded to claude.ai or packaged with package_skill.py?
+
+Claude Code accepts extra frontmatter keys such as context, agent, disable-model-invocation, argument-hint, paths, and hooks. Outside Claude Code, claude.ai skill uploads, the Skills API, and package_skill.py from anthropics/skills only accept the six standard Agent Skills specification keys (name, description, license, compatibility, metadata, and allowed-tools) and reject extra fields with a hard validation error.
+
+### Are repository skills safe to run in untrusted folders or headless CI runs?
+
+No. Anthropic documents that a project skill's allowed-tools grant can apply even during headless -p runs in an untrusted directory, and shell commands injected with dynamic context syntax run with your user privileges. Review SKILL.md files and bundled scripts like executable code, or enforce allowManagedPermissionRulesOnly and strictPluginOnlyCustomization in enterprise managed settings to strip untrusted repo grants.
+
+### How do mixed teams share one SKILL.md library across Claude Code, Codex, and Antigravity?
+
+Claude Code scans .claude/skills/ and ignores .agents/skills/, while OpenAI Codex and Google Antigravity scan .agents/skills/ and ignore .claude/skills/. Keep canonical skills under .agents/skills/ using the standard Agent Skills frontmatter keys, mirror or sync them into .claude/skills/ in CI (avoiding broken Windows symlinks), and use clear folder names because Codex omits skill descriptions from its initial list by default.
+
+### Does Alook automatically sync SKILL.md files across teammates' computers?
+
+No. Git and your plugin marketplace stay the source of truth for SKILL.md and AGENTS.md files. Alook keeps repositories, local folders, and CLI logins on each engineer's machine with no automatic disk sync, while connecting teammates' local Claude Code, Codex, Antigravity, Cursor, and OpenCode CLIs into one invite-only room with unlimited human members at $0 per seat, zero token markup, and local privacy blocking.

@@ -96,6 +96,10 @@ export const blogTopics = [
         userJob: "Decide what goes in CLAUDE.md, AGENTS.md, and SKILL.md across coding agents without rule drift",
       },
       {
+        slug: "claude-code-skills-team-guide",
+        userJob: "Author, review, version, and share a team SKILL.md library across Claude Code repos, private marketplaces, and mixed CLIs",
+      },
+      {
         slug: "share-claude-code-session",
         userJob: "Share a Claude Code session or transcript so a teammate can review or continue the work",
       },
