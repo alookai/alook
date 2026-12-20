@@ -91,8 +91,8 @@
     "micromark-util-resolve-all": "^2.0.1",
     "micromark-util-symbol": "^2.0.1",
     "micromark-util-types": "^2.0.3",
-    "remark-cjk-friendly": "^2.3.4",
-    "remark-cjk-friendly-gfm-strikethrough": "^2.3.3"
+    "remark-cjk-friendly": "^2.3.5",
+    "remark-cjk-friendly-gfm-strikethrough": "^2.3.4"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261128.1",

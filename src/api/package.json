@@ -20,11 +20,11 @@
   "dependencies": {
     "@alook/shared": "workspace:*",
     "@hono/zod-validator": "0.9.1",
-    "better-auth": "1.7.28",
-    "hono": "5.0.2",
-    "jose": "^6.2.18",
+    "better-auth": "1.7.30",
+    "hono": "5.0.3",
+    "jose": "^6.3.1",
     "nanoid": "^5.1.16",
-    "resend": "6.41.0",
+    "resend": "6.48.0",
     "stripe": "22.6.2",
     "zod": "^4.6.7"
   },
