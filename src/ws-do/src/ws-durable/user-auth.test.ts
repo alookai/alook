@@ -1520,9 +1520,12 @@ describe("current socket frame version admission", () => {
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 1, changed: true })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: snapshot })).resolves.toEqual({ sent: 0, changed: false })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).resolves.toEqual({ sent: 0, changed: false })
+    const withBackend = [{ ...snapshot[0]!, backend: "claude" }]
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 1, changed: true })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 0, changed: false })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 1, changed: true })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 0, changed: false })
-    expect(ws.send).toHaveBeenCalledTimes(2)
+    expect(ws.send).toHaveBeenCalledTimes(3)
   })
 
   it("preserveOnlineState on replace_machine keeps online idle bots idle and working bots working while still clearing stale working bots and handling cold reconnect", async () => {

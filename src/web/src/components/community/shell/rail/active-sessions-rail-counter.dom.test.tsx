@@ -1228,7 +1228,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       ]),
       botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
         ["bot-observed", { botId: "bot-observed", machineId: "m1", online: true, state: "working", clones: [
-          makeTask({ id: "task-explicit", purpose: "Task with model name", status: "working", model: "claude-sonnet-4-6" }),
+          makeTask({ id: "task-explicit", purpose: "Task with model name", status: "working", backend: "agy", model: "claude-sonnet-4-6" }),
           makeTask({ id: "task-fallback", purpose: "Task inheriting bot label", status: "working", model: null }),
         ] }],
         ["bot-stale", { botId: "bot-stale", machineId: "m1", online: true, state: "working", clones: [
@@ -1343,6 +1343,60 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       />,
     )
     expect(dmRender.container.querySelector('[data-slot="dm-bot-task-model-icon"]')).toBeNull()
+  })
+
+  it("resolves clone backend icons with strict backend precedence, legacy daemon model fallback, and backend-label hover titles", async () => {
+    const snap = buildActiveSessionsSnapshot({
+      ownedBots: [
+        { id: "bot-parent-agy", isActive: true, runtime: "agy", modelName: "Gemini Neon (High)" },
+      ],
+      profilesByUserId: new Map([
+        ["bot-parent-agy", { id: "bot-parent-agy", name: "ParentBot", presence: "online" }],
+      ]),
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+        ["bot-parent-agy", {
+          botId: "bot-parent-agy",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [
+            makeTask({ id: "t-claude-work", purpose: "Claude working clone", status: "working", backend: "claude", model: "claude-sonnet-4-5-20250929" }),
+            makeTask({ id: "t-claude-idle", purpose: "Claude idle clone", status: "idle", workingSince: null, backend: "claude", model: "claude-sonnet-4-5-20250929" }),
+            makeTask({ id: "t-agy-sonnet", purpose: "Agy clone running sonnet", status: "working", backend: "agy", model: "claude-sonnet-4-5" }),
+            makeTask({ id: "t-legacy-claude", purpose: "Legacy daemon clone", status: "working", model: "claude-sonnet-4-5-20250929" }),
+            makeTask({ id: "t-claude-no-model", purpose: "Claude clone without model", status: "working", backend: "claude", model: null }),
+          ],
+        }],
+      ]),
+      workProjects: [],
+      workThreads: [],
+    })
+
+    const { getByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-parent-agy"))).toBeInTheDocument()
+    })
+
+    const iconFor = (taskId: string) =>
+      getByTestId(tid.serverRailActiveSessionsBotTasksRow(taskId)).querySelector('[data-slot="dm-bot-task-model-icon"]')
+
+    // a) agy parent + claude clone (working & idle) -> Claude logo
+    expect(iconFor("t-claude-work")).toHaveAttribute("data-provider", "claude")
+    expect(iconFor("t-claude-work")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+    expect(iconFor("t-claude-idle")).toHaveAttribute("data-provider", "claude")
+    expect(iconFor("t-claude-idle")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+
+    // b) agy parent + agy clone running claude-sonnet-4-5 -> agy logo (strict backend precedence)
+    expect(iconFor("t-agy-sonnet")).toHaveAttribute("data-provider", "agy")
+    expect(iconFor("t-agy-sonnet")).toHaveAttribute("title", "claude-sonnet-4-5")
+
+    // c) legacy daemon clone (no backend, claude model) -> Claude logo via model fallback
+    expect(iconFor("t-legacy-claude")).toHaveAttribute("data-provider", "claude")
+    expect(iconFor("t-legacy-claude")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+
+    // d) clone with backend: "claude" and model: null -> hover title uses runtimeLabel("claude"), not parent AGY model
+    expect(iconFor("t-claude-no-model")).toHaveAttribute("data-provider", "claude")
+    expect(iconFor("t-claude-no-model")).toHaveAttribute("title", "Claude")
   })
 
   it("renders working clones above idle clones with idle dot + dimmed icon, shows idle-clone-only bots cleanly, and keeps counter strictly running-only", async () => {

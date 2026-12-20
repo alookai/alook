@@ -16,6 +16,9 @@ export function buildSortedCloneSnapshots(
     const entry = resolveLiveEntry(record.handle);
     const isLive = Boolean(entry && !entry.stopping);
     const isWorking = Boolean(isLive && entry!.busy);
+    const backend = isLive
+      ? (entry!.backendId ?? record.override?.backendId ?? record.backendId ?? null)
+      : (record.override?.backendId ?? record.backendId ?? null);
     const model = isLive
       ? (entry!.observedModel ?? entry!.configuredModel ?? null)
       : (record.override?.model ?? null);
@@ -26,6 +29,7 @@ export function buildSortedCloneSnapshots(
       status: isWorking ? "working" : "idle",
       createdAt: record.createdAt,
       workingSince,
+      backend,
       model,
     };
   });

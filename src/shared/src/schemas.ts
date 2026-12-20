@@ -244,6 +244,7 @@ export const HostAgentCloneSnapshotSchema = z.object({
   status: z.enum(["working", "idle"]),
   createdAt: z.string().min(1).max(64),
   workingSince: z.string().min(1).max(64).nullable().optional(),
+  backend: z.string().min(1).max(64).nullable().optional(),
   model: z.string().min(1).max(128).nullable().optional(),
 });
 export type HostAgentCloneSnapshot = z.infer<typeof HostAgentCloneSnapshotSchema>;

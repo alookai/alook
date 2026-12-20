@@ -48,6 +48,7 @@ function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBot
     const a = left.clones[i]!, b = right.clones[i]!
     if (a.id !== b.id || a.purpose !== b.purpose || a.status !== b.status
       || a.createdAt !== b.createdAt || (a.workingSince ?? null) !== (b.workingSince ?? null)
+      || (a.backend ?? null) !== (b.backend ?? null)
       || (a.model ?? null) !== (b.model ?? null)) return false
   }
   return true

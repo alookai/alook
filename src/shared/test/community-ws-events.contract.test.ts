@@ -338,8 +338,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Purely additive standalone events (e.g. community:machine.update_status) are harmlessly dropped
 // by older v25 browsers without affecting any existing event or WS connection.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 25,
-  fingerprint: "1fff5d87d1fd26e0cef08438a10afc187eef06ea302eee41fd50880a8d4de813",
+  version: 26,
+  fingerprint: "93527478ef2e75593ee2b591f680c06b3159d3942ec1c9fecfce9b26e4cb3329",
 } as const
 
 function assertCommunityWsContractLock(

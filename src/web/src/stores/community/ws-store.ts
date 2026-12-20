@@ -39,6 +39,7 @@ function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next:
     const b = next.clones[i]!
     return a.id === b.id && a.purpose === b.purpose && a.status === b.status
       && a.createdAt === b.createdAt && (a.workingSince ?? null) === (b.workingSince ?? null)
+      && (a.backend ?? null) === (b.backend ?? null)
       && (a.model ?? null) === (b.model ?? null)
   })
 }
