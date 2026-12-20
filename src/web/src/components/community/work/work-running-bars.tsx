@@ -57,7 +57,7 @@ export function formatWorkSessionPhase(
   if (status === "waiting_input" || phase === "waiting_input") return "Waiting for input"
   if (phase === "reading") return "Reading"
   if (phase === "starting") return "Starting…"
-  if (phase === "compacting") return "Compacting…"
+  if (phase === "compacting") return "Summarizing context…"
   return "Working"
 }
 
@@ -105,8 +105,8 @@ export function formatWorkUsageSummary(usage: WorkSessionUsage): {
   const outputTokens = sanitizeTokenCount(usage.outputTokens)
   const totalTokens = inputTokens + outputTokens
   const compact = derivedPercent !== null
-    ? `${Math.round(derivedPercent)}% ctx`
-    : `${formatWorkTokenCount(totalTokens)} tok`
+    ? `${Math.round(derivedPercent)}% context`
+    : `${formatWorkTokenCount(totalTokens)} tokens`
   const detailLines = [
     `Input ${formatWorkTokenCount(inputTokens)} · Output ${formatWorkTokenCount(outputTokens)}`,
   ]

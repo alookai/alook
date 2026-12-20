@@ -121,6 +121,29 @@ function stripLeadingMarkdownBullet(text: string): string {
 }
 
 const EXPERIENCE_OP_LABELS = { added: "added", modified: "updated", deleted: "removed" } as const
+const NOTE_TITLE_LOWER_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"])
+const NOTE_TITLE_ACRONYMS = new Set(["ai", "api", "ci", "cli", "css", "db", "dm", "e2e", "html", "ia", "id", "js", "json", "os", "pr", "qa", "seo", "sql", "ssot", "ts", "ui", "url", "ux", "ws"])
+const NOTE_TITLE_IRREGULAR: Record<string, string> = { dms: "DMs", ids: "IDs", ios: "iOS", prs: "PRs", uiux: "UI/UX" }
+
+function formatMemoryNoteTitle(rawPath: string): string {
+  const words = rawPath
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/^experiences\//i, "")
+    .replace(/\.md$/i, "")
+    .split(/[-_/\s]+/)
+    .filter(Boolean)
+  if (words.length === 0) return "Note"
+  return words
+    .map((word, index) => {
+      const lower = word.toLowerCase()
+      if (NOTE_TITLE_IRREGULAR[lower]) return NOTE_TITLE_IRREGULAR[lower]
+      if (NOTE_TITLE_ACRONYMS.has(lower)) return lower.toUpperCase()
+      if (index > 0 && NOTE_TITLE_LOWER_WORDS.has(lower)) return lower
+      return `${lower[0]!.toUpperCase()}${lower.slice(1)}`
+    })
+    .join(" ")
+}
 const INLINE_EDITORIAL_TOKEN_RE = /(\*\*(?!\s)(?:[^*]|\*(?!\*))+?\*\*|`[^`]+`)/g
 
 function stripInlineEditorialMarkers(text: string): string {
@@ -185,7 +208,7 @@ function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload 
           </div>
           {update.memoryChanged ? (
             <p className="pl-5 text-xs text-muted-foreground/75">
-              memory.md · {formatLineCountDetail(update.addedLines, update.removedLines)}
+              Memory · {formatLineCountDetail(update.addedLines, update.removedLines)}
             </p>
           ) : null}
         </div>
@@ -248,21 +271,24 @@ function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload 
       {hasExperiences ? (
         <div data-slot="memory-update-experiences" className="space-y-1">
           <div className="text-xs font-medium tracking-wide text-muted-foreground/75">
-            Experiences
+            Notes
           </div>
           <ul className="space-y-1">
-            {update.experiences!.map((exp) => (
-              <li
-                key={`${exp.op}:${exp.path}`}
-                className="flex min-w-0 items-center gap-1.5 text-xs"
-              >
-                <FileText className="size-3 shrink-0 text-muted-foreground/55" aria-hidden />
-                <span className="min-w-0 truncate font-mono text-foreground/80" title={exp.path}>
-                  {exp.path.replace(/^experiences\//, "")}
-                </span>
-                <span className="shrink-0 text-muted-foreground/65">{EXPERIENCE_OP_LABELS[exp.op]}</span>
-              </li>
-            ))}
+            {update.experiences!.map((exp) => {
+              const noteTitle = formatMemoryNoteTitle(exp.path)
+              return (
+                <li
+                  key={`${exp.op}:${exp.path}`}
+                  className="flex min-w-0 items-center gap-1.5 text-xs"
+                >
+                  <FileText className="size-3 shrink-0 text-muted-foreground/55" aria-hidden />
+                  <span className="min-w-0 truncate text-foreground/85" title={noteTitle}>
+                    {noteTitle}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground/65">{EXPERIENCE_OP_LABELS[exp.op]}</span>
+                </li>
+              )
+            })}
           </ul>
         </div>
       ) : null}

@@ -65,7 +65,7 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
         method: "POST", body: JSON.stringify({ requestId, operation }), signal: assert.signal, assertActive: assert,
       }).catch((error: unknown) => {
         const code = error instanceof Error ? error.message : ""
-        fail(code === "UPGRADE_REQUIRED" ? "Update the connector on this machine to manage privacy filters."
+        fail(code === "UPGRADE_REQUIRED" ? "Update Alook on this machine to manage privacy filters."
           : code === "MACHINE_OFFLINE" ? "This machine is offline. Reconnect and reload filters."
           : operation.action === "preview" ? "Could not run the test. Try again."
           : operation.action === "list" ? "Could not load filters. Reload to try again."

@@ -1017,15 +1017,15 @@ describe("BotWebhooksSheet", () => {
     )
 
     const badges = view.getByTestId(tid.botWebhookEventFilters("wh_pf_1"))
-    expect(badges).toHaveTextContent("2 payload rules")
+    expect(badges).toHaveTextContent("2 match rules")
     expect(badges).toHaveTextContent("60s cooldown")
 
     fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("wh_pf_1")))
     const pfRow = view.getByTestId(tid.botWebhookDeliveryRow("del_pf"))
-    expect(pfRow).toHaveTextContent("Filtered · payload")
+    expect(pfRow).toHaveTextContent("Skipped · didn't match filter")
     expect(pfRow).not.toHaveTextContent("payload_filtered")
     const coalRow = view.getByTestId(tid.botWebhookDeliveryRow("del_coal"))
-    expect(coalRow).toHaveTextContent("Coalesced")
+    expect(coalRow).toHaveTextContent("Grouped")
     expect(coalRow).not.toHaveTextContent("coalesced")
 
     // Edit auto-expands filter section when payloadFilter/coalesce is set

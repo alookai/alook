@@ -1600,7 +1600,7 @@ function MachineScene({
                 Machines
               </div>
               <p className="text-sm text-muted-foreground">
-                Your computers running the alook daemon.
+                Your computers connected to Alook.
               </p>
             </div>
             <Button>Connect a machine</Button>

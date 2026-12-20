@@ -400,7 +400,8 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(rail?.textContent).not.toContain("**Old")
     expect(rail?.textContent).toContain("UI review first")
     expect(rail?.textContent).not.toContain("**UI review first**")
-    expect(rail?.textContent).toContain("validation-and-ci-gates.md")
+    expect(rail?.textContent).toContain("Validation and CI Gates")
+    expect(rail?.textContent).not.toContain("validation-and-ci-gates.md")
     expect(rail?.textContent).toContain("updated")
     const addedLi = rail?.querySelector('li[data-memory-change-op="added"]')
     const removedLi = rail?.querySelector('li[data-memory-change-op="removed"]')
@@ -481,8 +482,10 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     fireEvent.click(piiTrigger)
     const piiBox = piiRender.container.querySelector('[data-slot="memory-update-pii-hidden"]')
     expect(piiBox?.textContent).toContain("Details hidden by privacy filter")
-    expect(piiBox?.textContent).toContain("memory.md · 2 added")
-    expect(piiRender.container.textContent).toContain("owner-preferences.md")
+    expect(piiBox?.textContent).toContain("Memory · 2 added")
+    expect(piiBox?.textContent).not.toContain("memory.md")
+    expect(piiRender.container.textContent).toContain("Owner Preferences")
+    expect(piiRender.container.textContent).not.toContain("owner-preferences.md")
     piiRender.unmount()
 
     const truncatedOnly = makeMemMsg("mem-sys-3", {

@@ -396,7 +396,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
           ...(bot.id === lead.bot.id ? { includeRecentContext: true } : {}),
         })
         if (result.sent === 0) {
-          return c.json({ error: "machine is offline — bring its daemon online and retry" }, 409)
+          return c.json({ error: "This machine is offline — reconnect it and try again." }, 409)
         }
         return c.json({ onboarded: 1, finalized: false }, 200)
       }

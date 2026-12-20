@@ -27,42 +27,46 @@ describe("summarizeAuditEvent", () => {
     }
   })
 
-  it("shows the real short Alook command and tool name without arguments", () => {
+  it("shows plain-language actions and tool names without arguments", () => {
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "inboxPull" },
-    })).toBe("alook inbox pull")
+    })).toBe("Checked inbox")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "externalSend" },
-    })).toBe("alook message send")
+    })).toBe("Sent a message")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "inboxSnapshot" },
-    })).toBe("alook inbox pull")
+    })).toBe("Checked inbox")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "attachmentUpload" },
-    })).toBe("alook message attachment upload")
+    })).toBe("Uploaded a file")
+    expect(summarizeAuditEvent({
+      kind: "cli_invocation",
+      payload: { subcommand: "pageWrite" },
+    })).toBe("Updated a page")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "messagePropertySet", propertyType: "mark" },
-    })).toBe("alook message property set mark")
+    })).toBe("Marked a message")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "messagePropertyRemove", propertyType: "emoji" },
-    })).toBe("alook message property remove emoji")
+    })).toBe("Removed a reaction")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "messagePropertySet", propertyType: "secret-target" },
-    })).toBe("alook message property set")
+    })).toBe("Updated a message")
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "customCommand" },
-    })).toBe("alook custom command")
+    })).toBe("Custom command")
     expect(summarizeAuditEvent({
       kind: "tool_call",
-      payload: { name: "Exec_Command", target: "cat /Users/alice/private.txt" },
+      payload: { name: "Exec_Command", target: "cat /workspace/alook/private.txt" },
     })).toBe("exec_command")
   })
 
@@ -108,7 +112,7 @@ describe("summarizeAuditEvent", () => {
         senderLabel: "Alice",
         summary: "private message https://private.example",
       },
-    })).toBe("Woke for an IM message")
+    })).toBe("Woke for a chat message")
     expect(summarizeAuditEvent({
       kind: "wake_trigger",
       payload: {

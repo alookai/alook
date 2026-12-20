@@ -352,7 +352,7 @@ describe("useShellDaemonUpdateController", () => {
       phase: "retry",
       failedMachineIds: ["machine-1"],
       failureReasons: {
-        "machine-1": "Permission denied — check npm permissions or update manually on this machine.",
+        "machine-1": "Permission denied — check folder permissions or update manually on this machine.",
       },
     })
 
@@ -364,7 +364,7 @@ describe("useShellDaemonUpdateController", () => {
       failedMachineIds: ["machine-1"],
       pendingMachineIds: [],
       failureReasons: {
-        "machine-1": "Permission denied — check npm permissions or update manually on this machine.",
+        "machine-1": "Permission denied — check folder permissions or update manually on this machine.",
       },
     })
     hook.unmount()

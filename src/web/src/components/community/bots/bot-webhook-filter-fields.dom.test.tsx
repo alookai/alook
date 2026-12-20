@@ -179,6 +179,15 @@ describe("BotWebhookFilterFields", () => {
         payloadMatch: "all",
         payloadRules: [],
         coalesceWindowSec: "60",
+        coalesceKeyPath: "data.__proto__.id",
+      }),
+    ).toEqual({ ok: false, error: expect.stringMatching(/^Group by field: .*forbidden/i) })
+
+    expect(
+      serializeWebhookFilterDraft({
+        payloadMatch: "all",
+        payloadRules: [],
+        coalesceWindowSec: "60",
         coalesceKeyPath: "",
       }),
     ).toEqual({ ok: true, payloadFilter: null, coalesce: { windowSec: 60, keyPath: null } })
@@ -216,7 +225,7 @@ describe("BotWebhookFilterFields", () => {
 
     const badges = view.getByTestId(tid.botWebhookEventFilters("wh_1"))
     expect(within(badges).getByText("issue.created")).toBeInTheDocument()
-    expect(within(badges).getByText("2 payload rules")).toBeInTheDocument()
+    expect(within(badges).getByText("2 match rules")).toBeInTheDocument()
     expect(within(badges).getByText("60s cooldown")).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookEventFilters("im_1"))).toBeNull()
   })

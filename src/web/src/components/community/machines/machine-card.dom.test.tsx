@@ -122,7 +122,7 @@ describe("restored machine observations", () => {
     expect(copied).toContain("Help me fix Claude (claude) on Computer")
     expect(copied).toContain("https://alook.ai/agent.md")
     expect(copied).toContain("daemon probe --backend claude")
-    expect(copied).toContain("Reported error: Needed claude, found: none")
+    expect(copied).toContain("Reported error: Needed Claude, found: none")
   })
 
   it("omits --backend when lastRuntimeError.requested is empty", async () => {

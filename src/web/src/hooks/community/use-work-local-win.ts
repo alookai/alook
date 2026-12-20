@@ -583,7 +583,7 @@ export async function sendWorkTurnLocalFirst(
         void queryClient.invalidateQueries({ queryKey: communityKeys.workThreads(), exact: true })
         void hydrateFromLocalWorkSnapshot(queryClient, channelId, machineId)
         throw new ApiError(
-          extractLocalErrorMessage(localRes.body, "A turn is already running in this work thread"),
+          extractLocalErrorMessage(localRes.body, "This thread is already working on a request"),
           409,
         )
       }
@@ -746,10 +746,10 @@ export async function sendWorkTurnLocalFirst(
       if (!localRes.ok) {
         if (localRes.status === 409) {
           void queryClient.invalidateQueries({ queryKey: communityKeys.workThreads(), exact: true })
-          throw new ApiError(extractLocalErrorMessage(localRes.body, "Turn is no longer active"), 409)
+          throw new ApiError(extractLocalErrorMessage(localRes.body, "This task has already finished"), 409)
         }
         if (!shouldFallbackLocalCommandToCloud(localRes.status)) {
-          throw new ApiError(extractLocalErrorMessage(localRes.body, "Failed to steer turn"), localRes.status)
+          throw new ApiError(extractLocalErrorMessage(localRes.body, "Couldn't send your follow-up"), localRes.status)
         }
       } else {
         void apiFetch<SendWorkTurnResult>(
@@ -815,7 +815,7 @@ export async function respondWorkInputLocalFirst(
     if (!localRes.ok) {
       if (localRes.status === 409) {
         void queryClient.invalidateQueries({ queryKey: communityKeys.workThreads(), exact: true })
-        throw new ApiError(extractLocalErrorMessage(localRes.body, "Turn is no longer active"), 409)
+        throw new ApiError(extractLocalErrorMessage(localRes.body, "This task has already finished"), 409)
       }
       if (!shouldFallbackLocalCommandToCloud(localRes.status)) {
         throw new ApiError(extractLocalErrorMessage(localRes.body, "Failed to send response"), localRes.status)

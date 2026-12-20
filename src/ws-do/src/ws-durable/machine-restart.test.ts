@@ -435,7 +435,7 @@ describe("WebSocketDurableObject", () => {
             authorId: "bot_1",
             authorKind: "bot",
             channelId: "dm_alert_1",
-            content: '[runtime_not_available] Runtime "codex" is not available on this machine (available: claude).',
+            content: 'AI agent unavailable: Runtime "codex" is not available on this machine (available: claude).',
             skipAuthorWatermark: true,
           }),
         )

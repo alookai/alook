@@ -158,7 +158,7 @@ describe("BotList — card model segment", () => {
     ], isLoading: false })
     const renderer = render()
     expect(modelSegments(renderer)).toEqual(["Default · Pending", "sonnet-4-6"])
-    expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute("title", "Default — the backend chooses the model · Pending")
+    expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute("title", "Default — Claude chooses the model · Pending")
   })
 
   it("folds and reopens a machine category from its header", () => {

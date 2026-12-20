@@ -57,7 +57,7 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
   const different = actual && selected && actual !== selected
   const label = actual ?? selected ?? "Default"
   const title = different ? `Actual: ${observed?.model} · Selected: ${bot.modelName}`
-    : (observed?.model ?? bot.modelName ?? "Default — the backend chooses the model") + (pending ? " · Pending" : "")
+    : (observed?.model ?? bot.modelName ?? `Default — ${runtimeLabel(bot.runtime)} chooses the model`) + (pending ? " · Pending" : "")
   const handleClick = onClick
     ? (event: MouseEvent<HTMLDivElement>) => {
         if (!shouldActivateCardClick(event)) return

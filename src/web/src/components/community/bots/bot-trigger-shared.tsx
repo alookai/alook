@@ -753,8 +753,8 @@ export function TriggerProposalFilterDetails({
         <div className="space-y-1">
           <p className="text-muted-foreground">
             {payloadFilter && payloadFilter.rules.length > 0
-              ? `Payload filter · ${payloadFilter.match === "any" ? "Any" : "All"}`
-              : "Payload filter"}
+              ? `Match rules · ${payloadFilter.match === "any" ? "Any" : "All"}`
+              : "Match rules"}
           </p>
           {payloadFilter && payloadFilter.rules.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
@@ -768,16 +768,16 @@ export function TriggerProposalFilterDetails({
               ))}
             </div>
           ) : (
-            <p className="text-foreground">Clear payload filter</p>
+            <p className="text-foreground">Clear match rules</p>
           )}
         </div>
       ) : null}
 
       {showCoalesce ? (
         <div className="space-y-0.5">
-          <p className="text-muted-foreground">Storm coalescing</p>
+          <p className="text-muted-foreground">Limit duplicate alerts</p>
           <p className={cn("wrap-anywhere text-foreground", coalesce && "font-mono")}>
-            {coalesce ? formatCoalesceSummary(coalesce) : "Disable coalescing"}
+            {coalesce ? formatCoalesceSummary(coalesce) : "Turn off duplicate limit"}
           </p>
         </div>
       ) : null}

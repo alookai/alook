@@ -561,7 +561,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   }, [channelId, dequeuePrompt])
 
   const handleStopThread = useCallback(() => {
-    stopThread.mutate(channelId, { onError: (e) => toastApiError(e, "Failed to stop turn") })
+    stopThread.mutate(channelId, { onError: (e) => toastApiError(e, "Couldn't stop this task") })
   }, [channelId, stopThread])
 
   const handleCancelReply = useCallback(() => {
@@ -751,7 +751,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const mobileLocationLabel = project?.name ?? extractLeafFolder(thread.cwd) ?? activeMachine?.displayName ?? null
   const baseComposerPlaceholder =
     effectiveSendMode === "steer"
-      ? "Steer active turn…"
+      ? "Send a follow-up while it's working…"
       : effectiveSendMode === "queue"
         ? "Queue follow-up prompt…"
         : ownerBotMembers.length > 0 && machineOnline

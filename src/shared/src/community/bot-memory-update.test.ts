@@ -34,8 +34,8 @@ describe("bot-memory-update shared contract", () => {
     expect(embed.kind).toBe(BOT_MEMORY_UPDATE_EMBED_KIND);
     expect(embed.version).toBe(1);
     expect("title" in embed).toBe(false);
-    expect(formatBotMemoryUpdateCounts(embed)).toBe("3 lines, 1 experience");
-    expect(formatBotMemoryUpdateFallbackContent(embed)).toBe("Updated memory (3 lines, 1 experience)");
+    expect(formatBotMemoryUpdateCounts(embed)).toBe("3 lines, 1 note");
+    expect(formatBotMemoryUpdateFallbackContent(embed)).toBe("Updated memory (3 lines, 1 note)");
   });
 
   it("formats PII-filtered fallback text without leaking any diff content", () => {
@@ -52,22 +52,22 @@ describe("bot-memory-update shared contract", () => {
     expect(embed.sections).toBeUndefined();
     expect(embed.piiFiltered).toBe(true);
     expect(formatBotMemoryUpdateFallbackContent(embed)).toBe(
-      "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+      "Updated memory (2 lines, 1 note, hidden by privacy filter)",
     );
     expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: false, addedLines: 0, removedLines: 0, piiFiltered: true })).toBe(
       "Updated memory (hidden by privacy filter)",
     );
     expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: true, addedLines: 0, removedLines: 0 })).toBe(
-      "Updated memory (memory.md)",
+      "Updated memory",
     );
     expect(formatBotMemoryUpdateFallbackContent({ memoryChanged: false, addedLines: 0, removedLines: 0 })).toBe(
       "Updated memory",
     );
     expect(messagePreviewText({ content: "", embeds: [embed] })).toBe(
-      "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+      "Updated memory (2 lines, 1 note, hidden by privacy filter)",
     );
     expect(messagePreviewText({ content: "", botMemoryUpdate: embed })).toBe(
-      "Updated memory (2 lines, 1 experience, hidden by privacy filter)",
+      "Updated memory (2 lines, 1 note, hidden by privacy filter)",
     );
   });
 

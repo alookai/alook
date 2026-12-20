@@ -335,6 +335,19 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
       backendId: "missing",
     });
 
+    // Unknown runtime on discover-models -> 400 BACKEND_NOT_FOUND with plain AI agent copy
+    const missingDiscoverRes = await fetch(`${proxy.url}/api/community/machines/mach_self/discover-models?wait=1`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ requestId: "req-missing", runtimeId: "missing" }),
+    });
+    expect(missingDiscoverRes.status).toBe(400);
+    expect(await missingDiscoverRes.json()).toEqual({
+      error: "AI agent not found on this machine.",
+      code: "BACKEND_NOT_FOUND",
+      machineId: "mach_self",
+    });
+
     // 3. POST /machines/:selfId/discover-models?wait=1 -> fresh discovery + async reportRuntimeModels
     const disc1 = await fetch(`${proxy.url}/api/community/machines/mach_self/discover-models?wait=1`, {
       method: "POST",

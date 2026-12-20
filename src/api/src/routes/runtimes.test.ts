@@ -243,7 +243,7 @@ describe("Runtime latest-versions & one-click runtime update API routes", () => 
       expect(legacyRes.status).toBe(409)
       expect(await legacyRes.json()).toMatchObject({
         error: {
-          message: expect.stringContaining("update this daemon before remote runtime updates are available"),
+          message: expect.stringContaining("Update Alook on this machine before updating AI agents remotely."),
         },
       })
     })

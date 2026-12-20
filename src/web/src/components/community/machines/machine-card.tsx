@@ -102,7 +102,7 @@ export function MachineCard({
       runtimeId: requested,
       machineName: displayName,
       error: machine.lastRuntimeError
-        ? `Needed ${requested ?? "an AI agent"}, found: ${machine.lastRuntimeError.available.length > 0 ? machine.lastRuntimeError.available.join(", ") : "none"}`
+        ? `Needed ${requested ? runtimeLabel(requested) : "an AI agent"}, found: ${machine.lastRuntimeError.available.length > 0 ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ") : "none"}`
         : null,
     })
     try {
@@ -175,9 +175,9 @@ export function MachineCard({
                 <div className="min-w-0 flex-1">
                   <span className="font-medium">AI agent not ready</span>
                   <span className="ml-1 text-destructive/80">
-                    — needed {machine.lastRuntimeError.requested || "an AI agent"}, found:{" "}
+                    — needed {machine.lastRuntimeError.requested ? runtimeLabel(machine.lastRuntimeError.requested) : "an AI agent"}, found:{" "}
                     {machine.lastRuntimeError.available.length > 0
-                      ? machine.lastRuntimeError.available.join(", ")
+                      ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
                       : "none"}
                   </span>
                 </div>

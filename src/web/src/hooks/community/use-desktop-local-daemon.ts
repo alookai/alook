@@ -157,7 +157,7 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
 function errorMessage(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error.trim()
   if (error instanceof Error && error.message) return error.message
-  return "Couldn't start the local connector."
+  return "Couldn't connect this computer."
 }
 
 function isAlreadyInProgressMessage(message: string): boolean {
@@ -216,7 +216,7 @@ export function useDesktopLocalReconnect({
         if (!result.success) {
           finish()
           if (isAlreadyInProgressMessage(result.message)) return { status: "already_in_progress" }
-          const reason = result.message || "Couldn't start the local connector."
+          const reason = result.message || "Couldn't connect this computer."
           toast.error(reason)
           return { status: "fallback", reason }
         }

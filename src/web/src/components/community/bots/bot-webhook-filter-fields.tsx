@@ -171,7 +171,7 @@ export function serializeWebhookFilterDraft(
       }
     }
     const parsed = BotWebhookPayloadFilterSchema.safeParse({ match: draft.payloadMatch, rules })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the payload filter rules and try again." }
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the match rules and try again." }
     payloadFilter = parsed.data
   }
 
@@ -186,10 +186,10 @@ export function serializeWebhookFilterDraft(
     if (winErr) return { ok: false, error: winErr }
     if (trimmedKeyPath) {
       const keyErr = pathValidationError(trimmedKeyPath)
-      if (keyErr) return { ok: false, error: `Group by path: ${keyErr}.` }
+      if (keyErr) return { ok: false, error: `Group by field: ${keyErr}.` }
     }
     const parsed = BotWebhookCoalesceSchema.safeParse({ windowSec: Number(trimmedWindow), keyPath: trimmedKeyPath || null })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the storm coalescing settings." }
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the duplicate alert settings." }
     coalesce = parsed.data
   }
 
@@ -214,7 +214,7 @@ export function BotWebhookFilterBadges({
       {events.length > 3 ? <span className="text-xs text-muted-foreground">+{events.length - 3} more</span> : null}
       {ruleCount > 0 ? (
         <Badge variant="secondary" className="max-w-full truncate font-normal">
-          {ruleCount} {ruleCount === 1 ? "payload rule" : "payload rules"}
+          {ruleCount} {ruleCount === 1 ? "match rule" : "match rules"}
         </Badge>
       ) : null}
       {webhook.coalesce ? (
@@ -373,12 +373,12 @@ export function BotWebhookFilterFields({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
-            <span className="text-xs font-medium text-foreground">Payload rules</span>
+            <span className="text-xs font-medium text-foreground">Match rules</span>
             {ruleCount > 0 ? <span className="text-xs tabular-nums text-muted-foreground">{ruleCount} / {BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES}</span> : null}
           </div>
           {ruleCount > 0 ? (
             <Tabs value={draft.payloadMatch} onValueChange={(v) => { if (v === "all" || v === "any") onChange({ ...draft, payloadMatch: v }) }}>
-              <TabsList aria-label="Payload rule match mode" className="w-fit scrollbar-none">
+              <TabsList aria-label="Match rule mode" className="w-fit scrollbar-none">
                 <TabsTrigger value="all" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("all")} className="text-xs">All rules</TabsTrigger>
                 <TabsTrigger value="any" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("any")} className="text-xs">Any rule</TabsTrigger>
               </TabsList>
@@ -387,7 +387,7 @@ export function BotWebhookFilterFields({
         </div>
 
         {ruleCount === 0 ? (
-          <p className="text-xs leading-5 text-muted-foreground">Filter incoming JSON payloads by field path before waking this bot.</p>
+          <p className="text-xs leading-5 text-muted-foreground">Filter incoming events by field value before waking this bot.</p>
         ) : (
           <div className="space-y-2.5">
             {draft.payloadRules.map((rule, index) => (
@@ -424,7 +424,7 @@ export function BotWebhookFilterFields({
       <Separator />
 
       <div className="space-y-2.5">
-        <span className="block text-xs font-medium text-foreground">Storm coalescing</span>
+        <span className="block text-xs font-medium text-foreground">Limit duplicate alerts</span>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[8.5rem_minmax(0,1fr)]">
           <div className="space-y-1.5">
             <Label htmlFor={`${idPrefix}-coalesce-sec`} className="text-xs text-muted-foreground">Cooldown (sec)</Label>
@@ -444,7 +444,7 @@ export function BotWebhookFilterFields({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor={`${idPrefix}-coalesce-key`} className="text-xs text-muted-foreground">Group by path (optional)</Label>
+            <Label htmlFor={`${idPrefix}-coalesce-key`} className="text-xs text-muted-foreground">Group by field (optional)</Label>
             <Input
               {...MONO_FIELD_PROPS}
               id={`${idPrefix}-coalesce-key`} data-testid={tid.botWebhookCoalesceKeyPath}
@@ -456,7 +456,7 @@ export function BotWebhookFilterFields({
           </div>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          First matching event fires immediately; duplicates within the window are suppressed. Leave group path blank to coalesce per event type.
+          First matching event fires immediately; duplicates within the window are skipped. Leave blank to group duplicates by event type.
         </p>
       </div>
     </div>

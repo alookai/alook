@@ -79,7 +79,7 @@ export function BotRuntimeFields({
             className="flex flex-col items-start gap-2.5 rounded-lg border border-border/50 bg-muted/30 p-3"
           >
             <p className="text-xs leading-relaxed text-muted-foreground">
-              No AI agents found on this machine yet. Install Claude Code, Codex, or Gemini CLI, then restart the connector.
+              No AI agents found on this machine yet. Install Claude Code, Codex, or Gemini CLI, then restart Alook on this machine.
             </p>
             {onOpenMachines ? (
               <Button

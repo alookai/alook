@@ -113,11 +113,13 @@ export function formatBotMemoryUpdateCounts(
   const parts: string[] = [];
   if (embed.memoryChanged) {
     const totalLines = embed.addedLines + embed.removedLines;
-    parts.push(totalLines > 0 ? `${totalLines} ${totalLines === 1 ? "line" : "lines"}` : "memory.md");
+    if (totalLines > 0) {
+      parts.push(`${totalLines} ${totalLines === 1 ? "line" : "lines"}`);
+    }
   }
   const expCount = embed.experiences?.length ?? 0;
   if (expCount > 0) {
-    parts.push(`${expCount} ${expCount === 1 ? "experience" : "experiences"}`);
+    parts.push(`${expCount} ${expCount === 1 ? "note" : "notes"}`);
   }
   return parts.join(", ");
 }

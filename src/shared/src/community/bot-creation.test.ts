@@ -11,8 +11,8 @@ describe("new backend creation configuration", () => {
   it.each(backends)("preserves the reported %s model and effort", (backendId) => {
     const runtime = { id: backendId, status: "healthy" as const, reasoning: { updateMode: "unsupported" as const, models: [{ id: "provider/model", supportedReasoningEfforts: [{ value: "high" }] }] } }
     expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider/model", reasoningEffort: "high" }).supported).toBe(true)
-    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider/model", reasoningEffort: "invalid" })).toThrow("not supported")
-    expect(() => resolveBotCreationConfiguration(machine, { ...runtime, status: "unhealthy" }, { backendId, model: "provider/model" })).toThrow("currently unavailable")
+    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider/model", reasoningEffort: "invalid" })).toThrow("isn't supported")
+    expect(() => resolveBotCreationConfiguration(machine, { ...runtime, status: "unhealthy" }, { backendId, model: "provider/model" })).toThrow("isn't available on that machine right now")
   })
   it.each(["pi-durable", "cursor-sdk"])("rejects %s without an explicit model", (backendId) => {
     for (const model of [undefined, null, "", "   "]) {

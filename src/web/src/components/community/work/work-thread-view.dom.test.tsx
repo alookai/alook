@@ -568,7 +568,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(surface).toBeInTheDocument()
     expect(surface).toHaveAttribute("data-align-top", "true")
     expect(view.getByText("Streaming live token…")).toBeInTheDocument()
-    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Steer active turn…")
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Send a follow-up while it's working…")
 
     const stopButton = view.getByTestId("work-thread-stop-button")
     expect(stopButton.closest("header")).toBeTruthy()
@@ -775,7 +775,7 @@ describe("WorkThreadView (Route B)", () => {
     ]
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
 
-    expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-live-status")).toHaveTextContent("Summarizing context…")
     // Zero-height absolute bottom-full overlay eliminates streaming CLS while trailing spacer prevents message occlusion
     const footerOverlay = view.container.querySelector('[data-slot="work-footer-overlay"]')!
     expect(footerOverlay).toBeTruthy()
@@ -802,7 +802,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(queuedToggle).toHaveTextContent("Queued")
     expect(queuedToggle).toHaveTextContent("1")
     expect(subagentsToggle).toHaveAttribute("aria-expanded", "false")
-    expect(subagentsToggle).toHaveTextContent("2 subagents · 1 running")
+    expect(subagentsToggle).toHaveTextContent("2 agents · 1 running")
     expect(view.queryByTestId("work-queued-prompts")).toBeNull()
     expect(view.queryByTestId("work-live-subagents")).toBeNull()
 
@@ -1175,7 +1175,7 @@ describe("WorkThreadView (Route B)", () => {
       })
     })
 
-    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Summarizing context…")
     expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("68%")
     expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
     expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)

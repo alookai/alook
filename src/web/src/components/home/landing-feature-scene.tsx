@@ -43,7 +43,7 @@ function RuntimeBadges() {
   return (
     <div
       className={galleryStyles.runtimeBadges}
-      aria-label="Supported local runtimes"
+      aria-label="Supported local AI agents"
       data-testid="landing-runtime-badges"
     >
       {LANDING_PROVIDERS.map((provider) => {

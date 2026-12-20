@@ -12,7 +12,7 @@ export function formatWorkTurnFallbackText(workTurn: WorkTurnEmbed): string {
   const toolCount = workTurn.blocks.filter((b) => b.kind === "tool_call").length
   if (toolCount > 0) return toolCount === 1 ? "1 tool call" : `${toolCount} tool calls`
   if (workTurn.status === "interrupted") return "Stopped"
-  return workTurn.status === "failed" ? "Turn failed" : ""
+  return workTurn.status === "failed" ? "Reply failed" : ""
 }
 
 function formatAttachmentSummary(attachment: Attachment): string {

@@ -83,7 +83,7 @@ describe("BotActivityRow — model_changed", () => {
 })
 
 describe("BotActivityRow — concrete command copy", () => {
-  it("renders the actual short CLI command", () => {
+  it("renders plain-language action copy", () => {
     const renderer = render({
       id: "e-cli",
       kind: "cli_invocation",
@@ -92,7 +92,7 @@ describe("BotActivityRow — concrete command copy", () => {
       launchId: null,
       createdAt: "2026-07-26T00:00:00.000Z",
     })
-    expect(renderer.container).toHaveTextContent("alook inbox pull")
+    expect(renderer.container).toHaveTextContent("Checked inbox")
   })
 
   it("renders the normalized tool name", () => {
@@ -119,8 +119,8 @@ describe("BotActivityRow — turn_interrupt", () => {
       createdAt: "2026-09-01T14:00:00.000Z",
     })
     const text = rowText(renderer, "bot-activity-event-turn_interrupt")
-    expect(text).toContain("Stop accepted by connector")
-    expect(text).toContain("waiting for the active turn to become idle")
+    expect(text).toContain("Stopping")
+    expect(text).toContain("waiting for the current reply to finish")
   })
 })
 
@@ -129,7 +129,7 @@ describe("BotActivityRow — provider_changed", () => {
     return rowText(renderer, "bot-activity-event-provider_changed")
   }
 
-  it("renders runtime ids from → to", () => {
+  it("renders readable AI agent labels from → to", () => {
     const renderer = render({
       id: "e5",
       kind: "provider_changed",
@@ -138,9 +138,9 @@ describe("BotActivityRow — provider_changed", () => {
       launchId: null,
       createdAt: "2026-07-26T00:00:00.000Z",
     })
-    expect(providerRowText(renderer)).toContain("claude")
+    expect(providerRowText(renderer)).toContain("Claude")
     expect(providerRowText(renderer)).toContain("→")
-    expect(providerRowText(renderer)).toContain("codex")
+    expect(providerRowText(renderer)).toContain("Codex")
   })
 })
 
@@ -239,7 +239,7 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:00:00.000Z",
     })
     expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Scheduled · Daily triage in /Alook#5620/general#42",
+      "Scheduled · Daily triage in Alook / #general #42",
     )
   })
 
@@ -334,25 +334,27 @@ describe("BotActivityRow — wake_trigger", () => {
     opaqueRenderer.unmount()
   })
 
-  it("renders chat unread and mention wakes unchanged", () => {
+  it.each([
+    ["channel", "mention", "/Alook#5620/gus-uiux", 4076, "@gus#1813", "Mentioned by @gus#1813 in Alook / #gus-uiux #4076"],
+    ["side thread", "mention", "/Alook#5620/gus-board/#3060", 3, "@gus#1813", "Mentioned by @gus#1813 in Alook / #gus-board / #3060 #3"],
+    ["DM", "unread", "/.dm/Alli#6011", 14, "@Alli#6011", "Woken by @Alli#6011 in DM / @Alli #14"],
+    ["group chat", "unread", "/.group/grp_123", 7, "@gus#1813", "Woken by @gus#1813 in Group chat #7"],
+    ["Workbench", "unread", "/.work/wt_123", 5, "@gus#1813", "Woken by @gus#1813 in Workbench #5"],
+    ["Background tasks", "unread", "/.local/clones", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks #9"],
+    ["Background tasks thread", "unread", "/.local/clones/#4", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks / #4 #9"],
+  ] as const)("renders %s wake with #seq preserved and no internal prefix leak", (_label, reason, channel, seq, senderHandle, expected) => {
     const renderer = render({
-      id: "e-chat-1",
+      id: `e-chat-${seq}`,
       kind: "wake_trigger",
-      payload: {
-        reason: "mention",
-        messageId: "m_1",
-        channel: "/Alook#5620/gus-uiux",
-        seq: 4076,
-        senderId: "u_1",
-        senderHandle: "@gus#1813",
-      },
+      payload: { reason, messageId: `m_${seq}`, channel, seq, senderId: "u_1", senderHandle },
       sessionId: null,
-      launchId: "l_1",
+      launchId: `l_${seq}`,
       createdAt: "2026-11-28T05:00:00.000Z",
     })
-    expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Mentioned by @gus#1813 in /Alook#5620/gus-uiux#4076",
-    )
+    const text = rowText(renderer, "bot-activity-event-wake_trigger")
+    expect(text).toBe(expected)
+    expect(text).not.toMatch(/\.local|\.work|\bclones\b|wt_123/i)
+    renderer.unmount()
   })
 })
 

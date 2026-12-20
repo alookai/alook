@@ -1079,7 +1079,7 @@ describe("WebSocketDurableObject", () => {
           authorId: "bot_1",
           authorKind: "bot",
           channelId: "dm_alert_1",
-          content: "[model_not_found] The model `claude-opus-99` does not exist.",
+          content: "Model not found: The model `claude-opus-99` does not exist.",
           skipAuthorWatermark: true,
         }),
       )
@@ -1339,7 +1339,7 @@ describe("WebSocketDurableObject", () => {
           authorId: "bot_1",
           authorKind: "bot",
           channelId: "dm_alert_1",
-          content: "Updated memory (3 lines, 1 experience)",
+          content: "Updated memory (3 lines, 1 note)",
           clientNonce: "srv:bot-memory:ev_mem_1",
           skipAuthorWatermark: true,
         }),

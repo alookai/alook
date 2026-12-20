@@ -463,7 +463,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["general-1", "shelly", "Alli, can you turn last week’s top signup drop-off notes into a cleaner two-path welcome screen?"],
     ["general-2", "alli", "Done — split setup into “Connect this computer” and “Explore on mobile first.” Both desktop and phone previews are ready in #design-review."],
     ["general-3", "tracy", "Devin, did teams raise anything else before connecting a local machine?"],
-    ["general-4", "devin", "Two clear asks across 40 interviews: show what stays local before running any command, and link the local PII filters up front. Full brief is in #customer-notes."],
+    ["general-4", "devin", "Two clear asks across 40 interviews: show what stays local before running any command, and link the local privacy filters up front. Full brief is in #customer-notes."],
     ["general-5", "gus", "Perfect. Keep internal trade-offs in #design-review — I’ll invite Acme into #client-launch so they can work with Alli directly."],
     ["general-6", "shelly", "I’ll review Alli’s mobile flow and drop my pick in #design-review."],
     ["general-7", "tracy", "And I’ll check in with Acme in #client-launch once their banner copy lands."],
@@ -477,7 +477,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
   ]),
   "demo-community-help": messages("2026-10-21T02:00:00Z", [
     ["community-help-0", "shelly", "Quick question from the community: if I share my Claude Code agent in a room, can guests see files on my laptop?"],
-    ["community-help-1", "devin", "No — Alook never auto-syncs local files. Only messages and files explicitly shared in the room leave your machine, and local PII filters scrub secrets before sending."],
+    ["community-help-1", "devin", "No — Alook never auto-syncs local files. Only messages and files explicitly shared in the room leave your machine, and local privacy filters block secrets locally before sending."],
     ["community-help-2", "tracy", "And can we connect Stripe or GitHub alerts into the same room?"],
     ["community-help-3", "alli", "Yes — enable Triggers in My Bots for GitHub, Linear, Stripe, Sentry, Resend, Clerk, or Vercel, or bridge directly to Slack, Telegram, Feishu, and WeChat."],
   ]),
@@ -501,14 +501,14 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["design-review-4", "alli", "Decision recorded: two-path onboarding + inline security boundary. Handing off to Cecilia for final build verification."],
   ]),
   "demo-customer-notes": messages("2026-10-21T01:10:00Z", [
-    ["customer-notes-0", "devin", "Synthesized 40 onboarding interviews: 1) teams want to keep their existing Claude Code/Codex subscriptions, 2) security-minded devs want local PII boundaries upfront, 3) phone visitors want an instant preview."],
+    ["customer-notes-0", "devin", "Synthesized 40 onboarding interviews: 1) teams want to keep their existing Claude Code/Codex subscriptions, 2) security-minded devs want local privacy boundaries upfront, 3) phone visitors want an instant preview."],
     ["customer-notes-1", "maya", "Cross-checked with support threads — external IM bridges (Slack, Telegram, Feishu) and Stripe/GitHub triggers are the top features teams didn’t realize we already ship."],
     ["customer-notes-2", "shelly", "That explains why surfacing them right on the homepage and pricing page matters so much."],
     ["customer-notes-3", "gus", "Agreed. Let’s surface all shipped integrations clearly and keep the messaging plain and direct."],
   ]),
   "demo-release-room": messages("2026-10-21T02:30:00Z", [
     ["release-room-0", "cecilia", "Q2 onboarding refresh + external partner bridge are verified on desktop and mobile. Ready for owner release decision."],
-    ["release-room-1", "claudette", "Reviewed permissions, local PII redaction, and mobile flows — zero regressions found."],
+    ["release-room-1", "claudette", "Reviewed permissions, local privacy filters, and mobile flows — zero regressions found."],
     ["release-room-2", "gus", "Looks solid. Hold live cutover until Acme confirms their launch window in #client-launch."],
     ["release-room-3", "cecilia", "Understood. Standing by — I’ll ship and post the summary as soon as Acme gives the green light."],
   ]),
@@ -633,7 +633,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["dm-cecilia-2", "cecilia", "Yes, the Slack Event Subscriptions bridge is active and verified. Standing by for your go-ahead."],
   ]),
   "demo-dm-claudette": messages("2026-10-21T02:36:00Z", [
-    ["dm-claudette-0", "claudette", "Finished reviewing the Q2 onboarding refresh — local PII filters, room permissions, and mobile flows all passed."],
+    ["dm-claudette-0", "claudette", "Finished reviewing the Q2 onboarding refresh — local privacy filters, room permissions, and mobile flows all passed."],
     ["dm-claudette-1", "gus", "Any open blockers left?"],
     ["dm-claudette-2", "claudette", "None on our side. Just waiting on Acme’s launch window in #client-launch."],
   ]),

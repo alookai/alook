@@ -109,7 +109,7 @@ describe("ReasoningEffortField", () => {
       runtime: { reasoning: undefined },
       daemonVersion: "0.1.24",
     })
-    expect(screen.getByText("Update the connector in Machines to adjust reasoning effort."))
+    expect(screen.getByText("Update this machine in Machines to adjust reasoning effort."))
       .toBeInTheDocument()
     expect(renderer.container.querySelectorAll("code")).toHaveLength(0)
     expect(screen.queryByRole("button", { name: "Update daemon…" })).not.toBeInTheDocument()

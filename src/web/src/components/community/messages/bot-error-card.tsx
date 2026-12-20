@@ -1,7 +1,7 @@
 "use client"
 
 import { memo } from "react"
-import { botErrorActivityHref, formatBotErrorFixPrompt, type BotErrorEmbed } from "@alook/shared"
+import { botErrorActivityHref, formatBotErrorFixPrompt, formatBotErrorTitle, type BotErrorEmbed } from "@alook/shared"
 import { Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
@@ -9,47 +9,9 @@ import { useUiHandlers } from "@/stores/community"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
+export { formatBotErrorTitle }
+
 const COPY_FEEDBACK_MS = 1800
-
-const KNOWN_ERROR_TITLES: Record<string, string> = {
-  abnormal_exit: "Session ended unexpectedly",
-  runtime_not_available: "Runtime unavailable",
-  incompatible_configuration: "Incompatible configuration",
-  handshake_timeout: "Connection timed out",
-  reset_required: "Session reset required",
-  provider_overloaded: "Provider overloaded",
-  server_overloaded: "Provider overloaded",
-  rate_limited: "Rate limited",
-  model_not_found: "Model not found",
-  usage_limit_exceeded: "Usage limit exceeded",
-  unauthorized: "Authentication required",
-  prompt_failed: "Prompt failed",
-  native_execution_failed: "Execution failed",
-  http_connection_failed: "Connection failed",
-  response_too_many_failed_attempts: "Too many failed attempts",
-  missing_outcome: "Incomplete response",
-  turn_completed_before_command_acceptance: "Turn ended before ack",
-  duplicate_conflict: "Duplicate delivery conflict",
-  enospc: "Disk space full",
-  exit: "Runtime exited",
-  failed_to_start: "Failed to start",
-  error: "Request failed",
-}
-
-export function formatBotErrorTitle(code: string): string {
-  const trimmed = code.trim()
-  if (!trimmed) return "Request failed"
-  const lower = trimmed.toLowerCase()
-  const direct = KNOWN_ERROR_TITLES[lower]
-  if (direct) return direct
-  const dotIdx = lower.lastIndexOf(".")
-  const tail = dotIdx >= 0 && dotIdx < lower.length - 1 ? lower.slice(dotIdx + 1) : lower
-  const mapped = KNOWN_ERROR_TITLES[tail]
-  if (mapped) return mapped
-  const words = tail.replace(/[_-]+/gu, " ").replace(/\s+/gu, " ").trim()
-  if (!words) return "Request failed"
-  return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`
-}
 
 function formatErrorClock(iso: string): { short: string; full: string } {
   const date = new Date(iso)
@@ -83,7 +45,6 @@ export function BotErrorCard({
   const href = botErrorActivityHref(card.botId)
   const title = formatBotErrorTitle(card.code)
   const time = formatErrorClock(card.occurredAt)
-  const showScope = Boolean(card.scope && card.scope !== card.code)
   const showModel = Boolean(card.model)
 
   const handleOpen = () => {
@@ -112,7 +73,7 @@ export function BotErrorCard({
       data-slot="bot-error-card"
       data-testid={tid.botErrorCard}
       role={readOnly ? "group" : undefined}
-      aria-label={readOnly ? card.code : undefined}
+      aria-label={readOnly ? title : undefined}
       className={cn(
         "group/bot-error-card relative mt-1 flex w-full max-w-104 flex-col overflow-hidden rounded-xl border border-border/75 bg-card text-left text-card-foreground",
         !readOnly && "transition-colors duration-150 ease-out hover:border-foreground/20 hover:bg-muted/35 dark:hover:bg-accent/35 motion-reduce:transition-none",
@@ -123,7 +84,7 @@ export function BotErrorCard({
         <button
           type="button"
           data-testid={tid.botErrorCardOpen}
-          aria-label={`${card.code} — open Bot Activity`}
+          aria-label={`${title} — open Bot Activity`}
           onClick={handleOpen}
           className="absolute inset-0 z-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         />
@@ -178,16 +139,18 @@ export function BotErrorCard({
           )}
         </div>
 
-        <div className="flex w-full items-start justify-between gap-x-3 gap-y-1 border-t border-border/50 bg-muted/25 px-3.5 py-1.5 font-mono text-xs leading-snug text-muted-foreground dark:bg-muted/15">
+        <div className="flex w-full items-center justify-between gap-x-3 gap-y-1 border-t border-border/50 bg-muted/25 px-3.5 py-1.5 text-xs leading-snug text-muted-foreground dark:bg-muted/15">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            <span className="max-w-full truncate">{card.code}</span>
-            {showScope && <span className="shrink-0">{card.scope}</span>}
-            {showModel && <span className="max-w-full truncate">{card.model}</span>}
+            {showModel ? (
+              <span className="max-w-full truncate font-mono">{card.model}</span>
+            ) : !readOnly ? (
+              <span>View activity</span>
+            ) : null}
           </div>
           <time
             dateTime={card.occurredAt}
             title={time.full}
-            className="shrink-0 tabular-nums"
+            className="shrink-0 font-mono tabular-nums"
           >
             {time.short}
           </time>

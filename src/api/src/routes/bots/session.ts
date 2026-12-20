@@ -83,7 +83,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       handoff: parsed.data.handoff,
     })
     if (sent === 0) {
-      return c.json({ error: "daemon offline — cannot nap right now" }, 409)
+      return c.json({ error: "This machine is offline — reconnect it to restart this bot." }, 409)
     }
 
     return c.json({ napped: true }, 200)

@@ -866,7 +866,7 @@ describe("machine daemon update UI", () => {
       })
       await waitFor(() => expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "false"))
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Permission denied — check npm permissions or update manually on this machine.",
+        "Permission denied — check folder permissions or update manually on this machine.",
       )
 
       await act(async () => { resolvePost({ dispatched: true }) })

@@ -284,12 +284,6 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
   const failedSubagentsCount = subagents.filter((sub) => sub.status === "error").length
   const subagentSummary =
     runningSubagentsCount > 0
-      ? `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} · ${runningSubagentsCount} running`
-      : failedSubagentsCount > 0
-        ? `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} · ${failedSubagentsCount} failed`
-        : `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} done`
-  const mobileSubagentSummary =
-    runningSubagentsCount > 0
       ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${runningSubagentsCount} running`
       : failedSubagentsCount > 0
         ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${failedSubagentsCount} failed`
@@ -363,8 +357,7 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
                   <Check className="size-3 text-(--status-online)" aria-hidden="true" />
                 )}
               </span>
-              <span className="font-mono tabular-nums sm:hidden">{mobileSubagentSummary}</span>
-              <span className="hidden font-mono tabular-nums sm:inline">{subagentSummary}</span>
+              <span className="font-mono tabular-nums">{subagentSummary}</span>
               <ChevronDown
                 className={cn(
                   "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",

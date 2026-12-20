@@ -1,8 +1,14 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, formatCanonicalMessageRef, type BotWebhookProvider } from "@alook/shared"
+import {
+  BOT_WEBHOOK_PROVIDER_META,
+  formatCanonicalMessageRef,
+  type BotWebhookProvider,
+} from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -53,32 +59,43 @@ function KindTag({ kind }: { kind: AuditKind }) {
 }
 
 function kindMeta(kind: AuditKind): { label: string; tone: string } {
-  if (kind === "cli_invocation") return { label: "connector", tone: "text-foreground/70" }
+  if (kind === "cli_invocation") return { label: "action", tone: "text-foreground/70" }
   if (kind === "tool_call") return { label: "tool", tone: "text-muted-foreground" }
   if (kind === "text") return { label: "text", tone: "text-foreground/70" }
   if (kind === "turn_interrupt") return { label: "stop", tone: "text-foreground/70" }
-  if (kind === "wake_trigger") return { label: "wake", tone: "text-foreground/70" }
+  if (kind === "wake_trigger") return { label: "event", tone: "text-foreground/70" }
   if (kind === "session_reset") return { label: "reset", tone: "text-foreground/70" }
-  if (kind === "nap") return { label: "nap", tone: "text-foreground/70" }
+  if (kind === "nap") return { label: "reset", tone: "text-foreground/70" }
   if (kind === "model_changed") return { label: "model", tone: "text-foreground/70" }
   if (kind === "provider_changed") return { label: "AI agent", tone: "text-foreground/70" }
-  if (kind === "error") return { label: "err", tone: "text-destructive" }
+  if (kind === "error") return { label: "error", tone: "text-destructive" }
   return { label: "think", tone: "text-muted-foreground/70" }
 }
 
 const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>> = {
-  turn_interrupt: { lead: "Stop accepted by connector", detail: "— waiting for the active turn to become idle." },
-  session_reset: { lead: "Session reset requested", detail: "— the bot will start a fresh session on its next message." },
-  nap: { lead: "Reset its own session", detail: "— the bot napped and will start fresh on its next message." },
+  turn_interrupt: { lead: "Stopping", detail: "— waiting for the current reply to finish." },
+  session_reset: { lead: "Fresh chat requested", detail: "— the bot will start clean on its next message." },
+  nap: { lead: "Started a fresh chat", detail: "— will begin clean on the next message." },
+}
+
+function formatWakeChannelRef(rawChannel: string, seq?: number | null): string {
+  const canonical = typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0
+    ? formatCanonicalMessageRef(rawChannel, seq)
+    : rawChannel
+  const parts = parseDisplayRefParts(canonical)
+  const label = parts.showIcon && parts.icon !== "group" && parts.serverPrefix
+    ? `#${parts.label}`
+    : parts.label
+  const base = parts.serverPrefix ? `${parts.serverPrefix} / ${label}` : label
+  return parts.seqSuffix !== undefined ? `${base} #${parts.seqSuffix}` : base
 }
 
 function RowBody({ event }: { event: AuditEvent }) {
   if (event.kind === "cli_invocation") {
-    const command = formatAlookAuditCommand(event.payload)
-    const subcommand = command.replace(/^alook\s+/, "")
+    const action = formatAlookAuditCommand(event.payload)
     return (
-      <TruncatedAuditLog fullText={command}>
-        alook <span className="text-muted-foreground">{subcommand}</span>
+      <TruncatedAuditLog fullText={action}>
+        {action}
       </TruncatedAuditLog>
     )
   }
@@ -120,8 +137,8 @@ function RowBody({ event }: { event: AuditEvent }) {
   }
   if (event.kind === "provider_changed") {
     const p = event.payload as { from?: string; to?: string } | null
-    const from = p?.from ?? "?"
-    const to = p?.to ?? "?"
+    const from = p?.from ? runtimeLabel(p.from) : "?"
+    const to = p?.to ? runtimeLabel(p.to) : "?"
     return (
       <TruncatedAuditLog
         fullText={`${from} → ${to}`}
@@ -171,7 +188,7 @@ function RowBody({ event }: { event: AuditEvent }) {
       const platformLabel =
         p.platform && Object.hasOwn(BOT_WEBHOOK_PROVIDER_META, p.platform)
           ? BOT_WEBHOOK_PROVIDER_META[p.platform as BotWebhookProvider].label
-          : p.triggerName?.trim() || "IM"
+          : p.triggerName?.trim() || "Messaging"
       const chatLabel = p.chatLabel?.trim() || null
       const senderLabel = p.senderLabel?.trim() || "Unknown sender"
       const displaySenderLabel = formatImSenderLabel(senderLabel) || senderLabel
@@ -235,41 +252,33 @@ function RowBody({ event }: { event: AuditEvent }) {
     }
     if (p?.reason === "schedule") {
       const title = p.title?.trim() || "Scheduled task"
-      const channel = p.channel?.trim() || null
-      const seqLabel = p.seq != null ? `#${p.seq}` : ""
-      const channelDisplay = channel && p.seq != null
-        ? formatCanonicalMessageRef(channel, p.seq)
-        : channel
-      const detail = channelDisplay
-        ? `Scheduled · ${title} in ${channelDisplay}`
+      const rawChannel = p.channel?.trim() || null
+      const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p.seq) : null
+      const detail = channelLabel
+        ? `Scheduled · ${title} in ${channelLabel}`
         : `Scheduled · ${title}`
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
           <span className="text-muted-foreground">Scheduled</span>{" "}
           <span className="text-muted-foreground/60">·</span> {title}
-          {channel ? (
+          {channelLabel ? (
             <>
               {" "}
-              <span className="text-muted-foreground">in</span> {channel}
-              {seqLabel ? <span className="text-muted-foreground/70">{seqLabel}</span> : null}
+              <span className="text-muted-foreground">in</span> {channelLabel}
             </>
           ) : null}
         </TruncatedAuditLog>
       )
     }
     const sender = p?.senderHandle ?? "Sender unavailable"
-    const channel = p?.channel ?? "Conversation unavailable"
-    const seqLabel = p?.seq != null ? `#${p.seq}` : ""
-    const channelDisplay = p?.channel && p?.seq != null
-      ? formatCanonicalMessageRef(p.channel, p.seq)
-      : `${channel}${seqLabel}`
+    const rawChannel = p?.channel?.trim() || null
+    const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p?.seq) : "Conversation unavailable"
     const verb = p?.reason === "mention" ? "Mentioned by" : "Woken by"
-    const detail = `${verb} ${sender} in ${channelDisplay}`
+    const detail = `${verb} ${sender} in ${channelLabel}`
     return (
       <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
         <span className="text-muted-foreground">{verb}</span> {sender}{" "}
-        <span className="text-muted-foreground">in</span> {channel}
-        {seqLabel ? <span className="text-muted-foreground/70">{seqLabel}</span> : null}
+        <span className="text-muted-foreground">in</span> {channelLabel}
       </TruncatedAuditLog>
     )
   }
@@ -277,11 +286,9 @@ function RowBody({ event }: { event: AuditEvent }) {
   const text = p?.text ?? ""
   const truncated = p?.truncated ?? false
   const chars = p?.chars ?? countCodepoints(text)
-  // The daemon can cap stored thinking text. The tooltip reveals every
-  // retained character and states the unavailable remainder honestly.
   const omittedChars = truncated ? Math.max(0, chars - countCodepoints(text)) : 0
   const fullText = omittedChars > 0
-    ? `${text}\n… ${omittedChars} character${omittedChars === 1 ? "" : "s"} not retained in the audit log`
+    ? `${text}\n… ${omittedChars} character${omittedChars === 1 ? "" : "s"} not retained in the activity log`
     : text
   if (event.kind === "text") {
     return (

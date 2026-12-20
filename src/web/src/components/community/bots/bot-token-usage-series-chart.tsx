@@ -174,10 +174,10 @@ export function InteractiveUsageChart({
               label="Agent time"
               value={inlineActiveValue}
               tooltip={selected
-                ? "Cumulative agent time for this bot and its clones on this day (excludes idle standby)."
+                ? "Total active time for this bot and its background tasks on this day (excludes idle time)."
                 : activePillDisplay === "daily_avg"
-                  ? `Average daily agent time across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including clones). Excludes idle standby.`
-                  : "Cumulative agent time spent actively working (excludes idle standby)."}
+                  ? `Average daily active time across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including background tasks). Excludes idle time.`
+                  : "Total active time spent working (excludes idle time)."}
             />
           )}
           <span className="text-xs text-muted-foreground">

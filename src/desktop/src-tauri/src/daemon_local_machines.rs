@@ -195,10 +195,10 @@ pub(crate) fn plan_local_daemon_start(
         return Err("invalid Community machine identity".to_string());
     }
     let Some(base_dir) = data_dir.to_str().filter(|value| !value.is_empty()) else {
-        return Ok(LocalStartPlan::Unavailable("Alook daemon data directory path is invalid."));
+        return Ok(LocalStartPlan::Unavailable("Alook local data folder path is invalid."));
     };
     let Some(entry) = machines.iter().find(|item| item.machine_id == machine_id) else {
-        return Ok(LocalStartPlan::Unavailable("This machine is not paired on this computer."));
+        return Ok(LocalStartPlan::Unavailable("This machine is not connected on this computer."));
     };
     if entry.running {
         return Ok(LocalStartPlan::AlreadyRunning);
@@ -207,7 +207,7 @@ pub(crate) fn plan_local_daemon_start(
         return Ok(LocalStartPlan::Busy);
     }
     if !entry.has_launch_record {
-        return Ok(LocalStartPlan::Unavailable("Saved daemon launch record requires a manual reconnect."));
+        return Ok(LocalStartPlan::Unavailable("This machine needs to be reconnected manually."));
     }
     Ok(LocalStartPlan::Ready(vec![
         "daemon".to_string(),
@@ -244,22 +244,22 @@ pub async fn daemon_start_local(
         return Err("invalid Community machine identity".to_string());
     }
     let Some(_pair_guard) = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT) else {
-        return Ok(LocalDaemonStartResult::new(false, true, "A daemon operation is already in progress."));
+        return Ok(LocalDaemonStartResult::new(false, true, "A connection request is already in progress."));
     };
     let Some(data_dir) = crate::local_bridge::resolve_daemon_data_dir() else {
-        return Ok(LocalDaemonStartResult::new(false, false, "Alook daemon data directory is unavailable."));
+        return Ok(LocalDaemonStartResult::new(false, false, "Alook local data folder is unavailable."));
     };
     let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
     let machines = inspect_local_daemon_machines_in(&data_dir, server_url, ws_url, false);
     let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir)? {
-        LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, "Daemon is already running")),
-        LocalStartPlan::Busy => return Ok(LocalDaemonStartResult::new(false, true, "Daemon start is already in progress")),
+        LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, "This computer is already connected.")),
+        LocalStartPlan::Busy => return Ok(LocalDaemonStartResult::new(false, true, "A connection request is already in progress.")),
         LocalStartPlan::Unavailable(reason) => return Ok(LocalDaemonStartResult::new(false, false, reason)),
         LocalStartPlan::Ready(args) => args,
     };
     let output = run_daemon(&args).await?;
     Ok(if output.success {
-        LocalDaemonStartResult::new(true, false, "Daemon started")
+        LocalDaemonStartResult::new(true, false, "This computer is connected.")
     } else {
         LocalDaemonStartResult::new(false, false, daemon_failure_message(&output.stdout, &output.stderr))
     })

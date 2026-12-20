@@ -330,7 +330,7 @@ export function BotMarkStickerView({
               tasks={orderedTasks}
               nowMs={nowMs}
               emptyLabel="No parallel tasks"
-              emptyDescription={active ? "Working in the main session." : "Ready when you are."}
+              emptyDescription={active ? "Working on its current task." : "Ready when you are."}
               className={styles.bodySurface}
               viewportClassName="rounded-b-xl"
             />

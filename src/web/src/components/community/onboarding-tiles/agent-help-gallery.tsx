@@ -32,15 +32,15 @@ const SLIDES = [
   },
   {
     key: "workspace",
-    title: "Local workspace",
+    title: "Local folder",
     tile: WorkspaceTile,
     body: "Each bot gets its own private folder on your machine. Your files and AI agent stay local — nothing is uploaded automatically.",
   },
   {
-    key: "nap",
-    title: "Nap",
+    key: "fresh-start",
+    title: "Fresh start",
     tile: NapTile,
-    body: "Over long conversations, a bot's short-term context fills up. Tell it to \"nap\" anytime to start fresh — it leaves a handoff note first.",
+    body: "Over long conversations, a bot's short-term memory fills up. Start a fresh chat anytime — it keeps your saved preferences and notes.",
   },
 ] as const
 

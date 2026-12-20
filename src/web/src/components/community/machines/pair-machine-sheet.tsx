@@ -150,8 +150,8 @@ export function PairMachineSheet({
     pendingTokenId,
     connectedHostname,
     successMessage: isReconnect ? "Reconnecting machine…" : "This computer is connecting",
-    errorFallback: "Couldn't start the local connector. Run the command below in a terminal instead.",
-    toastErrorFallback: "Couldn't start the connector. Run the command below in a terminal instead.",
+    errorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
+    toastErrorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
   })
   const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion) : ""
   const copyCommand = async () => {
@@ -196,7 +196,7 @@ export function PairMachineSheet({
       }}
       title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
       description={isReconnect
-        ? "Safely replace this machine’s running connector."
+        ? "Safely reconnect Alook on this machine."
         : "Link the computer where your bots run."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
@@ -532,7 +532,7 @@ function Step1({
                   {launchError
                     ? `${launchError} The terminal command remains available below.`
                     : connectTimedOut
-                      ? "The connector started, but this machine hasn't connected yet. Retry or run the terminal command below."
+                      ? "Alook started on this computer, but hasn't connected yet. Retry or run the terminal command below."
                       : checkingRuntime
                         ? "Checking this computer for Node.js and npm…"
                         : runtimeCapability?.reason ?? "Node.js 22.12+ and npm 10+ are required for one-click connection."}

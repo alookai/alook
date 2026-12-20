@@ -119,7 +119,7 @@ export function useDesktopMachinePair({
         machineId,
       })
       assert()
-      if (!result.success) throw new Error(result.message || "The local connector did not start")
+      if (!result.success) throw new Error(result.message || "Couldn't connect this computer.")
       return { key: machineKey }
     },
   })

@@ -6,11 +6,14 @@ import { useGSAP } from "@gsap/react"
 import { TileDefs, tileIds } from "./tile-defs"
 import { OT_EASE, comeOnline, goOffline } from "./tile-motion"
 
-// "Nap" — the context meter is a RING around the agent. It fills 0→100% and the
-// agent's breathing slows (getting heavier); then it sleeps (dims, dot offline,
-// moon + zzz rise), the ring empties back to 0% while asleep, and it wakes with a
-// clean context (relights, breathing back to normal speed).
-export function NapTile({ idPrefix = "ot-nap" }: { idPrefix?: string }) {
+function freshStartCaption(fillPercent: number, resetting: boolean): string {
+  if (resetting) return "Starting fresh…"
+  if (fillPercent >= 85) return "Full"
+  if (fillPercent >= 35) return "Long chat"
+  return "Fresh chat"
+}
+
+export function NapTile({ idPrefix = "ot-fresh-start" }: { idPrefix?: string }) {
   const ref = useRef<SVGSVGElement>(null)
   const id = tileIds(idPrefix)
 
@@ -18,18 +21,19 @@ export function NapTile({ idPrefix = "ot-nap" }: { idPrefix?: string }) {
     () => {
       const scope = ref.current
       if (!scope) return
-      const C = 188.5 // ring circumference (2π·30)
+      const C = 188.5
       const ringEl = scope.querySelector(".ot-ring") as SVGCircleElement
       const pctEl = scope.querySelector(".ot-pct") as SVGTextElement
-      gsap.set(".ot-sleep", { opacity: 0, y: 4 })
+      gsap.set(".ot-refresh-badge", { opacity: 0, scale: 0.85, transformOrigin: "152px 40px" })
+      gsap.set(".ot-refresh-spin", { rotation: 0, transformOrigin: "12px 12px" })
       gsap.set(".ot-dot", { opacity: 1 })
       gsap.set(ringEl, { attr: { "stroke-dashoffset": C } })
-      pctEl.textContent = "context 0%"
+      pctEl.textContent = "Fresh chat"
       const br = gsap.to(".ot-agent", { scale: 1.03, duration: 2, ease: OT_EASE, yoyo: true, repeat: -1, transformOrigin: "center" })
 
-      const ctx = { v: 0 }
+      const ctx = { v: 0, resetting: false }
       const sync = () => {
-        pctEl.textContent = "context " + Math.round(ctx.v) + "%"
+        pctEl.textContent = freshStartCaption(ctx.v, ctx.resetting)
         ringEl.setAttribute("stroke-dashoffset", (C * (1 - ctx.v / 100)).toFixed(1))
       }
       const tl = gsap.timeline({ repeat: -1, defaults: { ease: OT_EASE } })
@@ -38,23 +42,21 @@ export function NapTile({ idPrefix = "ot-nap" }: { idPrefix?: string }) {
         v: 100,
         duration: 3.2,
         ease: "power1.in",
-        onUpdate: () => {
-          sync()
-          br.timeScale(1 - (ctx.v / 100) * 0.7)
-        },
+        onStart: () => { ctx.resetting = false; sync() },
+        onUpdate: () => { sync(); br.timeScale(1 - (ctx.v / 100) * 0.7) },
       })
-        .to({}, { duration: 0.5 })
-
-        .to(".ot-agent", { opacity: 0.32, duration: 0.5 })
-        .to(".ot-sleep", { opacity: 0.9, y: -6, duration: 0.9, ease: "power1.out" }, "<0.1")
+        .to({}, { duration: 0.55 })
+        .to(".ot-agent", { opacity: 0.38, duration: 0.45, onStart: () => { ctx.resetting = true; sync() } })
+        .to(".ot-refresh-badge", { opacity: 1, scale: 1, duration: 0.35, ease: "power2.out" }, "<0.05")
+        .to(".ot-refresh-spin", { rotation: -360, duration: 0.85, ease: "power2.inOut" }, "<")
       goOffline(tl, ".ot-dot", 112, 71, "<")
 
-      tl.to(ctx, { v: 0, duration: 0.7, ease: "power2.inOut", onUpdate: sync }, "<0.1")
-        .to(".ot-sleep", { opacity: 0, duration: 0.4 })
-
-        .to(".ot-agent", { opacity: 1, duration: 0.5, onStart: () => br.timeScale(1) }, "+=0.3")
+      tl.to(ctx, { v: 0, duration: 0.75, ease: "power2.inOut", onUpdate: sync }, "<0.1")
+        .to(".ot-refresh-badge", { opacity: 0, scale: 0.85, duration: 0.35 })
+        .to(".ot-agent", { opacity: 1, duration: 0.45, onStart: () => { ctx.resetting = false; sync(); br.timeScale(1) } }, "+=0.2")
+        .set(".ot-refresh-spin", { rotation: 0 })
       comeOnline(tl, ".ot-dot", 112, 71, "<")
-      tl.to({}, { duration: 1.0 })
+      tl.to({}, { duration: 1.1 })
     },
     { scope: ref }
   )
@@ -88,15 +90,16 @@ export function NapTile({ idPrefix = "ot-nap" }: { idPrefix?: string }) {
         <circle cx="112" cy="71" r="4" fill="var(--muted-foreground)" />
         <circle className="ot-dot" cx="112" cy="71" r="4" fill="var(--status-online)" />
       </g>
-      <text className="ot-pct" x="100" y="106" textAnchor="middle" fontFamily="DM Mono, monospace" fontSize="10" fill="var(--muted-foreground)">
-        context 0%
+      <text className="ot-pct" x="100" y="106" textAnchor="middle" fontFamily="DM Sans, sans-serif" fontSize="10" fontWeight="500" fill="var(--muted-foreground)">
+        Fresh chat
       </text>
-      <g className="ot-sleep ot-accent ot-center" opacity="0">
-        <svg x="140" y="30" width="20" height="20" viewBox="0 0 24 24">
-          <use href={`#${id.moon}`} />
+      <g className="ot-refresh-badge ot-accent" opacity="0">
+        <circle cx="152" cy="40" r="12" fill="var(--muted)" />
+        <svg x="144" y="32" width="16" height="16" viewBox="0 0 24 24">
+          <g className="ot-refresh-spin">
+            <use href={`#${id.refresh}`} />
+          </g>
         </svg>
-        <text x="163" y="40" fontFamily="DM Mono, monospace" fontSize="12" fill="currentColor">z</text>
-        <text x="172" y="32" fontFamily="DM Mono, monospace" fontSize="8" fill="currentColor">z</text>
       </g>
     </svg>
   )

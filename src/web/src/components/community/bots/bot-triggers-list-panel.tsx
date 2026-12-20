@@ -53,8 +53,8 @@ const DELIVERY_ERROR_LABELS: Record<string, string> = {
 
 const IGNORED_STATE_NOTES: Record<string, string> = {
   mention_required: "Ignored · no @mention",
-  payload_filtered: "Filtered · payload",
-  coalesced: "Coalesced",
+  payload_filtered: "Skipped · didn't match filter",
+  coalesced: "Grouped",
   event_filtered: "Filtered",
 }
 

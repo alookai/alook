@@ -52,7 +52,7 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
       if (isAbortError(error)) return
       const message = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError" ? "Couldn’t load models in time. Try again."
         : error instanceof Error ? error.message : "Could not load models."
-      finishError(requestId, message === "UPGRADE_REQUIRED" ? "Update the connector on this machine to see available models."
+      finishError(requestId, message === "UPGRADE_REQUIRED" ? "Update Alook on this machine to see available models."
         : message === "MACHINE_OFFLINE" ? "This machine is offline." : message)
     })
   }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])

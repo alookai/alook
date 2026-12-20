@@ -432,7 +432,7 @@ export function guardIncomingCloudWorkThreadSummary(
       pendingInput: null,
       sessionPhase: undefined,
       subagents: undefined,
-      ...(terminalMatch?.status === "failed" ? { lastError: terminalMatch.error ?? "Turn failed" } : {}),
+      ...(terminalMatch?.status === "failed" ? { lastError: terminalMatch.error ?? "Reply failed" } : {}),
     }
   }
 
