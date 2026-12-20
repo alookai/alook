@@ -57,7 +57,9 @@ describe("E2EE tunnel crypto", () => {
     const kA = loadOrCreateMachineE2eeKey(keyFile);
     const kA2 = loadOrCreateMachineE2eeKey(keyFile);
     expect(kA2.pubKeyB64Url).toBe(kA.pubKeyB64Url);
-    expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
+    }
 
     const kB = loadOrCreateMachineE2eeKey();
     const kC = loadOrCreateMachineE2eeKey();
