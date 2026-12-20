@@ -1656,7 +1656,17 @@ body[data-tn-page-mode="dark"] {
     filter: brightness(1.04);
   }
 
-  .alook-tn :where([data-channel-header-icon], [data-slot="message-list-hero-icon"], [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"], [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"], [data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):where(:not(:disabled, [aria-disabled="true"], [data-disabled], [data-slot="skeleton"])):hover::after, .alook-tn [data-slot="empty-state-icon"]:hover::after {
+  .alook-tn :where(
+    [data-slot="empty-state-icon"],
+    [data-slot="message-list-hero-icon"],
+    [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"],
+    [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"],
+    [class~="size-14"][class~="rounded-full"][class~="bg-muted"],
+    [data-slot="work-empty-icon"],
+    [data-slot="work-turn-avatar"],
+    [data-slot="work-live-avatar"],
+    [data-channel-header-icon]
+  ):where(:not(:disabled, [aria-disabled="true"], [data-disabled], [data-slot="skeleton"])):hover::after {
     content: "";
     position: absolute;
     inset-inline: 0;
@@ -1797,8 +1807,7 @@ body[data-tn-page-mode="dark"] {
     0 3px 6px -4px rgb(60 45 20 / 25%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active, [data-slot="empty-state-icon"]:active, [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active, [class~="size-14"][class~="rounded-full"][class~="bg-muted"]:active, [data-slot="work-empty-icon"]:active, [data-slot="work-turn-avatar"]:active, [data-slot="work-live-avatar"]:active)),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active, [data-slot="empty-state-icon"]:active, [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active, [class~="size-14"][class~="rounded-full"][class~="bg-muted"]:active, [data-slot="work-empty-icon"]:active, [data-slot="work-turn-avatar"]:active, [data-slot="work-live-avatar"]:active)) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active, [data-slot="empty-state-icon"]:active, [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active, [class~="size-14"][class~="rounded-full"][class~="bg-muted"]:active, [data-slot="work-empty-icon"]:active, [data-slot="work-turn-avatar"]:active, [data-slot="work-live-avatar"]:active)) {
   box-shadow:
     inset 0 0 0 1px rgb(140 160 220 / 22%),
     inset 0 2px 6px rgb(0 0 0 / 50%),
@@ -2614,7 +2623,7 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alook-tn :where(
+  .alook-tn :is(
     [data-slot="switch-thumb"],
     [data-slot="radio-group-item"],
     [data-slot="checkbox"],

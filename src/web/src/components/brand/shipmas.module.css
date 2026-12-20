@@ -246,9 +246,9 @@
   .theme :is([data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]), [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"])):hover::after {
     content: "";
     position: absolute;
-    inset-inline: 0;
-    bottom: -2px;
-    height: 3px;
+    inset-inline: -3px;
+    bottom: -4px;
+    height: 5px;
   }
 }
 

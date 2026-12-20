@@ -30,9 +30,13 @@ describe("hover-edge stability CSS contracts", () => {
     const technostalgiaCss = readCss("components/brand/technostalgia-community.css")
     expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-shell\]\s*\{[^}]*overflow:\s*visible\s*!important/)
     expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-shell\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
-    expect(technostalgiaCss).toMatch(/data-channel-header-icon[^\n]*:hover::after\s*\{[^}]*bottom:\s*-2px/)
     expect(technostalgiaCss).toMatch(/data-slot="message-header-identity"[^\n]*:hover::before\s*\{[^}]*bottom:\s*-2px/)
-    expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-slot="empty-state-icon"\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
+    const keycapHoverApron = technostalgiaCss.match(/\.alook-tn\s+:where\(([^)]+)\):where\(:not\([^)]+\)\):hover::after\s*\{([^}]*)\}/)
+    expect(keycapHoverApron).not.toBeNull()
+    expect(keycapHoverApron![1]).toContain("[data-channel-header-icon]")
+    expect(keycapHoverApron![1]).toContain('[data-slot="empty-state-icon"]')
+    expect(keycapHoverApron![2]).toMatch(/bottom:\s*-2px/)
+    expect(keycapHoverApron![2]).toMatch(/height:\s*3px/)
 
     const galleryCss = readCss("components/home/landing-feature-gallery.module.css")
     expect(galleryCss).toMatch(/\.runtimeBadgeLink:hover::after\s*\{[^}]*bottom:\s*-2px/)
@@ -83,13 +87,20 @@ describe("hover-edge stability CSS contracts", () => {
 
     // [data-shell]:active excludes active inner object keycaps so pressing card icons never double-travels (+4px)
     const shellActiveRules = [...communityCss.matchAll(/\[data-shell\]:active:not\(:has\(([^)]+)\)\)/g)]
-    expect(shellActiveRules.length).toBeGreaterThanOrEqual(3)
+    expect(shellActiveRules.length).toBe(2)
     for (const [, excluded] of shellActiveRules) {
       expect(excluded).toContain('[data-slot="empty-state-icon"]:active')
       expect(excluded).toContain('[class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active')
       expect(excluded).toContain('[data-slot="work-empty-icon"]:active')
       expect(excluded).toContain('[data-slot="work-turn-avatar"]:active')
       expect(excluded).toContain('[data-slot="work-live-avatar"]:active')
+    }
+
+    // Reduced motion keeps :is(...) specificity (not :where) so it beats (0,2,0) base rules like [data-shell] & switch-thumb
+    const reducedMotionMatch = communityCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.alook-tn\s+:is\(([^)]+)\)\s*\{\s*transition:\s*none;/)
+    expect(reducedMotionMatch).not.toBeNull()
+    for (const sel of ['[data-slot="switch-thumb"]', '[data-slot="radio-group-item"]', '[data-slot="checkbox"]', "[data-shell]", '[data-slot="empty-state-icon"]', "[data-channel-header-icon]"]) {
+      expect(reducedMotionMatch![1]).toContain(sel)
     }
 
     // ComposerSendButton inner fill + glyph press travel and Dark :active recessed shadow
@@ -107,6 +118,9 @@ describe("hover-edge stability CSS contracts", () => {
   it("preserves Shipmas hero tilt & shadow collapse and equips <kbd> / QuickSwitcher keycaps with :active press", () => {
     const shipmasCss = readCss("components/brand/shipmas.module.css")
     expect(shipmasCss).toMatch(
+      /\.theme\s+:is\(\[data-channel-header-icon\][^\n]*\[data-slot="message-list-hero-icon"\][^\n]*\):hover::after\s*\{[^}]*inset-inline:\s*-3px;[^}]*bottom:\s*-4px;[^}]*height:\s*5px;/,
+    )
+    expect(shipmasCss).toMatch(
       /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):hover\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translateY\(-1px\)/,
     )
     expect(shipmasCss).toMatch(
@@ -123,6 +137,15 @@ describe("hover-edge stability CSS contracts", () => {
     expect(baseCss).toMatch(
       /\[data-variant="default"\]:not\(\[data-slot="badge"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active/,
     )
+    // Baseline button press & transition rules must exclude object-icon keycaps so <button data-slot="work-empty-icon"> never loses to 1px / box-shadow transition
+    const baselineActive = baseCss.match(/\.alook-tn\s+:is\(button,[^\n]+?\):not\(([^)]+)\):active\s*\{\s*transform:\s*translateY\(1px\);/)
+    expect(baselineActive).not.toBeNull()
+    const baselineTransition = baseCss.match(/\.alook-tn\s+:is\(button,[^\n]+?\):not\(([^)]+)\)\s*\{\s*transition-property:/)
+    expect(baselineTransition).not.toBeNull()
+    for (const sel of ['[data-slot="work-empty-icon"]', '[data-slot="empty-state-icon"]', "[data-channel-header-icon]"]) {
+      expect(baselineActive![1]).toContain(sel)
+      expect(baselineTransition![1]).toContain(sel)
+    }
     expect(baseCss).toMatch(
       /\.alook-tn\s+\[data-slot="kbd"\]:active\s*\{[^}]*transform:\s*translateY\(2px\)[^}]*box-shadow:\s*0 0 0 var\(--tn-plastic-side\)/,
     )
