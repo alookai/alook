@@ -1,4 +1,4 @@
-import { ALOOK_RELEASES_URL, compareVersions, parseStableSemver, type GitHubAsset, type GitHubRelease } from "./github-releases"
+import { compareVersions, parseStableSemver, type GitHubAsset, type GitHubRelease } from "./github-releases"
 import { DOWNLOAD_TARGETS, type DownloadInstaller } from "./download-platforms"
 
 export type DownloadCatalog = { installers: DownloadInstaller[]; unavailable: boolean }
@@ -40,5 +40,3 @@ export function selectDownloadInstallers(input: unknown): DownloadInstaller[] {
     return []
   })
 }
-
-export { ALOOK_RELEASES_URL }

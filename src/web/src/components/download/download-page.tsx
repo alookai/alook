@@ -1,15 +1,13 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Product entrances require a new document to unload public tracking. */
 
 import Image from "next/image"
-import { ArrowDown, ArrowUpRight, Globe, Monitor, Smartphone } from "@/components/icons/lucide";
+import { ArrowDown, ArrowUpRight, Globe, Monitor, Smartphone } from "lucide-react"
 import { SiApple, SiLinux, SiAndroid, SiGoogleplay } from "@icons-pack/react-simple-icons"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { LandingFooter } from "@/components/home/landing-footer"
-import { LandingReachMotion } from "@/components/home/landing-reach-motion"
-import { DeferredMobileChatMotion, DeferredShellMotion } from "@/components/home/deferred-landing-media"
-import { SCENE_MAX_BEAT } from "@/components/home/landing-shell-motion-timeline"
-import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
-import { ALOOK_RELEASES_URL, type DownloadCatalog } from "@/lib/download-catalog"
+import { LandingPoster, LandingReachPoster } from "@/components/home/landing-reach-frame"
+import { ALOOK_RELEASES_URL, DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
+import type { DownloadCatalog } from "@/lib/download-catalog"
 import { DownloadCurrentPlatform } from "./download-current-platform"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import landing from "@/components/home/landing-page.module.css"
@@ -49,14 +47,14 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
         </div>
-        <div className={styles.heroMedia} role="group" aria-label="Alook on desktop and mobile"><div className={styles.characters} aria-hidden="true">{["purple", "teal", "red", "blue"].map(color => <Image key={color} src={`/download/character-${color}.svg`} width={80} height={80} alt="" />)}</div><LandingReachMotion /></div>
+        <div className={styles.heroMedia} role="group" aria-label="Alook on desktop and mobile"><div className={styles.characters} aria-hidden="true">{["purple", "teal", "red", "blue"].map(color => <Image key={color} src={`/download/character-${color}.svg`} width={80} height={80} alt="" />)}</div><LandingReachPoster /></div>
       </section>
 
       <section id="desktop" className={styles.desktop} aria-labelledby="desktop-heading">
         <div className={landing.siteContainer}>
           <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Host local agents on your <HandAccent>computer</HandAccent></h2><p>Connect Claude Code, Codex, Cursor &amp; more locally — zero markup.</p></div>
           <div className={styles.desktopBody}>
-            <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
+            <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><LandingPoster poster="/landing/posters/machine.webp" darkPoster="/landing/posters/machine-dark.webp" width={1120} height={660} /></div>
             <div className={styles.platformList}>
               <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} loading={loading} /></details>
               <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
@@ -68,7 +66,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
       </section>
 
       <section id="mobile" className={`${landing.siteContainer} ${styles.mobile}`} aria-labelledby="mobile-heading">
-        <div className={styles.phoneMedia} role="img" aria-label="Alook’s existing mobile conversation view"><DeferredMobileChatMotion beat={SCENE_MAX_BEAT.server} /></div>
+        <div className={styles.phoneMedia} role="img" aria-label="Alook’s existing mobile conversation view"><LandingPoster poster="/landing/posters/mobile.webp" darkPoster="/landing/posters/mobile-dark.webp" width={390} height={788} /></div>
         <div className={styles.mobileCopy}>
           <p className={styles.eyebrow}><Smartphone size={16} aria-hidden="true" />Out and about</p>
           <h2 id="mobile-heading">Control your local agents from your <HandAccent>phone</HandAccent></h2>

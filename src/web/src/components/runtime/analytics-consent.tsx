@@ -247,6 +247,7 @@ export function AnalyticsConsent() {
           key={pathname}
           title="Ahrefs analytics"
           data-testid={tid.ahrefsAnalyticsFrame}
+          className="hidden"
           hidden aria-hidden="true"
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"

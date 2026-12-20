@@ -119,6 +119,26 @@ describe("landing content contract", () => {
     expect(staticContractInput2).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.closingCompanion\s*\{[\s\S]*?animation: none;/)
   })
 
+  it("excludes .closingSection (draggable cross-section collage) from content-visibility: auto", () => {
+    const cvRules = [...staticContractInput2.matchAll(/([^{}]+)\{[^}]*content-visibility\s*:\s*auto[^}]*\}/g)]
+    expect(cvRules.length).toBeGreaterThan(0)
+    for (const [, rawSelector] of cvRules) {
+      const notStart = rawSelector.indexOf(":not(")
+      expect(notStart).toBeGreaterThan(-1)
+      let depth = 0
+      let notEnd = -1
+      for (let i = notStart + 4; i < rawSelector.length; i++) {
+        if (rawSelector[i] === "(") depth++
+        else if (rawSelector[i] === ")" && --depth === 0) { notEnd = i; break }
+      }
+      const excluded = rawSelector.slice(notStart + 5, notEnd)
+      expect(excluded).toContain(".closingSection")
+      expect(excluded).toContain(":global(#value)")
+      expect(excluded).toContain(":global(#product)")
+    }
+    expect(staticContractInput2).not.toMatch(/\.closingSection\s*\{[^}]*(?:content-visibility\s*:\s*auto|contain\s*:\s*[^;]*paint)/)
+  })
+
   it("keeps product-demo labels out of the homepage heading tree", () => {
     const shellSource = staticContractInput3
     const dmHeaderSource = staticContractInput4

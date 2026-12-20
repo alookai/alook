@@ -1,6 +1,7 @@
 "use client"
 
 import "@/app/community-preview.css"
+import { useElementScale } from "@/hooks/use-element-scale"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import dynamic from "next/dynamic"
@@ -625,7 +626,7 @@ export function LandingShellMotion({
   } = useLandingMotionPlayback<HTMLDivElement>()
   const stageRef = useRef<HTMLDivElement>(null)
   const cameraRef = useRef<HTMLDivElement>(null)
-  const [stageScale, setStageScale] = useAtom(useCreateAtom(1))
+  const stageScale = useElementScale(stageRef, 1120)
   const reducedMotion = useReducedMotion()
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } }),
@@ -655,16 +656,6 @@ export function LandingShellMotion({
     }, delay)
     return () => window.clearTimeout(timer)
   }, [beat, controlledBeat, isPlaying, maxBeat, reducedMotion, setLocalBeat])
-
-  useEffect(() => {
-    const stage = stageRef.current
-    if (!stage) return
-    const sync = () => setStageScale(stage.clientWidth / 1120)
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(stage)
-    return () => observer.disconnect()
-  }, [setStageScale])
 
   const snapshot = sceneSnapshot(scene, beat)
   const visualFocus = useVisualFocus(scene, snapshot.focus)
@@ -703,8 +694,8 @@ export function LandingShellMotion({
             style={
               {
                 "--camera-scale": camera.scale,
-                "--camera-origin-x": `${camera.x}px`,
-                "--camera-origin-y": `${camera.y}px`,
+                "--camera-tx": `${camera.x * (1 - camera.scale)}px`,
+                "--camera-ty": `${camera.y * (1 - camera.scale)}px`,
               } as CSSProperties
             }
           >
@@ -730,7 +721,7 @@ export function LandingShellMotion({
               data-testid="landing-motion-cursor"
               className={styles.cursor}
               data-cursor-target={visualFocus ?? undefined}
-              style={{ left: cursor.x, top: cursor.y, opacity: cameraReady ? 1 : 0 }}
+              style={{ transform: `translate3d(${cursor.x - 3}px, ${cursor.y - 3}px, 0)`, opacity: cameraReady ? 1 : 0 }}
               fill="var(--background)"
               strokeWidth={1.8}
             />
@@ -744,22 +735,12 @@ export function LandingShellMotion({
 export function LandingMobileChatMotion({ beat }: { beat: number }) {
   const snapshot = sceneSnapshot("server", beat)
   const stageRef = useRef<HTMLDivElement>(null)
-  const [stageScale, setStageScale] = useAtom(useCreateAtom(1))
+  const stageScale = useElementScale(stageRef, 390)
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } }),
   )
   const [registry] = useState(() => createCommunityDbRegistry(queryClient, null))
   usePreviewDbLifetime(registry, queryClient)
-
-  useEffect(() => {
-    const stage = stageRef.current
-    if (!stage) return
-    const sync = () => setStageScale(stage.clientWidth / 390)
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(stage)
-    return () => observer.disconnect()
-  }, [setStageScale])
 
   return (
     <div

@@ -92,6 +92,27 @@ export function syncThemeColorToVisibleBackground(
   if (changed) doc.defaultView?.dispatchEvent(new Event("alook:theme-color-change"));
 }
 
+function isThemeRelevantHeadNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false
+  const tag = node.tagName
+  if (tag === "META") return node.getAttribute("name")?.toLowerCase() === "theme-color"
+  if (tag === "STYLE") return true
+  if (tag === "LINK") return node.getAttribute("rel")?.toLowerCase() === "stylesheet"
+  return false
+}
+
+function shouldSyncForMutation(record: MutationRecord): boolean {
+  if (record.target === document.head) {
+    for (const node of record.addedNodes) if (isThemeRelevantHeadNode(node)) return true
+    for (const node of record.removedNodes) if (isThemeRelevantHeadNode(node)) return true
+    return false
+  }
+  if (record.type === "attributes" && record.target instanceof Element && record.target.parentNode === document.head) {
+    return isThemeRelevantHeadNode(record.target)
+  }
+  return true
+}
+
 export function ThemeColorSync() {
   const { resolvedTheme } = useTheme();
   const pathname = usePathname();
@@ -101,11 +122,13 @@ export function ThemeColorSync() {
     if (!resolvedTheme) return;
 
     let frame: number | null = null;
+    let observer: MutationObserver | null = null;
     const scheduleSync = () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         frame = null;
         syncThemeColorToVisibleBackground();
+        observer?.takeRecords();
       });
     };
 
@@ -113,8 +136,10 @@ export function ThemeColorSync() {
     window.addEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
     window.addEventListener("alook:theme-surface-change", scheduleSync);
 
-    const observer = new MutationObserver(() => {
-      scheduleSync();
+    observer = new MutationObserver((records) => {
+      if (records.some(shouldSyncForMutation)) {
+        scheduleSync();
+      }
     });
     observer.observe(document.head, {
       attributes: true,
@@ -126,11 +151,13 @@ export function ThemeColorSync() {
       attributes: true,
       attributeFilter: ["class", "data-alook-theme", "data-color-mode", "data-tn-mode", "data-community-startup-active"],
     });
-    observer.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-community-mobile-surface", "data-community-startup-frame"],
-    });
+    if (isCommunityRoute) {
+      observer.observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-community-mobile-surface", "data-community-startup-frame"],
+      });
+    }
 
     return () => {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);

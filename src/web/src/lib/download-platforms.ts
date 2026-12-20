@@ -2,6 +2,7 @@ import type { DownloadInstaller, DownloadTargetId } from "@alook/shared/release-
 
 export type { DownloadInstaller, DownloadTargetId }
 export const IOS_TESTFLIGHT_URL = "https://testflight.apple.com/join/4fHgVBVF"
+export const ALOOK_RELEASES_URL = "https://github.com/alookai/alook/releases"
 
 export const DOWNLOAD_TARGETS = [
   { id: "mac-arm", platform: "macos", label: "Apple Silicon", format: "DMG", suffix: "_aarch64.dmg" },

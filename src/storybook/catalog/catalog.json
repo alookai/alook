@@ -8431,6 +8431,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/landing-reach-frame.tsx",
+      "application": "Web",
+      "candidates": [
+        "LandingPoster",
+        "LandingReachFrame",
+        "LandingReachPoster"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--downloads-unavailable",
+          "region": "Original download hero device showcase and poster frames"
+        }
+      ],
+      "reason": "Lightweight laptop/phone device frame and poster primitives shared by LandingReachMotion and the /download page."
+    },
+    {
       "source": "src/web/src/components/home/landing-reach-motion.tsx",
       "application": "Web",
       "candidates": [

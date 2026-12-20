@@ -166,7 +166,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/home/landing-page.module.css::.faqMarker::box-shadow',
       'src/web/src/components/home/landing-page.module.css::.footerPlate::box-shadow',
       'src/web/src/components/home/landing-page.module.css::.identityProfileCardSurface :global([data-testid="profile-card"])::box-shadow',
-      'src/web/src/components/home/landing-shell-motion.module.css::.cursor::left,top',
       'src/web/src/components/marketing/directory-pages.module.css::.directoryCard::box-shadow',
     ],
   },

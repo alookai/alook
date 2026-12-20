@@ -64,6 +64,9 @@ export function ServiceWorkerRegistration() {
   const update = useSelector(businessSchemaLifecycle, state => state)
   const phase = update.phase
   const overlayRef = useRef<HTMLDivElement | null>(null)
+  const lastSwUpdateAtRef = useRef(Number.NEGATIVE_INFINITY)
+  const didInitialCheckRef = useRef(false)
+  const isBusinessRoute = pathname !== null ? isBusinessDocumentPath(pathname) : isCurrentBusinessDocument()
   const overlayVisible = phase !== "current"
     && isCurrentBusinessDocument()
     && (pathname === null || isBusinessDocumentPath(pathname))
@@ -77,7 +80,6 @@ export function ServiceWorkerRegistration() {
     let disposed = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
-    let lastSwUpdateAt = Number.NEGATIVE_INFINITY
 
     const getSwContainer = (): ServiceWorkerContainer | undefined => {
       if (!("serviceWorker" in navigator)) return undefined
@@ -98,8 +100,8 @@ export function ServiceWorkerRegistration() {
           if (existing) {
             const now = Date.now()
             if (document.visibilityState !== "hidden" && typeof existing.update === "function"
-              && (now < lastSwUpdateAt || now - lastSwUpdateAt >= SW_UPDATE_COOLDOWN_MS)) {
-              lastSwUpdateAt = now
+              && (now < lastSwUpdateAtRef.current || now - lastSwUpdateAtRef.current >= SW_UPDATE_COOLDOWN_MS)) {
+              lastSwUpdateAtRef.current = now
               await Promise.resolve(existing.update()).catch(() => undefined)
             }
             return
@@ -115,20 +117,20 @@ export function ServiceWorkerRegistration() {
     const check = (force = false) => {
       if (disposed) return
       ensureRegistered()
-      if (document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
-        void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals.scheduleUnfocusedUpdate() })
+      if (isBusinessRoute && document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
+        void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals?.scheduleUnfocusedUpdate() })
       }
     }
     const onCheck = () => check()
     const onOnline = () => check(true)
 
-    const signals = attachDocumentUpdateSignals(onCheck)
+    const signals = isBusinessRoute ? attachDocumentUpdateSignals(onCheck) : null
 
     const onControllerChange = () => {
       if (disposed || !isCurrentBusinessDocument()) return
-      void discoverDocumentUpdate({ force: true }).then(() => { signals.scheduleUnfocusedUpdate() })
+      void discoverDocumentUpdate({ force: true }).then(() => { signals?.scheduleUnfocusedUpdate() })
     }
-    const swContainer = getSwContainer()
+    const swContainer = isBusinessRoute ? getSwContainer() : undefined
     if (swContainer && typeof swContainer.addEventListener === "function") {
       swContainer.addEventListener("controllerchange", onControllerChange)
     }
@@ -149,7 +151,8 @@ export function ServiceWorkerRegistration() {
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
-        signals.clearUnfocusedTimer()
+        signals?.clearUnfocusedTimer()
+        if (!isBusinessRoute) return
         if (!businessSchemaLifecycle.get().availableBuildId) {
           if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
         } else {
@@ -157,27 +160,31 @@ export function ServiceWorkerRegistration() {
         }
         return
       }
-      if (typeof document.hasFocus !== "function" || document.hasFocus()) signals.clearUnfocusedTimer()
+      if (typeof document.hasFocus !== "function" || document.hasFocus()) signals?.clearUnfocusedTimer()
       check()
     }
 
     window.addEventListener("online", onOnline)
     window.addEventListener("pageshow", onCheck)
     document.addEventListener("visibilitychange", onVisibilityChange)
-    const unlisten = listenNativeWindowLifecycle({
-      resumed: () => {
-        noteNativeLifecycleState("resumed")
-        check()
-      },
-      suspended: () => {
-        noteNativeLifecycleState("suspended")
-        maybeAutoUpdateSuspendedDocument()
-      },
-    })
+    const unlisten = isBusinessRoute
+      ? listenNativeWindowLifecycle({
+        resumed: () => {
+          noteNativeLifecycleState("resumed")
+          check()
+        },
+        suspended: () => {
+          noteNativeLifecycleState("suspended")
+          maybeAutoUpdateSuspendedDocument()
+        },
+      })
+      : () => {}
     syncPeriodicCheck()
 
     let onWindowLoad: (() => void) | undefined
-    if (!isCurrentBusinessDocument() && document.readyState !== "complete") {
+    const isInitialMount = !didInitialCheckRef.current
+    didInitialCheckRef.current = true
+    if (!isBusinessRoute && document.readyState !== "complete") {
       onWindowLoad = () => {
         if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
         onWindowLoad = undefined
@@ -185,14 +192,14 @@ export function ServiceWorkerRegistration() {
       }
       window.addEventListener("load", onWindowLoad, { once: true })
     } else {
-      check(true)
+      check(isInitialMount)
     }
 
     return () => {
       disposed = true
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
-      signals.dispose()
+      signals?.dispose()
       if (swContainer && typeof swContainer.removeEventListener === "function") {
         swContainer.removeEventListener("controllerchange", onControllerChange)
       }
@@ -201,7 +208,7 @@ export function ServiceWorkerRegistration() {
       document.removeEventListener("visibilitychange", onVisibilityChange)
       unlisten()
     }
-  }, [])
+  }, [isBusinessRoute])
 
   if (!overlayVisible) return null
   return (

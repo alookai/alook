@@ -47,6 +47,14 @@ it("preserves default prefetch outside the homepage reveal behavior", () => {
   for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "auto");
 });
 
+it("defers sticky subpage route prefetch until pointer or keyboard interaction", () => {
+  const { container } = render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
+  for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "disabled");
+
+  fireEvent.pointerEnter(screen.getByRole("navigation", { name: "Site navigation" }));
+  for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "auto");
+});
+
 it.each(["touch", "mouse"])("dismisses mobile navigation on an outside %s pointer without swallowing inside interaction", (pointerType) => {
   const { container } = render(<><button>Outside</button><MarketingNav isLoggedIn={false} collapseLinksOnMobile /></>);
   const summary = screen.getByLabelText("Open navigation menu");

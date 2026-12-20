@@ -207,3 +207,31 @@ it("skips synchronous theme-color re-sync on in-community pathname transitions w
   </div>);
   await waitFor(() => expect(color()).toBe("rgb(224, 213, 192)"));
 });
+
+it("ignores non-theme script/preload head injections and body attribute mutations on public routes", async () => {
+  history.replaceState(null, "", "/");
+  document.body.style.backgroundColor = "rgb(244, 249, 233)";
+  const computedSpy = vi.spyOn(window, "getComputedStyle");
+  const view = render(<div><div data-testid="pub-node" /><ThemeColorSync /></div>);
+  await waitFor(() => expect(color()).toBe("rgb(244, 249, 233)"));
+  computedSpy.mockClear();
+
+  const script = document.createElement("script");
+  document.head.appendChild(script);
+  const preload = document.createElement("link");
+  preload.rel = "preload";
+  preload.as = "script";
+  document.head.appendChild(preload);
+  view.getByTestId("pub-node").setAttribute("data-community-mobile-surface", "list");
+
+  await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+  expect(computedSpy).not.toHaveBeenCalled();
+
+  const styleEl = document.createElement("style");
+  document.head.appendChild(styleEl);
+  await waitFor(() => expect(computedSpy).toHaveBeenCalled());
+
+  styleEl.remove();
+  script.remove();
+  preload.remove();
+});
