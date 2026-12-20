@@ -384,7 +384,9 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 }
 
 .closingSection {
-  background: var(--landing-section-bg);
+  background:
+    radial-gradient(ellipse 100% 100% at 50% 100%, var(--landing-bg) 0%, var(--landing-bg) 46%, color-mix(in oklab, var(--landing-bg) 99.1%, transparent) 51.4%, color-mix(in oklab, var(--landing-bg) 94.2%, transparent) 56.8%, color-mix(in oklab, var(--landing-bg) 83.7%, transparent) 62.2%, color-mix(in oklab, var(--landing-bg) 68.3%, transparent) 67.6%, color-mix(in oklab, var(--landing-bg) 50.0%, transparent) 73.0%, color-mix(in oklab, var(--landing-bg) 31.7%, transparent) 78.4%, color-mix(in oklab, var(--landing-bg) 16.3%, transparent) 83.8%, color-mix(in oklab, var(--landing-bg) 5.8%, transparent) 89.2%, color-mix(in oklab, var(--landing-bg) 0.9%, transparent) 94.6%, transparent 100.0%) center calc(100% + 1px) / 100% var(--landing-section-fade, 128px) no-repeat,
+    var(--landing-section-bg);
 }
 
 .sectionIntro {
@@ -853,6 +855,7 @@ main.page > .footer {
   padding-top: 64px;
   margin-bottom: calc(-1 * var(--app-safe-area-bottom));
   padding-bottom: var(--app-safe-area-bottom);
+  background: var(--landing-bg);
 }
 
 .footerLayout {
@@ -1696,7 +1699,7 @@ main.page > .footer {
   }
 
   main.page > .footer {
-    background: var(--landing-section-bg);
+    background: var(--landing-bg);
     padding-bottom: max(24px, var(--app-safe-area-bottom));
   }
 

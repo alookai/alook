@@ -139,6 +139,18 @@ describe("landing content contract", () => {
     expect(staticContractInput2).not.toMatch(/\.closingSection\s*\{[^}]*(?:content-visibility\s*:\s*auto|contain\s*:\s*[^;]*paint)/)
   })
 
+  it("aligns homepage footer background to var(--landing-bg) with a radial fade from .closingSection", () => {
+    const homepageFooterRules = [...staticContractInput2.matchAll(/main\.page\s*>\s*\.footer\s*\{([^}]*)\}/g)]
+    expect(homepageFooterRules.length).toBeGreaterThanOrEqual(2)
+    for (const [, body] of homepageFooterRules) {
+      expect(body).toMatch(/background\s*:\s*var\(--landing-bg\)\s*;/)
+      expect(body).not.toContain("var(--landing-section-bg)")
+    }
+    const closingBgRules = [...staticContractInput2.matchAll(/\.closingSection\s*\{([^}]*background\s*:[^}]*)\}/g)]
+    expect(closingBgRules).toHaveLength(1)
+    expect(closingBgRules[0][1]).toMatch(/radial-gradient\([^;]*var\(--landing-bg\)[^;]*\)\s*center\s+calc\(100%\s*\+\s*1px\)[^;]*,\s*var\(--landing-section-bg\)\s*;/)
+  })
+
   it("keeps product-demo labels out of the homepage heading tree", () => {
     const shellSource = staticContractInput3
     const dmHeaderSource = staticContractInput4
