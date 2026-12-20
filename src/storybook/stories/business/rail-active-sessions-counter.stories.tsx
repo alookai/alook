@@ -32,23 +32,28 @@ async function assertPopoverBotTasksAlignment() {
   const group = document.querySelector<HTMLElement>(
     `[data-testid="${tid.serverRailActiveSessionsBotGroup("bot-alli")}"]`,
   )
-  const avatar = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-avatar"] [data-slot="avatar"]')
+  const idleGroup = document.querySelector<HTMLElement>(
+    `[data-testid="${tid.serverRailActiveSessionsBotGroup("bot-claudette")}"]`,
+  )
+  const workingRing = group?.querySelector<SVGElement>('[data-slot="active-sessions-bot-working-ring"]')
+  const idleRing = idleGroup?.querySelector<SVGElement>('[data-slot="active-sessions-bot-working-ring"]')
   const name = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-row"] .truncate')
-  const spinner = folder.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')
+  const list = folder.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-list"]')
+  const childIndicator = folder.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')?.parentElement
   const purpose = folder.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-purpose"]')
-  await expect(avatar).not.toBeNull()
+  await expect(workingRing).not.toBeNull()
+  await expect(idleRing).toBeNull()
   await expect(name).not.toBeNull()
-  await expect(spinner).not.toBeNull()
+  await expect(list).not.toBeNull()
+  await expect(childIndicator).not.toBeNull()
   await expect(purpose).not.toBeNull()
-  await expect(parseFloat(getComputedStyle(folder).borderLeftWidth)).toBe(0)
-  const avatarRect = avatar!.getBoundingClientRect()
-  const spinnerRect = spinner!.getBoundingClientRect()
+  await expect(parseFloat(getComputedStyle(list!).borderLeftWidth)).toBe(0)
   await expect(
-    Math.abs((spinnerRect.left + spinnerRect.width / 2) - (avatarRect.left + avatarRect.width / 2)),
+    Math.abs(childIndicator!.getBoundingClientRect().left - name!.getBoundingClientRect().left),
   ).toBeLessThanOrEqual(0.5)
   await expect(
-    Math.abs(purpose!.getBoundingClientRect().left - name!.getBoundingClientRect().left),
-  ).toBeLessThanOrEqual(0.5)
+    purpose!.getBoundingClientRect().left - name!.getBoundingClientRect().left,
+  ).toBeGreaterThanOrEqual(16)
 
   const popover = document.querySelector<HTMLElement>(`[data-testid="${tid.serverRailActiveSessionsPopover}"]`)
   const rightAxisEls = [
@@ -68,20 +73,29 @@ const STORY_NOW_MS = Date.parse("2026-12-15T12:58:00.000Z")
 const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOString()
 
 const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 6,
+  total: 7,
   tier: "charged",
   botGroups: [
     {
       botId: "bot-alli",
-      name: "Alli",
-      avatar: "avatar:beam:Alli",
+      name: "Cecilia",
+      avatar: "avatar:beam:Cecilia",
       isWorking: true,
       modelProvider: "agy",
       modelLabel: "gemini-4-neon",
       tasks: [
         {
+          id: "task-7801",
+          purpose: "Audit inbox unread waterline after reconnect",
+          status: "working",
+          createdAt: minsAgo(10),
+          workingSince: minsAgo(8),
+          backend: "agy",
+          model: "gemini-4-neon",
+        },
+        {
           id: "task-7802",
-          purpose: "Build ServerRail bottom-left concurrency counter & grouped read-only popover",
+          purpose: "Build ServerRail bottom-left concurrency counter & popover",
           status: "working",
           createdAt: minsAgo(8),
           workingSince: minsAgo(6),
@@ -90,7 +104,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
         },
         {
           id: "task-9120",
-          purpose: "Standby: watch PR #2352 CI checks and codecov patch diff",
+          purpose: "Standby: watch PR #2392 CI checks and codecov patch diff",
           status: "idle",
           createdAt: minsAgo(18),
           model: null,
@@ -98,31 +112,32 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       ],
     },
     {
-      botId: "bot-cecilia",
-      name: "Cecilia",
-      avatar: "avatar:beam:Cecilia",
-      isWorking: true,
-      modelProvider: "claude",
-      modelLabel: "claude-opus-4-6",
-      tasks: [],
-    },
-    {
-      botId: "bot-maia",
-      name: "Maia",
-      avatar: "avatar:beam:Maia",
+      botId: "bot-claudette",
+      name: "Claudette",
+      avatar: "avatar:beam:Claudette",
       isWorking: false,
-      modelProvider: "claude",
-      modelLabel: "claude-sonnet-4-6",
+      modelProvider: "agy",
+      modelLabel: "gemini-4-neon",
       tasks: [
         {
-          id: "task-5104",
-          purpose: "Draft release changelog notes for active sessions popover",
-          status: "idle",
-          createdAt: minsAgo(24),
-          backend: "claude",
-          model: "claude-sonnet-4-6",
+          id: "task-4410",
+          purpose: "Verify /c cold-boot API budget and chunk isolation contract",
+          status: "working",
+          createdAt: minsAgo(14),
+          workingSince: minsAgo(11),
+          backend: "agy",
+          model: "gemini-4-neon",
         },
       ],
+    },
+    {
+      botId: "bot-austina",
+      name: "Austina",
+      avatar: "avatar:beam:Austina",
+      isWorking: true,
+      modelProvider: "agy",
+      modelLabel: "gemini-4-neon",
+      tasks: [],
     },
   ],
   workbenchGroups: [
@@ -141,18 +156,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           title: "Rail active sessions counter & heat tiers",
           modelProvider: "claude",
           modelLabel: "claude-opus-4-6",
-        },
-      ],
-    },
-    {
-      projectKey: "proj-memobase",
-      projectName: "memobase-sdk",
-      threads: [
-        {
-          channelId: "wt-sdk",
-          title: "Stream retry jitter telemetry for worker pool",
-          modelProvider: "agy",
-          modelLabel: "gemini-4-neon",
         },
       ],
     },

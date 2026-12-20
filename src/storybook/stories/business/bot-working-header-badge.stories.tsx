@@ -607,32 +607,29 @@ export const AllLiveSurfacesShowcase: Story = {
       await expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
     }
 
-    // Assert 0px horizontal alignment of bot task indicator center to bot avatar center,
-    // task purpose & Show more left edges to bot name left edge, and zero vertical tree line.
+    // Assert Option B Soft Tinted Well alignment: zero vertical tree line, task indicator flush
+    // with bot name left edge, and task purpose & Show more indented cleanly beneath the name.
     const expandedFolder = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)
-    const botAvatar = workingOwnerRow!.querySelector<HTMLElement>('[data-slot="avatar"]')
+    const list = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-list"]')
     const botName = workingOwnerRow!.querySelector<HTMLElement>("span.truncate")
-    const spinner = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')
-    const idleDot = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-idle-dot"]')
+    const spinnerBox = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')?.parentElement
+    const idleDotBox = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-idle-dot"]')?.parentElement
     const purpose = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-purpose"]')
     const showMoreBtn = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-show-more"]')
     await expect(expandedFolder).not.toBeNull()
-    await expect(botAvatar).not.toBeNull()
+    await expect(list).not.toBeNull()
     await expect(botName).not.toBeNull()
-    await expect(spinner).not.toBeNull()
-    await expect(idleDot).not.toBeNull()
+    await expect(spinnerBox).not.toBeNull()
+    await expect(idleDotBox).not.toBeNull()
     await expect(purpose).not.toBeNull()
     await expect(showMoreBtn).not.toBeNull()
     await expect(parseFloat(getComputedStyle(expandedFolder!).borderLeftWidth)).toBe(0)
-    const avatarRect = botAvatar!.getBoundingClientRect()
-    const avatarCenterX = avatarRect.left + avatarRect.width / 2
-    const spinnerRect = spinner!.getBoundingClientRect()
-    const idleDotRect = idleDot!.getBoundingClientRect()
+    await expect(parseFloat(getComputedStyle(list!).borderLeftWidth)).toBe(0)
     const botNameLeftX = botName!.getBoundingClientRect().left
-    await expect(Math.abs(spinnerRect.left + spinnerRect.width / 2 - avatarCenterX)).toBeLessThanOrEqual(0.5)
-    await expect(Math.abs(idleDotRect.left + idleDotRect.width / 2 - avatarCenterX)).toBeLessThanOrEqual(0.5)
-    await expect(Math.abs(purpose!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
-    await expect(Math.abs(showMoreBtn!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(spinnerBox!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(idleDotBox!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
+    await expect(purpose!.getBoundingClientRect().left - botNameLeftX).toBeGreaterThanOrEqual(16)
+    await expect(Math.abs(showMoreBtn!.getBoundingClientRect().left - purpose!.getBoundingClientRect().left)).toBeLessThanOrEqual(0.5)
   },
 }
 
