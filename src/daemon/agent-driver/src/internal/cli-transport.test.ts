@@ -82,7 +82,8 @@ describe("prepareCliTransport", () => {
 
   it("prepends the per-launch bin dir to PATH", async () => {
     const { spawnEnv, stateDir } = await prepareCliTransport(baseCtx(mkTmp()), {}, undefined, "linux");
-    expect((spawnEnv.PATH ?? "").split(path.delimiter)[0]).toBe(path.join(stateDir, "bin"));
+    const binDir = path.join(stateDir, "bin");
+    expect(spawnEnv.PATH === binDir || spawnEnv.PATH?.startsWith(`${binDir}:`)).toBe(true);
   });
 
   it("injects the host-owned platform, network, and credential layers", async () => {
@@ -192,7 +193,7 @@ describe("prepareCliTransport", () => {
       NO_COLOR: "1",
       ALOOK_SERVER_ID: "srv_1",
       NO_PROXY: "127.0.0.1,localhost",
-      PATH: `${path.join(stateDir, "bin")}${path.delimiter}/host/bin`,
+      PATH: `${path.join(stateDir, "bin")}:/host/bin`,
       ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
       ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
     });
