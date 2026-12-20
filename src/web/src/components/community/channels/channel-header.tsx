@@ -54,7 +54,7 @@ export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } =
       identityClassName="gap-2"
       identity={(
         <>
-          <Skeleton data-channel-header-icon className={`size-6 rounded-md ${kind === "thread" ? "" : "sm:ml-1"}`} />
+          <Skeleton className={`size-6 rounded-md ${kind === "thread" ? "" : "sm:ml-1"}`} />
           <MessageHeaderTitlePlaceholder state="pending" />
         </>
       )}

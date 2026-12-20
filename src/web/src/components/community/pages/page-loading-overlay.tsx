@@ -60,7 +60,7 @@ export function ArtifactErrorState({
   return (
     <div role="alert" data-testid={error.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus} className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
       <div className="flex flex-col items-center gap-3">
-        <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
+        <div data-slot="empty-state-icon" className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
           {error.kind === "revoked" || error.kind === "unauthenticated" ? <Lock className="size-7" aria-hidden="true" /> : <AlertCircle className="size-7" aria-hidden="true" />}
         </div>
         <p className="max-w-65 text-sm font-medium text-foreground">{error.title}</p>

@@ -187,6 +187,7 @@
 
 /* Real 3D tactile keycaps with physical travel */
 .keycap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -205,7 +206,7 @@
   font-weight: 500;
   line-height: 1;
   user-select: none;
-  transition: transform 80ms ease-out, box-shadow 80ms ease-out, filter 120ms ease;
+  transition: transform 80ms ease-out;
 }
 
 :global(.dark) .keycap {
@@ -223,11 +224,22 @@
   cursor: pointer;
 }
 
-.keycapButton:hover {
-  filter: brightness(1.04);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .keycap:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.04);
+  }
+
+  .keycap:hover::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: -2px;
+    height: 3px;
+  }
 }
 
-.keycapButton:active {
+.keycap:active {
   transform: translateY(2px);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 0 0 #b8a586;
 }
@@ -251,7 +263,7 @@
   color: #8eb0ff;
 }
 
-:global(.dark) .keycapButton:active {
+:global(.dark) .keycap:active {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 0 rgb(78 106 210 / 48%);
 }
 
@@ -292,7 +304,7 @@
   .surface[data-starting-style],
   .surface[data-ending-style],
   .rowButton:active,
-  .keycapButton:active {
+  .keycap:active {
     transform: none;
   }
 

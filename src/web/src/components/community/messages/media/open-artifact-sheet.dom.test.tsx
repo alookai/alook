@@ -100,9 +100,12 @@ describe("OpenArtifactSheet", () => {
       <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
     )
 
-    await waitFor(() => {
-      expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("Blocked untrusted page")
+    const blocked = await waitFor(() => {
+      const el = screen.getByTestId(tid.openArtifactStatus)
+      expect(el.textContent).toContain("Blocked untrusted page")
+      return el
     })
+    expect(blocked.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
     expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
   })
 
@@ -115,6 +118,7 @@ describe("OpenArtifactSheet", () => {
 
     const revoked = await waitFor(() => screen.getByTestId(tid.openArtifactRevoked))
     expect(revoked.textContent).toContain("Access unavailable")
+    expect(revoked.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
     expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
   })
 

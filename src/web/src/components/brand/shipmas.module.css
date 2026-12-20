@@ -225,12 +225,37 @@
 }
 
 /* ── Channel Header Neobrutalist Color-Block Keys ── */
-.theme [data-channel-header-icon] {
-  border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+.theme [data-channel-header-icon]:not([data-slot="skeleton"]) {
+  position: relative;
+  border-radius: 3px !important;
+  background: var(--shipmas-cream) !important;
+  color: var(--shipmas-ink) !important;
   border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  transition: transform 90ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .theme [data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]):hover {
+    background: var(--shipmas-gold) !important;
+    color: var(--shipmas-ink) !important;
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;
+  }
+
+  .theme :is([data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]), [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"])):hover::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: -2px;
+    height: 3px;
+  }
+}
+
+.theme [data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+  translate: none;
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion) !important;
 }
 
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button) {
@@ -263,18 +288,34 @@
 }
 
 /* ── Channel Welcome Hero Icon: Tilted Neobrutalist Cream Sticker ("A NERDCONF EVENT") ── */
-.theme [data-slot="message-list-hero-icon"] {
-  border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+.theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]) {
+  position: relative;
+  border-radius: 3px !important;
+  background: var(--shipmas-cream) !important;
+  color: var(--shipmas-ink) !important;
   border: 2px solid var(--shipmas-ink);
-  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+  box-shadow: 4px 4px 0 var(--shipmas-vermilion) !important;
   transform: rotate(-2.5deg);
+  transition: transform 90ms ease-out;
 }
 
-.theme [data-slot="message-list-hero-icon"] > svg {
-  color: var(--shipmas-ink);
+.theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]) > * {
+  color: var(--shipmas-ink) !important;
   font-weight: 800;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]):hover {
+    background: var(--shipmas-gold) !important;
+    transform: rotate(-2.5deg) translateY(-1px);
+    box-shadow: 5px 5px 0 var(--shipmas-vermilion) !important;
+  }
+}
+
+.theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]):active {
+  translate: none;
+  transform: rotate(-2.5deg) translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion) !important;
 }
 
 /* ── New Unread Divider Neobrutalist Ticket Tag ── */
@@ -622,12 +663,23 @@
   color: var(--shipmas-ink);
   border: 2px solid var(--shipmas-ink);
   box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  transition: transform 90ms ease-out;
 }
 
-.theme [data-alook="settings-header"] [data-slot="button"]:hover:not(:disabled),
-.theme [data-slot="dialog-close"][data-slot="dialog-close"]:hover:not(:disabled) {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .theme [data-alook="settings-header"] [data-slot="button"]:not(:disabled, [aria-disabled="true"], [data-disabled]):hover,
+  .theme [data-slot="dialog-close"][data-slot="dialog-close"]:not(:disabled, [aria-disabled="true"], [data-disabled]):hover {
+    background-color: var(--shipmas-gold);
+    color: var(--shipmas-ink);
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  }
+}
+
+.theme [data-alook="settings-header"] [data-slot="button"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active,
+.theme [data-slot="dialog-close"][data-slot="dialog-close"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
 }
 
 .theme [data-alook="settings-content"] {
@@ -913,6 +965,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .theme [data-channel-header-icon]:not([data-slot="skeleton"]),
+  .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]),
+  .theme [data-alook="settings-header"] [data-slot="button"],
+  .theme [data-slot="dialog-close"][data-slot="dialog-close"] {
+    transition: none;
+  }
   .bulbTwinkle,
   .bulbChase {
     animation: none;

@@ -464,7 +464,7 @@ export function WorkLiveAvatar({ runtime, loading = false }: { runtime: string; 
       data-slot="work-live-avatar"
       data-loading={loading ? "true" : undefined}
       className={cn(
-        "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
+        "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform",
         loading && "alook-work-avatar-loading",
       )}
     >

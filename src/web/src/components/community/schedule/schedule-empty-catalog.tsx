@@ -150,7 +150,7 @@ export function ScheduleEmptyCatalog({
       className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-10 sm:px-6"
     >
       <div className="flex flex-col items-center gap-2 text-center">
-        <div className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+        <div data-slot="empty-state-icon" className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
           <CalendarDays aria-hidden="true" className="size-6" />
         </div>
         <h2 className="text-base font-medium text-foreground">No scheduled tasks in this range</h2>

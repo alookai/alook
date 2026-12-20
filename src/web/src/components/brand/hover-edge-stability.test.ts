@@ -41,4 +41,95 @@ describe("hover-edge stability CSS contracts", () => {
     expect(landingCss).toMatch(/\.closingAction:hover::after\s*\{[^}]*bottom:\s*-3px/)
     expect(landingCss).toMatch(/\.footerSocials\s+a:hover::after\s*\{[^}]*bottom:\s*-3px/)
   })
+
+  it("unifies object-icon keycaps with fine-pointer hover, light/dark :active, disabled/skeleton guards, and shell anti-double-travel", () => {
+    const communityCss = readCss("components/brand/technostalgia-community.css")
+
+    // Standalone empty-state-icon must never require an [data-slot="empty-state"] ancestor for :active
+    expect(communityCss).not.toMatch(/\[data-slot="empty-state"\]\s+\[data-slot="empty-state-icon"\]:active/)
+
+    const standardKeycaps = [
+      '[data-slot="empty-state-icon"]',
+      '[data-slot="message-list-hero-icon"]',
+      '[class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]',
+      '[class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]',
+      '[class~="size-14"][class~="rounded-full"][class~="bg-muted"]',
+      '[data-slot="work-empty-icon"]',
+      '[data-slot="work-turn-avatar"]',
+      '[data-slot="work-live-avatar"]',
+    ]
+
+    // Unified Light :active (standard 2.5px var(--tn-key-depth)) + disabled/skeleton exclusions
+    const stdActiveMatch = communityCss.match(/\.alook-tn\s+:where\(([\s\S]*?)\):where\(:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\],\s*\[data-slot="skeleton"\]\)\):active\s*\{([^}]*)\}/)
+    expect(stdActiveMatch).not.toBeNull()
+    for (const sel of standardKeycaps) {
+      expect(stdActiveMatch![1]).toContain(sel)
+    }
+    expect(stdActiveMatch![2]).toContain("translate: none;")
+    expect(stdActiveMatch![2]).toContain("transform: translateY(var(--tn-key-depth));")
+
+    // Compact [data-channel-header-icon] :active (1.5px) + disabled/skeleton exclusions
+    expect(communityCss).toMatch(
+      /\.alook-tn\s+:where\(\[data-channel-header-icon\]\):where\(:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\],\s*\[data-slot="skeleton"\]\)\):active\s*\{[^}]*transform:\s*translateY\(1\.5px\)/,
+    )
+
+    // Unified Dark :active shadow collapse covering both standard and compact tiers
+    const darkActiveMatch = communityCss.match(/:is\(\.alook-tn\[data-tn-mode="dark"\][^\n]*\)\s+:where\(([^)]+)\):where\(:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\],\s*\[data-slot="skeleton"\]\)\):active\s*\{([^}]*)\}/)
+    expect(darkActiveMatch).not.toBeNull()
+    for (const sel of [...standardKeycaps, "[data-channel-header-icon]"]) {
+      expect(darkActiveMatch![1]).toContain(sel)
+    }
+    expect(darkActiveMatch![2]).toContain("inset 0 1.5px 4px rgb(0 0 0 / 70%)")
+
+    // [data-shell]:active excludes active inner object keycaps so pressing card icons never double-travels (+4px)
+    const shellActiveRules = [...communityCss.matchAll(/\[data-shell\]:active:not\(:has\(([^)]+)\)\)/g)]
+    expect(shellActiveRules.length).toBeGreaterThanOrEqual(3)
+    for (const [, excluded] of shellActiveRules) {
+      expect(excluded).toContain('[data-slot="empty-state-icon"]:active')
+      expect(excluded).toContain('[class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active')
+      expect(excluded).toContain('[data-slot="work-empty-icon"]:active')
+      expect(excluded).toContain('[data-slot="work-turn-avatar"]:active')
+      expect(excluded).toContain('[data-slot="work-live-avatar"]:active')
+    }
+
+    // ComposerSendButton inner fill + glyph press travel and Dark :active recessed shadow
+    expect(communityCss).toMatch(
+      /community-composer-send[^\n]*:active\s*>\s*\[data-slot="composer-send-fill"\]\s*\{[^}]*transform:\s*translateY\(1\.5px\)\s*scale\(0\.96\)/,
+    )
+    expect(communityCss).toMatch(
+      /community-composer-send[^\n]*:active\s*>\s*\.community-composer-send-glyph\s*\{[^}]*transform:\s*translateY\(1\.5px\)/,
+    )
+    expect(communityCss).toMatch(
+      /\[data-tn-mode="dark"\][^\n]*community-composer-send[^\n]*:active\s*>\s*\[data-slot="composer-send-fill"\][\s\S]*?inset 0 2px 5px rgb\(0 0 0 \/ 68%\)/,
+    )
+  })
+
+  it("preserves Shipmas hero tilt & shadow collapse and equips <kbd> / QuickSwitcher keycaps with :active press", () => {
+    const shipmasCss = readCss("components/brand/shipmas.module.css")
+    expect(shipmasCss).toMatch(
+      /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):hover\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translateY\(-1px\)/,
+    )
+    expect(shipmasCss).toMatch(
+      /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):active\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)\s*!important/,
+    )
+    expect(shipmasCss).toMatch(
+      /\.theme\s+\[data-channel-header-icon\]:not\(\[data-slot="skeleton"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)\s*!important/,
+    )
+    expect(shipmasCss).toMatch(
+      /\.theme\s+\[data-slot="dialog-close"\]\[data-slot="dialog-close"\]:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)/,
+    )
+
+    const baseCss = readCss("components/brand/technostalgia.css")
+    expect(baseCss).toMatch(
+      /\[data-variant="default"\]:not\(\[data-slot="badge"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active/,
+    )
+    expect(baseCss).toMatch(
+      /\.alook-tn\s+\[data-slot="kbd"\]:active\s*\{[^}]*transform:\s*translateY\(2px\)[^}]*box-shadow:\s*0 0 0 var\(--tn-plastic-side\)/,
+    )
+
+    const quickSwitcherCss = readCss("components/community/shell/quick-switcher-dialog.module.css")
+    expect(quickSwitcherCss).toMatch(/\.keycap:hover::after\s*\{[^}]*bottom:\s*-2px/)
+    expect(quickSwitcherCss).toMatch(/\.keycap:active\s*\{[^}]*transform:\s*translateY\(2px\)/)
+    expect(quickSwitcherCss).toMatch(/:global\(\.dark\)\s+\.keycap:active\s*\{[^}]*0 0 0 rgb\(78 106 210 \/ 48%\)/)
+  })
 })
