@@ -51,12 +51,23 @@ describe("McpConfigConverterPage", () => {
       expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
       expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const comparisonTable = container.querySelector("table")
+    expect(comparisonTable).toHaveClass("sm:table-fixed")
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
     for (const row of comparisonRows) {
       expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
       expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+      expect(row.querySelectorAll("td")[1]).toHaveClass("sm:wrap-break-word")
     }
+
+    // Alook local privacy filter hard-block accuracy + viewport-neutral rendered guide/FAQ copy
+    const guideText = container.textContent ?? ""
+    expect(guideText).toContain("block messages containing tokens, passwords, or emails before they leave your computer")
+    expect(guideText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
+    expect(guideText).not.toMatch(/\b(?:left|right)\s+(?:box|input|pane|tab|card)\b|\b(?:on the|snippets)\s+(?:left|right)\b/i)
+    expect(guideText).toContain("input editor")
+    expect(guideText).toContain("output tab")
 
     fireEvent.click(screen.getByRole("tab", { name: "OpenCode" }))
     expect(screen.getByTestId("mcp-output-path")).toHaveTextContent("opencode.json")

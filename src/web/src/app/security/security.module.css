@@ -103,7 +103,7 @@
 .commandRow { padding: 18px 0; border-top: 1px solid var(--landing-border, var(--tn-line)); }
 .commandRow dt code { color: var(--landing-text, var(--foreground)); font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 13px; font-weight: 600; }
 .commandRow dd { margin: 6px 0 0; color: var(--landing-text-muted, var(--muted-foreground)); font-size: 14px; line-height: 1.58; }
-.selfHostFooter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--landing-border, var(--tn-line)); color: var(--landing-text-muted, var(--muted-foreground)); font-size: 14px; }
+.selfHostFooter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--landing-border, var(--tn-line)); color: var(--landing-text-muted, var(--muted-foreground)); font-size: 14px; }
 
 @media (max-width: 899px) {
   .filterLayout, .faqLayout { grid-template-columns: 1fr; }

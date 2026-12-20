@@ -70,6 +70,10 @@ describe("AgentsMdGeneratorPage v2", () => {
     const advancedDetails = container.querySelector("details")
     expect(advancedDetails).not.toBeNull()
     expect(advancedDetails?.hasAttribute("open")).toBe(false)
+    const advancedSummary = advancedDetails?.querySelector('summary[data-slot="tool-summary"]')
+    expect(advancedSummary?.querySelector(".flex-col")).not.toBeNull()
+    expect(advancedSummary?.querySelector(".truncate")).toBeNull()
+    expect(advancedSummary?.querySelector(".wrap-break-word")).not.toBeNull()
 
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
@@ -77,6 +81,11 @@ describe("AgentsMdGeneratorPage v2", () => {
       expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
       expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
     }
+
+    // Alook local privacy filter uses accurate hard-block wording (zero local-filter scrub regression)
+    const pageText = container.textContent ?? ""
+    expect(pageText).toContain("block messages containing passwords, API keys, or emails before they leave your computer")
+    expect(pageText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
 
     // Switch between multi-tool output tabs
     fireEvent.click(screen.getByRole("tab", { name: "Cursor" }))
