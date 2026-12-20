@@ -284,7 +284,56 @@ test('runSingleCdpTrace settles pending frames before resetting buffers, samplin
     }, { settleFrameCount: 3 })
     assert.equal(analysis.metrics.totalDomNodes, 1279)
     assert.deepEqual(order.slice(0, 6), ['raf:1', 'raf:2', 'raf:3', 'dom:1279', 'cdp:Tracing.start', 'fn'])
-    assert.deepEqual(order.slice(6), ['raf:4', 'raf:5', 'raf:6', 'cdp:Tracing.end'])
+    assert.deepEqual(order.slice(6), ['raf:4', 'raf:5', 'raf:6', 'cdp:Tracing.end', 'dom:1279'])
+  } finally {
+    globalThis.window = prevWindow
+    globalThis.document = prevDoc
+    globalThis.requestAnimationFrame = prevRaf
+  }
+})
+
+test('runSingleCdpTrace uses max(before, peak, after) DOM denominator so normal panel toggles pass while true storms fail', async () => {
+  const prevWindow = globalThis.window
+  const prevDoc = globalThis.document
+  const prevRaf = globalThis.requestAnimationFrame
+  let domCount = 1000
+  globalThis.window = { __uiPerfCheck: { loafs: [], shifts: [] } }
+  globalThis.document = { getElementsByTagName: () => ({ length: domCount }) }
+  globalThis.requestAnimationFrame = cb => cb()
+  const page = { async evaluate(fn, arg) { return fn(arg) } }
+  const traceOptions = { styleRecalcBlastBudgets: { panel_toggle: { maxRatio: 0.5, minElements: 200 } } }
+  try {
+    const normalCdp = createFakeCdp({
+      traceBatchesByRun: [[{ ph: 'X', name: 'UpdateLayoutTree', dur: 4000, args: { elementCount: 550 } }]],
+    })
+    const normal = await runSingleCdpTrace(normalCdp, page, 'panel_toggle', async ({ sampleDomNodes }) => {
+      domCount = 1500
+      await sampleDomNodes()
+      domCount = 1000
+    }, { traceOptions })
+    assert.equal(normal.analysis.metrics.totalDomNodes, 1500)
+    assert.equal(normal.analysis.hazards.length, 0)
+
+    const stormCdp = createFakeCdp({
+      traceBatchesByRun: [[{ ph: 'X', name: 'UpdateLayoutTree', dur: 9000, args: { elementCount: 900 } }]],
+    })
+    const storm = await runSingleCdpTrace(stormCdp, page, 'panel_toggle', async ({ sampleDomNodes }) => {
+      domCount = 1500
+      await sampleDomNodes()
+      domCount = 1000
+    }, { traceOptions })
+    assert.equal(storm.analysis.metrics.totalDomNodes, 1500)
+    assert.deepEqual(storm.analysis.hazards.map(h => h.ruleId), ['runtime-style-recalc-blast-radius'])
+
+    const growCdp = createFakeCdp({
+      traceBatchesByRun: [[{ ph: 'X', name: 'UpdateLayoutTree', dur: 4000, args: { elementCount: 550 } }]],
+    })
+    domCount = 1000
+    const grown = await runSingleCdpTrace(growCdp, page, 'panel_toggle', async () => {
+      domCount = 1400
+    }, { traceOptions })
+    assert.equal(grown.analysis.metrics.totalDomNodes, 1400)
+    assert.equal(grown.analysis.hazards.length, 0)
   } finally {
     globalThis.window = prevWindow
     globalThis.document = prevDoc

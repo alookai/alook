@@ -162,6 +162,8 @@ export function markdownReport(report, options = {}) {
         `- Total ${bootApisLabel} requests: **${bootApis.totalRequests}** (${bootApis.uniqueRequests} unique, budget: ≤ ${bootApis.budget.maxApiRequests})`,
         `- Duplicate identical requests: **${bootApis.duplicates.length}** (budget: max ${bootApis.budget.maxDuplicateRequestCount}x per URL)`,
         `- Forbidden boot requests: **${bootApis.forbidden.length}**`,
+        ...(bootApis.errorResponses ? [`- Error responses (4xx/5xx): **${bootApis.errorResponses.length}** (budget: ≤ ${bootApis.budget.maxErrorStatusCount ?? 0})`] : []),
+        ...(bootApis.serialWaterfalls ? [`- Serial waterfalls: **${bootApis.serialWaterfalls.length}**`] : []),
         '',
       )
       if (bootApis.requestCounts?.length) {

@@ -247,3 +247,47 @@ test('analyzeBootApis passes clean boot and fails on excess fan-out, duplicates,
   assert.equal(regressed.forbidden.length, 2)
   assert.match(regressed.hazards[0].reason, /\/api\/chat\/\*/)
 })
+
+test('analyzeBootApis enforces maxErrorStatusCount and serialWaterfallPairs while allowing parallel overlap', () => {
+  const budget = {
+    maxApiRequests: 10,
+    maxDuplicateRequestCount: 1,
+    maxErrorStatusCount: 0,
+    serialWaterfallPairs: [
+      {
+        predecessorPattern: /\/read-state(?:\/|$)/,
+        successorPattern: /\/messages(?:\/|$)/,
+        method: 'GET',
+        toleranceMs: 1,
+        label: 'read-state serialized before messages',
+      },
+    ],
+  }
+
+  const parallel = analyzeBootApis({
+    route: '/w/rooms/*',
+    budget,
+    requests: [
+      { method: 'GET', pathname: '/api/chat/rooms/r1/read-state', search: '', status: 200, startTime: 10, responseEnd: 85 },
+      { method: 'GET', pathname: '/api/chat/rooms/r1/messages', search: '', status: 200, startTime: 20, responseEnd: 110 },
+    ],
+  })
+  assert.equal(parallel.errorResponses.length, 0)
+  assert.equal(parallel.serialWaterfalls.length, 0)
+  assert.equal(parallel.hazards.length, 0)
+
+  const regressed = analyzeBootApis({
+    route: '/w/rooms/*',
+    budget,
+    requests: [
+      { method: 'GET', pathname: '/api/chat/rooms/r1/read-state', search: '', status: 200, startTime: 10, responseEnd: 80 },
+      { method: 'GET', pathname: '/api/chat/rooms/r1/messages', search: '', status: 500, startTime: 82, responseEnd: 140 },
+    ],
+  })
+  assert.equal(regressed.errorResponses.length, 1)
+  assert.equal(regressed.serialWaterfalls.length, 1)
+  assert.deepEqual(regressed.hazards.map(h => h.ruleId), [
+    'runtime-boot-api-error-status',
+    'runtime-boot-api-serial-waterfall',
+  ])
+})

@@ -296,6 +296,7 @@ async function updateGateCase(caseActors: (roles: ["alice"]) => Promise<CaseActo
 test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs land on Nplus1 with the leftover draft byte-identical", async ({ caseActors, caseResources }, testInfo) => {
   const gate = await updateGateCase(caseActors, caseResources, testInfo)
   const { page, context } = await gate.open(true)
+  await page.goto(gate.channelUrl(0), { waitUntil: "load" })
   const requests: Array<{ request: Request; beforeDcl: boolean }> = []
   let domContentLoaded = false
   const onRequest = (request: Request) => { requests.push({ request, beforeDcl: !domContentLoaded }) }
@@ -324,6 +325,7 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
   await cold.bringToFront()
   await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden")
   await gate.phase.switchTo("Nplus1")
+  await updateRoot(page)
   const settledWorkerBuild = () => page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration()
     const active = registration?.active

@@ -66,22 +66,18 @@ test.describe("server rail unread", () => {
     await seedJoinServer("alice", "bob", backgroundServer)
     await seedJoinServer("alice", "bob", neutralServer)
     const bobInfo = await memberInfo("alice", backgroundServer, userId("bob"))
-    const { page, context } = await asUser("bob", {
-      recordVideo: { dir: testInfo.outputPath("server-digits-video"), size: { width: 1280, height: 900 } },
-    })
+    const { page, context } = await asUser("bob")
     const ws = await proxyCommunityWebSockets(context)
     const snapshots: Array<Record<string, unknown>> = []
-    const video = page.video()
     actors.onCleanup(async () => {
       try {
-        await testInfo.attach("server-digits-stages.json", {
-          body: JSON.stringify({ snapshots, frames: ws.frames }, null, 2), contentType: "application/json",
-        })
+        if (testInfo.status !== testInfo.expectedStatus) {
+          await testInfo.attach("server-digits-stages.json", {
+            body: JSON.stringify({ snapshots, frames: ws.frames }, null, 2), contentType: "application/json",
+          })
+        }
       } finally {
         await caseResources.closeContext(context)
-        if (video) await testInfo.attach("server-hidden-message-return-video", {
-          path: await video.path(), contentType: "video/webm",
-        })
       }
     })
     await page.setViewportSize({ width: 1280, height: 900 })

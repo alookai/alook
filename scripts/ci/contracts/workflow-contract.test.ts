@@ -453,7 +453,7 @@ describe("E2E UI workflow", () => {
     expect(workflow).not.toContain("container:")
     expect(workflow).not.toContain("options: --init --ipc=host --user 1001")
     expect(ciJob("scope")).toContain("playwright_version: ${{ steps.scope.outputs.playwright_version }}")
-    for (const job of ["e2e-ui", "resizable-panels-compat", "ui-perf-budget", "storybook-audit"]) {
+    for (const job of ["e2e-ui", "ui-perf-budget", "storybook-audit"]) {
       const def = ciJob(job)
       expect(def, job).toContain("runs-on: ubuntu-latest")
       expect(def, job).toContain("path: ~/.cache/ms-playwright")
@@ -506,7 +506,7 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, update-gate, ui-perf-budget]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, update-gate, ui-perf-budget]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
   })
 
@@ -529,24 +529,15 @@ describe("E2E UI workflow", () => {
     expect(gate).toContain('{"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == \'true\' }},"result":"${{ needs.ui-perf-budget.result }}"}')
   })
 
-  it("gates isolated resizable-panels upgrades on responsive shell journeys", () => {
-    const compatibility = ciJob("resizable-panels-compat")
+  it("gates isolated resizable-panels upgrades inside e2e-ui without a duplicate standalone runner", () => {
     const gate = ciJob("ui-e2e-gate")
 
     expect(changeScopeManifest.ui.contracts.resizable_panels).toEqual([
       "53-mobile-inbox-surface.spec.ts",
     ])
-    expect(compatibility).toContain("needs.scope.outputs.run_resizable_panels_compat == 'true'")
-    for (const spec of changeScopeManifest.ui.contracts.resizable_panels) {
-      expect(compatibility).toContain(`src/test/e2e-ui/${spec}`)
-    }
-    expect(compatibility).toContain("preserves Marked tab, scroll, and request ownership across 639↔640")
-    expect(compatibility).toContain("needs: [scope, ui-e2e-build]")
-    expect(compatibility).toContain("e2e-build-artifact.mjs verify")
-    expect(compatibility).toContain('ALOOK_E2E_PREBUILT: "1"')
-    expect(compatibility).not.toContain("opennextjs-cloudflare build")
-    expect(gate).toContain('{"name":"resizable-panels-compat"')
-    expect(gate).toContain("needs.scope.outputs.run_resizable_panels_compat == 'true'")
+    expect(workflow).not.toContain("\n  resizable-panels-compat:\n")
+    expect(gate).not.toContain('{"name":"resizable-panels-compat"')
+    expect(gate).toContain("needs.scope.outputs.run_ui_e2e == 'true'")
     expect(gate).toContain("needs.scope.outputs.run_update_gate == 'true'")
   })
 
@@ -668,7 +659,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "update-gate", "ui-perf-budget",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -1177,20 +1168,18 @@ describe("Turbo CI execution", () => {
     "blog-build",
     "ui-e2e-build",
     "e2e-ui",
-    "resizable-panels-compat",
     "update-gate",
     "ui-perf-budget",
   ]
   const playwrightCachedJobs = [
     "e2e-ui",
-    "resizable-panels-compat",
     "update-gate",
     "ui-perf-budget",
     "storybook-audit",
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 5 chromium + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
+    // 4 chromium + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 14 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 4)
     // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e

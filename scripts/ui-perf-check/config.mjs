@@ -41,6 +41,7 @@ export const COMMUNITY_BOOT_BUNDLE_RULE_ID = 'runtime-community-initial-js-budge
 export const COMMUNITY_BOOT_API_BUDGET = {
   maxApiRequests: 21,
   maxDuplicateRequestCount: 1,
+  maxErrorStatusCount: 0,
   forbiddenBootApiPatterns: [
     {
       pattern: /^\/api\/community\/friends\/(?:accepted|blocked|pending)$/,
@@ -51,12 +52,47 @@ export const COMMUNITY_BOOT_API_BUDGET = {
       label: 'eager /api/work/* fetch on server channel boot',
     },
   ],
+  serialWaterfallPairs: [
+    {
+      predecessorPattern: /\/channels\/[^/]+\/read-state(?:\/|$)/,
+      successorPattern: /\/messages(?:\/|$)/,
+      method: 'GET',
+      toleranceMs: 1,
+      label: 'channel /read-state -> /messages serial waterfall (readStateBlocksMessages)',
+    },
+  ],
+}
+
+export const COLD_SWITCH_WATERFALL_BUDGET = {
+  maxApiRequests: Infinity,
+  maxDuplicateRequestCount: Infinity,
+  maxErrorStatusCount: 0,
+  forbiddenBootApiPatterns: [],
+  serialWaterfallPairs: [
+    {
+      predecessorPattern: /\/read-state(?:\/|$)/,
+      successorPattern: /\/messages(?:\/|$)/,
+      method: 'GET',
+      toleranceMs: 1,
+      label: 'cold switch /read-state -> /messages serial waterfall (readStateBlocksMessages)',
+    },
+  ],
 }
 
 export const COMMUNITY_BOOT_API_RULE_IDS = {
   budget: 'runtime-community-boot-api-budget',
   duplicate: 'runtime-community-boot-api-duplicate',
   forbidden: 'runtime-community-boot-api-forbidden',
+  errorStatus: 'runtime-community-boot-api-error-status',
+  serialWaterfall: 'runtime-community-boot-api-serial-waterfall',
+}
+
+export const INBOX_TOGGLE_FLOOR_BUDGET = {
+  maxLoadErrors: 0,
+  maxSkeletonFlashes: 0,
+  maxAttentionRequestsOnCachedReopen: 0,
+  // 1-line switch: flip to `true` after PR #2378 lands to enforce 0 `/messages` waterfall on Inbox reopen.
+  forbidMessagesWaterfall: false,
 }
 
 export const LEAK_PROBE_STEADY_BUDGET = {
