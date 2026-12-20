@@ -4991,23 +4991,23 @@ describe("createDaemon — enrollAgent concurrency", () => {
     let releaseEnroll!: () => void;
     const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
 
-    try {
-      await withEnrollHarness({
-        prefix: "daemon-enroll-dedupe-",
-        botId: "bot_race",
-        botName: "RaceBot",
-        machineKey: "cmk_enroll_dedupe",
-        resyncWakes: { attempted: 1, markedBotIds: ["bot_race"] },
-        seedDir: (root) => {
-          writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
-        },
-        onEnroll: async () => {
-          enrollCount += 1;
-          const issued = `rk_seq_${enrollCount}`;
-          await enrollGate;
-          return { runnerKey: issued };
-        },
-      }, async ({ capturedRunnerKeys, sendWake }) => {
+    await withEnrollHarness({
+      prefix: "daemon-enroll-dedupe-",
+      botId: "bot_race",
+      botName: "RaceBot",
+      machineKey: "cmk_enroll_dedupe",
+      resyncWakes: { attempted: 1, markedBotIds: ["bot_race"] },
+      seedDir: (root) => {
+        writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
+      },
+      onEnroll: async () => {
+        enrollCount += 1;
+        const issued = `rk_seq_${enrollCount}`;
+        await enrollGate;
+        return { runnerKey: issued };
+      },
+    }, async ({ capturedRunnerKeys, sendWake }) => {
+      try {
         await vi.waitFor(() => expect(enrollCount).toBe(1));
         sendWake("wake-during-enroll", 12);
         await drainEventTasks();
@@ -5016,10 +5016,10 @@ describe("createDaemon — enrollAgent concurrency", () => {
         await vi.waitFor(() => expect(capturedRunnerKeys.length).toBeGreaterThanOrEqual(1));
         expect(new Set(capturedRunnerKeys)).toEqual(new Set(["rk_seq_1"]));
         expect(enrollCount).toBe(1);
-      });
-    } finally {
-      releaseEnroll();
-    }
+      } finally {
+        releaseEnroll();
+      }
+    });
   });
 
   it("clears in-flight enrollAgent state on failure so a subsequent wake retries and succeeds", async () => {
@@ -5053,21 +5053,21 @@ describe("createDaemon — enrollAgent concurrency", () => {
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
 
-    try {
-      await withEnrollHarness({
-        prefix: "daemon-enroll-removed-",
-        botId: "bot_rem",
-        botName: "RemBot",
-        machineKey: "cmk_enroll_removed",
-        onEnroll: async () => {
-          enrollCount += 1;
-          if (enrollCount === 1) {
-            await firstGate;
-            return { runnerKey: "rk_stale_before_remove" };
-          }
-          return { runnerKey: "rk_fresh_after_readd" };
-        },
-      }, async ({ ws, capturedRunnerKeys, sendWake }) => {
+    await withEnrollHarness({
+      prefix: "daemon-enroll-removed-",
+      botId: "bot_rem",
+      botName: "RemBot",
+      machineKey: "cmk_enroll_removed",
+      onEnroll: async () => {
+        enrollCount += 1;
+        if (enrollCount === 1) {
+          await firstGate;
+          return { runnerKey: "rk_stale_before_remove" };
+        }
+        return { runnerKey: "rk_fresh_after_readd" };
+      },
+    }, async ({ ws, capturedRunnerKeys, sendWake }) => {
+      try {
         await drainEventTasks();
         sendWake("wake-before-remove", 1);
         await vi.waitFor(() => expect(enrollCount).toBe(1));
@@ -5078,10 +5078,10 @@ describe("createDaemon — enrollAgent concurrency", () => {
         sendWake("wake-after-readd", 2);
         await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_fresh_after_readd"]));
         expect(enrollCount).toBe(2);
-      });
-    } finally {
-      releaseFirst();
-    }
+      } finally {
+        releaseFirst();
+      }
+    });
   });
 });
 

@@ -74,9 +74,11 @@ async function createProjectionHarness(options: {
   preload?: boolean
   waitForRestore?: Promise<void>
   strict?: boolean
+  seed?: (client: QueryClient) => void
 } = {}) {
   const accountId = options.accountId ?? "viewer"
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  options.seed?.(client)
   const registry = createCommunityDbRegistry(
     client,
     accountId,
@@ -153,7 +155,10 @@ describe("community DB projections", () => {
     const queryFn = vi.fn().mockResolvedValue({ schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "viewer", serverId: "srv", categoryIds: [], channelIds: [] })
     const owner = new QueryObserver(client, { queryKey: key, queryFn, staleTime: Infinity })
     const release = owner.subscribe(() => {})
-    cleanups.push(() => { release(); client.clear() })
+    cleanups.push(() => {
+      release()
+      client.clear()
+    })
     await owner.refetch()
     const view = renderHook(() => useServerTreeProjection("srv"), { wrapper: makeWrapper(client) })
     cleanups.push(() => view.unmount())
@@ -164,7 +169,10 @@ describe("community DB projections", () => {
   it("subscribes to an empty server cache without a missing query function warning", async () => {
     const client = new QueryClient()
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    cleanups.push(() => { client.clear(); error.mockRestore() })
+    cleanups.push(() => {
+      client.clear()
+      error.mockRestore()
+    })
     const view = renderHook(() => useServerTreeProjection(null), { wrapper: makeWrapper(client) })
     cleanups.push(() => view.unmount())
     await act(async () => {})
@@ -330,7 +338,10 @@ describe("community DB projections", () => {
       notifications: useNotificationSettingsProjection(),
       directory: useChannelRefDirectoryProjection(),
     }), { wrapper: makeWrapper(client) })
-    cleanups.push(() => { rendered.unmount(); client.clear() })
+    cleanups.push(() => {
+      rendered.unmount()
+      client.clear()
+    })
 
     expect(rendered.result.current).toEqual({
       rail: undefined,
@@ -384,23 +395,47 @@ describe("community DB projections", () => {
   })
 
   it("keeps the canonical rail in server-list order instead of collection-key order", async () => {
-    const h = await createProjectionHarness({ preload: false })
     const legacyServers = [
-      { id: "z-first", position: 0, name: "First", discriminator: "0001", description: "", ownerId: "viewer", icon: null, official: false, isOwner: true },
-      { id: "a-second", position: 1, name: "Second", discriminator: "0001", description: "", ownerId: "viewer", icon: null, official: false, isOwner: true },
+      {
+        id: "z-first",
+        position: 0,
+        name: "First",
+        discriminator: "0001",
+        description: "",
+        ownerId: "viewer",
+        icon: null,
+        official: false,
+        isOwner: true,
+      },
+      {
+        id: "a-second",
+        position: 1,
+        name: "Second",
+        discriminator: "0001",
+        description: "",
+        ownerId: "viewer",
+        icon: null,
+        official: false,
+        isOwner: true,
+      },
     ]
-    h.client.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), legacyServers)
-    h.client.setQueryData(
-      communityKeys.communityDbCollection("viewer", "serverMemberships"),
-      legacyServers.map((server) => ({
-        id: `${server.id}:viewer`,
-        serverId: server.id,
-        userId: "viewer",
-        role: "owner",
-        memberId: `member-${server.id}`,
-        viewer: true,
-      })),
-    )
+    const h = await createProjectionHarness({
+      preload: false,
+      seed: (client) => {
+        client.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), legacyServers)
+        client.setQueryData(
+          communityKeys.communityDbCollection("viewer", "serverMemberships"),
+          legacyServers.map((server) => ({
+            id: `${server.id}:viewer`,
+            serverId: server.id,
+            userId: "viewer",
+            role: "owner",
+            memberId: `member-${server.id}`,
+            viewer: true,
+          })),
+        )
+      },
+    })
     const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(h.client) }, "viewer")
     await restoreCommunityCollections(h.registry, input)
     h.registry.captureRestoredCollections(input)
@@ -420,77 +455,81 @@ describe("community DB projections", () => {
   })
 
   it("projects the complete canonical graph through every read model", async () => {
-    const h = await createProjectionHarness({ preload: false })
-    const collection = (name: string, rows: unknown[]) => h.client.setQueryData(
-      communityKeys.communityDbCollection("viewer", name),
-      rows,
-    )
-    collection("servers", [serverResourceFixture({
-      id: "s1", position: 0, name: "Server", discriminator: "0001", description: "desc",
-      ownerId: "owner", icon: null, official: true, isOwner: false,
-    })])
-    collection("serverMemberships", [{
-      id: "s1:viewer", serverId: "s1", userId: "viewer", role: "member", viewer: true, memberId: "member-s1",
-    }])
-    collection("categories", [
-      { ...categoryResourceFixture({ id: "cat2", serverId: "s1", name: "Later", position: 2 }), pending: false },
-      { ...categoryResourceFixture({ id: "cat1", serverId: "s1", name: "General", position: 1 }), pending: false },
-    ])
-    const channelBase = {
-      ...channelResourceFixture({ serverId: "s1", position: 1 }), muted: false, tags: [], pending: false,
-    }
-    collection("channels", [
-      { ...channelBase, id: "c2", serverId: "s1", categoryId: "cat1", name: "later", type: "text", position: 2 },
-      { ...channelBase, id: "c1", serverId: "s1", categoryId: "cat1", name: "chat", type: "text", position: 1 },
-      { ...channelBase, id: "forum2", serverId: "s1", categoryId: null, name: "later forum", type: "forum", position: 2 },
-      { ...channelBase, id: "forum1", serverId: "s1", categoryId: null, name: "forum", type: "forum", position: 1 },
-      { ...channelBase, id: "thread1", serverId: "s1", categoryId: null, name: "thread", type: "thread", parentChannelId: "forum1" },
-      { ...channelBase, id: "dm1", serverId: null, categoryId: null, name: "Peer", type: "dm", preview: "hello", lastMessageAt: "2026-09-25T00:00:00.000Z" },
-      { ...channelBase, id: "dm-no-read-state", serverId: null, categoryId: null, name: "Quiet", type: "dm", lastMessageAt: "2026-09-25T00:00:01.000Z" },
-      { ...channelBase, id: "dm-no-member", serverId: null, categoryId: null, name: "Missing", type: "dm" },
-      { ...channelBase, id: "dm-no-profile", serverId: null, categoryId: null, name: "Missing profile", type: "dm" },
-    ])
-    collection("channelMemberships", [
-      { id: "dm1:viewer:access", channelId: "dm1", userId: "viewer", relation: "access", source: "added" },
-      { id: "dm1:peer:access", channelId: "dm1", userId: "peer", relation: "access", source: "added" },
-      { id: "dm-no-read-state:quiet:access", channelId: "dm-no-read-state", userId: "quiet", relation: "access", source: "added" },
-      { id: "dm-no-profile:ghost:access", channelId: "dm-no-profile", userId: "ghost", relation: "access", source: "added" },
-    ])
-    collection("profiles", [
-      { id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 },
-      { id: "peer", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 2 },
-      { id: "quiet", name: "Quiet", discriminator: "0003", avatar: "Q", avatarVersion: 1 },
-    ])
-    collection("messages", messageSeedFixture("c1", [
-      { id: "m2", channelId: "c1", type: "chat", authorId: "peer", content: "second", seq: 2 },
-      { id: "m1", channelId: "c1", type: "chat", authorId: "peer", content: "first", seq: 1 },
-    ]))
-    collection("readStates", [{
-      channelId: "dm1", lastReadMessageId: null, lastReadAt: "2026-09-25T00:00:00.000Z",
-      lastReadSeq: 7,
-    }, {
-      channelId: "c1", lastReadMessageId: "m1", lastReadAt: "2026-09-25T00:00:01.000Z",
-      lastReadSeq: 1,
-    }])
-    collection("attentionScopes", [
-      { scopeId: "c1", channelId: "c1", serverId: "s1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 2, attentionCount: 2, lastAttentionSeq: 2 },
-      { scopeId: "dm1", channelId: "dm1", serverId: null, parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 8, attentionCount: 0, lastAttentionSeq: null },
-    ])
-    collection("readStateClock", [{ id: "account", revision: 1 }])
-    collection("folders", [
-      { id: "f2", name: "Later" },
-      { id: "f1", name: "Folder" },
-    ])
-    collection("folderItems", [
-      { id: "f1:missing", folderId: "f1", serverId: "missing", position: 2 },
-      { id: "f1:s1", folderId: "f1", serverId: "s1", position: 1 },
-    ])
-    collection("notificationSettings", [
-      { id: "server:s1", serverId: "s1", level: "all" },
-      { id: "channel:c1", channelId: "c1", level: "mentions" },
-    ])
-    h.client.setQueryData(communityKeys.server("s1"), {
-      schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "viewer", serverId: "s1", categoryIds: ["cat1", "cat2"], channelIds: ["c1", "c2", "forum1", "forum2"],
+    const h = await createProjectionHarness({
+      preload: false,
+      seed: (client) => {
+        const collection = (name: string, rows: unknown[]) => client.setQueryData(
+          communityKeys.communityDbCollection("viewer", name),
+          rows,
+        )
+        collection("servers", [serverResourceFixture({
+          id: "s1", position: 0, name: "Server", discriminator: "0001", description: "desc",
+          ownerId: "owner", icon: null, official: true, isOwner: false,
+        })])
+        collection("serverMemberships", [{
+          id: "s1:viewer", serverId: "s1", userId: "viewer", role: "member", viewer: true, memberId: "member-s1",
+        }])
+        collection("categories", [
+          { ...categoryResourceFixture({ id: "cat2", serverId: "s1", name: "Later", position: 2 }), pending: false },
+          { ...categoryResourceFixture({ id: "cat1", serverId: "s1", name: "General", position: 1 }), pending: false },
+        ])
+        const channelBase = {
+          ...channelResourceFixture({ serverId: "s1", position: 1 }), muted: false, tags: [], pending: false,
+        }
+        collection("channels", [
+          { ...channelBase, id: "c2", serverId: "s1", categoryId: "cat1", name: "later", type: "text", position: 2 },
+          { ...channelBase, id: "c1", serverId: "s1", categoryId: "cat1", name: "chat", type: "text", position: 1 },
+          { ...channelBase, id: "forum2", serverId: "s1", categoryId: null, name: "later forum", type: "forum", position: 2 },
+          { ...channelBase, id: "forum1", serverId: "s1", categoryId: null, name: "forum", type: "forum", position: 1 },
+          { ...channelBase, id: "thread1", serverId: "s1", categoryId: null, name: "thread", type: "thread", parentChannelId: "forum1" },
+          { ...channelBase, id: "dm1", serverId: null, categoryId: null, name: "Peer", type: "dm", preview: "hello", lastMessageAt: "2026-09-25T00:00:00.000Z" },
+          { ...channelBase, id: "dm-no-read-state", serverId: null, categoryId: null, name: "Quiet", type: "dm", lastMessageAt: "2026-09-25T00:00:01.000Z" },
+          { ...channelBase, id: "dm-no-member", serverId: null, categoryId: null, name: "Missing", type: "dm" },
+          { ...channelBase, id: "dm-no-profile", serverId: null, categoryId: null, name: "Missing profile", type: "dm" },
+        ])
+        collection("channelMemberships", [
+          { id: "dm1:viewer:access", channelId: "dm1", userId: "viewer", relation: "access", source: "added" },
+          { id: "dm1:peer:access", channelId: "dm1", userId: "peer", relation: "access", source: "added" },
+          { id: "dm-no-read-state:quiet:access", channelId: "dm-no-read-state", userId: "quiet", relation: "access", source: "added" },
+          { id: "dm-no-profile:ghost:access", channelId: "dm-no-profile", userId: "ghost", relation: "access", source: "added" },
+        ])
+        collection("profiles", [
+          { id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 },
+          { id: "peer", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 2 },
+          { id: "quiet", name: "Quiet", discriminator: "0003", avatar: "Q", avatarVersion: 1 },
+        ])
+        collection("messages", messageSeedFixture("c1", [
+          { id: "m2", channelId: "c1", type: "chat", authorId: "peer", content: "second", seq: 2 },
+          { id: "m1", channelId: "c1", type: "chat", authorId: "peer", content: "first", seq: 1 },
+        ]))
+        collection("readStates", [{
+          channelId: "dm1", lastReadMessageId: null, lastReadAt: "2026-09-25T00:00:00.000Z",
+          lastReadSeq: 7,
+        }, {
+          channelId: "c1", lastReadMessageId: "m1", lastReadAt: "2026-09-25T00:00:01.000Z",
+          lastReadSeq: 1,
+        }])
+        collection("attentionScopes", [
+          { scopeId: "c1", channelId: "c1", serverId: "s1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 2, attentionCount: 2, lastAttentionSeq: 2 },
+          { scopeId: "dm1", channelId: "dm1", serverId: null, parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 8, attentionCount: 0, lastAttentionSeq: null },
+        ])
+        collection("readStateClock", [{ id: "account", revision: 1 }])
+        collection("folders", [
+          { id: "f2", name: "Later" },
+          { id: "f1", name: "Folder" },
+        ])
+        collection("folderItems", [
+          { id: "f1:missing", folderId: "f1", serverId: "missing", position: 2 },
+          { id: "f1:s1", folderId: "f1", serverId: "s1", position: 1 },
+        ])
+        collection("notificationSettings", [
+          { id: "server:s1", serverId: "s1", level: "all" },
+          { id: "channel:c1", channelId: "c1", level: "mentions" },
+        ])
+        client.setQueryData(communityKeys.server("s1"), {
+          schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "viewer", serverId: "s1", categoryIds: ["cat1", "cat2"], channelIds: ["c1", "c2", "forum1", "forum2"],
+        })
+      },
     })
     const input = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(h.client) }, "viewer")
     await h.registry.preload()
@@ -1158,7 +1197,10 @@ describe("community DB projections", () => {
     // 1. Empty window attaches 0 subscriptions on messages or channels
     const msgSubSpy = vi.spyOn(h.registry.collections.messages, "subscribeChanges")
     const chSubSpy = vi.spyOn(h.registry.collections.channels, "subscribeChanges")
-    cleanups.push(() => { msgSubSpy.mockRestore(); chSubSpy.mockRestore() })
+    cleanups.push(() => {
+      msgSubSpy.mockRestore()
+      chSubSpy.mockRestore()
+    })
     const emptyView = h.renderHook(() => useMessageWindowProjection("c1", [], []))
     expect(emptyView.result.current.canonicalMessages).toEqual([])
     expect(msgSubSpy).not.toHaveBeenCalled()
@@ -1248,7 +1290,10 @@ describe("community DB projections", () => {
     let c1Notifies = 0
     const handle = hub.subscribe("c1", ["m-c1"], () => { c1Notifies += 1 })
     const msgGetSpy = vi.spyOn(h.registry.collections.messages, "get")
-    cleanups.push(() => { msgGetSpy.mockRestore(); handle.unsubscribe() })
+    cleanups.push(() => {
+      msgGetSpy.mockRestore()
+      handle.unsubscribe()
+    })
     expect(handle.getSnapshot().rows.map((r) => r.message.id)).toEqual(["m-c1"])
     c1Notifies = 0
     msgGetSpy.mockClear()
@@ -1361,10 +1406,14 @@ describe("community DB projections", () => {
         { id: "beta", name: "Beta", active: false, unread: false },
       ] },
     ] }))
-    const h = await createProjectionHarness({ preload: false })
-    for (const [key, value] of seed.client.getQueriesData({})) {
-      if (value !== undefined) h.client.setQueryData(key, value)
-    }
+    const h = await createProjectionHarness({
+      preload: false,
+      seed: (client) => {
+        for (const [key, value] of seed.client.getQueriesData({})) {
+          if (value !== undefined) client.setQueryData(key, value)
+        }
+      },
+    })
     const view = h.renderHook(() => useServerTreeProjection("s1"))
     await waitFor(() => expect(h.registry.collections.channels.status).toBe("ready"))
     expect(h.registry.collections.channels.base.get("beta")?.name).toBe("Beta")
@@ -1558,10 +1607,13 @@ describe("community DB projections", () => {
     await h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "v2-after-render" }])
 
     const unsubscribe = managed.subscribe(() => {})
-    cleanups.push(() => unsubscribe())
-    const afterSub = managed.getSnapshot("c1", ["m1"])
-    expect(Object.is(rendered, afterSub)).toBe(false)
-    expect(afterSub.rows.map((r) => r.message.content)).toEqual(["v2-after-render"])
+    try {
+      const afterSub = managed.getSnapshot("c1", ["m1"])
+      expect(Object.is(rendered, afterSub)).toBe(false)
+      expect(afterSub.rows.map((r) => r.message.content)).toEqual(["v2-after-render"])
+    } finally {
+      unsubscribe()
+    }
 
     // Also prove through real React mount -> layout-phase DB mutation -> passive useSyncExternalStore subscribe.
     await h.seedMessages("c1", [{ id: "m1", seq: 1, type: "chat", content: "mount-v1" }])
@@ -1592,19 +1644,22 @@ describe("community DB projections", () => {
     const managed = hub.createManagedSubscription()
     managed.sync("c1", ["m1"])
     const unsubscribe = managed.subscribe(() => {})
-    cleanups.push(() => unsubscribe())
-    const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
-    expect(renderedTail.rows.map((r) => r.message.content)).toEqual(["m1-a", "m2-v1"])
+    try {
+      const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
+      expect(renderedTail.rows.map((r) => r.message.content)).toEqual(["m1-a", "m2-v1"])
 
-    await h.seedMessages("c1", [
-      { id: "m1", seq: 1, type: "chat", content: "m1-b" },
-      { id: "m2", seq: 2, type: "chat", content: "m2-v2" },
-    ])
+      await h.seedMessages("c1", [
+        { id: "m1", seq: 1, type: "chat", content: "m1-b" },
+        { id: "m2", seq: 2, type: "chat", content: "m2-v2" },
+      ])
 
-    managed.sync("c1", ["m1", "m2"])
-    const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
-    expect(Object.is(renderedTail, afterSync)).toBe(false)
-    expect(afterSync.rows.map((r) => r.message.content)).toEqual(["m1-b", "m2-v2"])
+      managed.sync("c1", ["m1", "m2"])
+      const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
+      expect(Object.is(renderedTail, afterSync)).toBe(false)
+      expect(afterSync.rows.map((r) => r.message.content)).toEqual(["m1-b", "m2-v2"])
+    } finally {
+      unsubscribe()
+    }
 
     // Real React sequence: child layout effect mutates both m1 and newly appended m2 before parent sync runs.
     await h.seedMessages("c1", [

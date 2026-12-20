@@ -1827,8 +1827,23 @@ describe("community DB sync", () => {
     ingestAttentionSnapshot(db, makeAttentionSnapshot({
       viewerId: db.accountId!,
       scopes: [
-        makeAttentionScope({ scopeId: "c_muted", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 }),
-        makeAttentionScope({ scopeId: "dm_muted", serverId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 }),
+        makeAttentionScope({
+          scopeId: "c_muted",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 5,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        }),
+        makeAttentionScope({
+          scopeId: "dm_muted",
+          serverId: null,
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 3,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        }),
       ],
     }))
     expect(db.collections.attentionScopes.get("c_muted")).toMatchObject({ ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5 })
@@ -1949,7 +1964,10 @@ describe("community DB sync", () => {
     })
     ingestAttentionSnapshot(db, snapshot)
 
-    removeAttentionItemsOptimistically(db, (entry) => entry.sourceId !== "keep")
+    removeAttentionItemsOptimistically(
+      db,
+      (entry) => entry.sourceId !== "keep",
+    )
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
     expect(await publishAccountAttentionSnapshot(db.queryClient, {
       snapshot,
@@ -1957,10 +1975,17 @@ describe("community DB sync", () => {
     })).toBe("published")
 
     await vi.waitFor(() => {
-      expect(db.collections.attentionScopes.get("multiple")).toMatchObject({ attentionCount: 1, lastAttentionSeq: 9 })
+      expect(db.collections.attentionScopes.get("multiple")).toMatchObject({
+        attentionCount: 1,
+        lastAttentionSeq: 9,
+      })
       expect(db.collections.attentionItems.get("reply:keep")).toBeDefined()
       expect(db.collections.attentionScopes.get("attention-only")).toBeUndefined()
-      expect(db.collections.attentionScopes.get("ordinary")).toMatchObject({ ordinaryUnread: true, attentionCount: 0, lastAttentionSeq: null })
+      expect(db.collections.attentionScopes.get("ordinary")).toMatchObject({
+        ordinaryUnread: true,
+        attentionCount: 0,
+        lastAttentionSeq: null,
+      })
     })
   })
 
@@ -1992,8 +2017,20 @@ describe("community DB sync", () => {
   it("keeps a higher-seq scope and item through a target-seq attention reconcile", async () => {
     const db = await registry()
     ingestMessages(db, "c1", messageSeedFixture("c1", [
-      { id: "m4", type: "chat", authorId: "u2", seq: 4, createdAt: "2026-09-27T01:00:00.000Z" },
-      { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
+      {
+        id: "m4",
+        type: "chat",
+        authorId: "u2",
+        seq: 4,
+        createdAt: "2026-09-27T01:00:00.000Z",
+      },
+      {
+        id: "m5",
+        type: "chat",
+        authorId: "u2",
+        seq: 5,
+        createdAt: "2026-09-27T01:01:00.000Z",
+      },
     ]))
     const oldItem = makeMentionItem("old", { messageId: "m4", createdAt: "2026-09-27T01:00:00.000Z" })
     const newItem = makeMentionItem("new", { messageId: "m5", createdAt: "2026-09-27T01:01:00.000Z" })
@@ -2006,14 +2043,22 @@ describe("community DB sync", () => {
     expect(db.collections.messages.get("m5")?.seq).toBe(5)
     expect(db.collections.attentionScopes.get("c1")?.lastUnreadSeq).toBe(5)
     const optimistic = clearAttentionScopeOptimistically(db, "c1", 4)
-    expect(db.collections.attentionScopes.get("c1")).toMatchObject({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1 })
+    expect(db.collections.attentionScopes.get("c1")).toMatchObject({
+      lastUnreadSeq: 5,
+      lastAttentionSeq: 5,
+      attentionCount: 1,
+    })
     expect(db.collections.attentionItems.get(oldItem.id)).toBeUndefined()
     expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
 
     ingestAttentionSnapshot(db, snapshot)
     commitAttentionOptimisticSnapshot(db, optimistic)
 
-    expect(db.collections.attentionScopes.get("c1")).toMatchObject({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1 })
+    expect(db.collections.attentionScopes.get("c1")).toMatchObject({
+      lastUnreadSeq: 5,
+      lastAttentionSeq: 5,
+      attentionCount: 1,
+    })
     expect(db.collections.attentionItems.get(oldItem.id)).toBeUndefined()
     expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
   })
@@ -2023,9 +2068,27 @@ describe("community DB sync", () => {
     async (terminal) => {
       const db = await registry()
       ingestMessages(db, "c1", messageSeedFixture("c1", [
-        { id: "m4", type: "chat", authorId: "u2", seq: 4, createdAt: "2026-09-27T01:00:00.000Z" },
-        { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
-        { id: "m6", type: "chat", authorId: "u2", seq: 6, createdAt: "2026-09-27T01:02:00.000Z" },
+        {
+          id: "m4",
+          type: "chat",
+          authorId: "u2",
+          seq: 4,
+          createdAt: "2026-09-27T01:00:00.000Z",
+        },
+        {
+          id: "m5",
+          type: "chat",
+          authorId: "u2",
+          seq: 5,
+          createdAt: "2026-09-27T01:01:00.000Z",
+        },
+        {
+          id: "m6",
+          type: "chat",
+          authorId: "u2",
+          seq: 6,
+          createdAt: "2026-09-27T01:02:00.000Z",
+        },
       ]))
       const newItem = makeMentionItem("new", { messageId: "m5", createdAt: "2026-09-27T01:01:00.000Z" })
       const truncatedSnapshot = makeAttentionSnapshot({
@@ -2037,7 +2100,11 @@ describe("community DB sync", () => {
 
       const optimistic = clearAttentionScopeOptimistically(db, "c1", 4)
       expect(optimistic.clearedAttentionCount).toBe(150)
-      expect(db.collections.attentionScopes.get("c1")).toMatchObject({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1 })
+      expect(db.collections.attentionScopes.get("c1")).toMatchObject({
+        lastUnreadSeq: 5,
+        lastAttentionSeq: 5,
+        attentionCount: 1,
+      })
       expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
       if (terminal === "success") {
         ingestAttentionSnapshot(db, truncatedSnapshot)
@@ -2050,11 +2117,16 @@ describe("community DB sync", () => {
           truncated: true,
         })
         const reconcileToken = captureCommunityLiveSnapshotToken(db.queryClient)
-        await publishAccountAttentionSnapshot(db.queryClient, { snapshot: newerSnapshot, proof: { token: reconcileToken } })
+        await publishAccountAttentionSnapshot(db.queryClient, {
+          snapshot: newerSnapshot,
+          proof: { token: reconcileToken },
+        })
         expect(restoreAttentionOptimisticSnapshot(db, optimistic)).toBe(true)
         ingestAttentionSnapshot(db, newerSnapshot)
         expect(db.collections.attentionScopes.get("c1")?.attentionCount).toBe(2)
-        expect(db.collections.attentionItems.get("mention:m6")).toMatchObject({ messageId: "m6" })
+        expect(db.collections.attentionItems.get("mention:m6")).toMatchObject({
+          messageId: "m6",
+        })
       }
       expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
     },
@@ -2096,8 +2168,18 @@ describe("community DB sync", () => {
     async (settledFirst) => {
       const db = await registry()
       ingestMessages(db, "c1", messageSeedFixture("c1", [
-        { id: "m4", type: "chat", authorId: "u2", seq: 4 },
-        { id: "m5", type: "chat", authorId: "u2", seq: 5 },
+        {
+          id: "m4",
+          type: "chat",
+          authorId: "u2",
+          seq: 4,
+        },
+        {
+          id: "m5",
+          type: "chat",
+          authorId: "u2",
+          seq: 5,
+        },
       ]))
       const snapshot = makeAttentionSnapshot({
         scopes: [makeAttentionScope({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 2 })],
@@ -2162,7 +2244,13 @@ describe("community DB sync", () => {
   it("preserves a higher-seq authoritative scope and item when an older optimistic read fails", async () => {
     const db = await registry()
     ingestMessages(db, "c1", messageSeedFixture("c1", [
-      { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
+      {
+        id: "m5",
+        type: "chat",
+        authorId: "u2",
+        seq: 5,
+        createdAt: "2026-09-27T01:01:00.000Z",
+      },
     ]))
     ingestAttentionSnapshot(db, makeAttentionSnapshot({
       viewerId: db.accountId!,
@@ -2178,8 +2266,14 @@ describe("community DB sync", () => {
 
     expect(restoreAttentionOptimisticSnapshot(db, optimistic)).toBe(true)
     ingestAttentionSnapshot(db, newerSnapshot)
-    expect(db.collections.attentionScopes.get("c1")).toMatchObject({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1 })
-    expect(db.collections.attentionItems.get("mention:m5")).toMatchObject({ messageId: "m5" })
+    expect(db.collections.attentionScopes.get("c1")).toMatchObject({
+      lastUnreadSeq: 5,
+      lastAttentionSeq: 5,
+      attentionCount: 1,
+    })
+    expect(db.collections.attentionItems.get("mention:m5")).toMatchObject({
+      messageId: "m5",
+    })
     expect(db.collections.attentionItems.get("mention:old")).toBeUndefined()
   })
 

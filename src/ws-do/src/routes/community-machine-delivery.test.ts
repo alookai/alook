@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { getRouterSharedMocks, useRouterSuite } from "../__mocks__/router-suite-helper"
+import { getRouterSharedMocks, useRouterSuite } from "./test-harness"
 
-const { loggerMocks, mockHashCredential, mockDoNameFromHash, mockGetActiveDoNamesForMachine, mockWithD1Retry } = getRouterSharedMocks()
+const { mockGetActiveDoNamesForMachine, mockWithD1Retry } = getRouterSharedMocks()
 
 describe("ws-do router", () => {
   const suite = useRouterSuite()

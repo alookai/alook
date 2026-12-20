@@ -248,6 +248,28 @@ type AppLike = {
   ) => Response | Promise<Response>
 }
 
+export function makeMockDbServices(extra: Record<string, unknown> = {}) {
+  return {
+    getDb: vi.fn(() => ({ kind: "read-db", ...extra })),
+    getPrimaryDb: vi.fn(() => ({ kind: "primary-db", ...extra })),
+  }
+}
+
+export async function mockSharedDbQueries(
+  overrides: Record<string, Record<string, unknown>>,
+) {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  const queries = { ...actual.queries } as Record<string, Record<string, unknown>>
+  for (const [group, fns] of Object.entries(overrides)) {
+    queries[group] = { ...queries[group], ...fns }
+  }
+  return {
+    ...actual,
+    withD1Retry: (op: () => unknown) => op(),
+    queries,
+  }
+}
+
 export function createRouteRequester(
   app: AppLike,
   secret: string,

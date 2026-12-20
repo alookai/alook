@@ -8,130 +8,71 @@ import {
   makeApiEnv,
   makeExecutionCtx,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockIsBotOnline = vi.fn()
-const mockListMachinesForUser = vi.fn()
-const mockListBotsForOwner = vi.fn()
-const mockGetBotDailyTokenUsageForOwner = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetMachineForOwner = vi.fn()
-const mockCreateBot = vi.fn()
-const mockUpdateBot = vi.fn()
-const mockUpdateBotRuntimeConfig = vi.fn()
-const mockUpdateBotAllowRemoteMachines = vi.fn()
-const mockSoftDeleteBot = vi.fn()
-const mockListBotServerMemberships = vi.fn()
-const mockListBotChannelFollowTargets = vi.fn()
-const mockSetBotActive = vi.fn()
-const mockGetBotWakeContext = vi.fn()
-const mockResolveBotsMaxForUser = vi.fn()
-const mockGetBotCapacitySummary = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetProfile = vi.fn()
-const mockEnsureNewSiblingBotFriendships = vi.fn()
-const mockCreateOrGetDM = vi.fn()
-const mockGetCoMemberUserIds = vi.fn()
-const mockGetFriendUserIds = vi.fn()
-const mockListDmPeerUserIds = vi.fn()
-const mockListGroupDmPeerUserIds = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockResolveChannelContentRecipientUserIds = vi.fn()
-
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    findActiveCredentialByBearer: vi.fn(),
+    isBotOnline: vi.fn(),
+    listMachinesForUser: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    listBotsForOwner: vi.fn(),
+    getBotDailyTokenUsageForOwner: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    getMachineForOwner: vi.fn(),
+    createBot: vi.fn(),
+    updateBot: vi.fn(),
+    updateBotRuntimeConfig: vi.fn(),
+    updateBotAllowRemoteMachines: vi.fn(),
+    softDeleteBot: vi.fn(),
+    listBotServerMemberships: vi.fn(),
+    listBotChannelFollowTargets: vi.fn(),
+    setBotActive: vi.fn(),
+    getBotWakeContext: vi.fn(),
+  },
+  productPlan: {
+    resolveBotsMaxForUser: vi.fn(),
+    getBotCapacitySummary: vi.fn(),
+  },
+  user: {
+    getUserPublic: vi.fn(),
+    getUserInternal: vi.fn(),
+  },
+  communityUserProfile: {
+    getProfile: vi.fn(),
+  },
+  communityFriendship: {
+    ensureNewSiblingBotFriendships: vi.fn(),
+    getFriendUserIds: vi.fn(),
+  },
+  communityDm: {
+    createOrGetDM: vi.fn(),
+    listDmPeerUserIds: vi.fn(),
+    listGroupDmPeerUserIds: vi.fn(),
+  },
+  communityMember: {
+    getCoMemberUserIds: vi.fn(),
+    listMemberUserIds: vi.fn(),
+  },
+  communityMembersResolver: {
+    resolveChannelContentRecipientUserIds: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-        isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
-        listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        listBotsForOwner: (...args: unknown[]) => mockListBotsForOwner(...args),
-        getBotDailyTokenUsageForOwner: (...args: unknown[]) =>
-          mockGetBotDailyTokenUsageForOwner(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args),
-        createBot: (...args: unknown[]) => mockCreateBot(...args),
-        updateBot: (...args: unknown[]) => mockUpdateBot(...args),
-        updateBotRuntimeConfig: (...args: unknown[]) => mockUpdateBotRuntimeConfig(...args),
-        updateBotAllowRemoteMachines: (...args: unknown[]) => mockUpdateBotAllowRemoteMachines(...args),
-        softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args),
-        listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args),
-        listBotChannelFollowTargets: (...args: unknown[]) =>
-          mockListBotChannelFollowTargets(...args),
-        setBotActive: (...args: unknown[]) => mockSetBotActive(...args),
-        getBotWakeContext: (...args: unknown[]) => mockGetBotWakeContext(...args),
-      },
-      productPlan: {
-        ...actual.queries.productPlan,
-        resolveBotsMaxForUser: (...args: unknown[]) => mockResolveBotsMaxForUser(...args),
-        getBotCapacitySummary: (...args: unknown[]) => mockGetBotCapacitySummary(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args),
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityUserProfile: {
-        ...actual.queries.communityUserProfile,
-        getProfile: (...args: unknown[]) => mockGetProfile(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        ensureNewSiblingBotFriendships: (...args: unknown[]) =>
-          mockEnsureNewSiblingBotFriendships(...args),
-        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        createOrGetDM: (...args: unknown[]) => mockCreateOrGetDM(...args),
-        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
-        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
-      communityMembersResolver: {
-        ...actual.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: (...args: unknown[]) =>
-          mockResolveChannelContentRecipientUserIds(...args),
-      },
-    },
-  }
-})
+vi.mock("../../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -143,25 +84,25 @@ const req = createRouteRequester(app, SECRET, { token: "tok_core", makeEnv })
 describe("community bots core routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
       makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
     )
-    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
-    mockGetCoMemberUserIds.mockResolvedValue(["peer-1"])
-    mockGetFriendUserIds.mockResolvedValue([])
-    mockListDmPeerUserIds.mockResolvedValue([])
-    mockListGroupDmPeerUserIds.mockResolvedValue([])
-    mockListMemberUserIds.mockResolvedValue(["owner-1"])
-    mockListMachinesForUser.mockResolvedValue([])
-    mockResolveChannelContentRecipientUserIds.mockResolvedValue(["owner-1"])
+    q.user.getUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
+    q.communityMember.getCoMemberUserIds.mockResolvedValue(["peer-1"])
+    q.communityFriendship.getFriendUserIds.mockResolvedValue([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValue([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
+    q.communityMember.listMemberUserIds.mockResolvedValue(["owner-1"])
+    q.communityMachine.listMachinesForUser.mockResolvedValue([])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValue(["owner-1"])
   })
 
   it("serves GET /bots for human (with capacity) and bot actor (with handle/backendId)", async () => {
-    mockListBotsForOwner.mockResolvedValue([
+    q.communityBot.listBotsForOwner.mockResolvedValue([
       {
         id: "bot-1",
         name: "Alpha",
@@ -180,7 +121,7 @@ describe("community bots core routes", () => {
         tokenUsageTimeZone: "UTC",
       },
     ])
-    mockResolveBotsMaxForUser.mockResolvedValue({
+    q.productPlan.resolveBotsMaxForUser.mockResolvedValue({
       plan: { id: "free", displayName: "Free" },
       isFounder: false,
       value: 3,
@@ -219,7 +160,7 @@ describe("community bots core routes", () => {
       runtime: "claude", modelName: "claude-sonnet-4-6", reasoningEffort: null, runtimeConfigRevision: 1,
       isActive: true, ownerUserId: "owner-1", tokenUsageTimeZone: "UTC",
     }
-    mockListBotsForOwner.mockResolvedValue([
+    q.communityBot.listBotsForOwner.mockResolvedValue([
       { ...base, id: "bot-main-clones", name: "MainClones", presence: "online", statusEmoji: "⚡", statusText: "Working" },
       { ...base, id: "bot-custom", name: "CustomStatus", presence: "online", statusEmoji: "🎧", statusText: "Vibing" },
       { ...base, id: "bot-stopping", name: "StoppingBot", presence: "online", statusEmoji: "🌙", statusText: "Wrapping up" },
@@ -267,10 +208,10 @@ describe("community bots core routes", () => {
   })
 
   it("serves GET /bots/usage with 30-day window per bot timezone", async () => {
-    mockListBotsForOwner.mockResolvedValue([
+    q.communityBot.listBotsForOwner.mockResolvedValue([
       { id: "bot-1", runtime: "claude", tokenUsageTimeZone: "UTC" },
     ])
-    mockGetBotDailyTokenUsageForOwner.mockResolvedValue(new Map())
+    q.communityBot.getBotDailyTokenUsageForOwner.mockResolvedValue(new Map())
 
     const res = await req.human("GET", "/api/community/bots/usage")
     expect(res.status).toBe(200)
@@ -279,7 +220,7 @@ describe("community bots core routes", () => {
   })
 
   it("handles POST /bots capacity 409 and successful 201 creation with bot:added + greet wake", async () => {
-    mockGetBotCapacitySummary.mockResolvedValueOnce({
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
       plan: { id: "free", displayName: "Free" },
       limit: 1,
       ownedCount: 1,
@@ -291,29 +232,29 @@ describe("community bots core routes", () => {
     })
     expect(capped.status).toBe(409)
 
-    mockGetBotCapacitySummary.mockResolvedValueOnce({
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
       plan: { id: "pro", displayName: "Pro" },
       limit: 5,
       ownedCount: 1,
       activeCount: 1,
     })
-    mockGetMachineForOwner.mockResolvedValueOnce({
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
       id: "mach-1",
       status: "online",
       availableRuntimes: [
         { id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] },
       ],
     })
-    mockCreateBot.mockResolvedValueOnce({
+    q.communityBot.createBot.mockResolvedValueOnce({
       botId: "bot-new",
       name: "Beta",
       discriminator: "5678",
       description: "New helper",
       image: null,
     })
-    mockGetUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
-    mockCreateOrGetDM.mockResolvedValueOnce({ id: "dm-1" })
-    mockGetBotWakeContext.mockResolvedValueOnce({
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-1" })
+    q.communityBot.getBotWakeContext.mockResolvedValueOnce({
       state: "ready",
       machineId: "mach-1",
       runtime: "claude",
@@ -343,7 +284,7 @@ describe("community bots core routes", () => {
   })
 
   it("handles PATCH /bots/:id avatar cleanup fail-closed 500 and online model switch", async () => {
-    mockGetBotOwnedBy.mockResolvedValue({
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
       id: "bot-1",
       ownerUserId: "owner-1",
       name: "Alpha",
@@ -365,17 +306,17 @@ describe("community bots core routes", () => {
       body: { image: null },
     })
     expect(failClosed.status).toBe(500)
-    expect(mockUpdateBot).not.toHaveBeenCalled()
+    expect(q.communityBot.updateBot).not.toHaveBeenCalled()
 
     // Online model switch persists config and pushes agent:model_switch.
-    mockIsBotOnline.mockResolvedValueOnce(true)
-    mockGetMachineForOwner.mockResolvedValueOnce({
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
       id: "mach-1",
       availableRuntimes: [
         { id: "claude", status: "healthy", models: [{ id: "claude-opus-4-6" }] },
       ],
     })
-    mockUpdateBot.mockResolvedValueOnce({
+    q.communityBot.updateBot.mockResolvedValueOnce({
       id: "bot-1",
       name: "Alpha",
       discriminator: "1234",
@@ -385,7 +326,7 @@ describe("community bots core routes", () => {
       previousAvatarObjectKey: "bot-avatar/bot-1/objects/old",
       previousImage: "/api/community/bots/bot-1/avatar",
     })
-    mockUpdateBotRuntimeConfig.mockResolvedValueOnce({ runtimeConfigRevision: 2 })
+    q.communityBot.updateBotRuntimeConfig.mockResolvedValueOnce({ runtimeConfigRevision: 2 })
 
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
     const { ctx, flush } = makeExecutionCtx()
@@ -408,21 +349,21 @@ describe("community bots core routes", () => {
   })
 
   it("handles DELETE /bots/:id fail-closed 500 without ctx and bounded fanout + 204 with ctx", async () => {
-    mockGetBotOwnedBy.mockResolvedValue({
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
       id: "bot-1",
       ownerUserId: "owner-1",
       avatarObjectKey: "bot-avatar/bot-1/objects/a1",
       machineId: "mach-1",
     })
-    mockListBotServerMemberships.mockResolvedValue(["srv-1", "srv-2", "srv-3"])
-    mockListBotChannelFollowTargets.mockResolvedValue([
+    q.communityBot.listBotServerMemberships.mockResolvedValue(["srv-1", "srv-2", "srv-3"])
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValue([
       { channelId: "ch-1", serverId: "srv-1" },
     ])
-    mockSoftDeleteBot.mockResolvedValue(true)
+    q.communityBot.softDeleteBot.mockResolvedValue(true)
 
     const noCtx = await req.human("DELETE", "/api/community/bots/bot-1")
     expect(noCtx.status).toBe(500)
-    expect(mockSoftDeleteBot).not.toHaveBeenCalled()
+    expect(q.communityBot.softDeleteBot).not.toHaveBeenCalled()
 
     const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({ sent: 1 }),
@@ -455,7 +396,7 @@ describe("community bots core routes", () => {
   })
 
   it("handles PATCH /bots/:id/active capacity 409 and deactivation presence push", async () => {
-    mockSetBotActive.mockResolvedValueOnce({
+    q.communityBot.setBotActive.mockResolvedValueOnce({
       state: "capacity",
       capacity: {
         plan: { id: "free", displayName: "Free" },
@@ -469,7 +410,7 @@ describe("community bots core routes", () => {
     })
     expect(capped.status).toBe(409)
 
-    mockSetBotActive.mockResolvedValueOnce({
+    q.communityBot.setBotActive.mockResolvedValueOnce({
       state: "updated",
       bot: {
         id: "bot-1",
@@ -509,16 +450,16 @@ describe("community bots core routes", () => {
   })
 
   it("honors allowWorkThreadMachine on GET /api/community/bots and fails closed on POST /api/community/bots", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
       userId: "owner-1",
       machineId: "mach-1",
     })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({
       channelId: "wt-1",
       ownerUserId: "owner-1",
       machineId: "mach-1",
     })
-    mockListBotsForOwner.mockResolvedValueOnce([
+    q.communityBot.listBotsForOwner.mockResolvedValueOnce([
       {
         id: "bot-1",
         name: "Coder",
@@ -565,9 +506,9 @@ describe("community bots core routes", () => {
   })
 
   it("prefers User DO runtime online SSOT over stale D1 presence in both directions on GET /bots", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-1", ownerUserId: "owner-1", machineId: "mach-1" })
-    mockListBotsForOwner.mockResolvedValueOnce([
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-1", ownerUserId: "owner-1", machineId: "mach-1" })
+    q.communityBot.listBotsForOwner.mockResolvedValueOnce([
       { id: "bot-came-online", name: "OnlineBot", discriminator: "0001", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "offline" },
       { id: "bot-went-offline", name: "OfflineBot", discriminator: "0002", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "online", statusEmoji: "⚡", statusText: "Thinking" },
     ])
@@ -592,16 +533,16 @@ describe("community bots core routes", () => {
   })
 
   it("persists allowRemoteMachines on create/patch and fans out local_clones:teardown_remote on disable and delete", async () => {
-    mockGetBotCapacitySummary.mockResolvedValue({ ownedCount: 0, activeCount: 0, limit: 5, plan: { id: "pro", displayName: "Pro" }, isFounder: false })
-    mockGetMachineForOwner.mockResolvedValue({ id: "cm_A", displayName: "A", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] })
-    mockCreateBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null })
-    mockGetUserPublic.mockResolvedValue({ id: "owner-1", name: "gus", discriminator: "1813" })
-    mockGetBotWakeContext.mockResolvedValue({ state: "bot_inactive" })
+    q.productPlan.getBotCapacitySummary.mockResolvedValue({ ownedCount: 0, activeCount: 0, limit: 5, plan: { id: "pro", displayName: "Pro" }, isFounder: false })
+    q.communityBot.getMachineForOwner.mockResolvedValue({ id: "cm_A", displayName: "A", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] })
+    q.communityBot.createBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null })
+    q.user.getUserPublic.mockResolvedValue({ id: "owner-1", name: "gus", discriminator: "1813" })
+    q.communityBot.getBotWakeContext.mockResolvedValue({ state: "bot_inactive" })
     const createRes = await req.human("POST", "/api/community/bots", {
       body: { name: "Rem", machineId: "cm_A", runtime: "claude", allowRemoteMachines: false, greet: false },
     })
     expect(createRes.status).toBe(201)
-    expect(mockCreateBot).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ allowRemoteMachines: false }))
+    expect(q.communityBot.createBot).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ allowRemoteMachines: false }))
     expect(await createRes.json()).toMatchObject({ bot: { id: "bot-rem", allowRemoteMachines: false } })
 
     const pushed: Array<{ url: string; body: unknown }> = []
@@ -609,10 +550,10 @@ describe("community bots core routes", () => {
       pushed.push({ url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, body: init?.body ? JSON.parse(String(init.body)) : null })
       return Response.json({ sent: 1 })
     })
-    mockGetBotOwnedBy.mockResolvedValue({ id: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, avatarObjectKey: null, ownerUserId: "owner-1", machineId: "cm_A", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true, allowRemoteMachines: true })
-    mockUpdateBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, previousImage: null, previousAvatarObjectKey: null })
-    mockUpdateBotAllowRemoteMachines.mockResolvedValue(true)
-    mockListMachinesForUser.mockResolvedValue([
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, avatarObjectKey: null, ownerUserId: "owner-1", machineId: "cm_A", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true, allowRemoteMachines: true })
+    q.communityBot.updateBot.mockResolvedValue({ botId: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, avatarVersion: 0, previousImage: null, previousAvatarObjectKey: null })
+    q.communityBot.updateBotAllowRemoteMachines.mockResolvedValue(true)
+    q.communityMachine.listMachinesForUser.mockResolvedValue([
       { id: "cm_A", status: "online" },
       { id: "cm_B", status: "online" },
       { id: "cm_C", status: "offline" },
@@ -623,7 +564,7 @@ describe("community bots core routes", () => {
     })
     expect(patchRes.status).toBe(200)
     expect(await patchRes.json()).toMatchObject({ bot: { id: "bot-rem", allowRemoteMachines: false } })
-    expect(mockUpdateBotAllowRemoteMachines).toHaveBeenCalledWith(expect.anything(), "bot-rem", "owner-1", false)
+    expect(q.communityBot.updateBotAllowRemoteMachines).toHaveBeenCalledWith(expect.anything(), "bot-rem", "owner-1", false)
     const patchTeardowns = pushed.filter((p) => (p.body as { type?: string })?.type === "local_clones:teardown_remote")
     expect(patchTeardowns.map((p) => p.url).sort()).toEqual([
       expect.stringContaining("/community-machine/by-id/cm_A/push"),
@@ -631,9 +572,9 @@ describe("community bots core routes", () => {
     ])
 
     pushed.length = 0
-    mockListBotServerMemberships.mockResolvedValue([])
-    mockListBotChannelFollowTargets.mockResolvedValue([])
-    mockSoftDeleteBot.mockResolvedValue(true)
+    q.communityBot.listBotServerMemberships.mockResolvedValue([])
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValue([])
+    q.communityBot.softDeleteBot.mockResolvedValue(true)
     const { ctx } = makeExecutionCtx()
     const delRes = await req.human("DELETE", "/api/community/bots/bot-rem", {
       env: makeEnv(wsFetch), execCtx: ctx,
@@ -645,7 +586,7 @@ describe("community bots core routes", () => {
     expect(delTeardowns[0]!.url).toContain("/community-machine/by-id/cm_B/push")
 
     pushed.length = 0
-    mockSetBotActive.mockResolvedValue({
+    q.communityBot.setBotActive.mockResolvedValue({
       state: "updated",
       bot: { id: "bot-rem", name: "Rem", discriminator: "1001", description: "", image: null, ownerUserId: "owner-1", machineId: "cm_A", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: false, allowRemoteMachines: true },
     })

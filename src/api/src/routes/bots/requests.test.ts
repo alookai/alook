@@ -7,121 +7,67 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockSubmitCreationRequest = vi.fn()
-const mockDecideCreationRequest = vi.fn()
-const mockProjectCreationRequest = vi.fn()
-const mockGetCreationRequest = vi.fn()
-const mockSubmitBotTriggerRequest = vi.fn()
-const mockDeclineBotTriggerRequest = vi.fn()
-const mockClaimBotTriggerRequestForApproval = vi.fn()
-const mockReleaseBotTriggerRequestClaim = vi.fn()
-const mockFinalizeBotTriggerRequestApproval = vi.fn()
-const mockProjectBotTriggerRequest = vi.fn()
-const mockGetBotTriggerRequest = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotWakeContext = vi.fn()
-const mockCreateBotWebhook = vi.fn()
-const mockGetBotWebhookById = vi.fn()
-const mockUpdateBotWebhook = vi.fn()
-const mockGetLatestDeliveryForWebhook = vi.fn()
-const mockGetMachineByIdForUser = vi.fn()
-const mockEnsureNewSiblingBotFriendships = vi.fn()
-const mockCreateOrGetDM = vi.fn()
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    findActiveCredentialByBearer: vi.fn(),
+    getMachineByIdForUser: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+  },
+  user: {
+    getUserPublic: vi.fn(),
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    getBotWakeContext: vi.fn(),
+  },
+  communityFriendship: {
+    ensureNewSiblingBotFriendships: vi.fn(),
+  },
+  communityDm: {
+    createOrGetDM: vi.fn(),
+  },
+  communityBotWebhook: {
+    createBotWebhook: vi.fn(),
+    getBotWebhookById: vi.fn(),
+    updateBotWebhook: vi.fn(),
+    getLatestDeliveryForWebhook: vi.fn(),
+  },
+  communityBotCreation: {
+    submitCreationRequest: vi.fn(),
+    decideCreationRequest: vi.fn(),
+    projectCreationRequest: vi.fn(),
+    getCreationRequest: vi.fn(),
+  },
+  communityBotTriggerRequest: {
+    submitBotTriggerRequest: vi.fn(),
+    declineBotTriggerRequest: vi.fn(),
+    claimBotTriggerRequestForApproval: vi.fn(),
+    releaseBotTriggerRequestClaim: vi.fn(),
+    finalizeBotTriggerRequestApproval: vi.fn(),
+    projectBotTriggerRequest: vi.fn(),
+    getBotTriggerRequest: vi.fn(),
+  },
+}))
 const mockDispatchCommittedMessage = vi.fn()
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../../services/db", () => makeMockDbServices())
 vi.mock("../../services/message-dispatcher", () => ({
   dispatchCommittedMessage: (...args: unknown[]) => mockDispatchCommittedMessage(...args),
 }))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args),
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        getBotWakeContext: (...args: unknown[]) => mockGetBotWakeContext(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        ensureNewSiblingBotFriendships: (...args: unknown[]) =>
-          mockEnsureNewSiblingBotFriendships(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        createOrGetDM: (...args: unknown[]) => mockCreateOrGetDM(...args),
-      },
-      communityBotWebhook: {
-        ...actual.queries.communityBotWebhook,
-        createBotWebhook: (...args: unknown[]) => mockCreateBotWebhook(...args),
-        getBotWebhookById: (...args: unknown[]) => mockGetBotWebhookById(...args),
-        updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
-        getLatestDeliveryForWebhook: (...args: unknown[]) =>
-          mockGetLatestDeliveryForWebhook(...args),
-      },
-      communityBotCreation: {
-        ...actual.queries.communityBotCreation,
-        submitCreationRequest: (...args: unknown[]) => mockSubmitCreationRequest(...args),
-        decideCreationRequest: (...args: unknown[]) => mockDecideCreationRequest(...args),
-        projectCreationRequest: (...args: unknown[]) => mockProjectCreationRequest(...args),
-        getCreationRequest: (...args: unknown[]) => mockGetCreationRequest(...args),
-      },
-      communityBotTriggerRequest: {
-        ...actual.queries.communityBotTriggerRequest,
-        submitBotTriggerRequest: (...args: unknown[]) => mockSubmitBotTriggerRequest(...args),
-        declineBotTriggerRequest: (...args: unknown[]) => mockDeclineBotTriggerRequest(...args),
-        claimBotTriggerRequestForApproval: (...args: unknown[]) =>
-          mockClaimBotTriggerRequestForApproval(...args),
-        releaseBotTriggerRequestClaim: (...args: unknown[]) =>
-          mockReleaseBotTriggerRequestClaim(...args),
-        finalizeBotTriggerRequestApproval: (...args: unknown[]) =>
-          mockFinalizeBotTriggerRequestApproval(...args),
-        projectBotTriggerRequest: (...args: unknown[]) => mockProjectBotTriggerRequest(...args),
-        getBotTriggerRequest: (...args: unknown[]) => mockGetBotTriggerRequest(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -160,16 +106,16 @@ const ONLINE_MACHINE = { id: "mach-1", displayName: "Mac", hostname: "mac.local"
 describe("community bots creation-requests and trigger-requests routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
       makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
     )
-    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
-    mockGetUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
-    mockGetBotWakeContext.mockResolvedValue({
+    q.user.getUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
+    q.user.getUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityBot.getBotWakeContext.mockResolvedValue({
       state: "ready",
       machineId: "mach-1",
       runtime: "claude",
@@ -195,7 +141,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
     expect(botPatch.status).toBe(403)
 
-    mockSubmitCreationRequest.mockResolvedValueOnce({
+    q.communityBotCreation.submitCreationRequest.mockResolvedValueOnce({
       isNew: true,
       row: { id: "cr-1", status: "pending", messageId: "msg-card-1", bots: [{ name: "Helper" }] },
     })
@@ -209,7 +155,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     expect(submitted.status).toBe(201)
     expect(mockDispatchCommittedMessage).toHaveBeenCalledOnce()
 
-    mockDecideCreationRequest.mockResolvedValueOnce({
+    q.communityBotCreation.decideCreationRequest.mockResolvedValueOnce({
       changed: true,
       row: {
         id: "cr-1",
@@ -219,8 +165,8 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         bots: [{ description: "Reviews PRs", machineId: "mach-1", createdBot: { id: "bot-2", name: "Reviewer", discriminator: "2222" } }],
       },
     })
-    mockProjectCreationRequest.mockReturnValueOnce({ id: "cr-1", status: "approved" })
-    mockCreateOrGetDM.mockResolvedValueOnce({ id: "dm-2" })
+    q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-1", status: "approved" })
+    q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-2" })
 
     const approved = await req.human("PATCH", "/api/community/bots/creation-requests/cr-1", {
       body: { decision: "approve" },
@@ -266,24 +212,24 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         create: { name: "GH", instruction: "Watch PRs" },
       },
     }
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-1", row: ghCreateRow })
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-1", row: ghCreateRow })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
 
     const missingBot = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-1", {
       body: { decision: "approve" },
     })
     expect(missingBot.status).toBe(404)
-    expect(mockReleaseBotTriggerRequestClaim).toHaveBeenCalledWith(expect.anything(), "owner-1", "tr-1", "nonce-1")
+    expect(q.communityBotTriggerRequest.releaseBotTriggerRequestClaim).toHaveBeenCalledWith(expect.anything(), "owner-1", "tr-1", "nonce-1")
 
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-2", row: ghCreateRow })
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
-    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
-    mockCreateBotWebhook.mockResolvedValueOnce({ ok: true, webhook: makeStoredWebhook() })
-    mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({ kind: "claimed", decisionNonce: "nonce-2", row: ghCreateRow })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotWebhook.createBotWebhook.mockResolvedValueOnce({ ok: true, webhook: makeStoredWebhook() })
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
       row: { id: "tr-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-1", spec: { action: "create", provider: "github", targetName: "GH" } },
     })
-    mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-1", status: "approved" })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-1", status: "approved" })
 
     const approved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-1", {
       body: { decision: "approve" },
@@ -296,9 +242,9 @@ describe("community bots creation-requests and trigger-requests routes", () => {
   })
 
   it("allows work-thread machine actors on POST /api/community/bots/creation-requests with work-thread targeting", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-99", ownerUserId: "owner-1", machineId: "mach-1" })
-    mockSubmitCreationRequest.mockResolvedValueOnce({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-99", ownerUserId: "owner-1", machineId: "mach-1" })
+    q.communityBotCreation.submitCreationRequest.mockResolvedValueOnce({
       isNew: true,
       row: { id: "cr-wt-1", status: "pending", bots: [{ name: "Helper" }], messageId: "msg-cr-wt-1" },
     })
@@ -313,14 +259,14 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
 
     expect(res.status).toBe(201)
-    expect(mockSubmitCreationRequest).toHaveBeenCalledWith(
+    expect(q.communityBotCreation.submitCreationRequest).toHaveBeenCalledWith(
       expect.anything(),
       "owner-1",
       "owner-1",
       expect.objectContaining({ requestId: "req-cr-wt-1" }),
       { targetChannelId: "wt-99" },
     )
-    expect(mockGetUserPublic).not.toHaveBeenCalled()
+    expect(q.user.getUserPublic).not.toHaveBeenCalled()
     await expect(res.json()).resolves.toEqual({
       kind: "bot_creation_request",
       requestId: "cr-wt-1",
@@ -339,7 +285,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     }
     const coalesce = { windowSec: 60, keyPath: "workflow_run.name" }
 
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
       kind: "claimed",
       decisionNonce: "nonce-pf-1",
       row: {
@@ -355,9 +301,9 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         },
       },
     })
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
-    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
-    mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotWebhook.createBotWebhook.mockImplementationOnce(async (_db, input) => ({
       ok: true,
       webhook: makeStoredWebhook({
         id: "wh-pf-new",
@@ -368,11 +314,11 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         instruction: input.instruction,
       }),
     }))
-    mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
       row: { id: "tr-pf-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-pf-1", spec: { action: "create", provider: "github", targetName: "GH Filtered" } },
     })
-    mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-1", status: "approved" })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-1", status: "approved" })
 
     const createApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-pf-1", {
       body: { decision: "approve" },
@@ -383,7 +329,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
 
     // Update approval clearing payloadFilter to null
-    mockClaimBotTriggerRequestForApproval.mockResolvedValueOnce({
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
       kind: "claimed",
       decisionNonce: "nonce-pf-2",
       row: {
@@ -400,9 +346,9 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         },
       },
     })
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
-    mockGetLatestDeliveryForWebhook.mockResolvedValueOnce(null)
-    mockGetMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getLatestDeliveryForWebhook.mockResolvedValueOnce(null)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
     const filteredWebhook = makeStoredWebhook({
       id: "wh-pf-new",
       name: "GH Filtered",
@@ -411,17 +357,17 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       coalesce,
       instruction: "Watch CI",
     })
-    mockGetBotWebhookById.mockResolvedValueOnce(filteredWebhook)
-    mockUpdateBotWebhook.mockImplementationOnce(async (_db, _o, _b, _id, patch) => ({
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(filteredWebhook)
+    q.communityBotWebhook.updateBotWebhook.mockImplementationOnce(async (_db, _o, _b, _id, patch) => ({
       ...filteredWebhook,
       payloadFilter: patch.runtimeConfig?.payloadFilter ?? null,
       coalesce: patch.runtimeConfig?.coalesce ?? null,
     }))
-    mockFinalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
       changed: true,
       row: { id: "tr-pf-2", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-pf-2", spec: { action: "update", provider: "github", targetName: "GH Filtered" } },
     })
-    mockProjectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-2", status: "approved" })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-pf-2", status: "approved" })
 
     const updateApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-pf-2", {
       body: { decision: "approve" },

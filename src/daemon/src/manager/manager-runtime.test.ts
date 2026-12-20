@@ -2913,11 +2913,36 @@ describe("canonicalToolName", () => {
 
 describe("extractToolAudit — shell class", () => {
   it.each([
-    ["Anthropic Bash + non-alook command yields {name: 'bash', target, suppressed: false}", "Bash", { command: "rm -rf tmp" }, { name: "bash", target: "rm -rf tmp", suppressed: false }],
-    ["pi lowercase bash + non-alook command yields the same shape", "bash", { command: "sed -i '' '/x/d' todo.md" }, { name: "bash", target: "sed -i '' '/x/d' todo.md", suppressed: false }],
-    ["codex shell (string command) — driver already unwrapped params.item", "shell", { command: "pnpm test" }, { name: "bash", target: "pnpm test", suppressed: false }],
-    ["codex shell (array command) — joined with spaces, noisy-but-honest form", "shell", { command: ["bash", "-lc", "rm -rf tmp"] }, { name: "bash", target: "bash -lc rm -rf tmp", suppressed: false }],
-    ["codex shell array wrapping `alook …` inside `bash -lc` does NOT suppress — outer shell is real work", "shell", { command: ["bash", "-lc", "alook inbox pull"] }, { name: "bash", target: "bash -lc alook inbox pull", suppressed: false }],
+    [
+      "Anthropic Bash + non-alook command yields {name: 'bash', target, suppressed: false}",
+      "Bash",
+      { command: "rm -rf tmp" },
+      { name: "bash", target: "rm -rf tmp", suppressed: false },
+    ],
+    [
+      "pi lowercase bash + non-alook command yields the same shape",
+      "bash",
+      { command: "sed -i '' '/x/d' todo.md" },
+      { name: "bash", target: "sed -i '' '/x/d' todo.md", suppressed: false },
+    ],
+    [
+      "codex shell (string command) — driver already unwrapped params.item",
+      "shell",
+      { command: "pnpm test" },
+      { name: "bash", target: "pnpm test", suppressed: false },
+    ],
+    [
+      "codex shell (array command) — joined with spaces, noisy-but-honest form",
+      "shell",
+      { command: ["bash", "-lc", "rm -rf tmp"] },
+      { name: "bash", target: "bash -lc rm -rf tmp", suppressed: false },
+    ],
+    [
+      "codex shell array wrapping `alook …` inside `bash -lc` does NOT suppress — outer shell is real work",
+      "shell",
+      { command: ["bash", "-lc", "alook inbox pull"] },
+      { name: "bash", target: "bash -lc alook inbox pull", suppressed: false },
+    ],
   ])("%s", (_label, rawName, rawInput, expected) => {
     expect(extractToolAudit(rawName, rawInput)).toEqual(expected);
   });
@@ -2935,12 +2960,22 @@ describe("extractToolAudit — file-target class", () => {
   it.each([
     ["Anthropic Read → file_path", "Read", { file_path: "/etc/passwd" }, { name: "read", target: "/etc/passwd", suppressed: false }],
     ["pi read → path", "read", { path: "AGENTS.md" }, { name: "read", target: "AGENTS.md", suppressed: false }],
-    ["Edit picks file_path, ignoring other keys", "Edit", { file_path: "src/foo.ts", oldText: "x", newText: "y" }, { name: "edit", target: "src/foo.ts", suppressed: false }],
+    [
+      "Edit picks file_path, ignoring other keys",
+      "Edit",
+      { file_path: "src/foo.ts", oldText: "x", newText: "y" },
+      { name: "edit", target: "src/foo.ts", suppressed: false },
+    ],
     ["pi edit → path", "edit", { path: "plans/x.md", edits: [] }, { name: "edit", target: "plans/x.md", suppressed: false }],
     ["MultiEdit → edit + file_path (semantic collapse)", "MultiEdit", { file_path: "x.ts", edits: [] }, { name: "edit", target: "x.ts", suppressed: false }],
     ["NotebookEdit → notebook_path", "NotebookEdit", { notebook_path: "nb.ipynb" }, { name: "notebook_edit", target: "nb.ipynb", suppressed: false }],
     ["LS → path", "LS", { path: "src/" }, { name: "ls", target: "src/", suppressed: false }],
-    ["codex file_change → edit + adapter-flattened ordered paths", "file_change", { path: "a.ts, b.ts" }, { name: "edit", target: "a.ts, b.ts", suppressed: false }],
+    [
+      "codex file_change → edit + adapter-flattened ordered paths",
+      "file_change",
+      { path: "a.ts, b.ts" },
+      { name: "edit", target: "a.ts, b.ts", suppressed: false },
+    ],
   ])("%s", (_label, rawName, rawInput, expected) => {
     expect(extractToolAudit(rawName, rawInput)).toEqual(expected);
   });
@@ -3166,6 +3201,11 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       onFsmTransition: ((r: Record<string, unknown>) => recs.push(r)) as never,
     });
     const findEvent = (event: string) => recs.find((r) => r.event === event && r.agentId === "a1");
+    const requireEvent = (event: string) => {
+      const rec = findEvent(event);
+      expect(rec).toBeTruthy();
+      return rec!;
+    };
     const findEffect = (effect: string) => recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes(effect));
     const startEstablished = async (optsStart: { resolveStart?: boolean; sessionId?: string } = {}) => {
       created.mgr.deliver("a1", { seq: 1, text: "hi" });
@@ -3175,7 +3215,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       }
       await created.session.fire("runtime_event", { kind: "session_init", sessionId: optsStart.sessionId ?? "s1" });
     };
-    return { ...created, recs, findEvent, findEffect, startEstablished };
+    return { ...created, recs, findEvent, requireEvent, findEffect, startEstablished };
   };
 
   it("fires once per agent-scoped dispatch with the wedge-triage fields", async () => {
@@ -3400,25 +3440,41 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   }));
 
   it.each([
-    ["T1 — an established session's exit on a signal records exitSignal + abnormal=true on the trace exit row", { signal: "SIGKILL", reason: "runtime_exit" }, { exitSignal: "SIGKILL", exitCode: null, abnormal: true }],
-    ["T1 — an established session's non-zero code exit records exitCode + abnormal=true", { code: 137, reason: "runtime_exit" }, { exitCode: 137, exitSignal: null, abnormal: true }],
-    ["T1 — a clean code-0 exit records abnormal=false (distinguishable from a crash in the trace)", { code: 0, reason: "runtime_exit" }, { exitCode: 0, abnormal: false }],
-    ["T1 — a deliberate stop (reason=requested) records the physical fact but abnormal=false", { signal: "SIGTERM", reason: "requested" }, { exitSignal: "SIGTERM", abnormal: false }],
+    [
+      "T1 — an established session's exit on a signal records exitSignal + abnormal=true on the trace exit row",
+      { signal: "SIGKILL", reason: "runtime_exit" },
+      { exitSignal: "SIGKILL", exitCode: null, abnormal: true },
+    ],
+    [
+      "T1 — an established session's non-zero code exit records exitCode + abnormal=true",
+      { code: 137, reason: "runtime_exit" },
+      { exitCode: 137, exitSignal: null, abnormal: true },
+    ],
+    [
+      "T1 — a clean code-0 exit records abnormal=false (distinguishable from a crash in the trace)",
+      { code: 0, reason: "runtime_exit" },
+      { exitCode: 0, abnormal: false },
+    ],
+    [
+      "T1 — a deliberate stop (reason=requested) records the physical fact but abnormal=false",
+      { signal: "SIGTERM", reason: "requested" },
+      { exitSignal: "SIGTERM", abnormal: false },
+    ],
   ])("%s", async (_label, exitInfo, expected) => {
-    const { session, findEvent, startEstablished } = makeTraced();
+    const { session, requireEvent, startEstablished } = makeTraced();
     await startEstablished();
     await session.fire("exit", exitInfo);
-    expect(findEvent("exit")).toMatchObject(expected);
+    expect(requireEvent("exit")).toMatchObject(expected);
   });
 
   it("T1 — the exit physical fact is READ-ONLY: abnormal exit and clean exit produce the SAME onExit respawn/idle decision (Claudette #382)", async () => {
     async function exitEffectsFor(exitInfo: Record<string, unknown>, queueBefore: boolean): Promise<string[]> {
-      const { mgr, session, recs, findEvent, startEstablished } = makeTraced();
+      const { mgr, session, recs, requireEvent, startEstablished } = makeTraced();
       await startEstablished();
       if (queueBefore) mgr.deliver("a1", { seq: 2, text: "queued" });
       recs.length = 0;
       await session.fire("exit", exitInfo);
-      return (findEvent("exit")!.effects as string[]) ?? [];
+      return (requireEvent("exit").effects as string[]) ?? [];
     }
     expect(await exitEffectsFor({ signal: "SIGKILL", reason: "runtime_exit" }, false)).toEqual(
       await exitEffectsFor({ code: 0, reason: "runtime_exit" }, false),
@@ -3429,29 +3485,29 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   });
 
   it("T2 — a pre-handshake exit records spawnFailureReason on the trace exit row", async () => {
-    const { mgr, session, findEvent } = makeTraced();
+    const { mgr, session, requireEvent } = makeTraced();
     mgr.deliver("a1", { seq: 1, text: "hi" });
     await session.fire("exit");
-    expect(findEvent("exit")?.spawnFailureReason).toBe("pre_handshake_exit");
+    expect(requireEvent("exit").spawnFailureReason).toBe("pre_handshake_exit");
   });
 
   it("T2 — an ENOENT spawn error carries that exact reason (same string as the web audit) into the trace", async () => {
-    const { mgr, session, findEvent } = makeTraced();
+    const { mgr, session, requireEvent } = makeTraced();
     mgr.deliver("a1", { seq: 1, text: "hi" });
     await session.fire("error", { code: "ENOENT" });
     await session.fire("exit");
-    expect(findEvent("exit")?.spawnFailureReason).toBe("ENOENT");
+    expect(requireEvent("exit").spawnFailureReason).toBe("ENOENT");
   });
 
   it("T2 — a normal established exit carries NO spawnFailureReason", async () => {
-    const { session, findEvent, startEstablished } = makeTraced();
+    const { session, requireEvent, startEstablished } = makeTraced();
     await startEstablished();
     await session.fire("exit", { code: 0, reason: "runtime_exit" });
-    expect(findEvent("exit")?.spawnFailureReason).toBeUndefined();
+    expect(requireEvent("exit").spawnFailureReason).toBeUndefined();
   });
 
   it("T2 no-leak (Claudette #398) — a spawn failure then a SUCCESSFUL spawn + clean exit: the clean exit carries NO stale spawnFailureReason", async () => {
-    const { mgr, sessions, recs, findEvent } = makeTraced();
+    const { mgr, sessions, recs, requireEvent } = makeTraced();
     mgr.deliver("a1", { seq: 1, text: "hi" });
     await sessions[0]!.fire("exit");
 
@@ -3459,24 +3515,24 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     mgr.deliver("a1", { seq: 2, text: "again" });
     await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "s2" });
     await sessions[1]!.fire("exit", { code: 0, reason: "runtime_exit" });
-    expect(findEvent("exit")?.spawnFailureReason).toBeUndefined();
+    expect(requireEvent("exit").spawnFailureReason).toBeUndefined();
   });
 
   it("T3 — terminate_stalled then its real exit records terminationSemantics=killed_stalled", () => withFakeTimers(async () => {
     let now = 0;
-    const { mgr, session, recs, findEvent, startEstablished } = makeTraced({ now: () => now, tickIntervalMs: 5, staleThresholdMs: 100 });
+    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({ now: () => now, tickIntervalMs: 5, staleThresholdMs: 100 });
     mgr.start();
     await startEstablished({ resolveStart: true });
     now = 200;
     await vi.advanceTimersByTimeAsync(10);
     recs.length = 0;
     await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
-    expect(findEvent("exit")?.terminationSemantics).toBe("killed_stalled");
+    expect(requireEvent("exit").terminationSemantics).toBe("killed_stalled");
   }));
 
   it("T3 — a VOLUNTARY idle-timeout stop's real exit records idle_stop, NOT killed_stalled (mis-label guard, Claudette #407)", () => withFakeTimers(async () => {
     let now = 0;
-    const { mgr, session, recs, findEvent, startEstablished } = makeTraced({
+    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({
       driver: persistentFakeDriver(),
       now: () => now,
       tickIntervalMs: 5,
@@ -3490,12 +3546,12 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     await vi.advanceTimersByTimeAsync(10);
     recs.length = 0;
     await session.fire("exit", { signal: "SIGTERM", reason: "requested" });
-    expect(findEvent("exit")?.terminationSemantics).toBe("idle_stop");
+    expect(requireEvent("exit").terminationSemantics).toBe("idle_stop");
   }));
 
   it("T3 — force_exit's synthetic exit records terminationSemantics=force_exit and does NOT pollute the physical fields (Claudette #407)", () => withFakeTimers(async () => {
     let now = 0;
-    const { mgr, session, recs, findEvent, startEstablished } = makeTraced({
+    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({
       driver: persistentFakeDriver(),
       now: () => now,
       tickIntervalMs: 5,
@@ -3512,7 +3568,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     now = 300;
     await vi.advanceTimersByTimeAsync(10);
 
-    expect(findEvent("exit")).toMatchObject({
+    expect(requireEvent("exit")).toMatchObject({
       terminationSemantics: "force_exit",
       abnormal: false,
       exitCode: null,
@@ -3521,10 +3577,10 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   }));
 
   it("T3 — a plain runtime exit (no recovery) carries NO terminationSemantics", async () => {
-    const { session, findEvent, startEstablished } = makeTraced();
+    const { session, requireEvent, startEstablished } = makeTraced();
     await startEstablished();
     await session.fire("exit", { code: 0, reason: "runtime_exit" });
-    expect(findEvent("exit")?.terminationSemantics).toBeUndefined();
+    expect(requireEvent("exit").terminationSemantics).toBeUndefined();
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { getRouterSharedMocks, useRouterSuite } from "../__mocks__/router-suite-helper"
+import { getRouterSharedMocks, useRouterSuite } from "./test-harness"
 
-const { shared: sharedMocks, loggerMocks, mockHashCredential, mockDoNameFromHash, mockGetActiveDoNamesForMachine } = getRouterSharedMocks()
+const { shared: sharedMocks, loggerMocks } = getRouterSharedMocks()
 
 function deferred<T>() {
   let resolve!: (value: T) => void

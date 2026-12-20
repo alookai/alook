@@ -12,7 +12,7 @@ import {
 } from "@alook/shared"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
-import { useRouterSuite } from "../__mocks__/router-suite-helper"
+import { useRouterSuite } from "./test-harness"
 
 const messageEvent = {
   type: "community:message.create" as const,

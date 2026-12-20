@@ -1,4 +1,4 @@
-import { vi } from "vitest"
+import { afterEach, beforeEach, vi } from "vitest"
 import { createMockDONamespace } from "../__mocks__/cf"
 import routerHandler from "../index"
 
@@ -112,4 +112,57 @@ export function loadRouter(options?: { raw?: boolean }): RouterHandler {
       return routerHandler.fetch(request, env, ctx)
     },
   }
+}
+
+export function getRouterSharedMocks() {
+  return {
+    shared: sharedMocks,
+    mockHashCredential: sharedMocks.hashCredential,
+    mockDoNameFromHash: sharedMocks.doNameFromHash,
+    mockGetActiveDoNamesForMachine: sharedMocks.getActiveDoNamesForMachine,
+    mockWithD1Retry: sharedMocks.withD1Retry,
+    loggerMocks: {
+      child: sharedMocks.loggerChild,
+      debug: sharedMocks.loggerDebug,
+      info: sharedMocks.loggerInfo,
+      warn: sharedMocks.loggerWarn,
+    },
+  }
+}
+
+export function useRouterSuite() {
+  const state: {
+    handler: RouterHandler
+    doMock: RouterTestContext["doMock"]
+    rateLimitMock: RouterTestContext["rateLimitMock"]
+    env: RouterTestContext["env"]
+  } = {
+    handler: undefined as unknown as RouterHandler,
+    doMock: undefined as unknown as RouterTestContext["doMock"],
+    rateLimitMock: undefined as unknown as RouterTestContext["rateLimitMock"],
+    env: undefined as unknown as RouterTestContext["env"],
+  }
+
+  beforeEach(async () => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    const context = createRouterTestContext()
+    state.doMock = context.doMock
+    state.rateLimitMock = context.rateLimitMock
+    state.env = context.env
+    state.handler = await loadRouter()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.clearAllMocks()
+    vi.resetModules()
+    state.doMock = undefined as unknown as RouterTestContext["doMock"]
+    state.rateLimitMock = undefined as unknown as RouterTestContext["rateLimitMock"]
+    state.env = undefined as unknown as RouterTestContext["env"]
+    state.handler = undefined as unknown as RouterHandler
+  })
+
+  return state
 }

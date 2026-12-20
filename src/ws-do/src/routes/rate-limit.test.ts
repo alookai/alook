@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { getRouterSharedMocks, useRouterSuite } from "../__mocks__/router-suite-helper"
+import { getRouterSharedMocks, useRouterSuite } from "./test-harness"
 import { resolveRateLimitShardName } from "../rate-limit-sharding"
 import { handleRateLimit } from "./rate-limit"
 
-const { loggerMocks, mockHashCredential, mockDoNameFromHash, mockGetActiveDoNamesForMachine } = getRouterSharedMocks()
+const { loggerMocks } = getRouterSharedMocks()
 
 describe("ws-do router", () => {
   const suite = useRouterSuite()
