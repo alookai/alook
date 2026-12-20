@@ -32,6 +32,7 @@ import {
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"
+import { scheduleAccountAttentionReconcile } from "../use-account-attention"
 
 export type CreateForumThreadArgs = {
   assertActive?: (() => void) & { signal: AbortSignal }
@@ -189,6 +190,7 @@ export function useUpdatePostTags() {
           if (matchesTarget
             && await completeCommunityPublication(queryClient, () => publishCommunityForumTags(queryClient, args.threadId, result.tags, { token, signal })) && previousArchived !== result.tags.includes(FORUM_ARCHIVE_TAG)) {
             await reconcileForumSidebarArchiveTag(queryClient, args.serverId, args.threadId, result.tags.includes(FORUM_ARCHIVE_TAG))
+            scheduleAccountAttentionReconcile(queryClient)
             assert()
           }
         }

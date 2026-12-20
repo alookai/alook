@@ -389,23 +389,34 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
     }
   });
 
-  it("includes archived unread forum openers in account attention while keeping archived child threads out of unread scopes", async () => {
+  // Superseded PR #2104: owner approved excluding archived forum posts from parent forum
+  // unread (active, passive, and opener mentions) so all-archived/empty forums never show a ghost dot.
+  it("excludes archived forum openers from active, passive, and mention-only forum unread and restores unread on unarchive", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
       sqlite.exec(`
         INSERT INTO user (id, name, email, discriminator) VALUES
           ('viewer', 'Viewer', 'viewer@archived-forum.test', '0001'),
-          ('alice', 'Alice', 'alice@archived-forum.test', '0002');
+          ('viewer_muted', 'Muted', 'muted@archived-forum.test', '0002'),
+          ('viewer_mentions', 'Mentions', 'mentions@archived-forum.test', '0003'),
+          ('alice', 'Alice', 'alice@archived-forum.test', '0004');
         INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
           ('srv_af', 'Archive Forum', '0001', 'alice', '2026-09-01T00:00:00Z');
         INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
           ('sm_af_v', 'srv_af', 'viewer', 'member', '2026-09-01T00:00:00Z'),
+          ('sm_af_vm', 'srv_af', 'viewer_muted', 'member', '2026-09-01T00:00:00Z'),
+          ('sm_af_vmen', 'srv_af', 'viewer_mentions', 'member', '2026-09-01T00:00:00Z'),
           ('sm_af_a', 'srv_af', 'alice', 'owner', '2026-09-01T00:00:00Z');
         INSERT INTO community_channel (id, server_id, name, type, archived, created_at) VALUES
           ('forum_af', 'srv_af', 'fixes', 'forum', 0, '2026-09-01T00:00:00Z');
+        INSERT INTO community_notification_setting (id, user_id, channel_id, level) VALUES
+          ('ns_af_muted', 'viewer_muted', 'forum_af', 'nothing'),
+          ('ns_af_mentions', 'viewer_mentions', 'forum_af', 'mentions');
         INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES
           ('op_active', 'alice', 'forum_af', 1, 'Active forum post', '2026-09-02T00:01:00Z'),
-          ('op_archived', 'alice', 'forum_af', 2, 'Archived forum post', '2026-09-02T00:02:00Z');
+          ('op_archived', 'alice', 'forum_af', 2, 'Archived forum post @Viewer#0001 @Mentions#0003', '2026-09-02T00:02:00Z');
+        INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES
+          ('tag_op_archived', 'op_archived', 'forum_af', 'archived');
         INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, archived, created_at, last_message_at) VALUES
           ('post_active', 'srv_af', 'Active forum post', 'thread', 'forum_af', 'op_active', 0, '2026-09-02T00:01:00Z', '2026-09-02T00:01:00Z'),
           ('post_archived', 'srv_af', 'Archived forum post', 'thread', 'forum_af', 'op_archived', 1, '2026-09-02T00:02:00Z', '2026-09-02T00:03:00Z');
@@ -413,34 +424,109 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
           ('cm_notify_arch', 'post_archived', 'viewer', 'notify', 'added', '2026-09-02T00:02:00Z');
         INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES
           ('reply_in_archived', 'alice', 'post_archived', 1, 'Reply before archive', '2026-09-02T00:03:00Z');
+        INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
+          ('men_arch_v', 'op_archived', 'viewer', 'mention', 0),
+          ('men_arch_vmen', 'op_archived', 'viewer_mentions', 'mention', 0);
       `);
 
-      const attention = await getAccountAttentionProjection(db, "viewer", 20);
-      expect(attention.scopes.map((scope) => scope.channelId)).toEqual(["forum_af"]);
-      const forumItems = attention.items.filter((item) => item.kind === "forum_post");
-      expect(forumItems.map((item) => ({
-        childChannelId: item.childChannelId,
-        messageId: item.messageId,
-        openerSeq: item.openerSeq,
-      }))).toEqual([
-        { childChannelId: "post_archived", messageId: "op_archived", openerSeq: 2 },
-        { childChannelId: "post_active", messageId: "op_active", openerSeq: 1 },
+      // Mixed active + archived: only the unarchived post surfaces; archived opener & its mention stay excluded.
+      const mixedActive = await getAccountAttentionProjection(db, "viewer", 20);
+      expect(mixedActive.scopes).toEqual([
+        expect.objectContaining({
+          channelId: "forum_af",
+          ordinaryUnread: true,
+          lastUnreadSeq: 1,
+          unreadCount: 1,
+          attentionCount: 0,
+        }),
       ]);
-      const includedById = new Map(attention.included.channels.map((ch) => [ch.id, ch]));
-      expect(includedById.get("post_archived")).toMatchObject({
-        id: "post_archived",
-        parentChannelId: "forum_af",
-        parentMessageId: "op_archived",
-        archived: true,
-        openerSeq: 2,
-        openerUnread: true,
+      expect(mixedActive.items.map((item) => item.id)).toEqual(["forum_post:post_active"]);
+
+      const mixedMuted = await getAccountAttentionProjection(db, "viewer_muted", 20);
+      expect(mixedMuted.scopes).toEqual([
+        expect.objectContaining({
+          channelId: "forum_af",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 1,
+          attentionCount: 0,
+        }),
+      ]);
+
+      const mixedMentions = await getAccountAttentionProjection(db, "viewer_mentions", 20);
+      expect(mixedMentions.scopes).toEqual([
+        expect.objectContaining({
+          channelId: "forum_af",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 1,
+          attentionCount: 0,
+        }),
+      ]);
+      expect(mixedMentions.items).toEqual([]);
+
+      // Mark the active post read (seq 1) so ONLY the archived post (seq 2) sits above lastReadSeq.
+      sqlite.exec(`
+        INSERT INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq) VALUES
+          ('rs_af_v', 'viewer', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1),
+          ('rs_af_vm', 'viewer_muted', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1),
+          ('rs_af_vmen', 'viewer_mentions', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1);
+      `);
+      for (const uid of ["viewer", "viewer_muted", "viewer_mentions"]) {
+        const onlyArchivedAhead = await getAccountAttentionProjection(db, uid, 20);
+        expect(onlyArchivedAhead.scopes).toEqual([]);
+        expect(onlyArchivedAhead.items).toEqual([]);
+      }
+
+      // Archive the remaining active post too (0 active posts, no read_state case for a fresh member).
+      sqlite.exec(`
+        DELETE FROM community_read_state WHERE channel_id = 'forum_af';
+        INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES
+          ('tag_op_active', 'op_active', 'forum_af', 'archived');
+        UPDATE community_channel SET archived = 1 WHERE id = 'post_active';
+      `);
+      for (const uid of ["viewer", "viewer_muted", "viewer_mentions"]) {
+        const allArchived = await getAccountAttentionProjection(db, uid, 20);
+        expect(allArchived.scopes).toEqual([]);
+        expect(allArchived.items).toEqual([]);
+      }
+
+      // Unarchiving post_archived restores active, passive, and direct-mention unread cleanly.
+      sqlite.exec(`
+        DELETE FROM community_message_tag WHERE message_id = 'op_archived' AND tag = 'archived';
+        UPDATE community_channel SET archived = 0 WHERE id = 'post_archived';
+      `);
+      const restoredActive = await getAccountAttentionProjection(db, "viewer", 20);
+      expect(restoredActive.scopes.find((s) => s.channelId === "forum_af")).toMatchObject({
+        channelId: "forum_af",
+        ordinaryUnread: true,
+        lastUnreadSeq: 2,
+        attentionCount: 1,
       });
-      expect(includedById.get("post_active")).toMatchObject({
-        id: "post_active",
-        archived: false,
-        openerSeq: 1,
-        openerUnread: true,
-      });
+      const restoredMuted = await getAccountAttentionProjection(db, "viewer_muted", 20);
+      expect(restoredMuted.scopes).toEqual([
+        expect.objectContaining({
+          channelId: "forum_af",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 2,
+          attentionCount: 0,
+        }),
+      ]);
+      const restoredMentions = await getAccountAttentionProjection(db, "viewer_mentions", 20);
+      expect(restoredMentions.scopes).toEqual([
+        expect.objectContaining({
+          channelId: "forum_af",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 2,
+          attentionCount: 1,
+        }),
+      ]);
+      expect(restoredMentions.items.map((item) => item.id).sort()).toEqual([
+        "forum_post:post_archived",
+        "mention:men_arch_vmen",
+      ]);
     } finally {
       sqlite.close();
     }

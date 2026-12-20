@@ -174,7 +174,7 @@ describe("listEligibleUnreadChannels", () => {
       expect.objectContaining({ childChannelId: "post-one", openerMessageId: "a-1", title: "  Full canonical title  ", openerUnread: false, openerSeq: 1 }),
     ]);
     sqlite.exec("UPDATE community_channel SET archived = 1 WHERE id = 'post-two'");
-    expect(await listUnreadForumOpeners(db, "viewer", ["channel-a"])).toEqual([{ forumChannelId: "channel-a", openerMessageId: "a-2", childChannelId: "post-two", title: "Fallback title", createdAt: "2026-01-03T00:00:00Z", openerSeq: 2 }]);
+    expect(await listUnreadForumOpeners(db, "viewer", ["channel-a"])).toEqual([]);
     expect(await listThreadOpenersByChildIds(db, "viewer", ["post-two"])).toEqual([]);
     sqlite.exec("UPDATE community_channel SET archived = 1 WHERE id = 'channel-a'");
     expect(await listUnreadForumOpeners(db, "viewer", ["channel-a"])).toEqual([]);

@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { currentCommunityEventFixture, forumFeedScenarioFixture, channelResourceFixture, categoryResourceFixture } from "@/test/community-resource-fixtures"
+import { attentionSnapshotScenarioFixture, currentCommunityEventFixture, forumFeedScenarioFixture, channelResourceFixture, categoryResourceFixture } from "@/test/community-resource-fixtures"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { act } from "@/test/react-dom-harness"
@@ -1090,6 +1090,182 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
 
     expect(removeSpy.mock.calls.some(([filters]) => filters?.predicate?.(query) || JSON.stringify(filters?.queryKey) === JSON.stringify(query.queryKey))).toBe(true)
     expect(capturedQueryClient.getQueryState(query.queryKey)).toBeUndefined()
+  })
+
+  it("reconciles account attention on forum post delete without READ_STATE_ADVANCED and clears parent forum unread dot", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    await seedKnownThread("srv_1", "forum_1", "forum", "post_1", "opener_1")
+    seedCommunityAttentionScope(capturedQueryClient, { channelId: "forum_1", serverId: "srv_1", seq: 1 })
+    const emptyAttention = attentionSnapshotScenarioFixture({
+      scopes: [],
+      items: [],
+      limit: 100,
+      truncated: false,
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+    }, "u_me")
+    getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
+      if (path === "/api/community/users/me/attention") return emptyAttention
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      return { messages: [], hasMore: false }
+    })
+    const tree = await mountCanonicalHook(() => useServerTreeProjection("srv_1"))
+    await vi.waitFor(() => {
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(true)
+    })
+    getCommunityApiFetchMock().mockClear()
+
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.delete",
+        serverId: "srv_1",
+        channelId: "post_1",
+        parentChannelId: "forum_1",
+        parentMessageId: "opener_1",
+      } satisfies CommunityChannelDelete))
+    })
+
+    await vi.waitFor(() => {
+      expect(
+        getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention"),
+      ).toHaveLength(1)
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
+    })
+  })
+})
+
+describe("useCommunityWs — forum archive/unarchive attention reconcile", () => {
+  it("reconciles attention on forum post archive and unarchive while skipping ordinary tag edits and read posts", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    await seedKnownThread("srv_1", "forum_1", "forum", "post_1", "opener_1")
+    seedCommunityAttentionScope(capturedQueryClient, { channelId: "forum_1", serverId: "srv_1", seq: 1 })
+    const emptyAttention = attentionSnapshotScenarioFixture({
+      scopes: [],
+      items: [],
+      limit: 100,
+      truncated: false,
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+    }, "u_me")
+    const restoredAttention = attentionSnapshotScenarioFixture({
+      scopes: [{
+        scopeId: "forum_1",
+        channelId: "forum_1",
+        serverId: "srv_1",
+        parentChannelId: null,
+        ordinaryUnread: true,
+        passiveUnread: true,
+        lastUnreadSeq: 1,
+        unreadCount: 1,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      }],
+      items: [],
+      limit: 100,
+      truncated: false,
+      included: {
+        servers: [{ id: "srv_1", name: "Server", discriminator: "0001" }],
+        channels: [{
+          id: "forum_1",
+          serverId: "srv_1",
+          name: "Parent",
+          type: "forum",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "u_other",
+          archived: false,
+          lastMessageAt: "2026-10-27T00:00:00.000Z",
+        }],
+        dms: [],
+        profiles: [],
+        messages: [],
+      },
+    }, "u_me")
+    let attentionResponse = emptyAttention
+    getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
+      if (path === "/api/community/users/me/attention") return attentionResponse
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      return { messages: [], hasMore: false }
+    })
+    const attentionCallCount = () =>
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention").length
+    const tree = await mountCanonicalHook(() => useServerTreeProjection("srv_1"))
+    await vi.waitFor(() => {
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(true)
+    })
+    getCommunityApiFetchMock().mockClear()
+
+    // Ordinary non-archive tag edit on an unarchived post must NOT fire attention reconcile.
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "forum_1",
+        channelId: "post_1",
+        changes: { tags: ["bug"], archived: false },
+      } satisfies CommunityChildChannelUpdate))
+    })
+    await Promise.resolve()
+    expect(attentionCallCount()).toBe(0)
+
+    // Archiving the unread forum post reconciles attention and clears the parent forum unread dot.
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "forum_1",
+        channelId: "post_1",
+        changes: { tags: ["bug", "archived"], archived: true },
+      } satisfies CommunityChildChannelUpdate))
+    })
+    await vi.waitFor(() => {
+      expect(attentionCallCount()).toBe(1)
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
+    })
+
+    // Unarchiving a previously archived post reconciles attention and restores the unread dot.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    attentionResponse = restoredAttention
+    getCommunityApiFetchMock().mockClear()
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "forum_1",
+        channelId: "post_1",
+        changes: { tags: ["bug"], archived: false },
+      } satisfies CommunityChildChannelUpdate))
+    })
+    await vi.waitFor(() => {
+      expect(attentionCallCount()).toBe(1)
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(true)
+    })
+
+    // Archiving via tags-only payload (no archived boolean) also reconciles when unread, then skips when already read.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    attentionResponse = emptyAttention
+    getCommunityApiFetchMock().mockClear()
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "forum_1",
+        channelId: "post_1",
+        changes: { tags: ["archived"] },
+      } satisfies CommunityChildChannelUpdate))
+    })
+    await vi.waitFor(() => {
+      expect(attentionCallCount()).toBe(1)
+      expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
+    })
+
+    // Re-archiving an already-read post (0 attention scopes/items) must NOT reconcile.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    getCommunityApiFetchMock().mockClear()
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "forum_1",
+        channelId: "post_1",
+        changes: { tags: ["archived"], archived: true },
+      } satisfies CommunityChildChannelUpdate))
+    })
+    await Promise.resolve()
+    expect(attentionCallCount()).toBe(0)
   })
 })
 

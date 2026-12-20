@@ -1,4 +1,5 @@
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
+import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { scheduleWarmForumFeedRefresh } from "@/hooks/community/use-forum-feed"
 import { patchCachedAdminChannel } from "@/hooks/community/use-server-admin-channels"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -21,7 +22,10 @@ import type {
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
+import {
+  getCanonicalCommunityAttentionScopes,
+  getCanonicalCommunityChannels,
+} from "@/lib/community-db/sync"
 import { runWorkPruneChannelHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import {
   grantForumSidebarChild,
@@ -130,6 +134,22 @@ export function handleChildChannelUpdate(
     const queryKey = communityKeys.conversationEntries(event.channelId)
     queryClient.removeQueries({ queryKey, type: "inactive" })
     projection.fence("forum-archive-transition", { queryKey, type: "active" })
+  }
+  const nextArchived = changes.archived ?? (
+    changes.tags !== undefined ? Boolean(changes.tags?.includes(FORUM_ARCHIVE_TAG)) : undefined
+  )
+  if (nextArchived === true) {
+    const hasRelevantAttention = getCanonicalCommunityAttentionScopes(queryClient).some(
+      (scope) =>
+        (scope.channelId === event.parentChannelId || scope.channelId === event.channelId)
+        && (scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0),
+    )
+    if (hasRelevantAttention) scheduleAccountAttentionReconcile(queryClient)
+  } else if (nextArchived === false) {
+    const existingChild = getCanonicalCommunityChannels(queryClient).find((row) => row.id === event.channelId)
+    if (existingChild?.archived || existingChild?.tags.includes(FORUM_ARCHIVE_TAG)) {
+      scheduleAccountAttentionReconcile(queryClient)
+    }
   }
 }
 

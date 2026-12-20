@@ -16,6 +16,7 @@ import {
   resolveEffectiveNotificationLevel,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
+import { archivedForumOpenerJoinCondition, archivedForumOpenerTag } from "./inbox-unread-helpers";
 
 const liveNonSystemMentionMessageConds = [
   isNull(communityMessage.deletedAt),
@@ -67,12 +68,17 @@ function buildUnreadMentionScopesQuery(
         eq(communityReadState.channelId, communityMessage.channelId),
       ),
     )
+    .leftJoin(
+      archivedForumOpenerTag,
+      archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id),
+    )
     .where(and(
       eq(communityMention.userId, userId),
       eq(communityMention.read, 0),
       eq(communityMessage.id, communityMention.messageId),
       ...liveNonSystemMentionMessageConds,
       eq(communityChannel.id, communityMessage.channelId),
+      isNull(archivedForumOpenerTag.messageId),
       gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
       channelScopePredicate,
     ))
@@ -162,10 +168,15 @@ export async function listUnreadMentions(
           eq(communityReadState.channelId, communityMessage.channelId),
         ),
       )
+      .leftJoin(
+        archivedForumOpenerTag,
+        archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id),
+      )
       .where(
         and(
           ...baseConditions,
           ...liveNonSystemMentionMessageConds,
+          isNull(archivedForumOpenerTag.messageId),
           gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
           ...extra,
           ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),

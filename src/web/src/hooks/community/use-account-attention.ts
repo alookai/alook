@@ -116,8 +116,8 @@ export function advanceAccountAttentionReadRevisionIfContiguous(
 }
 
 const accountAttentionQueryFn = (queryClient: QueryClient) => {
-  const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
   return async ({ signal, meta }: { signal?: AbortSignal; meta?: Record<string, unknown> } = {}) => {
+    const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
     if (!token) throw new DOMException("Attention owner retired", "AbortError")
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
     const requestToken = beginCommunityCommandRevision(queryClient, token)
