@@ -157,7 +157,13 @@ try {
   await stop(resumed);
   const captured = readFileSync(pids, "utf8").trim().split("\n").map(Number);
   assert.equal(captured.length, 2);
-  for (const pid of captured) assert.throws(() => process.kill(pid, 0));
+  for (const pid of captured) {
+    assert.ok(Number.isSafeInteger(pid) && pid > 1);
+    assert.throws(() => {
+      if (!Number.isSafeInteger(pid) || pid <= 1) return;
+      process.kill(pid, 0);
+    }, { code: "ESRCH" });
+  }
   assert.equal(releases, 2);
   console.log(JSON.stringify({
     node: process.version, abi: process.versions.modules, results, closed, releases,

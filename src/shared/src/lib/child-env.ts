@@ -12,6 +12,18 @@ function isScrubbedChildEnvKey(key: string): boolean {
   return SCRUBBED_EXACT.has(upper) || SCRUBBED_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
+export function readPathEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  let emptyFallback: string | undefined;
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== "PATH" || value === undefined) continue;
+    if (value.length > 0) return value;
+    emptyFallback = "";
+  }
+  return emptyFallback;
+}
+
 export function consumeEnvVarCaseInsensitive(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const upper = name.toUpperCase();
   let value: string | undefined;

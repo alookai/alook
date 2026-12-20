@@ -53,7 +53,7 @@ async function waitForApp(url, child) {
 }
 
 async function stopApp(child) {
-  if (child.exitCode !== null || !child.pid) return
+  if (child.exitCode !== null || !Number.isSafeInteger(child.pid) || child.pid <= 1) return
   const signalTarget = process.platform === "win32" ? child.pid : -child.pid
   try {
     process.kill(signalTarget, "SIGTERM")

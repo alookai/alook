@@ -1,14 +1,17 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { relative, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { scrubAgentSpawnEnv, scrubbedProbeEnv } from "../../../src/daemon/agent-driver/src/internal/probe"
 import { sanitizeChildEnv } from "../../../src/shared/src/lib/child-env"
+import { enclosingFn, propName, scriptKindFor, TEST_FILE_RE, toPosix, unwrap } from "./ast-scan-helpers"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src", "src/app/src"] as const
+const WINDOWS_PATH_GUARDED_ROOTS = ["src/daemon/src", "src/app/src"] as const
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
 const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv"])
+const DIRECT_PATH_READ_ALLOWLIST: Readonly<Record<string, string>> = {}
 const EXPLICIT_ALLOWLIST: Readonly<Record<string, string>> = {
   "src/daemon/src/cli/shell-environment.ts:readShellEnvironment:spawn:1":
     "shellEnvironmentCommand builds command.env from an explicit BASE_KEYS allowlist.",
@@ -17,33 +20,102 @@ const EXPLICIT_ALLOWLIST: Readonly<Record<string, string>> = {
   "src/daemon/agent-driver/src/internal/kill-tree.ts:spawnAgentProcess:spawn:2":
     "Sanctioned POSIX agent CLI launcher; scrubs opts.env / omitted fallback via scrubAgentSpawnEnv.",
 }
-const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 const SKIP_DIR_RE = /(?:^|\/)(?:__tests__|test|tests|testing)(?:\/|$)/
-const toPosix = (p: string) => p.split(sep).join("/")
 
-function listGuardedFiles(rootDir: string): string[] {
+function listGuardedFiles(rootDir: string, roots: readonly string[] = GUARDED_ROOTS): string[] {
   const out: string[] = []
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = resolve(dir, entry.name)
-      if (entry.isDirectory()) { if (!SKIP_DIR_RE.test(toPosix(relative(rootDir, full)))) walk(full); continue }
-      if (/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith(".d.ts") && !TEST_FILE_RE.test(entry.name)) out.push(full)
+      if (entry.isDirectory()) {
+        if (!SKIP_DIR_RE.test(toPosix(relative(rootDir, full)))) walk(full)
+        continue
+      }
+      if (/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith(".d.ts") && !TEST_FILE_RE.test(entry.name)) {
+        out.push(full)
+      }
     }
   }
-  for (const guarded of GUARDED_ROOTS) walk(resolve(rootDir, guarded))
+  for (const guarded of roots) walk(resolve(rootDir, guarded))
   return out.sort()
 }
 
-function unwrap(expr: ts.Expression): ts.Expression {
-  let cur = expr
-  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isNonNullExpression(cur) || ts.isTypeAssertionExpression(cur)) cur = cur.expression
-  return cur
+function isWriteOrDeleteTarget(node: ts.Node): boolean {
+  let cur: ts.Node = node
+  while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent))) {
+    cur = cur.parent
+  }
+  return Boolean(
+    cur.parent && (
+      ts.isDeleteExpression(cur.parent)
+      || (ts.isBinaryExpression(cur.parent) && cur.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && cur.parent.left === cur)
+    ),
+  )
 }
 
-function propName(name: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text
-  if (ts.isComputedPropertyName(name) && ts.isStringLiteral(name.expression)) return name.expression.text
+function isAssignmentDestructuringTarget(node: ts.Node): boolean {
+  let cur: ts.Node = node
+  while (cur.parent) {
+    const p = cur.parent
+    if (ts.isObjectLiteralExpression(p) || ts.isArrayLiteralExpression(p) || ts.isPropertyAssignment(p)
+      || ts.isShorthandPropertyAssignment(p) || ts.isSpreadAssignment(p) || ts.isParenthesizedExpression(p)) {
+      cur = p
+      continue
+    }
+    return ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.left === cur
+  }
+  return false
+}
+
+function isDirectPathReadNode(node: ts.Node): string | undefined {
+  for (let cur: ts.Node | undefined = node; cur; cur = cur.parent) {
+    if (ts.isTypeNode(cur) || ts.isTypeElement(cur) || ts.isTypeAliasDeclaration(cur) || ts.isInterfaceDeclaration(cur)) return undefined
+  }
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "PATH") return isWriteOrDeleteTarget(node) ? undefined : ".PATH"
+  if (ts.isElementAccessExpression(node) && node.argumentExpression) {
+    const arg = unwrap(node.argumentExpression)
+    if ((ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) && arg.text === "PATH") {
+      return isWriteOrDeleteTarget(node) ? undefined : '["PATH"]'
+    }
+  }
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const key = node.propertyName ? propName(node.propertyName) : (ts.isIdentifier(node.name) ? node.name.text : undefined)
+    if (key === "PATH") return "{ PATH }"
+  }
+  if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && propName(node.name) === "PATH" && isAssignmentDestructuringTarget(node)) {
+    return "{ PATH }"
+  }
   return undefined
+}
+
+function scanDirectPathEnvReads(
+  files: ReadonlyArray<{ file: string; source: string }>,
+  allowlist: Readonly<Record<string, string>> = DIRECT_PATH_READ_ALLOWLIST,
+) {
+  const violations: string[] = []
+  const matched = new Set<string>()
+  for (const { file, source } of files) {
+    if (!source.includes("PATH")) continue
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+    const ordinals = new Map<string, number>()
+    const visit = (node: ts.Node) => {
+      const form = isDirectPathReadNode(node)
+      if (form) {
+        const scope = `${file}:${enclosingFn(node)}`
+        const ord = (ordinals.get(scope) ?? 0) + 1
+        ordinals.set(scope, ord)
+        const key = `${scope}:${ord}`
+        if (Object.hasOwn(allowlist, key)) matched.add(key)
+        else {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          violations.push(`${file}:${line} (${key}) reads ${form} directly; use readPathEnv()`)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  return { scannedFiles: files.length, violations, staleAllowlist: Object.keys(allowlist).filter((k) => !matched.has(k)).sort() }
 }
 
 function isChildProcessModuleLoad(expr: ts.Expression): boolean {
@@ -53,18 +125,6 @@ function isChildProcessModuleLoad(expr: ts.Expression): boolean {
   const mod = u.arguments[0]!.text
   if (mod !== "child_process" && mod !== "node:child_process") return false
   return u.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(u.expression) && u.expression.text === "require")
-}
-
-function enclosingFn(node: ts.Node): string {
-  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-    if (ts.isFunctionDeclaration(cur) && cur.name) return cur.name.text
-    if (ts.isMethodDeclaration(cur) && cur.name) return propName(cur.name) ?? "<method>"
-    if ((ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) && cur.parent) {
-      if (ts.isVariableDeclaration(cur.parent) && ts.isIdentifier(cur.parent.name)) return cur.parent.name.text
-      if (ts.isPropertyAssignment(cur.parent)) return propName(cur.parent.name) ?? "<property>"
-    }
-  }
-  return "<module>"
 }
 
 function findScopedBinding(fromNode: ts.Node, name: string): { expr?: ts.Expression; childMethod?: string } | undefined {
@@ -284,5 +344,60 @@ describe("subprocess env hygiene static CI contract", () => {
     for (const k of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_PROXY_CONFIG", "alook_proxy_config", "ALOOK_LOCAL_BRIDGE_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "ALOOK_PAGE_SERVICE_KEY", "npm_config_package"]) {
       expect(agent).not.toHaveProperty(k)
     }
+  })
+
+  it("forbids direct .PATH and [\"PATH\"] reads in daemon and app production code for Windows case-insensitivity", () => {
+    const files = listGuardedFiles(REPO_ROOT, WINDOWS_PATH_GUARDED_ROOTS).map((abs) => ({
+      file: toPosix(relative(REPO_ROOT, abs)),
+      source: readFileSync(abs, "utf8"),
+    }))
+    const report = scanDirectPathEnvReads(files)
+    expect(report.scannedFiles).toBeGreaterThan(30)
+    expect(report.violations).toEqual([])
+    expect(report.staleAllowlist).toEqual([])
+  })
+
+  it("rejects direct .PATH, [\"PATH\"], ['PATH'], template, and destructuring PATH reads while allowing readPathEnv, writes, and deletes", () => {
+    const report = scanDirectPathEnvReads([{
+      file: "src/daemon/src/bad-path.ts",
+      source: [
+        "export function leaky(env: NodeJS.ProcessEnv) {",
+        "  const a = process.env.PATH;",
+        "  const b = env.PATH;",
+        "  const c = env?.PATH;",
+        '  const d = env["PATH"];',
+        "  const e = env['PATH'];",
+        "  const f = env[`PATH`];",
+        "  const { PATH } = env;",
+        "  const { PATH: aliased } = process.env;",
+        "  let assigned: string | undefined;",
+        "  ({ PATH: assigned } = env);",
+        "  return [a, b, c, d, e, f, PATH, aliased, assigned];",
+        "}",
+        "export function clean(env: NodeJS.ProcessEnv, readPathEnv: (e: NodeJS.ProcessEnv) => string | undefined) {",
+        '  type PathVal = NodeJS.ProcessEnv["PATH"];',
+        "  const baseline: NodeJS.ProcessEnv = { PATH: readPathEnv(env) };",
+        '  baseline.PATH = "/usr/bin";',
+        '  baseline["PATH"] = "/usr/bin";',
+        "  delete baseline.PATH;",
+        '  delete baseline["PATH"];',
+        "  const val: PathVal = readPathEnv(baseline);",
+        "  return val;",
+        "}",
+      ].join("\n"),
+    }], { "src/daemon/src/stale.ts:oldFn:1": "obsolete" })
+
+    expect(report.violations).toEqual([
+      "src/daemon/src/bad-path.ts:2 (src/daemon/src/bad-path.ts:leaky:1) reads .PATH directly; use readPathEnv()",
+      "src/daemon/src/bad-path.ts:3 (src/daemon/src/bad-path.ts:leaky:2) reads .PATH directly; use readPathEnv()",
+      "src/daemon/src/bad-path.ts:4 (src/daemon/src/bad-path.ts:leaky:3) reads .PATH directly; use readPathEnv()",
+      'src/daemon/src/bad-path.ts:5 (src/daemon/src/bad-path.ts:leaky:4) reads ["PATH"] directly; use readPathEnv()',
+      'src/daemon/src/bad-path.ts:6 (src/daemon/src/bad-path.ts:leaky:5) reads ["PATH"] directly; use readPathEnv()',
+      'src/daemon/src/bad-path.ts:7 (src/daemon/src/bad-path.ts:leaky:6) reads ["PATH"] directly; use readPathEnv()',
+      "src/daemon/src/bad-path.ts:8 (src/daemon/src/bad-path.ts:leaky:7) reads { PATH } directly; use readPathEnv()",
+      "src/daemon/src/bad-path.ts:9 (src/daemon/src/bad-path.ts:leaky:8) reads { PATH } directly; use readPathEnv()",
+      "src/daemon/src/bad-path.ts:11 (src/daemon/src/bad-path.ts:leaky:9) reads { PATH } directly; use readPathEnv()",
+    ])
+    expect(report.staleAllowlist).toEqual(["src/daemon/src/stale.ts:oldFn:1"])
   })
 })

@@ -1,11 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { scriptKindFor } from "./ast-scan-helpers"
 import {
   countSourceLines,
   isGuardedProductionSourceFile,
   MAX_PRODUCTION_FILE_LINES,
+  scanProductionFileLineCounts,
   type FileLineLimitRatchet,
   validateFileLineLimits,
 } from "./file-line-limit-contract"
@@ -168,5 +171,89 @@ describe("production file line-limit ratchet contract", () => {
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true })
     }
+  })
+})
+
+const STRICT_MULTILINE_BLOCK_ROOTS = [
+  "src/api/", "src/shared/", "src/db-query-check/", "src/ui-perf-check/",
+  "src/desktop/", "src/ws-do/", "src/queue-worker/", "src/page-host/", "src/app/",
+] as const
+
+function findSameLineMultiStatements(
+  file: string,
+  source: string,
+  mode: "all" | "multiline-blocks" | "top-level" = "all",
+): string[] {
+  if (!source.includes(";")) return []
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+  const violations: string[] = []
+  const check = (container: ts.Node, statements: ts.NodeArray<ts.Statement>, isCase: boolean) => {
+    const isTop = ts.isSourceFile(container) || ts.isModuleBlock(container)
+    if (mode === "top-level" && !isTop) return
+    if (mode === "multiline-blocks" && (isCase || (!isTop
+      && sf.getLineAndCharacterOfPosition(container.getStart(sf)).line === sf.getLineAndCharacterOfPosition(container.getEnd()).line))) return
+    const byLine = new Map<number, ts.Statement[]>()
+    for (const stmt of statements) {
+      if (ts.isEmptyStatement(stmt)) continue
+      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+      byLine.set(line, [...(byLine.get(line) ?? []), stmt])
+    }
+    for (const [line, list] of byLine) {
+      if (list.length < 2) continue
+      const last = list[list.length - 1]!
+      if (isCase && list.length === 2 && (ts.isBreakStatement(last) || ts.isReturnStatement(last)
+        || ts.isContinueStatement(last) || ts.isThrowStatement(last))) continue
+      violations.push(`${file}:${line} packs ${list.length} sibling statements on one line`)
+    }
+  }
+  const visit = (node: ts.Node) => {
+    if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)) check(node, node.statements, false)
+    else if (ts.isCaseClause(node) || ts.isDefaultClause(node)) check(node, node.statements, true)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return violations
+}
+
+describe("AST same-line multi-statement packing contract", () => {
+  it("forbids top-level multi-statement packing repo-wide and multiline-block packing across strict backend/CLI/shared roots", () => {
+    const files = [...scanProductionFileLineCounts(root).keys()]
+    const violations = files.flatMap((file) => findSameLineMultiStatements(
+      file,
+      readFileSync(resolve(root, file), "utf8"),
+      STRICT_MULTILINE_BLOCK_ROOTS.some((prefix) => file.startsWith(prefix)) ? "multiline-blocks" : "top-level",
+    ))
+    expect(files.length).toBeGreaterThan(2000)
+    expect(violations).toEqual([])
+  })
+
+  it("catches packed statements including JSX expressions while allowing JSX text, templates, comments, TS types, for-loops, and switch cases", () => {
+    const packed = [
+      "const a = 1; const b = 2;",
+      "export function Demo() {",
+      "  const x = 1; const y = 2;",
+      "  return <div>{(() => { a(); b(); })()}</div>;",
+      "}",
+    ].join("\n")
+    expect(findSameLineMultiStatements("src/web/src/packed.tsx", packed, "all")).toEqual([
+      "src/web/src/packed.tsx:1 packs 2 sibling statements on one line",
+      "src/web/src/packed.tsx:3 packs 2 sibling statements on one line",
+      "src/web/src/packed.tsx:4 packs 2 sibling statements on one line",
+    ])
+
+    const clean = [
+      'type Headers = { "content-type": string; "x-id": string };',
+      "type Repo = { get<T>(id: string): T; set<T>(id: string, v: T): void };",
+      "/* block comment without leading stars\n   font-size: 14px; color: red;\n*/",
+      "const css = `\n  font-size: 14px; color: red;\n  <p>Terms &amp; Privacy</p>\n`;",
+      "export function Clean(kind: string, n: number) {",
+      "  let total = 0;",
+      "  for (let i = 0; i < n; i++) total += i;",
+      "  try { total += 1; } catch {}",
+      '  switch (kind) { case "a": total += 1; break; default: return null; }',
+      "  return <p>Press Enter to send; Shift+Enter for newline &amp; more.</p>;",
+      "}",
+    ].join("\n")
+    expect(findSameLineMultiStatements("src/web/src/clean.tsx", clean, "all")).toEqual([])
   })
 })

@@ -72,8 +72,12 @@ export function statusFilePathById(baseDir: string, id: string): string {
   return path.join(daemonDirById(baseDir, id), "status.json");
 }
 
+export function isValidExternalPid(pid: unknown): pid is number {
+  return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
+}
+
 export function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (!isValidExternalPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -110,7 +114,7 @@ export interface DaemonReplacementLock {
 function parsePidFileContent(raw: string): DaemonPidFile | null {
   try {
     const content = JSON.parse(raw);
-    if (!Number.isInteger(content.pid) || content.pid <= 0) return null;
+    if (!isValidExternalPid(content.pid)) return null;
     if (
       typeof content.machineId === "string" &&
       typeof content.startedAt === "string" &&
@@ -191,7 +195,7 @@ function malformedPidHint(raw: string): number | null {
   const match = raw.match(/"pid"\s*:\s*(\d+)/);
   if (!match) return null;
   const pid = Number(match[1]);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  return isValidExternalPid(pid) ? pid : null;
 }
 
 function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error): void {
@@ -244,8 +248,7 @@ function readReplacementLock(filePath: string): DaemonReplacementLock | null {
     fs.chmodSync(filePath, 0o600);
     const content = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<DaemonReplacementLock>;
     if (
-      !Number.isInteger(content.pid)
-      || (content.pid ?? 0) <= 0
+      !isValidExternalPid(content.pid)
       || typeof content.machineId !== "string"
       || typeof content.startedAt !== "string"
       || typeof content.ownerToken !== "string"
@@ -429,6 +432,7 @@ export function reconcileLegacyMachineKeyOwnership(baseDir: string, machineKey: 
  * only HOW the daemon is addressed changed (its list id, not a machine key).
  */
 export async function stopExactPid(pid: number): Promise<void> {
+  if (!isValidExternalPid(pid)) throw new Error("invalid daemon pid");
   try {
     process.kill(pid, "SIGTERM");
   } catch (error) {
@@ -448,7 +452,7 @@ export async function stopExactPid(pid: number): Promise<void> {
 }
 
 export async function stopExactDaemonPid(pid: number): Promise<void> {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error("invalid daemon pid");
+  if (!isValidExternalPid(pid)) throw new Error("invalid daemon pid");
   await stopExactPid(pid);
 }
 

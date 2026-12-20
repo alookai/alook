@@ -11,6 +11,7 @@ import {
   formatHygieneReport,
   isAllowlistedCjkPath,
   isBodyTemplateExemptAuthor,
+  isNonGeneratedProductionCodeFile,
   isSkippedDiffFile,
   validateDiff,
   validatePrBody,
@@ -575,10 +576,15 @@ describe("CLI and report formatting", () => {
   })
 })
 
-function fileDiff(file: string, lines: string[], { deleted = false, hunk = "@@ -1,0 +1,1 @@" } = {}) {
+function fileDiff(
+  file: string,
+  lines: string[],
+  { deleted = false, isNew = false, hunk = "@@ -1,0 +1,1 @@" } = {},
+) {
   return [
     `diff --git a/${file} b/${file}`,
-    `--- a/${file}`,
+    ...(isNew ? ["new file mode 100644"] : []),
+    isNew ? "--- /dev/null" : `--- a/${file}`,
     deleted ? "+++ /dev/null" : `+++ b/${file}`,
     hunk,
     ...lines,
@@ -938,5 +944,82 @@ describe("exemption-growth gate", () => {
         (v) => v.rule,
       ),
     ).toEqual(["exemption-growth"])
+  })
+})
+
+describe("step-0-reuse gate", () => {
+  const title = "feat(daemon): add reuse-checked feature"
+  const BODY_WITH_REUSE = `${VALID_BODY}\n\n## Step-0 Reuse\n- Reused \`src/shared/src/lib/child-env.ts\` helpers.\n`
+  const addedLines = (count: number, prefix = "export const n") =>
+    Array.from({ length: count }, (_, i) => `+${prefix}${i} = ${i}`)
+  const rulesFor = (diff: string, body = VALID_BODY) =>
+    validatePrHygiene({ title, body, diff }).map((v) => v.rule)
+
+  it("classifies non-generated production code files aligned with file-line-limit-contract", () => {
+    for (const prod of [
+      "src/api/src/routes/foo.ts",
+      "scripts/ci/runners/check-pr-hygiene.mjs",
+      "src/desktop/src-tauri/src/guard.rs",
+      "src/web/src/app/api/community/bots/[id]/webhooks/[webhookId]/test/route.ts",
+    ]) {
+      expect(isNonGeneratedProductionCodeFile(prod), prod).toBe(true)
+    }
+    for (const nonProd of [
+      "src/api/src/routes/foo.test.ts",
+      "src/web/src/test/e2e-ui/01-auth.spec.ts",
+      "src/daemon/agent-driver/test/helper.ts",
+      "src/web/blog/src/test/helper.ts",
+      "src/web/src/components/button.stories.tsx",
+      "src/benchmark/src/runner.mjs",
+      "src/web/out/index.js",
+      "src/web/.turbo/cache.js",
+      "src/web/.wrangler/worker.js",
+      "src/desktop/src-tauri/gen/android/Foo.kt",
+      "src/web/public/sw.js",
+      "src/shared/src/types.d.ts",
+      "docs/guide.md",
+      "pnpm-lock.yaml",
+    ]) {
+      expect(isNonGeneratedProductionCodeFile(nonProd), nonProd).toBe(false)
+    }
+  })
+
+  it("requires ## Step-0 Reuse when net production LOC > 500 and passes at <= 500 or when provided", () => {
+    const net500 = [
+      fileDiff("src/api/src/a.ts", addedLines(250), { hunk: "@@ -1,0 +1,250 @@" }),
+      fileDiff("src/api/src/b.ts", addedLines(250), { hunk: "@@ -1,0 +1,250 @@" }),
+    ].join("\n")
+    expect(rulesFor(net500)).toEqual([])
+
+    const net501 = [
+      fileDiff("src/api/src/a.ts", addedLines(251), { hunk: "@@ -1,0 +1,251 @@" }),
+      fileDiff("src/api/src/b.ts", addedLines(250), { hunk: "@@ -1,0 +1,250 @@" }),
+    ].join("\n")
+    expect(rulesFor(net501)).toEqual(["step-0-reuse"])
+    expect(rulesFor(net501, `${VALID_BODY}\n\n## Step-0 Reuse\nTBD\n`)).toEqual(["step-0-reuse"])
+    expect(rulesFor(net501, BODY_WITH_REUSE)).toEqual([])
+
+    const netWithDeletes = fileDiff(
+      "src/api/src/a.ts",
+      [...Array.from({ length: 10 }, (_, i) => `-export const old${i} = ${i}`), ...addedLines(510)],
+      { hunk: "@@ -1,10 +1,510 @@" },
+    )
+    expect(rulesFor(netWithDeletes)).toEqual([])
+  })
+
+  it("requires ## Step-0 Reuse when a new non-generated prod file exceeds 200 lines and ignores tests/generated files", () => {
+    expect(rulesFor(fileDiff("src/daemon/src/mod.ts", addedLines(200), { isNew: true, hunk: "@@ -0,0 +1,200 @@" }))).toEqual([])
+
+    const new201 = fileDiff("src/daemon/src/mod.ts", addedLines(201), { isNew: true, hunk: "@@ -0,0 +1,201 @@" })
+    const missing = validatePrHygiene({ title, body: VALID_BODY, diff: new201 })
+    expect(missing.map((v) => v.rule)).toEqual(["step-0-reuse"])
+    expect(missing[0]?.message).toContain("src/daemon/src/mod.ts (201 lines)")
+    expect(rulesFor(new201, BODY_WITH_REUSE)).toEqual([])
+
+    const ignored = [
+      fileDiff("src/daemon/src/mod.test.ts", addedLines(250), { isNew: true, hunk: "@@ -0,0 +1,250 @@" }),
+      fileDiff("src/desktop/src-tauri/gen/mod.ts", addedLines(250), { isNew: true, hunk: "@@ -0,0 +1,250 @@" }),
+    ].join("\n")
+    expect(rulesFor(ignored)).toEqual([])
   })
 })

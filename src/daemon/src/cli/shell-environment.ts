@@ -2,7 +2,7 @@ import windowsShellEnvironment from "./windows-shell-environment.json";
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { userInfo } from "node:os";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
 const MARKER = "__ALOOK_ENV_V1__";
 const MAX_BYTES = 1024 * 1024;
@@ -44,8 +44,14 @@ export function parseShellEnvironment(stdout: Buffer, platform: NodeJS.Platform)
     result[platform === "win32" ? key.toUpperCase() : key] = value;
   }
   const pathApi = platform === "win32" ? path.win32 : path.posix;
-  if (!result.PATH || !result[platform === "win32" ? "USERPROFILE" : "HOME"]
-    || result.PATH.split(pathApi.delimiter).some((entry) => !pathApi.isAbsolute(entry.replace(/^"(.*)"$/, "$1")))) throw new Error("environment_unavailable");
+  const pathValue = readPathEnv(result);
+  if (
+    !pathValue
+    || !result[platform === "win32" ? "USERPROFILE" : "HOME"]
+    || pathValue.split(pathApi.delimiter).some((entry) => !pathApi.isAbsolute(entry.replace(/^"(.*)"$/, "$1")))
+  ) {
+    throw new Error("environment_unavailable");
+  }
   return result;
 }
 
@@ -60,12 +66,13 @@ export async function readShellEnvironment(options: { env?: NodeJS.ProcessEnv; p
     const fail = (cause: "timeout" | "output_limit"): void => {
       if (failure) return;
       failure = cause;
-      if (child.pid) {
+      if (Number.isSafeInteger(child.pid) && (child.pid ?? 0) > 1) {
+        const pid = child.pid!;
         if (platform === "win32") {
-          const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", env: sanitizeChildEnv(process.env) });
+          const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", env: sanitizeChildEnv(process.env) });
           killer.on("error", () => child.kill());
         } else {
-          try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+          try { process.kill(-pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
         }
       }
     };

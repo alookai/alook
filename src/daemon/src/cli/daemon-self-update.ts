@@ -13,7 +13,7 @@ import {
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "../daemon/system-proxy.js";
 import type { Logger } from "../logger.js";
-import { daemonDirById, pidfilePathById, readPidFile } from "./daemon-state.js";
+import { daemonDirById, isValidExternalPid, pidfilePathById, readPidFile } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 
@@ -235,8 +235,7 @@ export function readIntent(baseDir: string, machineId: string): DaemonUpdateInte
     value.schemaVersion !== UPDATE_INTENT_SCHEMA_VERSION
     || typeof value.requestId !== "string"
     || !REQUEST_ID_PATTERN.test(value.requestId)
-    || !Number.isInteger(value.pid)
-    || (value.pid ?? 0) <= 0
+    || !isValidExternalPid(value.pid)
     || typeof value.machineId !== "string"
     || typeof value.startedAt !== "string"
     || typeof value.ownerToken !== "string"
@@ -529,7 +528,7 @@ function signalHelperProcess(
   spawnProcess: typeof spawn,
 ): void {
   if (platform === "win32") {
-    if (typeof child.pid === "number" && child.pid > 0) {
+    if (isValidExternalPid(child.pid)) {
       try {
         const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
           env: sanitizeChildEnv(process.env),
@@ -548,7 +547,7 @@ function signalHelperProcess(
     return;
   }
   try {
-    if (typeof child.pid === "number" && child.pid > 0) {
+    if (isValidExternalPid(child.pid)) {
       process.kill(-child.pid, signal);
       return;
     }

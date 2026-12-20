@@ -118,4 +118,36 @@ describe("UI E2E service lifecycle", () => {
     expect(restores).toBe(1)
     expect(stopped).toMatchObject({ status: "stopped", restorePending: false })
   })
+
+  it("ignores invalid and pid <= 1 entries without invoking terminate", async () => {
+    const signals: string[] = []
+    const invalidPids = [-1, 0, 1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]
+    const state: ServiceLifecycleState = {
+      status: "healthy",
+      restorePending: false,
+      services: invalidPids.map((pid, idx) => ({
+        name: `bad-${idx}`,
+        pid,
+        startedAt: new Date(0).toISOString(),
+        healthUrl: "http://localhost:3000/api/health",
+        expectedStatus: 200,
+        expectedBody: { status: "ok" as const },
+        logPath: "/tmp/bad.log",
+        internalLogDirectory: "/tmp/bad-wrangler",
+      })),
+      health: {},
+    }
+
+    const stopped = await cleanupLifecycle(state, {
+      terminate: (pid, signal) => signals.push(`${pid}:${signal}`),
+      waitForStop: async (pids) => {
+        expect(pids).toEqual([])
+        return true
+      },
+      restore: () => {},
+    })
+
+    expect(signals).toEqual([])
+    expect(stopped.status).toBe("stopped")
+  })
 })

@@ -22,7 +22,7 @@ import {
   type WorkTurnTerminalStatus,
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { toAgentBackendSelection } from "../runtime-config.js";
 import type { TurnStreamBridge } from "./turn-bridge.js";
 import type { SubagentTracker } from "./turn-telemetry.js";
@@ -131,7 +131,10 @@ export function createWorkDriverHost(channelId: string, cli?: WorkThreadCliCrede
           environmentLayers: {
             base: baseEnv, hostStatic: {}, identityProtected: {}, runtimeProtected: {},
             platformProtected: { ...(cli.agentCliPath ? { ALOOK_CLI: cli.agentCliPath } : {}), ALOOK_WORK_THREAD_ID: channelId },
-            networkProtected: { NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","), PATH: process.env.PATH },
+            networkProtected: {
+              NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","),
+              PATH: readPathEnv(process.env),
+            },
             credentialSensitive: { ALOOK_PROXY_URL: cli.proxyUrl, ALOOK_PROXY_TOKEN_FILE: reg.voucherFile },
           },
           async release() { cli.broker.revoke(reg.voucher); },
