@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
+  formatSessionModelLabel,
   hasKnownProviderLogo,
   modelLogoProvider,
   resolveKnownRuntimeLogoProvider,
+  resolveTaskModelDisplay,
 } from "./model-logo-provider"
 
 describe("model-logo-provider", () => {
@@ -49,5 +51,63 @@ describe("model-logo-provider", () => {
     expect(resolveKnownRuntimeLogoProvider("   ")).toBeNull()
     expect(resolveKnownRuntimeLogoProvider(null)).toBeNull()
     expect(resolveKnownRuntimeLogoProvider(undefined)).toBeNull()
+  })
+
+  it("formats compact session model labels by stripping runtime prefix and snapshot date suffixes with runtimeLabel fallback", () => {
+    expect(formatSessionModelLabel("claude", "claude-opus-4-6")).toBe("opus-4-6")
+    expect(formatSessionModelLabel("claude", "claude-sonnet-4-5-20250929")).toBe("sonnet-4-5")
+    expect(formatSessionModelLabel(" CLAUDE ", "claude-haiku-4-5-20251001")).toBe("haiku-4-5")
+    expect(formatSessionModelLabel("codex-cli", "gpt-5.4")).toBe("gpt-5.4")
+    expect(formatSessionModelLabel("agy", "gemini-4-neon")).toBe("gemini-4-neon")
+    expect(formatSessionModelLabel("agy", "Gemini Neon (High)")).toBe("Gemini Neon (High)")
+    expect(formatSessionModelLabel("claude", null)).toBe("Claude")
+    expect(formatSessionModelLabel("agy", "   ")).toBe("Antigravity CLI")
+    expect(formatSessionModelLabel(null, "-20250929")).toBe("-20250929")
+    expect(formatSessionModelLabel(null, null)).toBeNull()
+  })
+
+  it("resolves parallel task display with strict task.backend precedence, legacy model fallback, and parent fallback", () => {
+    expect(
+      resolveTaskModelDisplay({ backend: "claude", model: "claude-sonnet-4-5-20250929" }, "agy", "gemini-4-neon"),
+    ).toEqual({
+      modelProvider: "claude",
+      displayModelLabel: "sonnet-4-5",
+      modelTitle: "claude-sonnet-4-5-20250929",
+    })
+    expect(
+      resolveTaskModelDisplay({ backend: "agy", model: "claude-sonnet-4-5-20250929" }, "agy", "gemini-4-neon"),
+    ).toEqual({
+      modelProvider: "agy",
+      displayModelLabel: "claude-sonnet-4-5",
+      modelTitle: "claude-sonnet-4-5-20250929",
+    })
+    expect(
+      resolveTaskModelDisplay({ backend: null, model: "claude-sonnet-4-5-20250929" }, "agy", "gemini-4-neon"),
+    ).toEqual({
+      modelProvider: "claude",
+      displayModelLabel: "sonnet-4-5",
+      modelTitle: "claude-sonnet-4-5-20250929",
+    })
+    expect(
+      resolveTaskModelDisplay({ backend: "claude", model: null }, "agy", "gemini-4-neon"),
+    ).toEqual({
+      modelProvider: "claude",
+      displayModelLabel: "Claude",
+      modelTitle: "Claude",
+    })
+    expect(
+      resolveTaskModelDisplay({ backend: null, model: null }, "agy", "gemini-4-neon"),
+    ).toEqual({
+      modelProvider: "agy",
+      displayModelLabel: "gemini-4-neon",
+      modelTitle: "gemini-4-neon",
+    })
+    expect(
+      resolveTaskModelDisplay({ backend: null, model: null }, null, null),
+    ).toEqual({
+      modelProvider: null,
+      displayModelLabel: null,
+      modelTitle: undefined,
+    })
   })
 })

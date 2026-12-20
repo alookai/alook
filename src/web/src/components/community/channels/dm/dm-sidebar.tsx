@@ -15,7 +15,7 @@ import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { BotWorkingBadgeView } from "../../social/bot-working-badge"
 import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
-import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { useBotWorkingBadgeState, useCachedOwnedBotModelMeta } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -191,11 +191,15 @@ const DmSidebarRow = memo(function DmSidebarRow({
     </div>
   )
 
+  const botModelMeta = useCachedOwnedBotModelMeta(isTasksExpanded ? dm.userId : null, botBadgeState.botRuntime)
+
   const tasksFolder = canExpandTasks && dm.userId ? (
     <DmSidebarBotTasksFolder
       botId={dm.userId}
       tasks={botBadgeState.tasks}
       expanded={isTasksExpanded}
+      fallbackModelProvider={botModelMeta.modelProvider}
+      fallbackModelLabel={botModelMeta.modelLabel}
     />
   ) : null
 

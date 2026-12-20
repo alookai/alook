@@ -53,15 +53,10 @@ async function assertPopoverBotTasksAlignment() {
   const popover = document.querySelector<HTMLElement>(`[data-testid="${tid.serverRailActiveSessionsPopover}"]`)
   const rightAxisEls = [
     popover?.querySelector<HTMLElement>('[data-slot="active-sessions-close"]'),
-    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"]'),
-    popover?.querySelector<SVGElement>('[data-slot="active-sessions-bot-row"] [data-slot="active-sessions-model-icon"] svg'),
-    popover?.querySelector<HTMLElement>('[data-slot="dm-bot-task-model-icon"]'),
-    popover?.querySelector<SVGElement>('[data-slot="dm-bot-task-model-icon"] svg'),
+    popover?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-toggle"]'),
     popover?.querySelector<HTMLElement>('[data-slot="active-sessions-project-count"]'),
-    popover?.querySelector<HTMLElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"]'),
-    popover?.querySelector<SVGElement>('[data-slot="active-sessions-thread-row"] [data-slot="active-sessions-model-icon"] svg'),
-  ].filter((el): el is HTMLElement | SVGElement => Boolean(el))
-  await expect(rightAxisEls.length).toBeGreaterThanOrEqual(7)
+  ].filter((el): el is HTMLElement => Boolean(el))
+  await expect(rightAxisEls.length).toBeGreaterThanOrEqual(2)
   const centers = rightAxisEls.map((el) => {
     const r = el.getBoundingClientRect()
     return r.left + r.width / 2
@@ -73,16 +68,16 @@ const STORY_NOW_MS = Date.parse("2026-12-15T12:58:00.000Z")
 const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOString()
 
 const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 9,
-  tier: "astral",
+  total: 6,
+  tier: "charged",
   botGroups: [
     {
       botId: "bot-alli",
       name: "Alli",
       avatar: "avatar:beam:Alli",
       isWorking: true,
-      modelProvider: "claude",
-      modelLabel: "claude-opus-4-6",
+      modelProvider: "agy",
+      modelLabel: "gemini-4-neon",
       tasks: [
         {
           id: "task-7802",
@@ -90,40 +85,15 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           status: "working",
           createdAt: minsAgo(8),
           workingSince: minsAgo(6),
-          model: "claude-sonnet-4-6",
-        },
-        {
-          id: "task-9007",
-          purpose: "Audit Technostalgia dark-mode popover surface contrast & mobile 390px geometry",
-          status: "working",
-          createdAt: minsAgo(5),
-          workingSince: minsAgo(3),
-          model: "claude-opus-4-6",
+          backend: "claude",
+          model: "claude-sonnet-4-5-20250929",
         },
         {
           id: "task-9120",
           purpose: "Standby: watch PR #2352 CI checks and codecov patch diff",
           status: "idle",
           createdAt: minsAgo(18),
-          model: "claude-sonnet-4-6",
-        },
-      ],
-    },
-    {
-      botId: "bot-claudette",
-      name: "Claudette",
-      avatar: "avatar:beam:Claudette",
-      isWorking: true,
-      modelProvider: "codex-cli",
-      modelLabel: "gpt-5.4",
-      tasks: [
-        {
-          id: "task-4410",
-          purpose: "Verify /c cold-boot API budget and chunk isolation contract",
-          status: "working",
-          createdAt: minsAgo(14),
-          workingSince: minsAgo(11),
-          model: "gpt-5.4",
+          model: null,
         },
       ],
     },
@@ -132,8 +102,8 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       name: "Cecilia",
       avatar: "avatar:beam:Cecilia",
       isWorking: true,
-      modelProvider: "agy",
-      modelLabel: "Gemini Neon (High)",
+      modelProvider: "claude",
+      modelLabel: "claude-opus-4-6",
       tasks: [],
     },
     {
@@ -149,6 +119,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           purpose: "Draft release changelog notes for active sessions popover",
           status: "idle",
           createdAt: minsAgo(24),
+          backend: "claude",
           model: "claude-sonnet-4-6",
         },
       ],
@@ -160,16 +131,16 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       projectName: "alook",
       threads: [
         {
-          channelId: "wt-rail",
-          title: "Rail active sessions counter & heat tiers",
-          modelProvider: "claude",
-          modelLabel: "claude-opus-4-6",
-        },
-        {
           channelId: "wt-perf",
           title: "Trim /c boot JS chunk budget under 47",
           modelProvider: "codex-cli",
           modelLabel: "gpt-5.4",
+        },
+        {
+          channelId: "wt-rail",
+          title: "Rail active sessions counter & heat tiers",
+          modelProvider: "claude",
+          modelLabel: "claude-opus-4-6",
         },
       ],
     },
@@ -181,7 +152,7 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
           channelId: "wt-sdk",
           title: "Stream retry jitter telemetry for worker pool",
           modelProvider: "agy",
-          modelLabel: "Gemini Neon (High)",
+          modelLabel: "gemini-4-neon",
         },
       ],
     },

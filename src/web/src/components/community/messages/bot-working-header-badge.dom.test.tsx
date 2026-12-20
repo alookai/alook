@@ -1,14 +1,17 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider, useDmProjection } from "@/lib/community-db/projections"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
+import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import { tid } from "@/lib/community/testids"
+import { communityKeys } from "@/lib/query-keys"
 import { Message } from "./message"
 import { BotWorkingBadgeView } from "../social/bot-working-badge"
+import { BotMarkSticker } from "../social/bot-mark-sticker"
 import { MemberList } from "../members/member-list"
 import { DmSidebar } from "../channels/dm/dm-sidebar"
 import { DmHeader } from "../channels/dm/dm-header"
@@ -51,6 +54,7 @@ function createRegistryWithBot({
     status: "working" | "idle"
     createdAt: string
     workingSince?: string | null
+    backend?: string | null
     model?: string | null
   }>
 }) {
@@ -173,18 +177,25 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(popover).toHaveTextContent("Running")
     expect(popover).toHaveTextContent("Idle background clone")
     expect(popover).toHaveTextContent("Idle")
-    // Full-width 2-line truncated descriptions without per-item card borders, with elapsed duration and start timestamp metadata
+    // Full-width 2-line truncated descriptions without per-item card borders, unified leading spinner/dot + line-2 model icon/label, elapsed duration and start timestamp metadata
     const descriptions = popover.querySelectorAll('[data-slot="parallel-task-description"]')
     expect(descriptions).toHaveLength(2)
     expect(descriptions[0]!.className).toContain("line-clamp-2")
     expect(descriptions[0]!).toHaveAttribute("title", "Audit Following-style Popover")
     const firstRow = popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_0123456789abcdef")}"]`)
+    const secondRow = popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_fedcba9876543210")}"]`)
     expect(firstRow?.className).not.toContain("border")
+    expect(firstRow?.querySelector('[data-slot="parallel-task-spinner"]')).not.toBeNull()
+    expect(secondRow?.querySelector('[data-slot="parallel-task-idle-dot"]')).not.toBeNull()
+    expect(firstRow?.querySelector('[data-slot="parallel-task-model-label"]')).toHaveTextContent("gpt-5.4")
+    expect(firstRow?.querySelector('[data-slot="parallel-task-model"]')).toHaveAttribute("title", "gpt-5.4")
+    expect(secondRow?.querySelector('[data-slot="parallel-task-model-icon"]')).toHaveAttribute("data-provider", "claude")
+    expect(secondRow?.querySelector('[data-slot="parallel-task-model-label"]')).toHaveTextContent("sonnet-4-6")
+    expect(secondRow?.querySelector('[data-slot="parallel-task-model"]')).toHaveAttribute("title", "claude-sonnet-4-6")
+    expect(secondRow?.querySelector('[data-slot="parallel-task-model"]')?.className).toContain("opacity-55")
     expect(popover.querySelectorAll('[data-slot="parallel-task-elapsed"]').length).toBeGreaterThanOrEqual(2)
     expect(popover.querySelectorAll('[data-slot="parallel-task-started-at"]').length).toBeGreaterThanOrEqual(2)
-    // No model names, no Open logs link, no Local clones jargon
-    expect(popover.textContent).not.toContain("gpt-5.4")
-    expect(popover.textContent).not.toContain("claude-sonnet-4-6")
+    // No Open logs link, no Local clones jargon
     expect(popover.textContent).not.toContain("Open logs")
     expect(popover.textContent).not.toContain("Local clones")
 
@@ -850,5 +861,108 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     expect(projectedDms?.find((dm) => dm.id === "dm_evan")?.peerKind).toBe("bot")
     expect(projectedDms?.find((dm) => dm.id === "dm_maya")?.peerKind).toBe("human")
+  })
+
+  it("hydrates DmSidebar, DmHeader, and BotMarkSticker task models reactively from cached communityKeys.bots() with 0 network fetches", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const { registry, queryClient } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [
+        {
+          id: "c_cross_model",
+          purpose: "Cross-model working task",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          workingSince: "2026-12-13T10:01:00.000Z",
+          backend: "claude",
+          model: "claude-sonnet-4-5-20250929",
+        },
+        {
+          id: "c_inherited_idle",
+          purpose: "Inherited idle task",
+          status: "idle",
+          createdAt: "2026-12-13T09:50:00.000Z",
+          workingSince: null,
+          model: null,
+        },
+      ],
+    })
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      peerKind: "bot",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Old preview",
+    }
+
+    const renderer = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[botDm]}
+            activeDm="dm_evan"
+            onPickDm={vi.fn()}
+            onShowFriends={vi.fn()}
+          />
+          <DmHeader dm={botDm} titleState="ready" />
+          <BotMarkSticker
+            botId="bot_evan"
+            active={true}
+            showStop={false}
+            stopPending={false}
+            onStop={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    // Expand DmSidebar tasks folder before communityKeys.bots() is populated -> falls back cleanly to profile.botRuntime ("agy" -> "Antigravity CLI")
+    fireEvent.click(renderer.getByTestId(tid.dmBotTasksToggle("bot_evan")))
+    const inheritedRow = renderer.getByTestId(tid.dmBotTasksRow("c_inherited_idle"))
+    expect(inheritedRow.querySelector('[data-slot="dm-bot-task-model-icon"]')).toHaveAttribute("data-provider", "agy")
+    expect(inheritedRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("Antigravity CLI")
+    const crossRow = renderer.getByTestId(tid.dmBotTasksRow("c_cross_model"))
+    expect(crossRow.querySelector('[data-slot="dm-bot-task-model-icon"]')).toHaveAttribute("data-provider", "claude")
+    expect(crossRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("sonnet-4-5")
+
+    // Populate communityKeys.bots() cache -> DmSidebar, DmHeader popover, and BotMarkSticker all reactively show "gemini-4-neon" with 0 network calls
+    act(() => {
+      queryClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+        bots: [{
+          id: "bot_evan",
+          machineId: "m_1",
+          runtime: "agy",
+          modelName: "gemini-4-neon",
+          reasoningEffort: null,
+          runtimeConfigRevision: 0,
+          isActive: true,
+        }],
+      })
+    })
+    expect(inheritedRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("gemini-4-neon")
+
+    // Open DM Header Parallel tasks popover -> inherits cached "gemini-4-neon"
+    const headerBadge = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan")).find((el) => el.tagName === "BUTTON")!
+    fireEvent.click(headerBadge)
+    const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
+    expect(popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_inherited_idle")}"] [data-slot="parallel-task-model-label"]`)).toHaveTextContent("gemini-4-neon")
+
+    // BotMarkSticker Parallel tasks tab -> inherits cached "gemini-4-neon"
+    const stickerRows = renderer.container.querySelectorAll(`[data-testid="${tid.botMarkStickerTaskRow("c_inherited_idle")}"] [data-slot="parallel-task-model-label"]`)
+    expect(stickerRows.length).toBeGreaterThanOrEqual(1)
+    expect(stickerRows[0]).toHaveTextContent("gemini-4-neon")
+
+    // Confirm zero bots API fetches were triggered by useCachedOwnedBotModelMeta
+    const botsFetches = fetchSpy.mock.calls.filter(([url]) => String(url).includes("/api/community/bots"))
+    expect(botsFetches).toHaveLength(0)
+    fetchSpy.mockRestore()
   })
 })
