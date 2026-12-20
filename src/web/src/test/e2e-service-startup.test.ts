@@ -600,4 +600,31 @@ describe("normal UI service startup", () => {
       }
     },
   )
+
+  it("never calls process.kill for invalid or pid <= 1 service entries during stopServicesAndRestore", async () => {
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true)
+    try {
+      killSpy.mockClear()
+      const invalidPids = [-1, 0, 1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]
+      writeLifecycleState(statePath, {
+        status: "healthy",
+        restorePending: false,
+        services: invalidPids.map((pid, idx) => ({
+          name: `invalid-${idx}`,
+          pid,
+          startedAt: new Date(0).toISOString(),
+          healthUrl: "http://localhost:3000/api/health",
+          expectedStatus: 200,
+          expectedBody: { status: "ok" as const },
+          logPath: resolve(transport.root, `logs/invalid-${idx}.log`),
+          internalLogDirectory: resolve(transport.root, `logs/invalid-${idx}-internal`),
+        })),
+        health: {},
+      })
+      await runtime.stopServicesAndRestore({ restore: false })
+      expect(killSpy).not.toHaveBeenCalled()
+    } finally {
+      killSpy.mockRestore()
+    }
+  })
 })

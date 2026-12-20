@@ -86,16 +86,19 @@ export function createNaturalVisibilityActor(input: {
   })()
   void ready.catch(() => {})
   const groupAlive = (observeDenied = false) => {
-    if (!child.pid) return false
-    try { process.kill(-child.pid, 0); return true } catch (error) {
+    if (!Number.isSafeInteger(child.pid) || (child.pid ?? 0) <= 1) return false
+    try {
+      process.kill(-child.pid!, 0)
+      return true
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ESRCH") return false
       if (observeDenied && (error as NodeJS.ErrnoException).code === "EPERM") return true
       throw error
     }
   }
   const signal = (value: NodeJS.Signals) => {
-    if (!child.pid || !groupAlive()) return
-    process.kill(-child.pid, value)
+    if (!Number.isSafeInteger(child.pid) || (child.pid ?? 0) <= 1 || !groupAlive()) return
+    process.kill(-child.pid!, value)
   }
   const waitForGroup = async (milliseconds: number) => {
     const deadline = Date.now() + milliseconds

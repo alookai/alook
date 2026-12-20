@@ -7,7 +7,7 @@ import { delimiter, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { renderSlideCoverHtml } from "@alook/shared/slide-html";
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
@@ -89,7 +89,7 @@ export function browserCandidates(
     return [...new Set(roots.flatMap(root => suffixes.map(suffix => join(root, suffix))))];
   }
   const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
-  const pathDirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
+  const pathDirs = (readPathEnv(env) ?? "").split(delimiter).filter(Boolean);
   const fromPath = pathDirs.flatMap(dir => names.map(name => join(dir, name)));
   const standard = names.flatMap(name => [`/usr/bin/${name}`, `/usr/local/bin/${name}`, `/snap/bin/${name}`]);
   return [...new Set([...fromPath, ...standard])];
@@ -114,10 +114,11 @@ export function findLocalBrowser(
 }
 
 function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (!child.pid) return;
+  if (!Number.isSafeInteger(child.pid) || (child.pid ?? 0) <= 1) return;
+  const pid = child.pid!;
   if (process.platform === "win32") {
     try {
-      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
         env: sanitizeChildEnv(process.env),
         windowsHide: true,
         stdio: "ignore",
@@ -130,7 +131,7 @@ function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
     } catch { /* fall back to direct kill */ }
   } else {
     try {
-      process.kill(-child.pid, signal);
+      process.kill(-pid, signal);
       return;
     } catch { /* fall back to direct kill */ }
   }

@@ -4,6 +4,9 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
+export const STEP_0_REUSE_NET_PROD_LOC_THRESHOLD = 500
+export const STEP_0_REUSE_NEW_PROD_FILE_LINES_THRESHOLD = 200
+
 export const PR_TITLE_PATTERN =
   /^(feat|fix|docs|style|refactor|perf|test|chore|ci|build|revert)\([a-z0-9,._/-]+\): [^\s].+/
 
@@ -59,6 +62,15 @@ const JS_TEST_CALL_PATTERN =
 const JS_DISABLED_TEST_MODIFIER_PATTERN = /\.(?:skip|todo|only|fixme|skipIf)\b/
 const RUST_TEST_CASE_PATTERN = /^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\s*\([^)]*\))?\]/
 const PROD_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+const PROD_CODE_FILE_PATTERN = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|rs|swift|kt)$/
+const NON_SOURCE_FILE_PATTERN = /\.(?:d\.[cm]?ts|min\.[cm]?js)$/
+const GENERATED_PREFIX_PATTERN =
+  /^(?:src\/desktop\/src-tauri\/(?:gen|target)\/|src\/web\/public\/(?:community-shell\/|sw\.js$)|src\/benchmark\/)/
+const GENERATED_DIR_PATTERN =
+  /(?:^|\/)(?:node_modules|dist|bundled|\.cache|\.next|\.open-next|\.turbo|\.wrangler|\.render-deps|storybook-static|coverage|out)(?:\/|$)/
+const NON_PROD_TEST_FILE_PATTERN = /\.(?:test|spec|harness|stories)\.[cm]?[jt]sx?$/
+const NON_PROD_TEST_DIR_PATTERN =
+  /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)|^(?:tests\/|src\/(?:[^/]+|daemon\/agent-driver|web\/blog|web\/auth)\/(?:src\/)?tests?\/)/
 
 const EXEMPTION_CONST_DECL_PATTERN =
   /^(?:export\s+)?const\s+([A-Z0-9_]*(?:ALLOWLIST|EXEMPT|RATCHET)[A-Z0-9_]*)\s*(?::[^=]+)?=\s*(?:new\s+Set(?:\s*<[^>\n]+>)?\s*\(\s*\[|\[|\{)/
@@ -91,6 +103,17 @@ function truncateSnippet(text, maxLength = 120) {
 
 export function isSkippedDiffFile(filePath) {
   return LOCKFILE_PATTERN.test(filePath) || BINARY_EXTENSION_PATTERN.test(filePath)
+}
+
+export function isNonGeneratedProductionCodeFile(filePath) {
+  if (typeof filePath !== "string" || filePath.length === 0 || isSkippedDiffFile(filePath)) return false
+  return PROD_CODE_FILE_PATTERN.test(filePath)
+    && !NON_SOURCE_FILE_PATTERN.test(filePath)
+    && !GENERATED_PREFIX_PATTERN.test(filePath)
+    && !GENERATED_DIR_PATTERN.test(filePath)
+    && !NON_PROD_TEST_FILE_PATTERN.test(filePath)
+    && !NON_PROD_TEST_DIR_PATTERN.test(filePath)
+    && !RUST_STANDALONE_TEST_FILE_PATTERN.test(filePath)
 }
 
 export function isAllowlistedCjkPath(filePath) {
@@ -382,10 +405,12 @@ export function analyzeDiff(diffText, options = {}) {
   const deletedFiles = new Set()
   const testStats = new Map()
   const exemptionStats = new Map()
+  const prodFileStats = new Map()
   const lines = normalizeNewlines(diffText).split("\n")
 
   let oldFile = null
   let currentFile = null
+  let isNewFile = false
   let isBinary = false
   let inHunk = false
   let currentLine = 0
@@ -397,6 +422,7 @@ export function analyzeDiff(diffText, options = {}) {
     if (line.startsWith("diff --git ")) {
       oldFile = null
       currentFile = null
+      isNewFile = false
       isBinary = false
       inHunk = false
       currentLine = 0
@@ -417,6 +443,7 @@ export function analyzeDiff(diffText, options = {}) {
       }
       if (line.startsWith("+++ ")) {
         currentFile = parseDiffPath(line.slice(4), "b/")
+        isNewFile = oldFile === null && currentFile !== null
         inDiffExemptionBlock = false
         if (currentFile === null && oldFile) {
           deletedFiles.add(oldFile)
@@ -481,6 +508,13 @@ export function analyzeDiff(diffText, options = {}) {
           message: `${currentFile}:${currentLine} adds a personal local home path ("${homeMatch.snippet}"). Replace "${homeMatch.username}" with a neutral placeholder (e.g. "alice", "dev", "user") or a relative/temp path.`,
         })
       }
+    }
+
+    if ((isAdd || isRemove) && trackedFile && isNonGeneratedProductionCodeFile(trackedFile)) {
+      const stat = prodFileStats.get(trackedFile) ?? { isNew: isAdd && isNewFile, addedLines: 0, removedLines: 0 }
+      if (isAdd) stat.addedLines += 1
+      else stat.removedLines += 1
+      prodFileStats.set(trackedFile, stat)
     }
 
     if ((isAdd || isRemove) && trackedFile) {
@@ -572,7 +606,22 @@ export function analyzeDiff(diffText, options = {}) {
     }
   }
 
-  return { violations, removedTests, exemptionGrowth }
+  let addedLines = 0
+  let removedLines = 0
+  const largeNewFiles = []
+  for (const [file, stat] of prodFileStats) {
+    addedLines += stat.addedLines
+    removedLines += stat.removedLines
+    if (stat.isNew && stat.addedLines > STEP_0_REUSE_NEW_PROD_FILE_LINES_THRESHOLD) {
+      largeNewFiles.push({ file, addedLines: stat.addedLines })
+    }
+  }
+  return {
+    violations,
+    removedTests,
+    exemptionGrowth,
+    prodStats: { addedLines, removedLines, netLoc: addedLines - removedLines, largeNewFiles },
+  }
 }
 
 export function validateDiff(diffText, options = {}) {
@@ -627,12 +676,38 @@ export function validatePrHygiene({ title, body, author, diff = "", readFileLine
     }
   }
 
+  const { netLoc, largeNewFiles } = diffAnalysis.prodStats
+  const step0Reasons = [
+    ...(netLoc > STEP_0_REUSE_NET_PROD_LOC_THRESHOLD
+      ? [`net production LOC +${netLoc} > ${STEP_0_REUSE_NET_PROD_LOC_THRESHOLD}`]
+      : []),
+    ...(largeNewFiles.length > 0
+      ? [
+          `new production file(s) > ${STEP_0_REUSE_NEW_PROD_FILE_LINES_THRESHOLD} lines: `
+            + largeNewFiles.map((f) => `${f.file} (${f.addedLines} lines)`).join(", "),
+        ]
+      : []),
+  ]
+  if (step0Reasons.length > 0 && !hasSubstantiveContent(sections.get("## Step-0 Reuse") ?? [])) {
+    violations.push({
+      rule: "step-0-reuse",
+      field: "body",
+      snippet: "## Step-0 Reuse",
+      message:
+        `PR exceeds reuse review threshold (${step0Reasons.join("; ")}). `
+        + 'Add a non-placeholder "## Step-0 Reuse" section documenting existing modules or helpers evaluated for reuse.',
+    })
+  }
+
   return violations
 }
 
 export function formatHygieneReport(violations) {
   if (violations.length === 0) {
-    return "PR hygiene check passed: title, template body, internal-ref redaction, English diff, local-home-path, removed-tests, and exemption-growth policies are compliant.\n"
+    return (
+      "PR hygiene check passed: title, template body, internal-ref redaction, English diff, "
+      + "local-home-path, step-0-reuse, removed-tests, and exemption-growth policies are compliant.\n"
+    )
   }
 
   const lines = [

@@ -2,13 +2,9 @@ import { execFileSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
-import { isProcessAlive } from "../cli/daemon-state.js";
+import { isProcessAlive, isValidExternalPid } from "../cli/daemon-state.js";
 
 const RM_RETRY_OPTS = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
-
-function isValidPid(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
 
 export function isTestPidAlive(pid: number): boolean {
   if (!isProcessAlive(pid)) return false;
@@ -34,7 +30,7 @@ async function waitForPidDead(pid: number, timeoutMs: number): Promise<boolean> 
 }
 
 async function terminateTestPid(pid: number, graceMs = 2_000, killGraceMs = 2_000): Promise<void> {
-  if (!isTestPidAlive(pid)) return;
+  if (!isValidExternalPid(pid) || !isTestPidAlive(pid)) return;
   try { process.kill(pid, "SIGTERM"); } catch { /* handled by poll */ }
   if (await waitForPidDead(pid, graceMs)) return;
   try { process.kill(pid, "SIGKILL"); } catch { /* already exited */ }
@@ -50,7 +46,7 @@ async function terminateTestChild(child: ChildProcess): Promise<void> {
 function readJsonPid(filePath: string): number | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as { pid?: unknown };
-    return isValidPid(parsed.pid) ? parsed.pid : null;
+    return isValidExternalPid(parsed.pid) ? parsed.pid : null;
   } catch {
     return null;
   }
@@ -68,8 +64,8 @@ function collectBaseDirPids(baseDir: string): { helperPids: Set<number>; daemonP
           parentPid?: unknown;
           childPid?: unknown;
         };
-        if (isValidPid(parsed.parentPid)) helperPids.add(parsed.parentPid);
-        if (isValidPid(parsed.childPid)) daemonPids.add(parsed.childPid);
+        if (isValidExternalPid(parsed.parentPid)) helperPids.add(parsed.parentPid);
+        if (isValidExternalPid(parsed.childPid)) daemonPids.add(parsed.childPid);
       } catch { /* ignore partial/missing checkpoint */ }
     }
   } catch { /* baseDir missing */ }
@@ -138,7 +134,7 @@ export function createRealDaemonCleanupTracker() {
       if (!dirs.has(baseDir)) dirs.set(baseDir, { removePath, pids: new Set<number>() });
     },
     recordPid(baseDir: string, pid: number): void {
-      if (!isValidPid(pid)) return;
+      if (!isValidExternalPid(pid)) return;
       const entry = dirs.get(baseDir);
       if (!entry) return;
       for (const prior of [...entry.pids]) {

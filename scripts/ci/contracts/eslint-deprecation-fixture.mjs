@@ -67,7 +67,7 @@ export function runLint({ args, cwd, timeout }) {
     const child = spawn(process.execPath, args, { cwd, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
     let failure;
     function stop(error) {
-      if (failure || !child.pid) return;
+      if (failure || !Number.isSafeInteger(child.pid) || child.pid <= 1) return;
       failure = error;
       try {
         if (windows) {

@@ -51,7 +51,13 @@ export function resolveLocalSlotDir(root = process.cwd(), { env = process.env } 
 }
 
 function isProcessAlive(pid) {
-  try { process.kill(pid, 0); return true } catch (error) { return error?.code === "EPERM" }
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === "EPERM"
+  }
 }
 
 function rethrowSignal(signal) {
@@ -67,7 +73,7 @@ function reclaimIfStale(slotPath, staleCorruptMs) {
   let pid = null
   try {
     const parsed = JSON.parse(raw)
-    if (Number.isInteger(parsed?.pid) && parsed.pid > 0) pid = parsed.pid
+    if (Number.isSafeInteger(parsed?.pid) && parsed.pid > 1) pid = parsed.pid
   } catch {}
   if (pid !== null && isProcessAlive(pid)) return false
   if (pid === null) {

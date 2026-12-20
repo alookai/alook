@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./child-env";
+import { consumeEnvVarCaseInsensitive, readPathEnv, sanitizeChildEnv } from "./child-env";
 
 describe("sanitizeChildEnv", () => {
   it("strips Alook secret env vars and npm_config_package case-insensitively without mutating input", () => {
@@ -39,5 +39,20 @@ describe("consumeEnvVarCaseInsensitive", () => {
     const env: NodeJS.ProcessEnv = { alook_machine_key: "  cmt_win_lower  ", ALOOK_MACHINE_KEY: "cmt_upper", KEEP: "ok" };
     expect(consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY", env)).toBe("cmt_win_lower");
     expect(env).toEqual({ KEEP: "ok" });
+  });
+});
+
+describe("readPathEnv", () => {
+  it("reads PATH case-insensitively including Windows Path, empty-string shadowing, and null-prototype objects", () => {
+    expect(readPathEnv({ PATH: "/usr/bin" })).toBe("/usr/bin");
+    expect(readPathEnv({ Path: "C:\\Windows\\System32" })).toBe("C:\\Windows\\System32");
+    expect(readPathEnv({ PATH: "", Path: "C:\\Windows\\System32" })).toBe("C:\\Windows\\System32");
+    expect(readPathEnv({ PATH: "" })).toBe("");
+    expect(readPathEnv({ PATH: undefined, Path: "C:\\Tools" })).toBe("C:\\Tools");
+    expect(readPathEnv({ path: "/opt/bin" })).toBe("/opt/bin");
+    expect(readPathEnv({})).toBeUndefined();
+    const nullProto = Object.create(null) as Record<string, string | undefined>;
+    nullProto.Path = "C:\\Windows";
+    expect(readPathEnv(nullProto)).toBe("C:\\Windows");
   });
 });

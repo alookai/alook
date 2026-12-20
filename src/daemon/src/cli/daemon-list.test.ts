@@ -41,8 +41,7 @@ describe("daemonList — C3 fields", () => {
   it("prunes a dead daemon's pidfile and reports nothing alive for it", () => {
     const dir = path.join(baseDir, "daemons", "dead00000000");
     fs.mkdirSync(dir, { recursive: true });
-    // pid 1 is init — process.kill(1, 0) from a normal user throws EPERM, which
-    // isProcessAlive treats as... alive. Use a pid that's almost certainly dead.
+    // Use a high unused pid (> 1, since isProcessAlive rejects pid <= 1).
     const deadPid = 2 ** 22; // very unlikely to be a live pid
     const pidfile = path.join(dir, "daemon.pid");
     fs.writeFileSync(pidfile, JSON.stringify({ pid: deadPid, key: "cmk_x" }));

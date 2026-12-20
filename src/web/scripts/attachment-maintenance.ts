@@ -59,7 +59,7 @@ async function main() {
       throw new Error("missing, expired or mismatched local quiescence proof; dry-run only")
     }
     for (const pid of proof.stoppedWriterPids) {
-      if (!Number.isInteger(pid) || pid <= 0) throw new Error("invalid stopped writer PID")
+      if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("invalid stopped writer PID")
       try { process.kill(pid, 0) } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ESRCH") continue
         throw error

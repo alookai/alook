@@ -27,8 +27,10 @@ export async function seedLocalHistory(input: {
     || readFileSync(SERVICE_STATE_PATH, "utf8") !== input.lifecycle || !existsSync(resolve(persistence, "d1"))
     || createHash("sha256").update(readFileSync(configPath)).digest("hex") !== input.configSHA256) throw new Error("History requires the current managed local database lifecycle")
   for (const service of state.services) {
-    if (!service.pid) throw new Error("History managed service has no process owner")
-    process.kill(service.pid, 0)
+    if (!Number.isSafeInteger(service.pid) || (service.pid ?? 0) <= 1) {
+      throw new Error("History managed service has no process owner")
+    }
+    process.kill(service.pid!, 0)
   }
   let cancelled = false
   let proxyPending: ReturnType<typeof getPlatformProxy<{ DB: D1Database }>> | undefined

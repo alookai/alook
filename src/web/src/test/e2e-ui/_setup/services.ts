@@ -403,6 +403,10 @@ function resetDb(): void {
   }
 }
 
+function isValidExternalPid(pid: unknown): pid is number {
+  return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1
+}
+
 function portOf(url: string): number | null {
   const p = Number(new URL(url).port)
   return Number.isFinite(p) && p > 0 ? p : null
@@ -420,8 +424,9 @@ function killPortOrphans(ports: number[]): void {
     const pids = (res.stdout ?? "")
       .split("\n")
       .map((s) => Number(s.trim()))
-      .filter((n) => Number.isInteger(n) && n > 0)
+      .filter((n) => isValidExternalPid(n))
     for (const pid of pids) {
+      if (!isValidExternalPid(pid)) continue
       const cwd = spawnSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], {
         encoding: "utf8",
       }).stdout
@@ -685,6 +690,7 @@ export async function startServices(): Promise<ManagedService[]> {
 }
 
 function processGroupIsAlive(pid: number): boolean {
+  if (!isValidExternalPid(pid)) return false
   try {
     process.kill(process.platform === "win32" ? pid : -pid, 0)
     return true
@@ -712,6 +718,7 @@ export async function stopServicesAndRestore(options: { restore?: boolean } = {}
   let forced = false
   const dependencies: Parameters<typeof cleanupLifecycle>[1] = {
     terminate: (pid, signal) => {
+      if (!isValidExternalPid(pid)) return
       if (signal === "SIGKILL") forced = true
       try {
         process.kill(process.platform === "win32" ? pid : -pid, signal)

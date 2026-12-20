@@ -8,7 +8,7 @@ import {
   purgeDeletedMachineStorage,
   removeManagedBotDirectory,
 } from "./daemon-storage-cleanup.js";
-import { isProcessAlive } from "./daemon-state.js";
+import { isProcessAlive, stopExactDaemonPid, stopExactPid } from "./daemon-state.js";
 
 const dirs: string[] = [];
 
@@ -30,20 +30,29 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("isProcessAlive EPERM and pid<=0 handling", () => {
-  it("treats EPERM as alive for positive PIDs, ESRCH as dead, and always rejects pid <= 0", () => {
-    vi.spyOn(process, "kill").mockImplementation(() => {
+describe("isProcessAlive and stopExact* pid <= 1 safety", () => {
+  it("treats EPERM as alive for pid > 1, ESRCH as dead, and rejects pid <= 1 / non-safe integers without calling process.kill", async () => {
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" });
     });
-    expect(isProcessAlive(12345)).toBe(true);
-    expect(isProcessAlive(0)).toBe(false);
-    expect(isProcessAlive(-1)).toBe(false);
-    expect(isProcessAlive(1.5)).toBe(false);
+    try {
+      expect(isProcessAlive(12345)).toBe(true);
+      killSpy.mockClear();
 
-    vi.spyOn(process, "kill").mockImplementation(() => {
-      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
-    });
-    expect(isProcessAlive(12345)).toBe(false);
+      for (const badPid of [-1, 0, 1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+        expect(isProcessAlive(badPid)).toBe(false);
+        await expect(stopExactPid(badPid)).rejects.toThrow("invalid daemon pid");
+        await expect(stopExactDaemonPid(badPid)).rejects.toThrow("invalid daemon pid");
+      }
+      expect(killSpy).not.toHaveBeenCalled();
+
+      killSpy.mockImplementation(() => {
+        throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      });
+      expect(isProcessAlive(12345)).toBe(false);
+    } finally {
+      killSpy.mockRestore();
+    }
   });
 });
 

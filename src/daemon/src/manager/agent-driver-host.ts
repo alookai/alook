@@ -9,7 +9,7 @@ import type {
 } from "@alook/agent-driver/host";
 import type { HostLaunchContext } from "./host-context.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
 function runtimeEnvironment(ctx: HostLaunchContext): Record<string, string | undefined> {
   const runtime = ctx.config.runtimeContext;
@@ -103,7 +103,7 @@ export function createDaemonAgentDriverHost(
           runtimeProtected: runtimeEnvironment(ctx),
           networkProtected: {
             NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","),
-            PATH: process.env.PATH,
+            PATH: readPathEnv(process.env),
           },
           credentialSensitive: {
             ALOOK_PROXY_URL: handoff.proxyUrl,

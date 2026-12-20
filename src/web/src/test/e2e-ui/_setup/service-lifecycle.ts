@@ -58,7 +58,10 @@ export function phaseReadinessFailure(receipt: PublicStaticPhaseReceipt | null, 
   if (receipt.status === "ready") return null
   if (receipt.status !== "switching" || !Number.isSafeInteger(receipt.deadline) || now >= receipt.deadline!) return "Public static phase transition expired"
   const stops = receipt.expectedStops ?? []
-  if (!Array.isArray(stops) || stops.length !== 2 || !stops.every(value => value && ["main backend", "Blog backend"].includes(value.label) && Number.isInteger(value.pid) && value.pid > 0)
+  const validStop = (value: { label: string; pid: number }) =>
+    Boolean(value) && ["main backend", "Blog backend"].includes(value.label)
+    && Number.isSafeInteger(value.pid) && value.pid > 1
+  if (!Array.isArray(stops) || stops.length !== 2 || !stops.every(validStop)
     || new Set(stops.map(value => value.label)).size !== 2
     || stops[0].pid === stops[1].pid || !receipt.caseId) return "Public static phase has invalid expected children"
   return null
@@ -180,7 +183,7 @@ export async function cleanupLifecycle(
   const stopping: ServiceLifecycleState = { ...state, status: "stopping" }
   const pids = stopping.services
     .map((service) => service.pid)
-    .filter((pid): pid is number => Number.isInteger(pid) && Number(pid) > 0)
+    .filter((pid): pid is number => typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1)
   for (const pid of pids) dependencies.terminate(pid, "SIGTERM")
   if (!(await dependencies.waitForStop(pids, 5_000))) {
     for (const pid of pids) dependencies.terminate(pid, "SIGKILL")

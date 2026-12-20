@@ -906,6 +906,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/process-kill-safety-contract.test.ts",
+      "prefixes": [
+        "src/",
+        "tests/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
       "prefixes": [
         "src/daemon/src/credentials/route-policy.ts",

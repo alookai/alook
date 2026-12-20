@@ -610,7 +610,12 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
   });
 }
 
+function isValidExternalPid(pid: unknown): pid is number {
+  return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
+}
+
 export function isAlive(pid: number): boolean {
+  if (!isValidExternalPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -620,7 +625,7 @@ export function isAlive(pid: number): boolean {
 }
 
 function isProcessGroupAlive(pid: number): boolean {
-  if (!isPosix) return false;
+  if (!isPosix || !isValidExternalPid(pid)) return false;
   try {
     process.kill(-pid, 0);
     return true;
@@ -660,7 +665,7 @@ function capturePosixTreeTargets(rootPid: number, rootOwnsProcessGroup: boolean)
     const pid = Number(match[1]);
     const ppid = Number(match[2]);
     const pgid = Number(match[3]);
-    if (!Number.isSafeInteger(pid) || pid < 1 || !Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) {
+    if (!isValidExternalPid(pid) || !Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) {
       continue;
     }
     processGroupsByPid.set(pid, pgid);
@@ -698,6 +703,7 @@ function posixTargetsAreAlive(targets: PosixTreeTargets): boolean {
 
 function signalPosixTargets(targets: PosixTreeTargets, signal: NodeJS.Signals): void {
   for (const pgid of targets.processGroups) {
+    if (!isValidExternalPid(pgid)) continue;
     try {
       process.kill(-pgid, signal);
     } catch {
@@ -706,6 +712,7 @@ function signalPosixTargets(targets: PosixTreeTargets, signal: NodeJS.Signals): 
     }
   }
   for (const pid of targets.pids) {
+    if (!isValidExternalPid(pid)) continue;
     try {
       process.kill(pid, signal);
     } catch {
@@ -785,7 +792,7 @@ export async function killProcessTree(
   pid: number,
   opts?: { graceMs?: number },
 ): Promise<void> {
-  if (!pid || pid < 1) return;
+  if (!isValidExternalPid(pid)) return;
   if (!isPosix) {
     await killWindowsProcessTree(pid);
     return;

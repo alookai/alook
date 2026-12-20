@@ -76,9 +76,17 @@ function availablePort() {
 }
 
 export async function stopCaptureProcess(child) {
-  if (!child?.pid) return
+  if (!Number.isSafeInteger(child?.pid) || child.pid <= 1) return
   const target = process.platform === "win32" ? child.pid : -child.pid
-  const exists = () => { try { process.kill(target, 0); return true } catch { return false } }
+  const exists = () => {
+    if (!Number.isSafeInteger(child?.pid) || child.pid <= 1) return false
+    try {
+      process.kill(target, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
   if (!exists()) return
   try { process.kill(target, "SIGTERM") } catch { return }
   const deadline = Date.now() + 3000

@@ -73,7 +73,7 @@ function waitForTurn(prev: Promise<void>, stopSignal?: AbortSignal): Promise<voi
 }
 
 function killProcessTree(child: ChildProcess, signal: NodeJS.Signals, platform: NodeJS.Platform, spawnFn: typeof spawn): void {
-  if (child.pid && child.pid > 0) {
+  if (typeof child.pid === "number" && Number.isSafeInteger(child.pid) && child.pid > 1) {
     try {
       if (platform === "win32") {
         const killer = spawnFn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", env: sanitizeChildEnv(process.env) });

@@ -459,7 +459,7 @@ describe("daemon self-update lifecycle", () => {
   it("does not spawn when only the pidfile ownerToken differs from the running owner", () => {
     const diskOwner = writePid("replacement-owner");
     const spawnProcess = vi.fn(() => fakeChild());
-    const kill = vi.spyOn(process, "kill");
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
     const handle = createDaemonSelfUpdateHandler({
       machineId,
       baseDir,
@@ -520,7 +520,7 @@ describe("daemon self-update lifecycle", () => {
       ...change,
     }), { mode: 0o600 });
     vi.stubEnv("npm_execpath", npmPath);
-    const kill = vi.spyOn(process, "kill");
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
 
     await expect(daemonReplace({ id: machineId, baseDir, requestId })).rejects.toThrow(
       "ownership changed before replacement",
@@ -541,7 +541,7 @@ describe("daemon self-update lifecycle", () => {
       ...owner,
     }), { mode: 0o600 });
     vi.stubEnv("npm_execpath", npmPath);
-    const kill = vi.spyOn(process, "kill");
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
 
     await daemonReplace({ id: machineId, baseDir, requestId });
 
