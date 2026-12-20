@@ -568,6 +568,18 @@ export function stopHealthSupervisor(): void {
 
 function startHealthSupervisor(services: ManagedService[]): void {
   stopHealthSupervisor()
+  const recordHealthProbe = (
+    name: string,
+    result: { ok: boolean; healthStatus?: number | null; detail?: string },
+  ): boolean => {
+    const state = readLifecycleState(SERVICE_STATE_PATH)
+    if (!state) return true
+    const updated = applyHealthProbe(state, name, { ...result, now: Date.now() })
+    if (updated !== state) writeLifecycleState(SERVICE_STATE_PATH, updated)
+    if (updated.status !== "failed") return false
+    stopHealthSupervisor()
+    return true
+  }
   const probe = async () => {
     if (healthProbeInFlight) return
     healthProbeInFlight = true
@@ -584,45 +596,25 @@ function startHealthSupervisor(services: ManagedService[]): void {
         if (manifest) {
           readExpectedPhase()
           const stable = await hasExactHealth(`http://127.0.0.1:${8789 + EFFECTIVE_PORT_OFFSET}/health`)
-          if (!stable.ok) {
-            const current = readLifecycleState(SERVICE_STATE_PATH)
-            if (current) writeLifecycleState(SERVICE_STATE_PATH, failLifecycle(current, { service: "stable-ws-queue", kind: "health", at: new Date().toISOString(), detail: stable.detail }))
-            stopHealthSupervisor()
-            return
-          }
+          if (recordHealthProbe("stable-ws-queue", { ok: stable.ok, healthStatus: stable.status, detail: stable.detail })) return
           sample = readExpectedPhase()
           if (sample.status === "switching") continue
+          let blogStatus: number | null = null
           let blogFailure: string | undefined
           try {
             const blog = await fetch(`${WEB_URL}/blog`, { redirect: "manual", signal: AbortSignal.timeout(3_000) })
+            blogStatus = blog.status
             if (blog.status !== 200 || !(blog.headers.get("content-type") ?? "").includes("text/html")) blogFailure = "Blog phase health did not return its public document"
             await blog.body?.cancel()
           } catch (error) { blogFailure = error instanceof Error ? error.message : String(error) }
           const after = readExpectedPhase()
           if (phaseProbeCrossed(sample, after, Date.now())) continue
           sample = after
-          if (blogFailure) {
-            const current = readLifecycleState(SERVICE_STATE_PATH)
-            if (current) writeLifecycleState(SERVICE_STATE_PATH, failLifecycle(current, { service: "blog", kind: "health", at: new Date().toISOString(), detail: blogFailure }))
-            stopHealthSupervisor()
-            return
-          }
+          if (recordHealthProbe("blog", { ok: !blogFailure, healthStatus: blogStatus, detail: blogFailure ?? "blog phase health matched" })) return
         }
         const result = await hasExactHealth(service.healthUrl)
         if (manifest && sample && phaseProbeCrossed(sample, readExpectedPhase(), Date.now())) continue
-        const state = readLifecycleState(SERVICE_STATE_PATH)
-        if (!state) return
-        const updated = applyHealthProbe(state, service.name, {
-          ok: result.ok,
-          now: Date.now(),
-          healthStatus: result.status,
-          detail: result.detail,
-        })
-        writeLifecycleState(SERVICE_STATE_PATH, updated)
-        if (updated.status === "failed") {
-          stopHealthSupervisor()
-          return
-        }
+        if (recordHealthProbe(service.name, { ok: result.ok, healthStatus: result.status, detail: result.detail })) return
       }
     } catch (error) {
       const state = readLifecycleState(SERVICE_STATE_PATH)
