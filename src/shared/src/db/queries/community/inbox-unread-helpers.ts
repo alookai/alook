@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql, type SQLWrapper } from "drizzle-orm";
+import { aliasedTable, and, eq, gt, inArray, isNotNull, isNull, ne, or, sql, type SQLWrapper } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { jsonTextSet } from "../json-set";
 import { runBatch, runBatchDynamic } from "../../batch";
@@ -8,6 +8,7 @@ import {
   communityMention,
   communityMessage,
   communityMessageSeq,
+  communityMessageTag,
   communityReadState,
   communityServer,
   communityServerMember,
@@ -78,6 +79,19 @@ export function homeUnreadMentionConditions(
   ];
 }
 
+export const archivedForumOpenerTag = aliasedTable(communityMessageTag, "arch_tag");
+
+export function archivedForumOpenerJoinCondition(
+  channelType: SQLWrapper,
+  messageId: SQLWrapper,
+) {
+  return and(
+    sql`${channelType} = 'forum'`,
+    eq(archivedForumOpenerTag.messageId, messageId),
+    sql`${archivedForumOpenerTag.tag} = 'archived'`,
+  );
+}
+
 export function serverMentionUnreadConditions(
   db: Database,
   userId: string,
@@ -99,6 +113,7 @@ export function serverMentionUnreadConditions(
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    isNull(archivedForumOpenerTag.messageId),
     ...(opts?.excludeSelf === false ? [] : [ne(communityMessage.authorId, userId)]),
     or(
       isNotNull(communityReadState.id),
@@ -200,22 +215,32 @@ export function passiveServerLatestUnreadSeqSql(userId: string) {
     WHEN ${communityReadState.id} IS NOT NULL THEN (
       SELECT passive_msg.seq
       FROM community_message AS passive_msg
+      LEFT JOIN community_message_tag AS arch_tag
+        ON ${communityChannel.type} = 'forum'
+        AND arch_tag.message_id = passive_msg.id
+        AND arch_tag.tag = 'archived'
       WHERE passive_msg.channel_id = ${communityChannel.id}
         AND passive_msg.seq > COALESCE(${communityReadState.lastReadSeq}, 0)
         AND passive_msg.deleted_at IS NULL
         AND COALESCE(passive_msg.type, 'default') != 'system'
         AND passive_msg.author_id != ${userId}
+        AND arch_tag.message_id IS NULL
       ORDER BY passive_msg.seq DESC
       LIMIT 1
     )
     ELSE (
       SELECT passive_msg.seq
       FROM community_message AS passive_msg
+      LEFT JOIN community_message_tag AS arch_tag
+        ON ${communityChannel.type} = 'forum'
+        AND arch_tag.message_id = passive_msg.id
+        AND arch_tag.tag = 'archived'
       WHERE passive_msg.channel_id = ${communityChannel.id}
         AND passive_msg.created_at > ${communityServerMember.joinedAt}
         AND passive_msg.deleted_at IS NULL
         AND COALESCE(passive_msg.type, 'default') != 'system'
         AND passive_msg.author_id != ${userId}
+        AND arch_tag.message_id IS NULL
       ORDER BY passive_msg.created_at DESC
       LIMIT 1
     )

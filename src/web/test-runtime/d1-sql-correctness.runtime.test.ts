@@ -166,7 +166,7 @@ describe("whole-statement SQL correctness on native D1", () => {
       const childIds = children.slice(0, count);
       const forum = await queries.communityInbox.listUnreadForumOpeners(db, f.viewer, [...parents, ...parents], { limit: 200 });
       const thread = await queries.communityInbox.listThreadOpenersByChildIds(db, f.viewer, [...childIds, ...childIds]);
-      expect(new Set(forum.map(({ openerMessageId }) => openerMessageId))).toEqual(new Set(parents.flatMap((_, i) => [0, 2, 4, 5, 7].includes(i) ? [] : [`${f.prefix}_opener_${i}`])));
+      expect(new Set(forum.map(({ openerMessageId }) => openerMessageId))).toEqual(new Set(parents.flatMap((_, i) => [0, 1, 2, 4, 5, 7].includes(i) ? [] : [`${f.prefix}_opener_${i}`])));
       expect(new Set(thread.map(({ childChannelId }) => childChannelId))).toEqual(new Set(childIds.filter((_, i) => ![0, 1, 3].includes(i))));
       expect(forum.map(({ openerMessageId }) => openerMessageId)).toEqual([...forum.map(({ openerMessageId }) => openerMessageId)].sort((a, b) => b.localeCompare(a)));
       if (count > 7) {
@@ -177,7 +177,7 @@ describe("whole-statement SQL correctness on native D1", () => {
     }
     expect(await queries.communityInbox.listUnreadForumOpeners(db, f.viewer, [])).toEqual([]);
     expect(await queries.communityInbox.listThreadOpenersByChildIds(db, f.viewer, [])).toEqual([]);
-    statementCount(record, 'forum_inbox_child', 6);
+    statementCount(record, 'forum_inbox_child', 7);
     statementCount(record, 'thread_inbox_child_lookup', 7);
   });
 

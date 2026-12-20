@@ -23,6 +23,8 @@ import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import {
+  archivedForumOpenerJoinCondition,
+  archivedForumOpenerTag,
   batchUnreadCandidatesAndThreads,
   buildFilterChannelIdsWithPotentialUnreadQuery,
   buildHomeUnreadGroupQuery,
@@ -242,16 +244,19 @@ export async function listEligibleUnreadChannels(
       return base
         .crossJoin(communityMention)
         .crossJoin(communityMessage)
+        .leftJoin(archivedForumOpenerTag, archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id))
         .where(and(eq(communityChannel.archived, 0), ...serverMentionUnreadConditions(db, userId, ids)))
         .groupBy(communityChannel.id);
     }
     return base
       .crossJoin(communityMessage)
+      .leftJoin(archivedForumOpenerTag, archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id))
       .where(and(
         inArray(communityChannel.id, jsonTextSet(db, ids)),
         eq(communityChannel.archived, 0),
         isNull(communityMessage.deletedAt),
         sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+        isNull(archivedForumOpenerTag.messageId),
         ne(communityMessage.authorId, userId),
         or(
           and(isNotNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
@@ -323,12 +328,14 @@ export async function listUnreadForumOpeners(
       eq(communityChannel.archived, 0),
       eq(childChannel.parentChannelId, communityChannel.id),
       eq(childChannel.parentMessageId, communityMessage.id),
+      eq(childChannel.archived, 0),
     ];
     if (mentionsOnly) {
       return base
         .crossJoin(communityMention)
         .crossJoin(communityMessage)
         .crossJoin(childChannel)
+        .leftJoin(archivedForumOpenerTag, archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id))
         .where(and(...forumChannelConds, ...serverMentionUnreadConditions(db, userId, ids, { excludeSelf: false, channelIdRef: forumIds.value })))
         .groupBy(communityMessage.id)
         .orderBy(desc(communityMessage.createdAt), desc(communityMessage.seq), desc(communityMessage.id))
@@ -337,11 +344,13 @@ export async function listUnreadForumOpeners(
     return base
       .crossJoin(communityMessage)
       .crossJoin(childChannel)
+      .leftJoin(archivedForumOpenerTag, archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id))
       .where(and(
         eq(communityChannel.id, forumIds.value),
         ...forumChannelConds,
         isNull(communityMessage.deletedAt),
         sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+        isNull(archivedForumOpenerTag.messageId),
         or(
           and(isNotNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
           and(isNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.createdAt, communityServerMember.joinedAt)),
