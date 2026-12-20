@@ -7,7 +7,9 @@ import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
 import { MentionPill } from "@/components/community/messages/markdown/inline-marks"
+import { Avatar } from "../community-avatar"
 import { formatMessageTime } from "@/lib/community/format-time"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
@@ -190,7 +192,13 @@ function formatLineCountDetail(addedLines: number, removedLines: number): string
   return `${total} ${total === 1 ? "line" : "lines"} changed`
 }
 
-function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload }) {
+function MemoryUpdateEditorialBody({
+  update,
+  hasAvatar,
+}: {
+  update: BotMemoryUpdatePayload
+  hasAvatar: boolean
+}) {
   const hasSections = !update.piiFiltered && Boolean(update.sections?.length)
   const hasExperiences = Boolean(update.experiences?.length)
   const isEmpty = !update.piiFiltered && !hasSections && !hasExperiences
@@ -198,7 +206,7 @@ function MemoryUpdateEditorialBody({ update }: { update: BotMemoryUpdatePayload 
   return (
     <div
       data-slot="memory-update-editorial-rail"
-      className="mt-1.5 ml-[6.5px] space-y-2.5 border-l border-border/80 pl-3.5 pb-1 text-left"
+      className={`mt-1.5 space-y-2.5 border-l border-border/80 pl-3.5 pb-1 text-left ${hasAvatar ? "ml-[7.5px]" : "ml-[6.5px]"}`}
     >
       {update.piiFiltered ? (
         <div data-slot="memory-update-pii-hidden" className="space-y-0.5">
@@ -316,7 +324,12 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   const summary = event.summary.trim()
   const dmPeer = event.dmPeer
   const memoryUpdate = event.memoryUpdate
-  const showSource = !hideActorName && Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
+  const showSource = (Boolean(memoryUpdate) || !hideActorName)
+    && Boolean(source && (dmPeer || source.toLowerCase() !== summary.toLowerCase()))
+  const showMemoryAvatar = Boolean(memoryUpdate && showSource)
+  const memorySummary = showMemoryAvatar && summary
+    ? `${summary[0]!.toLowerCase()}${summary.slice(1)}`
+    : summary
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
   const timeLabel = useMemo(
     () => (!memoryUpdate && event.createdAt ? formatMessageTime(event.createdAt) : ""),
@@ -349,19 +362,31 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
             onClick={() => setOverrideExpanded((prev) => !(prev ?? defaultExpanded))}
             className="relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
           >
-            <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
-            {showSource ? (
-              <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">
-                {source}
+            {showMemoryAvatar ? (
+              <span aria-hidden="true" data-slot="memory-update-avatar" className="inline-flex shrink-0">
+                <Avatar
+                  label={canonicalIdentity?.avatar ?? event.actorAvatar ?? avatarInitial(source)}
+                  seed={event.actorId ?? event.actorAvatarSeed ?? source}
+                  size={16}
+                />
               </span>
-            ) : null}
-            <span className="min-w-0 truncate">{summary}</span>
+            ) : (
+              <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
+            )}
+            <span className="min-w-0 truncate">
+              {showSource ? (
+                <>
+                  <span className="font-medium">{source}</span>{" "}
+                </>
+              ) : null}
+              {memorySummary}
+            </span>
             <ChevronRight
               aria-hidden
               className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
             />
           </button>
-          {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} /> : null}
+          {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} hasAvatar={showMemoryAvatar} /> : null}
         </div>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">

@@ -386,8 +386,10 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(trigger?.getAttribute("title")).toBeNull()
     expect(row?.getAttribute("data-memory-update-expanded")).toBeNull()
     expect(container.querySelector("time")).toBeNull()
-    expect(trigger?.textContent).toContain("Elwira")
-    expect(trigger?.textContent).toContain("Updated memory")
+    expect(trigger?.textContent).toBe("Elwira updated memory")
+    const avatarWrap = trigger?.querySelector('[data-slot="memory-update-avatar"]')
+    expect(avatarWrap).not.toBeNull()
+    expect(avatarWrap?.getAttribute("aria-hidden")).toBe("true")
     expect(container.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
 
     fireEvent.click(trigger!)
@@ -395,6 +397,7 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(row?.getAttribute("data-memory-update-expanded")).toBe("true")
     expect(container.querySelector("time")).toBeNull()
     const rail = container.querySelector('[data-slot="memory-update-editorial-rail"]')
+    expect(rail?.className).toContain("ml-[7.5px]")
     expect(rail?.textContent).toContain("Red Lines")
     expect(rail?.textContent).toContain("Old *rule*")
     expect(rail?.textContent).not.toContain("**Old")
@@ -478,8 +481,11 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
       </CommunityTestProvider>,
     )
     const piiTrigger = piiRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
-    expect(piiTrigger.textContent).not.toContain("Elwira")
+    // Even in 1:1 DM Inbox cards (hideAuthorName=true), memoryUpdate rows keep the bot avatar + actor name.
+    expect(piiTrigger.textContent).toBe("Elwira updated memory")
+    expect(piiTrigger.querySelector('[data-slot="memory-update-avatar"]')?.getAttribute("aria-hidden")).toBe("true")
     fireEvent.click(piiTrigger)
+    expect(piiRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')?.className).toContain("ml-[7.5px]")
     const piiBox = piiRender.container.querySelector('[data-slot="memory-update-pii-hidden"]')
     expect(piiBox?.textContent).toContain("Details hidden by privacy filter")
     expect(piiBox?.textContent).toContain("Memory · 2 added")
@@ -487,6 +493,70 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(piiRender.container.textContent).toContain("Owner Preferences")
     expect(piiRender.container.textContent).not.toContain("owner-preferences.md")
     piiRender.unmount()
+
+    // Legacy memoryChanged=false row renders `<BotName> updated notes` with explicit authorAvatar/avatarSeed fallback when actorId is absent.
+    const notesOnlyMsg: Msg & { avatarSeed?: string } = {
+      id: "mem-sys-notes",
+      seq: 2,
+      type: "chat",
+      authorName: "Claudette",
+      authorAvatar: "avatar:beam:Claudette",
+      avatarSeed: "seed-claudette",
+      content: "Updated notes",
+      createdAt: "2026-12-19T08:38:00.000Z",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot-claudette",
+        eventId: "ev-mem-notes",
+        occurredAt: "2026-12-19T08:38:00.000Z",
+        memoryChanged: false,
+        addedLines: 0,
+        removedLines: 0,
+        experiences: [{ path: "experiences/pr-delivery-and-release.md", op: "modified" }],
+      },
+    }
+    const notesRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...notesOnlyMsg, grouped: false }} hideAuthorName />
+      </CommunityTestProvider>,
+    )
+    const notesTrigger = notesRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+    expect(notesTrigger.textContent).toBe("Claudette updated notes")
+    expect(notesTrigger.querySelector('[data-slot="memory-update-avatar"] [data-avatar-kind="beam"]')).not.toBeNull()
+    notesRender.unmount()
+
+    // Actor-less fallback renders leading Brain icon, capitalized "Updated memory", and 14px-centered ml-[6.5px] rail.
+    const anonymousMsg: Msg = {
+      id: "mem-sys-anon",
+      seq: 3,
+      type: "chat",
+      authorName: "",
+      content: "Updated memory",
+      createdAt: "2026-12-19T08:39:00.000Z",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot-unknown",
+        eventId: "ev-mem-anon",
+        occurredAt: "2026-12-19T08:39:00.000Z",
+        memoryChanged: true,
+        addedLines: 0,
+        removedLines: 0,
+      },
+    }
+    const anonRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...anonymousMsg, grouped: false }} />
+      </CommunityTestProvider>,
+    )
+    const anonTrigger = anonRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
+    expect(anonTrigger.textContent).toBe("Updated memory")
+    expect(anonTrigger.querySelector('[data-slot="memory-update-avatar"]')).toBeNull()
+    expect(anonTrigger.querySelector("svg")).not.toBeNull()
+    fireEvent.click(anonTrigger)
+    expect(anonRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')?.className).toContain("ml-[6.5px]")
+    anonRender.unmount()
 
     const truncatedOnly = makeMemMsg("mem-sys-3", {
       kind: "bot_memory_updated",

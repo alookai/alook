@@ -339,4 +339,55 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-12-17T04:41:00.000Z",
     })
   })
+
+  it("plumbs actorAvatar and actorAvatarSeed for bot_memory_updated rows and distinguishes memory vs notes summaries", () => {
+    const memoryEmbed = {
+      kind: "bot_memory_updated" as const,
+      version: 1 as const,
+      botId: "bot-evan",
+      eventId: "ev-mem-1",
+      occurredAt: "2026-12-20T09:00:00.000Z",
+      memoryChanged: true,
+      addedLines: 1,
+      removedLines: 0,
+    }
+    expect(mutedSystemEventFromMessage({
+      id: "mem-1",
+      authorId: "bot-evan",
+      authorName: "Evan You",
+      authorAvatar: "avatar:beam:Evan",
+      avatarSeed: "seed-evan",
+      content: "Updated memory",
+      createdAt: "2026-12-20T09:00:00.000Z",
+      botMemoryUpdate: memoryEmbed,
+    })).toEqual({
+      id: "mem-1",
+      eventKind: "system",
+      actorId: "bot-evan",
+      actorAvatar: "avatar:beam:Evan",
+      actorAvatarSeed: "seed-evan",
+      source: "Evan You",
+      summary: "Updated memory",
+      systemIcon: "memory",
+      memoryUpdate: memoryEmbed,
+      createdAt: "2026-12-20T09:00:00.000Z",
+    })
+
+    const notesEmbed = { ...memoryEmbed, memoryChanged: false, addedLines: 0 }
+    expect(mutedSystemEventFromMessage({
+      id: "mem-2",
+      authorName: "Unknown",
+      content: "Updated notes",
+      createdAt: "2026-12-20T09:05:00.000Z",
+      botMemoryUpdate: notesEmbed,
+    })).toEqual({
+      id: "mem-2",
+      eventKind: "system",
+      source: "",
+      summary: "Updated notes",
+      systemIcon: "memory",
+      memoryUpdate: notesEmbed,
+      createdAt: "2026-12-20T09:05:00.000Z",
+    })
+  })
 })

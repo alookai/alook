@@ -2795,6 +2795,7 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("auto-expands memory-only Bot DM cards and keeps mixed Bot DM cards collapsed in the static InboxPopover preview renderer", () => {
+    mocks.profiles.set("bot-evan", { id: "bot-evan", name: "Evan", avatar: "avatar:beam:Evan", presence: "online" })
     const makeMemoryMsg = (id: string, seq: number) => ({
       id,
       seq,
@@ -2874,16 +2875,24 @@ describe("InboxPopover inline reply in Unreads", () => {
     try {
       const onlyCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-only"))
       const onlyRow = onlyCard.querySelector('[data-private-system-event="memory"]')
+      const onlyTrigger = onlyCard.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
       expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBe("true")
-      expect(onlyCard.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+      expect(onlyTrigger.textContent).toBe("Evan updated memory")
+      expect(onlyTrigger.querySelector('[data-slot="memory-update-avatar"]')?.getAttribute("aria-hidden")).toBe("true")
+      const onlyRail = onlyCard.querySelector('[data-slot="memory-update-editorial-rail"]')
+      expect(onlyRail).not.toBeNull()
+      expect(onlyRail?.className).toContain("ml-[7.5px]")
 
       const mixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
       const mixedRow = mixedCard.querySelector('[data-private-system-event="memory"]')
+      const mixedTrigger = mixedCard.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
       expect(mixedRow).not.toBeNull()
       expect(mixedRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+      expect(mixedTrigger.textContent).toBe("Evan updated memory")
+      expect(mixedTrigger.querySelector('[data-slot="memory-update-avatar"]')?.getAttribute("aria-hidden")).toBe("true")
       expect(mixedCard.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
 
-      fireEvent.click(onlyCard.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement)
+      fireEvent.click(onlyTrigger)
       expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBeNull()
     } finally {
       view.unmount()
