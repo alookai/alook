@@ -287,9 +287,13 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
                 .iter()
                 .find(|window| window.label == "main")
             {
-                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                    .build()?;
+                let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                if let Some(store) = config.data_store_identifier {
+                    builder = builder.data_store_identifier(store);
+                }
+                builder.build()?;
             }
         }
         if file_save_runtime::setup(app.handle()).is_err() {
@@ -333,6 +337,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         if let Some(window) = main {
             webview_recovery::finish_native_creation(&window);
         }
+
+        #[cfg(all(desktop, debug_assertions))]
+        webview_recovery::cache_reset_smoke::start_controller(app.handle());
 
         #[cfg(windows)]
         windows_startup::setup_complete(app.handle());
@@ -440,6 +447,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
     startup_log::mark(startup_log::Phase::BuilderBegin);
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
+    #[cfg(all(desktop, debug_assertions))]
+    webview_recovery::cache_reset_smoke::configure_context(context.config_mut());
     #[cfg(all(target_os = "macos", debug_assertions))]
     {
         if context.config().identifier == "ai.alook.desktop.qa.madox.notification208" {

@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
 use super::{
-    is_bootstrap_url, is_recovery_url, matches_path_segment, navigation_allowed,
-    DEVELOPMENT_TARGET, PRODUCTION_TARGET, STARTUP,
+    allow_local_development, development_target_url, is_bootstrap_url, is_recovery_url,
+    matches_path_segment, navigation_allowed, PRODUCTION_TARGET, STARTUP,
 };
 
 pub const RESET_WEB_CACHE_MENU_ID: &str = "reset-web-cache";
@@ -21,6 +21,8 @@ pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
 const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
 const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
 const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
+const UNLOAD_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+const UNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 static CACHE_RESET_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
@@ -91,12 +93,12 @@ fn pending_install_stamp(handle: &AppHandle) -> Option<(PathBuf, String)> {
 }
 
 fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
-    let fallback = Url::parse(if development {
-        DEVELOPMENT_TARGET
+    let fallback_str = if development {
+        development_target_url()
     } else {
-        PRODUCTION_TARGET
-    })
-    .expect("default reset target URL must parse");
+        PRODUCTION_TARGET.to_string()
+    };
+    let fallback = Url::parse(&fallback_str).expect("default reset target URL must parse");
 
     current
         .filter(|url| {
@@ -122,7 +124,8 @@ fn should_proceed_initial_navigation(startup_abandoned: bool, current_url: Optio
 fn run_once(done: impl FnOnce() + Send + 'static) -> impl Fn() + Clone + Send + Sync + 'static {
     let slot = Arc::new(Mutex::new(Some(done)));
     move || {
-        if let Some(callback) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let callback = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(callback) = callback {
             callback();
         }
     }
@@ -145,11 +148,15 @@ fn clear_web_cache_with_timeout(
     if let Err(error) = window.with_webview(move |platform| {
         if let Err(clear_error) = clear_platform_web_cache(platform, finish_ok) {
             eprintln!("selective web cache clear unavailable: {clear_error}");
-            finish_err();
+            tauri::async_runtime::spawn(async move {
+                finish_err();
+            });
         }
     }) {
         eprintln!("selective web cache clear dispatch unavailable: {error}");
-        finish();
+        tauri::async_runtime::spawn(async move {
+            finish();
+        });
     }
 }
 
@@ -194,6 +201,14 @@ pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     true
 }
 
+fn reset_park_url() -> Url {
+    #[cfg(windows)]
+    let raw = super::WINDOWS_BOOTSTRAP_URL;
+    #[cfg(not(windows))]
+    let raw = "alook-recovery://localhost/bootstrap";
+    Url::parse(raw).expect("reset park URL must parse")
+}
+
 pub fn reset_web_cache_and_reload(handle: &AppHandle) {
     let Some(guard) = ResetGuard::acquire(&CACHE_RESET_IN_PROGRESS) else {
         return;
@@ -206,23 +221,55 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
             return;
         };
         let current = window.url().ok();
-        let target = resolve_reset_reload_url(current.as_ref(), tauri::is_dev());
-        let nav_app = owner.clone();
-        let nav_window = window.clone();
-        clear_web_cache_with_timeout(&window, MANUAL_CLEAR_TIMEOUT, move || {
-            let _ = nav_app.run_on_main_thread(move || {
-                let _guard = guard;
-                STARTUP.abandon();
-                crate::native_command_guard::clear_main_window_taint();
-                let result = if should_use_reload(nav_window.url().ok().as_ref(), &target) {
-                    nav_window.reload()
-                } else {
-                    nav_window.navigate(target)
-                };
-                if let Err(error) = result {
-                    eprintln!("reset web cache reload failed: {error}");
+        let target = resolve_reset_reload_url(current.as_ref(), allow_local_development());
+        STARTUP.abandon();
+        crate::native_command_guard::clear_main_window_taint();
+        // Unload the active origin first so WKWebView/WebView2 release live Service Worker
+        // clients before removing ServiceWorkerRegistrations and CacheStorage.
+        let parked = current.as_ref().is_some_and(is_bootstrap_url)
+            || window.navigate(reset_park_url()).is_ok();
+        let wait_app = owner.clone();
+        let wait_window = window.clone();
+        tauri::async_runtime::spawn(async move {
+            if parked {
+                let deadline = tokio::time::Instant::now() + UNLOAD_WAIT_TIMEOUT;
+                while tokio::time::Instant::now() < deadline {
+                    if wait_window
+                        .url()
+                        .ok()
+                        .as_ref()
+                        .is_some_and(is_bootstrap_url)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(UNLOAD_POLL_INTERVAL).await;
                 }
-            });
+            }
+            let clear_app = wait_app.clone();
+            let clear_window = wait_window.clone();
+            if wait_app
+                .run_on_main_thread(move || {
+                    let nav_app = clear_app.clone();
+                    let nav_window = clear_window.clone();
+                    clear_web_cache_with_timeout(&clear_window, MANUAL_CLEAR_TIMEOUT, move || {
+                        let _ = nav_app.run_on_main_thread(move || {
+                            let _guard = guard;
+                            let result =
+                                if should_use_reload(nav_window.url().ok().as_ref(), &target) {
+                                    nav_window.reload()
+                                } else {
+                                    nav_window.navigate(target)
+                                };
+                            if let Err(error) = result {
+                                eprintln!("reset web cache reload failed: {error}");
+                            }
+                        });
+                    });
+                })
+                .is_err()
+            {
+                eprintln!("reset web cache dispatch failed");
+            }
         });
     });
 }
@@ -326,6 +373,7 @@ fn clear_platform_web_cache(
 
 #[cfg(test)]
 mod tests {
+    use super::super::DEVELOPMENT_TARGET;
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
@@ -464,5 +512,12 @@ mod tests {
         ));
         assert!(!should_proceed_initial_navigation(false, Some(&app_page)));
         assert!(!should_proceed_initial_navigation(false, None));
+    }
+
+    #[test]
+    fn reset_park_url_is_allowed_bootstrap_document() {
+        let park = reset_park_url();
+        assert!(is_bootstrap_url(&park));
+        assert!(navigation_allowed(&park, false));
     }
 }

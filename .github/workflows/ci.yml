@@ -1256,6 +1256,12 @@ jobs:
         run: cargo machete
       - if: runner.os == 'Windows'
         run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods
+      - if: runner.os == 'Windows'
+        name: Build desktop binary for WebView2 smoke
+        run: cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop
+      - if: runner.os == 'Windows'
+        name: Run Windows WebView2 cache-reset smoke gate
+        run: node ../scripts/smoke-cache-reset.mjs
 
   desktop-apple:
     name: Desktop Rust & iOS (macos-latest)
@@ -1299,6 +1305,12 @@ jobs:
       - name: Run macOS Rust tests
         working-directory: src/desktop/src-tauri
         run: cargo test --locked
+      - name: Build desktop binary for WKWebView smoke
+        working-directory: src/desktop/src-tauri
+        run: cargo build --locked --bin alook-desktop
+      - name: Run macOS WKWebView cache-reset smoke gate
+        working-directory: src/desktop/src-tauri
+        run: node ../scripts/smoke-cache-reset.mjs
       - name: Ensure XcodeGen is installed
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
