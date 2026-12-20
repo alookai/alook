@@ -2,28 +2,30 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  FRAGMENT,
+  HTTP_ONLY_COOKIE,
+  JS_COOKIE,
+  LS_VALUE,
+  TRAP_CACHE,
+  createReleaseServerController,
+  log,
+  parseBundlesArg,
+  startDualStackServer,
+} from "./smoke-cache-reset-server.mjs";
 
 const LAUNCH_TIMEOUT_MS = Number(process.env.ALOOK_SMOKE_TIMEOUT_MS || 45_000);
-const ACTION_TIMEOUT_MS = 30_000;
+const ACTION_TIMEOUT_MS = 35_000;
 const EXIT_TIMEOUT_MS = 15_000;
-const HTTP_ONLY_COOKIE = "alook_http_session=keep-http";
-const JS_COOKIE = "alook_session=keep-me";
-const LS_KEY = "alook_ls";
-const LS_VALUE = "keep-ls";
-const TRAP_CACHE = "alook-smoke-v1";
-const FRAGMENT = "#room-42";
+const PROBE_INTERVAL_MS = 350;
+const SLOW_UPGRADE_DELAY_MS = 1_800;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tauriDir = path.resolve(__dirname, "../src-tauri");
-
-function log(message) {
-  console.log(`[desktop-webview-smoke ${new Date().toISOString()}] ${message}`);
-}
 
 function resolveBinaryPath() {
   if (process.env.ALOOK_DESKTOP_BIN) {
@@ -60,177 +62,7 @@ function removeSmokeDir(dir) {
   }
 }
 
-function trappedShellHtml() {
-  return `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Trapped Stale Shell</title></head>
-<body data-build="TRAPPED_STALE_SHELL">
-  <h1>Couldn't update this page.</h1>
-  <script>
-    (async () => {
-      const regs = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistrations() : [];
-      const cacheKeys = 'caches' in window ? await caches.keys() : [];
-      await fetch('/__smoke/report', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          event: 'trapped',
-          build: 'TRAPPED_STALE_SHELL',
-          href: location.href,
-          hash: location.hash,
-          hasController: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller),
-          regCount: regs.length,
-          cacheKeys,
-          cookie: document.cookie,
-          ls: localStorage.getItem(${JSON.stringify(LS_KEY)}),
-        }),
-      });
-    })();
-  </script>
-</body>
-</html>`;
-}
-
-function serviceWorkerScript() {
-  return `self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
-});
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method === 'GET' && url.pathname === '/c') {
-    event.respondWith((async () => {
-      const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
-      const hit = await cache.match('/c');
-      if (hit) return hit;
-      return fetch(event.request);
-    })());
-  }
-});
-`;
-}
-
-function armTrapSnippet() {
-  const trappedJson = JSON.stringify(trappedShellHtml()).replace(/<\//g, "<\\/");
-  return `async function armTrappedServiceWorker() {
-    if (!('serviceWorker' in navigator)) {
-      throw new Error('navigator.serviceWorker unavailable');
-    }
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    await navigator.serviceWorker.ready;
-    for (let i = 0; i < 100 && !navigator.serviceWorker.controller; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
-    await cache.put('/c', new Response(${trappedJson}, {
-      status: 200,
-      headers: { 'content-type': 'text/html; charset=utf-8' },
-    }));
-    const hit = await cache.match('/c');
-    if (!hit) {
-      throw new Error('failed to populate CacheStorage trap');
-    }
-  }`;
-}
-
-function seedPageHtml() {
-  return `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Alook Smoke V1</title></head>
-<body data-build="BUILD_V1">
-  <h1>BUILD_V1</h1>
-  <script>
-    ${armTrapSnippet()}
-    (async () => {
-      try {
-        localStorage.setItem(${JSON.stringify(LS_KEY)}, ${JSON.stringify(LS_VALUE)});
-        await armTrappedServiceWorker();
-        const regs = await navigator.serviceWorker.getRegistrations();
-        const cacheKeys = await caches.keys();
-        await fetch('/__smoke/report', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            event: 'seeded',
-            build: 'BUILD_V1',
-            href: location.href,
-            hash: location.hash,
-            hasController: Boolean(navigator.serviceWorker.controller),
-            regCount: regs.length,
-            cacheKeys,
-            cookie: document.cookie,
-            ls: localStorage.getItem(${JSON.stringify(LS_KEY)}),
-          }),
-        });
-      } catch (error) {
-        await fetch('/__smoke/report', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ event: 'error', message: String(error) }),
-        });
-      }
-    })();
-  </script>
-</body>
-</html>`;
-}
-
-function v2PageHtml() {
-  return `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Alook Smoke V2</title></head>
-<body data-build="BUILD_V2">
-  <h1>BUILD_V2</h1>
-  <script>
-    ${armTrapSnippet()}
-    (async () => {
-      try {
-        const regs = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistrations() : [];
-        const cacheKeys = 'caches' in window ? await caches.keys() : [];
-        const response = await fetch('/__smoke/report', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            event: 'v2-loaded',
-            build: 'BUILD_V2',
-            href: location.href,
-            hash: location.hash,
-            hasController: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller),
-            regCount: regs.length,
-            cacheKeys,
-            cookie: document.cookie,
-            ls: localStorage.getItem(${JSON.stringify(LS_KEY)}),
-          }),
-        });
-        const command = await response.json();
-        if (command.nextAction === 'arm-trap-and-navigate-fragment') {
-          await armTrappedServiceWorker();
-          location.assign('/c?trap=1${FRAGMENT}');
-        }
-      } catch (error) {
-        await fetch('/__smoke/report', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ event: 'error', message: String(error) }),
-        });
-      }
-    })();
-  </script>
-</body>
-</html>`;
-}
-
-function assertAuthAndCleanCache(label, report, httpCookieHeader) {
-  assert.equal(
-    report.build,
-    "BUILD_V2",
-    `${label}: expected BUILD_V2, got ${report.build} (report=${JSON.stringify(report)})`,
-  );
-  assert.equal(report.hasController, false, `${label}: stale SW still controlling page`);
-  assert.equal(report.regCount, 0, `${label}: stale SW registration still present (${report.regCount})`);
-  assert.deepEqual(report.cacheKeys, [], `${label}: stale CacheStorage keys remained: ${JSON.stringify(report.cacheKeys)}`);
+function assertPreservedAuth(label, probe, httpCookieHeader) {
   assert.ok(
     typeof httpCookieHeader === "string" && httpCookieHeader.includes(HTTP_ONLY_COOKIE),
     `${label}: missing preserved HttpOnly cookie (${HTTP_ONLY_COOKIE}) in HTTP Cookie header: ${JSON.stringify(httpCookieHeader)}`,
@@ -240,76 +72,88 @@ function assertAuthAndCleanCache(label, report, httpCookieHeader) {
     `${label}: missing preserved JS cookie (${JS_COOKIE}) in HTTP Cookie header: ${JSON.stringify(httpCookieHeader)}`,
   );
   assert.ok(
-    typeof report.cookie === "string" && report.cookie.includes(JS_COOKIE),
-    `${label}: missing JS cookie in document.cookie: ${JSON.stringify(report.cookie)}`,
+    typeof probe.cookie === "string" && probe.cookie.includes(JS_COOKIE),
+    `${label}: missing JS cookie in document.cookie: ${JSON.stringify(probe.cookie)}`,
   );
   assert.ok(
-    !report.cookie.includes(HTTP_ONLY_COOKIE),
+    !probe.cookie.includes(HTTP_ONLY_COOKIE),
     `${label}: HttpOnly cookie unexpectedly exposed in document.cookie`,
   );
   assert.equal(
-    report.ls,
+    probe.ls,
     LS_VALUE,
-    `${label}: localStorage value lost (got ${JSON.stringify(report.ls)})`,
+    `${label}: localStorage value lost (got ${JSON.stringify(probe.ls)})`,
   );
 }
 
-async function startDualStackServer(handler) {
-  const servers = [];
-  const ipv4 = http.createServer(handler);
-  await new Promise((resolve, reject) => {
-    ipv4.once("error", reject);
-    ipv4.listen(0, "127.0.0.1", resolve);
-  });
-  const address = ipv4.address();
-  assert.ok(address && typeof address === "object", "failed to bind ephemeral IPv4 port");
-  const port = address.port;
-  servers.push(ipv4);
-
-  const ipv6 = http.createServer(handler);
-  try {
-    await new Promise((resolve, reject) => {
-      ipv6.once("error", reject);
-      ipv6.listen(port, "::1", resolve);
-    });
-    servers.push(ipv6);
-  } catch (error) {
-    if (error.code !== "EADDRNOTAVAIL" && error.code !== "EAFNOSUPPORT" && error.code !== "EADDRINUSE") {
-      throw error;
-    }
-  }
-
-  return {
-    port,
-    async close() {
-      await Promise.all(servers.map((srv) => new Promise((resolve) => srv.close(resolve))));
-    },
-  };
+function assertNoUpdateFailure(label, probe) {
+  assert.equal(
+    probe.failedTextVisible,
+    false,
+    `${label}: update failure copy visible (probe=${JSON.stringify(probe)})`,
+  );
+  assert.equal(
+    probe.tryAgainVisible,
+    false,
+    `${label}: Try again / Retry button visible (probe=${JSON.stringify(probe)})`,
+  );
+  assert.equal(
+    probe.overlayVisible,
+    false,
+    `${label}: update overlay still blocking document (probe=${JSON.stringify(probe)})`,
+  );
 }
 
-function createReportQueue() {
-  const queued = [];
-  let waiter = null;
+function createReportBus() {
+  const pendingByProbe = new Map();
+  const bufferedByProbe = new Map();
+  let actionWaiter = null;
+
   return {
     push(report) {
-      if (waiter) {
-        const resolve = waiter;
-        waiter = null;
+      if (report.event === "action-error" || report.event === "probe-error") {
+        log(`webview report error: ${JSON.stringify(report)}`);
+      }
+      if (report.event === "probe" || report.event === "probe-error") {
+        const resolver = pendingByProbe.get(report.probeId);
+        if (resolver) {
+          pendingByProbe.delete(report.probeId);
+          resolver(report);
+        } else {
+          bufferedByProbe.set(report.probeId, report);
+        }
+        return;
+      }
+      if ((report.event === "action-done" || report.event === "action-error") && actionWaiter) {
+        const resolve = actionWaiter;
+        actionWaiter = null;
         resolve(report);
-      } else {
-        queued.push(report);
       }
     },
-    next(label, timeoutMs) {
-      if (queued.length > 0) {
-        return Promise.resolve(queued.shift());
+    waitProbe(probeId, timeoutMs) {
+      if (bufferedByProbe.has(probeId)) {
+        const hit = bufferedByProbe.get(probeId);
+        bufferedByProbe.delete(probeId);
+        return Promise.resolve(hit);
       }
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
-          waiter = null;
-          reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`));
+          pendingByProbe.delete(probeId);
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for probe ${probeId}`));
         }, timeoutMs);
-        waiter = (report) => {
+        pendingByProbe.set(probeId, (report) => {
+          clearTimeout(timer);
+          resolve(report);
+        });
+      });
+    },
+    waitAction(label, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          actionWaiter = null;
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for action ${label}`));
+        }, timeoutMs);
+        actionWaiter = (report) => {
           clearTimeout(timer);
           resolve(report);
         };
@@ -394,29 +238,121 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
       if (result) {
         return result;
       }
-      log(`warning: ${label} did not exit cleanly within ${EXIT_TIMEOUT_MS}ms; sending SIGKILL`);
+      log(`warning: ${label} did not exit cleanly within ${EXIT_TIMEOUT_MS}ms; terminating child`);
       child.kill("SIGKILL");
       return exitPromise;
     },
   };
 }
 
-async function waitForReportOrExit(reports, proc, label, timeoutMs) {
-  let outcome;
-  try {
-    outcome = await Promise.race([
-      reports.next(label, timeoutMs).then((report) => ({ kind: "report", report })),
-      proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
-    ]);
-  } catch (error) {
-    throw new Error(`${error.message}\n${proc.recentOutput()}`);
-  }
+let probeSeq = 0;
+
+async function probeOnce(smokeDir, bus, proc, timeoutMs = 4_000) {
+  const probeId = `p-${++probeSeq}`;
+  fs.writeFileSync(path.join(smokeDir, "trigger-probe"), probeId);
+  const outcome = await Promise.race([
+    bus.waitProbe(probeId, timeoutMs).then((report) => ({ kind: "report", report })),
+    proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
+  ]);
   if (outcome.kind === "exit") {
     throw new Error(
-      `Desktop process exited unexpectedly while waiting for ${label} (code=${outcome.exit.code}, signal=${outcome.exit.signal})\n${proc.recentOutput()}`,
+      `Desktop process exited unexpectedly during probe ${probeId} (code=${outcome.exit.code}, signal=${outcome.exit.signal})\n${proc.recentOutput()}`,
     );
   }
   return outcome.report;
+}
+
+async function waitForCondition(smokeDir, bus, proc, label, predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastProbe = null;
+  while (Date.now() < deadline) {
+    try {
+      const probe = await probeOnce(smokeDir, bus, proc, Math.min(3_000, Math.max(500, deadline - Date.now())));
+      lastProbe = probe;
+      if (probe.event === "probe" && predicate(probe)) {
+        return probe;
+      }
+    } catch (error) {
+      if (String(error.message).includes("exited unexpectedly")) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, PROBE_INTERVAL_MS));
+  }
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for ${label}. Last probe=${JSON.stringify(lastProbe)}\n${proc.recentOutput()}`,
+  );
+}
+
+function sendAction(smokeDir, action) {
+  fs.writeFileSync(path.join(smokeDir, "trigger-action"), action);
+}
+
+async function runActionAndWait(smokeDir, bus, proc, action, timeoutMs = 10_000) {
+  const wait = bus.waitAction(action, timeoutMs);
+  sendAction(smokeDir, action);
+  const outcome = await Promise.race([
+    wait.then((report) => ({ kind: "report", report })),
+    proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
+  ]);
+  if (outcome.kind === "exit") {
+    throw new Error(
+      `Desktop process exited unexpectedly during action ${action} (code=${outcome.exit.code}, signal=${outcome.exit.signal})\n${proc.recentOutput()}`,
+    );
+  }
+  assert.equal(
+    outcome.report.event,
+    "action-done",
+    `Action ${action} failed: ${JSON.stringify(outcome.report)}`,
+  );
+  return outcome.report;
+}
+
+async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus, controller, label) {
+  controller.setRelease("PrevRelease", { seedCookies: true });
+  controller.resetCounters();
+  const proc = launchDesktop(binaryPath, smokeDir, runId, port, label);
+  try {
+    const seeded = await waitForCondition(
+      smokeDir,
+      bus,
+      proc,
+      `${label} PrevRelease SW active`,
+      (probe) =>
+        probe.buildId === releases.PrevRelease.mainBuildId &&
+        probe.activeWorkerVersion?.buildId === releases.PrevRelease.mainBuildId &&
+        probe.cacheKeys.length > 0,
+      LAUNCH_TIMEOUT_MS,
+    );
+    await runActionAndWait(smokeDir, bus, proc, "seed-ls");
+
+    // Reload /c once so PrevRelease SW actively controls the document before exit.
+    sendAction(smokeDir, "reload-c");
+    const controlled = await waitForCondition(
+      smokeDir,
+      bus,
+      proc,
+      `${label} PrevRelease SW controlling /c`,
+      (probe) =>
+        probe.buildId === releases.PrevRelease.mainBuildId &&
+        probe.hasController &&
+        probe.controllerVersion?.buildId === releases.PrevRelease.mainBuildId &&
+        probe.ls === LS_VALUE,
+      ACTION_TIMEOUT_MS,
+    );
+    assertNoUpdateFailure(label, controlled);
+    log(
+      `${label}: PrevRelease (${releases.PrevRelease.tag ?? "prev"} / ${seeded.buildId.slice(0, 8)}) seeded with active SW controller + HttpOnly & JS cookies + localStorage`,
+    );
+
+    // Allow WebView storage (SW/CacheStorage/cookies/localStorage) to flush before graceful exit.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const exit = await proc.stopGracefully();
+    assert.equal(exit.code, 0, `${label} exited with ${JSON.stringify(exit)}`);
+  } catch (error) {
+    await proc.stopGracefully();
+    throw error;
+  }
 }
 
 async function main() {
@@ -426,154 +362,306 @@ async function main() {
     `Compiled desktop binary not found at ${binaryPath}. Run \`cargo build --locked --bin alook-desktop\` first.`,
   );
 
-  const runId = crypto.randomBytes(4).toString("hex");
-  const smokeDir = createSmokeDir(runId);
-  const stampPath = path.join(smokeDir, "web-cache-stamp");
-  log(`runId=${runId} smokeDir=${smokeDir} platform=${process.platform}`);
+  const releases = parseBundlesArg();
+  log(
+    `loaded real web bundles: PrevRelease=${releases.PrevRelease.tag ?? "prev"} (${releases.PrevRelease.mainBuildId.slice(0, 8)}, schema=${releases.PrevRelease.schemaVersion}), N=${releases.N.mainBuildId.slice(0, 8)} (schema=${releases.N.schemaVersion}), Nplus1=${releases.Nplus1.mainBuildId.slice(0, 8)} (schema=${releases.Nplus1.schemaVersion})`,
+  );
 
-  let serverMode = "seed";
-  let nextActionForV2 = "arm-trap-and-navigate-fragment";
-  let lastPageCookieHeader = null;
-  const reports = createReportQueue();
-
-  let serverPort = 0;
+  const bus = createReportBus();
+  const controller = createReleaseServerController(releases, bus);
   const server = await startDualStackServer((req, res) => {
-    const reqUrl = new URL(req.url ?? "/", `http://localhost:${serverPort}`);
-    if (req.method === "GET" && reqUrl.pathname === "/sw.js") {
-      log("HTTP GET /sw.js");
-      res.writeHead(200, {
-        "content-type": "application/javascript; charset=utf-8",
-        "cache-control": "no-store",
-      });
-      res.end(serviceWorkerScript());
-      return;
-    }
-
-    if (req.method === "GET" && reqUrl.pathname === "/c") {
-      lastPageCookieHeader = req.headers.cookie ?? "";
-      log(`HTTP GET ${reqUrl.pathname}${reqUrl.search} mode=${serverMode} cookie=${JSON.stringify(lastPageCookieHeader)}`);
-      if (serverMode === "seed") {
-        res.writeHead(200, {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "set-cookie": [
-            `${HTTP_ONLY_COOKIE}; Path=/; Max-Age=3600; HttpOnly`,
-            `${JS_COOKIE}; Path=/; Max-Age=3600`,
-          ],
-        });
-        res.end(seedPageHtml());
-      } else {
-        res.writeHead(200, {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-        });
-        res.end(v2PageHtml());
+    controller.handleRequest(req, res).catch((error) => {
+      log(`HTTP handler error: ${error.stack || error}`);
+      if (!res.headersSent) {
+        res.writeHead(500);
+        res.end("internal error");
       }
-      return;
-    }
-
-    if (req.method === "POST" && reqUrl.pathname === "/__smoke/report") {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-      });
-      req.on("end", () => {
-        const parsed = JSON.parse(body);
-        log(`WebView report: ${JSON.stringify(parsed)}`);
-        const nextAction = parsed.event === "v2-loaded" ? nextActionForV2 : "none";
-        if (parsed.event === "v2-loaded") {
-          nextActionForV2 = "done";
-        }
-        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ nextAction }));
-        reports.push(parsed);
-      });
-      return;
-    }
-
-    res.writeHead(404);
-    res.end("not found");
+    });
   });
-  serverPort = server.port;
-  log(`listening on http://localhost:${serverPort}`);
+  log(`listening on http://localhost:${server.port}`);
 
+  const runDirs = [];
   let activeProcess = null;
   try {
-    // Phase 1: Launch 1 — seed trapped SW, CacheStorage, HttpOnly + JS cookies, and localStorage.
-    activeProcess = launchDesktop(binaryPath, smokeDir, runId, serverPort, "launch-1-seed");
-    const seeded = await waitForReportOrExit(reports, activeProcess, "launch-1 seeded report", LAUNCH_TIMEOUT_MS);
-    assert.equal(seeded.event, "seeded", `launch-1 unexpected report: ${JSON.stringify(seeded)}`);
-    assert.equal(seeded.hasController, true, "launch-1 SW failed to claim client");
-    assert.ok(seeded.cacheKeys.includes(TRAP_CACHE), "launch-1 CacheStorage trap missing");
-    assert.equal(seeded.ls, LS_VALUE, "launch-1 localStorage write failed");
+    // =========================================================================
+    // SUITE 1 (run1): Real PrevRelease -> HEAD Build N (same-stamp smooth web
+    // upgrade), then Build N -> Build N+1 (REAL 426 schema N->N+1 + slow nav),
+    // then Manual Reset Cache & Reload escape hatch (#room-42).
+    // =========================================================================
+    const run1Id = crypto.randomBytes(4).toString("hex");
+    const run1Dir = createSmokeDir(run1Id);
+    runDirs.push(run1Dir);
+    const run1Stamp = path.join(run1Dir, "web-cache-stamp");
 
-    // Allow WebView storage (SW/CacheStorage/cookies/localStorage) to flush before graceful exit.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const exit1 = await activeProcess.stopGracefully();
-    assert.equal(exit1.code, 0, `launch-1 exited with ${JSON.stringify(exit1)}`);
-    activeProcess = null;
+    await seedPrevRelease(
+      binaryPath,
+      run1Dir,
+      run1Id,
+      server.port,
+      releases,
+      bus,
+      controller,
+      "suite1-seed-prev",
+    );
+    assert.ok(fs.existsSync(run1Stamp), `suite1 seed did not persist ${run1Stamp}`);
 
-    assert.ok(fs.existsSync(stampPath), `launch-1 did not persist ${stampPath}`);
-    const initialStamp = fs.readFileSync(stampPath, "utf8").trim();
-    log(`launch-1 persisted web-cache-stamp=${JSON.stringify(initialStamp)}`);
+    // Case 1b: Same Desktop stamp (NO Desktop auto-clear).
+    controller.setRelease("PrevRelease", { seedCookies: false });
+    controller.resetCounters();
+    activeProcess = launchDesktop(
+      binaryPath,
+      run1Dir,
+      run1Id,
+      server.port,
+      "suite1-launch2-smooth-upgrade",
+    );
 
-    // Phase 2: Scenario A — simulate Desktop upgrade via stale stamp and switch server to BUILD_V2.
-    serverMode = "v2";
-    lastPageCookieHeader = null;
-    fs.writeFileSync(stampPath, "0.0.1:1");
-
-    activeProcess = launchDesktop(binaryPath, smokeDir, runId, serverPort, "launch-2-upgrade-and-manual-reset");
-    const scenarioA = await waitForReportOrExit(
-      reports,
+    const bootedPrev = await waitForCondition(
+      run1Dir,
+      bus,
       activeProcess,
-      "Scenario A post-upgrade report",
+      "Case 1b cached PrevRelease boot across restart",
+      (probe) =>
+        probe.buildId === releases.PrevRelease.mainBuildId &&
+        probe.hasController &&
+        probe.controllerVersion?.buildId === releases.PrevRelease.mainBuildId,
       LAUNCH_TIMEOUT_MS,
     );
-    assertAuthAndCleanCache("Scenario A (upgrade auto-clear)", scenarioA, lastPageCookieHeader);
-    const updatedStamp = fs.readFileSync(stampPath, "utf8").trim();
-    assert.notEqual(updatedStamp, "0.0.1:1", "Scenario A did not update web-cache-stamp");
-    log(`PASS Scenario A: upgraded to BUILD_V2, SW/CacheStorage cleared, HttpOnly + JS cookies & localStorage preserved (stamp=${updatedStamp})`);
+    log(
+      `Case 1b pre-upgrade confirmed: PrevRelease (${bootedPrev.buildId.slice(0, 8)}) controlled by SW (${bootedPrev.controllerVersion?.buildId?.slice(0, 8)}), cRequests=${controller.state.stats.cRequests}`,
+    );
 
-    // Phase 3: Scenario B — live WebView re-arms trapped SW, navigates to /c?trap=1#room-42,
-    // confirms 200-OK trapped shell, then invokes real handle_menu_event("reset-web-cache").
-    const trapped = await waitForReportOrExit(
-      reports,
+    controller.resetCounters();
+    controller.setRelease("N", { seedCookies: false });
+    sendAction(run1Dir, "reload-c");
+    await waitForCondition(
+      run1Dir,
+      bus,
       activeProcess,
-      "Scenario B trapped 200-OK SW report",
+      "Case 1b PrevRelease version check seeing Build N",
+      () => controller.state.stats.versionRequests >= 1,
       ACTION_TIMEOUT_MS,
     );
-    assert.equal(
-      trapped.event,
-      "trapped",
-      `Scenario B failed to enter trapped SW shell: ${JSON.stringify(trapped)}`,
-    );
-    assert.equal(trapped.build, "TRAPPED_STALE_SHELL");
-    assert.equal(trapped.hash, FRAGMENT, `Scenario B trapped page lost fragment: ${JSON.stringify(trapped)}`);
-    assert.equal(trapped.hasController, true, "Scenario B trapped page has no SW controller");
-    assert.ok(trapped.cacheKeys.includes(TRAP_CACHE), "Scenario B trapped CacheStorage missing");
-
-    lastPageCookieHeader = null;
-    log("triggering real Reset Cache & Reload menu handler via trigger-reset");
-    fs.writeFileSync(path.join(smokeDir, "trigger-reset"), "1");
-
-    const scenarioB = await waitForReportOrExit(
-      reports,
+    sendAction(run1Dir, "hide-window");
+    const case1b = await waitForCondition(
+      run1Dir,
+      bus,
       activeProcess,
-      "Scenario B post-reset report",
+      "Case 1b smooth upgrade PrevRelease -> Build N",
+      (probe) =>
+        probe.buildId === releases.N.mainBuildId &&
+        probe.hasController &&
+        probe.controllerVersion?.buildId === releases.N.mainBuildId,
       ACTION_TIMEOUT_MS,
     );
-    assertAuthAndCleanCache("Scenario B (manual Reset Cache & Reload)", scenarioB, lastPageCookieHeader);
-    assert.equal(
-      scenarioB.hash,
-      FRAGMENT,
-      `Scenario B did not preserve fragment ${FRAGMENT} across reload: ${JSON.stringify(scenarioB)}`,
+    assertNoUpdateFailure("Case 1b (PrevRelease -> Build N smooth same-stamp)", case1b);
+    assertPreservedAuth(
+      "Case 1b (PrevRelease -> Build N smooth same-stamp)",
+      case1b,
+      controller.state.lastPageCookieHeader,
     );
-    log(`PASS Scenario B: escaped 200-OK trapped SW shell to BUILD_V2, preserved ${FRAGMENT} + HttpOnly & JS cookies + localStorage`);
+    log(
+      `PASS Case 1b: real ${releases.PrevRelease.tag ?? "PrevRelease"} smoothly upgraded to Build N (${case1b.buildId.slice(0, 8)}) with same Desktop stamp, 0 errors, HttpOnly + JS cookies & localStorage intact`,
+    );
 
-    const exit2 = await activeProcess.stopGracefully();
-    assert.equal(exit2.code, 0, `launch-2 exited with ${JSON.stringify(exit2)}`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const exitRun1Launch2 = await activeProcess.stopGracefully();
+    assert.equal(
+      exitRun1Launch2.code,
+      0,
+      `suite1 launch2 exited with ${JSON.stringify(exitRun1Launch2)}`,
+    );
     activeProcess = null;
-    log("ALL DESKTOP WEBVIEW CACHE-RESET SMOKE CHECKS PASSED");
+
+    // Case 2: Real HEAD Self-Update Build N -> Build N+1 with REAL HTTP 426 (schema N -> N+1)
+    // + 1.8s slow-navigation delay in a fresh visible Launch 3 with the SAME Desktop stamp.
+    const nextSchema = releases.Nplus1.schemaVersion + 1;
+    controller.resetCounters();
+    controller.setRelease("N", { seedCookies: false });
+    activeProcess = launchDesktop(
+      binaryPath,
+      run1Dir,
+      run1Id,
+      server.port,
+      "suite1-launch3-426-and-reset",
+    );
+    const bootedBuildN = await waitForCondition(
+      run1Dir,
+      bus,
+      activeProcess,
+      "Case 2 pre-426 Build N active, hydrated & visible",
+      (probe) =>
+        probe.buildId === releases.N.mainBuildId &&
+        probe.hasController &&
+        probe.controllerVersion?.buildId === releases.N.mainBuildId &&
+        probe.href.includes("/c/me/") &&
+        probe.visibilityState === "visible",
+      LAUNCH_TIMEOUT_MS,
+    );
+    assertNoUpdateFailure("Pre-Case 2 Build N", bootedBuildN);
+    log(
+      `Case 2 pre-426 confirmed: Build N (${bootedBuildN.buildId.slice(0, 8)}) controlled by SW (${bootedBuildN.controllerVersion?.buildId?.slice(0, 8)}), visibility=${bootedBuildN.visibilityState}`,
+    );
+
+    controller.resetCounters();
+    controller.setRelease("Nplus1", {
+      seedCookies: false,
+      schemaBump426: {
+        initialVersionRelease: "N",
+        schemaVersion: nextSchema,
+        buildId: releases.Nplus1.mainBuildId,
+      },
+      upgradeDelayMs: SLOW_UPGRADE_DELAY_MS,
+    });
+    sendAction(run1Dir, "refetch-online");
+    const case2 = await waitForCondition(
+      run1Dir,
+      bus,
+      activeProcess,
+      "Case 2 real 426 Build N -> Build N+1 upgrade",
+      (probe) =>
+        probe.buildId === releases.Nplus1.mainBuildId &&
+        probe.activeWorkerVersion?.buildId === releases.Nplus1.mainBuildId &&
+        !probe.overlayVisible,
+      ACTION_TIMEOUT_MS,
+    );
+    assert.ok(
+      controller.state.stats.returned426 >= 1,
+      `Case 2: expected >=1 real HTTP 426 response, got ${controller.state.stats.returned426}`,
+    );
+    assert.ok(
+      controller.state.stats.returnedBumpedVersion >= 1,
+      `Case 2: expected >=1 bumped /version.json response, got ${controller.state.stats.returnedBumpedVersion}`,
+    );
+    assert.ok(
+      controller.state.stats.slowUpgradeNavigations >= 1,
+      `Case 2: expected >=1 slow __alook_schema_update navigation, got ${controller.state.stats.slowUpgradeNavigations}`,
+    );
+    assertNoUpdateFailure("Case 2 (real 426 Build N -> Build N+1)", case2);
+    assertPreservedAuth(
+      "Case 2 (real 426 Build N -> Build N+1)",
+      case2,
+      controller.state.lastPageCookieHeader,
+    );
+    log(
+      `PASS Case 2: real 426 (schema ${releases.N.schemaVersion}->${nextSchema}, 426s=${controller.state.stats.returned426}, slowNav=${controller.state.stats.slowUpgradeNavigations}) upgraded Build N -> Build N+1 (${case2.buildId.slice(0, 8)}) with 0 failures & auth intact`,
+    );
+
+    // Case 3: Manual Reset Cache & Reload escape hatch from 200-OK trapped SW shell at /c/me/bots?trap=1#room-42 -> real Build N+1.
+    sendAction(run1Dir, "arm-trap-fragment");
+    const trapped = await waitForCondition(
+      run1Dir,
+      bus,
+      activeProcess,
+      "Case 3 trapped 200-OK SW shell at #room-42",
+      (probe) =>
+        probe.buildId === "TRAPPED_STALE_SHELL" &&
+        probe.hash === FRAGMENT &&
+        probe.hasController &&
+        probe.cacheKeys.includes(TRAP_CACHE),
+      ACTION_TIMEOUT_MS,
+    );
+    assert.equal(trapped.ls, LS_VALUE, "Case 3 trapped page missing localStorage");
+
+    controller.resetCounters();
+    log("triggering real Reset Cache & Reload menu handler via trigger-reset");
+    fs.writeFileSync(path.join(run1Dir, "trigger-reset"), "1");
+    const case3 = await waitForCondition(
+      run1Dir,
+      bus,
+      activeProcess,
+      "Case 3 escape from trapped SW shell to real Build N+1",
+      (probe) =>
+        probe.buildId === releases.Nplus1.mainBuildId &&
+        !probe.cacheKeys.includes(TRAP_CACHE),
+      ACTION_TIMEOUT_MS,
+    );
+    assert.equal(
+      case3.hash,
+      FRAGMENT,
+      `Case 3 did not preserve fragment ${FRAGMENT}: ${JSON.stringify(case3)}`,
+    );
+    assertNoUpdateFailure("Case 3 (manual Reset Cache & Reload)", case3);
+    assertPreservedAuth(
+      "Case 3 (manual Reset Cache & Reload)",
+      case3,
+      controller.state.lastPageCookieHeader,
+    );
+    log(
+      `PASS Case 3: manual Reset Cache & Reload escaped 200-OK trapped SW shell to real Build N+1 (${case3.buildId.slice(0, 8)}), preserved ${FRAGMENT} + HttpOnly & JS cookies + localStorage`,
+    );
+
+    const exitRun1 = await activeProcess.stopGracefully();
+    assert.equal(exitRun1.code, 0, `suite1 launch3 exited with ${JSON.stringify(exitRun1)}`);
+    activeProcess = null;
+
+    // =========================================================================
+    // SUITE 2 (run2): Real PrevRelease -> HEAD Build Nplus1 via Desktop binary
+    // upgrade auto-clear (stale web-cache-stamp 0.0.1:1).
+    // =========================================================================
+    const run2Id = crypto.randomBytes(4).toString("hex");
+    const run2Dir = createSmokeDir(run2Id);
+    runDirs.push(run2Dir);
+    const run2Stamp = path.join(run2Dir, "web-cache-stamp");
+
+    await seedPrevRelease(
+      binaryPath,
+      run2Dir,
+      run2Id,
+      server.port,
+      releases,
+      bus,
+      controller,
+      "suite2-seed-prev",
+    );
+    assert.ok(fs.existsSync(run2Stamp), `suite2 seed did not persist ${run2Stamp}`);
+
+    controller.setRelease("Nplus1", { seedCookies: false });
+    controller.resetCounters();
+    fs.writeFileSync(run2Stamp, "0.0.1:1");
+
+    activeProcess = launchDesktop(
+      binaryPath,
+      run2Dir,
+      run2Id,
+      server.port,
+      "suite2-launch2-desktop-upgrade-autoclear",
+    );
+    const case1a = await waitForCondition(
+      run2Dir,
+      bus,
+      activeProcess,
+      "Case 1a Desktop upgrade auto-clear PrevRelease -> HEAD Nplus1",
+      (probe) => probe.buildId !== null,
+      LAUNCH_TIMEOUT_MS,
+    );
+    assert.equal(
+      case1a.buildId,
+      releases.Nplus1.mainBuildId,
+      `Case 1a (Desktop upgrade auto-clear): expected immediate HEAD Nplus1 (${releases.Nplus1.mainBuildId}), got ${case1a.buildId} (probe=${JSON.stringify(case1a)})`,
+    );
+    assert.notEqual(
+      case1a.controllerVersion?.buildId,
+      releases.PrevRelease.mainBuildId,
+      "Case 1a: stale PrevRelease SW still controlling page after Desktop upgrade auto-clear",
+    );
+    assertNoUpdateFailure("Case 1a (Desktop upgrade auto-clear)", case1a);
+    assertPreservedAuth(
+      "Case 1a (Desktop upgrade auto-clear)",
+      case1a,
+      controller.state.lastPageCookieHeader,
+    );
+    const updatedStamp = fs.readFileSync(run2Stamp, "utf8").trim();
+    assert.notEqual(updatedStamp, "0.0.1:1", "Case 1a did not update web-cache-stamp");
+    log(
+      `PASS Case 1a: Desktop upgrade auto-clear cleared real ${releases.PrevRelease.tag ?? "PrevRelease"} SW/CacheStorage before /c, landed directly on HEAD Nplus1 (${case1a.buildId.slice(0, 8)}), updated stamp=${updatedStamp}, preserved HttpOnly + JS cookies & localStorage`,
+    );
+
+    const exitRun2 = await activeProcess.stopGracefully();
+    assert.equal(exitRun2.code, 0, `suite2 launch2 exited with ${JSON.stringify(exitRun2)}`);
+    activeProcess = null;
+
+    log("ALL REAL DESKTOP CROSS-VERSION UPGRADE MATRIX CHECKS PASSED (Cases 1a, 1b, 2, 3)");
   } finally {
     if (activeProcess) {
       try {
@@ -583,7 +671,9 @@ async function main() {
       }
     }
     await server.close();
-    removeSmokeDir(smokeDir);
+    for (const dir of runDirs) {
+      removeSmokeDir(dir);
+    }
   }
 }
 
