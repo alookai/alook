@@ -220,9 +220,17 @@ pub fn extend_app_menu(handle: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Re
     let zoom_in = zoom_in_builder.build(handle)?;
     let zoom_out = zoom_out_builder.build(handle)?;
     let actual_size = actual_size_builder.build(handle)?;
+    let reset_separator = PredefinedMenuItem::separator(handle)?;
+    let reset_cache = MenuItemBuilder::with_id(
+        crate::webview_recovery::RESET_WEB_CACHE_MENU_ID,
+        crate::webview_recovery::RESET_WEB_CACHE_LABEL,
+    )
+    .build(handle)?;
     let separator = PredefinedMenuItem::separator(handle)?;
     let view = view_submenu(handle, menu)?;
     view.insert(&separator, 0)?;
+    view.insert(&reset_cache, 0)?;
+    view.insert(&reset_separator, 0)?;
     view.insert(&actual_size, 0)?;
     view.insert(&zoom_out, 0)?;
     view.insert(&zoom_in, 0)
