@@ -551,11 +551,6 @@ async function persistOwnedMeme(input: {
     : { ok: false, status: 409, error: `meme limit reached (max ${MAX_USER_MEMES})` }
 }
 
-function pngMayHaveAlpha(bytes: Uint8Array): boolean {
-  const colorType = bytes.length >= 26 ? bytes[25] : undefined
-  return colorType === 3 || colorType === 4 || colorType === 6
-}
-
 export async function collectAttachmentToUserMeme(input: {
   db: Database
   bucket: R2Bucket
@@ -576,7 +571,7 @@ export async function collectAttachmentToUserMeme(input: {
   const bytes = await readBoundedR2Bytes(sourceObj, MAX_MEME_SIZE_BYTES)
   if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
 
-  const dropJpegThumbnail = sniffStickerImage(bytes)?.contentType === "image/png" && pngMayHaveAlpha(bytes)
+  const dropJpegThumbnail = sniffStickerImage(bytes)?.contentType === "image/png"
   const loadThumbnail = source.thumbnailR2Key
     ? async (): Promise<MemeThumbnailPayload | undefined> => {
         try {

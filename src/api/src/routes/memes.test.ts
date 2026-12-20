@@ -298,9 +298,10 @@ describe("community/memes routes", () => {
     expect(mockR2Put.mock.calls[1]![0]).toMatch(/^attachment-thumbnails\/sha256\/[0-9a-f]{64}$/)
   })
 
-  it("drops JPEG thumbnail when collecting alpha-capable PNG while preserving JPEG thumbnail for opaque RGB PNG and JPEG", async () => {
+  it("drops JPEG thumbnail when collecting any PNG while preserving JPEG thumbnail for JPEG and non-JPEG thumbnails for PNG", async () => {
     const jpegThumb = makeJpeg(64, 64)
-    const runCollect = async (id: string, bytes: Uint8Array, filename: string, contentType: string) => {
+    const pngThumb = makePng(64, 64, 6)
+    const runCollect = async (id: string, bytes: Uint8Array, filename: string, contentType: string, thumbBytes = jpegThumb) => {
       mockGetReadableAttachmentById.mockResolvedValueOnce({
         id,
         uploaderId: "other_user",
@@ -315,7 +316,7 @@ describe("community/memes routes", () => {
       })
       mockR2Get
         .mockResolvedValueOnce({ size: bytes.byteLength, body: new Response(bytes).body })
-        .mockResolvedValueOnce({ size: jpegThumb.byteLength, body: new Response(jpegThumb).body })
+        .mockResolvedValueOnce({ size: thumbBytes.byteLength, body: new Response(thumbBytes).body })
       mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
       mockCountUserMemes.mockResolvedValueOnce(1)
       mockCreateUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
@@ -352,15 +353,18 @@ describe("community/memes routes", () => {
       return (await res.json()) as { meme: { thumbnailUrl: string | null } }
     }
 
-    // RGBA PNG (colorType=6): drop JPEG thumbnail so transparent cutout never renders with black box.
+    // Any PNG (RGBA colorType=6 or RGB colorType=2 with possible tRNS) drops JPEG thumbnails (avoid dead writes & black boxes).
     const rgbaRes = await runCollect("rgba_png", makePng(512, 512, 6), "cutout.png", "image/png")
     expect(rgbaRes.meme.thumbnailUrl).toBeNull()
 
-    // Opaque RGB PNG (colorType=2): keep JPEG thumbnail.
-    const rgbRes = await runCollect("rgb_png", makePng(512, 512, 2), "opaque.png", "image/png")
-    expect(rgbRes.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_rgb_png/thumbnail")
+    const rgbRes = await runCollect("rgb_png", makePng(512, 512, 2), "rgb.png", "image/png")
+    expect(rgbRes.meme.thumbnailUrl).toBeNull()
 
-    // Static JPEG: keep JPEG thumbnail.
+    // Alpha-preserving non-JPEG thumbnail on PNG is preserved.
+    const pngWithPngThumb = await runCollect("png_thumb", makePng(512, 512, 6), "alpha.png", "image/png", pngThumb)
+    expect(pngWithPngThumb.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_png_thumb/thumbnail")
+
+    // Static JPEG keeps its JPEG thumbnail.
     const jpgRes = await runCollect("static_jpg", makeJpeg(512, 512), "photo.jpg", "image/jpeg")
     expect(jpgRes.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_static_jpg/thumbnail")
   })
@@ -701,6 +705,17 @@ describe("community/memes routes", () => {
     expect(fallbackRes.headers.get("cache-control")).toBe("public, max-age=60")
     expect(fallbackRes.headers.get("etag")).toBe('"etag-cooking-gif"')
     expect(mockR2Get).toHaveBeenLastCalledWith("builtin-memes/alook-cooking.gif")
+
+    // Fallback conditional 304: when .webp is absent and If-None-Match matches .gif ETag, return 304 with max-age=60 (never immutable).
+    mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce({ httpEtag: '"etag-cooking-gif"' })
+    const fallbackNotMod = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
+      { method: "GET", headers: { "if-none-match": '"etag-cooking-gif"' } },
+      makeEnv(),
+    )
+    expect(fallbackNotMod.status).toBe(304)
+    expect(fallbackNotMod.headers.get("cache-control")).toBe("public, max-age=60")
+    expect(fallbackNotMod.headers.get("etag")).toBe('"etag-cooking-gif"')
 
     // Missing both .webp and .gif returns 404
     mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce(null)

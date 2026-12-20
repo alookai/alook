@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { isAnimatedMeme, useMemesPanel, useTouchLongPress, warmMemeImage } from "@/hooks/community/use-memes"
+import { isAnimatedMeme, resolveMemePreviewUrl, useMemesPanel, useTouchLongPress, warmMemeImage } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { tid } from "@/lib/community/testids"
@@ -133,7 +133,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                     className="flex size-full cursor-pointer items-center justify-center overflow-hidden rounded-lg p-1.5 transition-colors hover:bg-accent/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                   >
                     <img
-                      src={playAnimated || meme.contentType.toLowerCase() === "image/png" ? meme.url : (meme.thumbnailUrl ?? meme.url)}
+                      src={playAnimated ? meme.url : resolveMemePreviewUrl(meme)}
                       alt="Sticker" width={meme.width ?? undefined} height={meme.height ?? undefined}
                       loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} className="max-h-full max-w-full object-contain select-none"
                     />
