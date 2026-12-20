@@ -1,0 +1,468 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use url::Url;
+
+use super::{
+    is_bootstrap_url, is_recovery_url, matches_path_segment, navigation_allowed,
+    DEVELOPMENT_TARGET, PRODUCTION_TARGET, STARTUP,
+};
+
+pub const RESET_WEB_CACHE_MENU_ID: &str = "reset-web-cache";
+pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
+
+const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
+const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
+const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
+
+static CACHE_RESET_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct ResetGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl<'a> ResetGuard<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self { flag })
+    }
+}
+
+impl Drop for ResetGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+fn format_install_stamp(version: &str, exe_mtime_secs: Option<u64>) -> String {
+    match exe_mtime_secs {
+        Some(secs) => format!("{version}:{secs}"),
+        None => version.to_string(),
+    }
+}
+
+fn current_install_stamp(version: &str) -> String {
+    let mtime = std::env::current_exe()
+        .ok()
+        .and_then(|path| fs::metadata(path).ok())
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs());
+    format_install_stamp(version, mtime)
+}
+
+fn install_stamp_needs_clear(path: &Path, current_stamp: &str) -> bool {
+    match fs::read_to_string(path) {
+        Ok(stored) => stored.trim() != current_stamp,
+        Err(_) => true,
+    }
+}
+
+fn persist_install_stamp(path: &Path, stamp: &str) {
+    if let Some(parent) = path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    if fs::write(&tmp, stamp).is_ok() && fs::rename(&tmp, path).is_ok() {
+        return;
+    }
+    let _ = fs::remove_file(&tmp);
+    let _ = fs::write(path, stamp);
+}
+
+fn pending_install_stamp(handle: &AppHandle) -> Option<(PathBuf, String)> {
+    let path = handle
+        .path()
+        .app_config_dir()
+        .ok()?
+        .join(INSTALL_STAMP_FILE);
+    let stamp = current_install_stamp(&handle.package_info().version.to_string());
+    install_stamp_needs_clear(&path, &stamp).then_some((path, stamp))
+}
+
+fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
+    let fallback = Url::parse(if development {
+        DEVELOPMENT_TARGET
+    } else {
+        PRODUCTION_TARGET
+    })
+    .expect("default reset target URL must parse");
+
+    current
+        .filter(|url| {
+            !is_recovery_url(url)
+                && !is_bootstrap_url(url)
+                && navigation_allowed(url, development)
+                && !crate::native_command_guard::is_denied_content_path(url.path())
+                && (matches_path_segment(url.path(), "/c")
+                    || matches_path_segment(url.path(), "/sign-in"))
+        })
+        .cloned()
+        .unwrap_or(fallback)
+}
+
+fn should_use_reload(current: Option<&Url>, target: &Url) -> bool {
+    current.is_some_and(|url| url == target && target.fragment().is_some())
+}
+
+fn should_proceed_initial_navigation(startup_abandoned: bool, current_url: Option<&Url>) -> bool {
+    !startup_abandoned && current_url.is_some_and(is_bootstrap_url)
+}
+
+fn run_once(done: impl FnOnce() + Send + 'static) -> impl Fn() + Clone + Send + Sync + 'static {
+    let slot = Arc::new(Mutex::new(Some(done)));
+    move || {
+        if let Some(callback) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            callback();
+        }
+    }
+}
+
+fn clear_web_cache_with_timeout(
+    window: &WebviewWindow,
+    timeout: Duration,
+    on_done: impl FnOnce() + Send + 'static,
+) {
+    let finish = run_once(on_done);
+    let finish_timeout = finish.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(timeout).await;
+        finish_timeout();
+    });
+
+    let finish_ok = finish.clone();
+    let finish_err = finish.clone();
+    if let Err(error) = window.with_webview(move |platform| {
+        if let Err(clear_error) = clear_platform_web_cache(platform, finish_ok) {
+            eprintln!("selective web cache clear unavailable: {clear_error}");
+            finish_err();
+        }
+    }) {
+        eprintln!("selective web cache clear dispatch unavailable: {error}");
+        finish();
+    }
+}
+
+pub(super) fn run_before_initial_navigation(
+    window: &WebviewWindow,
+    proceed: impl FnOnce(WebviewWindow) + Send + 'static,
+) {
+    let Some((stamp_path, stamp)) = pending_install_stamp(window.app_handle()) else {
+        proceed(window.clone());
+        return;
+    };
+    let Some(guard) = ResetGuard::acquire(&CACHE_RESET_IN_PROGRESS) else {
+        return;
+    };
+    let app = window.app_handle().clone();
+    let target_window = window.clone();
+    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move || {
+        persist_install_stamp(&stamp_path, &stamp);
+        let dispatch_window = target_window.clone();
+        if app
+            .run_on_main_thread(move || {
+                let _guard = guard;
+                if should_proceed_initial_navigation(
+                    STARTUP.is_abandoned(),
+                    dispatch_window.url().ok().as_ref(),
+                ) {
+                    proceed(dispatch_window);
+                }
+            })
+            .is_err()
+        {
+            super::initialization_failure(&target_window);
+        }
+    });
+}
+
+pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
+    if id != RESET_WEB_CACHE_MENU_ID {
+        return false;
+    }
+    reset_web_cache_and_reload(handle);
+    true
+}
+
+pub fn reset_web_cache_and_reload(handle: &AppHandle) {
+    let Some(guard) = ResetGuard::acquire(&CACHE_RESET_IN_PROGRESS) else {
+        return;
+    };
+    let owner = handle.clone();
+    let _ = handle.run_on_main_thread(move || {
+        crate::commands::show_main_window(&owner);
+        let Some(window) = owner.get_webview_window("main") else {
+            drop(guard);
+            return;
+        };
+        let current = window.url().ok();
+        let target = resolve_reset_reload_url(current.as_ref(), tauri::is_dev());
+        let nav_app = owner.clone();
+        let nav_window = window.clone();
+        clear_web_cache_with_timeout(&window, MANUAL_CLEAR_TIMEOUT, move || {
+            let _ = nav_app.run_on_main_thread(move || {
+                let _guard = guard;
+                STARTUP.abandon();
+                crate::native_command_guard::clear_main_window_taint();
+                let result = if should_use_reload(nav_window.url().ok().as_ref(), &target) {
+                    nav_window.reload()
+                } else {
+                    nav_window.navigate(target)
+                };
+                if let Err(error) = result {
+                    eprintln!("reset web cache reload failed: {error}");
+                }
+            });
+        });
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn clear_platform_web_cache(
+    platform: tauri::webview::PlatformWebview,
+    on_done: impl Fn() + Send + Sync + 'static,
+) -> Result<(), String> {
+    use webview2_com::{
+        ClearBrowsingDataCompletedHandler,
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2Profile2, ICoreWebView2_13,
+            COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE,
+            COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+            COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS,
+        },
+    };
+    use windows::core::Interface;
+
+    let webview = unsafe { platform.controller().CoreWebView2() }.map_err(|e| e.to_string())?;
+    let webview13: ICoreWebView2_13 = webview.cast().map_err(|e| e.to_string())?;
+    let profile = unsafe { webview13.Profile() }.map_err(|e| e.to_string())?;
+    let profile2: ICoreWebView2Profile2 = profile.cast().map_err(|e| e.to_string())?;
+    let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS
+        | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE
+        | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE;
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        if let Err(error) = result {
+            eprintln!("windows web cache clear failed: {error}");
+        }
+        on_done();
+        Ok(())
+    }));
+    unsafe { profile2.ClearBrowsingData(kinds, &handler) }.map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn clear_platform_web_cache(
+    platform: tauri::webview::PlatformWebview,
+    on_done: impl Fn() + Send + Sync + 'static,
+) -> Result<(), String> {
+    use block2::RcBlock;
+    use objc2_foundation::{NSDate, NSSet};
+    use objc2_web_kit::{
+        WKWebView, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache,
+        WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeServiceWorkerRegistrations,
+    };
+
+    let ptr = platform.inner();
+    if ptr.is_null() {
+        return Err("missing WKWebView pointer".to_string());
+    }
+    let webview = unsafe { &*ptr.cast::<WKWebView>() };
+    let store = unsafe { webview.configuration().websiteDataStore() };
+    let types = unsafe {
+        NSSet::from_slice(&[
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeFetchCache,
+            WKWebsiteDataTypeServiceWorkerRegistrations,
+        ])
+    };
+    let epoch = NSDate::distantPast();
+    let handler = RcBlock::new(on_done);
+    unsafe {
+        store.removeDataOfTypes_modifiedSince_completionHandler(&types, &epoch, &handler);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn clear_platform_web_cache(
+    platform: tauri::webview::PlatformWebview,
+    on_done: impl Fn() + Send + Sync + 'static,
+) -> Result<(), String> {
+    use webkit2gtk::{gio, glib, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
+
+    let webview = platform.inner();
+    let manager = webview
+        .website_data_manager()
+        .ok_or_else(|| "missing WebKit WebsiteDataManager".to_string())?;
+    let types = WebsiteDataTypes::DISK_CACHE
+        | WebsiteDataTypes::MEMORY_CACHE
+        | WebsiteDataTypes::OFFLINE_APPLICATION_CACHE
+        | WebsiteDataTypes::SERVICE_WORKER_REGISTRATIONS
+        | WebsiteDataTypes::DOM_CACHE;
+    manager.clear(
+        types,
+        glib::TimeSpan::from_seconds(0),
+        None::<&gio::Cancellable>,
+        move |result| {
+            if let Err(error) = result {
+                eprintln!("linux web cache clear failed: {error}");
+            }
+            on_done();
+        },
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn install_stamp_formats_with_and_without_mtime_and_detects_upgrade_or_reinstall() {
+        assert_eq!(
+            format_install_stamp("0.1.108", Some(1_700_000_000)),
+            "0.1.108:1700000000"
+        );
+        assert_eq!(format_install_stamp("0.1.108", None), "0.1.108");
+
+        let dir =
+            std::env::temp_dir().join(format!("alook-cache-stamp-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let stamp_path = dir.join(INSTALL_STAMP_FILE);
+
+        let initial = format_install_stamp("0.1.108", Some(100));
+        assert!(install_stamp_needs_clear(&stamp_path, &initial));
+
+        persist_install_stamp(&stamp_path, &initial);
+        assert!(!install_stamp_needs_clear(&stamp_path, &initial));
+        assert!(install_stamp_needs_clear(
+            &stamp_path,
+            &format_install_stamp("0.1.109", Some(100)),
+        ));
+        assert!(install_stamp_needs_clear(
+            &stamp_path,
+            &format_install_stamp("0.1.108", Some(200)),
+        ));
+        assert!(install_stamp_needs_clear(
+            &stamp_path,
+            &format_install_stamp("0.1.108", None),
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_reload_url_preserves_allowed_app_routes_and_falls_back_safely() {
+        let room = Url::parse("https://alook.ai/c/channels/s1/c1?seq=42").unwrap();
+        assert_eq!(resolve_reset_reload_url(Some(&room), false), room);
+
+        let sign_in = Url::parse("https://alook.ai/sign-in").unwrap();
+        assert_eq!(resolve_reset_reload_url(Some(&sign_in), false), sign_in);
+
+        let dev_room = Url::parse("http://localhost:3000/c/me").unwrap();
+        assert_eq!(resolve_reset_reload_url(Some(&dev_room), true), dev_room);
+        assert_eq!(
+            resolve_reset_reload_url(Some(&dev_room), false).as_str(),
+            PRODUCTION_TARGET
+        );
+
+        for untrusted in [
+            "alook-recovery://localhost/bootstrap",
+            "alook-recovery://localhost/network-error#target=https://alook.ai/c",
+            "http://alook-recovery.localhost/network-error#reason=crash",
+            "about:blank",
+            "https://alook.ai/api/auth/callback/google?code=123",
+            "https://alook.ai/auth/native/return",
+            "https://alook.ai/c/preview/123",
+            "https://alook.ai/p/some-page",
+            "https://evil.example/c/me",
+        ] {
+            let parsed = Url::parse(untrusted).unwrap();
+            assert_eq!(
+                resolve_reset_reload_url(Some(&parsed), false).as_str(),
+                PRODUCTION_TARGET,
+                "expected fallback for {untrusted}"
+            );
+        }
+
+        assert_eq!(
+            resolve_reset_reload_url(None, false).as_str(),
+            PRODUCTION_TARGET
+        );
+        assert_eq!(
+            resolve_reset_reload_url(None, true).as_str(),
+            DEVELOPMENT_TARGET
+        );
+    }
+
+    #[test]
+    fn reset_guard_prevents_concurrent_resets_and_releases_on_drop() {
+        let flag = AtomicBool::new(false);
+        let first = ResetGuard::acquire(&flag);
+        assert!(first.is_some());
+        assert!(ResetGuard::acquire(&flag).is_none());
+        drop(first);
+        assert!(ResetGuard::acquire(&flag).is_some());
+    }
+
+    #[test]
+    fn run_once_executes_callback_at_most_once_across_clones() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let trigger = run_once(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let clone = trigger.clone();
+        trigger();
+        clone();
+        trigger();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn should_use_reload_handles_same_url_fragments_without_false_positives() {
+        let with_fragment = Url::parse("https://alook.ai/c/me#msg-42").unwrap();
+        let without_fragment = Url::parse("https://alook.ai/c/me").unwrap();
+        let other_with_fragment = Url::parse("https://alook.ai/c/me#msg-99").unwrap();
+
+        assert!(should_use_reload(Some(&with_fragment), &with_fragment));
+        assert!(!should_use_reload(
+            Some(&without_fragment),
+            &without_fragment
+        ));
+        assert!(!should_use_reload(
+            Some(&other_with_fragment),
+            &with_fragment
+        ));
+        assert!(!should_use_reload(None, &with_fragment));
+    }
+
+    #[test]
+    fn should_proceed_initial_navigation_requires_live_bootstrap_document() {
+        let bootstrap = Url::parse("alook-recovery://localhost/bootstrap").unwrap();
+        let network_error =
+            Url::parse("alook-recovery://localhost/network-error#reason=initialization").unwrap();
+        let app_page = Url::parse("https://alook.ai/c").unwrap();
+
+        assert!(should_proceed_initial_navigation(false, Some(&bootstrap)));
+        assert!(!should_proceed_initial_navigation(true, Some(&bootstrap)));
+        assert!(!should_proceed_initial_navigation(
+            false,
+            Some(&network_error)
+        ));
+        assert!(!should_proceed_initial_navigation(false, Some(&app_page)));
+        assert!(!should_proceed_initial_navigation(false, None));
+    }
+}

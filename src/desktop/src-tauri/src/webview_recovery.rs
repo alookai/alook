@@ -10,11 +10,15 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::Manager;
 use url::Url;
 
+#[cfg(desktop)]
+mod cache_reset;
 #[cfg(all(debug_assertions, any(target_os = "ios", target_os = "macos")))]
 mod direct_probe;
 mod frame_handoff;
 #[cfg(all(debug_assertions, target_os = "linux"))]
 mod linux_direct_probe;
+#[cfg(desktop)]
+pub use cache_reset::{handle_menu_event, RESET_WEB_CACHE_LABEL, RESET_WEB_CACHE_MENU_ID};
 #[cfg(mobile)]
 use frame_handoff::document_code;
 #[cfg(any(target_os = "ios", test))]
@@ -262,6 +266,11 @@ impl StartupRendezvous {
     fn abandon(&self) {
         self.pending_ios_handoff.store(0, Ordering::Release);
         self.abandoned.store(true, Ordering::Release);
+    }
+
+    #[cfg(desktop)]
+    pub(super) fn is_abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
     }
 }
 
@@ -1018,8 +1027,8 @@ pub fn attach(window: &tauri::WebviewWindow) {
     }
 }
 
-pub fn on_page_load<R: tauri::Runtime>(
-    webview: &tauri::Webview<R>,
+pub fn on_page_load(
+    webview: &tauri::Webview<tauri::Wry>,
     payload: &tauri::webview::PageLoadPayload<'_>,
 ) {
     #[cfg(all(debug_assertions, any(target_os = "ios", target_os = "macos")))]
@@ -1085,6 +1094,16 @@ fn initial_replace_script(
     Ok(format!("location.replace({target})"))
 }
 
+fn execute_initial_replace_on_window(window: &tauri::WebviewWindow) {
+    let result = initial_replace_script(tauri::is_dev(), window.config().build.dev_url.as_ref())
+        .map_err(str::to_owned)
+        .and_then(|script| window.eval(script).map_err(|error| error.to_string()));
+    if let Err(error) = result {
+        eprintln!("webview recovery initial navigation unavailable: {error}");
+        initialization_failure(window);
+    }
+}
+
 fn replace_window_with_initial_target(window: &tauri::WebviewWindow) {
     crate::native_command_guard::clear_main_window_taint();
     crate::startup_log::request();
@@ -1098,16 +1117,17 @@ fn replace_window_with_initial_target(window: &tauri::WebviewWindow) {
         return;
     }
 
-    let result = initial_replace_script(tauri::is_dev(), window.config().build.dev_url.as_ref())
-        .map_err(str::to_owned)
-        .and_then(|script| window.eval(script).map_err(|error| error.to_string()));
-    if let Err(error) = result {
-        eprintln!("webview recovery initial navigation unavailable: {error}");
-        initialization_failure(window);
+    #[cfg(desktop)]
+    {
+        cache_reset::run_before_initial_navigation(window, |target| {
+            execute_initial_replace_on_window(&target);
+        });
     }
+    #[cfg(not(desktop))]
+    execute_initial_replace_on_window(window);
 }
 
-fn replace_webview_with_initial_target<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
+fn replace_webview_with_initial_target(webview: &tauri::Webview<tauri::Wry>) {
     crate::native_command_guard::clear_main_window_taint();
     crate::startup_log::request();
 
@@ -1123,6 +1143,14 @@ fn replace_webview_with_initial_target<R: tauri::Runtime>(webview: &tauri::Webvi
         if linux_direct_probe::try_deliver(&window) {
             return;
         }
+    }
+
+    #[cfg(desktop)]
+    if let Some(window) = webview.app_handle().get_webview_window("main") {
+        cache_reset::run_before_initial_navigation(&window, |target| {
+            execute_initial_replace_on_window(&target);
+        });
+        return;
     }
 
     let result = initial_replace_script(tauri::is_dev(), webview.config().build.dev_url.as_ref())

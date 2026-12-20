@@ -470,6 +470,11 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )
     .build(app)?;
     crate::updater::register_tray_update_item(update_item.clone());
+    let reset_cache_item = MenuItemBuilder::with_id(
+        crate::webview_recovery::RESET_WEB_CACHE_MENU_ID,
+        crate::webview_recovery::RESET_WEB_CACHE_LABEL,
+    )
+    .build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
     let menu = MenuBuilder::new(app)
@@ -477,6 +482,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .separator()
         .item(&version)
         .item(&update_item)
+        .item(&reset_cache_item)
         .separator()
         .item(&quit)
         .build()?;
@@ -583,6 +589,10 @@ mod tests {
         assert_eq!(tray_menu_action("quit"), Some(TrayMenuAction::Quit));
         assert_eq!(
             tray_menu_action(crate::updater::CHECK_FOR_UPDATES_MENU_ID),
+            None
+        );
+        assert_eq!(
+            tray_menu_action(crate::webview_recovery::RESET_WEB_CACHE_MENU_ID),
             None
         );
         assert_eq!(tray_menu_action("unknown"), None);

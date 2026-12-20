@@ -576,6 +576,14 @@ fn respond_to_update_prompt(
     Ok(())
 }
 
+fn update_install_failed_message(target_os: &str) -> &'static str {
+    if target_os == "windows" {
+        "Alook couldn’t install the update. Try again from the system tray."
+    } else {
+        "Alook couldn’t install the update. Try again from the Alook menu."
+    }
+}
+
 fn show_check_error(handle: &AppHandle, error: &str) {
     eprintln!("[alook-updater] update check failed: {error}");
     handle
@@ -645,7 +653,7 @@ async fn download_and_install(
             set_update_available(&version);
             handle
                 .dialog()
-                .message("Alook couldn’t install the update. Try again from the Alook menu.")
+                .message(update_install_failed_message(std::env::consts::OS))
                 .title("Update Failed")
                 .buttons(MessageDialogButtons::OkCustom("Close".into()))
                 .show(|_| {});
@@ -783,7 +791,10 @@ fn simulate_failure(handle: &AppHandle) {
     set_update_menu(DEFAULT_UPDATE_LABEL, true);
     handle
         .dialog()
-        .message("Alook couldn’t install the update. Try again from the Alook menu.\n\nSimulated network failure")
+        .message(format!(
+            "{}\n\nSimulated network failure",
+            update_install_failed_message(std::env::consts::OS)
+        ))
         .title("Update Failed")
         .buttons(MessageDialogButtons::OkCustom("Close".into()))
         .show(|_| {});
@@ -1159,5 +1170,21 @@ mod tests {
         assert!(source.contains("set_update_menu(RESTART_TO_FINISH_LABEL, true)"));
         assert!(source.contains("set_update_menu(&update_label(&prompt.available_version), false)"));
         assert!(!source.contains(&["update://", "progress"].concat()));
+    }
+
+    #[test]
+    fn install_failure_copy_references_system_tray_on_windows_and_menu_elsewhere() {
+        assert_eq!(
+            update_install_failed_message("windows"),
+            "Alook couldn’t install the update. Try again from the system tray."
+        );
+        assert_eq!(
+            update_install_failed_message("macos"),
+            "Alook couldn’t install the update. Try again from the Alook menu."
+        );
+        assert_eq!(
+            update_install_failed_message("linux"),
+            "Alook couldn’t install the update. Try again from the Alook menu."
+        );
     }
 }

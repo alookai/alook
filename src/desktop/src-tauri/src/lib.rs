@@ -114,17 +114,20 @@ pub fn run() {
                 desktop_chrome::extend_app_menu(handle, &menu)?;
                 Ok(menu)
             })
-            .on_menu_event(
-                |app, event| match zoom::handle_menu_event(app, event.id().as_ref()) {
+            .on_menu_event(|app, event| {
+                let id = event.id().as_ref();
+                match zoom::handle_menu_event(app, id) {
                     Ok(true) => {}
                     Ok(false) => {
-                        if !desktop_chrome::handle_menu_event(app, event.id().as_ref()) {
-                            updater::handle_menu_event(app, event.id().as_ref());
+                        if !desktop_chrome::handle_menu_event(app, id)
+                            && !webview_recovery::handle_menu_event(app, id)
+                        {
+                            updater::handle_menu_event(app, id);
                         }
                     }
                     Err(error) => eprintln!("desktop zoom failed: {error}"),
-                },
-            );
+                }
+            });
         run_desktop(builder);
     }
 

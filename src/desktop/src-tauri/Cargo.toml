@@ -50,9 +50,9 @@ objc2-foundation = { version = "=0.3.2", features = ["NSArray", "NSBundle", "NSD
 [target."cfg(target_os = \"macos\")".dependencies]
 block2 = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", features = ["NSAlert", "NSApplication", "NSButton", "NSColor", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", features = ["NSNotification", "NSOperation", "NSPropertyList", "block2"] }
+objc2-foundation = { version = "=0.3.2", features = ["NSDate", "NSNotification", "NSOperation", "NSPropertyList", "NSSet", "block2"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
-objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "block2"], default-features = false }
+objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore", "block2"], default-features = false }
 
 [target."cfg(windows)".dependencies]
 webview2-com = "=0.39.1"
