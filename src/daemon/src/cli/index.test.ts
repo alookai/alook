@@ -210,7 +210,7 @@ it("routes the hidden refresh helper command to its local IPC entry without an A
 // case silently take the proxy branch instead. The test must isolate its own
 // preconditions — unset the whole set here (mirror `proxyServerApiFromEnv`; add
 // any new `<PREFIX>_` var it reads to this list) and restore after.
-const PROXY_ENV_KEYS = ["ALOOK_PROXY_URL", "ALOOK_PROXY_TOKEN_FILE"] as const;
+const PROXY_ENV_KEYS = ["ALOOK_PROXY_URL", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_PROXY_CONFIG"] as const;
 let savedProxyEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {

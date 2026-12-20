@@ -29,6 +29,7 @@ async function fixture() {
   writeFileSync(token, `${voucher.voucher}\n`, { mode: 0o600 });
   vi.stubEnv("ALOOK_PROXY_URL", `${proxy.url}///`);
   vi.stubEnv("ALOOK_PROXY_TOKEN_FILE", token);
+  vi.stubEnv("ALOOK_PROXY_CONFIG", undefined);
   const run = async (...args: string[]) => {
     const output = vi.fn();
     const program = new Command().exitOverride().configureOutput({ writeErr() {}, writeOut() {} });

@@ -105,19 +105,45 @@ describe.skipIf(process.platform !== "win32")("native Windows injected Node CLI"
 });
 
 describe.skipIf(process.platform === "win32")("Windows Bash launcher logic on POSIX", () => {
-  it("preserves startup, literal arguments and CLI-local environment through the public process authority", async () => {
+  it("preserves startup, literal arguments, and scoped proxy-config without leaking to caller shell", async () => {
     const directory = mkdtempSync(join(tmpdir(), "alook Bash's $path-"));
     try {
       const host = join(directory, "host.cjs");
       const startup = join(directory, "user startup.sh");
-      writeFileSync(host, "console.log(JSON.stringify({ args: process.argv.slice(2), exclusion: process.env.MSYS2_ARG_CONV_EXCL, startup: process.env.USER_STARTUP_MARKER }));\n");
+      writeFileSync(
+        host,
+        "console.log(JSON.stringify({ args: process.argv.slice(2), exclusion: process.env.MSYS2_ARG_CONV_EXCL, startup: process.env.USER_STARTUP_MARKER, proxyConfig: process.env.ALOOK_PROXY_CONFIG ?? null }));\n",
+      );
       writeFileSync(startup, "export USER_STARTUP_MARKER=loaded\n");
       const ctx = fakeLaunchContext("codex-cli", directory, {
-        prepared: { ...fakePrepared({ base: { ...process.env, BASH_ENV: startup } }), executablePath: host },
+        prepared: {
+          ...fakePrepared({
+            base: { ...process.env, BASH_ENV: startup },
+            credentialSensitive: {
+              ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+              ALOOK_PROXY_TOKEN_FILE: join(directory, "voucher.token"),
+            },
+          }),
+          executablePath: host,
+        },
       });
-      const { spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
-      const result = await invoke("/bin/bash", ["--noprofile", "--norc", "-c", '"$ALOOK_CLI" --target "/server#0042/general" "€€✓"; test "${MSYS2_ARG_CONV_EXCL-unset}" = unset'], directory, false, { env: { ...spawnEnv, MSYS2_ARG_CONV_EXCL: undefined } });
-      expect(JSON.parse(result.stdout)).toEqual({ args: ["--target", "/server#0042/general", "€€✓"], exclusion: "*", startup: "loaded" });
+      const { stateDir, spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_URL");
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_TOKEN_FILE");
+      expect(spawnEnv).not.toHaveProperty("ALOOK_PROXY_CONFIG");
+      const result = await invoke(
+        "/bin/bash",
+        ["--noprofile", "--norc", "-c", '"$ALOOK_CLI" --target "/server#0042/general" "€€✓"; test "${MSYS2_ARG_CONV_EXCL-unset}" = unset && test "${ALOOK_PROXY_CONFIG-unset}" = unset'],
+        directory,
+        false,
+        { env: { ...spawnEnv, MSYS2_ARG_CONV_EXCL: undefined } },
+      );
+      expect(JSON.parse(result.stdout)).toEqual({
+        args: ["--target", "/server#0042/general", "€€✓"],
+        exclusion: "*",
+        startup: "loaded",
+        proxyConfig: join(stateDir, "proxy-config.json").replaceAll("\\", "/"),
+      });
       expect(result.code).toBe(0);
     } finally {
       rmSync(directory, { recursive: true, force: true });

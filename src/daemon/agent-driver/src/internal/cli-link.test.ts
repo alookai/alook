@@ -88,3 +88,46 @@ describe("writeCliLink (Windows .cmd shim)", () => {
     expect(fs.existsSync(path.join(binDir, "alook.cmd"))).toBe(false);
   });
 });
+
+describe("writeCliLink (proxyConfigPath wrapper)", () => {
+  it("writes a 0o755 POSIX wrapper replacing prior symlinks and quoting spaces/quotes", () => {
+    const stateDir = mkTmp();
+    const host = path.join(stateDir, "host's cli.js");
+    const cfg = path.join(stateDir, "cfg's dir", "proxy-config.json");
+    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+
+    writeCliLink(stateDir, "house", host, "linux");
+    expect(fs.lstatSync(path.join(stateDir, "bin", "house")).isSymbolicLink()).toBe(true);
+
+    const binDir = writeCliLink(stateDir, "house", host, "linux", { proxyConfigPath: cfg, envPrefix: "HOUSE" });
+    const wrapper = path.join(binDir, "house");
+    expect(fs.lstatSync(wrapper).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='${cfg.replaceAll("'", "'\\''")}' exec '${host.replaceAll("'", "'\\''")}' "$@"\n`,
+    );
+    if (process.platform !== "win32") expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
+  });
+
+  it("writes Windows .cmd with setlocal, percent escaping, exit code preservation, and Git Bash launcher", () => {
+    const stateDir = mkTmp();
+    const host = "C:\\host\\index.js";
+    const cfg = "C:\\Users\\dev\\cfg%1\\alook's\\proxy-config.json";
+    const binDir = writeCliLink(stateDir, "house", host, "win32", { proxyConfigPath: cfg, envPrefix: "HOUSE" });
+
+    expect(fs.readFileSync(path.join(binDir, "house.cmd"), "utf8")).toBe(
+      `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "HOUSE_PROXY_CONFIG=C:\\Users\\dev\\cfg%%1\\alook's\\proxy-config.json"\r\n"${process.execPath}" "${host}" %*\r\nexit /b %ERRORLEVEL%\r\n`,
+    );
+    expect(fs.readFileSync(path.join(binDir, "house"), "utf8")).toBe(
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='C:/Users/dev/cfg%1/alook'\\''s/proxy-config.json' MSYS2_ARG_CONV_EXCL='*' exec '${process.execPath.replaceAll("\\", "/")}' 'C:/host/index.js' "$@"\n`,
+    );
+  });
+
+  it.each([
+    { label: "newline on linux", platform: "linux" as const, cfg: "/tmp/a\nb", envPrefix: "ALOOK" },
+    { label: "CR on win32", platform: "win32" as const, cfg: "C:\\a\rb", envPrefix: "ALOOK" },
+    { label: "quote on win32", platform: "win32" as const, cfg: 'C:\\a"b', envPrefix: "ALOOK" },
+    { label: "invalid envPrefix", platform: "linux" as const, cfg: "/tmp/cfg.json", envPrefix: "BAD-PREFIX" },
+  ])("rejects $label", ({ platform, cfg, envPrefix }) => {
+    expect(() => writeCliLink(mkTmp(), "alook", "/opt/alook", platform, { proxyConfigPath: cfg, envPrefix })).toThrow();
+  });
+});
