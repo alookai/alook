@@ -122,7 +122,9 @@ fn dispatch_action(handle: &AppHandle, action: &str) {
         };
         match action.as_str() {
             "hide-window" => {
+                let _ = window.minimize();
                 let _ = window.hide();
+                crate::window_lifecycle::record_transition(&owner, true);
             }
             "reload-c" => {
                 if let Ok(url) = url::Url::parse(&super::development_target_url()) {

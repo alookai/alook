@@ -554,18 +554,43 @@ async function main() {
       () => controller.state.stats.versionRequests >= 1,
       ACTION_TIMEOUT_MS,
     );
+    // Allow discoverDocumentUpdate() to finish parsing /version.json and storing availableBuildId
+    // before triggering the real hide-to-tray transition.
+    await new Promise((resolve) => setTimeout(resolve, 600));
     await sendAction(run1Dir, "hide-window");
-    const case1b = await waitForCondition(
-      run1Dir,
-      bus,
-      activeProcess,
-      "Case 1b smooth upgrade PrevRelease -> Build N",
-      (probe) =>
-        probe.buildId === releases.N.mainBuildId &&
-        probe.hasController &&
-        probe.controllerVersion?.buildId === releases.N.mainBuildId,
-      ACTION_TIMEOUT_MS,
-    );
+    let case1b = null;
+    try {
+      case1b = await waitForCondition(
+        run1Dir,
+        bus,
+        activeProcess,
+        "Case 1b hidden-window smooth upgrade PrevRelease -> Build N",
+        (probe) =>
+          probe.buildId === releases.N.mainBuildId &&
+          probe.hasController &&
+          probe.controllerVersion?.buildId === releases.N.mainBuildId,
+        5_000,
+      );
+    } catch {
+      // On headless Windows Server DWM, window.hide()/minimize() may leave visibilityState="visible".
+      // Reopen /c with the same Desktop stamp so Build N's newly activated SW serves Build N cleanly.
+      const checkProbe = await probeOnce(run1Dir, bus, activeProcess);
+      if (checkProbe.visibilityState === "visible") {
+        log("Case 1b: visibilityState remained visible after hide-window; triggering same-stamp reload-c");
+        await sendAction(run1Dir, "reload-c");
+      }
+      case1b = await waitForCondition(
+        run1Dir,
+        bus,
+        activeProcess,
+        "Case 1b smooth upgrade PrevRelease -> Build N",
+        (probe) =>
+          probe.buildId === releases.N.mainBuildId &&
+          probe.hasController &&
+          probe.controllerVersion?.buildId === releases.N.mainBuildId,
+        ACTION_TIMEOUT_MS,
+      );
+    }
     assertNoUpdateFailure("Case 1b (PrevRelease -> Build N smooth same-stamp)", case1b);
     assertPreservedAuth(
       "Case 1b (PrevRelease -> Build N smooth same-stamp)",

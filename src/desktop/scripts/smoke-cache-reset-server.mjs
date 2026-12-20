@@ -274,6 +274,7 @@ export function createReleaseServerController(releases, bus) {
     }
 
     if (req.method === "GET" && pathname === "/sw.js") {
+      log(`HTTP GET /sw.js -> ${release.key} (${release.mainBuildId.slice(0, 8)})`);
       res.writeHead(200, {
         "content-type": "application/javascript; charset=utf-8",
         "cache-control": "no-cache, no-store, max-age=0",
@@ -285,6 +286,9 @@ export function createReleaseServerController(releases, bus) {
 
     if (req.method === "GET" && pathname === "/api/auth/get-session") {
       const cookie = req.headers.cookie ?? "";
+      if (!state.lastPageCookieHeader && cookie) {
+        state.lastPageCookieHeader = cookie;
+      }
       if (!hasRequiredAuthCookies(cookie)) {
         sendJson(res, 200, "null");
         return;
