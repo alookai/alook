@@ -75,12 +75,16 @@ export function businessUpdateMarker(version: number, buildId?: string): string 
 export function parseBusinessUpdateMarker(raw: string | null): { marker: string; attempt: number } | null {
   if (!raw) return null
   const sep = raw.indexOf("~")
-  if (sep === -1) return { marker: raw, attempt: 1 }
-  const marker = raw.slice(0, sep)
-  if (!marker) return null
+  const marker = sep === -1 ? raw : raw.slice(0, sep)
+  const colon = marker.indexOf(":")
+  const versionPart = colon === -1 ? marker : marker.slice(0, colon)
+  if (!/^[1-9]\d*$/.test(versionPart) || !Number.isSafeInteger(Number.parseInt(versionPart, 10))) return null
+  if (colon !== -1 && !isValidWebBuildId(marker.slice(colon + 1))) return null
+  if (sep === -1) return { marker, attempt: 1 }
   const suffix = raw.slice(sep + 1)
-  const parsed = /^\d+$/.test(suffix) ? Number.parseInt(suffix, 10) : 1
-  return { marker, attempt: Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1 }
+  if (!/^[1-9]\d*$/.test(suffix)) return null
+  const parsed = Number.parseInt(suffix, 10)
+  return Number.isSafeInteger(parsed) ? { marker, attempt: parsed } : null
 }
 
 export function businessUpdateUrl(href: string, version: number, buildId?: string, attempt?: number): string | null {

@@ -49,8 +49,17 @@ describe("business-upgrade helpers", () => {
       marker: `${BUSINESS_SCHEMA_VERSION}:z-build`,
       attempt: 3,
     })
-    expect(parseBusinessUpdateMarker("~2")).toBeNull()
-    expect(parseBusinessUpdateMarker(null)).toBeNull()
+    expect(parseBusinessUpdateMarker(String(BUSINESS_SCHEMA_VERSION))).toEqual({
+      marker: String(BUSINESS_SCHEMA_VERSION),
+      attempt: 1,
+    })
+    expect(parseBusinessUpdateMarker(`${BUSINESS_SCHEMA_VERSION}~2`)).toEqual({
+      marker: String(BUSINESS_SCHEMA_VERSION),
+      attempt: 2,
+    })
+    for (const invalid of [null, "", "~2", "garbage", "0", "0:b1", `${BUSINESS_SCHEMA_VERSION}:`, `${BUSINESS_SCHEMA_VERSION}:bad/id`, `${BUSINESS_SCHEMA_VERSION}:b1~0`, `${BUSINESS_SCHEMA_VERSION}:b1~bogus`]) {
+      expect(parseBusinessUpdateMarker(invalid), String(invalid)).toBeNull()
+    }
   })
 
   it("validates web build IDs and classifies chunk load errors including nested causes", () => {
