@@ -713,11 +713,16 @@ test.describe("Inbox/read refresh ownership", () => {
 
     const { page } = await asUser("bob")
     const bootRequests: string[] = []
+    let channelMsgGetsBeforeHover = 0
+    let hovered = false
     page.on("request", (request) => {
       if (request.method() !== "GET") return
       const url = new URL(request.url())
       if (url.pathname === "/api/community/users/me/attention" || url.pathname === "/api/community/users/me/read-state") {
         bootRequests.push(`${url.pathname}${url.search}`)
+      }
+      if (!hovered && url.pathname === `/api/community/channels/${channelId}/messages`) {
+        channelMsgGetsBeforeHover += 1
       }
     })
 
@@ -725,17 +730,23 @@ test.describe("Inbox/read refresh ownership", () => {
       response.request().method() === "GET"
       && new URL(response.url()).pathname === "/api/community/users/me/attention"
     ))
-    const idleWarmup = page.waitForResponse((response) => (
-      response.request().method() === "GET"
-      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/messages`
-    ))
     await gotoAfterUserWsAuth(page, "/c/me")
     expect((await initialAttention).status()).toBe(200)
     // Single boot /me/attention?includeReadState=1 with 0 separate boot /me/read-state
     expect(bootRequests.some((req) => req.startsWith("/api/community/users/me/attention?includeReadState=1"))).toBe(true)
     expect(bootRequests.filter((req) => req.startsWith("/api/community/users/me/read-state"))).toHaveLength(0)
-    // Idle warmup pre-populates the top unread channel window before Inbox is ever clicked
-    expect((await idleWarmup).status()).toBe(200)
+    // Zero unsolicited background /channels/:id/messages before user intent
+    await page.waitForTimeout(300)
+    expect(channelMsgGetsBeforeHover).toBe(0)
+
+    // Hovering the Inbox trigger pre-populates the top unread channel window on user intent
+    const hoverWarmup = page.waitForResponse((response) => (
+      response.request().method() === "GET"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    hovered = true
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).hover()
+    expect((await hoverWarmup).status()).toBe(200)
 
     // Allow throttled IDB persistence (PERSIST_THROTTLE_MS = 2,500ms) to flush cached attention + warmed message window
     await page.waitForTimeout(3_000)

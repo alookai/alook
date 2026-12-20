@@ -84,10 +84,11 @@ it("rejects a pre-confirmation attention count and retries with the same origina
   vi.useFakeTimers()
   try {
     const old = deferred<ReturnType<typeof attention>>()
+    const next = deferred<ReturnType<typeof attention>>()
     let requests = 0
     const fresh = attention(5, "dm")
     fresh.scopes[0]!.unreadCount = 3
-    transport(() => ++requests === 1 ? old.promise : Promise.resolve(fresh))
+    transport(() => ++requests === 1 ? old.promise : next.promise)
     await act(async () => { await capturedOnMessage!(currentCommunityEventFixture(unreadBump("c1", "u_me"))) })
     expect(requests).toBe(1)
     await act(async () => {
@@ -96,8 +97,11 @@ it("rejects a pre-confirmation attention count and retries with the same origina
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toBeUndefined()
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(requests).toBe(2)
+    await act(async () => {
+      next.resolve(fresh)
+      await vi.advanceTimersByTimeAsync(0)
+    })
     expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({ lastUnreadSeq: 5, unreadCount: 3 })
   } finally { vi.useRealTimers() }
 })

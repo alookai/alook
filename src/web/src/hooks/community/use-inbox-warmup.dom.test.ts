@@ -24,11 +24,10 @@ afterEach(() => {
 })
 
 describe("useInboxWarmup", () => {
-  it("idle-preloads the Inbox chunk and warms unread message windows once online with read-state clock", async () => {
+  it("idle-preloads only the Inbox chunk without unsolicited /messages fetches, and warms unread windows on user intent", async () => {
     const owner = await createCommunityQueryOwner("u_me")
     owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
     owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
-    owner.registry.runtime.ws.actions.markAccessConnected()
     ingestReadStateSnapshot(owner.registry, { revision: 1, readStates: [] })
 
     const msg = messageResourceFixture({ id: "m-5", channelId: "ch-1", seq: 5, content: "warmed body" })
@@ -44,15 +43,20 @@ describe("useInboxWarmup", () => {
 
     const hook = renderHook(
       ({ targets }: { targets: Array<{ channelId: string; throughSeq: number; serverId?: string }> }) =>
-        useInboxWarmup(owner.client, false, targets, preloadChunk),
+        useInboxWarmup(owner.client, targets, preloadChunk),
       { initialProps: { targets: [{ channelId: "ch-1", throughSeq: 5, serverId: "srv-1" }] }, wrapper: Wrapper },
     )
     try {
-      // Rerendering with a fresh array instance carrying the same target signature does not reset the idle timer
-      hook.rerender({ targets: [{ channelId: "ch-1", throughSeq: 5, serverId: "srv-1" }] })
-      await act(async () => { await vi.advanceTimersByTimeAsync(1_500) })
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      // Idle preloads only the JS chunk — zero unsolicited background /messages fetches
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Explicit user intent (hover/focus) warms the top unread channel into existing MessageWindowData
+      await act(async () => {
+        hook.result.current()
+        await vi.advanceTimersByTimeAsync(0)
+      })
       expect(apiFetchMock).toHaveBeenCalledWith(
         expect.stringMatching(/^\/api\/community\/channels\/ch-1\/messages/),
         expect.anything(),
@@ -85,15 +89,17 @@ describe("useInboxWarmup", () => {
       createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
 
     const hook = renderHook(
-      () => useInboxWarmup(owner.client, false, [{ channelId: "ch-cached", throughSeq: 8, serverId: "srv-1" }], preloadChunk),
+      () => useInboxWarmup(owner.client, [{ channelId: "ch-cached", throughSeq: 8, serverId: "srv-1" }], preloadChunk),
       { wrapper: Wrapper },
     )
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
-      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        hook.result.current()
+        await vi.advanceTimersByTimeAsync(2_000)
+      })
       expect(apiFetchMock).not.toHaveBeenCalled()
 
-      // Even after confirming online + manual hover prefetch, already-covered channel skips HTTP
+      // Even after confirming online + hover prefetch, already-covered channel skips HTTP
       sessionViewer = "u_me"
       act(() => {
         owner.registry.confirmAuthentication()

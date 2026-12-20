@@ -7,7 +7,8 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, type AccountAttenti
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { accountAttentionMatchesReadState, scheduleAccountAttentionReconcile, useAccountAttention, useAccountAttentionProjection } from "./use-account-attention"
+import { ingestReadStateSnapshot } from "@/lib/community-db/sync"
+import { accountAttentionMatchesReadState, reconcileAccountAttention, scheduleAccountAttentionReconcile, useAccountAttention, useAccountAttentionProjection } from "./use-account-attention"
 import { reconcileAccountReadState, useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -346,25 +347,25 @@ describe("closed-Inbox account attention message hydration", () => {
     }
   })
 
-  it("publishes folded readState from /me/attention?includeReadState=1 and retries revision races at 0ms", async () => {
+  it("publishes folded readState from /me/attention?includeReadState=1, retries revision races at 0ms, and omits includeReadState post-boot", async () => {
     const owner = await createCommunityQueryOwner()
     let releaseFirst!: (value: unknown) => void
     let call = 0
     apiFetchMock.mockImplementation(async (path: string) => {
-      if (path.startsWith("/api/community/users/me/read-state")) {
-        return { revision: 4, readStates: [{ channelId: "channel", lastReadMessageId: "m-2", lastReadAt: "2026-10-24T00:00:00Z", lastReadSeq: 2 }] }
-      }
       if (path.startsWith("/api/community/users/me/attention")) {
         call += 1
         if (call === 1) return new Promise((resolve) => { releaseFirst = resolve })
-        return {
-          ...snapshot(4),
-          readState: {
-            revision: 5,
-            mode: "full",
-            readStates: [{ channelId: "channel", lastReadMessageId: "m-3", lastReadAt: "2026-10-24T00:00:01Z", lastReadSeq: 3 }],
-          },
+        if (call === 2) {
+          return {
+            ...snapshot(4),
+            readState: {
+              revision: 5,
+              mode: "full",
+              readStates: [{ channelId: "channel", lastReadMessageId: "m-3", lastReadAt: "2026-10-24T00:00:01Z", lastReadSeq: 3 }],
+            },
+          }
         }
+        return snapshot(4)
       }
       throw new Error(`Unexpected path ${path}`)
     })
@@ -372,12 +373,17 @@ describe("closed-Inbox account attention message hydration", () => {
       return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
     }
     vi.useFakeTimers()
-    const hook = renderHook(() => useAccountAttention(), { wrapper: Wrapper })
+    const hook = renderHook(() => useAccountAttention({ includeReadState: true }), { wrapper: Wrapper })
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(releaseFirst).toBeTypeOf("function")
       // Advance local readStateClock to revision 4 while the first /attention call is in-flight
-      await reconcileAccountReadState(owner.client, { reconcileAttention: false })
+      act(() => {
+        ingestReadStateSnapshot(owner.registry, {
+          revision: 4,
+          readStates: [{ channelId: "channel", lastReadMessageId: "m-2", lastReadAt: "2026-10-24T00:00:00Z", lastReadSeq: 2 }],
+        })
+      })
       // First response carries older revision 2 -> StaleAttentionReadError("revision") retries at 0ms (no 1,000ms sleep)
       await act(async () => {
         releaseFirst({ ...snapshot(4), readState: { revision: 2, mode: "full", readStates: [] } })
@@ -391,8 +397,13 @@ describe("closed-Inbox account attention message hydration", () => {
       expect(owner.registry.collections.readStateClock.get("account")?.revision).toBe(5)
       expect(owner.registry.collections.readStates.get("channel")?.lastReadSeq).toBe(3)
       expect(owner.client.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 5 })
-      expect(apiFetchMock.mock.calls.filter(([p]) => String(p).startsWith("/api/community/users/me/attention"))[1]?.[0])
-        .toBe("/api/community/users/me/attention?includeReadState=1&sinceReadRevision=4")
+      expect(apiFetchMock.mock.calls.map(([p]) => p)).toEqual([
+        "/api/community/users/me/attention?includeReadState=1",
+        "/api/community/users/me/attention?includeReadState=1&sinceReadRevision=4",
+      ])
+      // Post-boot reconcile omits includeReadState=1
+      await reconcileAccountAttention(owner.registry)
+      expect(apiFetchMock.mock.calls[2]?.[0]).toBe("/api/community/users/me/attention")
     } finally {
       hook.unmount()
       await owner.client.cancelQueries()

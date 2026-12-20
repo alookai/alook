@@ -44,7 +44,8 @@ const attentionReadRetryDelay = (attemptIndex: number, error: Error) =>
     ? (error.reason === "revision" ? 0 : 50)
     : Math.min(1_000 * 2 ** attemptIndex, 30_000)
 
-function attentionRequestUrl(sinceReadRevision: number | undefined): string {
+function attentionRequestUrl(includeReadState: boolean, sinceReadRevision: number | undefined): string {
+  if (!includeReadState) return "/api/community/users/me/attention"
   const params = new URLSearchParams({ includeReadState: "1" })
   if (typeof sinceReadRevision === "number" && sinceReadRevision > 0) {
     params.set("sinceReadRevision", String(sinceReadRevision))
@@ -54,13 +55,14 @@ function attentionRequestUrl(sinceReadRevision: number | undefined): string {
 
 async function fetchAccountAttention(
   options: ApiRequestOptions,
+  includeReadState: boolean,
   sinceReadRevision?: number,
 ): Promise<AccountAttentionSnapshot> {
   const headers = new Headers(options.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
   const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
-    attentionRequestUrl(sinceReadRevision),
+    attentionRequestUrl(includeReadState, sinceReadRevision),
     { ...options, headers },
   )
   if (response.stale) throw new StaleAttentionReadError("stale")
@@ -135,7 +137,7 @@ export function advanceAccountAttentionReadRevisionIfContiguous(
   return true
 }
 
-const accountAttentionQueryFn = (queryClient: QueryClient) => {
+const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = false) => {
   const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
   return async ({ signal, meta }: { signal?: AbortSignal; meta?: Record<string, unknown> } = {}) => {
     if (!token) throw new DOMException("Attention owner retired", "AbortError")
@@ -143,11 +145,16 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     const liveToken = captureCommunityLiveSnapshotToken(queryClient)
     const requestToken = beginCommunityCommandRevision(queryClient, liveToken)
     const readRevision = currentReadRevision(token.registry)
-    const sinceReadRevision = token.registry?.collections.readStateClock.get("account")?.revision
+    const requestReadState = includeReadState
+      && queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) === undefined
+    const sinceReadRevision = requestReadState
+      ? token.registry?.collections.readStateClock.get("account")?.revision
+      : undefined
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
     if (meta) meta.attentionReadRevision = readRevision
     const snapshot = await fetchAccountAttention(
       communityRequestOptions(queryClient, requestToken, signal),
+      requestReadState,
       sinceReadRevision,
     )
     const readState = snapshot.readState
@@ -187,11 +194,11 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
   }
 }
 
-function accountAttentionOptions(queryClient: QueryClient) {
+function accountAttentionOptions(queryClient: QueryClient, includeReadState = false) {
   const meta = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta ?? {}
   return {
     queryKey: communityKeys.accountAttention(),
-    queryFn: accountAttentionQueryFn(queryClient),
+    queryFn: accountAttentionQueryFn(queryClient, includeReadState),
     meta,
     retry: attentionReadRetryPolicy(queryClient),
     retryDelay: attentionReadRetryDelay,
@@ -199,12 +206,12 @@ function accountAttentionOptions(queryClient: QueryClient) {
   }
 }
 
-export function useAccountAttention(options?: { enabled?: boolean }) {
+export function useAccountAttention(options?: { enabled?: boolean; includeReadState?: boolean }) {
   const queryClient = useQueryClient()
   const scopes = useAttentionScopes()
   const items = useAttentionItems()
   const query = useQuery({
-    ...accountAttentionOptions(queryClient),
+    ...accountAttentionOptions(queryClient, options?.includeReadState ?? false),
     staleTime: () => {
       const registry = getCommunityDbRegistry(queryClient)
       return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0

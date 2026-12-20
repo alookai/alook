@@ -857,7 +857,7 @@ export function useShellInboxController({
     () => selectInboxWarmupTargets({ workThreads: unreadWorkThreads, todos, dms: unreadDms, servers: unreadFeed }),
     [todos, unreadDms, unreadFeed, unreadWorkThreads],
   )
-  const onPrefetch = useInboxWarmup(queryClient, inbox.open, warmupTargets, preloadInboxPopover)
+  const onPrefetch = useInboxWarmup(queryClient, warmupTargets, preloadInboxPopover)
 
   const todoCount = todos.length + (attention.needsInputWorkThreadCount ?? 0)
   return useMemo(() => ({

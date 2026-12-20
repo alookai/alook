@@ -84,7 +84,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const onlineAccount = useCommunityOnlineAccount(registry)
 
   useNotificationSettings()
-  const attentionQuery = useAccountAttention({ enabled: onlineAccount })
+  const attentionQuery = useAccountAttention({ enabled: onlineAccount, includeReadState: true })
   const needsReadStateFallback = onlineAccount && (
     attentionQuery.isError
     || (attentionQuery.isSuccess && !attentionQuery.hasEmbeddedReadState)
