@@ -30,6 +30,17 @@ export function assertNonSymlinkDir(dirPath: string): void {
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`Refusing non-directory or symlinked directory: ${dirPath}`);
 }
 
+function ensureNonSymlinkDir(dirPath: string): void {
+  try {
+    assertNonSymlinkDir(dirPath);
+    return;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  fs.mkdirSync(dirPath, { recursive: true });
+  assertNonSymlinkDir(dirPath);
+}
+
 export function writeFileAtomicNoFollow(
   filePath: string,
   content: string,
@@ -109,24 +120,34 @@ export function writeCliLink(
   platform: NodeJS.Platform = process.platform,
   options?: { proxyConfigPath?: string; envPrefix?: string },
 ): string {
-  assertNonSymlinkDir(stateDir);
+  ensureNonSymlinkDir(stateDir);
   const binDir = path.join(stateDir, "bin");
-  fs.mkdirSync(binDir, { recursive: true });
-  assertNonSymlinkDir(binDir);
+  ensureNonSymlinkDir(binDir);
   if (!hostCliPath) return binDir;
 
   const proxyConfig = resolveProxyConfig(options, platform);
 
   if (platform === "win32") {
     const safeHost = escapeWindowsBatchValue(hostCliPath, "hostCliPath");
-    const executable = /\.(?:c|m)?js$/i.test(hostCliPath)
-      ? `"${escapeWindowsBatchValue(process.execPath, "process.execPath")}" "${safeHost}"`
-      : `"${safeHost}"`;
+    const isJsHost = /\.(?:c|m)?js$/i.test(hostCliPath);
+    const safeExec = escapeWindowsBatchValue(process.execPath, "process.execPath");
+    let executable: string;
+    if (isJsHost && /[^\x20-\x7E]/.test(hostCliPath)) {
+      const launcherName = `${cliName}.launcher.cjs`;
+      writeFileAtomicNoFollow(
+        path.join(binDir, launcherName),
+        `const r = require("node:child_process").spawnSync(process.execPath, [${JSON.stringify(hostCliPath)}, ...process.argv.slice(2)], { stdio: "inherit" });\nif (r.error) throw r.error;\nprocess.exit(r.status ?? 1);\n`,
+        0o644,
+      );
+      executable = `"${safeExec}" "%~dp0${launcherName}"`;
+    } else {
+      executable = isJsHost ? `"${safeExec}" "${safeHost}"` : `"${safeHost}"`;
+    }
     const body = proxyConfig
       ? `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "${proxyConfig.envKey}=${formatWindowsProxyConfigValue(stateDir, proxyConfig.path)}"\r\n${executable} %*\r\nexit /b %ERRORLEVEL%\r\n`
       : `@echo off\r\n${executable} %*\r\n`;
     writeFileAtomicNoFollow(path.join(binDir, `${cliName}.cmd`), body, 0o755);
-    const bashExecutable = /\.(?:c|m)?js$/i.test(hostCliPath)
+    const bashExecutable = isJsHost
       ? `${shellQuote(process.execPath.replaceAll("\\", "/"))} ${shellQuote(hostCliPath.replaceAll("\\", "/"))}`
       : shellQuote(hostCliPath.replaceAll("\\", "/"));
     const bashPrefix = proxyConfig ? `${proxyConfig.envKey}=${shellQuote(proxyConfig.path.replaceAll("\\", "/"))} ` : "";

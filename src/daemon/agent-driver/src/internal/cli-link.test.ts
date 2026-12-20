@@ -162,4 +162,18 @@ describe("writeCliLink (proxyConfigPath wrapper)", () => {
       if (i % 2 === 0 && process.platform !== "win32") expect(fs.statSync(entry).mode & 0o777).toBe(0o755);
     }
   });
+
+  it("creates missing stateDir and uses pure-ASCII .cmd + UTF-8 .launcher.cjs for non-ASCII Windows hostCliPath", () => {
+    const stateDir = path.join(mkTmp(), "uncreated", "wrapper");
+    // cjk-fixture
+    const nonAsciiHost = "C:\\Users\\dev\\用户-测试\\index.cjs";
+    const relCfg = path.join(stateDir, "proxy-config.json");
+    const binDir = writeCliLink(stateDir, "alook", nonAsciiHost, "win32", { proxyConfigPath: relCfg });
+    const cmdBody = fs.readFileSync(path.join(binDir, "alook.cmd"), "utf8");
+    const launcherBody = fs.readFileSync(path.join(binDir, "alook.launcher.cjs"), "utf8");
+    expect(/^[\r\n\x20-\x7E]+$/.test(cmdBody)).toBe(true);
+    expect(cmdBody).toContain('set "ALOOK_PROXY_CONFIG=%~dp0..\\proxy-config.json"');
+    expect(cmdBody).toContain('"%~dp0alook.launcher.cjs" %*');
+    expect(launcherBody).toContain(JSON.stringify(nonAsciiHost));
+  });
 });
