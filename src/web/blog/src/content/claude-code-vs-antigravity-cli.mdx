@@ -1,0 +1,201 @@
+export const metadata = {
+  slug: "claude-code-vs-antigravity-cli",
+  title: "Claude Code vs Antigravity CLI (agy): Models, Sandboxes & Team Workflows in 2026",
+  seoTitle: "Claude Code vs Antigravity CLI (agy): 2026 Developer Guide",
+  date: "2026-12-20",
+  author: "Alook Team",
+  excerpt:
+    "Compare Claude Code and Google Antigravity CLI (agy) across pricing, Gemini 4 vs Claude 5.5 models, OS sandboxing, rules, and running both together in one team.",
+  readingTime: "10 min read",
+  image: "/blog/claude-code-vs-antigravity-cli/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Does Google Antigravity CLI have a free tier compared with Claude Code?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Google Antigravity CLI (agy) includes a $0/month individual tier with weekly quotas for Gemini Helium and Gemini Hydrogen, unlimited Tab completions, and scheduled tasks. Claude Code has no free tier; it requires a paid Claude subscription starting at $20/month (Pro), metered Anthropic API billing, or a supported cloud provider such as Amazon Bedrock, Microsoft Foundry, or Google Cloud.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can Antigravity CLI run Claude models, or is it Gemini-only?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Antigravity CLI is not Gemini-only. On paid Google AI Pro ($19.99/month, non-trial), Google AI Ultra (from $99.99/month), and enabled enterprise setups, Antigravity gives you access to Claude Sonnet 5.5 (thinking) and Claude Opus 5.5 (thinking) alongside Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, and Orchestrator. On Gemini Team plans, third-party partner models are off by default and require admin-enabled pay-as-you-go prepaid credits.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How does OS sandboxing differ between Claude Code and Antigravity CLI?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Antigravity CLI turns on native OS terminal sandboxing by default under its Request Review and Auto presets across macOS (sandbox-exec), Linux (namespaces), and native Windows 11 24H2+ (AppContainer process security environments), blocking sensitive paths such as SSH key directories, .env files, and Git credentials by default. Claude Code's Bash sandboxing is opt-in via /sandbox on macOS, Linux, and WSL2 (not native Windows without WSL2), and Anthropic documents that built-in Read, Edit, Write tools, hooks, and MCP servers run outside the Bash sandbox.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I migrate my CLAUDE.md, hooks, and MCP servers to Antigravity CLI?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Antigravity CLI ships a built-in /migrate-agent-settings command that discovers and imports MCP servers, skills, slash commands, subagents, and instruction files from Claude Code, Codex, Cursor, and Gemini CLI into an Antigravity plugin. If your team uses both CLIs daily, keeping shared repo rules in AGENTS.md works across both tools because Claude Code can read AGENTS.md and Antigravity loads AGENTS.md and GEMINI.md automatically.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can a team run Claude Code and Antigravity CLI together in the same workspace?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Neither CLI natively lets coworkers or external clients join another developer's live local terminal thread across different vendors. With Alook (Apache 2.0), one engineer connects local Claude Code and another connects local Antigravity CLI (agy 1.5.1+ over native ACP) alongside Codex, Cursor, or OpenCode in the same invite-only channel. Unlimited teammates and clients join free at $0 per seat from any browser or phone with zero token markup.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Alook add an OS sandbox on top of Claude Code or Antigravity CLI?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook keeps repositories, folders, and CLI logins on each developer's computer with no automatic disk sync, restricts room access via invite-only channels, and blocks passwords, API keys, emails, and phone numbers locally before replies leave your machine. Command and filesystem isolation remain controlled by the local sandbox and folder permissions you configure inside Claude Code or Antigravity CLI.",
+        },
+      },
+    ],
+  },
+];
+
+![Side-by-side comparison diagram of Claude Code on the left and Google Antigravity CLI (agy) on the right, showing models, pricing tiers, OS sandboxing, and how Alook connects both CLIs in one shared team room.](/blog/claude-code-vs-antigravity-cli/hero.webp)
+
+Pick **Claude Code (`claude`)** if you rely on Anthropic's 1M-token Opus 5.5, Sonnet 5.5, or long-horizon Fable 5.2 models on paid Claude plans ($20 to $200/month) or metered API, Bedrock, and Foundry billing. Pick **Google Antigravity CLI (`agy`)** if you want a $0/month free tier to start, a built-in planner-executor split (**Orchestrator**), native Windows 11 / macOS / Linux terminal sandboxing turned on by default, or one $19.99/month Google AI Pro plan that mixes Gemini Neon and Helium with partner Claude Opus 5.5 and Sonnet 5.5. If your team already splits across both CLIs, you do not need to force one standard: connect both local CLIs into one $0/seat shared room.
+
+Both tools run locally against your working tree, edit files, run shell commands, support MCP servers, hooks, and headless `-p` scripting, and ship companion desktop apps and IDE extensions. Five concrete differences separate them in daily use: what it costs to start, how they route models, how they sandbox shell commands, how they handle repo rules, and what happens when a second person needs to jump into the thread.
+
+> **Scenario Match: Which CLI fits your workflow**
+> - **Large multi-file refactors on Anthropic models + Bedrock/Foundry/API billing:** **Claude Code (`claude`)** (Pro $20/mo, Max $100/mo, Ultra $200/mo, Team $20 to $125/seat/mo, or pay-as-you-go API; native 1M context on Opus 5.5 and Sonnet 5.5; Fable 5.2 for long autonomous runs).
+> - **$0 entry, mixed Gemini + Claude models, Orchestrator, or native Windows 11 sandboxing:** **Google Antigravity CLI (`agy`)** (Free $0/mo on Gemini Helium & Hydrogen, Google AI Pro $19.99/mo, Ultra from $99.99/mo, Gemini Team $20 to $125/seat/mo, or GCP Pay As You Go; native `agy acp` server and `/migrate-agent-settings`).
+> - **Teams running both `claude` and `agy` (plus Codex, Cursor, or OpenCode) in one shared channel:** **Alook** (Apache 2.0, $0/seat for unlimited teammates and external clients, zero token markup, phone remote control, schedules, webhook triggers, IM bridges, and local privacy blocking). See [Alook for Claude Code](/agents/claude-code), [Alook for Antigravity](/agents/antigravity), or [Alook pricing](/pricing).
+
+*Facts, model catalogs, and pricing verified December 20, 2026 against official Anthropic (`code.claude.com`, `claude.com/pricing`) and Google Antigravity (`antigravity.google/docs`, `antigravity.google/pricing`) documentation.*
+
+## Claude Code vs Antigravity CLI at a glance
+
+| Dimension | Claude Code (`claude`) | Google Antigravity CLI (`agy`) |
+|---|---|---|
+| **Free tier** | None (requires paid Claude plan or metered API / cloud provider) | **$0/month** individual tier (Gemini Helium & Hydrogen, weekly quota, CLI, Tab completions, schedules) |
+| **Individual paid plans** | Pro $20/mo ($200/yr), Max $100/mo (5x + $100 API credit), Ultra $200/mo (+ $200 API credit) | Google AI Pro $19.99/mo ($199.99/yr), Google AI Ultra from $99.99/mo |
+| **Team & enterprise billing** | Team Standard $20 to $25/seat/mo, Premium $100 to $125/seat/mo; Enterprise $20/seat/mo + metered API; AWS Bedrock, Foundry, GCP | Gemini Team Standard $20 to $25/seat/mo, Premium $100 to $125/seat/mo (1 to 200 seats); Workspace PAYG ($0 seat fee); Enterprise from $30/seat/mo or GCP PAYG |
+| **Available models** | Anthropic lineup only: Opus 5.5, Sonnet 5.5 (native 1M context), Haiku 5.5, Fable 5.2, plus `opusplan` | Gemini Neon (512K), Gemini Carbon, Gemini Helium (512K), Gemini Hydrogen, **Orchestrator**, plus partner Claude Sonnet 5.5 & Opus 5.5 on paid Pro/Ultra |
+| **Bring your own API key** | Full `ANTHROPIC_API_KEY` + custom `ANTHROPIC_BASE_URL` gateways | Personal Gemini API key (`GEMINI_API_KEY`) + custom `GOOGLE_GEMINI_BASE_URL` on personal accounts (Gemini models only) |
+| **Terminal sandbox** | Opt-in via `/sandbox`; macOS, Linux, and WSL2 (not native Windows); Read/Edit/Write and MCP run outside sandbox | Enabled by default under Request Review and Auto; macOS (`sandbox-exec`), Linux (namespaces), and native Windows 11 24H2+ (AppContainer) |
+| **Rules & config files** | `CLAUDE.md` (also reads `AGENTS.md`), auto memory, `.claude/` hooks & skills | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` (frontmatter triggers), `~/.gemini/antigravity-cli/settings.json`, plus `/migrate-agent-settings` |
+| **Built-in multi-agent & protocols** | Subagents, cross-session messaging, experimental Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`), Remote Control | Subagents, `/swarm`, `/teamwork`, `/boost`, `/goal`, `/schedule`, `/browser`, `/voice`, Remote Control, native `agy acp` stdio server |
+| **Best-fit scenario** | Teams standardized on Anthropic models, 1M-context repo refactors, or Bedrock/Foundry/API cost tracking | Developers wanting $0 entry, mixed Gemini + Claude access on one plan, planner-executor Orchestrator, or native Windows sandboxing |
+
+## 1. Pricing and real monthly cost
+
+Trying either CLI on a real repo starts at very different prices: $0 for `agy`, $20/month (or metered API) for `claude`.
+
+[Claude Code](https://code.claude.com/docs/en/overview) is excluded from Claude's free plan. You start on [Claude Pro](https://claude.com/pricing) at $20/month ($200/year billed annually) with 5-hour and weekly limits shared with claude.ai chat, step up to Max ($100/month, 5x Pro allowance plus $100/month in API credits) or Ultra ($200/month plus $200/month in API credits), or pay per token on the API. According to [Anthropic's cost guide](https://code.claude.com/docs/en/costs), enterprise seats average about $13 per active developer day ($150 to $250/developer/month), with 90% of users staying under $30 per active day. On metered setups, `/usage` shows prompt-cache hit rates and breaks down spend by MCP server, skill, and subagent.
+
+[Google Antigravity's pricing](https://antigravity.google/pricing) starts at **$0/month** on a personal Google Account. That free tier gives you `agy` in the terminal, Gemini Helium and Gemini Hydrogen on a weekly quota, unlimited Tab completions, and scheduled tasks. **Google AI Pro** ($19.99/month, or $199.99/year via [Google AI plans](https://one.google.com/about/google-ai-plans/)) adds 5-hour and weekly quotas, Gemini Neon, Gemini Carbon, Orchestrator, and non-trial access to partner Claude Sonnet 5.5 and Opus 5.5. **Google AI Ultra** starts at $99.99/month for daily-driver headroom, and paid Pro and Ultra subscribers can turn on AI credit overages in `/config` instead of stopping cold mid-afternoon.
+
+On team plans, headline seat prices match almost dollar for dollar: both Claude Team and [Gemini Team plans](https://antigravity.google/docs/workspace) charge $20 to $25/seat/month for Standard and $100 to $125/seat/month for Premium (annual vs monthly). Check two fine-print catches before buying seats:
+
+- On **Gemini Team plans**, third-party partner models (including Claude) are off by default and bill against admin-enabled pay-as-you-go prepaid credits rather than included seat quota. Business Starter and Enterprise Starter Workspace editions cannot turn on third-party models even with PAYG enabled.
+- On **Claude Code**, orgs already committed to AWS Bedrock, Microsoft Foundry, or Google Cloud billing can route terminal sessions through existing cloud commitments and export per-user cost telemetry via OpenTelemetry.
+
+To compare exact seat counts, API token rates, and mixed subscriptions before choosing, run your team's numbers offline in our [AI agent cost calculator](/tools/ai-agent-cost-calculator).
+
+## 2. Models, context windows, and planner-executor workflows
+
+Neither CLI locks you to a single model anymore, though they handle planning and execution quite differently.
+
+In [Claude Code's model configuration](https://code.claude.com/docs/en/model-config), every option stays inside Anthropic's lineup: **Opus 5.5** (`opus`, default for complex multi-step work), **Sonnet 5.5** (`sonnet`, faster and cheaper for scoped tasks), **Haiku 5.5** (`haiku`), and **Claude Fable 5.2** (`fable`, built for long autonomous investigations and verification). Opus 5.5 and Sonnet 5.5 both carry a native **1 million token context window**, which cuts down compaction resets on huge monorepos. The `opusplan` alias plans with Opus in plan mode and drops down to Sonnet when writing edits.
+
+In [Antigravity's model catalog](https://antigravity.google/docs/models), Google DeepMind's Gemini 4 lineup sits right next to Anthropic partner models in one picker:
+
+- **Gemini Helium** (up to 512K context) and **Gemini Hydrogen** run on every tier, including Free. Helium handles fast edits and parallel subagents well.
+- **Gemini Neon** (up to 512K context, with `low`, `medium`, `high`, and `xhigh` effort flags in `agy`) and **Gemini Carbon** unlock on paid Google AI Pro, Ultra, Team, and Enterprise plans.
+- **Orchestrator** does dynamic mid-turn handoffs rather than a static upfront split. Inside one turn, a planner (Gemini Neon, Gemini Carbon, or Claude Opus 5.5 on Pro/Ultra) reads the repo and writes a concrete plan, then hands edits, builds, and tests to a faster executor (Gemini Helium, Gemini Hydrogen, Gemini Neon, or Claude Sonnet 5.5). If a check fails twice or an interface surprises the executor, control bounces back to the planner to fix the plan before continuing.
+
+Put simply, Claude Code gives you native 1M context, Fable 5.2, and day-one Anthropic CLI features with no third-party quota gates. Antigravity CLI gives you Gemini speed, a $0 starting tier, mid-turn planner-executor recovery, and the option to pull in Claude Opus 5.5 or Sonnet 5.5 inside the same CLI when a Gemini run stalls.
+
+## 3. Terminal sandboxing and permission boundaries
+
+Once you let a terminal agent run tests, install packages, and touch git while you review PRs, how it contains shell commands decides what can go wrong.
+
+[Antigravity's terminal sandbox](https://antigravity.google/docs/sandbox) is on by default under both the **Request Review** and **Auto** permission presets, without Docker or VM startup lag:
+
+- **macOS:** native `sandbox-exec` Seatbelt profiles.
+- **Linux:** kernel namespaces isolating filesystem, host processes, and networking.
+- **Windows:** native AppContainer process security environments (requires Windows 11 24H2 or later with the August 2026 update or later).
+
+By default, sandboxed commands in `agy` can write only to project folders, temp directories, and standard build caches. `~/.ssh`, `.env`, `~/.git-credentials`, and user config folders stay blocked, and outbound network access stays closed unless a domain is allowlisted.
+
+[Claude Code's Bash sandboxing](https://code.claude.com/docs/en/sandboxing) is opt-in via `/sandbox` and supports macOS, Linux, and **WSL2** (native Windows users need WSL2 to turn it on). Anthropic documents the boundary clearly: Bash sandboxing guards against accidental writes outside your working folder and unapproved network hosts, not hostile repos. Built-in `Read`, `Edit`, and `Write` tools, shell hooks, and local MCP servers run outside the Bash sandbox under your permission rules and mode.
+
+If you run Claude Code on production repos and want hard deny rules for destructive git commands, `.env` reads, and secret paths, you can generate tested `.claude/settings.json` guardrails offline in our [Claude Code guardrails builder](/tools/claude-code-guardrails-builder).
+
+## 4. Rules, customization, and migrating between CLIs
+
+Switching CLIs rarely stalls on keybindings; it stalls on porting rules, hooks, and MCP configs.
+
+- **Claude Code** loads [`CLAUDE.md`](https://code.claude.com/docs/en/memory) at session start, keeps automatic cross-session memory, and reads a repo's `AGENTS.md` file when present. Hooks, skills, and MCP servers live under `.claude/` and `~/.claude/`.
+- **Antigravity CLI** loads [`AGENTS.md` and `GEMINI.md`](https://antigravity.google/docs/rules) from the workspace up to the repo root, plus modular `.agents/rules/*.md` files with YAML frontmatter triggers (`always_on`, `model_decision`, `glob`, and `manual`). In the [`agy` CLI reference](https://antigravity.google/docs/cli/reference), Google also ships `/migrate-agent-settings`, which scans existing Claude Code, Codex, Cursor, and Gemini CLI directories and bundles their MCP servers, skills, slash commands, subagents, and instruction files into an Antigravity plugin.
+
+When teammates use different CLIs in the same repository, keep shared build, test, and safety rules in `AGENTS.md` and keep tool-specific overrides short. See our guide to [CLAUDE.md vs AGENTS.md vs SKILL.md](/blog/claude-md-vs-agents-md-vs-skill-md) or convert and lint rule files offline with our [agent rules converter](/tools/agent-rules-converter).
+
+## 5. Multi-agent commands, remote control, and where solo CLIs break down
+
+Both CLIs now include multi-agent modes and mobile remote steering for a single developer:
+
+- **Claude Code** ships Subagents, cross-session messaging, [Remote Control](https://code.claude.com/docs/en/remote-control) for steering a local session from another device, and experimental [Agent Teams](https://code.claude.com/docs/en/agent-teams) (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) that coordinate multiple Claude instances over a shared task list in-process or in tmux/iTerm2 panes.
+- **Antigravity CLI** ships Subagents, [`/swarm`](https://antigravity.google/docs/swarm) (named workers and a verifier coordinating on a live message board), `/teamwork`, `/boost`, `/goal`, `/schedule`, `/browser` (delegating UI checks to a browser subagent), `/voice`, [Remote Control](https://antigravity.google/docs/remote-control), and [`agy acp`](https://antigravity.google/docs/cli/acp) (a standard Agent Client Protocol stdio server).
+
+That holds up fine while one engineer owns a task end to end. It breaks down once a bug or release pulls in a second person or a second CLI:
+
+1. A backend engineer runs Claude Code on macOS while a frontend engineer runs Antigravity CLI on Windows 11 and a third teammate runs Codex CLI.
+2. A founder, designer, or external client wants to check progress, ask the coding agent a direct question, or redirect a UI fix without installing a CLI, sharing an Anthropic or Google login, or waiting for someone to paste terminal output into Slack.
+3. Overnight scheduled checks, Sentry alerts, or GitHub webhook events need to land in a shared channel where both humans and local agents can respond.
+
+## How teams run Claude Code and Antigravity CLI together in Alook
+
+You do not need to force everyone onto `claude` or `agy`. [Alook](https://github.com/alookai/alook) (Apache 2.0) connects your authenticated local CLIs into invite-only channels while keeping code and logins on each engineer's own machine.
+
+- **Connect both `claude` and `agy` (+ 7 more local CLIs) in one room:** Connect [Claude Code](/agents/claude-code) on one machine and [Antigravity CLI](/agents/antigravity) (`agy >= 1.5.1` over native ACP) on another, alongside Codex, Cursor CLI, OpenCode, Pi, Grok Build, GitHub Copilot, and Qoder. One engineer's Claude Code bot can ship a backend refactor and `@mention` a teammate's Antigravity bot in the same thread to verify the UI in a real browser and review the diff.
+- **Unlimited servers, channels, and human members at $0/seat:** Founders, designers, QA leads, and external clients join invite-only rooms free in any desktop or mobile browser with nothing to install. Bots connected by teammates never count against your quota, and everyone reuses their existing Claude, Google AI, or OpenAI plans with **zero token markup**.
+- **Phone remote control plus schedules, triggers, and IM bridges:** Steer local `claude` and `agy` bots mid-run from your phone or mobile browser. Keep Alook running on an always-on desktop, Mac mini, or Linux machine to turn on recurring schedules, event triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel), and IM bridges (reaching your Alook agents from Slack, Telegram, Feishu, or WeChat).
+- **Local privacy blocking and Apache 2.0 custody:** Alook never automatically syncs your local disk to a cloud VM. Repositories, local folders, and CLI logins stay on each owner's computer, invite-only rooms control who can reach each bot, and local privacy filters block passwords, API keys, emails, and phone numbers locally before replies send. Start on hosted alook.ai (Free $0/month for 3 active bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines) or self-host free under Apache 2.0.
+
+**Honest limitations:** Bot hosts must connect a supported local CLI running on an online computer; consumer browser chat tabs like plain claude.ai or gemini.google.com do not connect directly. Alook itself does not add an OS-level directory sandbox on top of your CLI, so shell isolation still relies on the sandbox and folder permissions you configure in Claude Code or Antigravity CLI. If a laptop sleeps, incoming mentions queue until it wakes; use an always-on desktop or server for 24/7 bots.
+
+For more on running mixed developer agents alongside non-technical teammates, read our guide to [human-agent collaboration](/blog/human-agent-collaboration), compare [Claude Code vs Codex](/blog/claude-code-vs-codex), browse [all Alook workspace comparisons](/compare), or [download Alook](/download) to connect your first local CLI in under a minute.
+
+## Claude Code vs Antigravity CLI FAQ
+
+### Does Google Antigravity CLI have a free tier compared with Claude Code?
+
+Yes. Google Antigravity CLI (agy) includes a $0/month individual tier with weekly quotas for Gemini Helium and Gemini Hydrogen, unlimited Tab completions, and scheduled tasks. Claude Code has no free tier; it requires a paid Claude subscription starting at $20/month (Pro), metered Anthropic API billing, or a supported cloud provider such as Amazon Bedrock, Microsoft Foundry, or Google Cloud.
+
+### Can Antigravity CLI run Claude models, or is it Gemini-only?
+
+Antigravity CLI is not Gemini-only. On paid Google AI Pro ($19.99/month, non-trial), Google AI Ultra (from $99.99/month), and enabled enterprise setups, Antigravity gives you access to Claude Sonnet 5.5 (thinking) and Claude Opus 5.5 (thinking) alongside Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, and Orchestrator. On Gemini Team plans, third-party partner models are off by default and require admin-enabled pay-as-you-go prepaid credits.
+
+### How does OS sandboxing differ between Claude Code and Antigravity CLI?
+
+Antigravity CLI turns on native OS terminal sandboxing by default under its Request Review and Auto presets across macOS (sandbox-exec), Linux (namespaces), and native Windows 11 24H2+ (AppContainer process security environments), blocking sensitive paths such as SSH key directories, .env files, and Git credentials by default. Claude Code's Bash sandboxing is opt-in via /sandbox on macOS, Linux, and WSL2 (not native Windows without WSL2), and Anthropic documents that built-in Read, Edit, Write tools, hooks, and MCP servers run outside the Bash sandbox.
+
+### Can I migrate my CLAUDE.md, hooks, and MCP servers to Antigravity CLI?
+
+Yes. Antigravity CLI ships a built-in /migrate-agent-settings command that discovers and imports MCP servers, skills, slash commands, subagents, and instruction files from Claude Code, Codex, Cursor, and Gemini CLI into an Antigravity plugin. If your team uses both CLIs daily, keeping shared repo rules in AGENTS.md works across both tools because Claude Code can read AGENTS.md and Antigravity loads AGENTS.md and GEMINI.md automatically.
+
+### Can a team run Claude Code and Antigravity CLI together in the same workspace?
+
+Yes. Neither CLI natively lets coworkers or external clients join another developer's live local terminal thread across different vendors. With Alook (Apache 2.0), one engineer connects local Claude Code and another connects local Antigravity CLI (agy 1.5.1+ over native ACP) alongside Codex, Cursor, or OpenCode in the same invite-only channel. Unlimited teammates and clients join free at $0 per seat from any browser or phone with zero token markup.
+
+### Does Alook add an OS sandbox on top of Claude Code or Antigravity CLI?
+
+No. Alook keeps repositories, folders, and CLI logins on each developer's computer with no automatic disk sync, restricts room access via invite-only channels, and blocks passwords, API keys, emails, and phone numbers locally before replies leave your machine. Command and filesystem isolation remain controlled by the local sandbox and folder permissions you configure inside Claude Code or Antigravity CLI.
