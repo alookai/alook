@@ -35,6 +35,7 @@ export const blogTopics = [
       { slug: "hermes-agent-alternatives", userJob: "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost" },
       { slug: "openclaw-alternatives", userJob: "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms" },
       { slug: "opencode-alternatives", userJob: "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms" },
+      { slug: "openhands-alternatives", userJob: "Compare active open-source and CLI OpenHands alternatives by multi-user team pricing, self-hosting overhead, and local CLI support" },
       { slug: "claude-cowork-alternatives", userJob: "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing" },
       { slug: "claude-duet-alternatives", userJob: "Compare open-source, EEA/UK-accessible, and team-ready Claude Duet alternatives by local privacy, schedules, and pricing" },
       { slug: "chatgpt-dots-alternatives", userJob: "Compare open-source, local-first, and team-ready ChatGPT Dots alternatives by multi-model freedom, privacy, and per-seat cost" },
