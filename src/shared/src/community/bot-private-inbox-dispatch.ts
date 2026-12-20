@@ -64,12 +64,22 @@ async function runWithConcurrency<T>(
 export interface DispatchPrivateInboxOpts {
   notifyScheduleChange?: NotifyScheduleChangeFn
   broadcastBotAuditEvent?: BroadcastBotAuditEventFn
+  dispatchCache?: PrivateInboxDispatchCache
+  prefetchedEvent?: communitySchedule.StoredScheduleEvent
 }
 
-interface ResyncDispatchCache {
+export interface PrivateInboxDispatchCache {
   botWakeContextByBotId: Map<string, Promise<Awaited<ReturnType<typeof communityBot.getBotWakeContext>>>>
   scheduleEventByKey: Map<string, Promise<Awaited<ReturnType<typeof communitySchedule.getScheduleEventById>>>>
   webhookByKey: Map<string, Promise<Awaited<ReturnType<typeof communityBotWebhook.getBotWebhookById>>>>
+}
+
+export function createPrivateInboxDispatchCache(): PrivateInboxDispatchCache {
+  return {
+    botWakeContextByBotId: new Map(),
+    scheduleEventByKey: new Map(),
+    webhookByKey: new Map(),
+  }
 }
 
 function memoized<T>(map: Map<string, Promise<T>> | undefined, key: string, load: () => Promise<T>): Promise<T> {
@@ -78,18 +88,21 @@ function memoized<T>(map: Map<string, Promise<T>> | undefined, key: string, load
   if (!promise) {
     promise = load()
     map.set(key, promise)
+    void promise.catch(() => {
+      if (map.get(key) === promise) map.delete(key)
+    })
   }
   return promise
 }
 
-const getCachedBotWakeContext = (db: Database, botUserId: string, route: string, cache?: ResyncDispatchCache) =>
+const getCachedBotWakeContext = (db: Database, botUserId: string, route: string, cache?: PrivateInboxDispatchCache) =>
   memoized(cache?.botWakeContextByBotId, botUserId, () => withD1Retry(() => communityBot.getBotWakeContext(db, botUserId), { route }))
 
-const getCachedScheduleEvent = (db: Database, ownerUserId: string, eventId: string, cache?: ResyncDispatchCache) =>
+const getCachedScheduleEvent = (db: Database, ownerUserId: string, eventId: string, cache?: PrivateInboxDispatchCache) =>
   memoized(cache?.scheduleEventByKey, `${ownerUserId}\0${eventId}`, () =>
     withD1Retry(() => communitySchedule.getScheduleEventById(db, ownerUserId, eventId), { route: "bot-private-inbox:schedule-event" }))
 
-const getCachedBotWebhook = (db: Database, ownerUserId: string, botUserId: string, sourceId: string, cache?: ResyncDispatchCache) =>
+const getCachedBotWebhook = (db: Database, ownerUserId: string, botUserId: string, sourceId: string, cache?: PrivateInboxDispatchCache) =>
   memoized(cache?.webhookByKey, `${ownerUserId}\0${botUserId}\0${sourceId}`, () =>
     withD1Retry(() => communityBotWebhook.getBotWebhookById(db, ownerUserId, botUserId, sourceId), { route: "bot-private-inbox:webhook-meta" }).catch(() => null))
 
@@ -177,7 +190,7 @@ export async function dispatchBotPrivateInboxEvent(
   event: StoredBotPrivateInboxEvent,
   opts: DispatchPrivateInboxOpts = {},
 ): Promise<DispatchPrivateInboxResult> {
-  return dispatchBotPrivateInboxEventInternal(db, pushAgentEvent, event, opts)
+  return dispatchBotPrivateInboxEventInternal(db, pushAgentEvent, event, opts, opts.dispatchCache)
 }
 
 async function dispatchBotPrivateInboxEventInternal(
@@ -185,7 +198,7 @@ async function dispatchBotPrivateInboxEventInternal(
   pushAgentEvent: PushAgentEventFn,
   event: StoredBotPrivateInboxEvent,
   opts: DispatchPrivateInboxOpts = {},
-  cache?: ResyncDispatchCache,
+  cache?: PrivateInboxDispatchCache,
 ): Promise<DispatchPrivateInboxResult> {
   if (event.sourceKind === "schedule") {
     return dispatchSchedulePrivateInboxEvent(db, pushAgentEvent, event, opts, cache)
@@ -320,7 +333,7 @@ async function dispatchSchedulePrivateInboxEvent(
   pushAgentEvent: PushAgentEventFn,
   event: StoredBotPrivateInboxEvent,
   opts: DispatchPrivateInboxOpts = {},
-  cache?: ResyncDispatchCache,
+  cache?: PrivateInboxDispatchCache,
 ): Promise<DispatchPrivateInboxResult> {
   const notifyScheduleChange = opts.notifyScheduleChange
   const runId = event.sourceRefId
@@ -331,6 +344,7 @@ async function dispatchSchedulePrivateInboxEvent(
           communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
             status: "ignored",
             lastError: "schedule_run_missing",
+            onlyIfStatus: "pending",
           }),
         { route: "bot-private-inbox:schedule-run-missing" },
       )) ?? { ...event, status: "ignored", lastError: "schedule_run_missing" }
@@ -342,12 +356,16 @@ async function dispatchSchedulePrivateInboxEvent(
     { route: "bot-private-inbox:schedule-get-run" },
   )
   if (!current || current.status !== "pending") {
+    if (current?.status === "dispatched") {
+      return { outcome: "ignored", event: { ...event, status: "dispatched" } }
+    }
     const updated =
       (await withD1Retry(
         () =>
           communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
             status: "ignored",
             lastError: "schedule_run_not_pending",
+            onlyIfStatus: "pending",
           }),
         { route: "bot-private-inbox:schedule-run-not-pending" },
       )) ?? { ...event, status: "ignored", lastError: "schedule_run_not_pending" }
@@ -363,7 +381,7 @@ async function dispatchSchedulePrivateInboxEvent(
     const tag = runStatus === "blocked_access" ? "blocked" : "pending"
     const [, updatedRow] = await Promise.all([
       withD1Retry(() => communitySchedule.updatePendingRunStatus(db, runId, { status: runStatus, lastError: reason, updatedAtMs: nowMs }), { route: `bot-private-inbox:schedule-mark-${tag}` }),
-      withD1Retry(() => communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, { status: inboxStatus, lastError: reason }), { route: `bot-private-inbox:schedule-inbox-${tag}` }),
+      withD1Retry(() => communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, { status: inboxStatus, lastError: reason, onlyIfStatus: "pending" }), { route: `bot-private-inbox:schedule-inbox-${tag}` }),
     ])
     await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
     return { outcome: runStatus, event: updatedRow ?? { ...event, status: inboxStatus, lastError: reason } }
@@ -382,7 +400,11 @@ async function dispatchSchedulePrivateInboxEvent(
       () => communityMessage.getWakeMessageScopeById(db, current.sourceMessageId),
       { route: "bot-private-inbox:schedule-source-message" },
     ),
-    getCachedScheduleEvent(db, current.ownerUserId, current.eventId, cache),
+    opts.prefetchedEvent
+    && opts.prefetchedEvent.id === current.eventId
+    && opts.prefetchedEvent.ownerUserId === current.ownerUserId
+      ? Promise.resolve({ event: opts.prefetchedEvent, latestRun: null })
+      : getCachedScheduleEvent(db, current.ownerUserId, current.eventId, cache),
   ])
   if (botCtx.state !== "ready") {
     if (botCtx.state === "bot_unbound") return markPendingError("bot_unbound")
@@ -567,7 +589,7 @@ export async function resyncBotPrivateInboxForBots(
       )
     : null
 
-  const cache: ResyncDispatchCache = { botWakeContextByBotId: new Map(), scheduleEventByKey: new Map(), webhookByKey: new Map() }
+  const cache = createPrivateInboxDispatchCache()
   await runWithConcurrency(uniqueBotIds, RESYNC_BOT_CONCURRENCY, async (botId) => {
     const pending = refreshedPendingByBot?.get(botId) ?? initialPendingByBot.get(botId) ?? []
     for (const item of pending) {

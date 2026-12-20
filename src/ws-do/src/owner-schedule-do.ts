@@ -1,7 +1,13 @@
 import { DurableObject } from "cloudflare:workers"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
-import { createLogger, WS_EVENTS, type HostCommand, type StoredScheduleRun } from "@alook/shared"
-import { dispatchBotPrivateInboxEvent, resyncBotPrivateInboxForBots, type BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
+import { createLogger, WS_EVENTS, type HostCommand } from "@alook/shared"
+import {
+  createPrivateInboxDispatchCache,
+  dispatchBotPrivateInboxEvent,
+  resyncBotPrivateInboxForBots,
+  type BotAuditWakeBroadcastEvent,
+  type PrivateInboxDispatchCache,
+} from "@alook/shared/bot-private-inbox-dispatch"
 import { createInternalBrowserBroadcastRequest } from "./internal-user-broadcast"
 import { settleWithConcurrency } from "./settle-in-batches"
 
@@ -137,31 +143,37 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
   }
 
   private async dispatchPendingRun(
-    run: StoredScheduleRun,
+    claimed: queries.communitySchedule.ClaimedScheduleOccurrence,
     ownerUserId: string,
     doNamesCache?: Map<string, Promise<string[]>>,
+    dispatchCache?: PrivateInboxDispatchCache,
   ): Promise<"dispatched" | "pending" | "blocked_access" | "skipped"> {
+    const { run } = claimed
     if (this.inFlightRuns.has(run.id)) return "skipped"
     this.inFlightRuns.add(run.id)
     try {
       const db = createDb(this.env.DB)
-      const { event } = await withD1Retry(
-        () =>
-          queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-            ownerUserId,
-            botUserId: run.botUserId,
-            sourceKind: "schedule",
-            sourceId: run.eventId,
-            sourceRefId: run.id,
-            dedupeKey: String(run.scheduledAtMs),
-            eventType: "schedule.triggered",
-            summary: run.titleSnapshot,
-            promptText: "",
-            status: "pending",
-            nowMs: run.createdAtMs,
-          }),
-        { route: "owner-schedule:enqueue-private-inbox" },
-      )
+      const event =
+        claimed.inboxEvent
+        ?? (
+          await withD1Retry(
+            () =>
+              queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+                ownerUserId,
+                botUserId: run.botUserId,
+                sourceKind: "schedule",
+                sourceId: run.eventId,
+                sourceRefId: run.id,
+                dedupeKey: String(run.scheduledAtMs),
+                eventType: "schedule.triggered",
+                summary: run.titleSnapshot,
+                promptText: "",
+                status: "pending",
+                nowMs: run.createdAtMs,
+              }),
+            { route: "owner-schedule:enqueue-private-inbox" },
+          )
+        ).event
       if (event.status !== "pending") return "skipped"
 
       const result = await dispatchBotPrivateInboxEvent(
@@ -172,6 +184,8 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
           notifyScheduleChange: (ownerId, eventId, reason) =>
             this.notifyOwnerChanged(ownerId, eventId, reason),
           broadcastBotAuditEvent: (auditEvent) => this.broadcastBotAuditEvent(auditEvent),
+          dispatchCache,
+          prefetchedEvent: claimed.event,
         },
       )
       if (result.outcome === "dispatched") return "dispatched"
@@ -200,29 +214,26 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       { route: "owner-schedule:list-due" },
     )
 
-    const runsToDispatch: StoredScheduleRun[] = []
-    for (const event of dueEvents) {
-      const claimed = await withD1Retry(
-        () => queries.communitySchedule.claimDueEventOccurrence(db, event, nowMs),
-        { route: "owner-schedule:claim-due" },
-      )
-      if (claimed && claimed.status === "pending") {
-        runsToDispatch.push(claimed)
-      }
-    }
+    const claimed = dueEvents.length > 0
+      ? await queries.communitySchedule.claimDueEventOccurrences(db, dueEvents, nowMs, {
+          withRetry: (op, route) => withD1Retry(op, { route }),
+        })
+      : []
+    const runsToDispatch = claimed.filter((item) => item.run.status === "pending")
 
     await this.syncAlarmFromD1(ownerUserId, nowMs)
 
     const doNamesCache = new Map<string, Promise<string[]>>()
-    const runsByBot = new Map<string, StoredScheduleRun[]>()
-    for (const run of runsToDispatch) {
-      const list = runsByBot.get(run.botUserId)
-      if (list) list.push(run)
-      else runsByBot.set(run.botUserId, [run])
+    const dispatchCache = createPrivateInboxDispatchCache()
+    const runsByBot = new Map<string, queries.communitySchedule.ClaimedScheduleOccurrence[]>()
+    for (const item of runsToDispatch) {
+      const list = runsByBot.get(item.run.botUserId)
+      if (list) list.push(item)
+      else runsByBot.set(item.run.botUserId, [item])
     }
     await settleWithConcurrency([...runsByBot.values()], async (queue) => {
-      for (const run of queue) {
-        await this.dispatchPendingRun(run, ownerUserId, doNamesCache)
+      for (const item of queue) {
+        await this.dispatchPendingRun(item, ownerUserId, doNamesCache, dispatchCache)
       }
     }, 6)
   }

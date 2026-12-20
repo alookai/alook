@@ -888,6 +888,9 @@
     "key": "src/shared/src/db/queries/community/reliability.ts:deletePendingMediaCleanupKeys:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/reliability.ts:deleteUnboundOrphanAttachments:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/reliability.ts:enqueuePendingMediaCleanupKeys:values:1"
   },
   {

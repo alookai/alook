@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   deletePendingMediaCleanupKeys: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   reschedulePendingMediaCleanupKey: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   deleteCommunityMediaObjects: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
-  listAttachmentGcPage: vi.fn(async () => []),
+  listAttachmentGcPage: vi.fn<(...args: unknown[]) => Promise<Array<{ id: string; r2Key: string; thumbnailR2Key: string | null; createdAt: string }>>>(async () => []),
+  findBoundAttachmentIds: vi.fn<(...args: unknown[]) => Promise<Set<string>>>(async () => new Set()),
+  deleteUnboundOrphanAttachments: vi.fn<(...args: unknown[]) => Promise<Array<{ id: string; r2Key: string; thumbnailR2Key: string | null }>>>(async () => []),
   pruneExpiredQueueDlqRecords: vi.fn(async () => 0),
   pruneExpiredIdempotencyKeys: vi.fn(async () => 0),
   listExpiredArchivedWorkThreads: vi.fn<(...args: unknown[]) => Promise<Array<{ channelId: string; ownerUserId: string; machineId: string | null }>>>(async () => []),
@@ -67,6 +69,8 @@ vi.mock("@alook/shared/db", async (importOriginal) => {
         deletePendingMediaCleanupKeys: mocks.deletePendingMediaCleanupKeys,
         reschedulePendingMediaCleanupKey: mocks.reschedulePendingMediaCleanupKey,
         listAttachmentGcPage: mocks.listAttachmentGcPage,
+        findBoundAttachmentIds: mocks.findBoundAttachmentIds,
+        deleteUnboundOrphanAttachments: mocks.deleteUnboundOrphanAttachments,
         pruneExpiredQueueDlqRecords: mocks.pruneExpiredQueueDlqRecords,
         pruneExpiredIdempotencyKeys: mocks.pruneExpiredIdempotencyKeys,
       },
@@ -364,5 +368,38 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
     } finally {
       nowSpy.mockRestore()
     }
+  })
+
+  it("batches unbound orphan attachment deletes in one DB call, skips bound rows, and protects referenced R2 keys", async () => {
+    vi.clearAllMocks()
+    mocks.listPendingAccountDeletions.mockResolvedValue([])
+    mocks.listBillingRecoveryPage.mockResolvedValue([])
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
+    mocks.listDuePendingMediaCleanup.mockResolvedValue([])
+    mocks.listAttachmentGcPage.mockResolvedValueOnce([
+      { id: "att_bound", r2Key: "att/bound.png", thumbnailR2Key: null, createdAt: "2025-12-01T00:00:00.000Z" },
+      { id: "att_orphan_1", r2Key: "att/o1.png", thumbnailR2Key: "att/o1-thumb.png", createdAt: "2025-12-01T00:01:00.000Z" },
+      { id: "att_orphan_2", r2Key: "att/shared.png", thumbnailR2Key: null, createdAt: "2025-12-01T00:02:00.000Z" },
+    ])
+    mocks.findBoundAttachmentIds.mockResolvedValueOnce(new Set(["att_bound"]))
+    mocks.deleteUnboundOrphanAttachments.mockResolvedValueOnce([
+      { id: "att_orphan_1", r2Key: "att/o1.png", thumbnailR2Key: "att/o1-thumb.png" },
+      { id: "att_orphan_2", r2Key: "att/shared.png", thumbnailR2Key: null },
+    ])
+    mocks.findReferencedAttachmentMediaKeys.mockResolvedValueOnce(new Set(["att/shared.png"]))
+
+    await maintainAccounts(makeEnv(), undefined)
+
+    expect(mocks.deleteUnboundOrphanAttachments).toHaveBeenCalledTimes(1)
+    expect(mocks.deleteUnboundOrphanAttachments).toHaveBeenCalledWith(
+      expect.anything(),
+      ["att_orphan_1", "att_orphan_2"],
+      expect.any(String),
+    )
+    expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledTimes(1)
+    expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "media-bucket" }),
+      ["att/o1.png", "att/o1-thumb.png"],
+    )
   })
 })

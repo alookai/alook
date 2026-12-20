@@ -1,4 +1,4 @@
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -24,8 +24,19 @@ const EXPERIENCES_DIR_NAME = "experiences";
 const MAX_MEMORY_READ_BYTES = 64 * 1024;
 const MAX_EXPERIENCE_HASH_BYTES = 256 * 1024;
 const MAX_EXPERIENCE_SCAN_FILES = 4096;
+const EXPERIENCE_STAT_CACHE_SUBSEC_MIN_AGE_NS = 50_000_000n;
+const EXPERIENCE_STAT_CACHE_COARSE_MIN_AGE_NS = 2_000_000_000n;
 const DEFAULT_MAX_LCS_CELLS = 250_000;
 const SECTION_HEADING_RE = /^##\s+(.+?)\s*$/;
+
+interface ExperienceStatCacheEntry {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  hash: string;
+}
 
 export interface BotMemorySnapshot {
   memoryHash: string | null;
@@ -37,7 +48,22 @@ function sha256(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buffer; size: number } | null {
+export function isCacheableExperienceStat(
+  stat: Pick<fs.BigIntStats, "mtimeNs" | "ctimeNs">,
+  nowNs: bigint,
+): boolean {
+  const minAgeNs =
+    stat.mtimeNs % 1_000_000_000n === 0n || stat.ctimeNs % 1_000_000_000n === 0n
+      ? EXPERIENCE_STAT_CACHE_COARSE_MIN_AGE_NS
+      : EXPERIENCE_STAT_CACHE_SUBSEC_MIN_AGE_NS;
+  const cutoffNs = nowNs - minAgeNs;
+  return stat.mtimeNs <= cutoffNs && stat.ctimeNs <= cutoffNs;
+}
+
+function readRegularFileBounded(
+  filePath: string,
+  maxBytes: number,
+): { buf: Buffer; size: number; stat: fs.BigIntStats } | null {
   let fd: number | null = null;
   try {
     // lstatSync rejects symlinks on Windows where O_NOFOLLOW is unavailable;
@@ -45,9 +71,10 @@ function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buff
     if (!fs.lstatSync(filePath).isFile()) return null;
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
     fd = fs.openSync(filePath, flags);
-    const stat = fs.fstatSync(fd);
+    const stat = fs.fstatSync(fd, { bigint: true });
     if (!stat.isFile()) return null;
-    const target = Math.min(stat.size, maxBytes);
+    const sizeNum = Number(stat.size);
+    const target = Math.min(sizeNum, maxBytes);
     const buf = Buffer.alloc(target);
     let offset = 0;
     while (offset < target) {
@@ -55,7 +82,7 @@ function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buff
       if (read <= 0) break;
       offset += read;
     }
-    return { buf: offset === target ? buf : buf.subarray(0, offset), size: stat.size };
+    return { buf: offset === target ? buf : buf.subarray(0, offset), size: sizeNum, stat };
   } catch {
     return null;
   } finally {
@@ -69,32 +96,98 @@ function readRegularFileBounded(filePath: string, maxBytes: number): { buf: Buff
   }
 }
 
-export function snapshotBotMemory(workdir: string): BotMemorySnapshot {
+function snapshotMemoryFile(workdir: string): { memoryHash: string | null; memoryText: string } {
   const rawMemory = readRegularFileBounded(path.join(workdir, MEMORY_FILE_NAME), MAX_MEMORY_READ_BYTES);
   const memoryFile = rawMemory && !rawMemory.buf.includes(0) ? rawMemory : null;
-  const memoryHash = memoryFile ? sha256(memoryFile.buf) : null;
-  const memoryText = memoryFile ? memoryFile.buf.toString("utf8") : "";
+  return {
+    memoryHash: memoryFile ? sha256(memoryFile.buf) : null,
+    memoryText: memoryFile ? memoryFile.buf.toString("utf8") : "",
+  };
+}
 
+function readExperienceHash(
+  fullPath: string,
+  cache: Map<string, ExperienceStatCacheEntry> | undefined,
+  nowNs: bigint,
+): string | null {
+  const cached = cache?.get(fullPath);
+  if (cached) {
+    try {
+      const s = fs.lstatSync(fullPath, { bigint: true });
+      if (!s.isFile()) {
+        cache!.delete(fullPath);
+        return null;
+      }
+      if (
+        s.dev === cached.dev
+        && s.ino === cached.ino
+        && s.size === cached.size
+        && s.mtimeNs === cached.mtimeNs
+        && s.ctimeNs === cached.ctimeNs
+        && isCacheableExperienceStat(s, nowNs)
+      ) {
+        return cached.hash;
+      }
+    } catch {
+      cache!.delete(fullPath);
+      return null;
+    }
+  }
+  const expFile = readRegularFileBounded(fullPath, MAX_EXPERIENCE_HASH_BYTES);
+  if (!expFile) {
+    cache?.delete(fullPath);
+    return null;
+  }
+  const hash = sha256(`${expFile.size}:${sha256(expFile.buf)}`);
+  if (cache) {
+    if (isCacheableExperienceStat(expFile.stat, nowNs)) {
+      const { dev, ino, size, mtimeNs, ctimeNs } = expFile.stat;
+      cache.set(fullPath, { dev, ino, size, mtimeNs, ctimeNs, hash });
+    } else {
+      cache.delete(fullPath);
+    }
+  }
+  return hash;
+}
+
+function snapshotExperiences(
+  workdir: string,
+  cache?: Map<string, ExperienceStatCacheEntry>,
+): Map<string, string> {
   const experiences = new Map<string, string>();
   const expDir = path.join(workdir, EXPERIENCES_DIR_NAME);
   try {
-    if (fs.lstatSync(expDir).isDirectory()) {
-      const entries = fs.readdirSync(expDir)
-        .filter((name) => name.endsWith(".md"))
-        .sort()
-        .slice(0, MAX_EXPERIENCE_SCAN_FILES);
-      for (const name of entries) {
-        const relPath = `${EXPERIENCES_DIR_NAME}/${name}`;
-        if (relPath.length > BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH) continue;
-        const expFile = readRegularFileBounded(path.join(expDir, name), MAX_EXPERIENCE_HASH_BYTES);
-        if (expFile) experiences.set(relPath, sha256(`${expFile.size}:${sha256(expFile.buf)}`));
+    if (!fs.lstatSync(expDir).isDirectory()) {
+      cache?.clear();
+      return experiences;
+    }
+    const entries = fs.readdirSync(expDir)
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+      .slice(0, MAX_EXPERIENCE_SCAN_FILES);
+    const nowNs = cache ? BigInt(Date.now()) * 1_000_000n : 0n;
+    const seenPaths = cache ? new Set<string>() : undefined;
+    for (const name of entries) {
+      const relPath = `${EXPERIENCES_DIR_NAME}/${name}`;
+      if (relPath.length > BOT_MEMORY_EXPERIENCE_PATH_MAX_LENGTH) continue;
+      const fullPath = path.join(expDir, name);
+      seenPaths?.add(fullPath);
+      const hash = readExperienceHash(fullPath, cache, nowNs);
+      if (hash !== null) experiences.set(relPath, hash);
+    }
+    if (cache && seenPaths) {
+      for (const key of cache.keys()) {
+        if (!seenPaths.has(key)) cache.delete(key);
       }
     }
   } catch {
-    // Missing or unreadable experiences directory is fine.
+    cache?.clear();
   }
+  return experiences;
+}
 
-  return { memoryHash, memoryText, experiences };
+export function snapshotBotMemory(workdir: string): BotMemorySnapshot {
+  return { ...snapshotMemoryFile(workdir), experiences: snapshotExperiences(workdir) };
 }
 
 function parseSections(text: string): Map<string, string[]> {
@@ -401,8 +494,10 @@ export function createMemoryTurnTracker(deps: {
   log?: Logger;
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
+  const expCacheByAgent = new Map<string, Map<string, ExperienceStatCacheEntry>>();
   const generations = new Map<string, number>();
   const pendingByAgent = new Map<string, Promise<void>>();
+  const expCacheFor = (agentId: string) => expCacheByAgent.get(agentId) ?? expCacheByAgent.set(agentId, new Map()).get(agentId)!;
 
   function flush(
     agentId: string,
@@ -415,14 +510,20 @@ export function createMemoryTurnTracker(deps: {
     const gen = generations.get(agentId) ?? 0;
     let after: BotMemorySnapshot;
     try {
-      after = snapshotBotMemory(deps.workdirFor(agentId));
+      const workdir = deps.workdirFor(agentId);
+      const { memoryHash, memoryText } = snapshotMemoryFile(workdir);
+      if (before.memoryHash === memoryHash) {
+        if (clearBaseline) baselines.delete(agentId);
+        return prev;
+      }
+      after = {
+        memoryHash,
+        memoryText,
+        experiences: snapshotExperiences(workdir, expCacheFor(agentId)),
+      };
     } catch (err) {
       if (clearBaseline) baselines.delete(agentId);
       deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
-      return prev;
-    }
-    if (before.memoryHash === after.memoryHash) {
-      if (clearBaseline) baselines.delete(agentId);
       return prev;
     }
     if (clearBaseline) baselines.delete(agentId);
@@ -462,7 +563,8 @@ export function createMemoryTurnTracker(deps: {
     beginTurn(agentId) {
       if (baselines.has(agentId)) return;
       try {
-        baselines.set(agentId, snapshotBotMemory(deps.workdirFor(agentId)));
+        const workdir = deps.workdirFor(agentId);
+        baselines.set(agentId, { ...snapshotMemoryFile(workdir), experiences: snapshotExperiences(workdir, expCacheFor(agentId)) });
       } catch (err) {
         deps.log?.debug("memory baseline snapshot failed", { agentId, err: String(err) });
       }
@@ -478,6 +580,7 @@ export function createMemoryTurnTracker(deps: {
 
     clearAgent(agentId) {
       baselines.delete(agentId);
+      expCacheByAgent.delete(agentId);
       generations.set(agentId, (generations.get(agentId) ?? 0) + 1);
     },
   };

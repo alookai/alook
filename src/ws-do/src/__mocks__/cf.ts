@@ -17,8 +17,23 @@ export function createMockCtx() {
   let alarm: number | null = null
   const storage = {
     get: vi.fn(async (key: string) => store.get(key)),
-    put: vi.fn(async (key: string, value: unknown) => { store.set(key, value) }),
-    delete: vi.fn(async (key: string) => { store.delete(key) }),
+    put: vi.fn(async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
+      if (typeof keyOrEntries === "string") {
+        store.set(keyOrEntries, value)
+      } else {
+        for (const [k, v] of Object.entries(keyOrEntries)) store.set(k, v)
+      }
+    }),
+    delete: vi.fn(async (keyOrKeys: string | string[]) => {
+      if (Array.isArray(keyOrKeys)) {
+        let deleted = 0
+        for (const k of keyOrKeys) {
+          if (store.delete(k)) deleted += 1
+        }
+        return deleted
+      }
+      return store.delete(keyOrKeys)
+    }),
     list: vi.fn(async (opts?: { prefix?: string }) => {
       const prefix = opts?.prefix ?? ""
       const out = new Map<string, unknown>()

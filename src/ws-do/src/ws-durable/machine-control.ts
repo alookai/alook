@@ -25,7 +25,6 @@ import {
   HANDLE_KEY,
   IDENTITY_KEY,
   RUNTIME_ERROR_KEY,
-  restartPendingKey,
 } from "./internal"
 import type {
   CommunityMachineHandle,
@@ -36,7 +35,7 @@ import type {
 } from "./internal"
 import { registerDiagnosticDeadline, scheduleHeartbeatAlarm } from "./machine-lifecycle"
 import { markRuntimeErrorOverlayPresence } from "./machine-ready"
-import { clearAllPendingRestarts } from "./machine-restart"
+import { clearAllPendingRestarts, putPendingRestart } from "./machine-restart"
 
 const BOT_WAKE_TYPING_TTL_MS = 30_000
 
@@ -247,7 +246,7 @@ export async function handleMachineControlFetch(
       const attribution: RestartAttribution = providerSwitch
         ? { kind: "provider_switch", from: from as string, to: to as string, createdAt }
         : { kind: "model_switch", from: from as string | null, to: to as string | null, createdAt }
-      await context.ctx.storage.put<RestartAttribution>(restartPendingKey(launchId), attribution)
+      await putPendingRestart(context, launchId, attribution)
     }
     return Response.json({ sent })
   }

@@ -13,7 +13,8 @@ const envelope = { contractVersion: z.literal(BUSINESS_SCHEMA_VERSION) }
 const fresh = { ...envelope, resources: CommunityResourceBundleSchema, stale: z.literal(false).optional() }
 const stale = { ...envelope, stale: z.literal(true) }
 function checkProfiles(rows: Array<{ userId: string }>, resources: CommunityResourceBundle, ctx: z.RefinementCtx) {
-  if (rows.some(row => !resources.profiles.some(profile => profile.id === row.userId))) {
+  const profileIds = new Set(resources.profiles.map(profile => profile.id))
+  if (rows.some(row => !profileIds.has(row.userId))) {
     ctx.addIssue({ code: "custom", message: "Friend profile resource missing" })
   }
 }

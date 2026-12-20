@@ -138,6 +138,28 @@ describe("zip validator & unpacker", () => {
       { name: "index.html", data: "b" },
     ]))).toThrow(StaticZipError);
   });
+
+  it("loads cleanly and falls back to JS CRC32 when node:zlib omits crc32", async () => {
+    const zip = makeZip([
+      { name: "site/index.html", data: "<h1>Fallback</h1>", deflate: true },
+      { name: "site/raw.txt", data: "stored-payload", deflate: false },
+    ]);
+    const realZlib = await import("node:zlib");
+    vi.resetModules();
+    vi.doMock("node:zlib", () => ({
+      deflateRawSync: realZlib.deflateRawSync,
+      inflateRawSync: realZlib.inflateRawSync,
+    }));
+    try {
+      const mod = await import("./zip.mjs");
+      const { files } = mod.unpackStaticPageZip(zip);
+      expect(Buffer.from(files.get("index.html")).toString("utf8")).toBe("<h1>Fallback</h1>");
+      expect(Buffer.from(files.get("raw.txt")).toString("utf8")).toBe("stored-payload");
+    } finally {
+      vi.doUnmock("node:zlib");
+      vi.resetModules();
+    }
+  });
 });
 
 describe("static HTML page host", () => {

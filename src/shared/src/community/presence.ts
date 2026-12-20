@@ -1,7 +1,11 @@
 import { z } from "zod"
 
 const result = z.strictObject({ online: z.array(z.string().min(1)), offline: z.array(z.string().min(1)) })
-const disjoint = (value: z.infer<typeof result>) => !value.offline.some(id => value.online.includes(id))
+const disjoint = (value: z.infer<typeof result>) => {
+  if (value.online.length === 0 || value.offline.length === 0) return true
+  const online = new Set(value.online)
+  return !value.offline.some((id) => online.has(id))
+}
 
 export const CommunityPresenceResultSchema = result.refine(disjoint, "Conflicting user presence")
 export const CommunityPresenceReadSchema = result.extend({

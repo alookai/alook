@@ -617,4 +617,137 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     expect(resynced.dispatched).toBe(1)
     expect(resynced.dispatchedBotIds).toEqual(["bot_1"])
   })
+
+  it("never duplicates push or clobbers dispatched inbox row when resync dispatches first, and skips deleted/acked runs", async () => {
+    const baseMs = 1_700_000_020_000
+    const s1 = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Race with resync",
+      startAtMs: baseMs,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+    })
+    expect(s1.ok).toBe(true)
+    if (!s1.ok) return
+
+    const [c1] = await communitySchedule.claimDueEventOccurrences(db, [s1.event], baseMs)
+    expect(c1?.inboxEvent).not.toBeNull()
+
+    // (a) Concurrent /resync-bots dispatches s1 first
+    let pushes = 0
+    const resync = await resyncBotPrivateInboxForBots(
+      db,
+      async () => {
+        pushes += 1
+        return { sent: 1 }
+      },
+      "owner_1",
+      ["bot_1"],
+    )
+    expect(resync.dispatched).toBe(1)
+    expect(pushes).toBe(1)
+
+    // Stale alarm() dispatch with claimed.inboxEvent must NOT push again AND must NOT clobber DB inbox row from "dispatched" -> "ignored"
+    const staleResult = await dispatchBotPrivateInboxEvent(
+      db,
+      async () => {
+        pushes += 1
+        return { sent: 1 }
+      },
+      c1!.inboxEvent!,
+      { prefetchedEvent: c1!.event },
+    )
+    expect(staleResult.outcome).toBe("ignored")
+    expect(pushes).toBe(1)
+    const inboxRowsS1 = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
+      db,
+      "owner_1",
+      "bot_1",
+      "schedule",
+      s1.event.id,
+      5,
+    )
+    expect(inboxRowsS1).toHaveLength(1)
+    expect(inboxRowsS1[0]?.status).toBe("dispatched")
+
+    // (b) Mid-batch acked/completed schedule run skips push and emits no wake audit event
+    const s2 = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Acked before dispatch",
+      startAtMs: baseMs + 60_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+    })
+    expect(s2.ok).toBe(true)
+    if (!s2.ok) return
+    const [c2] = await communitySchedule.claimDueEventOccurrences(db, [s2.event], baseMs + 60_000)
+    expect(c2?.inboxEvent).not.toBeNull()
+    await communitySchedule.updateScheduleEvent(db, "owner_1", s2.event.id, { ack: true, nowMs: baseMs + 61_000 })
+
+    const beforeAudit = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
+      botId: "bot_1",
+      ownerUserId: "owner_1",
+      limit: 20,
+    })
+    const ackedResult = await dispatchBotPrivateInboxEvent(
+      db,
+      async () => {
+        pushes += 1
+        return { sent: 1 }
+      },
+      c2!.inboxEvent!,
+      { prefetchedEvent: c2!.event },
+    )
+    expect(ackedResult.outcome).toBe("ignored")
+    expect(pushes).toBe(1)
+    const afterAudit = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
+      botId: "bot_1",
+      ownerUserId: "owner_1",
+      limit: 20,
+    })
+    expect(afterAudit.length).toBe(beforeAudit.length)
+
+    // (c) Concurrent resync dispatches while a racing dispatch enters markRunOutcome("pending", "machine_offline") -> DB inbox row stays "dispatched"
+    const s3 = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Concurrent markRunOutcome race",
+      startAtMs: baseMs + 120_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+    })
+    expect(s3.ok).toBe(true)
+    if (!s3.ok) return
+    const [c3] = await communitySchedule.claimDueEventOccurrences(db, [s3.event], baseMs + 120_000)
+    expect(c3?.inboxEvent).not.toBeNull()
+
+    await dispatchBotPrivateInboxEvent(
+      db,
+      async () => {
+        // Simulate concurrent /resync-bots winning dispatch before this push returns { sent: 0 }
+        await resyncBotPrivateInboxForBots(db, async () => ({ sent: 1 }), "owner_1", ["bot_1"])
+        return { sent: 0 }
+      },
+      c3!.inboxEvent!,
+      { prefetchedEvent: c3!.event },
+    )
+    const inboxRowsS3 = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
+      db,
+      "owner_1",
+      "bot_1",
+      "schedule",
+      s3.event.id,
+      5,
+    )
+    expect(inboxRowsS3).toHaveLength(1)
+    expect(inboxRowsS3[0]?.status).toBe("dispatched")
+  })
 })

@@ -252,6 +252,63 @@ async function completeRestart(
   })
 }
 
+const DO_STORAGE_BATCH_MAX_KEYS = 128
+
+interface PendingRestartCacheEntry {
+  state: "absent" | "present"
+  generation: number
+}
+
+const pendingRestartPresence = new WeakMap<DurableObjectState, PendingRestartCacheEntry>()
+
+function markPendingRestartPresent(ctx: DurableObjectState): void {
+  const prev = pendingRestartPresence.get(ctx)
+  pendingRestartPresence.set(ctx, { state: "present", generation: (prev?.generation ?? 0) + 1 })
+}
+
+async function putPendingEntriesBatched(
+  storage: DurableObjectStorage,
+  entries: ReadonlyArray<readonly [string, RestartAttribution]>,
+): Promise<void> {
+  if (entries.length === 1) {
+    const [key, value] = entries[0]!
+    await storage.put<RestartAttribution>(key, value)
+    return
+  }
+  for (let i = 0; i < entries.length; i += DO_STORAGE_BATCH_MAX_KEYS) {
+    await storage.put<RestartAttribution>(
+      Object.fromEntries(entries.slice(i, i + DO_STORAGE_BATCH_MAX_KEYS)),
+    )
+  }
+}
+
+async function deleteKeysBatched(
+  storage: DurableObjectStorage,
+  keys: readonly string[],
+): Promise<void> {
+  if (keys.length === 1) {
+    await storage.delete(keys[0]!)
+    return
+  }
+  for (let i = 0; i < keys.length; i += DO_STORAGE_BATCH_MAX_KEYS) {
+    await storage.delete(keys.slice(i, i + DO_STORAGE_BATCH_MAX_KEYS))
+  }
+}
+
+export async function putPendingRestart(
+  context: WsDurableContext,
+  launchId: string,
+  attribution: RestartAttribution,
+): Promise<void> {
+  if (launchId.length === 0) return
+  markPendingRestartPresent(context.ctx)
+  try {
+    await context.ctx.storage.put<RestartAttribution>(restartPendingKey(launchId), attribution)
+  } finally {
+    markPendingRestartPresent(context.ctx)
+  }
+}
+
 export async function recordPendingRestarts(
   context: WsDurableContext,
   body: string,
@@ -265,19 +322,17 @@ export async function recordPendingRestarts(
   if (!frame || typeof frame !== "object") return
   const parsed = frame as { type?: unknown }
   const now = Date.now()
-  const put = async (launchId: unknown, attribution: RestartAttribution) => {
+  const entries: Array<readonly [string, RestartAttribution]> = []
+  const queue = (launchId: unknown, attribution: RestartAttribution) => {
     if (typeof launchId !== "string" || launchId.length === 0) return
-    await context.ctx.storage.put<RestartAttribution>(restartPendingKey(launchId), {
-      ...attribution,
-      createdAt: now,
-    })
+    entries.push([restartPendingKey(launchId), { ...attribution, createdAt: now }])
   }
   if (parsed.type === "agent:reset") {
-    await put((parsed as { launchId?: unknown }).launchId, { kind: "session_reset", trigger: "single" })
+    queue((parsed as { launchId?: unknown }).launchId, { kind: "session_reset", trigger: "single" })
   } else if (parsed.type === "agent:nap") {
     const nap = parsed as { launchId?: unknown; agentId?: unknown; handoff?: unknown }
     if (nap.handoff === undefined && typeof nap.agentId !== "string") return
-    await put(nap.launchId, {
+    queue(nap.launchId, {
       kind: "nap",
       ...(nap.handoff === undefined ? { stoppedAgentId: nap.agentId as string } : {}),
     })
@@ -286,10 +341,17 @@ export async function recordPendingRestarts(
     if (Array.isArray(resets)) {
       for (const reset of resets) {
         if (reset && typeof reset === "object") {
-          await put((reset as { launchId?: unknown }).launchId, { kind: "session_reset", trigger: "reset_all" })
+          queue((reset as { launchId?: unknown }).launchId, { kind: "session_reset", trigger: "reset_all" })
         }
       }
     }
+  }
+  if (entries.length === 0) return
+  markPendingRestartPresent(context.ctx)
+  try {
+    await putPendingEntriesBatched(context.ctx.storage, entries)
+  } finally {
+    markPendingRestartPresent(context.ctx)
   }
 }
 
@@ -300,9 +362,16 @@ async function evictPendingReset(context: WsDurableContext, launchId: string): P
 export async function clearAllPendingRestarts(context: WsDurableContext): Promise<void> {
   const storage = context.ctx.storage
   if (typeof storage.list !== "function") return
+  const entryBefore = pendingRestartPresence.get(context.ctx)
+  if (entryBefore?.state === "absent") return
+  const genBefore = entryBefore?.generation ?? 0
   const entries = await storage.list({ prefix: RESTART_PENDING_PREFIX })
-  for (const key of entries.keys()) {
-    await storage.delete(key)
+  const keys = [...entries.keys()]
+  if (keys.length > 0) {
+    await deleteKeysBatched(storage, keys)
+  }
+  if ((pendingRestartPresence.get(context.ctx)?.generation ?? 0) === genBefore) {
+    pendingRestartPresence.set(context.ctx, { state: "absent", generation: genBefore })
   }
 }
 
@@ -312,7 +381,12 @@ export async function pruneExpiredPendingRestarts(
 ): Promise<void> {
   const storage = context.ctx.storage
   if (typeof storage.list !== "function") return
+  const entryBefore = pendingRestartPresence.get(context.ctx)
+  if (entryBefore?.state === "absent") return
+  const genBefore = entryBefore?.generation ?? 0
   const entries = await storage.list<ResetTrigger | RestartAttribution>({ prefix: RESTART_PENDING_PREFIX })
+  const expiredKeys: string[] = []
+  let remainingCount = 0
   for (const [key, value] of entries) {
     if (
       typeof value === "object"
@@ -320,7 +394,15 @@ export async function pruneExpiredPendingRestarts(
       && typeof value.createdAt === "number"
       && nowMs - value.createdAt >= RESTART_PENDING_TTL_MS
     ) {
-      await storage.delete(key)
+      expiredKeys.push(key)
+    } else {
+      remainingCount += 1
     }
+  }
+  if (expiredKeys.length > 0) {
+    await deleteKeysBatched(storage, expiredKeys)
+  }
+  if (remainingCount === 0 && (pendingRestartPresence.get(context.ctx)?.generation ?? 0) === genBefore) {
+    pendingRestartPresence.set(context.ctx, { state: "absent", generation: genBefore })
   }
 }

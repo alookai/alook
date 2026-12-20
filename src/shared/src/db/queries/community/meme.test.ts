@@ -45,7 +45,7 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
     Object.assign(sqliteDb, {
       batch: async (
         statements: Array<{
-          config: { returning?: unknown };
+          config: { returning?: unknown; fields?: unknown };
           all: () => unknown[];
           run: () => unknown;
         }>,
@@ -53,7 +53,7 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
         batchCalls += 1;
         return sqlite.transaction(() =>
           statements.map((statement) =>
-            statement.config.returning ? statement.all() : statement.run(),
+            statement.config.returning || statement.config.fields ? statement.all() : statement.run(),
           ),
         )();
       },

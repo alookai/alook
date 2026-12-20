@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { inflateRawSync } from "node:zlib";
+import * as zlib from "node:zlib";
 
 export const PAGE_ZIP_LIMITS = {
   maxCompressedBytes: 16 * 1024 * 1024,
@@ -11,19 +11,21 @@ const END_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
-    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
+const nativeCrc32 = "crc32" in zlib && typeof zlib.crc32 === "function" ? zlib.crc32 : null;
+let fallbackCrcTable = null;
 
 function crc32(bytes) {
+  if (nativeCrc32) return nativeCrc32(bytes) >>> 0;
+  if (!fallbackCrcTable) {
+    fallbackCrcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i += 1) {
+      let c = i;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      fallbackCrcTable[i] = c >>> 0;
+    }
+  }
   let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  for (let i = 0; i < bytes.length; i += 1) c = fallbackCrcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
@@ -148,10 +150,10 @@ export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
     let data;
     if (entry.method === 0) {
       if (packed.length !== entry.size) throw new StaticZipError(`Stored ZIP size mismatch: ${relPath}`);
-      data = new Uint8Array(packed);
+      data = new Uint8Array(packed.buffer, packed.byteOffset, packed.byteLength);
     } else if (entry.method === 8) {
       try {
-        data = new Uint8Array(inflateRawSync(packed, { maxOutputLength: remainingBudget }));
+        data = new Uint8Array(zlib.inflateRawSync(packed, { maxOutputLength: remainingBudget }));
       } catch {
         throw new StaticZipError(`Failed to inflate ZIP entry or size limit exceeded: ${relPath}`);
       }

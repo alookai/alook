@@ -9,6 +9,7 @@ import {
 } from "../../reliability-schema"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { jsonTextSet } from "../json-set"
+import { runBatch } from "../../batch"
 
 export const MEDIA_CLEANUP_RETRY_BASE_MS = 5 * 60_000
 export const MEDIA_CLEANUP_RETRY_MAX_MS = 24 * 60 * 60_000
@@ -193,7 +194,7 @@ export async function findReferencedAttachmentMediaKeys(
 ): Promise<Set<string>> {
   const uniqueKeys = [...new Set(r2Keys.filter((key) => key.length > 0))]
   if (uniqueKeys.length === 0) return new Set()
-  const [byMain, byThumb] = await Promise.all([
+  const [byMain, byThumb] = await runBatch(db, [
     db
       .selectDistinct({ key: communityAttachment.r2Key })
       .from(communityAttachment)
@@ -250,7 +251,7 @@ export async function findBoundAttachmentIds(
 ): Promise<Set<string>> {
   const uniqueIds = [...new Set(attachmentIds.filter((id) => id.length > 0))]
   if (uniqueIds.length === 0) return new Set()
-  const [messageRows, pageRows, memeRows] = await Promise.all([
+  const [messageRows, pageRows, memeRows] = await runBatch(db, [
     db
       .selectDistinct({ id: communityMessageAttachment.attachmentId })
       .from(communityMessageAttachment)
@@ -294,16 +295,18 @@ export function unreferencedAttachmentPredicate(db: Database) {
   )!
 }
 
-export async function deleteUnboundOrphanAttachment(
+export async function deleteUnboundOrphanAttachments(
   db: Database,
-  attachmentId: string,
+  attachmentIds: readonly string[],
   cutoffIso: string,
-): Promise<{ id: string; r2Key: string; thumbnailR2Key: string | null } | null> {
-  const deleted = await db
+): Promise<Array<{ id: string; r2Key: string; thumbnailR2Key: string | null }>> {
+  const uniqueIds = [...new Set(attachmentIds.filter((id) => id.length > 0))]
+  if (uniqueIds.length === 0) return []
+  return db
     .delete(communityAttachment)
     .where(
       and(
-        eq(communityAttachment.id, attachmentId),
+        inArray(communityAttachment.id, jsonTextSet(db, uniqueIds)),
         lt(communityAttachment.createdAt, cutoffIso),
         unreferencedAttachmentPredicate(db),
       ),
@@ -313,7 +316,6 @@ export async function deleteUnboundOrphanAttachment(
       r2Key: communityAttachment.r2Key,
       thumbnailR2Key: communityAttachment.thumbnailR2Key,
     })
-  return deleted[0] ?? null
 }
 
 async function tryInsertIdempotencyPlaceholder(

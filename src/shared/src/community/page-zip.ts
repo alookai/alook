@@ -1,23 +1,29 @@
-import { deflateRawSync, inflateRawSync } from "node:zlib";
+import * as zlib from "node:zlib";
 
 const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
 const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
 const UTF8_FLAG = 0x0800;
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
+const nativeCrc32 =
+  "crc32" in zlib && typeof (zlib as { crc32?: unknown }).crc32 === "function"
+    ? (zlib as { crc32: (data: Uint8Array) => number }).crc32
+    : null;
+
+let fallbackCrcTable: Uint32Array | null = null;
 
 function crc32(bytes: Uint8Array): number {
+  if (nativeCrc32) return nativeCrc32(bytes) >>> 0;
+  if (!fallbackCrcTable) {
+    fallbackCrcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      fallbackCrcTable[i] = c >>> 0;
+    }
+  }
   let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  for (let i = 0; i < bytes.length; i++) c = fallbackCrcTable[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
@@ -58,7 +64,7 @@ export function createPageZip(entries: readonly PageZipInputEntry[], enclosingDi
     const nameBytes = Buffer.from(fullName, "utf8");
     const raw = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
     const checksum = crc32(raw);
-    const deflated = deflateRawSync(raw);
+    const deflated = zlib.deflateRawSync(raw);
     const useDeflate = deflated.length < raw.length;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? deflated : raw;
@@ -176,7 +182,7 @@ export function extractPageZipEntry(bytes: Uint8Array, entry: InspectedZipEntry,
   }
   const data = entry.method === 0
     ? Buffer.from(compressed)
-    : inflateRawSync(compressed, maxOutputLength !== undefined ? { maxOutputLength } : undefined);
+    : zlib.inflateRawSync(compressed, maxOutputLength !== undefined ? { maxOutputLength } : undefined);
   if (crc32(data) !== entry.crc32) throw new Error(`ZIP CRC mismatch for ${entry.path}`);
   return data;
 }

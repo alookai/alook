@@ -1,14 +1,15 @@
 import { and, asc, desc, eq, getTableColumns, gt, isNotNull, lt, lte, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
-import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { runBatch, runBatchDynamic } from "../../batch"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
+  buildPrivateInboxInsertRow,
   deletePendingPrivateInboxEventsForSource,
   deletePrivateInboxEventsForSource,
   enqueuePrivateInboxEvent,
+  type StoredBotPrivateInboxEvent,
 } from "./bot-private-inbox"
 import {
   advanceNextRunAfterFire,
@@ -587,145 +588,230 @@ export async function listDueEventsForOwner(
   return rows.map(mapEventRow)
 }
 
+export interface ClaimedScheduleOccurrence {
+  event: StoredScheduleEvent
+  run: StoredScheduleRun
+  inboxEvent: StoredBotPrivateInboxEvent | null
+}
+
+function isForeignKeyConstraintError(error: unknown): boolean {
+  let cur: unknown = error
+  for (let depth = 0; cur && depth < 4; depth += 1) {
+    const msg = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : ""
+    const code = typeof cur === "object" && "code" in cur ? String((cur as { code?: unknown }).code ?? "") : ""
+    if (code === "SQLITE_CONSTRAINT_FOREIGNKEY" || /foreign key constraint failed/i.test(msg)) {
+      return true
+    }
+    cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
+  }
+  return false
+}
+
+export interface ClaimDueEventOccurrencesOptions {
+  withRetry?: <T>(op: () => Promise<T>, route: string) => Promise<T>
+}
+
+export async function claimDueEventOccurrences(
+  db: Database,
+  events: readonly StoredScheduleEvent[],
+  nowMs: number,
+  options?: ClaimDueEventOccurrencesOptions,
+): Promise<ClaimedScheduleOccurrence[]> {
+  const runStep = <T>(route: string, op: () => Promise<T>): Promise<T> =>
+    options?.withRetry ? options.withRetry(op, route) : op()
+
+  const candidates = events
+    .filter((event): event is StoredScheduleEvent & { nextRunAtMs: number } => event.nextRunAtMs !== null)
+    .map((event) => ({
+      event,
+      scheduledAtMs: event.nextRunAtMs,
+      advanced: advanceNextRunAfterFire(
+        { startAtMs: event.startAtMs, timeZone: event.timeZone, recurrence: event.recurrence },
+        event.nextRunAtMs,
+        event.occurrenceCount + 1,
+        nowMs,
+      ),
+    }))
+  if (candidates.length === 0) return []
+
+  const updateResults = (await runStep("owner-schedule:claim-due-update", () =>
+    runBatchDynamic(
+      db,
+      candidates.map(({ event, scheduledAtMs, advanced }) =>
+        db
+          .update(communityScheduleEvent)
+          .set({
+            nextRunAtMs: advanced.nextRunAtMs,
+            occurrenceCount: advanced.occurrenceCount,
+            version: event.version + 1,
+            updatedAtMs: nowMs,
+          })
+          .where(
+            and(
+              eq(communityScheduleEvent.id, event.id),
+              eq(communityScheduleEvent.ownerUserId, event.ownerUserId),
+              eq(communityScheduleEvent.version, event.version),
+              eq(communityScheduleEvent.nextRunAtMs, scheduledAtMs),
+            ),
+          )
+          .returning({ id: communityScheduleEvent.id }),
+      ),
+    ),
+  )) as Array<Array<{ id: string }>>
+
+  const claimed = candidates.flatMap(({ event, scheduledAtMs, advanced }, i) => {
+    if ((updateResults[i]?.length ?? 0) === 0) return []
+    const runId = `srun_${crypto.randomUUID()}`
+    const inboxRow = buildPrivateInboxInsertRow({
+      ownerUserId: event.ownerUserId,
+      botUserId: event.createdByUserId,
+      sourceKind: "schedule",
+      sourceId: event.id,
+      sourceRefId: runId,
+      dedupeKey: String(scheduledAtMs),
+      eventType: "schedule.triggered",
+      summary: event.title,
+      promptText: "",
+      status: "pending",
+      nowMs,
+    })
+    return [{
+      event,
+      updatedEvent: {
+        ...event,
+        nextRunAtMs: advanced.nextRunAtMs,
+        occurrenceCount: advanced.occurrenceCount,
+        version: event.version + 1,
+        updatedAtMs: nowMs,
+      },
+      scheduledAtMs,
+      runId,
+      inboxRow,
+    }]
+  })
+  if (claimed.length === 0) return []
+
+  const buildInsertPair = (item: (typeof claimed)[number]): BatchItem<"sqlite">[] => [
+    db
+      .insert(communityScheduleRun)
+      .values({
+        id: item.runId,
+        ownerUserId: item.event.ownerUserId,
+        eventId: item.event.id,
+        eventVersion: item.event.version,
+        botUserId: item.event.createdByUserId,
+        scheduledAtMs: item.scheduledAtMs,
+        sourceMessageId: item.event.sourceMessageId,
+        sourceChannelId: item.event.sourceChannelId,
+        titleSnapshot: item.event.title,
+        descriptionSnapshot: item.event.description,
+        status: "pending",
+        lastError: null,
+        ackedAtMs: null,
+        ackResult: null,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      })
+      .onConflictDoNothing({
+        target: [communityScheduleRun.eventId, communityScheduleRun.scheduledAtMs],
+      })
+      .returning(),
+    db
+      .insert(communityBotPrivateInbox)
+      .values({ ...item.inboxRow })
+      .onConflictDoNothing()
+      .returning({ id: communityBotPrivateInbox.id }),
+  ]
+
+  let insertResults: unknown[]
+  try {
+    insertResults = await runStep("owner-schedule:claim-due-insert", () =>
+      runBatchDynamic(db, claimed.flatMap(buildInsertPair)),
+    )
+  } catch (err) {
+    if (!isForeignKeyConstraintError(err)) throw err
+    insertResults = []
+    if (claimed.length === 1) {
+      insertResults.push([], [])
+    } else {
+      for (const item of claimed) {
+        try {
+          const pair = await runStep("owner-schedule:claim-due-insert-fallback", () =>
+            runBatchDynamic(db, buildInsertPair(item)),
+          )
+          insertResults.push(pair[0], pair[1])
+        } catch (itemErr) {
+          if (!isForeignKeyConstraintError(itemErr)) throw itemErr
+          insertResults.push([], [])
+        }
+      }
+    }
+  }
+
+  const outcomes: ClaimedScheduleOccurrence[] = []
+  for (let i = 0; i < claimed.length; i += 1) {
+    const item = claimed[i]!
+    const insertedRunRows = insertResults[i * 2] as Array<typeof communityScheduleRun.$inferSelect>
+    const insertedInboxRows = insertResults[i * 2 + 1] as Array<{ id: string }>
+    if (insertedRunRows[0]) {
+      outcomes.push({
+        event: item.updatedEvent,
+        run: mapRunRow(insertedRunRows[0]),
+        inboxEvent: insertedInboxRows[0] ? item.inboxRow : null,
+      })
+      continue
+    }
+
+    const existing = await runStep("owner-schedule:claim-due-existing-run", () =>
+      db
+        .select()
+        .from(communityScheduleRun)
+        .where(
+          and(
+            eq(communityScheduleRun.eventId, item.event.id),
+            eq(communityScheduleRun.scheduledAtMs, item.scheduledAtMs),
+          ),
+        )
+        .limit(1),
+    )
+    if (!existing[0] || existing[0].id !== item.runId) {
+      await runStep("owner-schedule:claim-due-cleanup-inbox", () =>
+        db.delete(communityBotPrivateInbox).where(eq(communityBotPrivateInbox.id, item.inboxRow.id)),
+      )
+    }
+    if (!existing[0]) continue
+    const existingRun = mapRunRow(existing[0])
+    const inboxEvent = existingRun.status === "pending"
+      ? (
+          await runStep("owner-schedule:claim-due-recover-inbox", () =>
+            enqueuePrivateInboxEvent(db, {
+              ownerUserId: existingRun.ownerUserId,
+              botUserId: existingRun.botUserId,
+              sourceKind: "schedule",
+              sourceId: existingRun.eventId,
+              sourceRefId: existingRun.id,
+              dedupeKey: String(existingRun.scheduledAtMs),
+              eventType: "schedule.triggered",
+              summary: existingRun.titleSnapshot,
+              promptText: "",
+              status: "pending",
+              nowMs: existingRun.createdAtMs,
+            }),
+          )
+        ).event
+      : null
+    outcomes.push({ event: item.updatedEvent, run: existingRun, inboxEvent })
+  }
+  return outcomes
+}
+
 export async function claimDueEventOccurrence(
   db: Database,
   event: StoredScheduleEvent,
   nowMs: number,
 ): Promise<StoredScheduleRun | null> {
-  const scheduledAtMs = event.nextRunAtMs
-  if (scheduledAtMs === null) return null
-
-  const advanced = advanceNextRunAfterFire(
-    { startAtMs: event.startAtMs, timeZone: event.timeZone, recurrence: event.recurrence },
-    scheduledAtMs,
-    event.occurrenceCount + 1,
-    nowMs,
-  )
-
-  const claimed = await db
-    .update(communityScheduleEvent)
-    .set({
-      nextRunAtMs: advanced.nextRunAtMs,
-      occurrenceCount: advanced.occurrenceCount,
-      version: event.version + 1,
-      updatedAtMs: nowMs,
-    })
-    .where(
-      and(
-        eq(communityScheduleEvent.id, event.id),
-        eq(communityScheduleEvent.ownerUserId, event.ownerUserId),
-        eq(communityScheduleEvent.version, event.version),
-        eq(communityScheduleEvent.nextRunAtMs, scheduledAtMs),
-      ),
-    )
-    .returning({ id: communityScheduleEvent.id })
-
-  if (claimed.length === 0) return null
-
-  const runId = `srun_${crypto.randomUUID()}`
-  const inboxEventId = `bpi_${nanoid(16)}`
-  const dedupeKey = String(scheduledAtMs)
-
-  const insertRun = db
-    .insert(communityScheduleRun)
-    .values({
-      id: runId,
-      ownerUserId: event.ownerUserId,
-      eventId: event.id,
-      eventVersion: event.version,
-      botUserId: event.createdByUserId,
-      scheduledAtMs,
-      sourceMessageId: event.sourceMessageId,
-      sourceChannelId: event.sourceChannelId,
-      titleSnapshot: event.title,
-      descriptionSnapshot: event.description,
-      status: "pending",
-      lastError: null,
-      ackedAtMs: null,
-      ackResult: null,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    })
-    .onConflictDoNothing({
-      target: [communityScheduleRun.eventId, communityScheduleRun.scheduledAtMs],
-    })
-    .returning()
-
-  let inserted: Array<typeof communityScheduleRun.$inferSelect>
-  if (typeof (db as { batch?: unknown }).batch === "function") {
-    const insertInbox = db
-      .insert(communityBotPrivateInbox)
-      .values({
-        id: inboxEventId,
-        ownerUserId: event.ownerUserId,
-        botUserId: event.createdByUserId,
-        sourceKind: "schedule",
-        sourceId: event.id,
-        sourceRefId: runId,
-        dedupeKey,
-        eventType: "schedule.triggered",
-        summary: event.title,
-        promptText: "",
-        status: "pending",
-        lastError: null,
-        createdAtMs: nowMs,
-        dispatchedAtMs: null,
-      })
-      .onConflictDoNothing()
-    const [insertedRows] = await db.batch([insertRun, insertInbox])
-    inserted = insertedRows
-  } else {
-    inserted = await insertRun
-    if (inserted[0] && inserted[0].status === "pending") {
-      await enqueuePrivateInboxEvent(db, {
-        id: inboxEventId,
-        ownerUserId: event.ownerUserId,
-        botUserId: event.createdByUserId,
-        sourceKind: "schedule",
-        sourceId: event.id,
-        sourceRefId: inserted[0].id,
-        dedupeKey,
-        eventType: "schedule.triggered",
-        summary: event.title,
-        promptText: "",
-        status: "pending",
-        nowMs,
-      })
-    }
-  }
-
-  if (inserted[0]) return mapRunRow(inserted[0])
-
-  await db.delete(communityBotPrivateInbox).where(eq(communityBotPrivateInbox.id, inboxEventId))
-
-  const existing = await db
-    .select()
-    .from(communityScheduleRun)
-    .where(
-      and(
-        eq(communityScheduleRun.eventId, event.id),
-        eq(communityScheduleRun.scheduledAtMs, scheduledAtMs),
-      ),
-    )
-    .limit(1)
-  if (!existing[0]) return null
-  const existingRun = mapRunRow(existing[0])
-  if (existingRun.status === "pending") {
-    await enqueuePrivateInboxEvent(db, {
-      ownerUserId: existingRun.ownerUserId,
-      botUserId: existingRun.botUserId,
-      sourceKind: "schedule",
-      sourceId: existingRun.eventId,
-      sourceRefId: existingRun.id,
-      dedupeKey: String(existingRun.scheduledAtMs),
-      eventType: "schedule.triggered",
-      summary: existingRun.titleSnapshot,
-      promptText: "",
-      status: "pending",
-      nowMs: existingRun.createdAtMs,
-    })
-  }
-  return existingRun
+  const [claimed] = await claimDueEventOccurrences(db, [event], nowMs)
+  return claimed?.run ?? null
 }
 
 export async function getScheduleRunById(
