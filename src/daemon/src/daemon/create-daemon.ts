@@ -1,3 +1,4 @@
+import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "os";
 import { join, resolve, sep } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
@@ -79,6 +80,29 @@ export function resolveAgentWorkdir(workingDirectoryBase: string, agentId: strin
     throw new Error(`Resolved agent working directory escapes base: ${JSON.stringify(agentId)}`);
   }
   return join(workingDirectoryBase, agentId);
+}
+
+export function ensureAgentWorkdir(workingDirectoryBase: string, agentId: string): string {
+  const target = resolveAgentWorkdir(workingDirectoryBase, agentId);
+  try {
+    if (!lstatSync(workingDirectoryBase).isDirectory()) return target;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return target;
+    mkdirSync(workingDirectoryBase, { recursive: true });
+    if (!lstatSync(workingDirectoryBase).isDirectory()) return target;
+  }
+  try {
+    lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      try {
+        mkdirSync(target);
+      } catch (mkdirError) {
+        if ((mkdirError as NodeJS.ErrnoException).code !== "EEXIST") throw mkdirError;
+      }
+    }
+  }
+  return target;
 }
 
 export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDaemon> {
@@ -534,6 +558,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     machineService: localServices.machine,
     telemetry,
     botSync,
+    ensureAgentWorkdir: (agentId) => ensureAgentWorkdir(workingDirectoryBase, agentId),
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,

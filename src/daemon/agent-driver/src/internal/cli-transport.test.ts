@@ -82,7 +82,8 @@ describe("prepareCliTransport", () => {
 
   it("prepends the per-launch bin dir to PATH", async () => {
     const { spawnEnv, stateDir } = await prepareCliTransport(baseCtx(mkTmp()), {}, undefined, "linux");
-    expect((spawnEnv.PATH ?? "").split(path.delimiter)[0]).toBe(path.join(stateDir, "bin"));
+    const binDir = path.join(stateDir, "bin");
+    expect(spawnEnv.PATH === binDir || spawnEnv.PATH?.startsWith(`${binDir}:`)).toBe(true);
   });
 
   it("injects the host-owned platform, network, and credential layers", async () => {
@@ -161,5 +162,82 @@ describe("prepareCliTransport", () => {
     const wd = mkTmp();
     await prepareCliTransport(baseCtx(wd), {}, undefined, "linux");
     expect(fs.existsSync(path.join(wd, "AGENTS.md"))).toBe(false);
+  });
+
+  it("exposes exact Alook-injected layers in injectedEnv without leaking base, user, driver, or provider secrets", async () => {
+    const wd = mkTmp();
+    const runtimeConfig: ClaudeConfig = {
+      model: { kind: "default" },
+      provider: { kind: "custom_endpoint", apiUrl: "https://endpoint.test", apiKey: "sk_provider" },
+      mode: "default",
+      environment: { USER_SECRET: "from-user" },
+    };
+    const ctx = baseCtx(wd, {
+      config: { runtimeConfig },
+      prepared: fakePrepared({
+        base: { PATH: "/host/bin", MY_SECRET_KEY: "do-not-leak" },
+        hostStatic: { STATIC_ONLY: "static" },
+        identityProtected: { GIT_AUTHOR_NAME: "Claudette" },
+        platformProtected: { ALOOK_ID: "agent_1", ALOOK_CLI: "/opt/alook" },
+        runtimeProtected: { ALOOK_SERVER_ID: "srv_1" },
+        networkProtected: { NO_PROXY: "127.0.0.1,localhost" },
+        credentialSensitive: { ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy", ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1" },
+      }),
+    });
+    const { stateDir, injectedEnv } = await prepareCliTransport(ctx, { DRIVER_ONLY: "driver" }, undefined, "linux");
+    expect(injectedEnv).toEqual({
+      GIT_AUTHOR_NAME: "Claudette",
+      ALOOK_ID: "agent_1",
+      ALOOK_CLI: "/opt/alook",
+      FORCE_COLOR: "0",
+      NO_COLOR: "1",
+      ALOOK_SERVER_ID: "srv_1",
+      NO_PROXY: "127.0.0.1,localhost",
+      PATH: `${path.join(stateDir, "bin")}:/host/bin`,
+      ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
+      ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+    });
+    expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
+    expect(injectedEnv).not.toHaveProperty("USER_SECRET");
+    expect(injectedEnv).not.toHaveProperty("DRIVER_ONLY");
+    expect(injectedEnv).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(injectedEnv).not.toHaveProperty("STATIC_ONLY");
+  });
+
+  it("includes BASH_ENV in injectedEnv on win32 when hostCliPath is set", async () => {
+    const wd = mkTmp();
+    const host = path.join(wd, "host.js");
+    const ctx = baseCtx(wd, {
+      prepared: {
+        ...fakePrepared({
+          base: { MY_SECRET_KEY: "keep-hidden" },
+          platformProtected: { ALOOK_CLI: host },
+          credentialSensitive: { ALOOK_PROXY_TOKEN_FILE: "C:/tmp/vch" },
+        }),
+        executablePath: host,
+      },
+    });
+    const { spawnEnv, injectedEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
+    expect(injectedEnv.BASH_ENV).toBe(spawnEnv.BASH_ENV);
+    expect(injectedEnv.ALOOK_CLI).toBe(spawnEnv.ALOOK_CLI);
+    expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
+  });
+
+  it("preserves mixed-case Windows Path from base in both spawnEnv.PATH and injectedEnv.PATH", async () => {
+    const wd = mkTmp();
+    const winBasePath = "C:\\Windows\\System32;C:\\nodejs";
+    const ctx = baseCtx(wd, {
+      prepared: fakePrepared({
+        base: { Path: winBasePath, MY_SECRET_KEY: "keep-hidden" },
+        networkProtected: {},
+      }),
+    });
+    const { stateDir, spawnEnv, injectedEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
+    const expectedPath = `${path.join(stateDir, "bin")};${winBasePath}`;
+    expect(spawnEnv.PATH).toBe(expectedPath);
+    expect(injectedEnv.PATH).toBe(expectedPath);
+    expect(spawnEnv).not.toHaveProperty("Path");
+    expect(injectedEnv).not.toHaveProperty("Path");
+    expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
   });
 });

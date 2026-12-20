@@ -1,7 +1,7 @@
 import * as builtinDriverHost from "@alook/agent-driver/host";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import * as http from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
@@ -19,6 +19,7 @@ import {
   createBuiltinDaemonSessionFactory,
   createRuntimeRawLineTap,
   deriveAuditLogSubcommand,
+  ensureAgentWorkdir,
   parseRuntimeRawTraceAgentIds,
   resolveAgentWorkdir,
 } from "./create-daemon";
@@ -1374,6 +1375,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   });
 
   it("trips the 3-consecutive-error follow circuit breaker on failed turn_completed events without resetting on onTurnCompleted", async () => {
+    const workingDirectoryBase = makeTempWorkdir("daemon-follow-err-", "bot_err");
     const sockets: FakeSocket[] = [];
     const followClock = makeFakeFollowClock();
     const deliver = vi.spyOn(AgentProcessManager.prototype, "deliver");
@@ -1390,6 +1392,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_err",
       serverUrl: "http://server.invalid",
+      workingDirectoryBase,
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       sessionFactory: capturingSessionFactory(sessions),
@@ -1400,10 +1403,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     const followDeliveries = () => deliver.mock.calls.filter(([, message]) =>
       typeof message.id === "string" && message.id.includes(":follow:"));
     const activeTimers = followClock.activeTimers;
-    const fireFailedTurn = async (turnId: string) => {
+    const fireFailedTurn = async () => {
       await sessions[0]!.fire("agent_event", {
         type: "turn_completed",
-        turnId,
+        turnId: "daemon-test-turn",
         commandIds: [],
         result: {
           outcome: "failed",
@@ -1423,7 +1426,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       t1.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(1));
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
-      await fireFailedTurn("fail-1");
+      await fireFailedTurn();
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
       expect(activeTimers()[0]!.delay).toBe(15 * 60_000);
 
@@ -1432,7 +1435,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       t2.cancelled = true;
       t2.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(2));
-      await fireFailedTurn("fail-2");
+      await fireFailedTurn();
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
       expect(activeTimers()[0]!.delay).toBe(30 * 60_000);
 
@@ -1441,7 +1444,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       t3.cancelled = true;
       t3.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(3));
-      await fireFailedTurn("fail-3");
+      await fireFailedTurn();
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(activeTimers()).toHaveLength(0);
       expect(followDeliveries()).toHaveLength(3);
@@ -5874,6 +5877,148 @@ describe("createDaemon — follow hydration", () => {
     expect(resolveAgentWorkdir(base, "bot-abc.2")).toBe(join(base, "bot-abc.2"));
     for (const bad of ["", ".", "..", "...", "../escape", "a/b", "a\\b", "bot\0id", "bot id"]) {
       expect(() => resolveAgentWorkdir(base, bad), `agentId=${JSON.stringify(bad)}`).toThrow(/invalid agentId/i);
+    }
+  });
+
+  it("ensureAgentWorkdir creates missing leaf directories safely and never follows symlinks", () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-ensure-workdir-"));
+    try {
+      const missingBase = join(root, "nested", "daemon");
+      const created = ensureAgentWorkdir(missingBase, "bot_new");
+      expect(created).toBe(join(missingBase, "bot_new"));
+      expect(lstatSync(created).isDirectory()).toBe(true);
+
+      const outsideTarget = join(root, "outside");
+      mkdirSync(outsideTarget);
+      const symlinkedAgent = join(missingBase, "bot_link");
+      symlinkSync(outsideTarget, symlinkedAgent);
+      ensureAgentWorkdir(missingBase, "bot_link");
+      expect(lstatSync(symlinkedAgent).isSymbolicLink()).toBe(true);
+
+      const symlinkedBase = join(root, "base_link");
+      symlinkSync(outsideTarget, symlinkedBase);
+      ensureAgentWorkdir(symlinkedBase, "bot_in_link");
+      expect(existsSync(join(outsideTarget, "bot_in_link"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["agent:reset", "machine:reset_all"] as const)(
+    "resets a never-started bound bot via %s without resume_control_update_failed",
+    async (commandType) => {
+      stubDaemonFetch({
+        bots: [{ id: "bot_fresh", name: "Fresh", discriminator: "0001", runtime: "codex-cli" }],
+        runnerKey: "rk_fresh",
+      });
+
+      const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-unstarted-reset-"));
+      const sockets: FakeSocket[] = [];
+      const spawned: string[] = [];
+      const daemon = await makeTestDaemon(sockets, {
+        machineKey: "cmk_unstarted",
+        serverUrl: "http://server.invalid",
+        workingDirectoryBase,
+        runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+        driverFor: () => fullFakeDriver("codex-cli"),
+        sessionFactory: daemonSessionFactory({
+          establish: false,
+          onStart: () => {
+            spawned.push("bot_fresh");
+          },
+        }),
+      });
+
+      try {
+        expect(existsSync(join(workingDirectoryBase, "bot_fresh"))).toBe(false);
+        sockets[0]!.emit("open");
+        await vi.waitFor(() => expect(
+          (sockets[0]!.frames() as any[]).some((f) => f.type === "ready"),
+        ).toBe(true));
+
+        const payload = commandType === "agent:reset"
+          ? { type: "agent:reset", agentId: "bot_fresh", launchId: "launch_fresh", config: defaultRuntimeConfig("codex-cli") }
+          : {
+              type: "machine:reset_all",
+              resets: [{ agentId: "bot_fresh", launchId: "launch_fresh", config: defaultRuntimeConfig("codex-cli") }],
+            };
+        sockets[0]!.emit("message", JSON.stringify(payload));
+
+        await vi.waitFor(() => expect(spawned).toEqual(["bot_fresh"]), { timeout: 3000 });
+        const resumeControlPath = join(workingDirectoryBase, "bot_fresh", ".context_timeline", ".resume-control.json");
+        expect(JSON.parse(readFileSync(resumeControlPath, "utf8"))).toMatchObject({
+          fullBarrier: "reset_session",
+        });
+        const failedAudit = (sockets[0]!.frames() as any[]).filter(
+          (f) => f.type === "bot_audit_event" && f.event?.payload?.code === "resume_control_update_failed",
+        );
+        expect(failedAudit).toEqual([]);
+      } finally {
+        await daemon.stop();
+        rmSync(workingDirectoryBase, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps symlinked agent workdirs failing closed on agent:reset and never creates dirs for unknown bots", async () => {
+    stubDaemonFetch({
+      bots: [{ id: "bot_symlink", name: "Link", discriminator: "0001", runtime: "codex-cli" }],
+      runnerKey: "rk_symlink",
+    });
+
+    const root = mkdtempSync(join(tmpdir(), "daemon-reset-safety-"));
+    const workingDirectoryBase = join(root, "daemon");
+    const outsideTarget = join(root, "outside");
+    mkdirSync(workingDirectoryBase);
+    mkdirSync(outsideTarget);
+    symlinkSync(outsideTarget, join(workingDirectoryBase, "bot_symlink"));
+
+    const sockets: FakeSocket[] = [];
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_safety",
+      serverUrl: "http://server.invalid",
+      workingDirectoryBase,
+      runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+      driverFor: () => fullFakeDriver("codex-cli"),
+      sessionFactory: daemonSessionFactory(),
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(
+        (sockets[0]!.frames() as any[]).some((f) => f.type === "ready"),
+      ).toBe(true));
+
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:reset",
+        agentId: "bot_symlink",
+        launchId: "launch_sym",
+        config: defaultRuntimeConfig("codex-cli"),
+      }));
+
+      await vi.waitFor(() => expect(
+        (sockets[0]!.frames() as any[]).some(
+          (f) => f.type === "bot_audit_event" && f.agentId === "bot_symlink" && f.event?.payload?.code === "resume_control_update_failed",
+        ),
+      ).toBe(true), { timeout: 3000 });
+      expect(existsSync(join(outsideTarget, ".context_timeline"))).toBe(false);
+
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:reset",
+        agentId: "bot_foreign",
+        launchId: "launch_unknown",
+        config: defaultRuntimeConfig("codex-cli"),
+      }));
+
+      await vi.waitFor(() => expect(
+        (sockets[0]!.frames() as any[]).some(
+          (f) => f.type === "agent_wake_ack" && f.agentId === "bot_foreign" && f.status === "error" && f.error?.code === "bot_unknown",
+        ),
+      ).toBe(true), { timeout: 3000 });
+      expect(existsSync(join(workingDirectoryBase, "bot_foreign"))).toBe(false);
+    } finally {
+      await daemon.stop();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

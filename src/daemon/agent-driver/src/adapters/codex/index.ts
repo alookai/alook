@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
 import type {
   BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, RuntimeLane,
@@ -31,6 +33,135 @@ const MODEL_LIST_TIMEOUT_MS = 10_000;
 const MODEL_LIST_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_LIST_MAX = RUNTIME_MODEL_CATALOG_MAX;
 const MODEL_EFFORT_MAX = 16;
+const CODEX_SAFE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function findIncludeOnlyBracketInInlineTable(text: string, openBraceIndex: number): number {
+  if (text[openBraceIndex] !== "{") return -1;
+  let depth = 0;
+  for (let i = openBraceIndex; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === "\"") {
+      i += 1;
+      while (i < text.length && text[i] !== ch) i += ch === "\"" && text[i] === "\\" ? 2 : 1;
+      continue;
+    }
+    if (ch === "#") {
+      const nl = text.indexOf("\n", i);
+      if (nl === -1) return -1;
+      i = nl;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth <= 0) return -1;
+      continue;
+    }
+    if (depth === 1 && text.startsWith("include_only", i)) {
+      const prev = i > openBraceIndex ? text[i - 1]! : "{";
+      if (/[A-Za-z0-9_.-]/.test(prev)) continue;
+      const tail = /^\s*=\s*\[/.exec(text.slice(i + "include_only".length));
+      if (tail) return i + "include_only".length + tail[0].length - 1;
+    }
+  }
+  return -1;
+}
+
+function parseTomlStringArray(text: string, openBracketIndex: number): string[] | null {
+  if (text[openBracketIndex] !== "[") return null;
+  const items: string[] = [];
+  for (let i = openBracketIndex + 1; i < text.length; ) {
+    const ch = text[i]!;
+    if (/\s/.test(ch) || ch === ",") {
+      i += 1;
+    } else if (ch === "#") {
+      const nl = text.indexOf("\n", i);
+      i = nl === -1 ? text.length : nl + 1;
+    } else if (ch === "]") {
+      return items;
+    } else if (ch === "'" || ch === "\"") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch) j += ch === "\"" && text[j] === "\\" ? 2 : 1;
+      if (j >= text.length) return null;
+      try {
+        items.push(ch === "\"" ? (JSON.parse(text.slice(i, j + 1)) as string) : text.slice(i + 1, j));
+      } catch {
+        return null;
+      }
+      i = j + 1;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readCodexShellEnvIncludeOnly(codexHomeRoot: string, cwd: string): string[] | null {
+  let includeOnly: string[] | null = null;
+  for (const filePath of new Set([path.join(codexHomeRoot, "config.toml"), path.join(cwd, ".codex", "config.toml")])) {
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, "utf8");
+    } catch {
+      continue;
+    }
+    let section = "";
+    for (let offset = 0; offset < content.length; ) {
+      const nextNl = content.indexOf("\n", offset);
+      const lineEnd = nextNl === -1 ? content.length : nextNl;
+      const line = content.slice(offset, lineEnd);
+      const trimmed = line.trim();
+      const lineStart = offset;
+      offset = lineEnd + 1;
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const header = /^(?:\[\[\s*["']?([A-Za-z0-9_.-]+)["']?\s*\]\]|\[\s*["']?([A-Za-z0-9_.-]+)["']?\s*\])\s*(?:#.*)?$/.exec(trimmed);
+      if (header) {
+        section = header[1] ? `[[${header[1]}]]` : header[2]!;
+        continue;
+      }
+      let bracketOffset = -1;
+      if (section === "shell_environment_policy" && /^include_only\s*=\s*\[/.test(trimmed)) {
+        bracketOffset = lineStart + line.indexOf("[", line.indexOf("include_only"));
+      } else if (section === "" && /^shell_environment_policy\.include_only\s*=\s*\[/.test(trimmed)) {
+        bracketOffset = lineStart + line.indexOf("[", line.indexOf("include_only"));
+      } else if (section === "" && /^shell_environment_policy\s*=\s*\{/.test(trimmed)) {
+        bracketOffset = findIncludeOnlyBracketInInlineTable(content, lineStart + line.indexOf("{"));
+      }
+      if (bracketOffset === -1) continue;
+      const parsed = parseTomlStringArray(content, bracketOffset);
+      if (parsed !== null) includeOnly = parsed;
+    }
+  }
+  return includeOnly && includeOnly.length > 0 ? includeOnly : null;
+}
+
+function buildCodexThreadConfig(
+  injectedEnv: Record<string, string>,
+  codexHomeRoot: string,
+  cwd: string,
+  reasoningEffort?: string,
+): Record<string, unknown> | undefined {
+  const config: Record<string, unknown> = {};
+  if (reasoningEffort) config.model_reasoning_effort = reasoningEffort;
+  const injectedKeys: string[] = [];
+  for (const [key, value] of Object.entries(injectedEnv)) {
+    if (!CODEX_SAFE_ENV_KEY_RE.test(key)) continue;
+    config[`shell_environment_policy.set.${key}`] = value;
+    injectedKeys.push(key);
+  }
+  if (injectedKeys.length > 0) {
+    const configuredIncludeOnly = readCodexShellEnvIncludeOnly(codexHomeRoot, cwd);
+    if (configuredIncludeOnly) {
+      config["shell_environment_policy.include_only"] = Array.from(
+        new Set([...configuredIncludeOnly, ...injectedKeys]),
+      );
+    }
+  }
+  return Object.keys(config).length > 0 ? config : undefined;
+}
 
 /** True when Codex cannot resume because the prior thread rollout is gone. */
 function isCodexMissingRolloutError(message: string): boolean {
@@ -246,9 +377,10 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
   async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
     const override = resolveCodexCommand(resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command, {}, process.platform, this.id);
     if (!override) throw Object.assign(new Error(`${this.id} is not installed`), { code: "not_installed" });
-    const { spawnEnv } = await prepareCliTransport(ctx);
+    const { spawnEnv, injectedEnv } = await prepareCliTransport(ctx);
 
-    this.codexHomeRoot = resolveCodexHomeRootFromEnv(spawnEnv, { cwd: ctx.workingDirectory });
+    const codexHomeRoot = resolveCodexHomeRootFromEnv(spawnEnv, { cwd: ctx.workingDirectory });
+    this.codexHomeRoot = codexHomeRoot;
     const spec = resolveSpawnSpec("codex", ["app-server", "--listen", "stdio://"], override);
     const proc = spawnAgentProcess(spec.command, spec.args, {
       cwd: ctx.workingDirectory,
@@ -294,7 +426,13 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
         experimentalRawEvents: true,
       };
       if (f.model) freshParams.model = f.model;
-      if (f.reasoningEffort) freshParams.config = { model_reasoning_effort: f.reasoningEffort };
+      const threadConfig = buildCodexThreadConfig(
+        injectedEnv,
+        codexHomeRoot,
+        ctx.workingDirectory,
+        f.reasoningEffort,
+      );
+      if (threadConfig) freshParams.config = threadConfig;
       if (f.fastMode) freshParams.serviceTier = "fast";
       const trimmedAppend = ctx.instructionDelivery === "append_only" ? ctx.standingPrompt.trim() : "";
       if (trimmedAppend) freshParams.developerInstructions = trimmedAppend;

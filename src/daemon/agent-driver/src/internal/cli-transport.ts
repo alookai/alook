@@ -20,6 +20,27 @@ interface PreparedCliTransport {
    */
   tokenFile: string;
   spawnEnv: NodeJS.ProcessEnv;
+  injectedEnv: Record<string, string>;
+}
+
+const INJECTED_ENV_LAYER_NAMES = new Set([
+  "identityProtected",
+  "platformProtected",
+  "runtimeProtected",
+  "networkProtected",
+  "credentialSensitive",
+]);
+
+function readEnvCaseInsensitive(
+  env: Record<string, string | undefined>,
+  name: string,
+): string | undefined {
+  if (env[name] !== undefined) return env[name];
+  const target = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === target && value !== undefined) return value;
+  }
+  return undefined;
 }
 
 export interface CliTransportConfig {
@@ -86,11 +107,19 @@ export async function prepareCliTransport(
   const binDir = writeCliLink(stateDir, cli.cliName, hostCliPath, platform);
   const resolved = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
   const resource = ctx.prepared.environmentLayers;
-  const pathValue = [
-    binDir,
-    resource.networkProtected.PATH,
-    resource.base.PATH,
-  ].filter(Boolean).join(path.delimiter);
+  const pathDelimiter = platform === "win32" ? ";" : ":";
+  const networkPath = readEnvCaseInsensitive(resource.networkProtected, "PATH");
+  const basePath = readEnvCaseInsensitive(resource.base, "PATH");
+  const pathParts = [binDir];
+  if (networkPath) pathParts.push(networkPath);
+  if (basePath && basePath !== networkPath) pathParts.push(basePath);
+  const pathValue = pathParts.join(pathDelimiter);
+  const networkVars: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(resource.networkProtected)) {
+    if (key.toUpperCase() === "PATH") continue;
+    networkVars[key] = value;
+  }
+  networkVars.PATH = pathValue;
   const layers: EnvLayer[] = [
     {
       name: "hostStatic",
@@ -116,7 +145,7 @@ export async function prepareCliTransport(
     {
       name: "networkProtected",
       precedence: 60,
-      vars: { ...resource.networkProtected, PATH: pathValue },
+      vars: networkVars,
     },
     { name: "providerProtected", precedence: 70, vars: resolved.providerEnv },
     {
@@ -127,9 +156,20 @@ export async function prepareCliTransport(
     },
   ];
   const spawnEnv = mergeEnvLayers(resource.base, layers);
+  if (platform === "win32") {
+    for (const key of Object.keys(spawnEnv)) {
+      if (key !== "PATH" && key.toUpperCase() === "PATH") delete spawnEnv[key];
+    }
+  }
+  const injectedEnv = mergeEnvLayers(
+    {},
+    layers.filter((layer) => INJECTED_ENV_LAYER_NAMES.has(layer.name)),
+  ) as Record<string, string>;
   if (platform === "win32" && hostCliPath) {
-    spawnEnv.BASH_ENV = writeWindowsBashEnv(binDir, cli.cliName, cli.envPrefix, spawnEnv.BASH_ENV);
+    const bashEnv = writeWindowsBashEnv(binDir, cli.cliName, cli.envPrefix, spawnEnv.BASH_ENV);
+    spawnEnv.BASH_ENV = bashEnv;
+    injectedEnv.BASH_ENV = bashEnv;
   }
   const tokenFile = String(resource.credentialSensitive.ALOOK_PROXY_TOKEN_FILE ?? "");
-  return { stateDir, tokenFile, spawnEnv };
+  return { stateDir, tokenFile, spawnEnv, injectedEnv };
 }
