@@ -227,6 +227,168 @@ it.each(["probe", "probe-no-port", "unrelated"] as const)("handles worker versio
   else expect(reply).not.toHaveBeenCalled()
 })
 
+it.each(["completed", "refused"] as const)("holds legacy alook:current-document reply until navigation is %s", async outcome => {
+  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+  const { CURRENT_DOCUMENT_REQUEST } = await import("../lib/service-worker/business-upgrade")
+  const { WEB_BUILD_ID } = await import("../lib/web-build")
+  let started!: () => void
+  const navigationStarted = new Promise<void>(resolve => { started = resolve })
+  let finish!: (value: unknown) => void
+  const navigation = new Promise<unknown>(resolve => { finish = resolve })
+  const { client, listeners } = await workerWithLegacyWindow(() => {
+    started()
+    return navigation
+  })
+  const reply = vi.fn()
+  const pending: Promise<unknown>[] = []
+  for (const listener of listeners.get("message") ?? []) {
+    listener({
+      data: {
+        type: CURRENT_DOCUMENT_REQUEST,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        buildId: WEB_BUILD_ID,
+      },
+      source: { id: client.id },
+      ports: [{ postMessage: reply }],
+      waitUntil: promise => { pending.push(promise) },
+    } as never)
+  }
+  const processing = Promise.all(pending)
+  try {
+    await navigationStarted
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(client.navigate).toHaveBeenCalledOnce()
+    expect(reply).not.toHaveBeenCalled()
+  } finally {
+    finish(outcome === "refused" ? null : { id: "new-document" })
+    await processing
+  }
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ navigating: outcome === "completed" })
+})
+
+it.each([
+  "navigate-community",
+  "navigate-invite",
+  "legacy-without-build-id",
+  "retry-marker",
+  "current-marker",
+  "missing-source",
+  "source-without-id",
+  "wrong-version",
+  "wrong-build",
+  "missing-shell",
+  "missing-client",
+  "cross-origin",
+  "non-business-pricing",
+  "navigation-refused",
+  "navigation-rejected",
+  "navigation-sync-throw",
+  "matchall-rejected",
+] as const)("handles legacy alook:current-document requests fail-closed: %s", async scenario => {
+  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+  const { CURRENT_DOCUMENT_REQUEST, businessUpdateUrl } = await import("../lib/service-worker/business-upgrade")
+  const { WEB_BUILD_ID } = await import("../lib/web-build")
+  const location = new URL("https://example.test/sw.js")
+  vi.spyOn(Serwist.prototype, "matchPrecache").mockResolvedValue(
+    scenario === "missing-shell" ? undefined : new Response("cached current shell"),
+  )
+  const handlers: WorkerListener[] = []
+  const markerSearch = scenario === "current-marker" || scenario === "retry-marker"
+    ? new URL(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)!).search
+    : ""
+  const clientUrl = scenario === "navigate-invite"
+    ? "https://example.test/c/invite/abc123"
+    : scenario === "cross-origin"
+      ? "https://other.test/c/me"
+      : scenario === "non-business-pricing"
+        ? "https://example.test/pricing"
+        : `https://example.test/c/me${markerSearch}`
+  const client = {
+    id: "document",
+    url: clientUrl,
+    navigate: vi.fn((_url: string) => {
+      if (scenario === "navigation-sync-throw") throw new TypeError("Sync navigation error")
+      if (scenario === "navigation-rejected") return Promise.reject(new TypeError("WebView navigation rejected"))
+      return Promise.resolve(scenario === "navigation-refused" ? null : { id: "new-document" })
+    }),
+    postMessage: vi.fn(),
+  }
+  const clients = {
+    matchAll: vi.fn(async () => {
+      if (scenario === "matchall-rejected") throw new Error("matchAll failed")
+      return scenario === "missing-client" ? [] : [client]
+    }),
+    claim: vi.fn(),
+  }
+  vi.stubGlobal("location", location)
+  vi.stubGlobal("self", {
+    location,
+    skipWaiting: vi.fn(async () => undefined),
+    registration: { scope: "https://example.test/" },
+    clients,
+    __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+    addEventListener: (type: string, handler: WorkerListener) => {
+      if (type === "message") handlers.push(handler)
+    },
+  })
+  await import("./sw")
+
+  const reply = vi.fn()
+  const pending: Promise<unknown>[] = []
+  const data = {
+    type: CURRENT_DOCUMENT_REQUEST,
+    schemaVersion: scenario === "wrong-version" ? BUSINESS_SCHEMA_VERSION - 1 : BUSINESS_SCHEMA_VERSION,
+    ...(scenario === "legacy-without-build-id"
+      ? {}
+      : { buildId: scenario === "wrong-build" ? "another-build" : WEB_BUILD_ID }),
+    explicitRetry: scenario === "retry-marker",
+  }
+  const source = scenario === "missing-source"
+    ? null
+    : scenario === "source-without-id"
+      ? {}
+      : { id: "document" }
+  handlers.at(-1)!({
+    data,
+    source,
+    ports: [{ postMessage: reply }],
+    waitUntil: promise => { pending.push(promise) },
+  } as never)
+  await Promise.all(pending)
+
+  expect(pending).toHaveLength(1)
+  const navigates = scenario === "navigate-community"
+    || scenario === "navigate-invite"
+    || scenario === "legacy-without-build-id"
+    || scenario === "retry-marker"
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ navigating: navigates })
+
+  const skippedLookup = scenario === "missing-source"
+    || scenario === "source-without-id"
+    || scenario === "wrong-version"
+    || scenario === "wrong-build"
+    || scenario === "missing-shell"
+  if (skippedLookup) {
+    expect(clients.matchAll).not.toHaveBeenCalled()
+  } else {
+    expect(clients.matchAll).toHaveBeenCalledWith({ type: "window", includeUncontrolled: true })
+  }
+
+  const attemptedNavigate = navigates
+    || scenario === "navigation-refused"
+    || scenario === "navigation-rejected"
+    || scenario === "navigation-sync-throw"
+  expect(client.navigate).toHaveBeenCalledTimes(attemptedNavigate ? 1 : 0)
+  if (navigates) {
+    const baseHref = scenario === "navigate-invite"
+      ? "https://example.test/c/invite/abc123"
+      : "https://example.test/c/me"
+    expect(client.navigate).toHaveBeenCalledWith(
+      businessUpdateUrl(baseHref, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID),
+    )
+  }
+})
+
 it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cached hits and warming misses outside install/activate", async () => {
   vi.stubEnv("NODE_ENV", "production")
   const fakeIndexedDB = await import("fake-indexeddb")

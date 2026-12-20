@@ -3,6 +3,7 @@ import { isCommunityApplicationPath } from "../community/navigation/application-
 
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
+export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
 export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 
 export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
@@ -100,6 +101,24 @@ export function businessUpdateUrl(href: string, version: number, buildId?: strin
   }
   url.searchParams.set(BUSINESS_UPDATE_MARKER, param)
   return url.href
+}
+
+export async function navigateLegacyBusinessWindow(
+  client: { url: string; navigate(url: string): Promise<unknown> },
+  origin: string,
+  schemaVersion: number,
+  buildId: string,
+  explicitRetry = false,
+): Promise<boolean> {
+  try {
+    const url = new URL(client.url)
+    if (url.origin !== origin || !isBusinessDocumentPath(url.pathname)) return false
+    if (explicitRetry) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
+    const next = businessUpdateUrl(url.href, schemaVersion, buildId)
+    return next ? Boolean(await Promise.resolve(client.navigate(next))) : false
+  } catch {
+    return false
+  }
 }
 
 type WorkerPostMessageTarget = { postMessage(message: unknown, transfer: Transferable[]): void }
