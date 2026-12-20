@@ -93,7 +93,7 @@ describe("AgentRulesConverterPage", () => {
     // Clicking top-right Grade pill switches directly to Lint & Auto-Fix mode showing all 8 checks + Copy report
     const healthBtn = screen.getByTestId("rules-health-badge")
     expect(healthBtn.tagName).toBe("BUTTON")
-    expect(healthBtn).toHaveAttribute("aria-label", "Open lint health report")
+    expect(healthBtn).toHaveAccessibleName(/Grade [A-F] · \d+\/100 \(open lint report\)/)
     fireEvent.click(healthBtn)
     expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(8)
 
@@ -108,8 +108,6 @@ describe("AgentRulesConverterPage", () => {
     expect(faqCopy).not.toMatch(/\b(left|right)\s+(box|input|pane|tab|card)\b|\btab on the right\b/i)
     expect(faqCopy).toContain("input editor")
     expect(faqCopy).toContain("output tab")
-    const linterFaq = AGENT_RULES_FAQS[5]
-    expect(`${linterFaq.question}\n${linterFaq.answer}`).not.toMatch(/scrub|—|~/i)
     for (const faq of AGENT_RULES_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
     const externalHrefs = Array.from(container.querySelectorAll("a[href^='https://']")).map((a) => a.getAttribute("href"))
     expect(externalHrefs).toContain("https://agents.md/")

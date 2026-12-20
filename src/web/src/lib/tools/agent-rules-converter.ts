@@ -1,5 +1,5 @@
 import { SECRET_RULES, detectSecretLabels } from "./session-redactor"
-import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
+import { RULE_CONCRETE_CMD_RE, RULE_FILLER_PHRASES, RULE_FORBID_RE, clampScore, detectPackageManagers, estimateTokens, gradeFromScore, pluralize, type AuditCheck, type AuditGrade } from "./tool-shared"
 import { buildToolEmbedCode } from "./tools-catalog"
 
 export type AgentRulesSourceFormat = "claude-md" | "agents-md" | "cursorrules" | "cursor-mdc" | "copilot" | "windsurf"
@@ -241,12 +241,12 @@ function stripFencedCodeBlocks(body: string): string {
 }
 
 const DIRECTIVE_CONFLICT_PAIRS: readonly (readonly [label: string, a: RegExp, b: RegExp])[] = [
-  ["tabs vs spaces", /\b(?:use|prefer|indent\s+with)\s+tabs\b/i, /\b(?:use|prefer|indent\s+with)\s+(?:[24]\s+)?spaces\b/i],
-  ["default vs named exports", /\b(?:prefer|use)\s+default\s+exports?\b/i, /\b(?:prefer|use)\s+named\s+exports?\b|\b(?:no|avoid|never\s+use)\s+default\s+exports?\b/i],
-  ["TypeScript any", /\b(?:never\s+use|forbid|avoid|ban|no)\s+(?:typescript\s+)?`any`|\b(?:never\s+use|forbid|avoid|ban)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\s+(?:ts|typescript)\b))/i, /\b(?:allow|use|prefer)\s+(?:typescript\s+)?`any`|\b(?:allow|use)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\s+(?:ts|typescript)\b))/i],
-  ["test mocking", /\b(?:never\s+mock|no\s+mocks?|avoid\s+mocking)\b/i, /\b(?:always\s+mock|mock\s+all)\b/i],
+  ["tabs vs spaces", /(?<!\b(?:never|not|don't)\s+)\b(?:use|prefer|indent\s+with)\s+tabs\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:use|prefer|indent\s+with)\s+(?:[24]\s+)?spaces\b/i],
+  ["default vs named exports", /(?<!\b(?:never|not|don't)\s+)\b(?:prefer|use)\s+default\s+exports?\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:prefer|use)\s+named\s+exports?\b|\b(?:no|avoid|never\s+use)\s+default\s+exports?\b/i],
+  ["TypeScript any", /\b(?:never\s+use|forbid|avoid|ban|no)\s+(?:typescript\s+)?`any`|\b(?:never\s+use|forbid|avoid|ban)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\b))/i, /(?<!\b(?:never|not|don't)\s+)\b(?:allow|use|prefer)\s+(?:typescript\s+)?`any`|(?<!\b(?:never|not|don't)\s+)\b(?:allow|use)\s+any(?:\s+types?)?(?=\s*(?:[.,;:\n)]|$|\bin\b))/i],
+  ["test mocking", /\b(?:never\s+mock|no\s+mocks?|avoid\s+mocking)\b/i, /(?<!\b(?:never|not|don't)\s+)\b(?:always\s+mock|mock\s+all)\b/i],
 ]
-const RULE_GUARDRAIL_RE = /\b(?:never|do\s+not|don't|forbid|protected|approval|migrations?|production|secrets?|worktrees?|rollback|deny|guardrails?)\b/i
+const RULE_GUARDRAIL_RE = /\b(?:protected|approval|guardrails?|rollback|deny|without\s+permission)\b/i
 const REPORT_STATUS_LABEL: Record<AuditCheck["status"], string> = { pass: "PASS", warning: "WARN", error: "ERROR" }
 
 export const buildAgentRulesLintReportMarkdown = (report: AgentRulesLintReport, formatLabel: string) => [
@@ -315,7 +315,7 @@ export function lintAgentRules(raw: string, sourceFormat?: AgentRulesSourceForma
   if (directiveConflicts.length) record(12, { id: "directive-conflicts", status: "warning", title: "Contradictory directives", detail: `Conflicting instructions in the same file: ${directiveConflicts.join(", ")}.`, fix: "Pick one convention per rule and remove the opposing directive." })
   else record(0, { id: "directive-conflicts", status: "pass", title: "Contradictory directives", detail: "No contradictory style, export, typing, or mocking directives found." })
 
-  if (RULE_GUARDRAIL_RE.test(proseBody)) record(0, { id: "guardrails", status: "pass", title: "Safety & protected-path guardrails", detail: "Includes explicit never-do boundaries, protected paths, or approval gates." })
+  if (RULE_FORBID_RE.test(proseBody) || RULE_GUARDRAIL_RE.test(proseBody)) record(0, { id: "guardrails", status: "pass", title: "Safety & protected-path guardrails", detail: "Includes explicit never-do boundaries, protected paths, or approval gates." })
   else record(8, { id: "guardrails", status: "warning", title: "Safety & protected-path guardrails", detail: "No explicit never-do boundaries, protected paths, or approval rules found.", fix: "Add a short Guardrails section naming protected files (migrations, secrets, production deploys) and approval gates." })
 
   const finalScore = clampScore(score)

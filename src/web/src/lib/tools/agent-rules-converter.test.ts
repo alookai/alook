@@ -127,12 +127,12 @@ describe("agent-rules-converter", () => {
     }
   })
 
-  it("detects all 4 contradictory directive pairs outside code fences, flags missing guardrails, and builds a Markdown PR report", () => {
+  it("detects all 4 contradictory directive pairs outside code fences, avoids negative-clause self-conflicts, flags missing guardrails, and builds a Markdown PR report", () => {
     const cases: readonly (readonly [string, string])[] = [
-      ["tabs vs spaces", "Indent with tabs.\nUse 2 spaces for nested blocks."],
-      ["default vs named exports", "Prefer default exports for pages.\nAvoid default exports in shared modules."],
-      ["TypeScript any", "Never use `any` in application code.\nAllow `any` in test fixtures."],
-      ["test mocking", "Never mock database queries.\nAlways mock external HTTP calls."],
+      ["tabs vs spaces", "Use tabs for indentation.\nUse 2 spaces for indentation."],
+      ["default vs named exports", "Prefer default exports.\nPrefer named exports."],
+      ["TypeScript any", "Allow any in handlers.\nNever use any."],
+      ["test mocking", "Mock all external services.\nNever mock database layers."],
     ]
     for (const [label, conflictLines] of cases) {
       const doc = ["# AGENTS.md", "Run `pnpm test` and `pnpm typecheck`.", "Never touch production migrations.", conflictLines, "", "", "", ""].join("\n")
@@ -140,6 +140,18 @@ describe("agent-rules-converter", () => {
       const check = report.checks.find((c) => c.id === "directive-conflicts")
       expect(check?.status).toBe("warning")
       expect(check?.detail).toContain(label)
+    }
+
+    // R1 P1: single negative rules must NOT self-trigger the positive branch
+    for (const singleNegative of [
+      "Never use default exports.",
+      "Never use `any`.",
+      "Never use tabs; use 2 spaces.",
+      "Do not mock all; avoid mocking DB.",
+    ]) {
+      const doc = ["# AGENTS.md", "Run `pnpm test` and `pnpm lint`.", singleNegative, "", "", "", "", ""].join("\n")
+      const report = lintAgentRules(doc, "agents-md", "agents-md")
+      expect(report.checks.find((c) => c.id === "directive-conflicts")?.status).toBe("pass")
     }
 
     // Ignores contradictory directives inside fenced code blocks and ordinary English "any" phrases
@@ -150,15 +162,15 @@ describe("agent-rules-converter", () => {
       "```md",
       "Use tabs and use 2 spaces. Never mock and always mock.",
       "```",
-      "Protect production migrations.",
+      "Protect production migrations with approval.",
       "",
     ].join("\n")
     const fencedReport = lintAgentRules(fencedDoc, "agents-md", "agents-md")
     expect(fencedReport.checks.find((c) => c.id === "directive-conflicts")?.status).toBe("pass")
     expect(fencedReport.checks.find((c) => c.id === "guardrails")?.status).toBe("pass")
 
-    // Flags missing safety guardrails (-8 pts)
-    const noGuardrailsDoc = ["# AGENTS.md", "## Commands", "- `pnpm install`", "- `pnpm typecheck`", "- `pnpm test`", "- `pnpm lint`", "- `pnpm build`", "Keep PRs small."].join("\n")
+    // Flags missing safety guardrails (-8 pts) even when doc mentions "production build" or "migrations"
+    const noGuardrailsDoc = ["# AGENTS.md", "## Commands", "- `pnpm install`", "- `pnpm typecheck`", "- `pnpm test`", "- `pnpm lint`", "- Run `pnpm build` for production builds and apply migrations.", "Keep PRs small."].join("\n")
     const noGuardrailsReport = lintAgentRules(noGuardrailsDoc, "agents-md", "agents-md")
     expect(noGuardrailsReport.score).toBe(92)
     expect(noGuardrailsReport.checks.find((c) => c.id === "guardrails")?.status).toBe("warning")

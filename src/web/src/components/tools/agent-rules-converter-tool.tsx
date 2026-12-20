@@ -61,8 +61,8 @@ export function AgentRulesConverterWorkbench() {
       ariaLabel="Agent rules converter and portability linter workbench"
       mode={mode} onModeChange={(v) => { if (v === "convert" || v === "lint") setMode(v) }} modeAriaLabel="Agent rules tool mode" modes={MODES}
       headerRight={
-        <button type="button" onClick={() => setMode("lint")} aria-label="Open lint health report" data-testid="rules-health-badge" className={cn(badgeVariants({ variant: lint.score >= 80 ? "secondary" : lint.score >= 55 ? "outline" : "destructive" }), "h-6 min-h-6 cursor-pointer px-2.5 font-mono text-xs tabular-nums hover:opacity-85")}>
-          Grade {lint.grade} · {lint.score}/100
+        <button type="button" onClick={() => setMode("lint")} data-testid="rules-health-badge" className={cn(badgeVariants({ variant: lint.score >= 80 ? "secondary" : lint.score >= 55 ? "outline" : "destructive" }), "h-6 cursor-pointer px-2.5 font-mono text-xs tabular-nums hover:opacity-85")}>
+          Grade {lint.grade} · {lint.score}/100{" "}<span className="sr-only">(open lint report)</span>
         </button>
       }
     >
@@ -135,10 +135,10 @@ export function AgentRulesConverterWorkbench() {
             emptyHint="Paste a CLAUDE.md, AGENTS.md, .cursorrules, or .mdc file in the input editor to run all 8 static health checks."
             action={
               <>
-                <Button type="button" variant="outline" size="sm" className="min-h-7 gap-1.5 px-2.5 text-xs" disabled={lint.checks.length === 0} onClick={handleCopyReport} data-testid="rules-copy-report-btn">
+                <Button type="button" variant="outline" size="sm" className="gap-1.5 px-2.5 text-xs" disabled={lint.checks.length === 0} onClick={handleCopyReport} data-testid="rules-copy-report-btn">
                   {uiState === "copied" ? <><Check className="size-3.5" aria-hidden="true" />Copied report</> : <><Copy className="size-3.5" aria-hidden="true" />Copy report</>}
                 </Button>
-                {lint.canAutoFix ? <Button type="button" size="sm" className="min-h-7 gap-1.5 px-2.5 text-xs" onClick={handleAutoFix} data-testid="rules-lint-autofix-btn"><Shield className="size-3.5" aria-hidden="true" />Auto-Fix</Button> : uiState === "fixed" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />Auto-fixed</Badge> : null}
+                {lint.canAutoFix ? <Button type="button" size="sm" className="gap-1.5 px-2.5 text-xs" onClick={handleAutoFix} data-testid="rules-lint-autofix-btn"><Shield className="size-3.5" aria-hidden="true" />Auto-Fix</Button> : uiState === "fixed" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />Auto-fixed</Badge> : null}
               </>
             }
             footer={lint.lineCount > 150 ? <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/15 px-4 py-2.5 text-xs text-muted-foreground sm:px-5"><span>Over 150 lines? Check how much prompt headroom your rules consume.</span><Link href="/tools/claude-context-window-calculator" className="font-medium text-foreground underline underline-offset-4 hover:opacity-75">Open Context Calculator</Link></div> : undefined}
