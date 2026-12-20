@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { MCP_CONVERTER_FAQS, MCP_FORMAT_ROWS } from "@/lib/tools/mcp-config-guide"
+import { MCP_CONVERTER_FAQS } from "@/lib/tools/mcp-config-guide"
 import McpConfigConverterPage, { metadata } from "./page"
 
 vi.mock("@/components/home/public-site-header", () => ({
@@ -61,14 +61,13 @@ describe("McpConfigConverterPage", () => {
       expect(row.querySelectorAll("td")[1]).toHaveClass("sm:wrap-break-word")
     }
 
-    // Alook local privacy filter hard-block accuracy + viewport-neutral guide/FAQ copy
+    // Alook local privacy filter hard-block accuracy + viewport-neutral rendered guide/FAQ copy
     const guideText = container.textContent ?? ""
     expect(guideText).toContain("block messages containing tokens, passwords, or emails before they leave your computer")
     expect(guideText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
-    const guideCopy = [...MCP_FORMAT_ROWS.flat(), ...MCP_CONVERTER_FAQS.flatMap((f) => [f.question, f.answer])].join("\n")
-    expect(guideCopy).not.toMatch(/\b(left|right)\s+(box|input|pane|tab|card)\b|\btab on the right\b/i)
-    expect(guideCopy).toContain("input editor")
-    expect(guideCopy).toContain("output tab")
+    expect(guideText).not.toMatch(/\b(?:left|right)\s+(?:box|input|pane|tab|card)\b|\b(?:on the|snippets)\s+(?:left|right)\b/i)
+    expect(guideText).toContain("input editor")
+    expect(guideText).toContain("output tab")
 
     fireEvent.click(screen.getByRole("tab", { name: "OpenCode" }))
     expect(screen.getByTestId("mcp-output-path")).toHaveTextContent("opencode.json")

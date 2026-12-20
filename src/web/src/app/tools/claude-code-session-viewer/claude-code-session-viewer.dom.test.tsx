@@ -157,14 +157,32 @@ describe("ClaudeCodeSessionViewerPage", () => {
         type: "user",
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", content: "ok `literal`" }] },
       }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          model: "claude-sonnet-4-6",
+          content: [{ type: "text", text: "Edited `/Users/alice/app/a.ts` and ran `pnpm test`" }],
+        },
+      }),
     ].join("\n")
     fireEvent.change(screen.getByLabelText("Paste or drop a Claude Code / Codex .jsonl file"), {
       target: { value: customJsonl },
     })
     const timeline = screen.getByTestId("session-timeline")
-    const proseCodes = Array.from(timeline.querySelectorAll("p code")).map((n) => n.textContent)
-    expect(proseCodes).toEqual(["await req.text()", "rawBody"])
-    expect(timeline.querySelectorAll('p [data-slot="redacted-pill"]').length).toBe(2)
+    const turns = screen.getAllByTestId("session-turn")
+    const firstTurnCodes = Array.from(turns[0].querySelectorAll("p code")).map((n) => n.textContent)
+    expect(firstTurnCodes).toEqual(["await req.text()", "rawBody"])
+    expect(turns[0].querySelectorAll('p [data-slot="redacted-pill"]').length).toBe(2)
+
+    // Redacted path inside backticks followed by a second code span keeps plain prose outside <code> with zero stray backticks
+    const secondTurnP = turns[1].querySelector("p")!
+    const secondTurnCodes = Array.from(secondTurnP.querySelectorAll("code"))
+    expect(secondTurnCodes.map((n) => n.textContent)).toEqual(["/Users/[REDACTED]/app/a.ts", "pnpm test"])
+    expect(secondTurnCodes[0].querySelector('[data-slot="redacted-pill"]')?.textContent).toBe("[REDACTED]")
+    expect(secondTurnP.textContent).toBe("Edited /Users/[REDACTED]/app/a.ts and ran pnpm test")
+    expect(secondTurnP.textContent).not.toContain("`")
+
     const preBlocks = Array.from(timeline.querySelectorAll("pre"))
     expect(preBlocks.length).toBe(2)
     expect(preBlocks[0].querySelector("code")).toBeNull()

@@ -1,6 +1,6 @@
 "use client"
 
-import { useDeferredValue, useMemo, useRef, useState } from "react"
+import { Fragment, useDeferredValue, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowRight, Bot, Brain, ChevronDown, RotateCcw, Shield, Terminal, Upload, User } from "@/components/icons/lucide"
 import { ZoneLink } from "@/components/layout/public-layout"
@@ -22,18 +22,18 @@ const MODES = [{ id: "inspect", label: "Inspect & Redact" }, { id: "export", lab
 const FILTER_OPTIONS: readonly { id: SessionFilterId; label: string }[] = [{ id: "all", label: "All" }, { id: "prompts", label: "Prompts" }, { id: "tools", label: "Tools" }, { id: "redacted", label: "Redacted" }]
 const EXPORT_TABS = [{ id: "markdown", label: "PR Markdown" }, { id: "html", label: "HTML" }, { id: "handoff", label: "Handoff" }] as const
 
-function RedactedText({ text, formatInlineCode = false }: { text: string; formatInlineCode?: boolean }) {
-  const segments = useMemo(() => tokenizeRedactedText(text), [text])
-  return (
-    <>
-      {segments.map((seg, idx) => {
-        if (seg.redacted) return <span key={`${idx}-${seg.text}`} className="mx-0.5 inline-flex items-center rounded-md border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 font-mono text-xs font-semibold leading-tight text-destructive" data-slot="redacted-pill">{seg.text}</span>
-        const key = `${idx}-${seg.text.slice(0, 12)}`
-        if (!formatInlineCode || !seg.text.includes("`")) return <span key={key}>{seg.text}</span>
-        return <span key={key}>{seg.text.split(/(`[^`\n]+`)/g).map((part, pIdx) => part.length > 2 && part.startsWith("`") && part.endsWith("`") ? <code key={pIdx} className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{part.slice(1, -1)}</code> : part)}</span>
-      })}
-    </>
+const renderRedacted = (text: string) =>
+  tokenizeRedactedText(text).map((seg, idx) =>
+    seg.redacted
+      ? <span key={`${idx}-${seg.text}`} className="mx-0.5 inline-flex items-center rounded-md border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 font-mono text-xs font-semibold leading-tight text-destructive" data-slot="redacted-pill">{seg.text}</span>
+      : <span key={`${idx}-${seg.text.slice(0, 12)}`}>{seg.text}</span>,
   )
+
+function RedactedText({ text, formatInlineCode = false }: { text: string; formatInlineCode?: boolean }) {
+  return useMemo(() => {
+    if (!formatInlineCode || !text.includes("`")) return <>{renderRedacted(text)}</>
+    return <>{text.split(/(`[^`\n]+`)/g).map((part, idx) => part.length > 2 && part.startsWith("`") && part.endsWith("`") ? <code key={idx} className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{renderRedacted(part.slice(1, -1))}</code> : part ? <Fragment key={idx}>{renderRedacted(part)}</Fragment> : null)}</>
+  }, [formatInlineCode, text])
 }
 
 function SessionTurnRow({ turn, index }: { turn: SessionTurn; index: number }) {
