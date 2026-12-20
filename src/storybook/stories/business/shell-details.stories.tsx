@@ -9,6 +9,7 @@ import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/
 import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox/inbox-message-preview"
 import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog-content"
 import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
+import { Message } from "@/components/community/messages/message"
 import type { InboxTodo, Mention, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { AppSurface } from "@/components/ui/app-surface"
@@ -657,12 +658,41 @@ const MEMORY_DM_CARDS = [
   }),
 ]
 
+const DM_CHAT_MEMORY_MESSAGES: readonly RenderMsg[] = [
+  {
+    id: "sb-dm-chat-1", seq: 30, type: "chat", authorId: "demo-gus", authorName: "Gus",
+    createdAt: "2026-12-19T13:18:00.000Z", content: "Remember to clamp long memory diff lines to 2 lines and keep Inbox cards crisp.", grouped: false,
+  },
+  {
+    id: "sb-dm-chat-2", seq: 31, type: "chat", authorId: "demo-evan", authorName: "Evan You",
+    createdAt: "2026-12-19T13:19:00.000Z", content: "Got it — saving that to memory and updating the component now.", grouped: false,
+  },
+  { ...MEMORY_DM_CARDS[0]!.mentions[0]!.m, id: "sb-dm-chat-mem-1", grouped: false },
+  {
+    id: "sb-dm-chat-mem-2", seq: 33, type: "chat", authorId: "demo-claudette", authorName: "Claudette",
+    createdAt: "2026-12-19T13:21:00.000Z", content: "Updated notes", grouped: false,
+    botMemoryUpdate: {
+      kind: "bot_memory_updated", version: 1, botId: "demo-claudette", eventId: "ev-sb-dm-notes",
+      occurredAt: "2026-12-19T13:21:00.000Z", memoryChanged: false, addedLines: 0, removedLines: 0,
+      experiences: [{ path: "experiences/pr-delivery-and-release.md", op: "modified" }],
+    },
+  },
+]
+
 function InboxBotDmMemoryUpdateShowcase() {
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-background p-6">
       <div data-story-showcase="inbox-bot-dm-memory" className="flex flex-wrap items-end justify-center gap-6 bg-background p-4">
+        <div className="flex w-105 max-w-full flex-col gap-2" data-story-card="dm-chat">
+          <div className="px-1 text-xs font-medium text-muted-foreground">1:1 DM Chat (collapsed by default)</div>
+          <div className="flex flex-col gap-2.5 rounded-3xl border border-border/60 bg-card px-4 py-4 shadow-sm">
+            {DM_CHAT_MEMORY_MESSAGES.map((m) => (
+              <Message key={m.id} m={m} readOnly />
+            ))}
+          </div>
+        </div>
         {MEMORY_DM_CARDS.map((card) => (
-          <div key={card.id} className="flex w-110 max-w-full flex-col gap-2" data-story-card={card.id}>
+          <div key={card.id} className="flex w-105 max-w-full flex-col gap-2" data-story-card={card.id}>
             <div className="px-8 text-xs font-medium text-muted-foreground">{card.label}</div>
             <InboxPopover
               surface="desktop" showBackdrop={false} unreads={[]} unreadDms={[card.dm]} mentions={card.mentions} marked={[]}
@@ -678,8 +708,19 @@ function InboxBotDmMemoryUpdateShowcase() {
 
 async function assertInboxBotDmMemoryUpdateCards(canvasElement: HTMLElement, expectedTheme?: "dark") {
   if (expectedTheme) await expect(document.documentElement.getAttribute("data-tn-mode")).toBe(expectedTheme)
-  await expect(canvasElement.querySelector('[data-story-card="memory-only"] [data-private-system-event="memory"]')).toHaveAttribute("data-memory-update-expanded", "true")
-  await expect(canvasElement.querySelector('[data-story-card="memory-mixed"] [data-private-system-event="memory"]')?.getAttribute("data-memory-update-expanded")).toBeNull()
+  const dmTriggers = Array.from(canvasElement.querySelectorAll('[data-story-card="dm-chat"] [data-slot="memory-update-trigger"]'))
+  await expect(dmTriggers[0]?.textContent).toBe("Evan updated memory")
+  await expect(dmTriggers[0]?.querySelector('[data-slot="memory-update-avatar"]')).not.toBeNull()
+  await expect(dmTriggers[1]?.textContent).toBe("Claudette updated notes")
+  await expect(dmTriggers[1]?.querySelector('[data-slot="memory-update-avatar"]')).not.toBeNull()
+  const onlyRow = canvasElement.querySelector('[data-story-card="memory-only"] [data-private-system-event="memory"]')
+  const mixedRow = canvasElement.querySelector('[data-story-card="memory-mixed"] [data-private-system-event="memory"]')
+  await expect(onlyRow).toHaveAttribute("data-memory-update-expanded", "true")
+  await expect(onlyRow?.querySelector('[data-slot="memory-update-trigger"]')?.textContent).toBe("Evan updated memory")
+  await expect(onlyRow?.querySelector('[data-slot="memory-update-avatar"]')).not.toBeNull()
+  await expect(mixedRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+  await expect(mixedRow?.querySelector('[data-slot="memory-update-trigger"]')?.textContent).toBe("Alli updated memory")
+  await expect(mixedRow?.querySelector('[data-slot="memory-update-avatar"]')).not.toBeNull()
 }
 
 const meta = { title: "Web/Business/Shell details", tags: ["ai-generated"], decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>] } satisfies Meta
