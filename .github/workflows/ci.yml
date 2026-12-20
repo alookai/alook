@@ -1270,7 +1270,7 @@ jobs:
                   ref = $2
                   sub(/^refs\/tags\//, "", ref)
                   deref = sub(/\^\{\}$/, "", ref)
-                  if (deref || !(ref in seen)) {
+                  if (ref ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && (deref || !(ref in seen))) {
                     seen[ref] = sha
                   }
                 }

@@ -10,127 +10,9 @@ const SMOKE_ID_ENV: &str = "ALOOK_CACHE_RESET_SMOKE_ID";
 const SMOKE_PORT_ENV: &str = "ALOOK_CACHE_RESET_SMOKE_PORT";
 const TRIGGER_RESET_FILE: &str = "trigger-reset";
 const TRIGGER_EXIT_FILE: &str = "trigger-exit";
-const TRIGGER_PROBE_FILE: &str = "trigger-probe";
+const TRIGGER_EVAL_FILE: &str = "trigger-eval";
 const TRIGGER_ACTION_FILE: &str = "trigger-action";
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-const PROBE_SCRIPT_TEMPLATE: &str = r#"(async () => {
-  const probeId = __PROBE_ID__;
-  const askWorker = async (worker) => {
-    if (!worker) return null;
-    return await new Promise((resolve) => {
-      const ch = new MessageChannel();
-      let settled = false;
-      const done = (val) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try { ch.port1.close(); ch.port2.close(); } catch {}
-        resolve(val);
-      };
-      const timer = setTimeout(() => done(null), 500);
-      ch.port1.onmessage = (e) => done(e.data ?? null);
-      try { worker.postMessage({ type: "alook:worker-version" }, [ch.port2]); } catch { done(null); }
-    });
-  };
-  let regCount = 0;
-  let controllerVersion = null;
-  let activeWorkerVersion = null;
-  let activeWorkerState = null;
-  let hasController = false;
-  if ("serviceWorker" in navigator) {
-    try {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      regCount = regs.length;
-      const ctrl = navigator.serviceWorker.controller;
-      hasController = Boolean(ctrl);
-      controllerVersion = await askWorker(ctrl);
-      const rootReg = await navigator.serviceWorker.getRegistration("/");
-      if (rootReg && rootReg.active) {
-        activeWorkerState = rootReg.active.state;
-        activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
-      }
-    } catch {}
-  }
-  let cacheKeys = [];
-  if ("caches" in window) {
-    try { cacheKeys = await caches.keys(); } catch {}
-  }
-  const meta = document.querySelector('meta[name="alook-web-build"]');
-  const bodyText = (document.body && document.body.innerText) || "";
-  const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
-  const tryAgainVisible = Boolean(
-    overlayEl && Array.from(overlayEl.querySelectorAll("button")).some((btn) =>
-      /try again|retry/i.test(btn.textContent || ""),
-    ),
-  ) || Array.from(document.querySelectorAll("button")).some((btn) =>
-    /try again/i.test(btn.textContent || ""),
-  );
-  let ls = null;
-  try { ls = localStorage.getItem("alook_ls"); } catch {}
-  await fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      event: "probe",
-      probeId,
-      buildId: meta ? meta.getAttribute("content") : null,
-      controllerVersion,
-      activeWorkerVersion,
-      activeWorkerState,
-      hasController,
-      regCount,
-      cacheKeys,
-      cookie: document.cookie,
-      ls,
-      overlayVisible: Boolean(overlayEl),
-      failedTextVisible: bodyText.includes("Couldn't finish updating") || bodyText.includes("Couldn't update this page"),
-      tryAgainVisible,
-      href: location.href,
-      hash: location.hash,
-      visibilityState: document.visibilityState,
-    }),
-  });
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe-error", probeId: __PROBE_ID__, message: String(err) }),
-  }).catch(() => {});
-});"#;
-
-const SEED_LS_SCRIPT: &str = r#"(() => {
-  localStorage.setItem("alook_ls", "keep-ls");
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "action-done", action: "seed-ls", ls: localStorage.getItem("alook_ls") }),
-  }).catch(() => {});
-})();"#;
-
-const ARM_TRAP_FRAGMENT_SCRIPT: &str = r#"(async () => {
-  if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
-  await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
-  await navigator.serviceWorker.ready;
-  for (let i = 0; i < 100; i += 1) {
-    const ctrl = navigator.serviceWorker.controller;
-    if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  const cache = await caches.open("alook-smoke-v1");
-  const trappedHtml = '<!doctype html><html><head><meta charset="utf-8"><meta name="alook-web-build" content="TRAPPED_STALE_SHELL"></head><body><h1>Couldn\'t update this page.</h1></body></html>';
-  await cache.put("/c/me/bots", new Response(trappedHtml, {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  }));
-  location.assign("/c/me/bots?trap=1#room-42");
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "action-error", action: "arm-trap-fragment", message: String(err) }),
-  }).catch(() => {});
-});"#;
 
 fn smoke_dir() -> Option<PathBuf> {
     let raw = std::env::var_os(SMOKE_DIR_ENV)?;
@@ -223,13 +105,12 @@ fn consume_trigger(path: &Path) -> bool {
 
 fn consume_trigger_payload(path: &Path) -> Option<String> {
     let payload = fs::read_to_string(path).ok()?;
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     let _ = fs::remove_file(path);
-    Some(payload.trim().to_string())
-}
-
-fn build_probe_script(probe_id: &str) -> String {
-    let encoded = serde_json::to_string(probe_id).unwrap_or_else(|_| "\"probe\"".to_string());
-    PROBE_SCRIPT_TEMPLATE.replace("__PROBE_ID__", &encoded)
+    Some(trimmed.to_string())
 }
 
 fn dispatch_action(handle: &AppHandle, action: &str) {
@@ -240,28 +121,13 @@ fn dispatch_action(handle: &AppHandle, action: &str) {
             return;
         };
         match action.as_str() {
-            "seed-ls" => {
-                let _ = window.eval(SEED_LS_SCRIPT);
-            }
             "hide-window" => {
                 let _ = window.hide();
-            }
-            "show-window" => {
-                let _ = window.show();
-                let _ = window.set_focus();
             }
             "reload-c" => {
                 if let Ok(url) = url::Url::parse(&super::development_target_url()) {
                     let _ = window.navigate(url);
                 }
-            }
-            "refetch-online" => {
-                let _ = window.eval(
-                    "window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'));",
-                );
-            }
-            "arm-trap-fragment" => {
-                let _ = window.eval(ARM_TRAP_FRAGMENT_SCRIPT);
             }
             _ => {}
         }
@@ -276,7 +142,7 @@ pub fn start_controller(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let reset_path = dir.join(TRIGGER_RESET_FILE);
         let exit_path = dir.join(TRIGGER_EXIT_FILE);
-        let probe_path = dir.join(TRIGGER_PROBE_FILE);
+        let eval_path = dir.join(TRIGGER_EVAL_FILE);
         let action_path = dir.join(TRIGGER_ACTION_FILE);
         let mut headless_fallback_sent = false;
         let mut boot_wait_ticks: u32 = 0;
@@ -309,8 +175,7 @@ pub fn start_controller(app: &AppHandle) {
                     });
                 }
             }
-            if let Some(probe_id) = consume_trigger_payload(&probe_path) {
-                let script = build_probe_script(&probe_id);
+            if let Some(script) = consume_trigger_payload(&eval_path) {
                 let owner = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     if let Some(window) = tauri::Manager::get_webview_window(&owner, "main") {
@@ -367,6 +232,26 @@ mod tests {
         fs::write(&file, "1").unwrap();
         assert!(consume_trigger(&file));
         assert!(!consume_trigger(&file));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn consume_trigger_payload_ignores_empty_and_fires_once() {
+        let dir =
+            std::env::temp_dir().join(format!("alook-smoke-payload-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join(TRIGGER_EVAL_FILE);
+        let _ = fs::remove_file(&file);
+
+        assert_eq!(consume_trigger_payload(&file), None);
+        fs::write(&file, "   \n").unwrap();
+        assert_eq!(consume_trigger_payload(&file), None);
+        assert!(file.exists());
+
+        fs::write(&file, "  reload-c \n").unwrap();
+        assert_eq!(consume_trigger_payload(&file).as_deref(), Some("reload-c"));
+        assert_eq!(consume_trigger_payload(&file), None);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -11,6 +11,7 @@ import {
   HTTP_ONLY_COOKIE,
   JS_COOKIE,
   LS_VALUE,
+  TRAPPED_SHELL_HTML,
   TRAP_CACHE,
   createReleaseServerController,
   log,
@@ -26,6 +27,142 @@ const SLOW_UPGRADE_DELAY_MS = 1_800;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tauriDir = path.resolve(__dirname, "../src-tauri");
+
+let triggerSeq = 0;
+let probeSeq = 0;
+
+function writeTriggerAtomic(filePath, content) {
+  const tmp = `${filePath}.${process.pid}.${++triggerSeq}.tmp`;
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, filePath);
+}
+
+function buildProbeScript(probeId) {
+  const encodedId = JSON.stringify(probeId);
+  return `(async () => {
+  const probeId = ${encodedId};
+  const askWorker = async (worker) => {
+    if (!worker) return null;
+    return await new Promise((resolve) => {
+      const ch = new MessageChannel();
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ch.port1.close(); ch.port2.close(); } catch {}
+        resolve(val);
+      };
+      const timer = setTimeout(() => done(null), 500);
+      ch.port1.onmessage = (e) => done(e.data ?? null);
+      try { worker.postMessage({ type: "alook:worker-version" }, [ch.port2]); } catch { done(null); }
+    });
+  };
+  let regCount = 0;
+  let controllerVersion = null;
+  let controllerScriptURL = null;
+  let activeWorkerVersion = null;
+  let hasController = false;
+  if ("serviceWorker" in navigator) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      regCount = regs.length;
+      const ctrl = navigator.serviceWorker.controller;
+      hasController = Boolean(ctrl);
+      controllerScriptURL = ctrl ? ctrl.scriptURL : null;
+      controllerVersion = await askWorker(ctrl);
+      const rootReg = await navigator.serviceWorker.getRegistration("/");
+      if (rootReg && rootReg.active) {
+        activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
+      }
+    } catch {}
+  }
+  let cacheKeys = [];
+  if ("caches" in window) {
+    try { cacheKeys = await caches.keys(); } catch {}
+  }
+  const meta = document.querySelector('meta[name="alook-web-build"]');
+  const bodyText = (document.body && document.body.innerText) || "";
+  const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
+  const tryAgainVisible = Boolean(
+    overlayEl && Array.from(overlayEl.querySelectorAll("button")).some((btn) =>
+      /try again|retry/i.test(btn.textContent || ""),
+    ),
+  ) || Array.from(document.querySelectorAll("button")).some((btn) =>
+    /try again/i.test(btn.textContent || ""),
+  );
+  let ls = null;
+  try { ls = localStorage.getItem("alook_ls"); } catch {}
+  await fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "probe",
+      probeId,
+      buildId: meta ? meta.getAttribute("content") : null,
+      controllerVersion,
+      controllerScriptURL,
+      activeWorkerVersion,
+      hasController,
+      regCount,
+      cacheKeys,
+      cookie: document.cookie,
+      ls,
+      overlayVisible: Boolean(overlayEl),
+      failedTextVisible: bodyText.includes("Couldn't finish updating") || bodyText.includes("Couldn't update this page"),
+      tryAgainVisible,
+      href: location.href,
+      hash: location.hash,
+      visibilityState: document.visibilityState,
+    }),
+  });
+})().catch((err) => {
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
+  }).catch(() => {});
+});`;
+}
+
+function buildSeedLsScript() {
+  return `(() => {
+  localStorage.setItem("alook_ls", ${JSON.stringify(LS_VALUE)});
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe", probeId: "action:seed-ls", ls: localStorage.getItem("alook_ls") }),
+  }).catch(() => {});
+})();`;
+}
+
+function buildArmTrapFragmentScript() {
+  return `(async () => {
+  if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
+  await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
+  await navigator.serviceWorker.ready;
+  for (let i = 0; i < 100; i += 1) {
+    const ctrl = navigator.serviceWorker.controller;
+    if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
+  await cache.put("/c/me/bots", new Response(${JSON.stringify(TRAPPED_SHELL_HTML)}, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  }));
+  location.assign("/c/me/bots?trap=1${FRAGMENT}");
+})().catch((err) => {
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe-error", probeId: "action:arm-trap", message: String(err) }),
+  }).catch(() => {});
+});`;
+}
+
+const REFETCH_ONLINE_SCRIPT =
+  "window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'));";
 
 function resolveBinaryPath() {
   if (process.env.ALOOK_DESKTOP_BIN) {
@@ -105,58 +242,39 @@ function assertNoUpdateFailure(label, probe) {
 }
 
 function createReportBus() {
-  const pendingByProbe = new Map();
-  const bufferedByProbe = new Map();
-  let actionWaiter = null;
+  const pendingById = new Map();
+  const bufferedById = new Map();
 
   return {
     push(report) {
-      if (report.event === "action-error" || report.event === "probe-error") {
+      if (report.event === "probe-error") {
         log(`webview report error: ${JSON.stringify(report)}`);
       }
-      if (report.event === "probe" || report.event === "probe-error") {
-        const resolver = pendingByProbe.get(report.probeId);
-        if (resolver) {
-          pendingByProbe.delete(report.probeId);
-          resolver(report);
-        } else {
-          bufferedByProbe.set(report.probeId, report);
-        }
-        return;
-      }
-      if ((report.event === "action-done" || report.event === "action-error") && actionWaiter) {
-        const resolve = actionWaiter;
-        actionWaiter = null;
-        resolve(report);
+      const id = report.probeId;
+      if (!id) return;
+      const resolver = pendingById.get(id);
+      if (resolver) {
+        pendingById.delete(id);
+        resolver(report);
+      } else {
+        bufferedById.set(id, report);
       }
     },
-    waitProbe(probeId, timeoutMs) {
-      if (bufferedByProbe.has(probeId)) {
-        const hit = bufferedByProbe.get(probeId);
-        bufferedByProbe.delete(probeId);
+    waitReport(id, timeoutMs) {
+      if (bufferedById.has(id)) {
+        const hit = bufferedById.get(id);
+        bufferedById.delete(id);
         return Promise.resolve(hit);
       }
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
-          pendingByProbe.delete(probeId);
-          reject(new Error(`Timed out after ${timeoutMs}ms waiting for probe ${probeId}`));
+          pendingById.delete(id);
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${id}`));
         }, timeoutMs);
-        pendingByProbe.set(probeId, (report) => {
+        pendingById.set(id, (report) => {
           clearTimeout(timer);
           resolve(report);
         });
-      });
-    },
-    waitAction(label, timeoutMs) {
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          actionWaiter = null;
-          reject(new Error(`Timed out after ${timeoutMs}ms waiting for action ${label}`));
-        }, timeoutMs);
-        actionWaiter = (report) => {
-          clearTimeout(timer);
-          resolve(report);
-        };
       });
     },
   };
@@ -166,8 +284,7 @@ function prepareLaunchExecutable(binaryPath, smokeDir, runId) {
   if (process.platform !== "darwin") {
     return binaryPath;
   }
-  const appDir = path.join(smokeDir, "AlookSmoke.app");
-  const contentsDir = path.join(appDir, "Contents");
+  const contentsDir = path.join(smokeDir, "AlookSmoke.app", "Contents");
   const macosDir = path.join(contentsDir, "MacOS");
   const exePath = path.join(macosDir, "alook-desktop");
   fs.mkdirSync(macosDir, { recursive: true });
@@ -230,7 +347,7 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
       if (child.exitCode !== null || child.signalCode !== null) {
         return exitPromise;
       }
-      fs.writeFileSync(path.join(smokeDir, "trigger-exit"), "1");
+      writeTriggerAtomic(path.join(smokeDir, "trigger-exit"), "1");
       const result = await Promise.race([
         exitPromise,
         new Promise((resolve) => setTimeout(() => resolve(null), EXIT_TIMEOUT_MS)),
@@ -245,13 +362,27 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
   };
 }
 
-let probeSeq = 0;
+async function writeTriggerAndWaitConsumed(filePath, content) {
+  writeTriggerAtomic(filePath, content);
+  const deadline = Date.now() + 2_000;
+  while (fs.existsSync(filePath) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+async function sendEval(smokeDir, script) {
+  await writeTriggerAndWaitConsumed(path.join(smokeDir, "trigger-eval"), script);
+}
+
+async function sendAction(smokeDir, action) {
+  await writeTriggerAndWaitConsumed(path.join(smokeDir, "trigger-action"), action);
+}
 
 async function probeOnce(smokeDir, bus, proc, timeoutMs = 4_000) {
   const probeId = `p-${++probeSeq}`;
-  fs.writeFileSync(path.join(smokeDir, "trigger-probe"), probeId);
+  await sendEval(smokeDir, buildProbeScript(probeId));
   const outcome = await Promise.race([
-    bus.waitProbe(probeId, timeoutMs).then((report) => ({ kind: "report", report })),
+    bus.waitReport(probeId, timeoutMs).then((report) => ({ kind: "report", report })),
     proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
   ]);
   if (outcome.kind === "exit") {
@@ -284,30 +415,6 @@ async function waitForCondition(smokeDir, bus, proc, label, predicate, timeoutMs
   );
 }
 
-function sendAction(smokeDir, action) {
-  fs.writeFileSync(path.join(smokeDir, "trigger-action"), action);
-}
-
-async function runActionAndWait(smokeDir, bus, proc, action, timeoutMs = 10_000) {
-  const wait = bus.waitAction(action, timeoutMs);
-  sendAction(smokeDir, action);
-  const outcome = await Promise.race([
-    wait.then((report) => ({ kind: "report", report })),
-    proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
-  ]);
-  if (outcome.kind === "exit") {
-    throw new Error(
-      `Desktop process exited unexpectedly during action ${action} (code=${outcome.exit.code}, signal=${outcome.exit.signal})\n${proc.recentOutput()}`,
-    );
-  }
-  assert.equal(
-    outcome.report.event,
-    "action-done",
-    `Action ${action} failed: ${JSON.stringify(outcome.report)}`,
-  );
-  return outcome.report;
-}
-
 async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus, controller, label) {
   controller.setRelease("PrevRelease", { seedCookies: true });
   controller.resetCounters();
@@ -324,10 +431,16 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
         probe.cacheKeys.length > 0,
       LAUNCH_TIMEOUT_MS,
     );
-    await runActionAndWait(smokeDir, bus, proc, "seed-ls");
+    const lsWait = bus.waitReport("action:seed-ls", 10_000);
+    await sendEval(smokeDir, buildSeedLsScript());
+    const lsOutcome = await Promise.race([
+      lsWait.then((report) => ({ kind: "report", report })),
+      proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
+    ]);
+    assert.equal(lsOutcome.kind, "report", `${label}: process exited while seeding localStorage`);
 
     // Reload /c once so PrevRelease SW actively controls the document before exit.
-    sendAction(smokeDir, "reload-c");
+    await sendAction(smokeDir, "reload-c");
     const controlled = await waitForCondition(
       smokeDir,
       bus,
@@ -345,7 +458,6 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       `${label}: PrevRelease (${releases.PrevRelease.tag ?? "prev"} / ${seeded.buildId.slice(0, 8)}) seeded with active SW controller + HttpOnly & JS cookies + localStorage`,
     );
 
-    // Allow WebView storage (SW/CacheStorage/cookies/localStorage) to flush before graceful exit.
     await new Promise((resolve) => setTimeout(resolve, 600));
     const exit = await proc.stopGracefully();
     assert.equal(exit.code, 0, `${label} exited with ${JSON.stringify(exit)}`);
@@ -433,7 +545,7 @@ async function main() {
 
     controller.resetCounters();
     controller.setRelease("N", { seedCookies: false });
-    sendAction(run1Dir, "reload-c");
+    await sendAction(run1Dir, "reload-c");
     await waitForCondition(
       run1Dir,
       bus,
@@ -442,7 +554,7 @@ async function main() {
       () => controller.state.stats.versionRequests >= 1,
       ACTION_TIMEOUT_MS,
     );
-    sendAction(run1Dir, "hide-window");
+    await sendAction(run1Dir, "hide-window");
     const case1b = await waitForCondition(
       run1Dir,
       bus,
@@ -513,7 +625,11 @@ async function main() {
       },
       upgradeDelayMs: SLOW_UPGRADE_DELAY_MS,
     });
-    sendAction(run1Dir, "refetch-online");
+    await sendEval(run1Dir, REFETCH_ONLINE_SCRIPT);
+    // In Chromium/WebView2, Build N's queued unregister() can finish right after N+1's
+    // mount check (marking the registration uninstalled while N+1's active worker remains
+    // navigator.serviceWorker.controller per W3C SW spec), so accept either controllerVersion
+    // or activeWorkerVersion proving N+1's Service Worker is live.
     const case2 = await waitForCondition(
       run1Dir,
       bus,
@@ -521,7 +637,8 @@ async function main() {
       "Case 2 real 426 Build N -> Build N+1 upgrade",
       (probe) =>
         probe.buildId === releases.Nplus1.mainBuildId &&
-        probe.activeWorkerVersion?.buildId === releases.Nplus1.mainBuildId &&
+        (probe.activeWorkerVersion?.buildId === releases.Nplus1.mainBuildId ||
+          probe.controllerVersion?.buildId === releases.Nplus1.mainBuildId) &&
         !probe.overlayVisible,
       ACTION_TIMEOUT_MS,
     );
@@ -548,7 +665,7 @@ async function main() {
     );
 
     // Case 3: Manual Reset Cache & Reload escape hatch from 200-OK trapped SW shell at /c/me/bots?trap=1#room-42 -> real Build N+1.
-    sendAction(run1Dir, "arm-trap-fragment");
+    await sendEval(run1Dir, buildArmTrapFragmentScript());
     const trapped = await waitForCondition(
       run1Dir,
       bus,
@@ -558,6 +675,7 @@ async function main() {
         probe.buildId === "TRAPPED_STALE_SHELL" &&
         probe.hash === FRAGMENT &&
         probe.hasController &&
+        Boolean(probe.controllerScriptURL?.endsWith("/trap-sw.js")) &&
         probe.cacheKeys.includes(TRAP_CACHE),
       ACTION_TIMEOUT_MS,
     );
@@ -565,7 +683,7 @@ async function main() {
 
     controller.resetCounters();
     log("triggering real Reset Cache & Reload menu handler via trigger-reset");
-    fs.writeFileSync(path.join(run1Dir, "trigger-reset"), "1");
+    writeTriggerAtomic(path.join(run1Dir, "trigger-reset"), "1");
     const case3 = await waitForCondition(
       run1Dir,
       bus,
@@ -573,7 +691,8 @@ async function main() {
       "Case 3 escape from trapped SW shell to real Build N+1",
       (probe) =>
         probe.buildId === releases.Nplus1.mainBuildId &&
-        !probe.cacheKeys.includes(TRAP_CACHE),
+        !probe.cacheKeys.includes(TRAP_CACHE) &&
+        !probe.controllerScriptURL?.endsWith("/trap-sw.js"),
       ACTION_TIMEOUT_MS,
     );
     assert.equal(
