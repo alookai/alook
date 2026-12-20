@@ -9,7 +9,15 @@ import { createPublicWorkerScriptResponsePlugin } from "../lib/service-worker/wo
 import { clearOutdatedPublicWorkerCaches } from "../lib/service-worker/public-cache-storage"
 import { communityShellHash, isCommunityShellAssetRequest, isCommunityShellNavigation, isCommunityShellResponse } from "../lib/service-worker/community-shell"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { CURRENT_DOCUMENT_REQUEST, WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, navigateLegacyBusinessWindow } from "../lib/service-worker/business-upgrade"
+import {
+  BUSINESS_UPDATE_MARKER,
+  CURRENT_DOCUMENT_REQUEST,
+  WARM_COMMUNITY_ENTRY_ASSETS,
+  WORKER_VERSION_PROBE,
+  businessUpdateMarker,
+  navigateLegacyBusinessWindow,
+  parseBusinessUpdateMarker,
+} from "../lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../lib/web-build"
 
 declare global {
@@ -60,21 +68,35 @@ const serwist = new Serwist({
   },
 })
 
-const RELOAD_NAVIGATION_TIMEOUT_MS = 1_500
+const RELOAD_NAVIGATION_TIMEOUT_MS = 4_000
+const UPGRADE_NAVIGATION_TIMEOUT_MS = 8_000
+const currentUpdateMarker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+
+function isUpgradeNavigation(url: URL): boolean {
+  const parsed = parseBusinessUpdateMarker(url.searchParams.get(BUSINESS_UPDATE_MARKER))
+  if (!parsed) return false
+  const colon = parsed.marker.indexOf(":")
+  const schemaVersion = Number.parseInt(colon === -1 ? parsed.marker : parsed.marker.slice(0, colon), 10)
+  if (schemaVersion < BUSINESS_SCHEMA_VERSION) return false
+  if (schemaVersion > BUSINESS_SCHEMA_VERSION) return true
+  return colon !== -1 && parsed.marker !== currentUpdateMarker
+}
 
 restrictPublicPrecacheRoutes(serwist, self.location.origin)
 const shellHandler = serwist.createHandlerBoundToUrl(new URL(shellUrl, self.location.origin).href)
 serwist.registerCapture(({ request }) => isCommunityShellAssetRequest(request, self.location.origin, shellUrl), shellHandler)
 const navigation = new NavigationRoute(async options => {
   const cacheMode = options.request.cache
-  if (cacheMode !== "reload" && cacheMode !== "no-cache") return shellHandler(options)
+  const upgradeNavigation = isUpgradeNavigation(options.url)
+  if (!upgradeNavigation && cacheMode !== "reload" && cacheMode !== "no-cache") return shellHandler(options)
+  const timeoutMs = upgradeNavigation ? UPGRADE_NAVIGATION_TIMEOUT_MS : RELOAD_NAVIGATION_TIMEOUT_MS
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort()
       reject(new DOMException("Navigation timed out", "AbortError"))
-    }, RELOAD_NAVIGATION_TIMEOUT_MS)
+    }, timeoutMs)
   })
   try {
     const reloadRequest = new Request(options.request.url, {

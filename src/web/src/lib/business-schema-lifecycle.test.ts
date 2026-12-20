@@ -836,18 +836,31 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       unsubHung()
     }
 
-    // 3. Failed SW unregister with active controller aborts without writing ATTEMPT_KEY or navigating (schema + foreground)
+    // 3. Schema upgrade proceeds through SW unregister returning false/timing out (4s), while preserving loop protection, retiring reset on failed, and foreground same-schema SW-fail abort
     businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
     const h2 = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-sw-fail" } })
     const activeSw = { controller: {}, getRegistration: vi.fn(async () => ({ unregister: vi.fn(async () => false) })), register: h2.register }
     vi.stubGlobal("navigator", { onLine: true, serviceWorker: activeSw })
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const retiredOnSwFalse = vi.fn(async () => undefined)
+    const unsubRetiredOnSwFalse = registerBusinessSchemaOwner(retiredOnSwFalse)
     try {
+      requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(retiredOnSwFalse).toHaveBeenCalledExactlyOnceWith(true)
+      expect(h2.replace).toHaveBeenCalledOnce()
+      expect(new URL(h2.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
+        .toBe(`${BUSINESS_SCHEMA_VERSION + 1}:build-sw-fail`)
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+      h2.windowEvents.dispatchEvent(new Event("pagehide"))
+
+      // Loop protection still holds if stale page reloads and immediately hits 426 within backoff
+      resetBusinessSchemaLifecycleForTests()
+      h2.replace.mockClear()
       requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
       await vi.advanceTimersByTimeAsync(0)
       expect(businessSchemaLifecycle.get().phase).toBe("failed")
       expect(h2.replace).not.toHaveBeenCalled()
-      expect(h2.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
 
       // Newly mounted owner during phase === "failed" must NOT be prematurely disk-wiped (retiring reset on failed)
       const lateFailedOwner = vi.fn(async () => undefined)
@@ -859,14 +872,40 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
         unsubLateFailed()
       }
 
-      // Same-schema foreground auto-update also aborts cleanly on failed SW unregister without poisoning ATTEMPT_KEY
-      businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+      // Hung registration.unregister() (> 4s) proceeds cleanly to retireOwners + location.replace instead of failing into Couldn't finish updating
+      resetBusinessSchemaLifecycleForTests()
+      h2.storage.clear()
+      h2.replace.mockClear()
+      const retiredOnSwTimeout = vi.fn(async () => undefined)
+      const unsubRetiredOnSwTimeout = registerBusinessSchemaOwner(retiredOnSwTimeout)
+      try {
+        const hungSw = { controller: {}, getRegistration: vi.fn(async () => ({ unregister: vi.fn(() => new Promise<boolean>(() => {})) })), register: h2.register }
+        vi.stubGlobal("navigator", { onLine: true, serviceWorker: hungSw })
+        requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+        await vi.advanceTimersByTimeAsync(3_999)
+        expect(h2.replace).not.toHaveBeenCalled()
+        expect(businessSchemaLifecycle.get().phase).toBe("updating")
+        await vi.advanceTimersByTimeAsync(1)
+        expect(retiredOnSwTimeout).toHaveBeenCalledExactlyOnceWith(true)
+        expect(h2.replace).toHaveBeenCalledOnce()
+        expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+        h2.windowEvents.dispatchEvent(new Event("pagehide"))
+      } finally {
+        unsubRetiredOnSwTimeout()
+      }
+
+      // Same-schema foreground auto-update still aborts cleanly on failed SW unregister without poisoning ATTEMPT_KEY
+      resetBusinessSchemaLifecycleForTests()
+      h2.storage.clear()
+      h2.replace.mockClear()
+      vi.stubGlobal("navigator", { onLine: true, serviceWorker: activeSw })
       h2.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-same-sw-fail" })
       await discoverDocumentUpdate({ reloadIfClean: true })
       await vi.advanceTimersByTimeAsync(0)
       expect(h2.replace).not.toHaveBeenCalled()
       expect(h2.storage.get("alook:business-schema-update-attempt")).toBeUndefined()
     } finally {
+      unsubRetiredOnSwFalse()
       removeProbe()
     }
   })

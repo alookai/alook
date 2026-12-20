@@ -1,5 +1,4 @@
 import { isCommunityApplicationPath } from "../community/navigation/application-route"
-import { BUSINESS_UPDATE_MARKER } from "./business-upgrade"
 
 export const communityShellDirectory = "/community-shell/"
 const shellPath = /^\/community-shell\/([a-f0-9]{64})$/
@@ -20,7 +19,6 @@ export function isCommunityShellAssetRequest(request: Request, origin: string, s
 export function isCommunityShellNavigation(request: Request, origin: string): boolean {
   const url = new URL(request.url)
   return request.method === "GET" && request.mode === "navigate" && url.origin === origin
-    && !url.searchParams.has(BUSINESS_UPDATE_MARKER)
     && isCommunityApplicationPath(url.pathname) && !request.headers.has("RSC")
     && !request.headers.has("Next-Router-State-Tree") && !request.headers.has("Next-Router-Prefetch")
     && !request.headers.get("Accept")?.includes("text/x-component")

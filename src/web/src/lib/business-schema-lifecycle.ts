@@ -13,7 +13,7 @@ import {
 import { WEB_BUILD_ID } from "./web-build"
 
 const UPDATING_POLL_INTERVAL_MS = 5_000, FAILED_POLL_INTERVAL_MS = 15_000, WORKER_READY_DEADLINE_MS = 300_000, VERSION_FETCH_TIMEOUT_MS = 5_000, VERSION_DISCOVERY_COOLDOWN_MS = 15_000
-const OWNER_RETIRE_TIMEOUT_MS = 30_000, EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000, SW_UNREGISTER_TIMEOUT_MS = 1_500, NAVIGATION_WATCHDOG_MS = 15_000
+const OWNER_RETIRE_TIMEOUT_MS = 30_000, EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000, SW_UNREGISTER_TIMEOUT_MS = 4_000, NAVIGATION_WATCHDOG_MS = 15_000
 const UNFOCUSED_AUTO_UPDATE_DELAY_MS = 60_000, RESUME_AUTO_UPDATE_WINDOW_MS = 5_000, MAX_AUTO_ATTEMPTS = 3
 const AUTO_ATTEMPT_BACKOFF_MS = [30_000, 120_000] as const
 const INTERACTION_EVENTS = ["pointerdown", "keydown", "wheel", "compositionstart", "input", "beforeinput", "paste", "dragenter", "drop", "touchstart"] as const
@@ -312,7 +312,6 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
     if (swStatus === "unregistered") schemaSwUnregistered = true
     if (abortIfSuperseded()) return
-    if (swStatus === "failed") { setFailedState(live.schemaVersion); return }
     if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     if (escapeHungRetire) await withDeadline(retireOwners(currentAttempt, true), EXPLICIT_RELOAD_RETIRE_CAP_MS).catch(() => undefined)
     else await withDeadline(retireOwners(currentAttempt, true), OWNER_RETIRE_TIMEOUT_MS)

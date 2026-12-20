@@ -521,18 +521,96 @@ describe("community shell navigation strategy", () => {
     return { network, cachePut, navigate }
   }
 
-  it("serves normal /c/me 0ms Cache-First and bypasses __alook_schema_update unconditionally", async () => {
+  it("serves normal, satisfied, older-schema, and malformed ?__alook_schema_update navigations 0ms Cache-First", async () => {
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    const { WEB_BUILD_ID } = await import("../lib/web-build")
     const { network, navigate } = await setupNavigationWorker(async () => new Response("unexpected-network"))
-    const normal = navigate("/c/me", "default")
-    expect(normal.matched.route).toBeInstanceOf(NavigationRoute)
-    const response = await normal.matched.route!.handler.handle({ url: normal.url, request: normal.request, event: normal.event, params: normal.matched.params })
-    expect(await response.text()).toBe("<main>precached-shell</main>")
+    for (const path of [
+      "/c/me",
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}~2`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION - 1}:older-build`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION - 1}`,
+      "/c/me?__alook_schema_update=garbage",
+      "/c/me?__alook_schema_update=0:next",
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}:bad/id`,
+    ]) {
+      const nav = navigate(path, "default")
+      expect(nav.matched.route, path).toBeInstanceOf(NavigationRoute)
+      const response = await nav.matched.route!.handler.handle({ url: nav.url, request: nav.request, event: nav.event, params: nav.matched.params })
+      expect(await response.text(), path).toBe("<main>precached-shell</main>")
+    }
     expect(network).not.toHaveBeenCalled()
-    expect(navigate("/c/me?__alook_schema_update=25:next", "default").matched.route).toBeUndefined()
   })
 
-  it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on 4xx/5xx/offline/timeout", async () => {
-    let mode: "online" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
+  it("bypasses stale precache with cache:no-store fetch on valid upgrade markers, tolerates slow 5G, and falls back on offline/5xx/8s timeout", async () => {
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    let mode: "online" | "slow-3s" | "offline" | "502" | "timeout" = "online"
+    const { network, cachePut, navigate } = await setupNavigationWorker(async (input, init) => {
+      expect(input).toBeInstanceOf(Request)
+      expect((input as Request).mode).not.toBe("navigate")
+      expect((input as Request).cache).toBe("no-store")
+      expect((input as Request).credentials).toBe("same-origin")
+      expect((input as Request).redirect).toBe("manual")
+      if (mode === "offline") throw new TypeError("Failed to fetch")
+      if (mode === "502") return new Response("Bad Gateway", { status: 502 })
+      if (mode === "slow-3s") {
+        return await new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response("<main>fresh-5g-html</main>", { status: 200, headers: { "Content-Type": "text/html" } })), 3_000)
+          init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")) }, { once: true })
+        })
+      }
+      if (mode === "timeout") {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
+        })
+      }
+      return new Response("<main>fresh-network-html</main>", { status: 200, headers: { "Content-Type": "text/html" } })
+    })
+    const runUpgrade = async (path: string) => {
+      const nav = navigate(path, "default")
+      expect(nav.matched.route, path).toBeInstanceOf(NavigationRoute)
+      return nav.matched.route!.handler.handle({ url: nav.url, request: nav.request, event: nav.event, params: nav.matched.params })
+    }
+
+    const upgradePaths = [
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}:next-build`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}:next-build~2`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}:other-build`,
+      `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}`,
+    ]
+    for (const path of upgradePaths) {
+      expect(await (await runUpgrade(path)).text(), path).toBe("<main>fresh-network-html</main>")
+    }
+    expect(network).toHaveBeenCalledTimes(upgradePaths.length)
+
+    for (const failure of ["offline", "502"] as const) {
+      mode = failure
+      expect(await (await runUpgrade(upgradePaths[0]!)).text(), failure).toBe("<main>precached-shell</main>")
+    }
+
+    vi.useFakeTimers()
+    try {
+      mode = "slow-3s"
+      const slow = runUpgrade(upgradePaths[0]!)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(await (await slow).text()).toBe("<main>fresh-5g-html</main>")
+
+      mode = "timeout"
+      let upgradeSettled = false
+      const timedOut = runUpgrade(upgradePaths[0]!).finally(() => { upgradeSettled = true })
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(upgradeSettled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(upgradeSettled).toBe(true)
+      expect(await (await timedOut).text()).toBe("<main>precached-shell</main>")
+    } finally { vi.useRealTimers() }
+    expect(cachePut).not.toHaveBeenCalled()
+  })
+
+  it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on 4xx/5xx/offline/4s timeout", async () => {
+    let mode: "online" | "slow-2.5s" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
     const opaqueRedirect = new Response(null, { status: 200 })
     Object.defineProperty(opaqueRedirect, "type", { value: "opaqueredirect" })
     const { network, cachePut, navigate } = await setupNavigationWorker(async (input, init) => {
@@ -544,6 +622,12 @@ describe("community shell navigation strategy", () => {
       if (mode === "404") return new Response("Not Found", { status: 404 })
       if (mode === "502") return new Response("Bad Gateway", { status: 502 })
       if (mode === "opaqueredirect") return opaqueRedirect
+      if (mode === "slow-2.5s") {
+        return await new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response("<main>fresh-5g-reload</main>", { status: 200, headers: { "Content-Type": "text/html" } })), 2_500)
+          init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")) }, { once: true })
+        })
+      }
       if (mode === "timeout") {
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
@@ -570,9 +654,18 @@ describe("community shell navigation strategy", () => {
     }
     vi.useFakeTimers()
     try {
+      mode = "slow-2.5s"
+      const slow = runReload("reload")
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(await (await slow).text()).toBe("<main>fresh-5g-reload</main>")
+
       mode = "timeout"
-      const pending = runReload("no-cache")
-      await vi.advanceTimersByTimeAsync(1_500)
+      let reloadSettled = false
+      const pending = runReload("no-cache").finally(() => { reloadSettled = true })
+      await vi.advanceTimersByTimeAsync(3_999)
+      expect(reloadSettled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(reloadSettled).toBe(true)
       expect(await (await pending).text()).toBe("<main>precached-shell</main>")
     } finally { vi.useRealTimers() }
     expect(cachePut).not.toHaveBeenCalled()
