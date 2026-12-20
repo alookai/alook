@@ -154,6 +154,68 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(view.getByTestId("gif-auto").getAttribute("src")).toBe("https://cdn.alook.test/party.gif")
   })
 
+  it("renders static JPEG stickers via thumbnailUrl while keeping PNG (alpha-safe), GIF, and animated WebP stickers on full url", () => {
+    const staticPngSticker: Extract<Attachment, { kind: "image" }> = {
+      id: "att_static_png",
+      kind: "image",
+      name: "bruce-raw-face-v6.png",
+      url: "https://cdn.alook.test/bruce-raw-face-v6.png",
+      thumbnailUrl: "https://cdn.alook.test/bruce-raw-face-v6-thumb.jpg",
+      contentType: "image/png",
+      width: 1024,
+      height: 1024,
+      displayMode: "sticker",
+    }
+    const staticJpegSticker: Extract<Attachment, { kind: "image" }> = {
+      id: "att_static_jpg",
+      kind: "image",
+      name: "photo-sticker.jpg",
+      url: "https://cdn.alook.test/photo-sticker.jpg",
+      thumbnailUrl: "https://cdn.alook.test/photo-sticker-thumb.jpg",
+      contentType: "image/jpeg",
+      width: 800,
+      height: 800,
+      displayMode: "sticker",
+    }
+    const staticJpegNoThumb: Extract<Attachment, { kind: "image" }> = {
+      id: "att_static_jpg_small",
+      kind: "image",
+      name: "small.jpg",
+      url: "https://cdn.alook.test/small.jpg",
+      contentType: "image/jpeg",
+      width: 128,
+      height: 128,
+      displayMode: "sticker",
+    }
+    const animatedWebpSticker: Extract<Attachment, { kind: "image" }> = {
+      id: "att_anim_webp",
+      kind: "image",
+      name: "dance.webp",
+      url: "https://cdn.alook.test/dance.webp",
+      thumbnailUrl: "https://cdn.alook.test/dance-frame0.webp",
+      contentType: "image/webp",
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+    }
+
+    const view = renderCommunity(
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: staticPngSticker, testId: "static-png-sticker" }),
+        createElement(MessageImageAttachment, { attachment: staticJpegSticker, testId: "static-jpg-sticker" }),
+        createElement(MessageImageAttachment, { attachment: staticJpegNoThumb, testId: "static-jpg-no-thumb" }),
+        createElement(MessageImageAttachment, { attachment: animatedWebpSticker, testId: "anim-webp-sticker" }),
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "anim-gif-sticker" }),
+      ),
+    )
+
+    expect(view.getByTestId("static-jpg-sticker").getAttribute("src")).toBe("https://cdn.alook.test/photo-sticker-thumb.jpg")
+    expect(view.getByTestId("static-jpg-no-thumb").getAttribute("src")).toBe("https://cdn.alook.test/small.jpg")
+    expect(view.getByTestId("static-png-sticker").getAttribute("src")).toBe("https://cdn.alook.test/bruce-raw-face-v6.png")
+    expect(view.getByTestId("anim-webp-sticker").getAttribute("src")).toBe("https://cdn.alook.test/dance.webp")
+    expect(view.getByTestId("anim-gif-sticker").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
+  })
+
   it("shows only Save to Memes in sticker context menu (no Open or Download)", async () => {
     const view = renderCommunity(
       createElement(MessageImageAttachment, { attachment: stickerAttachment, onOpen: vi.fn(), testId: "sticker-menu" }),
@@ -266,9 +328,9 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     const builtinAttachment: Extract<Attachment, { kind: "image" }> = {
       id: "att_builtin_sent_1",
       kind: "image",
-      name: "alook-cooking.gif",
-      url: "/api/community/memes/builtin/alook-cooking",
-      contentType: "image/gif",
+      name: "alook-cooking.webp",
+      url: "/api/community/memes/builtin/alook-cooking?v=2",
+      contentType: "image/webp",
       width: 320,
       height: 320,
       displayMode: "sticker",

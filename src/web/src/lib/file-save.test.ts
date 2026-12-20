@@ -352,4 +352,17 @@ describe("product file save", () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
     expect(assign).not.toHaveBeenCalled()
   })
+
+  it("reconciles legacy .gif/.webp download filenames with actual response Content-Type", async () => {
+    const anchor = browser()
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response("webp-bytes", { status: 200, headers: { "content-type": "image/webp" } }))
+      .mockResolvedValueOnce(new Response("gif-bytes", { status: 200, headers: { "content-type": "image/gif" } })))
+
+    expect(await downloadUrl("/api/community/memes/builtin/alook-cooking?v=2", "alook-cooking.gif")).toEqual({ status: "started" })
+    expect(anchor.download).toBe("alook-cooking.webp")
+
+    expect(await downloadUrl("/api/community/memes/builtin/alook-cooking?v=2", "alook-cooking.webp")).toEqual({ status: "started" })
+    expect(anchor.download).toBe("alook-cooking.gif")
+  })
 })

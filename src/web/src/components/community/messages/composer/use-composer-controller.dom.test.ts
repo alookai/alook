@@ -1565,6 +1565,48 @@ describe("useComposerController", () => {
     view.unmount()
   })
 
+  it("selectMeme uses thumbnailUrl + hasThumbnail for static JPEG personal stickers and keeps full url for PNG personal stickers", () => {
+    const accept = vi.fn(() => true)
+    const view = render(createElement(Harness, { ...acceptedProps(accept), enableMemes: true }))
+
+    act(() => {
+      controllerView.onSelectMeme?.({
+        id: "m_jpg", attachmentId: "att_jpg", sourceHash: "h_jpg",
+        contentType: "image/jpeg", size: 950_000, width: 1024, height: 768,
+        url: "/api/community/channels/memes/attachments/att_jpg",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_jpg/thumbnail",
+        displayMode: "sticker", lastUsedAt: null, createdAt: 1765792800000,
+      })
+    })
+    expect(accept).toHaveBeenLastCalledWith("", [
+      expect.objectContaining({
+        previewObjectUrl: "/api/community/channels/memes/attachments/att_jpg/thumbnail",
+        existingAttachmentId: "att_jpg",
+        hasThumbnail: true,
+        displayMode: "sticker",
+      }),
+    ])
+
+    act(() => {
+      controllerView.onSelectMeme?.({
+        id: "m_png", attachmentId: "att_png", sourceHash: "h_png",
+        contentType: "image/png", size: 500_000, width: 512, height: 512,
+        url: "/api/community/channels/memes/attachments/att_png",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_png/thumbnail",
+        displayMode: "sticker", lastUsedAt: null, createdAt: 1765792800000,
+      })
+    })
+    expect(accept).toHaveBeenLastCalledWith("", [
+      expect.objectContaining({
+        previewObjectUrl: "/api/community/channels/memes/attachments/att_png",
+        existingAttachmentId: "att_png",
+        hasThumbnail: true,
+        displayMode: "sticker",
+      }),
+    ])
+    view.unmount()
+  })
+
   it("enables editability immediately on mobile channel entry without any setTimeout delay", () => {
     const origInnerWidth = window.innerWidth
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })

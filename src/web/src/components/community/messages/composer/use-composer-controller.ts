@@ -15,6 +15,7 @@ import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
+import { resolveStickerDisplayUrl } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { schedulePostFrame } from "@/lib/post-frame"
 import { tid } from "@/lib/community/testids"
@@ -709,14 +710,15 @@ export function useComposerController(
   const selectMeme = useCallback((meme: SelectedMeme) => {
     if (sendInFlightRef.current || !protocol.get().active) return
     const isPersonal = "attachmentId" in meme
+    const ext = meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"
     const stickerAttachment: SendAttachment = {
-      file: isPersonal
-        ? new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType })
-        : new File([], `${meme.slug}.gif`, { type: meme.contentType }),
-      previewObjectUrl: meme.url,
+      file: new File([], isPersonal ? `sticker.${ext}` : `${meme.slug}.${ext}`, { type: meme.contentType }),
+      previewObjectUrl: isPersonal ? resolveStickerDisplayUrl(meme) : meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
-      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : { builtinMemeSlug: meme.slug, sourceUrl: meme.url }),
+      ...(isPersonal
+        ? { existingAttachmentId: meme.attachmentId, ...(meme.thumbnailUrl ? { hasThumbnail: true } : {}) }
+        : { builtinMemeSlug: meme.slug, sourceUrl: meme.url }),
       displayMode: "sticker",
     }
     const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current

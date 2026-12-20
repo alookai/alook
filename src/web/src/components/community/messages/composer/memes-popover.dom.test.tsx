@@ -289,6 +289,42 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         }),
       ])
     }
+
+    // Static JPEG personal sticker with hasThumbnail preserves thumbnailUrl across uploadSettled without full-res fetch.
+    let staticNonce: string | undefined
+    act(() => {
+      staticNonce = acceptMessageIntent(runtime, scope, {
+        content: "",
+        author: { id: "u_1", name: "Alli", avatar: "A" },
+        attachments: [{
+          file: new File([], "sticker.jpg", { type: "image/jpeg" }),
+          previewObjectUrl: "/api/community/channels/memes/attachments/att_jpg_1/thumbnail",
+          width: 1024,
+          height: 1024,
+          existingAttachmentId: "att_jpg_1",
+          hasThumbnail: true,
+          displayMode: "sticker",
+        }],
+      })
+    })
+    const staticPrepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: staticNonce!,
+      assertOwner: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(staticPrepared.ok).toBe(true)
+    const settledStatic = runtime.messageStream.actions.getRetryPayload(scope, staticNonce!)
+    expect(settledStatic?.message.attachments).toEqual([
+      expect.objectContaining({
+        id: "att_jpg_1",
+        url: "/api/community/channels/memes/attachments/att_jpg_1",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_jpg_1/thumbnail",
+        displayMode: "sticker",
+      }),
+    ])
   })
 
   it("renders all 6 built-in Alook stickers with zero personal memes, disallows deletion, and selects built-in stickers synchronously at 0ms", async () => {
@@ -320,10 +356,10 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({
       slug: "alook-cooking",
-      url: "/api/community/memes/builtin/alook-cooking",
+      url: "/api/community/memes/builtin/alook-cooking?v=2",
       width: 320,
       height: 320,
-      contentType: "image/gif",
+      contentType: "image/webp",
     }))
   })
 
@@ -722,5 +758,65 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     fireEvent.click(cookingTile)
     expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({ slug: "alook-cooking" }))
     await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
+  })
+
+  it("keeps static JPEG personal memes on thumbnailUrl without warming full-res url and keeps PNG memes on full url for alpha safety", async () => {
+    const staticJpegMeme: CommunityMemeResource = {
+      id: "meme_jpg_big",
+      attachmentId: "att_jpg_big",
+      sourceHash: "hash_jpg_big",
+      contentType: "image/jpeg",
+      size: 1_050_000,
+      width: 1024,
+      height: 1024,
+      url: "https://cdn.alook.test/photo-sticker.jpg",
+      thumbnailUrl: "https://cdn.alook.test/photo-sticker-thumb.jpg",
+      displayMode: "sticker",
+      lastUsedAt: 1765792900000,
+      createdAt: 1765706400000,
+    }
+    const staticPngMeme: CommunityMemeResource = {
+      id: "meme_png_alpha",
+      attachmentId: "att_png_alpha",
+      sourceHash: "hash_png_alpha",
+      contentType: "image/png",
+      size: 512_000,
+      width: 512,
+      height: 512,
+      url: "https://cdn.alook.test/cutout.png",
+      thumbnailUrl: "https://cdn.alook.test/cutout-legacy-thumb.jpg",
+      displayMode: "sticker",
+      lastUsedAt: 1765792800000,
+      createdAt: 1765706300000,
+    }
+    mocks.apiFetch.mockResolvedValue({ memes: [staticJpegMeme, staticPngMeme] })
+
+    const warmedSrcs: string[] = []
+    class SpyImage {
+      decoding = ""
+      set src(value: string) { warmedSrcs.push(value) }
+      decode() { return Promise.resolve() }
+    }
+    vi.stubGlobal("Image", SpyImage)
+
+    const queryClient = createQueryClient()
+    const view = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
+    )
+
+    const jpgTile = await view.findByTestId(tid.memeTile("meme_jpg_big"))
+    const jpgImg = jpgTile.querySelector("img")!
+    expect(jpgImg.getAttribute("src")).toBe(staticJpegMeme.thumbnailUrl)
+    expect(jpgTile.parentElement?.querySelector('[data-slot="meme-gif-badge"]')).toBeNull()
+
+    const pngTile = view.getByTestId(tid.memeTile("meme_png_alpha"))
+    expect(pngTile.querySelector("img")!.getAttribute("src")).toBe(staticPngMeme.url)
+
+    warmedSrcs.length = 0
+    fireEvent.pointerEnter(jpgTile.parentElement!)
+    expect(jpgImg.getAttribute("src")).toBe(staticJpegMeme.thumbnailUrl)
+    fireEvent.pointerDown(jpgTile)
+    expect(warmedSrcs).not.toContain(staticJpegMeme.url)
   })
 })

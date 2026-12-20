@@ -49,11 +49,21 @@ function warmMemeImages(urls: readonly string[]): void {
   }
 }
 
+type MemeDisplayTarget = { contentType?: string | null; url: string; thumbnailUrl?: string | null }
+
+export function resolveStickerDisplayUrl(item: MemeDisplayTarget): string {
+  return item.contentType?.toLowerCase() === "image/jpeg" ? (item.thumbnailUrl ?? item.url) : item.url
+}
+
+export function resolveMemePreviewUrl(item: MemeDisplayTarget): string {
+  return item.contentType?.toLowerCase() === "image/png" ? item.url : (item.thumbnailUrl ?? item.url)
+}
+
 function collectWarmMemeUrls(memes: readonly CommunityMemeResource[] | undefined): string[] {
   const urls: string[] = []
   for (const meme of memes ?? []) {
     if (urls.length >= EAGER_WARM_MEME_LIMIT) break
-    urls.push(meme.thumbnailUrl ?? meme.url)
+    urls.push(resolveMemePreviewUrl(meme))
   }
   for (const builtin of BUILTIN_MEMES) {
     if (urls.length >= EAGER_WARM_MEME_LIMIT) break

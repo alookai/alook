@@ -3,7 +3,7 @@
 import { toast } from "sonner"
 import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
-import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
+import { resolveStickerDisplayUrl, useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -33,9 +33,9 @@ export function MessageImageAttachment({
   const saveMeme = useSaveAttachmentToMemes(attachment.id, attachment.url)
 
   const isSticker = attachment.displayMode === "sticker"
-  const src = (isSticker || attachment.contentType?.toLowerCase() === "image/gif")
-    ? attachment.url
-    : (attachment.thumbnailUrl ?? attachment.url)
+  const src = isSticker
+    ? resolveStickerDisplayUrl(attachment)
+    : (attachment.contentType?.toLowerCase() === "image/gif" ? attachment.url : (attachment.thumbnailUrl ?? attachment.url))
   const handleActivate = !isSticker && onOpen
     ? (e: React.MouseEvent<HTMLButtonElement>) => onOpen(captureFlightRect(e.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img") ?? e.currentTarget) ?? findLightboxSourceRect(sourceKey))
     : undefined

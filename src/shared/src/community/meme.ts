@@ -44,30 +44,68 @@ export type CommunityMemeCreateResponse =
 export type CommunityMemeDeleteResponse = { deleted: true; id: string };
 
 export const BUILTIN_MEMES = [
-  { slug: "alook-cooking", label: "Cooking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-cooking", sourceHash: "029828496789eac0822b158df351a12dfcc9c45126a71c3f8df6ef884c8029b8" },
-  { slug: "alook-lgtm", label: "LGTM", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-lgtm", sourceHash: "6d37532ff72d8408a84034f65d6bfae4ce7df8ebdb21b259b5d6149806f9fbb2" },
-  { slug: "alook-sip-tea", label: "Sip Tea", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-sip-tea", sourceHash: "cb058e8fcf509ee26924ed0ce2ceeea9770e2c253bba59b8a74daaa00dc9b15a" },
-  { slug: "alook-thinking", label: "Thinking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-thinking", sourceHash: "c5259baa42ff38bd65628370b46e1486512683a3df62c31a1cef0915ab7bcf8e" },
-  { slug: "alook-ship-it", label: "Ship It", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-ship-it", sourceHash: "04ebb66122ada0c9b79b327ce9644abfcad861e50e99ff995c29dae3f559567d" },
-  { slug: "alook-party", label: "Party", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-party", sourceHash: "81f8e53de701e7d5c125c9f5b76f643df7b994b98af8e10672be4d07548465d2" },
+  {
+    slug: "alook-cooking", label: "Cooking", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-cooking?v=2",
+    sourceHash: "9d26de8ebd8326495032f82350f9882dd66b134d3e271e2b0a35fb4bc90cfd6c",
+    legacySourceHash: "029828496789eac0822b158df351a12dfcc9c45126a71c3f8df6ef884c8029b8",
+  },
+  {
+    slug: "alook-lgtm", label: "LGTM", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-lgtm?v=2",
+    sourceHash: "3497301e409f19a94d42b036a8fa1d9e53c432db0f593006b67d336097250604",
+    legacySourceHash: "6d37532ff72d8408a84034f65d6bfae4ce7df8ebdb21b259b5d6149806f9fbb2",
+  },
+  {
+    slug: "alook-sip-tea", label: "Sip Tea", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-sip-tea?v=2",
+    sourceHash: "c53df300d3e8657840f6c080e52e6496a9ee8286bdb56782d4dae412e0b75014",
+    legacySourceHash: "cb058e8fcf509ee26924ed0ce2ceeea9770e2c253bba59b8a74daaa00dc9b15a",
+  },
+  {
+    slug: "alook-thinking", label: "Thinking", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-thinking?v=2",
+    sourceHash: "924ad6e130dce8e2824b095e382f2c2561a9082b3cc111016343bee9810c6799",
+    legacySourceHash: "c5259baa42ff38bd65628370b46e1486512683a3df62c31a1cef0915ab7bcf8e",
+  },
+  {
+    slug: "alook-ship-it", label: "Ship It", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-ship-it?v=2",
+    sourceHash: "f8815e4d9526e1ddcdab3fa5f52a6750b7e12120c5266b64b06f4c04cbdd0aa6",
+    legacySourceHash: "04ebb66122ada0c9b79b327ce9644abfcad861e50e99ff995c29dae3f559567d",
+  },
+  {
+    slug: "alook-party", label: "Party", width: 320, height: 320, contentType: "image/webp",
+    url: "/api/community/memes/builtin/alook-party?v=2",
+    sourceHash: "58bfe83bbd6e80f31bb088d95b2349d780b02e24e295a6d44d65f5e1c1006237",
+    legacySourceHash: "81f8e53de701e7d5c125c9f5b76f643df7b994b98af8e10672be4d07548465d2",
+  },
 ] as const;
 
 export type BuiltinMemeResource = (typeof BUILTIN_MEMES)[number];
 export type BuiltinMemeSlug = BuiltinMemeResource["slug"];
-export const BUILTIN_MEME_SLUGS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.slug));
 export const BUILTIN_MEME_R2_KEY_PREFIX = "builtin-memes/";
 
 const BUILTIN_MEME_BY_SLUG: ReadonlyMap<string, BuiltinMemeResource> = new Map(
   BUILTIN_MEMES.map((m) => [m.slug, m]),
 );
 const BUILTIN_MEME_BY_HASH: ReadonlyMap<string, BuiltinMemeResource> = new Map(
-  BUILTIN_MEMES.map((m) => [m.sourceHash, m]),
+  BUILTIN_MEMES.flatMap((m) => [
+    [m.sourceHash, m] as const,
+    [m.legacySourceHash, m] as const,
+  ]),
 );
-const BUILTIN_MEME_URLS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.url));
-const BUILTIN_MEME_R2_KEY_RE = /^builtin-memes\/([a-z0-9-]+)\.gif$/;
+const BUILTIN_MEME_PATHS: ReadonlySet<string> = new Set(
+  BUILTIN_MEMES.map((m) => `/api/community/memes/builtin/${m.slug}`),
+);
+const BUILTIN_MEME_R2_KEY_RE = /^builtin-memes\/([a-z0-9-]+)\.(?:webp|gif)$/;
 const CONTENT_ADDRESSED_ATTACHMENT_SHA256_RE = /^attachments\/sha256\/([a-f0-9]{64})$/;
 
 export function builtinMemeR2Key(slug: BuiltinMemeSlug): string {
+  return `${BUILTIN_MEME_R2_KEY_PREFIX}${slug}.webp`;
+}
+
+export function builtinMemeLegacyR2Key(slug: BuiltinMemeSlug): string {
   return `${BUILTIN_MEME_R2_KEY_PREFIX}${slug}.gif`;
 }
 
@@ -95,9 +133,10 @@ export function findBuiltinMemeByR2Key(r2Key: string | null | undefined): Builti
 
 export function isBuiltinMemeUrl(url: string | null | undefined): boolean {
   if (!url) return false;
-  if (BUILTIN_MEME_URLS.has(url)) return true;
+  const path = url.split("?", 1)[0]!;
+  if (BUILTIN_MEME_PATHS.has(path)) return true;
   try {
-    return BUILTIN_MEME_URLS.has(new URL(url, "https://alook.local").pathname);
+    return BUILTIN_MEME_PATHS.has(new URL(url, "https://alook.local").pathname);
   } catch {
     return false;
   }
@@ -133,7 +172,7 @@ export const AttachBuiltinMemeBodySchema = z.strictObject({
   builtinMemeSlug: z.string().trim().min(1).max(64),
 });
 
-const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;
+export const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const JPEG_SOF_MARKERS = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,

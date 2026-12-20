@@ -18,8 +18,8 @@ const CUSTOM_STICKER_PNG = Buffer.from(
   "base64",
 )
 
-const BUILTIN_STICKER_GIF = Buffer.from(
-  "R0lGODlhQABAAIAAAExpcf+ZFSH5BAUAAAAALAAAAABAAEAAAAJFjI+py+0Po5y02ouz3rz7D4biSJbmiabqyrbuC8fyTNf2jef6zvf+DwwKh8Si8YhMKpfMpvMJjUqn1Kr1is1qt9yuN1AAADs=",
+const BUILTIN_STICKER_WEBP = Buffer.from(
+  "UklGRiQAAABXRUJQVlA4TBcAAAAvP8APAAfQxcoXpv8BICH8f69F9D/1AwA=",
   "base64",
 )
 
@@ -83,8 +83,8 @@ async function ensureBuiltinMemesSeededInLocalR2(): Promise<void> {
 
   const wrangler = resolveE2EWranglerRuntime()
   const tempDir = mkdtempSync(join(tmpdir(), "alook-builtin-memes-"))
-  const gifPath = join(tempDir, "builtin-sticker.gif")
-  writeFileSync(gifPath, BUILTIN_STICKER_GIF)
+  const webpPath = join(tempDir, "builtin-sticker.webp")
+  writeFileSync(webpPath, BUILTIN_STICKER_WEBP)
   try {
     for (const meme of missing) {
       execFileSync(
@@ -99,7 +99,7 @@ async function ensureBuiltinMemesSeededInLocalR2(): Promise<void> {
           "--persist-to",
           STATE_DIR,
           "--file",
-          gifPath,
+          webpPath,
           "--content-type",
           meme.contentType,
         ],

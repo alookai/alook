@@ -358,10 +358,63 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
   })
 
-  it("attaches a built-in meme via JSON { builtinMemeSlug } with zero R2 put, enforces validation/access, and never deletes builtin-memes/* R2 keys", async () => {
+  it("attaches a built-in meme via JSON { builtinMemeSlug } preferring .webp with .gif fallback, zero R2 put, and never deletes builtin-memes/* R2 keys", async () => {
     mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     mockCreateAttachment.mockResolvedValueOnce({
       id: "att_builtin_1",
+      uploaderId: "human_1",
+      r2Key: "builtin-memes/alook-cooking.webp",
+      thumbnailR2Key: null,
+      filename: "alook-cooking.webp",
+      contentType: "image/webp",
+      size: 132574,
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+
+    const env = makeEnv()
+    const r2Put = env.COMMUNITY_MEDIA!.put as ReturnType<typeof vi.fn>
+    const r2Head = env.COMMUNITY_MEDIA!.head as ReturnType<typeof vi.fn>
+    const r2Delete = env.COMMUNITY_MEDIA!.delete as ReturnType<typeof vi.fn>
+    r2Head.mockResolvedValueOnce({ size: 132574, httpEtag: '"etag-builtin-webp"' })
+
+    const okRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      body: { builtinMemeSlug: "alook-cooking" },
+      env,
+    })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({
+      id: "att_builtin_1",
+      filename: "alook-cooking.webp",
+      contentType: "image/webp",
+      size: 132574,
+      hasThumbnail: false,
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+    })
+    expect(r2Head).toHaveBeenCalledWith("builtin-memes/alook-cooking.webp")
+    expect(r2Put).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        uploaderId: "human_1",
+        r2Key: "builtin-memes/alook-cooking.webp",
+        thumbnailR2Key: null,
+        filename: "alook-cooking.webp",
+        contentType: "image/webp",
+        size: 132574,
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      }),
+    )
+
+    // Graceful fallback to legacy .gif when .webp has not yet been uploaded to R2.
+    mockCreateAttachment.mockResolvedValueOnce({
+      id: "att_builtin_gif",
       uploaderId: "human_1",
       r2Key: "builtin-memes/alook-cooking.gif",
       thumbnailR2Key: null,
@@ -373,20 +426,14 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       displayMode: "sticker",
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-
-    const env = makeEnv()
-    const r2Put = env.COMMUNITY_MEDIA!.put as ReturnType<typeof vi.fn>
-    const r2Head = env.COMMUNITY_MEDIA!.head as ReturnType<typeof vi.fn>
-    const r2Delete = env.COMMUNITY_MEDIA!.delete as ReturnType<typeof vi.fn>
-    r2Head.mockResolvedValueOnce({ size: 419646, httpEtag: '"etag-builtin"' })
-
-    const okRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+    r2Head.mockResolvedValueOnce(null).mockResolvedValueOnce({ size: 419646, httpEtag: '"etag-builtin-gif"' })
+    const fallbackRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
       body: { builtinMemeSlug: "alook-cooking" },
       env,
     })
-    expect(okRes.status).toBe(200)
-    await expect(okRes.json()).resolves.toEqual({
-      id: "att_builtin_1",
+    expect(fallbackRes.status).toBe(200)
+    await expect(fallbackRes.json()).resolves.toEqual({
+      id: "att_builtin_gif",
       filename: "alook-cooking.gif",
       contentType: "image/gif",
       size: 419646,
@@ -395,22 +442,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       height: 320,
       displayMode: "sticker",
     })
-    expect(r2Head).toHaveBeenCalledWith("builtin-memes/alook-cooking.gif")
-    expect(r2Put).not.toHaveBeenCalled()
-    expect(mockCreateAttachment).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        uploaderId: "human_1",
-        r2Key: "builtin-memes/alook-cooking.gif",
-        thumbnailR2Key: null,
-        filename: "alook-cooking.gif",
-        contentType: "image/gif",
-        size: 419646,
-        width: 320,
-        height: 320,
-        displayMode: "sticker",
-      }),
-    )
+    expect(r2Head).toHaveBeenLastCalledWith("builtin-memes/alook-cooking.gif")
 
     const invalidSlugRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
       body: { builtinMemeSlug: "not-a-builtin" },
@@ -425,7 +457,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(invalidJsonRes.status).toBe(400)
 
-    r2Head.mockResolvedValueOnce(null)
+    r2Head.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     const missingStorageRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
       body: { builtinMemeSlug: "alook-cooking" },
       env,
@@ -448,8 +480,9 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(forbiddenRes.status).toBe(403)
 
-    // Deleting/cleaning media keys never deletes or enqueues shared builtin-memes/* objects.
+    // Deleting/cleaning media keys never deletes or enqueues shared builtin-memes/* objects (.webp or .gif).
     await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA!, [
+      "builtin-memes/alook-cooking.webp",
       "builtin-memes/alook-cooking.gif",
       "attachments/sha256/abc",
     ])
@@ -460,7 +493,10 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       {} as never,
       env.COMMUNITY_MEDIA!,
       undefined,
-      { keys: ["builtin-memes/alook-cooking.gif"], warning: { event: "test", fields: {} } },
+      {
+        keys: ["builtin-memes/alook-cooking.webp", "builtin-memes/alook-cooking.gif"],
+        warning: { event: "test", fields: {} },
+      },
     )
     expect(r2Delete).not.toHaveBeenCalled()
   })

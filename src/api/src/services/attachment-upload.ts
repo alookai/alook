@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import {
   AttachBuiltinMemeBodySchema,
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  builtinMemeLegacyR2Key,
   builtinMemeR2Key,
   COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   createLogger,
@@ -336,16 +337,23 @@ async function attachBuiltinMeme(
   if (!parsed.success) return Response.json({ error: "invalid builtin meme payload" }, { status: 400 })
   const builtin = findBuiltinMemeBySlug(parsed.data.builtinMemeSlug)
   if (!builtin) return Response.json({ error: "builtin meme not found" }, { status: 400 })
-  const r2Key = builtinMemeR2Key(builtin.slug)
-  const stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  let r2Key = builtinMemeR2Key(builtin.slug)
+  let contentType: string = builtin.contentType
+  let filename = `${builtin.slug}.webp`
+  let stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  if (!stored) {
+    r2Key = builtinMemeLegacyR2Key(builtin.slug)
+    contentType = "image/gif"
+    filename = `${builtin.slug}.gif`
+    stored = await withR2Retry(() => bucket.head(r2Key), { op: "head", retryNetworkLoss: true })
+  }
   if (!stored) return Response.json({ error: "builtin meme storage unavailable" }, { status: 502 })
-  const filename = `${builtin.slug}.gif`
   const row = await queries.communityAttachment.createAttachment(db, {
     uploaderId,
     r2Key,
     thumbnailR2Key: null,
     filename,
-    contentType: builtin.contentType,
+    contentType,
     size: stored.size,
     width: builtin.width,
     height: builtin.height,
@@ -354,7 +362,7 @@ async function attachBuiltinMeme(
   return Response.json({
     id: row.id,
     filename: row.filename,
-    contentType: builtin.contentType,
+    contentType,
     size: stored.size,
     hasThumbnail: false,
     width: builtin.width,
@@ -563,13 +571,16 @@ export async function collectAttachmentToUserMeme(input: {
   const bytes = await readBoundedR2Bytes(sourceObj, MAX_MEME_SIZE_BYTES)
   if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
 
+  const dropJpegThumbnail = sniffStickerImage(bytes)?.contentType === "image/png"
   const loadThumbnail = source.thumbnailR2Key
     ? async (): Promise<MemeThumbnailPayload | undefined> => {
         try {
           const obj = await withR2Retry(() => input.bucket.get(source.thumbnailR2Key!), { op: "get", retryNetworkLoss: true })
           const thumbBytes = obj ? await readBoundedR2Bytes(obj, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) : null
           const validated = thumbBytes ? validateMemeThumbnailBytes(thumbBytes) : null
-          return validated?.ok ? { bytes: thumbBytes!, contentType: validated.contentType } : undefined
+          if (!validated?.ok) return undefined
+          if (dropJpegThumbnail && validated.contentType === "image/jpeg") return undefined
+          return { bytes: thumbBytes!, contentType: validated.contentType }
         } catch (err) {
           log.warn("meme_collect_thumbnail_copy_skipped", {
             userId: input.userId,

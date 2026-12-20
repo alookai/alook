@@ -1,4 +1,11 @@
-import { BUILTIN_MEME_SLUGS, CollectMemeBodySchema, createLogger, MAX_USER_MEMES } from "@alook/shared"
+import {
+  builtinMemeLegacyR2Key,
+  builtinMemeR2Key,
+  CollectMemeBodySchema,
+  createLogger,
+  findBuiltinMemeBySlug,
+  MAX_USER_MEMES,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
@@ -23,23 +30,33 @@ function internalError(c: Context<AppEnv>, event: string, fields: Record<string,
 
 export const memesRoutes = new Hono<AppEnv>()
   .get("/builtin/:slug", async (c) => {
-    const slug = c.req.param("slug")
-    if (!BUILTIN_MEME_SLUGS.has(slug)) return c.json({ error: "builtin meme not found" }, 404)
+    const builtin = findBuiltinMemeBySlug(c.req.param("slug"))
+    if (!builtin) return c.json({ error: "builtin meme not found" }, 404)
     try {
-      const res = await getConditionalMediaResponse(
+      let contentType = "image/webp"
+      let res = await getConditionalMediaResponse(
         c.env.COMMUNITY_MEDIA,
-        `builtin-memes/${slug}.gif`,
+        builtinMemeR2Key(builtin.slug),
         c.req.raw,
-        { cacheControl: "public, max-age=31536000, immutable", defaultContentType: "image/gif" },
+        { cacheControl: "public, max-age=31536000, immutable", defaultContentType: contentType },
       )
+      if (!res) {
+        contentType = "image/gif"
+        res = await getConditionalMediaResponse(
+          c.env.COMMUNITY_MEDIA,
+          builtinMemeLegacyR2Key(builtin.slug),
+          c.req.raw,
+          { cacheControl: "public, max-age=60", defaultContentType: contentType },
+        )
+      }
       if (!res) return c.json({ error: "builtin meme not found" }, 404)
-      res.headers.set("Content-Type", "image/gif")
+      res.headers.set("Content-Type", contentType)
       res.headers.set("Content-Disposition", "inline")
       res.headers.set("Content-Security-Policy", "sandbox; default-src 'none'")
       res.headers.set("X-Content-Type-Options", "nosniff")
       return res
     } catch (err) {
-      return internalError(c, "memes_builtin_read_failed", { slug }, err)
+      return internalError(c, "memes_builtin_read_failed", { slug: builtin.slug }, err)
     }
   })
   .get("/", requireHumanAuth(), async (c) => {
