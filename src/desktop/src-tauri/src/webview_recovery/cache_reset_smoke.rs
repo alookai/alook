@@ -126,6 +126,12 @@ fn dispatch_action(handle: &AppHandle, action: &str) {
                 let _ = window.hide();
                 crate::window_lifecycle::record_transition(&owner, true);
             }
+            "show-window" => {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+                crate::window_lifecycle::record_transition(&owner, false);
+            }
             "reload-c" => {
                 if let Ok(url) = url::Url::parse(&super::development_target_url()) {
                     let _ = window.navigate(url);

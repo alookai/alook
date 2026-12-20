@@ -62,6 +62,9 @@ function buildProbeScript(probeId) {
   let controllerVersion = null;
   let controllerScriptURL = null;
   let activeWorkerVersion = null;
+  let installingState = null;
+  let waitingState = null;
+  let activeState = null;
   let hasController = false;
   if ("serviceWorker" in navigator) {
     try {
@@ -72,8 +75,13 @@ function buildProbeScript(probeId) {
       controllerScriptURL = ctrl ? ctrl.scriptURL : null;
       controllerVersion = await askWorker(ctrl);
       const rootReg = await navigator.serviceWorker.getRegistration("/");
-      if (rootReg && rootReg.active) {
-        activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
+      if (rootReg) {
+        installingState = rootReg.installing ? rootReg.installing.state : null;
+        waitingState = rootReg.waiting ? rootReg.waiting.state : null;
+        activeState = rootReg.active ? rootReg.active.state : null;
+        if (rootReg.active) {
+          activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
+        }
       }
     } catch {}
   }
@@ -103,6 +111,9 @@ function buildProbeScript(probeId) {
       controllerVersion,
       controllerScriptURL,
       activeWorkerVersion,
+      installingState,
+      waitingState,
+      activeState,
       hasController,
       regCount,
       cacheKeys,
@@ -176,9 +187,13 @@ function buildClickAppUpdateReloadScript() {
   let reloadBtn = findReload();
   let badgeLabel = null;
   if (!reloadBtn) {
-    const badge = document.querySelector('[data-testid="daemon-update-badge"]');
+    let badge = document.querySelector('[data-testid="daemon-update-badge"]');
+    for (let i = 0; i < 60 && !badge; i += 1) {
+      await new Promise((r) => setTimeout(r, 50));
+      badge = document.querySelector('[data-testid="daemon-update-badge"]');
+    }
     if (!badge) {
-      throw new Error("Missing daemon-update-badge in visible PrevRelease UI");
+      throw new Error("Missing daemon-update-badge in visible PrevRelease UI (href=" + location.href + ")");
     }
     badgeLabel = badge.getAttribute("aria-label") || (badge.textContent || "").trim();
     badge.click();
@@ -363,6 +378,40 @@ function prepareLaunchExecutable(binaryPath, smokeDir, runId) {
   return exePath;
 }
 
+async function waitForWindowsWebViewLockRelease(smokeDir, label) {
+  if (process.platform !== "win32") return;
+  const start = Date.now();
+  const deadline = start + 15_000;
+  const lockPaths = [
+    path.join(smokeDir, "EBWebView", "lockfile"),
+    path.join(smokeDir, "EBWebView", "Default", "LOCK"),
+    path.join(smokeDir, "EBWebView", "Default", "Service Worker", "Database", "LOCK"),
+    path.join(smokeDir, "EBWebView", "Default", "Local Storage", "leveldb", "LOCK"),
+    path.join(smokeDir, "EBWebView", "Default", "Network", "Cookies"),
+  ];
+  while (Date.now() < deadline) {
+    let locked = false;
+    for (const lockPath of lockPaths) {
+      try {
+        const fd = fs.openSync(lockPath, "r+");
+        fs.closeSync(fd);
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          locked = true;
+          break;
+        }
+      }
+    }
+    if (!locked) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      log(`${label}: Windows EBWebView lock released in ${Date.now() - start}ms`);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  log(`warning: ${label}: Windows EBWebView lock still busy after ${Date.now() - start}ms`);
+}
+
 function launchDesktop(binaryPath, smokeDir, runId, port, label) {
   const launchPath = prepareLaunchExecutable(binaryPath, smokeDir, runId);
   log(`launching ${label}: ${launchPath} (port=${port})`);
@@ -395,20 +444,25 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
     exitPromise,
     recentOutput: () => output.trim(),
     async stopGracefully() {
+      let exitResult;
       if (child.exitCode !== null || child.signalCode !== null) {
-        return exitPromise;
+        exitResult = await exitPromise;
+      } else {
+        writeTriggerAtomic(path.join(smokeDir, "trigger-exit"), "1");
+        const result = await Promise.race([
+          exitPromise,
+          new Promise((resolve) => setTimeout(() => resolve(null), EXIT_TIMEOUT_MS)),
+        ]);
+        if (result) {
+          exitResult = result;
+        } else {
+          log(`warning: ${label} did not exit cleanly within ${EXIT_TIMEOUT_MS}ms; terminating child`);
+          child.kill("SIGKILL");
+          exitResult = await exitPromise;
+        }
       }
-      writeTriggerAtomic(path.join(smokeDir, "trigger-exit"), "1");
-      const result = await Promise.race([
-        exitPromise,
-        new Promise((resolve) => setTimeout(() => resolve(null), EXIT_TIMEOUT_MS)),
-      ]);
-      if (result) {
-        return result;
-      }
-      log(`warning: ${label} did not exit cleanly within ${EXIT_TIMEOUT_MS}ms; terminating child`);
-      child.kill("SIGKILL");
-      return exitPromise;
+      await waitForWindowsWebViewLockRelease(smokeDir, label);
+      return exitResult;
     },
   };
 }
@@ -629,6 +683,8 @@ async function main() {
       // Click the real daemon-update-badge -> AppUpdatePanel "Reload" button (reloadForLatestDocument).
       const checkProbe = await probeOnce(run1Dir, bus, activeProcess);
       if (checkProbe.visibilityState === "visible") {
+        await sendAction(run1Dir, "show-window");
+        await new Promise((resolve) => setTimeout(resolve, 300));
         const clickWait = bus.waitReport("action:click-app-update-reload", 10_000);
         await sendEval(run1Dir, buildClickAppUpdateReloadScript());
         const clickReport = await clickWait;
