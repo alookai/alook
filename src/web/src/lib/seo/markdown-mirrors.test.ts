@@ -10,6 +10,7 @@ import { GET as getAgentsMd } from "@/app/agents.md/route";
 import { GET as getIndexMd } from "@/app/index.md/route";
 import { GET as getPricingMd } from "@/app/pricing.md/route";
 import { GET as getSecurityMd } from "@/app/security.md/route";
+import { GET as getChatgptDotsCompareMd } from "@/app/compare/alook-vs-chatgpt-dots.md/route";
 import { GET as getClaudeDuetCompareMd } from "@/app/compare/alook-vs-claude-duet.md/route";
 import { GET as getSlackCompareMd } from "@/app/compare/alook-vs-slack.md/route";
 import { GET as getClaudeAgentMd } from "@/app/agents/claude-code.md/route";
@@ -92,6 +93,9 @@ describe("markdown mirror builders and static-export routes", () => {
     const claudeDuetRes = getClaudeDuetCompareMd();
     expect(claudeDuetRes.status).toBe(200);
     expect(await claudeDuetRes.text()).toContain("# Alook vs Claude Duet");
+    const chatgptDotsRes = getChatgptDotsCompareMd();
+    expect(chatgptDotsRes.status).toBe(200);
+    expect(await chatgptDotsRes.text()).toContain("# Alook vs ChatGPT Dots");
     expect(createCompareMarkdownResponse("unknown").status).toBe(404);
 
     for (const agent of AGENT_RUNTIME_PAGES) {

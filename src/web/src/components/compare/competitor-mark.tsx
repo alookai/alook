@@ -1,5 +1,5 @@
 import { Box, Globe, Hash, Link2, MessageSquare, Network, Terminal } from "@/components/icons/lucide"
-import { ProviderLogo } from "@/components/brand/provider-logo"
+import { OpenAILogo, ProviderLogo } from "@/components/brand/provider-logo"
 import type { ComparisonPage } from "@/lib/compare"
 
 export function CompetitorMark({
@@ -31,6 +31,8 @@ export function CompetitorMark({
     case "claude-cowork":
     case "claude-duet":
       return <ProviderLogo provider="claude" className={className} />
+    case "chatgpt-dots":
+      return <OpenAILogo className={className} aria-hidden="true" />
     default:
       return <Box className={className} aria-hidden="true" />
   }
