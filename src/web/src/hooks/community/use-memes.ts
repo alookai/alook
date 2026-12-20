@@ -53,7 +53,7 @@ function collectWarmMemeUrls(memes: readonly CommunityMemeResource[] | undefined
   const urls: string[] = []
   for (const meme of memes ?? []) {
     if (urls.length >= EAGER_WARM_MEME_LIMIT) break
-    urls.push(meme.thumbnailUrl ?? meme.url)
+    urls.push(meme.contentType.toLowerCase() === "image/png" ? meme.url : (meme.thumbnailUrl ?? meme.url))
   }
   for (const builtin of BUILTIN_MEMES) {
     if (urls.length >= EAGER_WARM_MEME_LIMIT) break

@@ -290,18 +290,18 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
       ])
     }
 
-    // Static personal sticker with hasThumbnail preserves thumbnailUrl across uploadSettled without full-res fetch.
+    // Static JPEG personal sticker with hasThumbnail preserves thumbnailUrl across uploadSettled without full-res fetch.
     let staticNonce: string | undefined
     act(() => {
       staticNonce = acceptMessageIntent(runtime, scope, {
         content: "",
         author: { id: "u_1", name: "Alli", avatar: "A" },
         attachments: [{
-          file: new File([], "sticker.png", { type: "image/png" }),
-          previewObjectUrl: "/api/community/channels/memes/attachments/att_png_1/thumbnail",
+          file: new File([], "sticker.jpg", { type: "image/jpeg" }),
+          previewObjectUrl: "/api/community/channels/memes/attachments/att_jpg_1/thumbnail",
           width: 1024,
           height: 1024,
-          existingAttachmentId: "att_png_1",
+          existingAttachmentId: "att_jpg_1",
           hasThumbnail: true,
           displayMode: "sticker",
         }],
@@ -319,9 +319,9 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     const settledStatic = runtime.messageStream.actions.getRetryPayload(scope, staticNonce!)
     expect(settledStatic?.message.attachments).toEqual([
       expect.objectContaining({
-        id: "att_png_1",
-        url: "/api/community/channels/memes/attachments/att_png_1",
-        thumbnailUrl: "/api/community/channels/memes/attachments/att_png_1/thumbnail",
+        id: "att_jpg_1",
+        url: "/api/community/channels/memes/attachments/att_jpg_1",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_jpg_1/thumbnail",
         displayMode: "sticker",
       }),
     ])
@@ -760,22 +760,36 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     await waitFor(() => expect(screen.queryByTestId(tid.memesPopover)).toBeNull())
   })
 
-  it("keeps static PNG personal memes on thumbnailUrl on hover and pointer-down without warming full-res url", async () => {
-    const staticPngMeme: CommunityMemeResource = {
-      id: "meme_png_big",
-      attachmentId: "att_png_big",
-      sourceHash: "hash_png_big",
-      contentType: "image/png",
+  it("keeps static JPEG personal memes on thumbnailUrl without warming full-res url and keeps PNG memes on full url for alpha safety", async () => {
+    const staticJpegMeme: CommunityMemeResource = {
+      id: "meme_jpg_big",
+      attachmentId: "att_jpg_big",
+      sourceHash: "hash_jpg_big",
+      contentType: "image/jpeg",
       size: 1_050_000,
       width: 1024,
       height: 1024,
-      url: "https://cdn.alook.test/bruce-raw-face-v6.png",
-      thumbnailUrl: "https://cdn.alook.test/bruce-raw-face-v6-thumb.jpg",
+      url: "https://cdn.alook.test/photo-sticker.jpg",
+      thumbnailUrl: "https://cdn.alook.test/photo-sticker-thumb.jpg",
       displayMode: "sticker",
       lastUsedAt: 1765792900000,
       createdAt: 1765706400000,
     }
-    mocks.apiFetch.mockResolvedValue({ memes: [staticPngMeme] })
+    const staticPngMeme: CommunityMemeResource = {
+      id: "meme_png_alpha",
+      attachmentId: "att_png_alpha",
+      sourceHash: "hash_png_alpha",
+      contentType: "image/png",
+      size: 512_000,
+      width: 512,
+      height: 512,
+      url: "https://cdn.alook.test/cutout.png",
+      thumbnailUrl: "https://cdn.alook.test/cutout-legacy-thumb.jpg",
+      displayMode: "sticker",
+      lastUsedAt: 1765792800000,
+      createdAt: 1765706300000,
+    }
+    mocks.apiFetch.mockResolvedValue({ memes: [staticJpegMeme, staticPngMeme] })
 
     const warmedSrcs: string[] = []
     class SpyImage {
@@ -791,15 +805,18 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
     )
 
-    const tile = await view.findByTestId(tid.memeTile("meme_png_big"))
-    const img = tile.querySelector("img")!
-    expect(img.getAttribute("src")).toBe(staticPngMeme.thumbnailUrl)
-    expect(tile.parentElement?.querySelector('[data-slot="meme-gif-badge"]')).toBeNull()
+    const jpgTile = await view.findByTestId(tid.memeTile("meme_jpg_big"))
+    const jpgImg = jpgTile.querySelector("img")!
+    expect(jpgImg.getAttribute("src")).toBe(staticJpegMeme.thumbnailUrl)
+    expect(jpgTile.parentElement?.querySelector('[data-slot="meme-gif-badge"]')).toBeNull()
+
+    const pngTile = view.getByTestId(tid.memeTile("meme_png_alpha"))
+    expect(pngTile.querySelector("img")!.getAttribute("src")).toBe(staticPngMeme.url)
 
     warmedSrcs.length = 0
-    fireEvent.pointerEnter(tile.parentElement!)
-    expect(img.getAttribute("src")).toBe(staticPngMeme.thumbnailUrl)
-    fireEvent.pointerDown(tile)
-    expect(warmedSrcs).not.toContain(staticPngMeme.url)
+    fireEvent.pointerEnter(jpgTile.parentElement!)
+    expect(jpgImg.getAttribute("src")).toBe(staticJpegMeme.thumbnailUrl)
+    fireEvent.pointerDown(jpgTile)
+    expect(warmedSrcs).not.toContain(staticJpegMeme.url)
   })
 })

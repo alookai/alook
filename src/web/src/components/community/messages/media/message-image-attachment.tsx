@@ -3,7 +3,7 @@
 import { toast } from "sonner"
 import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
-import { isAnimatedMeme, useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
+import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -33,8 +33,8 @@ export function MessageImageAttachment({
   const saveMeme = useSaveAttachmentToMemes(attachment.id, attachment.url)
 
   const isSticker = attachment.displayMode === "sticker"
-  const mime = attachment.contentType?.toLowerCase() ?? ""
-  const src = (mime === "image/gif" || (isSticker && (!mime || isAnimatedMeme(attachment))))
+  const mime = attachment.contentType?.toLowerCase()
+  const src = (isSticker ? mime !== "image/jpeg" : mime === "image/gif")
     ? attachment.url
     : (attachment.thumbnailUrl ?? attachment.url)
   const handleActivate = !isSticker && onOpen

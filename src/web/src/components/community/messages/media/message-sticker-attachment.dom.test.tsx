@@ -154,7 +154,7 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(view.getByTestId("gif-auto").getAttribute("src")).toBe("https://cdn.alook.test/party.gif")
   })
 
-  it("renders static PNG/JPEG stickers via thumbnailUrl while keeping GIF and animated WebP stickers on full url", () => {
+  it("renders static JPEG stickers via thumbnailUrl while keeping PNG (alpha-safe), GIF, and animated WebP stickers on full url", () => {
     const staticPngSticker: Extract<Attachment, { kind: "image" }> = {
       id: "att_static_png",
       kind: "image",
@@ -177,12 +177,12 @@ describe("Frameless sticker attachments and 1-click Save", () => {
       height: 800,
       displayMode: "sticker",
     }
-    const staticPngNoThumb: Extract<Attachment, { kind: "image" }> = {
-      id: "att_static_png_small",
+    const staticJpegNoThumb: Extract<Attachment, { kind: "image" }> = {
+      id: "att_static_jpg_small",
       kind: "image",
-      name: "small.png",
-      url: "https://cdn.alook.test/small.png",
-      contentType: "image/png",
+      name: "small.jpg",
+      url: "https://cdn.alook.test/small.jpg",
+      contentType: "image/jpeg",
       width: 128,
       height: 128,
       displayMode: "sticker",
@@ -203,15 +203,15 @@ describe("Frameless sticker attachments and 1-click Save", () => {
       createElement("div", null,
         createElement(MessageImageAttachment, { attachment: staticPngSticker, testId: "static-png-sticker" }),
         createElement(MessageImageAttachment, { attachment: staticJpegSticker, testId: "static-jpg-sticker" }),
-        createElement(MessageImageAttachment, { attachment: staticPngNoThumb, testId: "static-png-no-thumb" }),
+        createElement(MessageImageAttachment, { attachment: staticJpegNoThumb, testId: "static-jpg-no-thumb" }),
         createElement(MessageImageAttachment, { attachment: animatedWebpSticker, testId: "anim-webp-sticker" }),
         createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "anim-gif-sticker" }),
       ),
     )
 
-    expect(view.getByTestId("static-png-sticker").getAttribute("src")).toBe("https://cdn.alook.test/bruce-raw-face-v6-thumb.jpg")
     expect(view.getByTestId("static-jpg-sticker").getAttribute("src")).toBe("https://cdn.alook.test/photo-sticker-thumb.jpg")
-    expect(view.getByTestId("static-png-no-thumb").getAttribute("src")).toBe("https://cdn.alook.test/small.png")
+    expect(view.getByTestId("static-jpg-no-thumb").getAttribute("src")).toBe("https://cdn.alook.test/small.jpg")
+    expect(view.getByTestId("static-png-sticker").getAttribute("src")).toBe("https://cdn.alook.test/bruce-raw-face-v6.png")
     expect(view.getByTestId("anim-webp-sticker").getAttribute("src")).toBe("https://cdn.alook.test/dance.webp")
     expect(view.getByTestId("anim-gif-sticker").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
   })

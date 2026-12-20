@@ -133,7 +133,8 @@ export function findBuiltinMemeByR2Key(r2Key: string | null | undefined): Builti
 
 export function isBuiltinMemeUrl(url: string | null | undefined): boolean {
   if (!url) return false;
-  if (BUILTIN_MEME_PATHS.has(url)) return true;
+  const path = url.split("?", 1)[0]!;
+  if (BUILTIN_MEME_PATHS.has(path)) return true;
   try {
     return BUILTIN_MEME_PATHS.has(new URL(url, "https://alook.local").pathname);
   } catch {
@@ -171,7 +172,7 @@ export const AttachBuiltinMemeBodySchema = z.strictObject({
   builtinMemeSlug: z.string().trim().min(1).max(64),
 });
 
-const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;
+export const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const JPEG_SOF_MARKERS = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,

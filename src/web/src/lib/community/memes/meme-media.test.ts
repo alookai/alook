@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { MAX_MEME_SIZE_BYTES } from "@alook/shared"
+import { MAX_MEME_SIZE_BYTES, MAX_STICKER_IMAGE_DIMENSION_PX } from "@alook/shared"
 import { fitMemeDimensions, isAnimatedWebpBytes, prepareMemeUpload } from "./meme-media"
 
 function makeWebpHeader({ animated }: { animated: boolean }): Uint8Array {
@@ -80,6 +80,27 @@ describe("meme-media", () => {
     expect(prepared.file).toBe(smallPng)
     expect(prepared.width).toBe(800)
     expect(prepared.height).toBe(800)
+  })
+
+  it("still resizes <= 2 MiB images exceeding MAX_STICKER_IMAGE_DIMENSION_PX even if encoded output is larger", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({
+      width: MAX_STICKER_IMAGE_DIMENSION_PX + 100,
+      height: 1000,
+      close: vi.fn(),
+    })))
+    const largerWebp = new Blob([new Uint8Array(800)], { type: "image/webp" })
+    class FakeOffscreenCanvas {
+      getContext() { return { drawImage: vi.fn(), clearRect: vi.fn() } }
+      convertToBlob() { return Promise.resolve(largerWebp) }
+    }
+    vi.stubGlobal("OffscreenCanvas", FakeOffscreenCanvas)
+
+    const hugeEdgePng = makeFileWithBytes(new Uint8Array(200), "banner.png", "image/png")
+    const prepared = await prepareMemeUpload(hugeEdgePng)
+    expect(prepared.file.type).toBe("image/webp")
+    expect(prepared.file.name).toBe("banner.webp")
+    expect(prepared.width).toBe(512)
+    expect(prepared.height).toBeLessThanOrEqual(512)
   })
 
   it("skips re-encoding animated WebP and extracts a static first-frame thumbnail", async () => {

@@ -133,7 +133,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                     className="flex size-full cursor-pointer items-center justify-center overflow-hidden rounded-lg p-1.5 transition-colors hover:bg-accent/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                   >
                     <img
-                      src={playAnimated ? meme.url : (meme.thumbnailUrl ?? meme.url)}
+                      src={playAnimated || meme.contentType.toLowerCase() === "image/png" ? meme.url : (meme.thumbnailUrl ?? meme.url)}
                       alt="Sticker" width={meme.width ?? undefined} height={meme.height ?? undefined}
                       loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} className="max-h-full max-w-full object-contain select-none"
                     />

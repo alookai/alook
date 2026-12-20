@@ -98,8 +98,8 @@ function makeAnimatedWebp(width = 160, height = 120): Uint8Array {
   return bytes
 }
 
-function makePng(width = 64, height = 64): Uint8Array {
-  const bytes = new Uint8Array(24)
+function makePng(width = 64, height = 64, colorType = 6): Uint8Array {
+  const bytes = new Uint8Array(26)
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
   bytes.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8)
   bytes[16] = (width >>> 24) & 0xff
@@ -110,7 +110,22 @@ function makePng(width = 64, height = 64): Uint8Array {
   bytes[21] = (height >>> 16) & 0xff
   bytes[22] = (height >>> 8) & 0xff
   bytes[23] = height & 0xff
+  bytes[24] = 8 // bit depth
+  bytes[25] = colorType
   return bytes
+}
+
+function makeJpeg(width = 64, height = 64): Uint8Array {
+  return new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >>> 8) & 0xff, height & 0xff,
+    (width >>> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    0x00,
+    0xff, 0xd9,
+  ])
 }
 
 function makeEnv(): ApiEnv {
@@ -281,6 +296,73 @@ describe("community/memes routes", () => {
     expect(mockR2Put).toHaveBeenCalledTimes(2)
     expect(mockR2Put.mock.calls[0]![0]).toMatch(/^attachments\/sha256\/[0-9a-f]{64}$/)
     expect(mockR2Put.mock.calls[1]![0]).toMatch(/^attachment-thumbnails\/sha256\/[0-9a-f]{64}$/)
+  })
+
+  it("drops JPEG thumbnail when collecting alpha-capable PNG while preserving JPEG thumbnail for opaque RGB PNG and JPEG", async () => {
+    const jpegThumb = makeJpeg(64, 64)
+    const runCollect = async (id: string, bytes: Uint8Array, filename: string, contentType: string) => {
+      mockGetReadableAttachmentById.mockResolvedValueOnce({
+        id,
+        uploaderId: "other_user",
+        r2Key: `attachments/sha256/${id}`,
+        thumbnailR2Key: `attachment-thumbnails/sha256/${id}-thumb`,
+        filename,
+        contentType,
+        size: bytes.byteLength,
+        width: 512,
+        height: 512,
+        displayMode: null,
+      })
+      mockR2Get
+        .mockResolvedValueOnce({ size: bytes.byteLength, body: new Response(bytes).body })
+        .mockResolvedValueOnce({ size: jpegThumb.byteLength, body: new Response(jpegThumb).body })
+      mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+      mockCountUserMemes.mockResolvedValueOnce(1)
+      mockCreateUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
+        kind: "created",
+        row: {
+          id: `meme_${id}`,
+          ownerUserId: input.ownerUserId,
+          attachmentId: `att_${id}`,
+          sourceHash: input.sourceHash,
+          tag: "",
+          lastUsedAt: null,
+          createdAt: 5_000,
+          r2Key: input.r2Key,
+          thumbnailR2Key: input.thumbnailR2Key,
+          filename: input.filename,
+          contentType: input.contentType,
+          size: input.size,
+          width: input.width,
+          height: input.height,
+          displayMode: "sticker",
+        },
+      }))
+      const { ctx } = makeCtx()
+      const res = await app.fetch(
+        new Request("https://alook.ai/api/community/memes", {
+          method: "POST",
+          headers: baseHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({ sourceAttachmentId: id }),
+        }),
+        makeEnv(),
+        ctx,
+      )
+      expect(res.status).toBe(201)
+      return (await res.json()) as { meme: { thumbnailUrl: string | null } }
+    }
+
+    // RGBA PNG (colorType=6): drop JPEG thumbnail so transparent cutout never renders with black box.
+    const rgbaRes = await runCollect("rgba_png", makePng(512, 512, 6), "cutout.png", "image/png")
+    expect(rgbaRes.meme.thumbnailUrl).toBeNull()
+
+    // Opaque RGB PNG (colorType=2): keep JPEG thumbnail.
+    const rgbRes = await runCollect("rgb_png", makePng(512, 512, 2), "opaque.png", "image/png")
+    expect(rgbRes.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_rgb_png/thumbnail")
+
+    // Static JPEG: keep JPEG thumbnail.
+    const jpgRes = await runCollect("static_jpg", makeJpeg(512, 512), "photo.jpg", "image/jpeg")
+    expect(jpgRes.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_static_jpg/thumbnail")
   })
 
   it("uploads a meme via multipart/form-data and rejects spoofed SVG or >2MiB payloads", async () => {
@@ -585,6 +667,22 @@ describe("community/memes routes", () => {
     expect(notMod.status).toBe(304)
     expect(notMod.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(notMod.headers.get("vary")).toBeNull()
+
+    // Revalidating with an old legacy .gif ETag once .webp exists in R2 returns 200 image/webp (not 304).
+    mockR2Get.mockResolvedValueOnce({
+      body: new Response(webp).body,
+      httpEtag: '"etag-cooking-webp"',
+      httpMetadata: { contentType: "image/webp" },
+    })
+    const upgradedRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
+      { method: "GET", headers: { "if-none-match": '"etag-cooking-gif"' } },
+      makeEnv(),
+    )
+    expect(upgradedRes.status).toBe(200)
+    expect(upgradedRes.headers.get("content-type")).toBe("image/webp")
+    expect(upgradedRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(upgradedRes.headers.get("etag")).toBe('"etag-cooking-webp"')
 
     // Fallback: when .webp is not yet uploaded to R2, serve legacy .gif with short 60s cache (never immutable)
     const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])

@@ -551,6 +551,11 @@ async function persistOwnedMeme(input: {
     : { ok: false, status: 409, error: `meme limit reached (max ${MAX_USER_MEMES})` }
 }
 
+function pngMayHaveAlpha(bytes: Uint8Array): boolean {
+  const colorType = bytes.length >= 26 ? bytes[25] : undefined
+  return colorType === 3 || colorType === 4 || colorType === 6
+}
+
 export async function collectAttachmentToUserMeme(input: {
   db: Database
   bucket: R2Bucket
@@ -571,13 +576,16 @@ export async function collectAttachmentToUserMeme(input: {
   const bytes = await readBoundedR2Bytes(sourceObj, MAX_MEME_SIZE_BYTES)
   if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
 
+  const dropJpegThumbnail = sniffStickerImage(bytes)?.contentType === "image/png" && pngMayHaveAlpha(bytes)
   const loadThumbnail = source.thumbnailR2Key
     ? async (): Promise<MemeThumbnailPayload | undefined> => {
         try {
           const obj = await withR2Retry(() => input.bucket.get(source.thumbnailR2Key!), { op: "get", retryNetworkLoss: true })
           const thumbBytes = obj ? await readBoundedR2Bytes(obj, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) : null
           const validated = thumbBytes ? validateMemeThumbnailBytes(thumbBytes) : null
-          return validated?.ok ? { bytes: thumbBytes!, contentType: validated.contentType } : undefined
+          if (!validated?.ok) return undefined
+          if (dropJpegThumbnail && validated.contentType === "image/jpeg") return undefined
+          return { bytes: thumbBytes!, contentType: validated.contentType }
         } catch (err) {
           log.warn("meme_collect_thumbnail_copy_skipped", {
             userId: input.userId,

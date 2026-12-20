@@ -15,7 +15,6 @@ import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
-import { isAnimatedMeme } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { schedulePostFrame } from "@/lib/post-frame"
 import { tid } from "@/lib/community/testids"
@@ -713,7 +712,7 @@ export function useComposerController(
     const ext = meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"
     const stickerAttachment: SendAttachment = {
       file: new File([], isPersonal ? `sticker.${ext}` : `${meme.slug}.${ext}`, { type: meme.contentType }),
-      previewObjectUrl: isPersonal && !isAnimatedMeme(meme) ? (meme.thumbnailUrl ?? meme.url) : meme.url,
+      previewObjectUrl: isPersonal && meme.contentType.toLowerCase() === "image/jpeg" ? (meme.thumbnailUrl ?? meme.url) : meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
       ...(isPersonal

@@ -260,6 +260,12 @@ export async function saveFile(blob: Blob, name: string, options: { signal?: Abo
   } catch (error) { return normalizedError(error) }
 }
 
+function reconcileAnimatedImageExtension(name: string, mime: string): string {
+  if (mime === "image/webp" && /\.gif$/i.test(name)) return `${name.slice(0, -4)}.webp`
+  if (mime === "image/gif" && /\.webp$/i.test(name)) return `${name.slice(0, -5)}.gif`
+  return name
+}
+
 export async function downloadUrl(url: string, name: string, options: AttachmentFetchOptions = {}): Promise<FileSaveResult> {
   try {
     const response = await fetchAttachmentResponse(url, options)
@@ -271,7 +277,7 @@ export async function downloadUrl(url: string, name: string, options: Attachment
     if (minSize !== null && minSize > FILE_SAVE_MAX_BYTES) throw new Error("File too large")
     if (!response.body) throw new Error("Missing response body")
     const result = await saveSource({
-      name: fileSaveName(name),
+      name: reconcileAnimatedImageExtension(fileSaveName(name), mime),
       mime,
       exactSize: null,
       minSize,
