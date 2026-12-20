@@ -267,6 +267,11 @@ impl StartupRendezvous {
         self.pending_ios_handoff.store(0, Ordering::Release);
         self.abandoned.store(true, Ordering::Release);
     }
+
+    #[cfg(desktop)]
+    pub(super) fn is_abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
+    }
 }
 
 pub fn register_protocol(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {

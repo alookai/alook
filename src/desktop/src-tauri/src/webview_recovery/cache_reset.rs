@@ -111,6 +111,14 @@ fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
         .unwrap_or(fallback)
 }
 
+fn should_use_reload(current: Option<&Url>, target: &Url) -> bool {
+    current.is_some_and(|url| url == target && target.fragment().is_some())
+}
+
+fn should_proceed_initial_navigation(startup_abandoned: bool, current_url: Option<&Url>) -> bool {
+    !startup_abandoned && current_url.is_some_and(is_bootstrap_url)
+}
+
 fn run_once(done: impl FnOnce() + Send + 'static) -> impl Fn() + Clone + Send + Sync + 'static {
     let slot = Arc::new(Mutex::new(Some(done)));
     move || {
@@ -153,13 +161,24 @@ pub(super) fn run_before_initial_navigation(
         proceed(window.clone());
         return;
     };
+    let Some(guard) = ResetGuard::acquire(&CACHE_RESET_IN_PROGRESS) else {
+        return;
+    };
     let app = window.app_handle().clone();
     let target_window = window.clone();
     clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move || {
         persist_install_stamp(&stamp_path, &stamp);
         let dispatch_window = target_window.clone();
         if app
-            .run_on_main_thread(move || proceed(dispatch_window))
+            .run_on_main_thread(move || {
+                let _guard = guard;
+                if should_proceed_initial_navigation(
+                    STARTUP.is_abandoned(),
+                    dispatch_window.url().ok().as_ref(),
+                ) {
+                    proceed(dispatch_window);
+                }
+            })
             .is_err()
         {
             super::initialization_failure(&target_window);
@@ -195,7 +214,12 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
                 let _guard = guard;
                 STARTUP.abandon();
                 crate::native_command_guard::clear_main_window_taint();
-                if let Err(error) = nav_window.navigate(target) {
+                let result = if should_use_reload(nav_window.url().ok().as_ref(), &target) {
+                    nav_window.reload()
+                } else {
+                    nav_window.navigate(target)
+                };
+                if let Err(error) = result {
                     eprintln!("reset web cache reload failed: {error}");
                 }
             });
@@ -206,7 +230,7 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
 #[cfg(target_os = "windows")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl FnOnce() + Send + 'static,
+    on_done: impl Fn() + Send + Sync + 'static,
 ) -> Result<(), String> {
     use webview2_com::{
         ClearBrowsingDataCompletedHandler,
@@ -226,7 +250,10 @@ fn clear_platform_web_cache(
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS
         | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE
         | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE;
-    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        if let Err(error) = result {
+            eprintln!("windows web cache clear failed: {error}");
+        }
         on_done();
         Ok(())
     }));
@@ -236,7 +263,7 @@ fn clear_platform_web_cache(
 #[cfg(target_os = "macos")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl FnOnce() + Send + 'static,
+    on_done: impl Fn() + Send + Sync + 'static,
 ) -> Result<(), String> {
     use block2::RcBlock;
     use objc2_foundation::{NSDate, NSSet};
@@ -245,7 +272,11 @@ fn clear_platform_web_cache(
         WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeServiceWorkerRegistrations,
     };
 
-    let webview = unsafe { &*platform.inner().cast::<WKWebView>() };
+    let ptr = platform.inner();
+    if ptr.is_null() {
+        return Err("missing WKWebView pointer".to_string());
+    }
+    let webview = unsafe { &*ptr.cast::<WKWebView>() };
     let store = unsafe { webview.configuration().websiteDataStore() };
     let types = unsafe {
         NSSet::from_slice(&[
@@ -255,13 +286,8 @@ fn clear_platform_web_cache(
             WKWebsiteDataTypeServiceWorkerRegistrations,
         ])
     };
-    let epoch = NSDate::dateWithTimeIntervalSince1970(0.0);
-    let callback = Mutex::new(Some(on_done));
-    let handler = RcBlock::new(move || {
-        if let Some(done) = callback.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            done();
-        }
-    });
+    let epoch = NSDate::distantPast();
+    let handler = RcBlock::new(on_done);
     unsafe {
         store.removeDataOfTypes_modifiedSince_completionHandler(&types, &epoch, &handler);
     }
@@ -271,7 +297,7 @@ fn clear_platform_web_cache(
 #[cfg(target_os = "linux")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl FnOnce() + Send + 'static,
+    on_done: impl Fn() + Send + Sync + 'static,
 ) -> Result<(), String> {
     use webkit2gtk::{gio, glib, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
 
@@ -288,7 +314,10 @@ fn clear_platform_web_cache(
         types,
         glib::TimeSpan::from_seconds(0),
         None::<&gio::Cancellable>,
-        move |_result| {
+        move |result| {
+            if let Err(error) = result {
+                eprintln!("linux web cache clear failed: {error}");
+            }
             on_done();
         },
     );
@@ -400,5 +429,40 @@ mod tests {
         clone();
         trigger();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn should_use_reload_handles_same_url_fragments_without_false_positives() {
+        let with_fragment = Url::parse("https://alook.ai/c/me#msg-42").unwrap();
+        let without_fragment = Url::parse("https://alook.ai/c/me").unwrap();
+        let other_with_fragment = Url::parse("https://alook.ai/c/me#msg-99").unwrap();
+
+        assert!(should_use_reload(Some(&with_fragment), &with_fragment));
+        assert!(!should_use_reload(
+            Some(&without_fragment),
+            &without_fragment
+        ));
+        assert!(!should_use_reload(
+            Some(&other_with_fragment),
+            &with_fragment
+        ));
+        assert!(!should_use_reload(None, &with_fragment));
+    }
+
+    #[test]
+    fn should_proceed_initial_navigation_requires_live_bootstrap_document() {
+        let bootstrap = Url::parse("alook-recovery://localhost/bootstrap").unwrap();
+        let network_error =
+            Url::parse("alook-recovery://localhost/network-error#reason=initialization").unwrap();
+        let app_page = Url::parse("https://alook.ai/c").unwrap();
+
+        assert!(should_proceed_initial_navigation(false, Some(&bootstrap)));
+        assert!(!should_proceed_initial_navigation(true, Some(&bootstrap)));
+        assert!(!should_proceed_initial_navigation(
+            false,
+            Some(&network_error)
+        ));
+        assert!(!should_proceed_initial_navigation(false, Some(&app_page)));
+        assert!(!should_proceed_initial_navigation(false, None));
     }
 }

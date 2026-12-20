@@ -791,7 +791,10 @@ fn simulate_failure(handle: &AppHandle) {
     set_update_menu(DEFAULT_UPDATE_LABEL, true);
     handle
         .dialog()
-        .message("Alook couldn’t install the update. Try again from the Alook menu.\n\nSimulated network failure")
+        .message(format!(
+            "{}\n\nSimulated network failure",
+            update_install_failed_message(std::env::consts::OS)
+        ))
         .title("Update Failed")
         .buttons(MessageDialogButtons::OkCustom("Close".into()))
         .show(|_| {});
