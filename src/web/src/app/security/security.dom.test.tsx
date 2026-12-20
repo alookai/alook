@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
 import { buildSecurityMd } from "@/lib/seo/markdown-mirrors"
@@ -34,6 +37,15 @@ describe("SecurityPage", () => {
     expect(visibleText).not.toMatch(/\bcredentials\b/i)
     expect(visibleText).not.toMatch(/\bOS[- ]level sandbox\b/i)
     expect(visibleText).not.toMatch(/Privacy filters/i)
+
+    // Self-host footer wraps cleanly without an orphan middle dot between links
+    const selfHostFooter = container.querySelector(".selfHostFooter")
+    expect(selfHostFooter).not.toBeNull()
+    expect(selfHostFooter?.textContent).not.toContain("·")
+    expect(screen.getByRole("link", { name: "Compare plans" })).toHaveAttribute("href", "/pricing")
+    expect(screen.getByRole("link", { name: "Ask a security question" })).toHaveAttribute("href", "/contact")
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "./security.module.css"), "utf8")
+    expect(css).toMatch(/\.selfHostFooter\s*\{[^}]*gap:\s*4px 16px/)
 
     // Key everyday-user protections and accurate v0.1.101 mechanisms
     expect(screen.getByText(/Home → Privacy/)).toBeInTheDocument()

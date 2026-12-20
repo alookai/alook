@@ -113,11 +113,11 @@ export function ToolAdvancedDisclosure({ label, summary, defaultOpen, children }
   return (
     <details open={defaultOpen} className="group border-t border-border">
       <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-3 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground sm:px-5`}>
-        <span className="text-foreground">{label}</span>
-        <span className="inline-flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-xs text-muted-foreground">{summary}</span>
-          <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+        <span className="flex min-w-0 flex-col gap-0.5 text-left">
+          <span className="text-foreground">{label}</span>
+          <span className="font-mono text-xs wrap-break-word text-muted-foreground">{summary}</span>
         </span>
+        <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
       <div className="flex flex-col gap-3.5 border-t border-border/60 bg-muted/15 px-4 py-3.5 sm:px-5">{children}</div>
     </details>

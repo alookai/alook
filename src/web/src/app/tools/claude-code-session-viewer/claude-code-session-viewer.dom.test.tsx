@@ -66,6 +66,12 @@ describe("ClaudeCodeSessionViewerPage", () => {
     expect(pills.length).toBeGreaterThanOrEqual(3)
     expect(screen.getByTestId("session-timeline").textContent).not.toContain("sk-ant-api03")
 
+    // Inline backtick code renders cleanly as <code> in turn prose (no literal backticks)
+    const timeline = screen.getByTestId("session-timeline")
+    const turnProse = Array.from(timeline.querySelectorAll("p"))
+    expect(turnProse.some((p) => Array.from(p.querySelectorAll("code")).some((c) => c.textContent === "await req.text()"))).toBe(true)
+    for (const p of turnProse) expect(p.textContent).not.toContain("`")
+
     const inspectBridge = screen.getByTestId("session-inspect-bridge")
     expect(inspectBridge.querySelector('a[href="/download"]')).toHaveTextContent("Connect your local agents free on Alook")
     expect(screen.getByTestId("session-quick-export-btn")).toHaveTextContent("Export PR / Handoff")
@@ -74,12 +80,23 @@ describe("ClaudeCodeSessionViewerPage", () => {
       expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
       expect(tablist).not.toHaveClass("flex-wrap")
     }
+    const comparisonTable = container.querySelector("table")
+    expect(comparisonTable).toHaveClass("sm:table-fixed")
     const comparisonRows = container.querySelectorAll("table tbody tr")
     expect(comparisonRows.length).toBeGreaterThanOrEqual(3)
     for (const row of comparisonRows) {
       expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
       expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+      expect(row.querySelectorAll("td")[1]).toHaveClass("sm:wrap-break-word")
     }
+
+    // Viewport-neutral footnote + Alook local privacy hard-block wording (while preserving export redaction copy)
+    const visibleText = container.textContent ?? ""
+    expect(visibleText).toContain("upload area above")
+    expect(visibleText).not.toMatch(/\bleft card above\b/i)
+    expect(SESSION_VIEWER_FAQS[5].answer).toContain("block messages containing sensitive text before they leave your computer")
+    expect(SESSION_VIEWER_FAQS[5].answer).not.toMatch(/\bscrub\b/i)
+    expect(SESSION_VIEWER_FAQS[3].answer).toContain("scrubs Anthropic keys")
 
     for (const faq of SESSION_VIEWER_FAQS) {
       expect(screen.getByText(faq.question)).toBeInTheDocument()
@@ -121,6 +138,39 @@ describe("ClaudeCodeSessionViewerPage", () => {
     expect(items).toHaveLength(4)
     fireEvent.click(screen.getByRole("menuitem", { name: /Clean feature PR session/i }))
     expect(screen.getByTestId("stat-redacted")).toHaveTextContent("0 secrets redacted")
+
+    // Inline backticks format into <code> inside turn text & thinking <p>, stay literal in <pre> tool I/O, and preserve redaction pills
+    const customJsonl = [
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          model: "claude-sonnet-4-6",
+          content: [
+            { type: "thinking", thinking: "Inspect `rawBody` before verifying sk-ant-api03-abcdefghijklmnop1234567890" },
+            { type: "text", text: "Call `await req.text()` with key sk-ant-api03-abcdefghijklmnop1234567890." },
+            { type: "tool_use", id: "tu-1", name: "Bash", input: { command: "echo `uname -a`" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", content: "ok `literal`" }] },
+      }),
+    ].join("\n")
+    fireEvent.change(screen.getByLabelText("Paste or drop a Claude Code / Codex .jsonl file"), {
+      target: { value: customJsonl },
+    })
+    const timeline = screen.getByTestId("session-timeline")
+    const proseCodes = Array.from(timeline.querySelectorAll("p code")).map((n) => n.textContent)
+    expect(proseCodes).toEqual(["await req.text()", "rawBody"])
+    expect(timeline.querySelectorAll('p [data-slot="redacted-pill"]').length).toBe(2)
+    const preBlocks = Array.from(timeline.querySelectorAll("pre"))
+    expect(preBlocks.length).toBe(2)
+    expect(preBlocks[0].querySelector("code")).toBeNull()
+    expect(preBlocks[0].textContent).toContain("`uname -a`")
+    expect(preBlocks[1].querySelector("code")).toBeNull()
+    expect(preBlocks[1].textContent).toContain("`literal`")
   })
 
   it("switches to Export for Team sub-tabs, copies/downloads redacted artifacts, and shows embed snippet", async () => {

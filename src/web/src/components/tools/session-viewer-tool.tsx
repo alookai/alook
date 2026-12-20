@@ -22,9 +22,18 @@ const MODES = [{ id: "inspect", label: "Inspect & Redact" }, { id: "export", lab
 const FILTER_OPTIONS: readonly { id: SessionFilterId; label: string }[] = [{ id: "all", label: "All" }, { id: "prompts", label: "Prompts" }, { id: "tools", label: "Tools" }, { id: "redacted", label: "Redacted" }]
 const EXPORT_TABS = [{ id: "markdown", label: "PR Markdown" }, { id: "html", label: "HTML" }, { id: "handoff", label: "Handoff" }] as const
 
-function RedactedText({ text }: { text: string }) {
+function RedactedText({ text, formatInlineCode = false }: { text: string; formatInlineCode?: boolean }) {
   const segments = useMemo(() => tokenizeRedactedText(text), [text])
-  return <>{segments.map((seg, idx) => seg.redacted ? <span key={`${idx}-${seg.text}`} className="mx-0.5 inline-flex items-center rounded-md border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 font-mono text-xs font-semibold leading-tight text-destructive" data-slot="redacted-pill">{seg.text}</span> : <span key={`${idx}-${seg.text.slice(0, 12)}`}>{seg.text}</span>)}</>
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.redacted) return <span key={`${idx}-${seg.text}`} className="mx-0.5 inline-flex items-center rounded-md border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 font-mono text-xs font-semibold leading-tight text-destructive" data-slot="redacted-pill">{seg.text}</span>
+        const key = `${idx}-${seg.text.slice(0, 12)}`
+        if (!formatInlineCode || !seg.text.includes("`")) return <span key={key}>{seg.text}</span>
+        return <span key={key}>{seg.text.split(/(`[^`\n]+`)/g).map((part, pIdx) => part.length > 2 && part.startsWith("`") && part.endsWith("`") ? <code key={pIdx} className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{part.slice(1, -1)}</code> : part)}</span>
+      })}
+    </>
+  )
 }
 
 function SessionTurnRow({ turn, index }: { turn: SessionTurn; index: number }) {
@@ -41,11 +50,11 @@ function SessionTurnRow({ turn, index }: { turn: SessionTurn; index: number }) {
           {turn.timestamp ? <span className="font-mono text-xs text-muted-foreground">{turn.timestamp.replace("T", " ").replace("Z", " UTC")}</span> : null}
         </div>
       </header>
-      {turn.text ? <p className="m-0 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground"><RedactedText text={turn.text} /></p> : null}
+      {turn.text ? <p className="m-0 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground"><RedactedText text={turn.text} formatInlineCode /></p> : null}
       {turn.thinking.map((thought, idx) => (
         <details key={`${turn.id}-think-${idx}`} className="rounded-lg border border-border bg-muted/40">
           <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-muted-foreground`}><span className="inline-flex items-center gap-1.5"><Brain className="size-3.5" aria-hidden="true" />Thinking</span><ChevronDown className="size-3.5" aria-hidden="true" /></summary>
-          <p className="m-0 border-t border-border px-3 py-2 text-xs leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"><RedactedText text={thought} /></p>
+          <p className="m-0 border-t border-border px-3 py-2 text-xs leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"><RedactedText text={thought} formatInlineCode /></p>
         </details>
       ))}
       {turn.toolCalls.map((call) => (

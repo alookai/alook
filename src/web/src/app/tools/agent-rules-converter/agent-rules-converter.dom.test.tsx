@@ -90,7 +90,11 @@ describe("AgentRulesConverterPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Lint & Auto-Fix" }))
     expect(screen.getByTestId("audit-diagnostics").querySelectorAll("li")).toHaveLength(6)
 
-    // 390px code wrapping, canonical official spec URLs, & 6 visible FAQs + 3 JSON-LD schemas
+    // 390px code wrapping, viewport-neutral FAQ copy, canonical official spec URLs, & 6 visible FAQs + 3 JSON-LD schemas
+    const faqCopy = AGENT_RULES_FAQS.flatMap((f) => [f.question, f.answer]).join("\n")
+    expect(faqCopy).not.toMatch(/\b(left|right)\s+(box|input|pane|tab|card)\b|\btab on the right\b/i)
+    expect(faqCopy).toContain("input editor")
+    expect(faqCopy).toContain("output tab")
     for (const faq of AGENT_RULES_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
     const externalHrefs = Array.from(container.querySelectorAll("a[href^='https://']")).map((a) => a.getAttribute("href"))
     expect(externalHrefs).toContain("https://agents.md/")

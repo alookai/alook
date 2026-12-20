@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@/test/react-dom-harness";
 import { stepGuides, tutorialAgents } from "@/lib/step-guides";
@@ -13,6 +16,10 @@ vi.mock("@blog/components/guides/message-demo", () => ({ MessageDemo: () => <div
 describe("paired tutorial pages", () => {
   it("prerenders all seven routes", () => {
     expect(generateStaticParams()).toEqual(stepGuides.map(({ slug }) => ({ slug })));
+  });
+  it("keeps breathing space between embedded runtime icons and product names in H1", () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../components/guides/guide.module.css"), "utf8");
+    expect(css).toMatch(/\.titleProduct\s*\{[^}]*gap:\s*0\.24em/);
   });
   it.each(stepGuides)("renders $slug with its own content and animation pair", async (guide) => {
     const params = Promise.resolve({ slug: guide.slug });

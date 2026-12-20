@@ -312,7 +312,6 @@ export default function SecurityPage() {
                 <Link href="/pricing" className={styles.inlineLink}>
                   Compare plans
                 </Link>
-                <span aria-hidden="true">·</span>
                 <Link href="/contact" className={styles.inlineLink}>
                   Ask a security question
                 </Link>

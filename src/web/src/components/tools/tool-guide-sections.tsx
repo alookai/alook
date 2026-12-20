@@ -113,17 +113,19 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
           <>
             <GuideBand headingId={comparison.headingId} eyebrow={comparison.eyebrow} heading={comparison.heading} intro={comparison.intro}>
               <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-xs">
-                <table className="block w-full border-collapse text-left text-sm leading-relaxed sm:table">
+                <table className={`block w-full border-collapse text-left text-sm leading-relaxed sm:table ${comparison.monoMiddle ? "sm:table-fixed" : ""}`}>
                   <thead className="hidden sm:table-header-group">
                     <tr className="border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
-                      {comparison.columns.map((col) => <th key={col} scope="col" className="px-4 py-3 font-semibold">{col}</th>)}
+                      {comparison.columns.map((col, idx) => (
+                        <th key={col} scope="col" className={`px-4 py-3 font-semibold ${idx === 0 ? "sm:w-44 lg:w-52" : idx === 1 && comparison.monoMiddle ? "sm:w-64 lg:w-88" : ""}`}>{col}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="block sm:table-row-group">
                     {comparison.rows.map(([c1, c2, c3]) => (
                       <tr key={c1} className="flex flex-col gap-2.5 border-b border-border p-4 last:border-b-0 sm:table-row sm:p-0">
-                        <td className="block align-top font-semibold text-foreground sm:table-cell sm:w-52 sm:px-4 sm:py-3">{c1}</td>
-                        <td className={`block min-w-0 align-top wrap-anywhere text-muted-foreground sm:table-cell sm:px-4 sm:py-3 ${comparison.monoMiddle ? "font-mono text-xs" : ""}`}>
+                        <td className="block align-top font-semibold text-foreground sm:table-cell sm:w-44 sm:px-4 sm:py-3 lg:w-52">{c1}</td>
+                        <td className={`block min-w-0 align-top wrap-anywhere text-muted-foreground sm:table-cell sm:px-4 sm:py-3 ${comparison.monoMiddle ? "font-mono text-xs sm:w-64 sm:wrap-break-word lg:w-88" : ""}`}>
                           <span className="mb-0.5 block font-mono text-xs font-semibold text-foreground/80 sm:hidden">{comparison.columns[1]}</span>
                           {c2}
                         </td>
