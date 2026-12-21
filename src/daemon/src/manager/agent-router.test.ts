@@ -1401,3 +1401,138 @@ it("skips re-applying stale runtimeConfig and sessionId on doorbell replay for a
   expect(registerSpy).toHaveBeenCalledWith("a1", { launchId: "doorbell-replay-1" });
   expect(delivers).toHaveLength(1);
 });
+
+describe("AgentRouter — on-demand runtime self-heal", () => {
+  it("heals an initially unhealthy runtime on wake, reset, model_switch, and event while resending ready", async () => {
+    const { mgr, delivers, resets, switches } = fakeManager();
+    const { ch, wakeAcks, sessionErrors, fire } = fakeChannel();
+    const readyResends: Array<ReturnType<AgentRouter["buildReady"]>> = [];
+    ch.sendReady = (ready) => { readyResends.push(ready); };
+
+    let router!: AgentRouter;
+    const ensureRuntimeHealthy = vi.fn(async (runtimeId: string) => {
+      router.applyRuntimeProbe({ id: runtimeId, status: "healthy", version: "1.5.17" }, { forceResend: true });
+      return true;
+    });
+    const guardedMgr = {
+      ...mgr,
+      deliver(agentId: string, msg: Parameters<typeof mgr.deliver>[1]) {
+        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        return mgr.deliver(agentId, msg);
+      },
+      async resetSession(agentId: string, opts: Parameters<typeof mgr.resetSession>[1]) {
+        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        return mgr.resetSession(agentId, opts);
+      },
+      async switchModel(agentId: string, opts: Parameters<typeof mgr.switchModel>[1]) {
+        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        return mgr.switchModel(agentId, opts);
+      },
+    } as unknown as AgentProcessManager;
+
+    router = new AgentRouter({
+      manager: guardedMgr,
+      channel: ch,
+      runtimeReport: [{ id: "agy", status: "unhealthy", lastError: "not_on_path" }],
+      ensureRuntimeHealthy,
+      scheduleReadyResend: (fn) => fn(),
+    });
+    await router.start();
+    const agyCfg = { version: 1 as const, runtime: "agy", model: { kind: "default" as const }, mode: { kind: "default" as const } };
+
+    // 1. agent:wake heals agy seamlessly without runtime_not_available
+    await fire({
+      type: "agent:wake",
+      agentId: "a1",
+      launchId: "l_heal_1",
+      config: agyCfg,
+      unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 1 },
+    });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(1);
+    expect(router.isRuntimeHealthy("agy")).toBe(true);
+    expect(sessionErrors).toEqual([]);
+    expect(wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_heal_1", status: "ok" });
+    expect(delivers).toHaveLength(1);
+    expect(readyResends.some((r) => r.runtimeReport.some((rt) => rt.id === "agy" && rt.status === "healthy" && rt.version === "1.5.17"))).toBe(true);
+
+    // 2. Healthy hot path does not call ensureRuntimeHealthy again
+    await fire({
+      type: "agent:wake",
+      agentId: "a1",
+      launchId: "l_hot_2",
+      config: agyCfg,
+      unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 2 },
+    });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(1);
+
+    // 3. agent:reset, agent:model_switch, and agent:event also self-heal when unhealthy
+    router.markRuntimeUnhealthy("agy", "ENOENT");
+    await fire({ type: "agent:reset", agentId: "a1", launchId: "l_reset", config: agyCfg });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(2);
+    expect(resets).toHaveLength(1);
+
+    router.markRuntimeUnhealthy("agy", "ENOENT");
+    await fire({ type: "agent:model_switch", agentId: "a1", launchId: "l_switch", config: agyCfg });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(3);
+    expect(switches).toHaveLength(1);
+
+    router.markRuntimeUnhealthy("agy", "ENOENT");
+    await fire({ type: "agent:event", agentId: "a1", launchId: "l_event", config: agyCfg, prompt: "hello" });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(4);
+    expect(delivers).toHaveLength(3);
+    expect(sessionErrors).toEqual([]);
+
+    // 4. runtime:discover_models also self-heals when unhealthy
+    const modelReplies: unknown[] = [];
+    ch.reportRuntimeModels = (frame) => { modelReplies.push(frame); };
+    router.markRuntimeUnhealthy("agy", "ENOENT");
+    await fire({ type: "runtime:discover_models", requestId: "req_models_1", runtimeId: "agy" });
+    expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(5);
+    expect(modelReplies).toHaveLength(1);
+  });
+
+  it("preserves exact runtime_not_available error when self-heal probe remains unhealthy", async () => {
+    const { mgr } = fakeManager();
+    const { ch, wakeAcks, sessionErrors, fire } = fakeChannel();
+    let router!: AgentRouter;
+    const ensureRuntimeHealthy = vi.fn(async () => false);
+    const guardedMgr = {
+      ...mgr,
+      deliver() {
+        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        return true;
+      },
+    } as unknown as AgentProcessManager;
+
+    router = new AgentRouter({
+      manager: guardedMgr,
+      channel: ch,
+      runtimeReport: [
+        { id: "claude", status: "healthy" },
+        { id: "agy", status: "unhealthy", lastError: "not_on_path" },
+      ],
+      ensureRuntimeHealthy,
+    });
+    await router.start();
+
+    await fire({
+      type: "agent:wake",
+      agentId: "a1",
+      launchId: "l_fail",
+      config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+      unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 1 },
+    });
+
+    expect(ensureRuntimeHealthy).toHaveBeenCalledExactlyOnceWith("agy");
+    expect(sessionErrors).toEqual([
+      {
+        type: "session.error",
+        code: "runtime_not_available",
+        agentId: "a1",
+        launchId: "l_fail",
+        payload: { requested: "agy", available: ["claude"] },
+      },
+    ]);
+    expect(wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_fail", status: "error" });
+  });
+});

@@ -145,6 +145,32 @@ describe("official agy entry", () => {
     expect(agySpawnSpec(undefined, { homeDir: home, which: () => "C:\\path\\agy.exe" }, "win32")).toMatchObject({ command: "C:\\path\\agy.exe" });
     expect(agySpawnSpec("C:\\custom cli\\agy.cmd", {}, "win32")).toMatchObject({ shell: true });
   });
+  it("resolves broadened Windows fallback locations in precedence order", () => {
+    const home = directory();
+    const localAppData = join(home, "AppData", "Local");
+    const appData = join(home, "AppData", "Roaming");
+    const npmCmd = join(appData, "npm", "agy.cmd");
+    const npmExe = join(appData, "npm", "agy.exe");
+    const userLocalExe = join(home, ".local", "bin", "agy.exe");
+    const programsCmd = join(localAppData, "Programs", "Antigravity", "bin", "agy.cmd");
+    const programsExe = join(localAppData, "Programs", "Antigravity", "bin", "agy.exe");
+    const standaloneExe = join(localAppData, "agy", "bin", "agy.exe");
+    const env = { LocalAppData: localAppData, AppData: appData };
+
+    const resolveWith = (existing: readonly string[]) =>
+      agySpawnSpec(
+        undefined,
+        { homeDir: home, env, which: () => null, existsSync: (p) => existing.includes(p) },
+        "win32",
+      );
+
+    expect(resolveWith([npmExe])).toMatchObject({ command: npmExe, shell: false });
+    expect(resolveWith([npmExe, npmCmd])).toMatchObject({ command: npmCmd, shell: true });
+    expect(resolveWith([npmCmd, userLocalExe])).toMatchObject({ command: userLocalExe, shell: false });
+    expect(resolveWith([userLocalExe, programsCmd])).toMatchObject({ command: programsCmd, shell: true });
+    expect(resolveWith([programsCmd, programsExe])).toMatchObject({ command: programsExe, shell: false });
+    expect(resolveWith([programsExe, standaloneExe])).toMatchObject({ command: standaloneExe, shell: false });
+  });
   it.skipIf(process.platform === "win32")("enforces >= 1.5.1, requires actual ACP flags, and disables auto-update on every probe", async () => {
     const root = directory();
     const file = join(root, "agy");

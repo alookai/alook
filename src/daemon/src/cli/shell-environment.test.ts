@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { parseShellEnvironment, readShellEnvironment, shellEnvironmentCommand } from "./shell-environment";
+import { mergeFreshPathIntoEnv, parseShellEnvironment, readShellEnvironment, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
 
 const directories: string[] = [];
 function fixture() {
@@ -181,4 +181,57 @@ describe("fresh local shell environment", () => {
     expect(fresh.USERPROFILE).toBe(process.env.USERPROFILE);
     expect(fresh.PATH).not.toMatch(/;$/);
   }, 35_000);
+});
+
+describe("mergeFreshPathIntoEnv and refreshProcessPathFromShell", () => {
+  it("merges missing Windows Registry Path entries case-insensitively, preserves existing order, and clears empty PATH shadowing", () => {
+    const targetEnv: NodeJS.ProcessEnv = {
+      PATH: "",
+      Path: "C:\\Windows\\System32;\"C:\\Tools\\\";C:\\Existing",
+    };
+    const freshEnv: NodeJS.ProcessEnv = {
+      PATH: "c:\\windows\\system32;C:\\Tools;C:\\Users\\test\\AppData\\Local\\agy\\bin;C:\\Users\\test\\AppData\\Local\\agy\\bin\\",
+    };
+
+    expect(mergeFreshPathIntoEnv(targetEnv, freshEnv, "win32")).toBe(true);
+    expect(Object.keys(targetEnv).filter((k) => k.toUpperCase() === "PATH")).toEqual(["Path"]);
+    expect(targetEnv.Path).toBe(
+      "C:\\Windows\\System32;\"C:\\Tools\\\";C:\\Existing;C:\\Users\\test\\AppData\\Local\\agy\\bin",
+    );
+    expect(mergeFreshPathIntoEnv(targetEnv, freshEnv, "win32")).toBe(false);
+  });
+
+  it("merges missing POSIX PATH entries while keeping existing entries first", () => {
+    const targetEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
+    const freshEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin/:/opt/homebrew/bin:/opt/custom/bin" };
+
+    expect(mergeFreshPathIntoEnv(targetEnv, freshEnv, "darwin")).toBe(true);
+    expect(targetEnv.PATH).toBe("/usr/bin:/bin:/opt/homebrew/bin:/opt/custom/bin");
+    expect(mergeFreshPathIntoEnv(targetEnv, freshEnv, "darwin")).toBe(false);
+  });
+
+  it("refreshes both targetEnv and extraTargetEnv and fails open on error or timeout", async () => {
+    const targetEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const extraTargetEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const merged = await refreshProcessPathFromShell({
+      targetEnv,
+      extraTargetEnv,
+      platform: "win32",
+      readEnvironment: async () => ({ PATH: "C:\\Windows\\System32;C:\\Users\\test\\AppData\\Local\\agy\\bin" }),
+    });
+    expect(merged).toBe(true);
+    expect(targetEnv.Path).toBe("C:\\Windows\\System32;C:\\Users\\test\\AppData\\Local\\agy\\bin");
+    expect(extraTargetEnv.Path).toBe("C:\\Windows\\System32;C:\\Users\\test\\AppData\\Local\\agy\\bin");
+
+    const unchanged: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const failed = await refreshProcessPathFromShell({
+      targetEnv: unchanged,
+      platform: "win32",
+      readEnvironment: async () => {
+        throw new Error("environment_unavailable", { cause: "timeout" });
+      },
+    });
+    expect(failed).toBe(false);
+    expect(unchanged.Path).toBe("C:\\Windows\\System32");
+  });
 });

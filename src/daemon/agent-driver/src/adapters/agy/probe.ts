@@ -1,12 +1,12 @@
 import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js";
 import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCommandVersion, resolveCommandOnPath, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
+import { probeCommandVersion, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
@@ -15,11 +15,7 @@ const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
 
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
   const explicit = command?.trim();
-  if (explicit) return resolveSpawnSpec("agy", [], explicit, deps, platform);
-  const home = deps.homeDir ?? homedir();
-  const installed = platform === "win32" ? join(process.env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local"), "agy", "bin", "agy.exe") : join(home, ".local", "bin", "agy");
-  const selected = resolveCommandOnPath("agy", deps) ?? (existsSync(installed) ? installed : "agy");
-  return resolveSpawnSpec("agy", [], selected, deps, platform);
+  return resolveSpawnSpec("agy", [], explicit || undefined, explicit ? deps : { existsSync, ...deps }, platform);
 }
 
 type OptionEntry = { id: string; displayName?: string };

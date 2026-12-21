@@ -86,6 +86,12 @@ export interface AgentRouterOpts {
    */
   onBeforeAgent?: (agentId: string) => Promise<void>;
   /**
+   * Optional on-demand self-heal reprobe invoked ONLY when a command targets a
+   * runtime currently marked `!isRuntimeHealthy(runtime)`. Zero cost on the
+   * healthy hot path.
+   */
+  ensureRuntimeHealthy?: (runtimeId: string) => Promise<boolean>;
+  /**
    * Expands an `agent:event` that explicitly opts into daemon-local recent
    * context. The normal absent/false event path never calls this seam.
    */
@@ -275,23 +281,26 @@ export class AgentRouter {
     });
   }
 
+  private needsRuntimeSelfHeal(runtime: string | undefined): runtime is string {
+    return Boolean(runtime && !this.isRuntimeHealthy(runtime) && this.opts.ensureRuntimeHealthy);
+  }
+
   private async runRestartCommand(
     agentId: AgentId,
     launchId: string,
     opName: "agent:reset" | "agent:model_switch",
     run: () => Promise<void>,
-    rewake = true,
+    requestedRuntime?: string,
   ): Promise<void> {
     this.log.info(`${opName} received`, { agentId, launchId });
     try {
       await this.opts.onBeforeAgent?.(agentId);
-      await run();
-      if (rewake) {
-        this.running.add(agentId);
-        this.scheduleReadyFrameResend();
-      } else {
-        await this.opts.channel.reportStoppedAck?.({ agentId, launchId, status: "ok" });
+      if (this.needsRuntimeSelfHeal(requestedRuntime)) {
+        await this.opts.ensureRuntimeHealthy!(requestedRuntime);
       }
+      await run();
+      this.running.add(agentId);
+      this.scheduleReadyFrameResend();
       this.log.info(`${opName} ok`, { agentId });
     } catch (err) {
       if (err instanceof UnknownRuntimeError) {
@@ -329,6 +338,9 @@ export class AgentRouter {
   ): Promise<void> {
     try {
       await this.opts.onBeforeAgent?.(cmd.agentId);
+      if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
+        await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
+      }
       const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
       this.opts.manager.register(cmd.agentId, {
         runtimeConfig: sanitizedConfig,
@@ -371,6 +383,9 @@ export class AgentRouter {
         if (!reply) return;
         const identity = { type: "runtime_models" as const, requestId: cmd.requestId, runtimeId: cmd.runtimeId };
         try {
+          if (this.needsRuntimeSelfHeal(cmd.runtimeId)) {
+            await this.opts.ensureRuntimeHealthy!(cmd.runtimeId);
+          }
           const outcome = await this.machine.discoverRuntimeModels(cmd.runtimeId, { refresh: true });
           if (outcome.status === "not_found") {
             throw new UnknownRuntimeError(cmd.runtimeId, this.machine.listRuntimeIds());
@@ -408,6 +423,17 @@ export class AgentRouter {
               status: "ok",
             });
             return;
+          }
+          if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
+            await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
+            if (wakeEpoch !== undefined && this.opts.channel.modelSeenGeneration?.(cmd.agentId) !== wakeEpoch) {
+              await this.opts.channel.reportWakeAck?.({
+                agentId: cmd.agentId,
+                launchId: cmd.launchId,
+                status: "ok",
+              });
+              return;
+            }
           }
           const isDoorbellReplay = cmd.launchId.startsWith("doorbell-");
           this.opts.manager.register(cmd.agentId, {
@@ -514,8 +540,7 @@ export class AgentRouter {
             runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
             launchId: cmd.launchId,
             rewakePrompt: REWAKE_PROMPT,
-          }),
-        );
+          }), cmd.config?.runtime);
         break;
       case "machine:reset_all":
         // Batch reset every agent the server packed into `resets` (the machine's
@@ -535,8 +560,7 @@ export class AgentRouter {
               runtimeConfig: sanitizeRemoteRuntimeConfig(r.config),
               launchId: r.launchId,
               rewakePrompt: REWAKE_PROMPT,
-            }),
-          );
+            }), r.config?.runtime);
         }
         break;
       case "agent:nap":
@@ -554,8 +578,7 @@ export class AgentRouter {
             runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
             launchId: cmd.launchId,
             rewakePrompt: MODEL_SWITCH_REWAKE_PROMPT,
-          }),
-        );
+          }), cmd.config?.runtime);
         break;
       case "agent:runtime_config_update": {
         const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);

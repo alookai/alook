@@ -5795,4 +5795,72 @@ describe("createDaemon — follow hydration", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("self-heals an initially unhealthy agy runtime on agent:wake without emitting runtime_not_available", async () => {
+    stubDaemonFetch({
+      runnerKey: "rk_agy_heal",
+      bots: [{ id: "bot_agy", name: "AgyBot", discriminator: "0001", runtime: "agy" }],
+    });
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const refreshPath = vi.fn(async () => true);
+    const probeRuntime = vi.fn(async () => ({
+      status: "healthy" as const,
+      version: "1.5.17",
+      installMethod: "native" as const,
+      updateCapability: "supported" as const,
+      capabilities: {
+        sessionModes: ["persistent" as const],
+        supportsSteering: false,
+        supportsInterrupt: true,
+        supportsResume: true,
+        supportsModelSelection: false,
+        supportsReasoningEffort: false,
+      },
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_agy_selfheal",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [
+        { id: "claude", status: "healthy" },
+        { id: "agy", status: "unhealthy", lastError: "not_on_path" },
+      ],
+      driverFor: (_agentId, cfg) => fullFakeDriver(cfg?.runtime ?? "agy"),
+      sessionFactory: capturingSessionFactory(sessions),
+      runtimeSelfHeal: { refreshPath, probeRuntime },
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(
+        (sockets[0]!.frames() as any[]).some((f) => f.type === "ready"),
+      ).toBe(true));
+
+      sockets[0]!.emit("message", makeWakeFrame("bot_agy", {
+        launchId: "launch_agy_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+      }, "agy"));
+
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await vi.waitFor(() => expect(
+        (sockets[0]!.frames() as any[]).some(
+          (f) => f.type === "agent_wake_ack" && f.agentId === "bot_agy" && f.launchId === "launch_agy_1" && f.status === "ok",
+        ),
+      ).toBe(true));
+
+      expect(refreshPath).toHaveBeenCalledTimes(1);
+      expect(probeRuntime).toHaveBeenCalledExactlyOnceWith("agy");
+      expect(
+        (sockets[0]!.frames() as any[]).filter((f) => f.type === "session.error"),
+      ).toEqual([]);
+      expect(
+        (sockets[0]!.frames() as any[]).some(
+          (f) => f.type === "ready" && f.runtimeReport?.some((r: any) => r.id === "agy" && r.status === "healthy" && r.version === "1.5.17"),
+        ),
+      ).toBe(true);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });
