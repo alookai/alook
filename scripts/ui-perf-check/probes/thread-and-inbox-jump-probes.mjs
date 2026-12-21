@@ -35,15 +35,14 @@ export async function runThreadFirstOpenAndCreateProbe({
     }
   }
 
-  let threadFloor = null
+  let existingOpenerRequests = []
+  let existingUnknownSkeletonCount = 0
   const { analysis } = await withAlookCdpTrace(
     cdp,
     page,
     'thread_first_open_and_create',
     async ({ sampleDomNodes }) => {
-      const openerRequests = []
-      const createdThreadMessageRequests = []
-      let createdThreadId = null
+      existingOpenerRequests = []
       const onRequest = req => {
         if (req.method() !== 'GET') return
         try {
@@ -52,29 +51,12 @@ export async function runThreadFirstOpenAndCreateProbe({
             dataset.serverA.threadAnchorMsgId
             && parsed.pathname === `/api/community/messages/${dataset.serverA.threadAnchorMsgId}`
           ) {
-            openerRequests.push(parsed.pathname)
-          }
-          if (createdThreadId && parsed.pathname === `/api/community/channels/${createdThreadId}/messages`) {
-            createdThreadMessageRequests.push(`${parsed.pathname}${parsed.search}`)
-          }
-        } catch {}
-      }
-      const onResponse = async res => {
-        if (res.request().method() !== 'POST') return
-        try {
-          const parsed = new URL(res.url())
-          if (parsed.pathname === '/api/community/channels' && res.ok()) {
-            const body = await res.json().catch(() => null)
-            if (body?.type === 'thread' && typeof body?.id === 'string') {
-              createdThreadId = body.id
-            }
+            existingOpenerRequests.push(parsed.pathname)
           }
         } catch {}
       }
       await startDomSelectorObserver(page, 'thread-open:unknown', UNKNOWN_SUBTYPE_SKELETON_SELECTOR)
       page.on('request', onRequest)
-      page.on('response', onResponse)
-      let unknownSkeletonCount = 0
       try {
         // Cold first-visit hover + click on existing thread pill
         await page.locator(triggerSel).hover()
@@ -86,23 +68,98 @@ export async function runThreadFirstOpenAndCreateProbe({
         await sampleDomNodes()
       } finally {
         page.off('request', onRequest)
-        page.off('response', onResponse)
-        unknownSkeletonCount = await stopDomSelectorObserver(page, 'thread-open:unknown')
+        existingUnknownSkeletonCount = await stopDomSelectorObserver(page, 'thread-open:unknown')
       }
-      threadFloor = analyzeThreadOpenFloor({
-        scenario: 'thread_first_open_and_create',
-        unknownSkeletonCount,
-        newThreadMessageRequests: createdThreadMessageRequests,
-        redundantOpenerRequests: openerRequests,
-      })
     },
     { beforeRetry: ensureClosed },
   )
   await ensureClosed()
-  if (threadFloor) {
-    analysis.threadOpenFloor = threadFloor
-    analysis.hazards.push(...threadFloor.hazards)
+
+  // Phase 2: Real "Create Thread" on a visible message without a thread yet,
+  // verifying POST /api/community/channels succeeds and opens with 0 follow-up
+  // GET /messages, 0 redundant opener fetches, and 0 unknown-subtype skeletons.
+  const createParentMsgId = await page.evaluate((excludeId) => {
+    const rows = Array.from(document.querySelectorAll('[data-msg-id]'))
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const el = rows[i]
+      const id = el.getAttribute('data-msg-id')
+      if (!id || id === excludeId) continue
+      if (el.querySelector('[data-testid^="community-thread-indicator-"]')) continue
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight) {
+        return id
+      }
+    }
+    return null
+  }, dataset.serverA.threadAnchorMsgId ?? null)
+
+  let createdThreadId = null
+  const createOpenerRequests = []
+  const channelMessageRequests = []
+  let createUnknownSkeletonCount = 0
+  if (createParentMsgId) {
+    const onCreateRequest = req => {
+      if (req.method() !== 'GET') return
+      try {
+        const parsed = new URL(req.url())
+        if (parsed.pathname === `/api/community/messages/${createParentMsgId}`) {
+          createOpenerRequests.push(parsed.pathname)
+        }
+        const m = parsed.pathname.match(/^\/api\/community\/channels\/([^/]+)\/messages$/)
+        if (m && m[1] !== dataset.serverA.largeCh) {
+          channelMessageRequests.push({ channelId: m[1], path: `${parsed.pathname}${parsed.search}` })
+        }
+      } catch {}
+    }
+    await startDomSelectorObserver(page, 'thread-create:unknown', UNKNOWN_SUBTYPE_SKELETON_SELECTOR)
+    page.on('request', onCreateRequest)
+    try {
+      const targetRow = page.locator(`[data-msg-id="${createParentMsgId}"]`).first()
+      const createPostPromise = page.waitForResponse(
+        res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/community/channels' && res.ok(),
+        { timeout: 10000 },
+      ).catch(() => null)
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await targetRow.hover()
+        const moreBtn = page.getByRole('button', { name: 'More actions' }).first()
+        const clickedMore = await moreBtn.click({ timeout: 2500 }).then(() => true).catch(() => false)
+        if (!clickedMore) continue
+        const createItem = page.getByRole('menuitem', { name: 'Create Thread' }).first()
+        const clickedCreate = await createItem.click({ timeout: 2500 }).then(() => true).catch(() => false)
+        if (clickedCreate) break
+      }
+      const createPostRes = await createPostPromise
+      if (createPostRes) {
+        const body = await createPostRes.json().catch(() => null)
+        if (body?.type === 'thread' && typeof body?.id === 'string') {
+          createdThreadId = body.id
+        }
+      }
+      if (createdThreadId) {
+        await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
+        await page.locator(`${panelSel} [contenteditable="true"]`).first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
+        await settleFrames(page, 2)
+      }
+    } finally {
+      page.off('request', onCreateRequest)
+      createUnknownSkeletonCount = await stopDomSelectorObserver(page, 'thread-create:unknown')
+    }
+    await ensureClosed()
   }
+
+  const createdThreadMessageRequests = createdThreadId
+    ? channelMessageRequests.filter(r => r.channelId === createdThreadId).map(r => r.path)
+    : []
+  const threadFloor = analyzeThreadOpenFloor({
+    scenario: 'thread_first_open_and_create',
+    unknownSkeletonCount: existingUnknownSkeletonCount + createUnknownSkeletonCount,
+    createdThreadId,
+    requireCreatedThread: true,
+    newThreadMessageRequests: createdThreadMessageRequests,
+    redundantOpenerRequests: [...existingOpenerRequests, ...createOpenerRequests],
+  })
+  analysis.threadOpenFloor = threadFloor
+  analysis.hazards.push(...threadFloor.hazards)
   scenarioTraces.push(analysis)
 }
 

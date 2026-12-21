@@ -8,8 +8,12 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { channelResourceFixture, messageProfilesFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { captureCommunityLiveSnapshotToken, publishCommunityMessages } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, publishCommunityChannelMetadata, publishCommunityMessages } from "@/lib/community-db/sync"
+import { conversationEntryOptions, seedEmptyCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { cachedConversationNavigationHref, prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
+import { communityKeys } from "@/lib/query-keys"
+import { messageWindowPage, type MessagesPageParam } from "@/lib/community/models/message"
+import type { MessageWindowData } from "@/lib/community/messages/message-window"
 import { useCreateThread } from "@/hooks/community/mutations/messages"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -234,5 +238,141 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
 
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
     expect(String(apiFetchMock.mock.calls[0]?.[0])).toContain("/api/community/channels/thr_pill_1/messages?entry=1")
+  })
+
+  it("P1-1: synthesizes explicit_anchor selection for ?seq= cache reuse (tail reuse, consecutive ?seq=10 -> ?seq=20, and tag isolation)", async () => {
+    const owner = await createCommunityQueryOwner()
+    const m10 = messageResourceFixture({ id: "m10", channelId: "c1", seq: 10, content: "Ten" })
+    const m20 = messageResourceFixture({ id: "m20", channelId: "c1", seq: 20, content: "Twenty" })
+    const baseEntry = conversationEntryFixture()
+    const entry = {
+      ...baseEntry,
+      messages: [m10, m20],
+      profiles: messageProfilesFixture([m10, m20]),
+      page: { ...baseEntry.page, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 20 },
+      selection: { reason: "tail" as const, anchorMessageId: null },
+    }
+    await seedConversationEntry(owner.client, entry)
+
+    // 1) Tail window reuse for ?seq=10 MUST override tail selection with explicit_anchor -> m10
+    const seq10Opts = conversationEntryOptions(owner.client, { channelId: "c1", serverId: "s1", anchorSeq: 10 })
+    const seq10Data = typeof seq10Opts.initialData === "function" ? seq10Opts.initialData() : seq10Opts.initialData
+    expect(seq10Data?.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "m10" })
+
+    // Persist ?seq=10 entry in query cache, then jump to ?seq=20 in the same cached window
+    owner.client.setQueryData(seq10Opts.queryKey, seq10Data)
+    const seq20Opts = conversationEntryOptions(owner.client, { channelId: "c1", serverId: "s1", anchorSeq: 20 })
+    const seq20Data = typeof seq20Opts.initialData === "function" ? seq20Opts.initialData() : seq20Opts.initialData
+    expect(seq20Data?.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "m20" })
+
+    // 2) Forum tag mismatch must NOT falsely reuse an untagged / different-tag window
+    const taggedOpts = conversationEntryOptions(owner.client, { channelId: "c1", serverId: "s1", anchorSeq: 10, tag: "bug" })
+    const taggedData = typeof taggedOpts.initialData === "function" ? taggedOpts.initialData() : taggedOpts.initialData
+    expect(taggedData).toBeUndefined()
+  })
+
+  it("P1-3: seedEmptyCreatedThreadEntry guards deleted-message threads, concurrent WS replies, and sets group-DM isPrivate=true", async () => {
+    const owner = await createCommunityQueryOwner()
+    await seedConversationEntry(owner.client, conversationEntryFixture())
+
+    // 1) Existing thread whose messages were all deleted (messageCount=0 but lastMessageAt!=null) must early-return
+    const deletedMsgsThread = channelResourceFixture({
+      id: "thr_deleted_msgs",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m1",
+      name: "Emptied thread",
+      messageCount: 0,
+      lastMessageAt: "2026-10-02T00:05:00.000Z",
+    })
+    await seedEmptyCreatedThreadEntry(owner.client, deletedMsgsThread, "m1", {
+      token: captureCommunityLiveSnapshotToken(owner.client, "thr_deleted_msgs"),
+    })
+    expect(owner.client.getQueryData(communityKeys.channelMessagesWindow("thr_deleted_msgs", { mode: "newest" }, null))).toBeUndefined()
+
+    // 2) Concurrent WS reply arriving before batch must NOT be clobbered with an empty page
+    const raceThread = channelResourceFixture({
+      id: "thr_ws_race",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m1",
+      name: "Race thread",
+      messageCount: 0,
+      lastMessageAt: null,
+    })
+    const wsReply = messageResourceFixture({ id: "m_ws_1", channelId: "thr_ws_race", seq: 1, content: "Concurrent WS reply" })
+    const raceWindowKey = communityKeys.channelMessagesWindow("thr_ws_race", { mode: "newest" }, null)
+    const wsPage = messageWindowPage({ messages: [wsReply], profiles: messageProfilesFixture([wsReply]), hasMore: false, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 })
+    owner.client.setQueryData<MessageWindowData>(raceWindowKey, { pages: [wsPage], pageParams: [{ mode: "newest" } as MessagesPageParam] })
+    await seedEmptyCreatedThreadEntry(owner.client, raceThread, "m1", {
+      token: captureCommunityLiveSnapshotToken(owner.client, "thr_ws_race"),
+    })
+    const preserved = owner.client.getQueryData<MessageWindowData>(raceWindowKey)
+    expect(preserved?.pages[0]?.messages.map(m => m.id)).toEqual(["m_ws_1"])
+
+    // 3) Group-DM side thread (serverId=null, uncached parent entry) sets access.isPrivate=true
+    const gdmThread = channelResourceFixture({
+      id: "thr_gdm_private",
+      serverId: null,
+      type: "thread",
+      parentChannelId: "gdm_parent",
+      parentMessageId: "m_gdm_1",
+      name: "Group DM thread",
+      messageCount: 0,
+      lastMessageAt: null,
+    })
+    await seedEmptyCreatedThreadEntry(owner.client, gdmThread, "m_gdm_1", {
+      token: captureCommunityLiveSnapshotToken(owner.client, "thr_gdm_private"),
+    })
+    const gdmEntry = owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("thr_gdm_private") })[0]?.state.data as { access?: { isPrivate?: boolean } } | undefined
+    expect(gdmEntry?.access?.isPrivate).toBe(true)
+  })
+
+  it("P2-5: sync-messages does not regress newer real-time archived=true or higher messageCount on stale paginated responses", async () => {
+    const owner = await createCommunityQueryOwner()
+    await seedConversationEntry(owner.client, conversationEntryFixture())
+
+    const freshThread = channelResourceFixture({
+      id: "thr_archived_fresh",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m_arch_parent",
+      name: "Archived thread",
+      messageCount: 5,
+      archived: true,
+      lastMessageAt: "2026-10-02T01:00:00.000Z",
+    })
+    await publishCommunityChannelMetadata(owner.client, {
+      metadata: freshThread,
+      proof: { token: captureCommunityLiveSnapshotToken(owner.client, freshThread.id) },
+    })
+
+    const staleParentMsg = messageResourceFixture({
+      id: "m_arch_parent",
+      channelId: "c1",
+      seq: 3,
+      content: "Parent",
+      thread: {
+        id: "thr_archived_fresh",
+        name: "Archived thread",
+        messageCount: 2,
+        lastReplyAt: "2026-10-02T00:30:00.000Z",
+        archived: false,
+      },
+    })
+    await publishCommunityMessages(owner.client, {
+      channelId: "c1",
+      messages: [staleParentMsg],
+      profiles: messageProfilesFixture([staleParentMsg]),
+      proof: { token: captureCommunityLiveSnapshotToken(owner.client, "c1") },
+    })
+
+    const merged = owner.registry.collections.channels.get("thr_archived_fresh")
+    expect(merged?.archived).toBe(true)
+    expect(merged?.messageCount).toBe(5)
+    expect(merged?.lastMessageAt).toBe("2026-10-02T01:00:00.000Z")
   })
 })

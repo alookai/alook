@@ -193,7 +193,7 @@ export async function seedEmptyCreatedThreadEntry(
   openerMessageId: string,
   proof: CommunityFreshQueryProof,
 ): Promise<void> {
-  if (channel.type !== "thread" || channel.messageCount !== 0) return
+  if (channel.type !== "thread" || channel.messageCount !== 0 || channel.lastMessageAt != null) return
   assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
   const registry = proof.token.registry
   if (!registry?.accountId) return
@@ -239,7 +239,7 @@ export async function seedEmptyCreatedThreadEntry(
       canRead: true,
       canSend: true,
       canCreateDiscussion: false,
-      isPrivate: parentEntry?.access.isPrivate ?? categoryPrivate,
+      isPrivate: parentEntry?.access.isPrivate ?? (channel.serverId === null || categoryPrivate),
     },
     proof: qualifiedProof,
   }
@@ -257,6 +257,11 @@ export async function seedEmptyCreatedThreadEntry(
     newAfterSeq: 0,
   }, qualification)
   notifyManager.batch(() => {
+    if (client.getQueryData<MessageWindowData>(windowKey) !== undefined) return
+    if (knownConversationLatestSeq(client, channel.id) > 0) return
+    for (const msg of registry.collections.messages.values()) {
+      if (msg.channelId === channel.id) return
+    }
     client.setQueryData<MessageWindowData>(windowKey, { pages: [emptyPage], pageParams: [initialWindow as MessagesPageParam] })
     client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
     client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
@@ -536,27 +541,43 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       : { mode: "newest" }
   const expectedWindow = communityKeys.channelMessagesWindow(target.channelId, expectedInitial, target.tag)
   const scope = assessConversationScope(client, target).scope
-  const reusable = !scope ? undefined : client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
-    .filter(query => {
+  let reusableData: ConversationEntryResource | undefined
+  let reusableUpdatedAt: number | undefined
+  if (scope) {
+    const candidates = client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
+      .sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)
+    for (const query of candidates) {
       const resource = query.state.data as ConversationEntryResource | undefined
       if (
         query.state.status !== "success" || query.state.fetchStatus !== "idle"
         || hashKey([query.queryKey.at(-1)]) !== hashKey([queryKey.at(-1)])
         || !resource || !isChannelMetadataTokenCurrent(resource.proof) || resource.channelId !== target.channelId
-      ) return false
+      ) continue
       if (target.anchorSeq != null) {
+        if ((messageWindowIdentity(resource.windowKey)?.tag ?? null) !== (target.tag ?? null)) continue
         const cachedData = client.getQueryData<MessageWindowData>(resource.windowKey)
-        return Boolean(cachedData?.pages.some(page => page.messages.some(message => message.seq === target.anchorSeq)))
+        const hit = cachedData?.pages.flatMap(page => page.messages).find(message => message.seq === target.anchorSeq)
+        if (!hit) continue
+        reusableData = { ...resource, selection: { reason: "explicit_anchor", anchorMessageId: hit.id } }
+        reusableUpdatedAt = query.state.dataUpdatedAt
+        break
       }
-      return target.newAfterSeq != null
+      if (
+        target.newAfterSeq != null
         && resource.newBoundaryAtEntry.afterSeq === target.newAfterSeq
         && hashKey(resource.windowKey) === hashKey(expectedWindow)
         && (target.preferTail === false || target.anchorMessageId || resource.selection.reason === "tail")
-    }).sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)[0]
+      ) {
+        reusableData = resource
+        reusableUpdatedAt = query.state.dataUpdatedAt
+        break
+      }
+    }
+  }
   return queryOptions<ConversationEntryResource>({
     queryKey,
-    initialData: reusable?.state.data as ConversationEntryResource | undefined,
-    initialDataUpdatedAt: reusable?.state.dataUpdatedAt,
+    initialData: reusableData,
+    initialDataUpdatedAt: reusableUpdatedAt,
     queryFn: async ({ signal }) => {
       const token = captureCommunityLiveSnapshotToken(client, target.channelId)
       const original = client.getQueryCache().find({ queryKey, exact: true })

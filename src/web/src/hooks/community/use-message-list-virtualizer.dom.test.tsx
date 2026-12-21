@@ -208,6 +208,7 @@ type VirtualListHarnessProps = {
   tailPaddingEnd?: number
   heightCache?: HeightCacheAdapter
   hasInitialPositionTarget?: boolean
+  hasExplicitJumpTarget?: boolean
   bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>
   deferWarmScrollAttach?: boolean
   deferInitialRowRead?: boolean
@@ -230,6 +231,7 @@ function VirtualListHarness({
   tailPaddingEnd = 0,
   heightCache = HEIGHT_CACHE,
   hasInitialPositionTarget,
+  hasExplicitJumpTarget,
   bridgeProxy,
   deferWarmScrollAttach,
   deferInitialRowRead,
@@ -258,6 +260,7 @@ function VirtualListHarness({
     heightCache,
     scrollBridgeControl,
     hasInitialPositionTarget,
+    hasExplicitJumpTarget,
     bridgeProxy,
     deferWarmScrollAttach,
     deferInitialRowRead,
@@ -2015,6 +2018,24 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
       expect(offsetHeightReads).toBeGreaterThan(0)
       defaultView.unmount()
+
+      // 3) P1-4: Cold desktop switch with an explicit jump target (?seq= / scrollToMessageId):
+      // MUST still read actual DOM offsetHeight on Commit #1 so anchor positioning does not drift.
+      offsetHeightReads = 0
+      const coldJumpScope = "test:cold-desktop-explicit-jump-sync-read"
+      const jumpItems = makeMessageItems("cold-jump", 10)
+      const jumpView = render(
+        <VirtualListHarness
+          items={jumpItems}
+          scopeKey={coldJumpScope}
+          deferInitialRowRead
+          hasExplicitJumpTarget
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          setupScroller={installScrollerMetrics}
+        />,
+      )
+      expect(offsetHeightReads).toBeGreaterThan(0)
+      jumpView.unmount()
     } finally {
       restoreOffsetHeight()
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })

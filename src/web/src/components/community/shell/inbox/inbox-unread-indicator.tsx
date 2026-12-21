@@ -1,25 +1,113 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useLayoutEffect } from "react"
+import { useLayoutEffect, type ComponentProps, type ReactNode, type Ref } from "react"
 
 
 import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { NumberTicker } from "@/components/ui/number-ticker"
+import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import type { UnreadServer } from "@/lib/community/models/inbox"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
+import { cn } from "@/lib/utils"
 import { Avatar } from "../../community-avatar"
 import { EntityIcon } from "../../entity-icon"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ServerIcon } from "../../server-icon"
+import { CommunityNavigationLink } from "../community-navigation-link"
 import styles from "./inbox-unread-indicator.module.css"
+import popoverStyles from "./community-inbox-popover.module.css"
 
 export const INBOX_IDENTITY_ACTION_CLASS_NAME = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 export const INBOX_IDENTITY_STICKER_STYLE = { rotate: "-1deg" } as const
 
 export function entityIconClassName(kind?: EntityKind) {
   return kind === "forum" || kind === "thread" ? "size-3.5 shrink-0" : "h-3.5 w-auto shrink-0"
+}
+
+export function resolveInboxChannelLocation(
+  directory: {
+    channels: ReadonlyMap<string, { parentChannelId?: string | null; categoryId?: string | null; name?: string | null }>
+    categories: ReadonlyMap<string, { name: string }>
+  },
+  channelId: string,
+  parentChannelId?: string | null,
+) {
+  const channel = directory.channels.get(channelId)
+  const parent = channel?.parentChannelId ?? parentChannelId
+  if (parent) return directory.channels.get(parent)?.name ?? undefined
+  return channel?.categoryId ? directory.categories.get(channel.categoryId)?.name : undefined
+}
+
+export function InboxIdentityBadge({
+  href,
+  onOpen,
+  onIntent,
+  testId,
+  isActive,
+  className,
+  children,
+}: {
+  href?: string
+  onOpen?: () => void
+  onIntent?: () => void
+  testId?: string
+  isActive: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const interactive = Boolean(onOpen)
+  const intentProps = onIntent
+    ? {
+        onPointerEnter: onIntent,
+        onFocus: onIntent,
+        onPointerDown: (event: { pointerType: string }) => { if (event.pointerType === "touch") onIntent() },
+      }
+    : {}
+  return (
+    <Badge
+      variant={interactive ? "outline" : "ghost"}
+      style={interactive ? INBOX_IDENTITY_STICKER_STYLE : undefined}
+      className={className ?? cn(INBOX_IDENTITY_ACTION_CLASS_NAME, !interactive && "cursor-default px-0")}
+      render={interactive && href ? (
+        <CommunityNavigationLink data-testid={testId} tabIndex={isActive ? undefined : -1} href={href} onActivate={onOpen!} {...intentProps} />
+      ) : (
+        <button data-testid={testId} type="button" tabIndex={isActive ? undefined : -1} disabled={!interactive} onClick={onOpen} {...(interactive ? intentProps : {})} />
+      )}
+    >
+      {children}
+    </Badge>
+  )
+}
+
+export function InboxDeckCardScrollPreview({
+  isActive,
+  isPreviewOnly,
+  viewportRef,
+  onScroll,
+  contentClassName,
+  children,
+}: {
+  isActive: boolean
+  isPreviewOnly: boolean
+  viewportRef?: Ref<HTMLDivElement>
+  onScroll?: ComponentProps<"div">["onScroll"]
+  contentClassName: string
+  children: ReactNode
+}) {
+  if (isPreviewOnly) {
+    return <div data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden" />
+  }
+  return (
+    <ScrollAreaRoot data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden">
+      <ScrollAreaViewport ref={viewportRef} onScroll={onScroll} className={cn("h-full overflow-x-hidden overflow-y-auto", popoverStyles.deckCardScroll)}>
+        <ScrollAreaContent className={contentClassName}>{children}</ScrollAreaContent>
+      </ScrollAreaViewport>
+      {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+    </ScrollAreaRoot>
+  )
 }
 
 export function InboxServerCardIdentity({ server, name, kind, location, showJumpCue }: {

@@ -478,6 +478,20 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
         await new Promise((resolve) => setTimeout(resolve, 10))
       })
       expect(pushImmediate).toHaveBeenCalledTimes(1)
+
+      // 3) P2-2: Unrelated channelAccessScopes churn between Frame 1 and Frame 2 must NOT drop the Inbox jump
+      fireEvent.click(screen.getByTestId("open-inbox-split"))
+      await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
+      fireEvent.click(screen.getByTestId("split-jump-c1"))
+      expect(document.querySelector('[data-slot="inbox-backdrop"]')).toBeNull()
+      // Mutate an unrelated channel's access scope before Frame 2 runs
+      owner.runtime.ws.actions.rememberChannelAccess("s_other", "ch_unrelated")
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      expect(pushImmediate).toHaveBeenCalledTimes(2)
     } finally {
       window.requestAnimationFrame = origRaf
       window.cancelAnimationFrame = origCancelRaf

@@ -32,7 +32,7 @@ import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-sele
 import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { warmThreadNavigation } from "@/lib/community/navigation/navigation-metadata"
+import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
 import {
@@ -715,9 +715,7 @@ function useMessageRowView({
                 <button
                   type="button"
                   data-testid={tid.threadIndicator(m.id)}
-                  onPointerEnter={() => { if (!preview && registry) void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
-                  onFocus={() => { if (!preview && registry) void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
-                  onPointerDown={(event) => { if (!preview && registry && event.pointerType === "touch") void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
+                  {...threadWarmProps(registry, m.thread.id, preview)}
                   onClick={() => onOpenThread(m.thread!.id)}
                   className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
                 >
@@ -894,9 +892,7 @@ function DeletedMessageRow({
             <button
               type="button"
               data-testid={tid.threadIndicator(m.id)}
-              onPointerEnter={() => { if (!preview && registry) void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
-              onFocus={() => { if (!preview && registry) void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
-              onPointerDown={(event) => { if (!preview && registry && event.pointerType === "touch") void warmThreadNavigation(registry.queryClient, m.thread!.id) }}
+              {...threadWarmProps(registry, m.thread.id, preview)}
               onClick={() => onOpenThread(m.thread!.id)}
               className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
             >

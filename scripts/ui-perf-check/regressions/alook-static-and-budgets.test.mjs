@@ -325,17 +325,22 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
 
   const threadClean = analyzeThreadOpenFloor({
     unknownSkeletonCount: 0,
+    createdThreadId: 'thr_created',
+    requireCreatedThread: true,
     newThreadMessageRequests: [],
     redundantOpenerRequests: [],
   })
   assert.equal(threadClean.hazards.length, 0)
   const threadBad = analyzeThreadOpenFloor({
     unknownSkeletonCount: 1,
+    createdThreadId: null,
+    requireCreatedThread: true,
     newThreadMessageRequests: ['/api/community/channels/thr1/messages?entry=1'],
     redundantOpenerRequests: ['/api/community/messages/m1'],
   })
   assert.deepEqual(threadBad.hazards.map(h => h.ruleId), [
     'runtime-thread-unknown-skeleton-flash',
+    'runtime-thread-create-not-exercised',
     'runtime-thread-create-followup-messages',
     'runtime-thread-redundant-opener-fetch',
   ])

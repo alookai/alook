@@ -2,10 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { Bookmark, X } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
-import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { CommunityNavigationLink } from "../community-navigation-link"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
@@ -21,10 +18,11 @@ import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard } from "./inbox-pinned-tab"
 import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 import {
-  INBOX_IDENTITY_ACTION_CLASS_NAME,
-  INBOX_IDENTITY_STICKER_STYLE,
+  InboxDeckCardScrollPreview,
   InboxDmCardIdentity,
+  InboxIdentityBadge,
   InboxServerCardIdentity,
+  resolveInboxChannelLocation,
 } from "./inbox-unread-indicator"
 import type { useCanonicalCategoriesById, useCanonicalServersById, useChannelsByIds, useDmProjection } from "@/lib/community-db/projections"
 import styles from "./community-inbox-popover.module.css"
@@ -34,13 +32,6 @@ type InboxCardDirectory = {
   categories: ReturnType<typeof useCanonicalCategoriesById>
   servers: ReturnType<typeof useCanonicalServersById>
   dms: ReturnType<typeof useDmProjection>
-}
-
-function resolveMarkedChannelLocation(directory: InboxCardDirectory, channelId: string, parentChannelId?: string | null) {
-  const channel = directory.channels.get(channelId)
-  const parent = channel?.parentChannelId ?? parentChannelId
-  if (parent) return directory.channels.get(parent)?.name
-  return channel?.categoryId ? directory.categories.get(channel.categoryId)?.name : undefined
 }
 
 function MarkedDeckCard({
@@ -117,33 +108,17 @@ function MarkedDeckCard({
         className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5"
       >
         <div className="min-w-0 flex-1">
-          <Badge
-            variant={open ? "outline" : "ghost"}
-            style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
-            className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, !open && "cursor-default px-0")}
-            render={open ? (
-              <CommunityNavigationLink
-                href={markedHref}
-                tabIndex={meta.isActive ? undefined : -1}
-                onPointerEnter={warmMarked}
-                onFocus={warmMarked}
-                onPointerDown={(event) => { if (event.pointerType === "touch") warmMarked() }}
-                onActivate={open}
-              />
-            ) : (
-              <button type="button" tabIndex={meta.isActive ? undefined : -1} disabled />
-            )}
-          >
+          <InboxIdentityBadge href={markedHref} onOpen={open} onIntent={warmMarked} isActive={meta.isActive}>
             {mk.serverId
               ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" || channel?.type === "work_thread" ? undefined : channel?.type}
-                  location={resolveMarkedChannelLocation(directory, mk.channelId, mk.parentChannelId)}
+                  location={resolveInboxChannelLocation(directory, mk.channelId, mk.parentChannelId)}
                   server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
                   showJumpCue={Boolean(open)} />
               : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
                   userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
                   groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
                   showJumpCue={Boolean(open)} />}
-          </Badge>
+          </InboxIdentityBadge>
         </div>
         {onUnmark && (
           <IconButton
@@ -159,43 +134,32 @@ function MarkedDeckCard({
           </IconButton>
         )}
       </header>
-      <ScrollAreaRoot
-        data-slot="inbox-card-preview"
-        className="min-h-0 flex-1 overflow-hidden"
+      <InboxDeckCardScrollPreview
+        isActive={meta.isActive}
+        isPreviewOnly={meta.isPreviewOnly}
+        viewportRef={viewportRef}
+        onScroll={handleScroll}
+        contentClassName="px-3.5 pt-0.5 pb-2"
       >
-        <ScrollAreaViewport
-          ref={viewportRef}
-          onScroll={handleScroll}
-          className={cn(
-            "h-full overflow-x-hidden overflow-y-auto",
-            styles.deckCardScroll,
-          )}
-        >
-          <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
-            {!meta.isPreviewOnly && (
-              <div data-slot="inbox-card-messages" className="min-w-0">
-                <InboxMessagePreview
-                  message={{ ...mk.m, grouped: false }}
-                  continuation={continuation}
-                  first
-                  onOpen={open}
-                  onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
-                    ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
-                    : undefined}
-                  viewerUserId={viewerUserId}
-                  onSubmitDecisionCard={onSubmitDecisionCard
-                    ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
-                    : undefined}
-                  onPreviewImage={onPreviewImage}
-                  onPreviewAttachment={onPreviewAttachment}
-                  onOpenPage={onOpenPage}
-                />
-              </div>
-            )}
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
-      </ScrollAreaRoot>
+        <div data-slot="inbox-card-messages" className="min-w-0">
+          <InboxMessagePreview
+            message={{ ...mk.m, grouped: false }}
+            continuation={continuation}
+            first
+            onOpen={open}
+            onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
+              ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
+              : undefined}
+            viewerUserId={viewerUserId}
+            onSubmitDecisionCard={onSubmitDecisionCard
+              ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+              : undefined}
+            onPreviewImage={onPreviewImage}
+            onPreviewAttachment={onPreviewAttachment}
+            onOpenPage={onOpenPage}
+          />
+        </div>
+      </InboxDeckCardScrollPreview>
     </article>
   )
 }

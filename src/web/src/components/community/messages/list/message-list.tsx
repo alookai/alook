@@ -165,6 +165,7 @@ function VirtualizedMessageRows({
     hasExplicitJumpTarget,
     compactOverscan: Boolean(resolvedProps.compactOverscan),
     deferInitialRowRead: Boolean(resolvedProps.deferColdSwitchMount)
+      && !hasExplicitJumpTarget
       && !resolvedProps.workAgentRuntime
       && !resolvedProps.alignTop
       && typeof window !== "undefined"

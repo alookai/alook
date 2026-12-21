@@ -675,7 +675,7 @@ export function useMessageListVirtualizer({
         && isSameItemsMount
         && !isDetached
       if (isColdExpansionBatch) coldSwitchExpandedRef.current = true
-      const canDeferInitialRowRead = (deferInitialRowRead || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdExpansionBatch)
+      const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdExpansionBatch)
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current || canDeferInitialRowRead)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
@@ -724,7 +724,7 @@ export function useMessageListVirtualizer({
       }
     }
     flushTotalSizeNotification(virtualizer)
-  }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
+  }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasExplicitJumpTarget, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange

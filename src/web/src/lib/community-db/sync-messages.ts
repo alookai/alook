@@ -145,12 +145,19 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
     if (!thread) continue
     const previous = threads.get(thread.id) ?? readCommunityCollectionRow(registry, "channels", thread.id)
     if (previous && StrippedCommunityChannelResourceSchema.safeParse(previous).success) {
+      const incomingOlder = Boolean(
+        previous.lastMessageAt && thread.lastReplyAt && thread.lastReplyAt < previous.lastMessageAt,
+      ) || (
+        thread.messageCount < previous.messageCount
+        && (!thread.lastReplyAt || !previous.lastMessageAt || thread.lastReplyAt <= previous.lastMessageAt)
+      )
       threads.set(thread.id, canonicalChannelRow({ ...previous,
-        name: thread.name, messageCount: thread.messageCount,
-        ...(thread.lastReplyAt === undefined ? {} : { lastMessageAt: thread.lastReplyAt }),
+        name: thread.name,
+        messageCount: incomingOlder ? previous.messageCount : thread.messageCount,
+        ...(incomingOlder || thread.lastReplyAt === undefined ? {} : { lastMessageAt: thread.lastReplyAt }),
         ...(thread.creatorId === undefined ? {} : { creatorId: thread.creatorId }),
         ...(thread.createdAt === undefined ? {} : { createdAt: thread.createdAt }),
-        ...(thread.archived === undefined ? {} : { archived: thread.archived }),
+        ...(thread.archived === undefined ? {} : { archived: previous.archived || thread.archived }),
         ...(thread.tags === undefined ? {} : { tags: thread.tags }),
         ...(thread.firstMessageId === undefined ? {} : { firstMessageId: thread.firstMessageId }),
         ...(thread.participantCount === undefined ? {} : { participantCount: thread.participantCount }),

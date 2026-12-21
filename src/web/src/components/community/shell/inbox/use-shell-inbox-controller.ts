@@ -159,7 +159,7 @@ export function useShellInboxController({
     if (router.pushImmediate) router.pushImmediate(href, prepare)
     else { prepare?.(); router.push(href) }
   }, [router])
-  const deferredJump = useDeferredPostPaintJump<{ epoch?: number; handoffNonce?: string | null }>({
+  const deferredJump = useDeferredPostPaintJump({
     queryClient,
     publishedHref,
     navigationPending,
@@ -303,10 +303,10 @@ export function useShellInboxController({
     // (0 blur(18px) overlap), then commit route switch on Frame 2 after paint so
     // neither frame breaches the 136ms LoAF budget.
     warmup?.()
-    deferredJump.schedule({
-      meta: { epoch, handoffNonce },
-      onCancel: cleanupDeferredJumpMeta,
-      onCommit: (meta) => {
+    deferredJump.schedule(
+      { epoch, handoffNonce },
+      cleanupDeferredJumpMeta,
+      (meta) => {
         if (meta.epoch !== undefined && !inboxRef.current.isLatestProjection(meta.epoch)) {
           if (meta.handoffNonce) terminateThreadOpenerReservationHandoff(queryClient, meta.handoffNonce)
           return
@@ -318,7 +318,7 @@ export function useShellInboxController({
           handleFailure(error, false)
         }
       },
-    })
+    )
   }, [cancelPendingNavigation, cleanupDeferredJumpMeta, deferJumpNavigation, deferredJump, inboxRef, pushInboxHref, queryClient])
 
   const pushProjected = useCallback((

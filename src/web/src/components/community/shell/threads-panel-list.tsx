@@ -7,7 +7,7 @@ import type { Thread } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { warmThreadNavigation } from "@/lib/community/navigation/navigation-metadata"
+import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
 import { tid } from "@/lib/community/testids"
 
 export function ThreadsPanelList({
@@ -36,9 +36,7 @@ export function ThreadsPanelList({
           return (
             <button
               key={thread.id}
-              onPointerEnter={() => { if (registry) void warmThreadNavigation(registry.queryClient, thread.id) }}
-              onFocus={() => { if (registry) void warmThreadNavigation(registry.queryClient, thread.id) }}
-              onPointerDown={(event) => { if (registry && event.pointerType === "touch") void warmThreadNavigation(registry.queryClient, thread.id) }}
+              {...threadWarmProps(registry, thread.id)}
               onClick={() => onOpenThread(thread.id)}
               className="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >

@@ -60,6 +60,8 @@ export function analyzeInboxJumpFloor({
 export function analyzeThreadOpenFloor({
   scenario = 'thread_first_open_and_create',
   unknownSkeletonCount = 0,
+  createdThreadId = null,
+  requireCreatedThread = false,
   newThreadMessageRequests = [],
   redundantOpenerRequests = [],
 }) {
@@ -72,6 +74,15 @@ export function analyzeThreadOpenFloor({
       scenario,
       unknownSkeletonCount,
       reason: `Thread open "${scenario}" fell back to unknown-subtype skeleton ${unknownSkeletonCount} time(s) (budget: 0).`,
+    })
+  }
+  if (requireCreatedThread && !createdThreadId) {
+    hazards.push({
+      ruleId: 'runtime-thread-create-not-exercised',
+      category: 'thread-open-floor',
+      severity: 'error',
+      scenario,
+      reason: `Thread probe "${scenario}" did not complete a POST /api/community/channels thread creation step.`,
     })
   }
   if (newThreadMessageRequests.length > 0) {
@@ -97,6 +108,7 @@ export function analyzeThreadOpenFloor({
   return {
     scenario,
     unknownSkeletonCount,
+    createdThreadId,
     newThreadMessageRequests,
     redundantOpenerRequests,
     hazards,

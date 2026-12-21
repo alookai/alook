@@ -3,45 +3,24 @@
 import { useCallback, useEffect, useRef } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import {
-  assertCommunityLiveSnapshotTokenCurrent,
+  assertCommunityLiveSnapshotOwnerCurrent,
   captureCommunityLiveSnapshotToken,
 } from "@/lib/community-db/sync"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 
-type PendingJump<M> = {
+type DeferredInboxJumpMeta = {
+  epoch?: number
+  handoffNonce?: string | null
+}
+
+type PendingJump = {
   cancel: () => void
   originHref: string
-  meta: M
-  onCancel: (meta: M, rollback: boolean) => void
+  meta: DeferredInboxJumpMeta
+  onCancel: (meta: DeferredInboxJumpMeta, rollback: boolean) => void
 }
 
-function schedulePostPaintFrame(run: () => void): () => void {
-  let cancelled = false
-  let rafId: number | null = null
-  let timerId: number | null = null
-  rafId = window.requestAnimationFrame(() => {
-    rafId = null
-    if (cancelled) return
-    timerId = window.setTimeout(() => {
-      timerId = null
-      if (cancelled) return
-      run()
-    }, 0)
-  })
-  return () => {
-    cancelled = true
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId)
-      rafId = null
-    }
-    if (timerId !== null) {
-      window.clearTimeout(timerId)
-      timerId = null
-    }
-  }
-}
-
-export function useDeferredPostPaintJump<M>({
+export function useDeferredPostPaintJump({
   queryClient,
   publishedHref,
   navigationPending,
@@ -53,7 +32,7 @@ export function useDeferredPostPaintJump<M>({
   pendingHref: string | null
 }) {
   const navStateRef = useLatestRef({ publishedHref, navigationPending, pendingHref })
-  const pendingRef = useRef<PendingJump<M> | null>(null)
+  const pendingRef = useRef<PendingJump | null>(null)
 
   const cancel = useCallback((rollback: boolean) => {
     const pending = pendingRef.current
@@ -65,45 +44,47 @@ export function useDeferredPostPaintJump<M>({
 
   useEffect(() => {
     const pending = pendingRef.current
-    if (!pending) return
-    if (publishedHref !== pending.originHref || navigationPending || pendingHref !== null) {
+    if (pending && (publishedHref !== pending.originHref || navigationPending || pendingHref !== null)) {
       cancel(true)
     }
   }, [cancel, navigationPending, pendingHref, publishedHref])
 
-  useEffect(() => () => {
-    cancel(false)
-  }, [cancel])
+  useEffect(() => () => cancel(false), [cancel])
 
-  const schedule = useCallback((options: {
-    meta: M
-    onCancel: (meta: M, rollback: boolean) => void
-    onCommit: (meta: M) => void
-  }) => {
-    const { meta, onCancel, onCommit } = options
+  const schedule = useCallback((
+    meta: DeferredInboxJumpMeta,
+    onCancel: (meta: DeferredInboxJumpMeta, rollback: boolean) => void,
+    onCommit: (meta: DeferredInboxJumpMeta) => void,
+  ) => {
     const originHref = navStateRef.current.publishedHref
     const snapshotToken = captureCommunityLiveSnapshotToken(queryClient)
-    const stop = schedulePostPaintFrame(() => {
-      if (pendingRef.current?.cancel !== stop) return
-      pendingRef.current = null
-      let tokenValid = true
-      try {
-        assertCommunityLiveSnapshotTokenCurrent(queryClient, snapshotToken, undefined)
-      } catch {
-        tokenValid = false
-      }
-      const nav = navStateRef.current
-      if (
-        !tokenValid
-        || nav.publishedHref !== originHref
-        || nav.navigationPending
-        || nav.pendingHref !== null
-      ) {
-        onCancel(meta, true)
-        return
-      }
-      onCommit(meta)
+    let cancelled = false
+    let timerId: number | null = null
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return
+      timerId = window.setTimeout(() => {
+        timerId = null
+        if (cancelled || pendingRef.current?.cancel !== stop) return
+        pendingRef.current = null
+        let ownerValid = true
+        try {
+          assertCommunityLiveSnapshotOwnerCurrent(queryClient, snapshotToken, undefined)
+        } catch {
+          ownerValid = false
+        }
+        const nav = navStateRef.current
+        if (!ownerValid || nav.publishedHref !== originHref || nav.navigationPending || nav.pendingHref !== null) {
+          onCancel(meta, true)
+          return
+        }
+        onCommit(meta)
+      }, 0)
     })
+    const stop = () => {
+      cancelled = true
+      window.cancelAnimationFrame(rafId)
+      if (timerId !== null) window.clearTimeout(timerId)
+    }
     pendingRef.current = { cancel: stop, originHref, meta, onCancel }
   }, [navStateRef, queryClient])
 

@@ -9,9 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/component
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
-import { CommunityNavigationLink } from "../community-navigation-link"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import { warmInboxJumpTarget } from "@/hooks/community/use-inbox-warmup"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -24,11 +22,12 @@ import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinn
 import { InboxMarkedTab } from "./inbox-marked-tab"
 import {
   entityIconClassName,
-  INBOX_IDENTITY_ACTION_CLASS_NAME,
-  INBOX_IDENTITY_STICKER_STYLE,
+  InboxDeckCardScrollPreview,
   InboxDeckCountPill,
   InboxDmCardIdentity,
+  InboxIdentityBadge,
   InboxServerCardIdentity,
+  resolveInboxChannelLocation,
 } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
 import {
@@ -145,13 +144,6 @@ function useInboxCardDirectory(channelIds: readonly string[]) {
 
 type InboxCardDirectory = ReturnType<typeof useInboxCardDirectory>
 
-function channelLocation(directory: InboxCardDirectory, channelId: string, parentChannelId?: string | null) {
-  const channel = directory.channels.get(channelId)
-  const parent = channel?.parentChannelId ?? parentChannelId
-  if (parent) return directory.channels.get(parent)?.name
-  return channel?.categoryId ? directory.categories.get(channel.categoryId)?.name : undefined
-}
-
 function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
   const content = selectedText ?? message.content ?? ""
   if (!content) return
@@ -255,28 +247,10 @@ function UnreadDeckCard({
   const handleCancelReply = useCallback(() => {
     setReplyingTo(null)
   }, [])
-  const identityProps = {
-    "data-testid": identityTestId,
-    tabIndex: isActive ? undefined : -1,
-    ...(onIntent ? {
-      onPointerEnter: onIntent,
-      onFocus: onIntent,
-      onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
-        if (event.pointerType === "touch") onIntent()
-      },
-    } : {}),
-  }
   const identity = (
-    <Badge
-      variant="outline"
-      style={INBOX_IDENTITY_STICKER_STYLE}
-      className={INBOX_IDENTITY_ACTION_CLASS_NAME}
-      render={identityHref
-        ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen} />
-        : <button {...identityProps} type="button" onClick={onOpen} />}
-    >
+    <InboxIdentityBadge href={identityHref} onOpen={onOpen} onIntent={onIntent} testId={identityTestId} isActive={isActive}>
       {children}
-    </Badge>
+    </InboxIdentityBadge>
   )
   const pending = read?.status === "pending"
   const resolvedReplyPlaceholder = replyPlaceholder ?? `Reply in /${name}…`
@@ -333,31 +307,28 @@ function UnreadDeckCard({
           </Button>
         </div>
       )}
-      {isPreviewOnly ? (
-        <div data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden" />
-      ) : (
-        <ScrollAreaRoot data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden">
-          <ScrollAreaViewport ref={viewportRef} onScroll={handleScroll} className={cn("h-full overflow-x-hidden overflow-y-auto", styles.deckCardScroll)}>
-            <ScrollAreaContent className="px-3.5 py-1.5">
-              <section aria-label={`Unread messages in ${name}`} className="min-w-0">
-                <InboxUnreadMessagesSlot
-                  renderUnreadMessages={renderUnreadMessages}
-                  channelId={channelId}
-                  channelType={channelType}
-                  throughSeq={throughSeq}
-                  mentions={mentions}
-                  onToggleReaction={onToggleReaction}
-                  onReact={onReact}
-                  onCopyMessage={onCopyMessage}
-                  onReplyMessage={onReply ? handleReplyMessage : undefined}
-                  onOpenReplyTarget={onOpenReplyTarget}
-                />
-              </section>
-            </ScrollAreaContent>
-          </ScrollAreaViewport>
-          {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
-        </ScrollAreaRoot>
-      )}
+      <InboxDeckCardScrollPreview
+        isActive={isActive}
+        isPreviewOnly={isPreviewOnly}
+        viewportRef={viewportRef}
+        onScroll={handleScroll}
+        contentClassName="px-3.5 py-1.5"
+      >
+        <section aria-label={`Unread messages in ${name}`} className="min-w-0">
+          <InboxUnreadMessagesSlot
+            renderUnreadMessages={renderUnreadMessages}
+            channelId={channelId}
+            channelType={channelType}
+            throughSeq={throughSeq}
+            mentions={mentions}
+            onToggleReaction={onToggleReaction}
+            onReact={onReact}
+            onCopyMessage={onCopyMessage}
+            onReplyMessage={onReply ? handleReplyMessage : undefined}
+            onOpenReplyTarget={onOpenReplyTarget}
+          />
+        </section>
+      </InboxDeckCardScrollPreview>
       {onReply && (
         <div
           data-slot="inbox-card-footer"
@@ -777,7 +748,7 @@ function UnreadsTab({
         ? (channel?.name ?? todo.channel)
         : (peer?.name ?? channel?.name ?? todo.channel)
       const serverName = server?.name ?? todo.server
-      const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
+      const location = todo.serverId ? resolveInboxChannelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
       const context = todo.serverId
         ? (location ? `${serverName} › ${location}` : serverName)
         : isGroupDmThread
@@ -812,30 +783,15 @@ function UnreadsTab({
         >
           <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
             <div className="min-w-0 flex-1">
-              <Badge
-                variant={open ? "outline" : "ghost"}
-                style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
+              <InboxIdentityBadge
+                href={todoHref}
+                onOpen={open}
+                onIntent={warmTodo}
+                testId={tid.inboxTodoOpen(todo.messageId)}
+                isActive={meta.isActive}
                 className={open
                   ? "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
                   : "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink items-center justify-start gap-2 overflow-visible px-0 py-1 text-left text-sm whitespace-normal sm:min-h-8"}
-                render={open ? (
-                  <CommunityNavigationLink
-                    href={todoHref}
-                    data-testid={tid.inboxTodoOpen(todo.messageId)}
-                    tabIndex={meta.isActive ? undefined : -1}
-                    onPointerEnter={warmTodo}
-                    onFocus={warmTodo}
-                    onPointerDown={(event) => { if (event.pointerType === "touch") warmTodo() }}
-                    onActivate={open}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    data-testid={tid.inboxTodoOpen(todo.messageId)}
-                    tabIndex={meta.isActive ? undefined : -1}
-                    disabled
-                  />
-                )}
               >
                 {todo.serverId ? (
                   <ServerIcon
@@ -887,7 +843,7 @@ function UnreadsTab({
                     )}
                   </span>
                 </span>
-              </Badge>
+              </InboxIdentityBadge>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">
@@ -913,37 +869,22 @@ function UnreadsTab({
               )}
             </div>
           </header>
-          <ScrollAreaRoot
-            data-slot="inbox-card-preview"
-            className="min-h-0 flex-1 overflow-hidden"
-          >
-            <ScrollAreaViewport
-              className={cn(
-                "h-full overflow-x-hidden overflow-y-auto",
-                styles.deckCardScroll,
-              )}
-            >
-              <ScrollAreaContent className="px-3.5 py-2">
-                {!meta.isPreviewOnly && (
-                  <DecisionCard
-                    embedded
-                    messageId={todo.messageId}
-                    card={card}
-                    authorId={todo.m.authorId}
-                    viewerUserId={viewerUserId ?? undefined}
-                    onSubmit={onSubmitTodo
-                      ? (_messageId, content, nonce) => {
-                        latchActiveSelection()
-                        return onSubmitTodo(todo, content, nonce)
-                      }
-                      : undefined}
-                    onOpenProfile={onOpenProfile}
-                  />
-                )}
-              </ScrollAreaContent>
-            </ScrollAreaViewport>
-            {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
-          </ScrollAreaRoot>
+          <InboxDeckCardScrollPreview isActive={meta.isActive} isPreviewOnly={meta.isPreviewOnly} contentClassName="px-3.5 py-2">
+            <DecisionCard
+              embedded
+              messageId={todo.messageId}
+              card={card}
+              authorId={todo.m.authorId}
+              viewerUserId={viewerUserId ?? undefined}
+              onSubmit={onSubmitTodo
+                ? (_messageId, content, nonce) => {
+                  latchActiveSelection()
+                  return onSubmitTodo(todo, content, nonce)
+                }
+                : undefined}
+              onOpenProfile={onOpenProfile}
+            />
+          </InboxDeckCardScrollPreview>
           {replyTodoHandler && (
             <div
               data-slot="inbox-card-footer"
@@ -1070,7 +1011,7 @@ function UnreadsTab({
           onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
         >
           <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
-            location={channelLocation(directory, channel.channelId)} showJumpCue />
+            location={resolveInboxChannelLocation(directory, channel.channelId)} showJumpCue />
         </UnreadDeckCard>
       )
     })() : (() => {
