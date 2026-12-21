@@ -12,7 +12,10 @@ const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockGetMessage = vi.fn()
+const mockGetChannel = vi.fn()
 const mockGetChannelType = vi.fn()
+const mockGetThreadChannelByParentMessage = vi.fn()
+const mockListReadableChannelsForUser = vi.fn()
 const mockGetMessageSurfaceAccessContext = vi.fn()
 const mockListReactions = vi.fn()
 const mockAddReaction = vi.fn()
@@ -20,6 +23,15 @@ const mockRemoveReaction = vi.fn()
 const mockListMarks = vi.fn()
 const mockSetMark = vi.fn()
 const mockRemoveMark = vi.fn()
+const mockGetMessageMark = vi.fn()
+const mockMarkMessage = vi.fn()
+const mockUnmarkMessage = vi.fn()
+const mockListFollowingMarksForUserInChannel = vi.fn()
+const mockListOtherBotMarks = vi.fn()
+const mockHasBotChannelFollow = vi.fn()
+const mockBuildSetBotChannelFollowStatement = vi.fn()
+const mockBuildClearBotChannelFollowStatement = vi.fn()
+const mockGetFollowingBotPublicProfile = vi.fn()
 const mockGetBotImReplyRef = vi.fn()
 const mockGetBotWebhookById = vi.fn()
 const mockRecordBotWebhookDelivery = vi.fn()
@@ -71,7 +83,12 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityChannel: {
         ...actual.queries.communityChannel,
+        getChannel: (...args: unknown[]) => mockGetChannel(...args),
         getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
+        getThreadChannelByParentMessage: (...args: unknown[]) =>
+          mockGetThreadChannelByParentMessage(...args),
+        listReadableChannelsForUser: (...args: unknown[]) =>
+          mockListReadableChannelsForUser(...args),
         getMessageSurfaceAccessContext: (...args: unknown[]) =>
           mockGetMessageSurfaceAccessContext(...args),
         listChannelMemberIds: vi.fn(async () => ["human_1"]),
@@ -92,6 +109,22 @@ vi.mock("@alook/shared/db", async () => {
         listMessageMarks: (...args: unknown[]) => mockListMarks(...args),
         setMessageMark: (...args: unknown[]) => mockSetMark(...args),
         removeMessageMark: (...args: unknown[]) => mockRemoveMark(...args),
+        getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args),
+        markMessage: (...args: unknown[]) => mockMarkMessage(...args),
+        unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args),
+        listFollowingMarksForUserInChannel: (...args: unknown[]) =>
+          mockListFollowingMarksForUserInChannel(...args),
+        listOtherBotMarks: (...args: unknown[]) => mockListOtherBotMarks(...args),
+      },
+      communityBotFollow: {
+        ...actual.queries.communityBotFollow,
+        hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args),
+        buildSetBotChannelFollowStatement: (...args: unknown[]) =>
+          mockBuildSetBotChannelFollowStatement(...args),
+        buildClearBotChannelFollowStatement: (...args: unknown[]) =>
+          mockBuildClearBotChannelFollowStatement(...args),
+        getFollowingBotPublicProfile: (...args: unknown[]) =>
+          mockGetFollowingBotPublicProfile(...args),
       },
       communityBotWebhook: {
         ...actual.queries.communityBotWebhook,
@@ -284,5 +317,232 @@ describe("community/messages marks, reactions, properties, and external-send rou
       body: { externalRef: "ext_tg_ref_paused", text: "hi" },
     })
     expect(pausedRes.status).toBe(409)
+  })
+
+  it("projects parent mark+follow transitions onto side threads via WS BOT_FOLLOW_UPDATE and preserves thread follow when direct/parent follows overlap", async () => {
+    const wsPayloads: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.body) {
+        wsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      }
+      return Response.json({ ok: true, sent: 1 })
+    })
+    const env = makeApiEnv(SECRET, {
+      wsFetch,
+      overrides: { ENCRYPTION_KEY: "test-encryption-key-material" },
+    })
+
+    const parseFollowEvents = () =>
+      wsPayloads.flatMap((payload) => {
+        const event = (payload.event ?? payload) as Record<string, unknown>
+        return event.type === "community:bot_follow.update" ? [event] : []
+      })
+
+    mockGetUserInternal.mockResolvedValue({
+      id: "bot_1",
+      isBot: true,
+      ownerUserId: "owner_1",
+      deletedAt: null,
+    })
+    mockListOtherBotMarks.mockResolvedValue(new Map())
+    mockBuildSetBotChannelFollowStatement.mockResolvedValue(undefined)
+    mockBuildClearBotChannelFollowStatement.mockResolvedValue(undefined)
+    mockGetFollowingBotPublicProfile.mockResolvedValue({
+      id: "bot_1",
+      name: "Helper",
+      discriminator: "0001",
+      image: null,
+      avatarVersion: 0,
+    })
+
+    // 1. Parent text channel mark+follow -> emits following on both parent ch_1 and projected child thread thr_1.
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_root",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockGetMessageMark.mockResolvedValueOnce(null)
+    mockMarkMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:00:00.000Z" })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_root", channelId: "ch_1", seq: 10, createdAt: "2026-12-21T10:00:00.000Z" },
+    ])
+    mockHasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_1",
+      serverId: "srv_1",
+      archived: 0,
+    })
+    mockListReadableChannelsForUser.mockResolvedValueOnce([{ id: "thr_1", serverId: "srv_1", parentChannelId: "ch_1" }])
+
+    const putFollow = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, follow: true } },
+    })
+    expect(putFollow.status).toBe(200)
+    await vi.waitFor(() => {
+      expect(parseFollowEvents().some((e) => e.channelId === "thr_1" && e.state === "following")).toBe(true)
+    })
+    expect(parseFollowEvents().find((e) => e.channelId === "thr_1")).toMatchObject({
+      channelId: "thr_1",
+      serverId: "srv_1",
+      botId: "bot_1",
+      state: "following",
+      bot: { name: "Helper", discriminator: "0001", avatar: null },
+    })
+
+    // 2. Parent unmark when child thread has NO direct follow -> emits unfollowed for thr_1.
+    wsPayloads.length = 0
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_root",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockUnmarkMessage.mockResolvedValueOnce({ id: "mk_1", following: 1 })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_1",
+      serverId: "srv_1",
+      archived: 0,
+    })
+
+    const delUnmark = await req.bot("DELETE", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true } },
+    })
+    expect(delUnmark.status).toBe(200)
+    await vi.waitFor(() => {
+      expect(parseFollowEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(true)
+    })
+
+    // 3. Parent follow=false when child thread STILL has its own direct follow -> does NOT emit unfollowed for thr_1.
+    wsPayloads.length = 0
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_root",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockGetMessageMark.mockResolvedValueOnce({ id: "mk_1", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
+    mockMarkMessage.mockResolvedValueOnce({ following: 0, updatedAt: "2026-12-21T10:01:00.000Z" })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_1",
+      serverId: "srv_1",
+      archived: 0,
+    })
+
+    const putUnfollowWithDirect = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, follow: false } },
+    })
+    expect(putUnfollowWithDirect.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(parseFollowEvents().some((e) => e.channelId === "thr_1")).toBe(false)
+
+    // 4. Unmarking last message inside non-forum side thread thr_1 suppresses unfollowed WS event when parent message mark is still following=true.
+    wsPayloads.length = 0
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "thr_1",
+      messageId: "msg_reply_1",
+      channel: { id: "thr_1", type: "thread", serverId: "srv_1", parentChannelId: "ch_1", parentMessageId: "msg_root" },
+    })
+    mockGetChannelType.mockResolvedValueOnce("text")
+    mockUnmarkMessage.mockResolvedValueOnce({ id: "mk_reply", following: 1 })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockGetMessageMark.mockResolvedValueOnce({ id: "mk_root", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
+
+    const delThreadReplyMark = await req.bot("DELETE", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general/#10", seq: 1, property: { type: "mark", value: true } },
+    })
+    expect(delThreadReplyMark.status).toBe(200)
+    expect(mockBuildClearBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
+      botId: "bot_1",
+      channelId: "thr_1",
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(parseFollowEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(false)
+
+    // 5. Parent mark+follow skips archived or unreadable side threads cleanly.
+    wsPayloads.length = 0
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_arch",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockGetMessageMark.mockResolvedValueOnce(null)
+    mockMarkMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:02:00.000Z" })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_arch", channelId: "ch_1", seq: 11, createdAt: "2026-12-21T10:02:00.000Z" },
+    ])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_arch",
+      serverId: "srv_1",
+      archived: 1,
+    })
+    const putArchived = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general", seq: 11, property: { type: "mark", value: true, follow: true } },
+    })
+    expect(putArchived.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(parseFollowEvents()).toEqual([])
+
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_unreadable",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockGetMessageMark.mockResolvedValueOnce(null)
+    mockMarkMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:03:00.000Z" })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_unreadable", channelId: "ch_1", seq: 12, createdAt: "2026-12-21T10:03:00.000Z" },
+    ])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_unreadable",
+      serverId: "srv_1",
+      archived: 0,
+    })
+    mockListReadableChannelsForUser.mockResolvedValueOnce([])
+    const putUnreadable = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general", seq: 12, property: { type: "mark", value: true, follow: true } },
+    })
+    expect(putUnreadable.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(parseFollowEvents()).toEqual([])
+
+    // 6. Unmarking last message inside non-forum side thread DOES emit unfollowed when parent mark is not following.
+    wsPayloads.length = 0
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "thr_1",
+      messageId: "msg_reply_2",
+      channel: { id: "thr_1", type: "thread", serverId: "srv_1", parentChannelId: "ch_1", parentMessageId: "msg_root" },
+    })
+    mockGetChannelType.mockResolvedValueOnce("text")
+    mockUnmarkMessage.mockResolvedValueOnce({ id: "mk_reply_2", following: 1 })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockGetMessageMark.mockResolvedValueOnce(null)
+
+    const delThreadReplyUnfollowed = await req.bot("DELETE", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/team#1234/general/#10", seq: 2, property: { type: "mark", value: true } },
+    })
+    expect(delThreadReplyUnfollowed.status).toBe(200)
+    await vi.waitFor(() => {
+      expect(parseFollowEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(true)
+    })
   })
 })

@@ -228,11 +228,16 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect(srvRows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
         "ch_pub:bot_1",
       ])
-      expect(capturedSql).toHaveLength(1)
-      const plan = sqlite
+      expect(capturedSql).toHaveLength(2)
+      const directPlan = sqlite
         .prepare(`EXPLAIN QUERY PLAN ${capturedSql[0]!.query}`)
         .all(...(capturedSql[0]!.params as never[])) as Array<{ detail: string }>
-      expect(plan.some((p) => p.detail.includes("idx_bot_channel_follow_server"))).toBe(true)
+      expect(directPlan.some((p) => p.detail.includes("idx_bot_channel_follow_server"))).toBe(true)
+      expect(directPlan.some((p) => p.detail.includes("SCAN"))).toBe(false)
+      const projectedPlan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${capturedSql[1]!.query}`)
+        .all(...(capturedSql[1]!.params as never[])) as Array<{ detail: string }>
+      expect(projectedPlan.some((p) => p.detail.includes("SCAN"))).toBe(false)
 
       const storedServerIds = sqlite
         .prepare("SELECT channel_id, server_id FROM community_bot_channel_follow ORDER BY channel_id, bot_id")
@@ -321,6 +326,199 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect(await markQueries.getMessageMark(db, "bot_1", "msg_root")).toMatchObject({ following: false, note: "active root" })
       expect(await markQueries.getMessageMark(db, "bot_1", "msg_forum_opener")).toMatchObject({ following: false, note: "track post" })
       expect(await markQueries.getMessageMark(db, "bot_1", "msg_forum_reply")).toMatchObject({ following: false, note: "implement PR" })
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("projects parent text message follow marks to side threads, deduplicates with direct follows, enforces access/archive boundaries, and reports unfollowed projected threads on daemon clear", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      const now = "2026-12-04T06:00:00.000Z"
+      sqlite.exec(`
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_priv_root', 'ch_priv', 'owner_1', 'private root', 1, '${now}');
+        INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, created_at) VALUES
+          ('ch_priv_thread', 'srv_1', 'ch_priv', 'msg_priv_root', 'private thread', 'thread', '${now}');
+      `)
+
+      // Mark+follow parent message msg_root without any direct follow row on ch_thread.
+      await markQueries.markMessage(db, {
+        userId: "bot_1",
+        channelId: "ch_pub",
+        messageId: "msg_root",
+        following: true,
+      })
+      sqlite
+        .prepare("UPDATE community_message_mark SET updated_at = ? WHERE user_id = ? AND message_id = ?")
+        .run("2026-12-04T06:10:00.000Z", "bot_1", "msg_root")
+      await markQueries.markMessage(db, {
+        userId: "bot_other_machine",
+        channelId: "ch_pub",
+        messageId: "msg_root",
+        following: true,
+      })
+      await markQueries.markMessage(db, {
+        userId: "bot_inactive",
+        channelId: "ch_pub",
+        messageId: "msg_root",
+        following: true,
+      })
+      await markQueries.markMessage(db, {
+        userId: "bot_2",
+        channelId: "ch_priv",
+        messageId: "msg_priv_root",
+        following: true,
+      })
+      await markQueries.markMessage(db, {
+        userId: "bot_1",
+        channelId: "ch_priv",
+        messageId: "msg_priv_root",
+        following: true,
+      })
+      await q.buildSetBotChannelFollowStatement(db, {
+        botId: "bot_1",
+        channelId: "ch_pub",
+        serverId: "srv_1",
+        now: "2026-12-04T06:05:00.000Z",
+      })
+
+      // Owner sees projected ch_thread and readable ch_priv_thread, never bot_2 (no ch_priv access),
+      // bot_inactive, or bot_other_machine (different owner).
+      const ownerRows = await q.listFollowingBotsForServer(db, "srv_1", "owner_1")
+      expect(ownerRows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
+        "ch_priv_thread:bot_1",
+        "ch_pub:bot_1",
+        "ch_thread:bot_1",
+      ])
+      expect(ownerRows.find((r) => r.channelId === "ch_thread")?.followUpdatedAt).toBe("2026-12-04T06:10:00.000Z")
+
+      // Non-owner peer sees zero projected bots.
+      expect(await q.listFollowingBotsForServer(db, "srv_1", "peer_1")).toEqual([])
+
+      // Deduplicates when both parent mark and direct follow on ch_thread exist, keeping newest timestamp.
+      await q.buildSetBotChannelFollowStatement(db, {
+        botId: "bot_1",
+        channelId: "ch_thread",
+        serverId: "srv_1",
+        now: "2026-12-04T06:20:00.000Z",
+      })
+      const dedupedRows = await q.listFollowingBotsForServer(db, "srv_1", "owner_1")
+      const threadMatches = dedupedRows.filter((r) => r.channelId === "ch_thread" && r.id === "bot_1")
+      expect(threadMatches).toHaveLength(1)
+      expect(threadMatches[0]?.followUpdatedAt).toBe("2026-12-04T06:20:00.000Z")
+
+      // Removing direct follow on ch_thread still keeps ch_thread projected via parent mark.
+      await q.buildClearBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_thread" })
+
+      // Archiving thread or parent channel excludes projected thread.
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_thread")
+      expect(
+        (await q.listFollowingBotsForServer(db, "srv_1", "owner_1")).some((r) => r.channelId === "ch_thread"),
+      ).toBe(false)
+      sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run("ch_thread")
+
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_pub")
+      expect(
+        (await q.listFollowingBotsForServer(db, "srv_1", "owner_1")).some((r) => r.channelId === "ch_thread"),
+      ).toBe(false)
+      sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run("ch_pub")
+
+      // Removing viewer's private channel access hides ch_priv_thread projection immediately.
+      sqlite.prepare("DELETE FROM community_channel_member WHERE id = ?").run("cm_priv_owner")
+      expect(
+        (await q.listFollowingBotsForServer(db, "srv_1", "owner_1")).some((r) => r.channelId === "ch_priv_thread"),
+      ).toBe(false)
+
+      // listFollowingBotsForParentMessage returns readable active bots across owners with zero SCAN.
+      const capturedParentSql: Array<{ query: string; params: unknown[] }> = []
+      const loggedDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            capturedParentSql.push({ query, params })
+          },
+        },
+      }) as unknown as Database
+      const parentBots = await q.listFollowingBotsForParentMessage(loggedDb, {
+        messageId: "msg_root",
+        threadChannelId: "ch_thread",
+      })
+      expect(parentBots.map((b) => `${b.id}:${b.ownerUserId}`).sort()).toEqual([
+        "bot_1:owner_1",
+        "bot_other_machine:owner_2",
+      ])
+      for (const stmt of capturedParentSql) {
+        const plan = sqlite
+          .prepare(`EXPLAIN QUERY PLAN ${stmt.query}`)
+          .all(...(stmt.params as never[])) as Array<{ detail: string }>
+        expect(
+          plan.some((p) => p.detail.includes("SCAN") && !p.detail.includes("json_each")),
+        ).toBe(false)
+      }
+
+      // Daemon clearing ch_pub reports ch_thread in unfollowedProjectedThreads (not clearedChannelIds),
+      // unless ch_thread has its own direct follow row.
+      await q.buildSetBotChannelFollowStatement(db, {
+        botId: "bot_1",
+        channelId: "ch_priv_thread",
+        serverId: "srv_1",
+        now: "2026-12-04T06:21:00.000Z",
+      })
+      await q.buildSetBotChannelFollowStatement(db, {
+        botId: "bot_1",
+        channelId: "ch_priv",
+        serverId: "srv_1",
+        now: "2026-12-04T06:21:00.000Z",
+      })
+      const capturedClearSql: Array<{ query: string; params: unknown[] }> = []
+      const loggedClearDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            capturedClearSql.push({ query, params })
+          },
+        },
+      }) as unknown as Database
+      const daemonClear = await q.clearBotChannelFollowsForMachine(loggedClearDb, {
+        machineId: "machine_1",
+        botId: "bot_1",
+        channelIds: ["ch_pub", "ch_priv"],
+      })
+      expect(daemonClear.authorized).toBe(true)
+      expect(daemonClear.clearedChannelIds.sort()).toEqual(["ch_priv", "ch_pub"])
+      expect(daemonClear.unfollowedProjectedThreads).toEqual([
+        { channelId: "ch_thread", serverId: "srv_1" },
+      ])
+      for (const stmt of capturedClearSql) {
+        if (!stmt.query.trim().toLowerCase().startsWith("select")) continue
+        const plan = sqlite
+          .prepare(`EXPLAIN QUERY PLAN ${stmt.query}`)
+          .all(...(stmt.params as never[])) as Array<{ detail: string }>
+        expect(plan.some((p) => p.detail.includes("SCAN"))).toBe(false)
+      }
+
+      // After daemon clear, ch_thread is no longer projected for owner_1.
+      expect(
+        (await q.listFollowingBotsForServer(db, "srv_1", "owner_1")).some((r) => r.channelId === "ch_thread"),
+      ).toBe(false)
+      expect(
+        await q.listFollowingBotsForParentMessage(db, {
+          messageId: "msg_unmarked",
+          threadChannelId: "ch_thread",
+        }),
+      ).toEqual([])
+      expect(
+        await q.clearBotChannelFollowsForMachine(db, {
+          machineId: "machine_1",
+          botId: "bot_1",
+          channelIds: [],
+        }),
+      ).toEqual({
+        authorized: true,
+        clearedChannelIds: [],
+        serverIdByChannelId: new Map(),
+        unfollowedProjectedThreads: [],
+      })
     } finally {
       sqlite.close()
     }

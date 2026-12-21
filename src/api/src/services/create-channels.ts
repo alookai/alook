@@ -1,8 +1,8 @@
-import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
+import { canonicalCommunityUserImage, channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
-import { fanOutToChannel, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
+import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, trackLifetime, type ApiFanoutDeps } from "./fanout"
 import { generateApiId } from "./member-dto"
 import {
   createCommunityMessage,
@@ -378,6 +378,38 @@ export async function createThreadForUser(
       parentMessageId: messageId,
     }
     void fanOutToChannel(deps, message.channelId, CommunityResourceWsEventSchema.parse(event))
+    if (channel.type === "text" || channel.type === "group_dm") {
+      const work = (async () => {
+        const followingBots = await queries.communityBotFollow
+          .listFollowingBotsForParentMessage(db, {
+            messageId,
+            threadChannelId: childChannel.id,
+          })
+          .catch(() => [])
+        if (followingBots.length === 0) return
+        const updatedAt = new Date().toISOString()
+        await broadcastDeliveriesSafe(
+          deps,
+          followingBots.map((bot) => ({
+            userId: bot.ownerUserId,
+            event: {
+              type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+              channelId: childChannel.id,
+              serverId: childChannel.serverId ?? null,
+              botId: bot.id,
+              state: "following" as const,
+              updatedAt,
+              bot: {
+                name: bot.name,
+                discriminator: bot.discriminator,
+                avatar: canonicalCommunityUserImage(bot.id, bot.image, bot.avatarVersion),
+              },
+            },
+          })),
+        )
+      })().catch(() => undefined)
+      trackLifetime(deps, work)
+    }
   }
 
   return { ok: true, value: childChannel }

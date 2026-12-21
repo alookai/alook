@@ -411,6 +411,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       authorized: true,
       clearedChannelIds: ["ch_1"],
       serverIdByChannelId: new Map([["ch_1", "srv_1"]]),
+      unfollowedProjectedThreads: [{ channelId: "thr_proj_1", serverId: "srv_1" }],
+    })
+    const followWsPayloads: Array<Record<string, unknown>> = []
+    const followWsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.body) {
+        followWsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      }
+      return Response.json({ ok: true, sent: 1 })
     })
     const delFollow = await app.request(
       "https://alook.ai/api/community/daemon/follow",
@@ -419,10 +427,20 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         headers: { ...authHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({ botId: "bot_1", channelIds: ["ch_1", "ch_1"] }),
       },
-      env,
+      makeEnv({ wsFetch: followWsFetch }),
     )
     expect(delFollow.status).toBe(200)
     await expect(delFollow.json()).resolves.toEqual({ ok: true, cleared: ["ch_1"] })
+    await vi.waitFor(() => {
+      const followEvents = followWsPayloads.flatMap((payload) => {
+        const event = (payload.event ?? payload) as Record<string, unknown>
+        return event.type === "community:bot_follow.update" ? [event] : []
+      })
+      expect(followEvents.map((e) => `${e.channelId}:${e.state}`).sort()).toEqual([
+        "ch_1:unfollowed",
+        "thr_proj_1:unfollowed",
+      ])
+    })
 
     mockClearBotChannelFollowsForMachine.mockResolvedValueOnce({
       authorized: false,
