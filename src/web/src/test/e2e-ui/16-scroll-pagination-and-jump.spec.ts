@@ -224,3 +224,246 @@ test("scrolling past window cap then returning to physical bottom with tall mess
   expect(newerFetches).toBeGreaterThanOrEqual(1)
   await expect(page.getByText("Loading newer messages…", { exact: true })).toHaveCount(0)
 })
+
+test("desktop timeline rail previews anchors safely and jumps accurately across tall virtualized history", async ({ caseActors }, testInfo) => {
+  test.setTimeout(150_000)
+
+  const actors = await caseActors(["alice", "bob", "carol"])
+  const { asUser, sessionCookie } = actors
+  const { seedChannel, seedJoinServer, seedMessage, seedServer, seedThread } = actors.seed
+
+  const serverId = await seedServer("alice", `Timeline Nav ${Date.now()}`)
+  await seedJoinServer("alice", "bob", serverId)
+  await seedJoinServer("alice", "carol", serverId)
+  const channelId = await seedChannel("alice", serverId, `timeline-nav-${Date.now()}`)
+
+  const tallBlock = (label: string, lines: number) =>
+    `${label}\n${Array.from({ length: lines }, (_, idx) => `${label} paragraph line ${idx + 1} with realistic wrapped discussion copy for virtualized height measurement.`).join("\n")}`
+  const codeBlock = (label: string) =>
+    `${label}\n\`\`\`ts\nexport function measureTimelineRow(index: number) {\n${Array.from({ length: 10 }, (_, i) => `  const row${i} = \`${label}-\${index + ${i}}\``).join("\n")}\n  return [row0, row9].join("\\n")\n}\n\`\`\``
+
+  await seedMessage("bob", channelId, "Opening standalone chatter from another member that must stay out of the timeline rail.")
+
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  )
+  const uploadForm = new FormData()
+  uploadForm.append("file", new Blob([pngBytes], { type: "image/png" }), "timeline-root.png")
+  const uploadRes = await communityFixtureFetch(`${WEB_URL}/api/community/channels/${channelId}/attachments`, {
+    method: "POST",
+    headers: { Cookie: sessionCookie("bob"), Origin: WEB_URL },
+    body: uploadForm,
+  })
+  expect(uploadRes.status).toBe(200)
+  const uploadedAttachment = await uploadRes.json() as { id: string }
+
+  const quoteRootRes = await communityFixtureFetch(`${WEB_URL}/api/community/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: {
+      Cookie: sessionCookie("bob"),
+      "Content-Type": "application/json",
+      Origin: WEB_URL,
+    },
+    body: JSON.stringify({
+      content: "Timeline root proposal: verify accurate virtualized jumping and safe image-bearing hover previews.",
+      attachments: [uploadedAttachment.id],
+    }),
+  })
+  expect(quoteRootRes.status).toBe(201)
+  const quoteRootId = (await quoteRootRes.json() as { message: { id: string } }).message.id
+
+  const quoteReplyBId = await seedMessage(
+    "carol",
+    channelId,
+    tallBlock("First inline quote reply with tall body", 12),
+    { replyToId: quoteRootId },
+  )
+  const quoteReplyCId = await seedMessage(
+    "alice",
+    channelId,
+    "Second-hop reply confirming root tick stays active across nested descendants.",
+    { replyToId: quoteReplyBId },
+  )
+
+  for (let i = 1; i <= 14; i += 1) {
+    const author = i % 2 === 0 ? "bob" : "carol"
+    const body = i % 3 === 0 ? codeBlock(`Upper code filler ${i}`) : tallBlock(`Upper filler ${i}`, 16 + (i % 6))
+    await seedMessage(author, channelId, body)
+  }
+
+  const threadRootId = await seedMessage(
+    "carol",
+    channelId,
+    "Middle side-thread root tracking virtualized scroll accuracy across tall unmeasured history.",
+  )
+  const threadChannelId = await seedThread("carol", threadRootId, "Scroll precision thread")
+  await seedMessage("bob", threadChannelId, "First side-thread reply inside the split discussion.")
+  await seedMessage("alice", threadChannelId, "Second side-thread reply confirming unified count.")
+
+  for (let i = 1; i <= 11; i += 1) {
+    const author = i % 2 === 0 ? "carol" : "bob"
+    const body = i % 4 === 0 ? codeBlock(`Middle code filler ${i}`) : tallBlock(`Middle filler ${i}`, 16 + (i % 5))
+    await seedMessage(author, channelId, body)
+  }
+
+  const viewerRootId = await seedMessage(
+    "alice",
+    channelId,
+    "Viewer standalone note with zero replies that earns a tick and omits the preview footer.",
+  )
+
+  let tailMessageId = ""
+  for (let i = 1; i <= 11; i += 1) {
+    const author = i % 2 === 0 ? "bob" : "carol"
+    const body = i % 3 === 0 ? codeBlock(`Tail code filler ${i}`) : tallBlock(`Tail filler ${i}`, 16 + (i % 5))
+    tailMessageId = await seedMessage(author, channelId, body)
+  }
+
+  const { page } = await asUser("alice")
+  await page.setViewportSize(VIEWPORT)
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+
+  const scroller = page.getByTestId(tid.messageScroller)
+  await expect(scroller.getByTestId(tid.message(tailMessageId))).toBeVisible({ timeout: 30_000 })
+  await waitForCommittedGeometry(scroller)
+
+  const initialMetrics = await scroller.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+    scrollTop: el.scrollTop,
+  }))
+  expect(initialMetrics.scrollHeight).toBeGreaterThan(initialMetrics.clientHeight * 6)
+
+  const rail = page.locator('[data-slot="message-timeline-rail"]')
+  const ticks = rail.locator('[data-slot="timeline-tick"]')
+  await expect(rail).toBeVisible({ timeout: 15_000 })
+  await expect(ticks).toHaveCount(3)
+  expect(await ticks.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-timeline-anchor-id")))).toEqual([
+    quoteRootId,
+    threadRootId,
+    viewerRootId,
+  ])
+
+  const previewCard = page.locator('[data-slot="timeline-preview-card"]')
+
+  const quoteTick = rail.locator(`[data-slot="timeline-tick"][data-timeline-anchor-id="${quoteRootId}"]`)
+  await quoteTick.hover()
+  await expect(previewCard).toBeVisible()
+  await expect(previewCard).toHaveAttribute("data-timeline-preview-id", quoteRootId)
+  await expect(previewCard).toContainText("Timeline root proposal")
+  await expect(previewCard.locator('[data-slot="timeline-preview-participants"]')).toContainText("2 replies")
+  await expect(previewCard).toContainText("Second-hop reply confirming root tick stays active")
+  await expect(previewCard.locator("iframe")).toHaveCount(0)
+  await expect(previewCard.getByTestId(tid.messageImage(quoteRootId, 0))).toHaveCount(0)
+  expect(await previewCard.locator('[data-slot="timeline-preview-participants"] [data-slot="avatar"]').count()).toBeGreaterThanOrEqual(2)
+
+  const threadTick = rail.locator(`[data-slot="timeline-tick"][data-timeline-anchor-id="${threadRootId}"]`)
+  await threadTick.hover()
+  await expect(previewCard).toHaveAttribute("data-timeline-preview-id", threadRootId)
+  await expect(previewCard.locator('[data-slot="timeline-preview-participants"]')).toContainText("2 replies")
+  await expect(previewCard.locator('[data-slot="timeline-preview-thread-title"]')).toContainText("Scroll precision thread")
+  await expect(previewCard.locator('[data-slot="timeline-preview-thread-title"] svg')).toHaveCount(1)
+
+  const viewerTick = rail.locator(`[data-slot="timeline-tick"][data-timeline-anchor-id="${viewerRootId}"]`)
+  await viewerTick.hover()
+  await expect(previewCard).toHaveAttribute("data-timeline-preview-id", viewerRootId)
+  await expect(previewCard).toContainText("Viewer standalone note with zero replies")
+  await expect(previewCard.locator('[data-slot="timeline-preview-participants"]')).toHaveCount(0)
+
+  const waitForScrollSettled = async () => {
+    await scroller.evaluate(
+      (el) =>
+        new Promise<void>((resolve) => {
+          let prev = el.scrollTop
+          let stableFrames = 0
+          let frames = 0
+          const tick = () => {
+            frames += 1
+            if (Math.abs(el.scrollTop - prev) <= 0.5) stableFrames += 1
+            else stableFrames = 0
+            prev = el.scrollTop
+            if (stableFrames >= 8 || frames >= 150) resolve()
+            else window.requestAnimationFrame(tick)
+          }
+          window.requestAnimationFrame(tick)
+        }),
+    )
+  }
+
+  const clickTickAndVerifyLanding = async (anchorId: string, label: string) => {
+    const tick = rail.locator(`[data-slot="timeline-tick"][data-timeline-anchor-id="${anchorId}"]`)
+    await tick.hover()
+    await expect(previewCard).toHaveAttribute("data-timeline-preview-id", anchorId)
+    await tick.click()
+    await expect(previewCard).toHaveCount(0)
+
+    const target = scroller.getByTestId(tid.message(anchorId))
+    await expect(target).toBeVisible({ timeout: 15_000 })
+    await waitForScrollSettled()
+
+    const landing = await scroller.evaluate((el, id) => {
+      const msg = el.querySelector<HTMLElement>(`[data-msg-id="${id}"]`)
+      if (!msg) return null
+      const sRect = el.getBoundingClientRect()
+      const mRect = msg.getBoundingClientRect()
+      const occlusion = Number(el.dataset.composerOcclusion ?? 0)
+      const visibleBottom = sRect.bottom - occlusion
+      const viewportCenter = sRect.top + (visibleBottom - sRect.top) / 2
+      const msgCenter = mRect.top + mRect.height / 2
+      const highlighted = Boolean(
+        msg.matches('[data-msg-active-bg="true"]')
+        || msg.closest('[data-msg-active-bg="true"]')
+        || msg.querySelector('[data-msg-active-bg="true"]'),
+      )
+      return {
+        scrollTop: Math.round(el.scrollTop),
+        maxScroll: Math.round(Math.max(0, el.scrollHeight - el.clientHeight)),
+        targetTop: Number(mRect.top.toFixed(1)),
+        targetBottom: Number(mRect.bottom.toFixed(1)),
+        targetHeight: Number(mRect.height.toFixed(1)),
+        scrollerTop: Number(sRect.top.toFixed(1)),
+        visibleBottom: Number(visibleBottom.toFixed(1)),
+        centerDeltaPx: Number((msgCenter - viewportCenter).toFixed(1)),
+        highlighted,
+      }
+    }, anchorId)
+
+    expect(landing, `${label}: target message should be mounted`).not.toBeNull()
+    expect(landing!.targetTop, `${label}: target top inside viewport`).toBeGreaterThanOrEqual(landing!.scrollerTop - 2)
+    expect(landing!.targetBottom, `${label}: target bottom above composer`).toBeLessThanOrEqual(landing!.visibleBottom + 2)
+    const clampedAtEdge = landing!.scrollTop <= 4 || landing!.maxScroll - landing!.scrollTop <= 4
+    if (!clampedAtEdge) {
+      expect(Math.abs(landing!.centerDeltaPx), `${label}: centered within tolerance`).toBeLessThanOrEqual(24)
+    }
+    expect(landing!.highlighted, `${label}: jump highlight active`).toBe(true)
+    await expect(tick).toHaveAttribute("data-active", "true")
+    return landing!
+  }
+
+  const quoteLanding = await clickTickAndVerifyLanding(quoteRootId, "bottom-to-top quote chain root")
+
+  await scroller.hover()
+  const replyC = scroller.getByTestId(tid.message(quoteReplyCId))
+  await expect(replyC).toBeVisible({ timeout: 10_000 })
+  await page.mouse.wheel(0, 320)
+  await waitForScrollSettled()
+  await page.waitForTimeout(220)
+  await expect(quoteTick).toHaveAttribute("data-active", "true")
+
+  const threadLanding = await clickTickAndVerifyLanding(threadRootId, "top-to-middle side-thread root")
+  const viewerLanding = await clickTickAndVerifyLanding(viewerRootId, "middle-to-lower viewer standalone")
+
+  await testInfo.attach("desktop-timeline-landing-metrics", {
+    contentType: "application/json",
+    body: JSON.stringify({ initialMetrics, quoteLanding, threadLanding, viewerLanding }, null, 2),
+  })
+
+  await page.setViewportSize({ width: 480, height: 800 })
+  await expect(rail).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rail).toHaveCount(0)
+  await page.setViewportSize(VIEWPORT)
+  await expect(rail).toBeVisible({ timeout: 15_000 })
+  await expect(ticks).toHaveCount(3)
+})
