@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -53,8 +53,18 @@ describe("packed daemon agent-driver boundary", () => {
       dependencies?: Record<string, string>;
     };
     expect(manifest.dependencies).not.toHaveProperty("@alook/agent-driver");
+    expect(manifest.dependencies).not.toHaveProperty("@alook/computer-driver");
     for (const file of javascriptFiles(join(installedRoot, "dist"))) {
-      expect(readFileSync(file, "utf8"), file).not.toContain("@alook/agent-driver");
+      const content = readFileSync(file, "utf8");
+      expect(content, file).not.toContain("@alook/agent-driver");
+      expect(content, file).not.toContain("@alook/computer-driver");
+    }
+    const bundledAssetsRoot = join(installedRoot, "dist", "assets", "computer-driver");
+    expect(existsSync(join(bundledAssetsRoot, "windows", "runtime.ps1"))).toBe(true);
+    expect(existsSync(join(bundledAssetsRoot, "linux", "runtime.py"))).toBe(true);
+    const sourceMacosAssets = join(packageRoot, "computer-driver", "assets", "macos");
+    if (existsSync(sourceMacosAssets) && readdirSync(sourceMacosAssets).length > 0) {
+      expect(existsSync(join(bundledAssetsRoot, "macos"))).toBe(true);
     }
     await execFileAsync(process.execPath, [
       "--input-type=module",

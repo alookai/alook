@@ -22,6 +22,10 @@ import {
   type RemoteTunnelClient,
 } from "./proxy-local-clones.js";
 import {
+  handleLocalComputerRoute,
+  type ComputerProxyController,
+} from "./proxy-local-computer.js";
+import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   type LocalityPredicateContext,
   type MatchedProxyRoute,
@@ -46,6 +50,7 @@ export interface LocalOnlyRouteContext {
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   selfMachineId?: string;
   remoteTunnel?: RemoteTunnelClient;
+  computerController: ComputerProxyController;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
@@ -64,6 +69,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     pullSendAlignmentGuard,
     selfMachineId,
     remoteTunnel,
+    computerController,
   } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
@@ -110,6 +116,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   }
   const isCloneAllowedLocal =
     matched.spec.locality.handler === "clonesChat"
+    || matched.spec.locality.handler === "computerLocal"
     || (matched.spec.cloneReadAllowed === true && method === "GET");
   if (localVerdict.reg.clone && !isCloneAllowedLocal) {
     writeJson(res, 403, {
@@ -163,6 +170,9 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         piiProxy,
         selfUploads,
       });
+      return;
+    case "computerLocal":
+      await handleLocalComputerRoute(req, res, computerController);
       return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });

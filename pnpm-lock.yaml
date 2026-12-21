@@ -211,6 +211,9 @@ importers:
       '@alook/agent-driver':
         specifier: workspace:*
         version: link:agent-driver
+      '@alook/computer-driver':
+        specifier: workspace:*
+        version: link:computer-driver
       '@alook/shared':
         specifier: workspace:*
         version: link:../shared

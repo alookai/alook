@@ -952,7 +952,9 @@ jobs:
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Build daemon prerequisites
-        run: pnpm --filter @alook/agent-driver build
+        run: |
+          pnpm --filter @alook/agent-driver build
+          pnpm --filter @alook/computer-driver build
       - name: Run Windows daemon admission fixture
         if: matrix.shard == 'unit-1'
         run: pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/create-daemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"

@@ -74,6 +74,22 @@
       "app_artifact": false
     },
     {
+      "name": "@alook/computer-driver",
+      "root": "src/daemon/computer-driver",
+      "static": true,
+      "build": false,
+      "knip": true,
+      "unit_root": "src/daemon/computer-driver",
+      "coverage_roots": [
+        "src/daemon/computer-driver/**/*.{ts,tsx,js,jsx}"
+      ],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": true
+    },
+    {
       "name": "@alook/daemon",
       "root": "src/daemon",
       "static": true,
@@ -646,6 +662,7 @@
     "src/app/package.json",
     "src/api/package.json",
     "src/daemon/agent-driver/package.json",
+    "src/daemon/computer-driver/package.json",
     "src/daemon/package.json",
     "src/db-query-check/package.json",
     "src/desktop/package.json",
@@ -818,6 +835,8 @@
         "src/daemon/agent-driver/.oxlintrc.json",
         "src/daemon/agent-driver/eslint.config.ts",
         "src/daemon/agent-driver/tsconfig.json",
+        "src/daemon/computer-driver/.oxlintrc.json",
+        "src/daemon/computer-driver/tsconfig.json",
         "src/api/.oxlintrc.json",
         "src/api/tsconfig.json",
         "src/shared/.oxlintrc.json",
@@ -1060,6 +1079,7 @@
         "src/daemon/vitest.config.mts",
         "src/daemon/package.json",
         "src/daemon/agent-driver/package.json",
+        "src/daemon/computer-driver/package.json",
         "src/web/package.json",
         "src/api/package.json",
         "src/ws-do/package.json",
@@ -1087,6 +1107,11 @@
     "@alook/agent-driver#test": {
       "projects": [
         "@alook/agent-driver"
+      ]
+    },
+    "@alook/computer-driver#test": {
+      "projects": [
+        "@alook/computer-driver"
       ]
     },
     "@alook/daemon#test": {

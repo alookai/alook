@@ -1,5 +1,6 @@
 import {
   LOCAL_CLONES_PATH,
+  LOCAL_COMPUTER_PATH,
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
 } from "./local-paths.js";
@@ -27,6 +28,7 @@ export type LocalHandlerId =
   | "piiLocal"
   | "clonesManage"
   | "clonesChat"
+  | "computerLocal"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -130,6 +132,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: null,
     locality: { kind: "local_only", handler: "piiLocal" },
+  },
+  {
+    id: "local.computer",
+    methods: ["POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_COMPUTER_PATH)}$`),
+    exactUrl: { path: LOCAL_COMPUTER_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 },
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "computerLocal" },
   },
   {
     id: "local.clones.messages",

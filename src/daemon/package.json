@@ -62,6 +62,7 @@
   },
   "devDependencies": {
     "@alook/agent-driver": "workspace:*",
+    "@alook/computer-driver": "workspace:*",
     "@alook/shared": "workspace:*",
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.2",
