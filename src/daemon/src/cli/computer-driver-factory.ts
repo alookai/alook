@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,62 @@ const ASSET_REL_CANDIDATES = [
   "./assets/computer-driver",
   "../../computer-driver/assets",
 ] as const;
+const MACOS_HELPER_BIN_SEGMENTS = [
+  "Alook.app", "Contents", "Helpers", "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use",
+] as const;
+const MACOS_HELPER_PLIST_SEGMENTS = [
+  "Alook.app", "Contents", "Helpers", "Alook Computer Use.app", "Contents", "Info.plist",
+] as const;
+
+function walkTrustedSegments(root: string, segments: readonly string[], requireExec: boolean): string | null {
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  try {
+    const rootSt = lstatSync(root);
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return null;
+    let cur = root;
+    for (let i = 0; i < segments.length; i += 1) {
+      cur = join(cur, segments[i]!);
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      if (i < segments.length - 1) {
+        if (!st.isDirectory()) return null;
+      } else {
+        if (!st.isFile()) return null;
+        if (uid !== undefined && st.uid !== uid && st.uid !== 0) return null;
+        if (requireExec && process.platform !== "win32") {
+          if ((st.mode & 0o111) === 0) return null;
+          accessSync(cur, constants.X_OK);
+        }
+      }
+    }
+    return cur;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveDaemonMacosHelperPath(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { platform?: NodeJS.Platform; searchRoots?: readonly string[] } = {},
+): string | undefined {
+  const explicit = env.ALOOK_COMPUTER_MACOS_HELPER?.trim();
+  if (explicit) return explicit;
+  if ((options.platform ?? process.platform) !== "darwin") return undefined;
+  const roots = options.searchRoots ?? (() => {
+    const list = ["/Applications"];
+    try {
+      const home = homedir();
+      if (home) list.push(join(home, "Applications"));
+    } catch { /* ignore */ }
+    return list;
+  })();
+  for (const root of roots) {
+    if (!walkTrustedSegments(root, MACOS_HELPER_PLIST_SEGMENTS, false)) continue;
+    const candidate = walkTrustedSegments(root, MACOS_HELPER_BIN_SEGMENTS, true);
+    if (candidate) return candidate;
+  }
+  return undefined;
+}
 
 export function resolveDaemonComputerAssetsDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = env.ALOOK_COMPUTER_ASSETS_DIR?.trim();
@@ -36,8 +92,9 @@ export async function createDaemonComputerDriver(
   const { createComputerDriver } = await import("@alook/computer-driver");
   const assetsDir = overrides.assetsDir ?? resolveDaemonComputerAssetsDir(env);
   const cacheDir = overrides.cacheDir ?? resolveDaemonComputerCacheDir(env);
+  const macosHelper = resolveDaemonMacosHelperPath(env);
   const helperPaths = {
-    ...(env.ALOOK_COMPUTER_MACOS_HELPER?.trim() ? { macos: env.ALOOK_COMPUTER_MACOS_HELPER.trim() } : {}),
+    ...(macosHelper ? { macos: macosHelper } : {}),
     ...(env.ALOOK_COMPUTER_WINDOWS_HELPER?.trim() ? { windows: env.ALOOK_COMPUTER_WINDOWS_HELPER.trim() } : {}),
     ...(env.ALOOK_COMPUTER_LINUX_HELPER?.trim() ? { linux: env.ALOOK_COMPUTER_LINUX_HELPER.trim() } : {}),
     ...overrides.helperPaths,

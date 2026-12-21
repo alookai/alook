@@ -1,14 +1,17 @@
 import {
   ComputerError, isComputerCommandOp, isComputerError, parseElementToken,
-  type AppSelector, type ClickParams, type ComputerActionKind, type ComputerActionResult,
-  type ComputerAppInfo, type ComputerAuthorizationContext, type ComputerAuthorizationHost,
-  type ComputerBatchResult, type ComputerBatchStepError, type ComputerBatchStepResult,
-  type ComputerCapabilities, type ComputerCommand, type ComputerCommandOp,
-  type ComputerCommandResultMap, type ComputerDriver, type ComputerDriverOptions, type ComputerPermissionState,
-  type ComputerSnapshot, type ComputerStatusResult, type ComputerWaitResult,
-  type ComputerWindowInfo, type ElementTargetParams, type ExecuteBatchOptions,
-  type HotkeyParams, type LaunchAppParams, type ListWindowsParams, type ObserveParams,
-  type PressKeyParams, type ScrollParams, type SetValueParams, type TypeTextParams, type WaitParams,
+  type AppSelector, type CaptureDisplayParams, type ClickParams, type ComputerActionKind,
+  type ComputerActionResult, type ComputerAppInfo, type ComputerAuthorizationContext,
+  type ComputerAuthorizationHost, type ComputerBatchResult, type ComputerBatchStepError,
+  type ComputerBatchStepResult, type ComputerCapabilities, type ComputerClipboardReadResult,
+  type ComputerClipboardWriteResult, type ComputerCommand, type ComputerCommandOp,
+  type ComputerCommandResultMap, type ComputerDisplayCaptureResult, type ComputerDriver,
+  type ComputerDriverOptions, type ComputerPermissionState, type ComputerSnapshot,
+  type ComputerStatusResult, type ComputerWaitResult, type ComputerWindowInfo, type DragParams,
+  type ElementTargetParams, type ExecuteBatchOptions, type HotkeyParams, type HoverParams,
+  type LaunchAppParams, type ListWindowsParams, type ObserveParams, type PressKeyParams,
+  type ReadClipboardParams, type ScrollParams, type SetValueParams, type TypeTextParams,
+  type WaitParams, type WindowActionParams, type WriteClipboardParams,
 } from "./contract.js";
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
@@ -22,6 +25,25 @@ export const DEFAULT_WAIT_POLL_INTERVAL_MS = 200;
 
 const VALID_SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
 const VALID_CLICK_BUTTONS = new Set(["left", "right", "middle"]);
+const VALID_DRAG_BUTTONS = new Set(["left", "right"]);
+const VALID_WINDOW_ACTIONS = new Set(["move", "resize", "minimize", "maximize", "restore", "close"]);
+const DEFAULT_HOVER_WAIT_MS = 100;
+const MAX_HOVER_WAIT_MS = 3_000;
+const DEFAULT_DRAG_STEPS = 10;
+const MIN_DRAG_STEPS = 2;
+const MAX_DRAG_STEPS = 30;
+const DEFAULT_DRAG_DURATION_MS = 250;
+const MIN_DRAG_DURATION_MS = 50;
+const MAX_DRAG_DURATION_MS = 3_000;
+const DEFAULT_CLIPBOARD_MAX_CHARS = 16_384;
+const MAX_CLIPBOARD_READ_CHARS = 65_536;
+const MAX_CLIPBOARD_WRITE_CHARS = 196_608;
+const MIN_WINDOW_DIMENSION = 50;
+const MAX_WINDOW_DIMENSION = 16_384;
+const MAX_COORD_ABS = 32_768;
+const MAX_DISPLAY_INDEX = 64;
+const MAX_SCREENSHOT_EDGE = 16_384;
+const MAX_SCREENSHOT_SCALE = 8;
 const PID_SELECTOR_RE = /^(?:pid:)?(\d+)$/i;
 
 export interface CreateComputerDriverWithProviderOptions {
@@ -58,9 +80,20 @@ function assertAppTarget(app: unknown): string {
   return app;
 }
 
-function assertPositiveFinite(value: unknown, field: string): number {
-  assertArg(typeof value === "number" && Number.isFinite(value) && value > 0, `${field} must be a positive finite number.`);
+function assertPositiveFinite(value: unknown, field: string, max?: number): number {
+  assertArg(
+    typeof value === "number" && Number.isFinite(value) && value > 0 && (max === undefined || value <= max),
+    max !== undefined ? `${field} must be a finite number in (0, ${max}].` : `${field} must be a positive finite number.`,
+  );
   return value;
+}
+
+function assertCoordPair(x: unknown, y: unknown, labelX = "x", labelY = "y"): void {
+  assertArg(
+    typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= MAX_COORD_ABS
+    && typeof y === "number" && Number.isFinite(y) && Math.abs(y) <= MAX_COORD_ABS,
+    `${labelX} and ${labelY} must both be finite numbers within [-${MAX_COORD_ABS}, ${MAX_COORD_ABS}].`,
+  );
 }
 
 function stripReservedKeys(value: unknown): unknown {
@@ -237,6 +270,22 @@ export function createComputerDriverWithProvider(
     return { ...restWithoutTree, treeText: rawTreeText };
   };
 
+  const evictWindowBaseline = (windowKey: string | undefined): void => {
+    if (!windowKey) return;
+    baselines.clear(windowKey);
+    for (const [k, v] of windowKeyBySelector) {
+      if (v === windowKey) windowKeyBySelector.delete(k);
+    }
+  };
+
+  const assertPidSelectorAllowed = async (app: string): Promise<void> => {
+    const pidMatch = PID_SELECTOR_RE.exec(app.trim());
+    if (!pidMatch) return;
+    const targetPid = Number.parseInt(pidMatch[1]!, 10);
+    const matched = (await provider.listApps()).find((a) => a.pid === targetPid);
+    if (matched) assertAppAllowed(matched);
+  };
+
   const runAction = <K extends ComputerActionKind>(
     kind: K,
     params: ComputerProviderActionMap[K],
@@ -245,6 +294,7 @@ export function createComputerDriverWithProvider(
     const meta = params as AppSelector & { fullTree?: boolean; captureId?: string; key?: string; allowSystemShortcut?: boolean };
     assertAppTarget(meta.app);
     return enqueue(async () => {
+      await assertPidSelectorAllowed(meta.app);
       assertFreshness(meta, target.snapshotId, meta.captureId);
       await authorize({
         operation: kind,
@@ -292,12 +342,7 @@ export function createComputerDriverWithProvider(
   const listWindows = async (params: ListWindowsParams): Promise<ComputerWindowInfo[]> => {
     assertAppTarget(params.app);
     return enqueue(async () => {
-      const pidMatch = PID_SELECTOR_RE.exec(params.app.trim());
-      if (pidMatch) {
-        const targetPid = Number.parseInt(pidMatch[1]!, 10);
-        const matched = (await provider.listApps()).find((a) => a.pid === targetPid);
-        if (matched) assertAppAllowed(matched);
-      }
+      await assertPidSelectorAllowed(params.app);
       await authorize({ operation: "listWindows", app: params.app });
       return provider.listWindows(params);
     });
@@ -307,10 +352,11 @@ export function createComputerDriverWithProvider(
     assertAppTarget(params.app);
     assertArg(params.maxElements === undefined || (Number.isInteger(params.maxElements) && params.maxElements >= 1), "maxElements must be a positive integer.");
     assertArg(params.elementIndex === undefined || (Number.isInteger(params.elementIndex) && params.elementIndex >= 0), "elementIndex must be a non-negative integer.");
-    if (params.screenshotScale !== undefined) assertPositiveFinite(params.screenshotScale, "screenshotScale");
-    assertArg(params.screenshotMaxEdge === undefined || (Number.isInteger(params.screenshotMaxEdge) && params.screenshotMaxEdge >= 1), "screenshotMaxEdge must be a positive integer.");
+    if (params.screenshotScale !== undefined) assertPositiveFinite(params.screenshotScale, "screenshotScale", MAX_SCREENSHOT_SCALE);
+    assertArg(params.screenshotMaxEdge === undefined || (Number.isInteger(params.screenshotMaxEdge) && params.screenshotMaxEdge >= 1 && params.screenshotMaxEdge <= MAX_SCREENSHOT_EDGE), `screenshotMaxEdge must be an integer in [1, ${MAX_SCREENSHOT_EDGE}].`);
     const providerParams: ObserveParams = params.textOnly ? { ...params, noScreenshot: true } : params;
     return enqueue(async () => {
+      await assertPidSelectorAllowed(params.app);
       await authorize({
         operation: "observe",
         app: params.app,
@@ -328,7 +374,7 @@ export function createComputerDriverWithProvider(
     const target = resolveElementTarget(params);
     const hasCoords = params.x !== undefined || params.y !== undefined;
     assertArg(target.elementIndex !== undefined || hasCoords, "click requires elementIndex, elementToken, or both x and y coordinates.");
-    assertArg(!hasCoords || (typeof params.x === "number" && Number.isFinite(params.x) && typeof params.y === "number" && Number.isFinite(params.y)), "x and y coordinates must both be finite numbers.");
+    if (hasCoords) assertCoordPair(params.x, params.y);
     assertArg(params.clicks === undefined || (Number.isInteger(params.clicks) && params.clicks >= 1), "clicks must be a positive integer.");
     assertArg(params.button === undefined || VALID_CLICK_BUTTONS.has(params.button), `Invalid click button "${String(params.button)}".`);
     return runAction("click", params, target);
@@ -360,6 +406,152 @@ export function createComputerDriverWithProvider(
     return runAction("scroll", params, resolveElementTarget(params));
   };
 
+  const hover = async (params: HoverParams): Promise<ComputerActionResult> => {
+    const target = resolveElementTarget(params);
+    const hasCoords = params.x !== undefined || params.y !== undefined;
+    assertArg(target.elementIndex !== undefined || hasCoords, "hover requires elementIndex, elementToken, or both x and y coordinates.");
+    if (hasCoords) {
+      assertCoordPair(params.x, params.y);
+      assertArg(typeof params.captureId === "string" && params.captureId.trim().length > 0, "hover with coordinates requires captureId from a recent screenshot observation.");
+    }
+    assertArg(params.waitMs === undefined || (typeof params.waitMs === "number" && Number.isFinite(params.waitMs) && params.waitMs >= 0), "waitMs must be a non-negative finite number.");
+    const waitMs = Math.min(MAX_HOVER_WAIT_MS, Math.round(params.waitMs ?? DEFAULT_HOVER_WAIT_MS));
+    const providerParams: HoverParams = { ...params, waitMs, ...(params.textOnly ? { noScreenshot: true } : {}) };
+    return runAction("hover", providerParams, target);
+  };
+
+  const drag = async (params: DragParams): Promise<ComputerActionResult> => {
+    assertAppTarget(params.app);
+    const fromTarget = resolveElementTarget({
+      elementIndex: params.fromElementIndex,
+      elementToken: params.fromElementToken,
+      snapshotId: params.fromSnapshotId ?? params.snapshotId,
+    });
+    const toTarget = resolveElementTarget({
+      elementIndex: params.toElementIndex,
+      elementToken: params.toElementToken,
+      snapshotId: params.toSnapshotId ?? params.snapshotId,
+    });
+    const hasFromCoords = params.fromX !== undefined || params.fromY !== undefined;
+    const hasToCoords = params.toX !== undefined || params.toY !== undefined;
+    assertArg(fromTarget.elementIndex !== undefined || hasFromCoords, "drag requires fromElementIndex/fromElementToken or both fromX and fromY coordinates.");
+    assertArg(toTarget.elementIndex !== undefined || hasToCoords, "drag requires toElementIndex/toElementToken or both toX and toY coordinates.");
+    if (hasFromCoords) assertCoordPair(params.fromX, params.fromY, "fromX", "fromY");
+    if (hasToCoords) assertCoordPair(params.toX, params.toY, "toX", "toY");
+    if (hasFromCoords || hasToCoords) {
+      assertArg(typeof params.captureId === "string" && params.captureId.trim().length > 0, "drag with coordinates requires captureId from a recent screenshot observation.");
+    }
+    assertArg(params.button === undefined || VALID_DRAG_BUTTONS.has(params.button), `Invalid drag button "${String(params.button)}".`);
+    assertArg(params.steps === undefined || (Number.isInteger(params.steps) && params.steps >= 1), "steps must be a positive integer.");
+    assertArg(params.durationMs === undefined || (typeof params.durationMs === "number" && Number.isFinite(params.durationMs) && params.durationMs >= 0), "durationMs must be a non-negative finite number.");
+    const steps = Math.max(MIN_DRAG_STEPS, Math.min(MAX_DRAG_STEPS, params.steps ?? DEFAULT_DRAG_STEPS));
+    const durationMs = Math.max(MIN_DRAG_DURATION_MS, Math.min(MAX_DRAG_DURATION_MS, Math.round(params.durationMs ?? DEFAULT_DRAG_DURATION_MS)));
+    const providerParams: DragParams = {
+      ...params,
+      ...(fromTarget.elementIndex !== undefined ? { fromElementIndex: fromTarget.elementIndex } : {}),
+      ...(toTarget.elementIndex !== undefined ? { toElementIndex: toTarget.elementIndex } : {}),
+      button: params.button ?? "left",
+      steps,
+      durationMs,
+      ...(params.textOnly ? { noScreenshot: true } : {}),
+    };
+    return enqueue(async () => {
+      await assertPidSelectorAllowed(params.app);
+      if (fromTarget.snapshotId !== undefined) assertFreshness(params, fromTarget.snapshotId, undefined);
+      if (toTarget.snapshotId !== undefined) assertFreshness(params, toTarget.snapshotId, undefined);
+      if (params.captureId !== undefined) assertFreshness(params, undefined, params.captureId);
+      await authorize({
+        operation: "drag",
+        app: params.app,
+        ...omitUndefined({
+          windowId: params.windowId, windowIndex: params.windowIndex,
+          elementIndex: fromTarget.elementIndex, snapshotId: fromTarget.snapshotId ?? toTarget.snapshotId,
+          captureId: params.captureId,
+        }),
+      });
+      const result = await provider.action("drag", providerParams);
+      return { ...result, snapshot: finalizeSnapshot(params, result.snapshot, { fullTree: params.fullTree }) };
+    });
+  };
+
+  const readClipboard = async (params: ReadClipboardParams = {}): Promise<ComputerClipboardReadResult> => {
+    assertArg(params.maxChars === undefined || (Number.isInteger(params.maxChars) && params.maxChars >= 1), "maxChars must be a positive integer.");
+    const maxChars = Math.min(MAX_CLIPBOARD_READ_CHARS, params.maxChars ?? DEFAULT_CLIPBOARD_MAX_CHARS);
+    return enqueue(async () => {
+      await authorize({ operation: "readClipboard", app: "" });
+      const res = await provider.readClipboard({ maxChars });
+      const text = res.text.length > maxChars ? res.text.slice(0, maxChars) : res.text;
+      return {
+        ok: true,
+        text,
+        length: res.length,
+        truncated: res.truncated || res.text.length > maxChars,
+        empty: res.length === 0,
+      };
+    });
+  };
+
+  const writeClipboard = async (params: WriteClipboardParams): Promise<ComputerClipboardWriteResult> => {
+    assertArg(typeof params.text === "string", "text must be a string.");
+    assertArg(!params.text.includes("\0"), "Clipboard text must not contain NUL bytes.");
+    assertArg(params.text.length <= MAX_CLIPBOARD_WRITE_CHARS, `Clipboard text exceeds maximum length of ${MAX_CLIPBOARD_WRITE_CHARS} characters.`);
+    return enqueue(async () => {
+      await authorize({ operation: "writeClipboard", app: "" });
+      const res = await provider.writeClipboard({ text: params.text });
+      return { ok: true, length: res.length };
+    });
+  };
+
+  const windowAction = async (params: WindowActionParams): Promise<ComputerActionResult> => {
+    assertAppTarget(params.app);
+    assertArg(VALID_WINDOW_ACTIONS.has(params.action), `Invalid windowAction "${String(params.action)}".`);
+    if (params.action === "move") assertCoordPair(params.x, params.y);
+    if (params.action === "resize") {
+      assertArg(
+        typeof params.width === "number" && Number.isFinite(params.width) && params.width >= MIN_WINDOW_DIMENSION && params.width <= MAX_WINDOW_DIMENSION
+        && typeof params.height === "number" && Number.isFinite(params.height) && params.height >= MIN_WINDOW_DIMENSION && params.height <= MAX_WINDOW_DIMENSION,
+        `windowAction "resize" requires finite width and height in [${MIN_WINDOW_DIMENSION}, ${MAX_WINDOW_DIMENSION}].`,
+      );
+    }
+    if (params.action === "close" && params.allowClose !== true) {
+      throw new ComputerError(
+        "permission_denied",
+        'Closing a window requires explicit "allowClose": true.',
+        'Pass "allowClose": true to explicitly permit closing this window.',
+      );
+    }
+    const providerParams: WindowActionParams = {
+      ...params,
+      ...(params.textOnly || params.action === "close" || params.action === "minimize" ? { noScreenshot: true } : {}),
+    };
+    return enqueue(async () => {
+      await assertPidSelectorAllowed(params.app);
+      await authorize({
+        operation: "windowAction",
+        app: params.app,
+        ...omitUndefined({
+          windowId: params.windowId,
+          windowIndex: params.windowIndex,
+          windowAction: params.action,
+          allowClose: params.allowClose,
+        }),
+      });
+      const prevKey = windowKeyBySelector.get(selectorKey(params));
+      const result = await provider.action("windowAction", providerParams);
+      if (params.action === "close") {
+        evictWindowBaseline(prevKey);
+        evictWindowBaseline(`${result.snapshot.app.pid}:${result.snapshot.window.id}`);
+      }
+      return {
+        ...result,
+        snapshot: finalizeSnapshot(params, result.snapshot, {
+          fullTree: params.fullTree,
+          displayOnly: params.action === "close",
+        }),
+      };
+    });
+  };
+
   const wait = async (params: WaitParams): Promise<ComputerWaitResult> => {
     assertAppTarget(params.app);
     assertArg(params.text !== undefined || params.enabled !== undefined || params.windowTitle !== undefined, "wait requires at least one condition: text, enabled, or windowTitle.");
@@ -369,6 +561,7 @@ export function createComputerDriverWithProvider(
     assertArg(Number.isInteger(stableSamples) && stableSamples >= 1 && stableSamples <= 5, "stableSamples must be an integer between 1 and 5.");
 
     return enqueue(async () => {
+      await assertPidSelectorAllowed(params.app);
       await authorize({ operation: "wait", app: params.app, ...omitUndefined({ windowId: params.windowId, windowIndex: params.windowIndex }) });
       const startedAt = now();
       const deadline = startedAt + timeoutMs;
@@ -399,6 +592,26 @@ export function createComputerDriverWithProvider(
     });
   };
 
+  const captureDisplay = async (params: CaptureDisplayParams = {}): Promise<ComputerDisplayCaptureResult> => {
+    assertArg(
+      params.displayIndex === undefined || (Number.isInteger(params.displayIndex) && params.displayIndex >= 0 && params.displayIndex <= MAX_DISPLAY_INDEX),
+      `displayIndex must be an integer in [0, ${MAX_DISPLAY_INDEX}].`,
+    );
+    assertArg(
+      params.format === undefined || params.format === "png" || params.format === "jpeg",
+      `Invalid screenshot format "${String(params.format)}".`,
+    );
+    assertArg(
+      params.maxEdge === undefined || (Number.isInteger(params.maxEdge) && params.maxEdge >= 1 && params.maxEdge <= MAX_SCREENSHOT_EDGE),
+      `maxEdge must be an integer in [1, ${MAX_SCREENSHOT_EDGE}].`,
+    );
+    if (params.scale !== undefined) assertPositiveFinite(params.scale, "scale", MAX_SCREENSHOT_SCALE);
+    return enqueue(async () => {
+      await authorize({ operation: "captureDisplay", app: "" });
+      return provider.captureDisplay(params);
+    });
+  };
+
   const dispose = (): Promise<void> => {
     baselines.clear();
     windowKeyBySelector.clear();
@@ -420,6 +633,12 @@ export function createComputerDriverWithProvider(
     pressKey: (p) => pressKey(assertParamsObject<PressKeyParams>(p, "pressKey")),
     hotkey: (p) => hotkey(assertParamsObject<HotkeyParams>(p, "hotkey")),
     scroll: (p) => scroll(assertParamsObject<ScrollParams>(p, "scroll")),
+    hover: (p) => hover(assertParamsObject<HoverParams>(p, "hover")),
+    drag: (p) => drag(assertParamsObject<DragParams>(p, "drag")),
+    readClipboard: (p) => readClipboard(p === undefined ? {} : assertParamsObject<ReadClipboardParams>(p, "readClipboard")),
+    writeClipboard: (p) => writeClipboard(assertParamsObject<WriteClipboardParams>(p, "writeClipboard")),
+    windowAction: (p) => windowAction(assertParamsObject<WindowActionParams>(p, "windowAction")),
+    captureDisplay: (p) => captureDisplay(p === undefined ? {} : assertParamsObject<CaptureDisplayParams>(p, "captureDisplay")),
   };
 
   function execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
@@ -497,6 +716,7 @@ export function createComputerDriverWithProvider(
     capabilities, permissions, status, dispose,
     listApps, launchApp, listWindows, observe, wait,
     click, setValue, typeText, pressKey, hotkey, scroll,
+    hover, drag, readClipboard, writeClipboard, windowAction, captureDisplay,
     execute, executeBatch,
   };
 }

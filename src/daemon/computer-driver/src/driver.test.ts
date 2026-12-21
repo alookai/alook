@@ -391,9 +391,18 @@ describe("ComputerDriver conformance", () => {
       expect(err).toMatchObject({ code: "unsupported_operation" });
     }
 
-    const readOps = ["capabilities", "permissions", "status", "listApps", "listWindows", "observe", "wait"];
-    const mutationOps = ["launchApp", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll"];
+    const readOps = [
+      "capabilities", "permissions", "status", "listApps", "listWindows", "observe", "wait",
+      "readClipboard", "captureDisplay",
+    ];
+    const mutationOps = [
+      "launchApp", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll",
+      "hover", "drag", "writeClipboard", "windowAction",
+    ];
     expect([...readOps, ...mutationOps].sort()).toEqual([...COMPUTER_COMMAND_OPS].sort());
+    const obsSchema = describeComputerSchema("observe");
+    expect(obsSchema.params.noScreenshot).not.toContain("post-action");
+    expect(obsSchema.params.annotate).toContain("Set-of-Mark");
     for (const op of readOps) {
       expect(isKnownComputerOp(op)).toBe(true);
       expect(isComputerMutationOp(op)).toBe(false);
@@ -452,5 +461,116 @@ describe("ComputerDriver conformance", () => {
       ]),
     ).rejects.toMatchObject({ code: "unsupported_operation" });
     expect(provider.calls).toHaveLength(callsBeforeInvalid);
+  });
+
+  it("validates and dispatches hover, drag, readClipboard, writeClipboard, windowAction, captureDisplay, and observe(annotate)", async () => {
+    const provider = createFakeComputerProvider({
+      initialClipboard: "hello world from clipboard",
+      snapshots: {
+        notes: {
+          id: "snap-1",
+          app: { id: "app-notes", name: "Notes", pid: 4201, active: true },
+          window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, focused: true },
+          treeText: '0 Window "Notes"\n\t1 Button "Item A"\n\t2 Button "Item B"',
+          elementCount: 3,
+          screenshot: { captureId: "cap-1", path: "/tmp/shot.png", format: "png", width: 800, height: 600, annotated: true },
+        },
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    // observe with annotate: true forwards flag cleanly
+    const obs = await driver.observe({ app: "Notes", annotate: true });
+    expect(obs.screenshot?.annotated).toBe(true);
+    expect(provider.calls.at(-1)).toMatchObject({ method: "getAppState", params: { annotate: true } });
+
+    // hover: requires captureId for coords, clamps waitMs, forwards textOnly -> noScreenshot
+    await expect(driver.hover({ app: "Notes" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.hover({ app: "Notes", x: 10, y: 20 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.hover({ app: "Notes", x: 10, y: 20, captureId: "stale-cap" })).rejects.toMatchObject({ code: "window_stale" });
+    await expect(driver.hover({ app: "Notes", x: 99_999, y: 20, captureId: "cap-1" })).rejects.toMatchObject({ code: "invalid_argument" });
+    const hov = await driver.hover({ app: "Notes", elementToken: formatElementToken(obs.id, 1), waitMs: 9999, textOnly: true });
+    expect(hov.action).toBe("hover");
+    expect(provider.calls.at(-1)).toMatchObject({ method: "action:hover", params: { elementIndex: 1, waitMs: 3000, noScreenshot: true } });
+
+    // drag: requires captureId when coords used, clamps steps/durationMs, validates mixed element + coords
+    await expect(driver.drag({ app: "Notes", fromX: 10, fromY: 20, toX: 30, toY: 40 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.drag({ app: "Notes", fromX: 10, fromY: 20, toX: 30, toY: 40, captureId: "wrong-cap" })).rejects.toMatchObject({ code: "window_stale" });
+    const drg = await driver.drag({
+      app: "Notes",
+      fromElementToken: formatElementToken(obs.id, 1),
+      toX: 250,
+      toY: 300,
+      captureId: "cap-1",
+      steps: 99,
+      durationMs: 10,
+      button: "right",
+    });
+    expect(drg.action).toBe("drag");
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:drag",
+      params: { fromElementIndex: 1, toX: 250, toY: 300, steps: 30, durationMs: 50, button: "right" },
+    });
+
+    // readClipboard & writeClipboard (NUL byte & length bounds)
+    const clip1 = await driver.readClipboard({ maxChars: 5 });
+    expect(clip1).toEqual({ ok: true, text: "hello", length: 26, truncated: true, empty: false });
+    await expect(driver.writeClipboard({ text: "bad\0nul" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.writeClipboard({ text: "x".repeat(196_609) })).rejects.toMatchObject({ code: "invalid_argument" });
+    const clipW = await driver.writeClipboard({ text: "updated text" });
+    expect(clipW).toEqual({ ok: true, length: 12 });
+    const clip2 = await driver.execute({ op: "readClipboard" });
+    expect(clip2).toEqual({ ok: true, text: "updated text", length: 12, truncated: false, empty: false });
+
+    // windowAction: validates move/resize/close allowClose gate, auth context, baseline eviction on close, & pid:<n> pre-check
+    const authContexts: unknown[] = [];
+    const authProvider = createFakeComputerProvider({
+      apps: [
+        { id: "app-notes", name: "Notes", pid: 4201, active: true },
+        { id: "app-1p", name: "1Password", pid: 7777, bundleId: "com.1password.1password" },
+      ],
+      snapshots: {
+        notes: {
+          id: "snap-1",
+          app: { id: "app-notes", name: "Notes", pid: 4201, active: true },
+          window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, focused: true },
+          treeText: '0 Window "Notes"\n\t1 Button "Item A"',
+          elementCount: 2,
+          screenshot: { captureId: "cap-1", path: "/tmp/shot.png", format: "png", width: 800, height: 600 },
+        },
+      },
+    });
+    const authDriver = createComputerDriverWithProvider(authProvider, {
+      authorization: { authorizeAction: (ctx) => { authContexts.push(ctx); } },
+    });
+    await authDriver.observe({ app: "Notes" });
+    await expect(authDriver.windowAction({ app: "pid:7777", action: "minimize" })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(authDriver.hover({ app: "pid:7777", elementIndex: 0 })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(authDriver.drag({ app: "pid:7777", fromElementIndex: 0, toElementIndex: 1 })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(driver.windowAction({ app: "1Password", action: "minimize" })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(driver.windowAction({ app: "Notes", action: "move", x: 10 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.windowAction({ app: "Notes", action: "resize", width: 20, height: 200 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.windowAction({ app: "Notes", action: "resize", width: 20_000, height: 200 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.windowAction({ app: "Notes", action: "close" })).rejects.toMatchObject({ code: "permission_denied" });
+    const waResize = await authDriver.windowAction({ app: "Notes", action: "resize", width: 900, height: 600 });
+    expect(waResize.action).toBe("windowAction");
+    const waClose = await authDriver.windowAction({ app: "Notes", action: "close", allowClose: true });
+    expect(waClose.action).toBe("windowAction");
+    expect(authContexts.at(-1)).toMatchObject({ operation: "windowAction", windowAction: "close", allowClose: true });
+    // Closed window's baseline and captureId must be evicted so stale actions cannot hit an underlying window.
+    await expect(authDriver.hover({ app: "Notes", x: 10, y: 20, captureId: "cap-1" })).rejects.toMatchObject({ code: "window_stale" });
+
+    // captureDisplay: validates displayIndex/format/maxEdge/scale and routes cleanly
+    await expect(driver.captureDisplay({ displayIndex: -1 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.captureDisplay({ format: "gif" as "png" })).rejects.toMatchObject({ code: "invalid_argument" });
+    const disp = await driver.execute({ op: "captureDisplay", params: { displayIndex: 0, format: "png", maxEdge: 1280 } });
+    expect(disp).toMatchObject({ ok: true, displayIndex: 0, screenshot: { format: "png" } });
+
+    // Every op schema exposes a concise non-empty returns contract for zero-context agents.
+    const schemaDoc = describeComputerSchema();
+    expect(schemaDoc.operations.length).toBe(20);
+    for (const opSchema of schemaDoc.operations) {
+      expect(opSchema.returns.trim().length).toBeGreaterThan(0);
+    }
   });
 });

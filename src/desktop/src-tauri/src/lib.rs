@@ -2,6 +2,8 @@
 mod commands;
 mod current_listener;
 #[cfg(desktop)]
+mod computer_permissions;
+#[cfg(desktop)]
 mod daemon_commands;
 #[cfg(desktop)]
 mod daemon_local_machines;
@@ -243,6 +245,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         commands::close_splashscreen,
         desktop_clipboard::desktop_clipboard_write_image,
         desktop_idle::desktop_system_idle_snapshot,
+        computer_permissions::computer_permissions_status,
+        computer_permissions::computer_permissions_open_settings,
+        computer_permissions::computer_permissions_reset,
         desktop_chrome::desktop_tab_close_listen,
         desktop_chrome::desktop_tab_close_unlisten,
         desktop_chrome::desktop_window_set_maximize_rect,

@@ -1,8 +1,10 @@
 import {
-  ComputerError, type ComputerActionKind, type ComputerActionResult, type ComputerAppInfo,
-  type ComputerCapabilities, type ComputerDeliveryMode, type ComputerPermissionState,
-  type ComputerPlatform, type ComputerSnapshot, type ComputerWindowInfo,
-  type LaunchAppParams, type ListWindowsParams, type ObserveParams,
+  ComputerError, type CaptureDisplayParams, type ComputerActionKind, type ComputerActionResult,
+  type ComputerAppInfo, type ComputerCapabilities, type ComputerClipboardReadResult,
+  type ComputerClipboardWriteResult, type ComputerDeliveryMode, type ComputerDisplayCaptureResult,
+  type ComputerPermissionState, type ComputerPlatform, type ComputerSnapshot,
+  type ComputerWindowInfo, type LaunchAppParams, type ListWindowsParams, type ObserveParams,
+  type ReadClipboardParams, type WriteClipboardParams,
 } from "../contract.js";
 import { makeCapabilities } from "../providers/ndjson-provider.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "../providers/types.js";
@@ -29,6 +31,10 @@ export interface FakeComputerProviderConfig {
     currentSnapshot: ComputerSnapshot,
   ) => ComputerActionResult | Promise<ComputerActionResult>;
   onLaunchApp?: (params: LaunchAppParams) => ComputerAppInfo | Promise<ComputerAppInfo>;
+  initialClipboard?: string;
+  onReadClipboard?: (params?: ReadClipboardParams) => ComputerClipboardReadResult | Promise<ComputerClipboardReadResult>;
+  onWriteClipboard?: (params: WriteClipboardParams) => ComputerClipboardWriteResult | Promise<ComputerClipboardWriteResult>;
+  onCaptureDisplay?: (params?: CaptureDisplayParams) => ComputerDisplayCaptureResult | Promise<ComputerDisplayCaptureResult>;
 }
 
 export interface FakeComputerProvider extends ComputerProvider {
@@ -68,6 +74,7 @@ export function createFakeComputerProvider(config: FakeComputerProviderConfig = 
   const calls: FakeProviderCall[] = [];
   let observeCounter = 0;
   let disposed = false;
+  let clipboardText = config.initialClipboard ?? "";
 
   const resolveSnapshot = (params: ObserveParams): ComputerSnapshot => {
     const entry = snapshotMap.get(params.app.toLowerCase());
@@ -111,6 +118,44 @@ export function createFakeComputerProvider(config: FakeComputerProviderConfig = 
       return {
         action: kind, effect: "confirmed", delivery: config.defaultDelivery ?? "background", route: "fake_ax",
         verified: true, ...(isWrite ? { committed: "committed" as const } : {}), snapshot: current,
+      };
+    },
+    async readClipboard(params?: ReadClipboardParams) {
+      calls.push({ method: "readClipboard", params });
+      if (config.onReadClipboard) return config.onReadClipboard(params);
+      const maxChars = params?.maxChars ?? 16_384;
+      const truncated = clipboardText.length > maxChars;
+      return {
+        ok: true,
+        text: truncated ? clipboardText.slice(0, maxChars) : clipboardText,
+        length: clipboardText.length,
+        truncated,
+        empty: clipboardText.length === 0,
+      };
+    },
+    async writeClipboard(params: WriteClipboardParams) {
+      calls.push({ method: "writeClipboard", params });
+      if (config.onWriteClipboard) return config.onWriteClipboard(params);
+      clipboardText = params.text;
+      return { ok: true, length: clipboardText.length };
+    },
+    async captureDisplay(params?: CaptureDisplayParams) {
+      calls.push({ method: "captureDisplay", params });
+      if (config.onCaptureDisplay) return config.onCaptureDisplay(params);
+      const displayIndex = params?.displayIndex ?? 0;
+      const format = params?.format ?? "png";
+      return {
+        ok: true,
+        displays: [{ index: 0, id: "display-0", width: 1440, height: 900, scale: 2, isPrimary: true }],
+        displayIndex,
+        screenshot: {
+          captureId: `display-${displayIndex}-1`,
+          path: `/tmp/fake-display-${displayIndex}.${format === "jpeg" ? "jpg" : "png"}`,
+          format,
+          width: 1280,
+          height: 800,
+          scale: 0.889,
+        },
       };
     },
     dispose() { calls.push({ method: "dispose" }); disposed = true; return Promise.resolve(); },

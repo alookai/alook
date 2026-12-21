@@ -2,3 +2,6 @@ dist/
 LICENSE
 *.tgz
 assets/macos/alook-computer-macos
+
+__pycache__/
+*.pyc

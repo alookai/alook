@@ -8,7 +8,11 @@ import {
   type ComputerActionKind,
   type ComputerActionResult,
   type ComputerAppInfo,
+  type CaptureDisplayParams,
   type ComputerCapabilities,
+  type ComputerClipboardReadResult,
+  type ComputerClipboardWriteResult,
+  type ComputerDisplayCaptureResult,
   type ComputerPermissionState,
   type ComputerPlatform,
   type ComputerSnapshot,
@@ -16,6 +20,8 @@ import {
   type LaunchAppParams,
   type ListWindowsParams,
   type ObserveParams,
+  type ReadClipboardParams,
+  type WriteClipboardParams,
 } from "../contract.js";
 import {
   createNdjsonProcessHost,
@@ -47,7 +53,8 @@ export function makeCapabilities(
     platform,
     actions: {
       click: true, setValue: true, typeText: true, typeTextElement: true,
-      pressKey: true, hotkey: true, scroll: true, launchApp: true, secondaryAction: true,
+      pressKey: true, hotkey: true, scroll: true, hover: true, drag: true,
+      clipboard: true, windowAction: true, launchApp: true, secondaryAction: true,
       ...overrides.actions,
     },
     observation: {
@@ -61,13 +68,20 @@ export function makeCapabilities(
   };
 }
 
+export interface NdjsonTransport {
+  readonly isRunning: boolean;
+  readonly pid: number | undefined;
+  call<TReq, TRes = unknown>(request: TReq, options?: { replayable?: boolean; timeoutMs?: number }): Promise<TRes>;
+  dispose(): Promise<void>;
+}
+
 interface NdjsonComputerProviderConfig {
   platform: ComputerPlatform;
   capabilities: () => ComputerCapabilities;
   resolveSpawn: () => HelperSpawnSpec;
   peekHelperPath: () => string | undefined;
   options: ComputerProviderOptions;
-  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonProcessHost;
+  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonTransport;
 }
 
 export interface ScriptedNdjsonProviderConfig {
@@ -177,10 +191,10 @@ function normalizeActionResult(kind: ComputerActionKind, result: ComputerActionR
 }
 
 export function createNdjsonComputerProvider(config: NdjsonComputerProviderConfig): ComputerProvider {
-  let host: NdjsonProcessHost | null = null;
+  let host: NdjsonTransport | null = null;
   const createHost = config.hostFactory ?? createNdjsonProcessHost;
 
-  const ensureHost = (): NdjsonProcessHost => {
+  const ensureHost = (): NdjsonTransport => {
     if (host) return host;
     const spec = config.resolveSpawn();
     host = createHost({
@@ -224,6 +238,12 @@ export function createNdjsonComputerProvider(config: NdjsonComputerProviderConfi
     getAppState: (params: ObserveParams) => invoke<ComputerSnapshot>("getAppState", { op: "getAppState", params }, true),
     action: async <K extends ComputerActionKind>(kind: K, params: ComputerProviderActionMap[K]): Promise<ComputerActionResult> =>
       normalizeActionResult(kind, await invoke<ComputerActionResult>(kind, { op: "action", kind, params }, false)),
+    readClipboard: (params?: ReadClipboardParams) =>
+      invoke<ComputerClipboardReadResult>("readClipboard", { op: "readClipboard", params: params ?? {} }, true),
+    writeClipboard: (params: WriteClipboardParams) =>
+      invoke<ComputerClipboardWriteResult>("writeClipboard", { op: "writeClipboard", params }, false),
+    captureDisplay: (params?: CaptureDisplayParams) =>
+      invoke<ComputerDisplayCaptureResult>("captureDisplay", { op: "captureDisplay", params: params ?? {} }, true),
     dispose: async (): Promise<void> => {
       const current = host;
       host = null;

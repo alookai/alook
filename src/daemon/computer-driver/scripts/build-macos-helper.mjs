@@ -1,21 +1,69 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-const sourcePath = resolve(packageRoot, "assets/macos/main.swift");
+const macosAssetsDir = resolve(packageRoot, "assets/macos");
+const sourcePaths = readdirSync(macosAssetsDir)
+  .filter((name) => name.endsWith(".swift"))
+  .sort()
+  .map((name) => resolve(macosAssetsDir, name));
 
 const FRAMEWORKS = [
   "AppKit", "ApplicationServices", "CoreGraphics", "CoreImage",
-  "CoreMedia", "ImageIO", "ScreenCaptureKit", "UniformTypeIdentifiers",
+  "CoreMedia", "CoreText", "ImageIO", "ScreenCaptureKit", "UniformTypeIdentifiers",
 ];
 
-function parseOutPath(argv) {
-  const idx = argv.indexOf("--out");
-  if (idx !== -1 && argv[idx + 1]) return resolve(argv[idx + 1]);
-  return resolve(packageRoot, "assets/macos/alook-computer-macos");
+function readFlag(argv, flag) {
+  const idx = argv.indexOf(flag);
+  return idx !== -1 && argv[idx + 1] ? argv[idx + 1] : undefined;
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function buildInfoPlist({ bundleId, bundleName, bundleVersion }) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>${escapeXml(bundleName)}</string>
+  <key>CFBundleExecutable</key>
+  <string>${escapeXml(bundleName)}</string>
+  <key>CFBundleIdentifier</key>
+  <string>${escapeXml(bundleId)}</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>${escapeXml(bundleName)}</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${escapeXml(bundleVersion)}</string>
+  <key>CFBundleVersion</key>
+  <string>${escapeXml(bundleVersion)}</string>
+  <key>LSBackgroundOnly</key>
+  <false/>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>Allows desktop automation to inspect and interact with application UI elements.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Allows desktop automation to capture screenshots of windows and displays.</string>
+</dict>
+</plist>
+`;
 }
 
 function compileArch(target, outFile) {
@@ -25,7 +73,7 @@ function compileArch(target, outFile) {
       "-O",
       "-target", target,
       ...FRAMEWORKS.flatMap((fw) => ["-framework", fw]),
-      sourcePath,
+      ...sourcePaths,
       "-o", outFile,
     ],
     { stdio: "inherit" },
@@ -38,18 +86,39 @@ if (process.platform !== "darwin") {
   process.exit(1);
 }
 
-const outPath = parseOutPath(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const appBundleArg = readFlag(argv, "--app-bundle");
+const outArg = readFlag(argv, "--out");
 const scratch = mkdtempSync(join(tmpdir(), "computer-driver-macos-build-"));
 try {
   const arm64Out = join(scratch, "helper-arm64");
   const x64Out = join(scratch, "helper-x86_64");
   compileArch("arm64-apple-macos13.4", arm64Out);
   compileArch("x86_64-apple-macos13.4", x64Out);
-  mkdirSync(dirname(outPath), { recursive: true });
-  execFileSync("lipo", ["-create", arm64Out, x64Out, "-output", outPath], { stdio: "inherit" });
-  chmodSync(outPath, 0o755);
-  const bytes = statSync(outPath).size;
-  console.log(`Built universal macOS helper: ${outPath} (${bytes} bytes)`);
+
+  const bundlePath = appBundleArg ? resolve(appBundleArg) : null;
+  let binaryOutPath;
+  if (bundlePath) {
+    const defaultName = basename(bundlePath).replace(/\.app$/i, "") || "ComputerDriverHelper";
+    const bundleName = readFlag(argv, "--bundle-name") || defaultName;
+    const bundleId = readFlag(argv, "--bundle-id") || "com.example.computer-driver-helper";
+    const bundleVersion = readFlag(argv, "--bundle-version") || "1.0.0";
+    const contentsDir = join(bundlePath, "Contents");
+    const macosDir = join(contentsDir, "MacOS");
+    rmSync(join(contentsDir, "_CodeSignature"), { recursive: true, force: true });
+    mkdirSync(macosDir, { recursive: true });
+    binaryOutPath = join(macosDir, bundleName);
+    writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist({ bundleId, bundleName, bundleVersion }), "utf8");
+  } else {
+    binaryOutPath = outArg ? resolve(outArg) : resolve(packageRoot, "assets/macos/alook-computer-macos");
+    mkdirSync(dirname(binaryOutPath), { recursive: true });
+  }
+  execFileSync("lipo", ["-create", arm64Out, x64Out, "-output", binaryOutPath], { stdio: "inherit" });
+  chmodSync(binaryOutPath, 0o755);
+  const bytes = statSync(binaryOutPath).size;
+  console.log(bundlePath
+    ? `Built universal macOS helper app: ${bundlePath} (binary ${bytes} bytes)`
+    : `Built universal macOS helper: ${binaryOutPath} (${bytes} bytes)`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

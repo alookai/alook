@@ -1806,15 +1806,15 @@ body[data-tn-page-mode="dark"] {
 }
 
 /* Settings vertical & horizontal tabs, Friends header tabs */
-.alook-tn [data-slot="tabs"][data-orientation="vertical"] [data-slot="tabs-list"] {
+.alook-tn [data-slot="tabs-list"][data-orientation="vertical"] {
   background: transparent !important;
   box-shadow: none !important;
   border-radius: 0 !important;
   overflow: visible !important;
 }
 
-.alook-tn [data-slot="tabs"][data-orientation="vertical"] [data-slot="tabs-list"] [data-slot="tabs-trigger"],
-.alook-tn [data-slot="tabs"][data-orientation="vertical"] [data-slot="tabs-list"] [data-slot="tabs-indicator"] {
+.alook-tn [data-slot="tabs-list"][data-orientation="vertical"] > [data-slot="tabs-trigger"],
+.alook-tn [data-slot="tabs-list"][data-orientation="vertical"] > [data-slot="tabs-indicator"] {
   border-radius: 10px !important;
 }
 

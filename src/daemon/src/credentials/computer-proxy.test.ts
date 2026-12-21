@@ -138,15 +138,19 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     });
     cleanups.push(() => proxy.close());
 
-    // Read-only voucher allowed on single and batch read ops.
+    // Read-only voucher allowed on single and batch read ops (including readClipboard & captureDisplay).
     expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "status" })).status).toBe(200);
+    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "readClipboard" })).status).toBe(200);
+    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "captureDisplay" })).status).toBe(200);
     const batchRead = await postComputer(proxy.url, readOnlyReg.voucher, [
       { op: "status" },
+      { op: "readClipboard" },
+      { op: "captureDisplay" },
       { op: "observe", params: { app: "Notes", noScreenshot: true } },
     ]);
     expect(batchRead.status).toBe(200);
     expect(await batchRead.json()).toMatchObject({
-      success: { ok: true, completed: 2, total: 2 },
+      success: { ok: true, completed: 4, total: 4 },
     });
 
     // Wrapper `{ steps: [...] }` also works.
@@ -164,17 +168,24 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       { op: "click", params: { app: "Notes", elementIndex: 2 } },
       { op: "launchApp", params: { app: "Notes" } },
       { op: "hotkey", params: { app: "Notes", key: "cmd+s" } },
+      { op: "writeClipboard", params: { text: "secret" } },
+      { op: "hover", params: { app: "Notes", elementIndex: 2 } },
+      { op: "drag", params: { app: "Notes", fromElementIndex: 1, toElementIndex: 2 } },
+      { op: "windowAction", params: { app: "Notes", action: "minimize" } },
     ]) {
       const res = await postComputer(proxy.url, readOnlyReg.voucher, mut);
       expect(res.status, mut.op).toBe(403);
       expect(await res.json()).toMatchObject({ code: "permission_denied" });
     }
-    const smuggledBatch = await postComputer(proxy.url, readOnlyReg.voucher, [
-      { op: "observe", params: { app: "Notes" } },
-      { op: "click", params: { app: "Notes", elementIndex: 2 } },
-    ]);
-    expect(smuggledBatch.status).toBe(403);
-    expect(await smuggledBatch.json()).toMatchObject({ code: "permission_denied" });
+    for (const smuggled of [
+      [{ op: "observe", params: { app: "Notes" } }, { op: "click", params: { app: "Notes", elementIndex: 2 } }],
+      [{ op: "readClipboard" }, { op: "writeClipboard", params: { text: "x" } }],
+      [{ op: "captureDisplay" }, { op: "windowAction", params: { app: "Notes", action: "minimize" } }],
+    ]) {
+      const smuggledBatch = await postComputer(proxy.url, readOnlyReg.voucher, smuggled);
+      expect(smuggledBatch.status).toBe(403);
+      expect(await smuggledBatch.json()).toMatchObject({ code: "permission_denied" });
+    }
     expect(providerCalls).toHaveLength(callsBeforeDenied);
 
     // Unknown op in single or batch rejected UP FRONT (400 unsupported_operation) before running step 0.

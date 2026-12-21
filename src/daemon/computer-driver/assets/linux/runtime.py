@@ -2,6 +2,7 @@
 """Persistent Linux AT-SPI2 + X11/Wayland NDJSON helper for @alook/computer-driver."""
 
 import collections
+import importlib.util
 import json
 import os
 import re
@@ -13,6 +14,23 @@ import tempfile
 import threading
 import time
 import uuid
+
+
+def _load_primitives():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "primitives.py")
+    spec = importlib.util.spec_from_file_location("alook_linux_primitives", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _RuntimeProxy:
+    def __getattr__(self, name):
+        return globals()[name]
+
+
+_RT = _RuntimeProxy()
+PRIMS = _load_primitives()
 
 MAX_DEPTH = 32
 DEFAULT_MAX_NODES = 400
@@ -343,7 +361,7 @@ def _private_screenshot_dir():
     return shot_dir
 
 
-def capture_screenshot(bounds, fmt="png"):
+def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
     try:
         shot_dir = _private_screenshot_dir()
@@ -352,52 +370,67 @@ def capture_screenshot(bounds, fmt="png"):
     ext = "jpg" if out_fmt == "jpeg" else "png"
     out_path = os.path.join(shot_dir, f"computer-driver-{uuid.uuid4().hex}.{ext}")
     valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
-    used_crop = False
     if is_wayland():
-        grim = shutil.which("grim")
-        if not grim:
-            return {"path": "", "format": out_fmt, "error": "grim not installed for Wayland screenshots"}
-        cmd = [grim]
-        if valid_crop:
-            cmd.extend(["-g", f"{bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}"])
-            used_crop = True
-        cmd.append(out_path)
+        candidates = PRIMS.wayland_screenshot_candidates(out_path, bounds, out_fmt)
+        if not candidates:
+            return {"path": "", "format": out_fmt, "error": "Neither grim, spectacle, nor gnome-screenshot is installed for Wayland screenshots"}
     else:
+        candidates = []
         imp, scrot = shutil.which("import"), shutil.which("scrot")
         if imp:
             cmd = [imp, "-window", "root"]
             if valid_crop:
                 cmd.extend(["-crop", f"{bounds['width']}x{bounds['height']}+{bounds['x']}+{bounds['y']}"])
-                used_crop = True
             cmd.append(out_path)
-        elif scrot:
-            cmd = [scrot, out_path]
-        else:
+            candidates.append((cmd, valid_crop, out_fmt))
+        if scrot:
+            candidates.append(([scrot, out_path], False, out_fmt))
+        if not candidates:
             return {"path": "", "format": out_fmt, "error": "Neither ImageMagick `import` nor `scrot` is installed"}
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
-        if proc.returncode != 0 or not os.path.exists(out_path):
-            if os.path.exists(out_path):
-                try:
-                    os.unlink(out_path)
-                except OSError:
-                    pass
-            return {"path": "", "format": out_fmt, "error": (proc.stderr or f"screenshot exit {proc.returncode}").strip()}
-        os.chmod(out_path, 0o600)
-        info = {"path": out_path, "format": out_fmt}
-        if used_crop and bounds:
-            info.update({"width": bounds["width"], "height": bounds["height"]})
-        return info
-    except Exception as exc:
+
+    last_err = "screenshot failed"
+    used_crop = False
+    actual_fmt = out_fmt
+    succeeded = False
+    for cmd, cand_crop, cand_fmt in candidates:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+            if proc.returncode == 0 and os.path.exists(out_path):
+                used_crop = cand_crop
+                actual_fmt = cand_fmt
+                succeeded = True
+                break
+            last_err = (proc.stderr or f"screenshot exit {proc.returncode}").strip()
+        except Exception as exc:
+            last_err = str(exc)
         if os.path.exists(out_path):
             try:
                 os.unlink(out_path)
             except OSError:
                 pass
-        return {"path": "", "format": out_fmt, "error": str(exc)}
+    if not succeeded:
+        return {"path": "", "format": out_fmt, "error": last_err}
+
+    os.chmod(out_path, 0o600)
+    info = {"path": out_path, "format": actual_fmt}
+    if used_crop and bounds:
+        info.update({"width": bounds["width"], "height": bounds["height"]})
+    pw, ph, eff_scale, annotated, note = PRIMS.postprocess_screenshot(
+        out_path, actual_fmt, max_edge=max_edge, scale=scale,
+        boxes=som_boxes, win_bounds=bounds if used_crop else None,
+    )
+    if pw is not None and ph is not None:
+        info.update({"width": pw, "height": ph})
+    if eff_scale is not None and (max_edge is not None or scale is not None):
+        info["scale"] = eff_scale
+    if som_boxes is not None:
+        info["annotated"] = annotated
+        if note:
+            info["annotationNote"] = note
+    return info
 
 
-def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
+def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None, som_boxes=None):
     if node is None or depth > MAX_DEPTH:
         return
     if len(nodes) >= max_nodes or (deadline is not None and time.monotonic() >= deadline):
@@ -433,6 +466,8 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
     bounds = node_bounds(node)
     if bounds:
         parts.append(f"@({bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']})")
+        if som_boxes is not None and len(som_boxes) < 80 and depth > 0 and role_name.lower() in PRIMS.SOM_INTERACTIVE_ROLES:
+            som_boxes.append({"index": idx, "bounds": bounds})
     lines.append(" ".join(parts))
     if deadline is not None and time.monotonic() >= deadline:
         state["truncated"] = True
@@ -441,14 +476,15 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
         if len(nodes) >= max_nodes or (deadline is not None and time.monotonic() >= deadline):
             state["truncated"] = True
             break
-        walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline)
+        walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline, som_boxes)
 
 
-def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png"):
+def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png", annotate=False):
     global SNAPSHOT_SEQ
     nodes, lines, state = [], [], {"truncated": False}
+    som_boxes = [] if (not no_shot and annotate) else None
     deadline = time.monotonic() + WALK_DEADLINE_SECONDS
-    walk_tree(win_node, 0, max_nodes or DEFAULT_MAX_NODES, nodes, lines, state, deadline)
+    walk_tree(win_node, 0, max_nodes or DEFAULT_MAX_NODES, nodes, lines, state, deadline, som_boxes)
     win = window_info(win_node, win_index, safe_pid(app_node))
     cache_window_nodes(win["id"], nodes)
     SNAPSHOT_SEQ += 1
@@ -457,13 +493,13 @@ def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, n
     if state["truncated"]:
         snap["truncated"] = True
     if not no_shot:
-        shot = capture_screenshot(win.get("bounds"), fmt)
+        shot = capture_screenshot(win.get("bounds"), fmt, som_boxes=som_boxes)
         shot["captureId"] = snap_id
         snap["screenshot"] = shot
     return snap
 
 
-def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
+def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, after_hover=None):
     if is_wayland():
         return None, fail(
             "unsupported_capability",
@@ -488,24 +524,22 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
         if "=" in line:
             k, v = line.split("=", 1)
             saved[k.strip()] = v.strip()
+    prev_active_wid = None
+    if kind in ("hover", "drag") and not already_focused and params.get("restoreWindow"):
+        aw = subprocess.run([xdotool, "getactivewindow"], capture_output=True, text=True, timeout=5, check=False)
+        if aw.returncode == 0 and (aw.stdout or "").strip():
+            prev_active_wid = aw.stdout.strip().splitlines()[0].strip()
     moved_cursor = False
+    activated_target = False
     try:
         if not already_focused:
-            title = (win_meta.get("title") or "").strip()
-            wids = []
-            if title:
-                s1 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid), "--name", "--", re.escape(title)], capture_output=True, text=True, timeout=5, check=False)
-                if s1.returncode == 0:
-                    wids = [line.strip() for line in s1.stdout.splitlines() if line.strip()]
-            if not wids:
-                s2 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid)], capture_output=True, text=True, timeout=5, check=False)
-                if s2.returncode == 0:
-                    wids = [line.strip() for line in s2.stdout.splitlines() if line.strip()]
-            if not wids:
+            wid = PRIMS.find_x11_window_id(xdotool, pid, win_meta.get("title") or "")
+            if not wid:
                 return None, fail("window_not_focused", f"Could not locate visible X11 window for pid {pid} to focus.")
-            act_res = subprocess.run([xdotool, "windowactivate", "--sync", wids[0]], capture_output=True, text=True, timeout=5, check=False)
+            act_res = subprocess.run([xdotool, "windowactivate", "--sync", wid], capture_output=True, text=True, timeout=5, check=False)
             if act_res.returncode != 0:
-                return None, fail("window_not_focused", f"Failed to focus X11 window {wids[0]}: {(act_res.stderr or '').strip() or act_res.returncode}")
+                return None, fail("window_not_focused", f"Failed to focus X11 window {wid}: {(act_res.stderr or '').strip() or act_res.returncode}")
+            activated_target = True
             sec_err = assert_no_security_foreground(desktop)
             if sec_err:
                 return None, sec_err
@@ -519,7 +553,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
             cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
             cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
             moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], check=True, timeout=5)
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], capture_output=True, text=True, check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:{kind}:{btn}"}, None
         if kind == "typeText":
             if target_node is not None or (params.get("x") is not None and params.get("y") is not None):
@@ -535,16 +569,53 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
                     if params.get("x") is not None and params.get("y") is not None:
                         cx, cy = int(params["x"]), int(params["y"])
                         moved_cursor = True
-                        subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "1"], check=True, timeout=5)
+                        subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "1"], capture_output=True, text=True, check=True, timeout=5)
                     elif target_node is not None:
                         return None, fail("element_not_clickable", "Target element cannot be focused for synthetic typing.")
-            subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], check=True, timeout=10)
+            subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], capture_output=True, text=True, check=True, timeout=10)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
+        if kind == "hover":
+            cx, ex = PRIMS.require_int(params, "x")
+            cy, ey = PRIMS.require_int(params, "y")
+            if ex or ey:
+                return None, fail("invalid_argument", ex or ey)
+            moved_cursor = True
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy)], capture_output=True, text=True, check=True, timeout=5)
+            wait_ms = max(0, min(3000, int(params.get("waitMs") if params.get("waitMs") is not None else 100)))
+            if wait_ms > 0:
+                time.sleep(wait_ms / 1000.0)
+            snap = after_hover() if after_hover else None
+            meta = {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:hover:{cx},{cy}"}
+            if snap is not None:
+                meta["_snapshot"] = snap
+            return meta, None
+        if kind == "drag":
+            btn = "3" if str(params.get("button", "left")).lower() == "right" else "1"
+            fx, e1 = PRIMS.require_int(params, "fromX")
+            fy, e2 = PRIMS.require_int(params, "fromY")
+            tx, e3 = PRIMS.require_int(params, "toX")
+            ty, e4 = PRIMS.require_int(params, "toY")
+            if e1 or e2 or e3 or e4:
+                return None, fail("invalid_argument", e1 or e2 or e3 or e4)
+            steps = max(2, min(30, int(params.get("steps") or 10)))
+            dur_ms = max(50, min(3000, int(params.get("durationMs") or 250)))
+            moved_cursor = True
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(fx), str(fy), "mousedown", btn], capture_output=True, text=True, check=True, timeout=5)
+            try:
+                step_s = (dur_ms / 1000.0) / steps
+                for i in range(1, steps + 1):
+                    time.sleep(step_s)
+                    ix = int(round(fx + (tx - fx) * (i / steps)))
+                    iy = int(round(fy + (ty - fy) * (i / steps)))
+                    subprocess.run([xdotool, "mousemove", "--sync", "--", str(ix), str(iy)], capture_output=True, text=True, check=True, timeout=5)
+            finally:
+                subprocess.run([xdotool, "mouseup", btn], capture_output=True, text=True, timeout=5, check=False)
+            return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:drag:{btn}"}, None
         if kind in ("pressKey", "hotkey"):
             key = to_xdotool_key(str(params.get("key") or ""))
             if not key:
                 return None, fail("invalid_argument", f"Invalid or unsupported X11 key combo: {params.get('key')}")
-            subprocess.run([xdotool, "key", "--clearmodifiers", "--", key], check=True, timeout=5)
+            subprocess.run([xdotool, "key", "--clearmodifiers", "--", key], capture_output=True, text=True, check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:key:{key}"}, None
         return None, fail("action_not_supported", f"Unsupported action: {kind}")
     except Exception as exc:
@@ -552,7 +623,9 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
     finally:
         if moved_cursor and "X" in saved and "Y" in saved:
             time.sleep(0.025)
-            subprocess.run([xdotool, "mousemove", "--", saved["X"], saved["Y"]], capture_output=True, timeout=5, check=False)
+            subprocess.run([xdotool, "mousemove", "--", saved["X"], saved["Y"]], capture_output=True, text=True, timeout=5, check=False)
+        if activated_target and params.get("restoreWindow") and prev_active_wid:
+            subprocess.run([xdotool, "windowactivate", "--", prev_active_wid], capture_output=True, text=True, timeout=5, check=False)
 
 
 def handle_action(kind, params):
@@ -561,9 +634,36 @@ def handle_action(kind, params):
         return err
     pid = safe_pid(app)
     win_meta = window_info(win, win_index, pid)
+    if kind == "windowAction":
+        return PRIMS.handle_window_action(_RT, desktop, app, win, win_index, pid, win_meta, params)
     el_idx = params.get("elementIndex")
     meta = None
     synth_params = dict(params)
+    no_shot = bool(params.get("noScreenshot") or params.get("textOnly"))
+
+    if kind == "drag":
+        def ensure_nodes(idx):
+            nodes = CACHED_NODES.get(win_meta["id"])
+            if not nodes or idx >= len(nodes):
+                build_snapshot(app, win, win_index, max(DEFAULT_MAX_NODES, idx + 1), True)
+                nodes = CACHED_NODES.get(win_meta["id"]) or []
+            return nodes
+        for idx_k, x_k, y_k in (("fromElementIndex", "fromX", "fromY"), ("toElementIndex", "toX", "toY")):
+            if params.get(idx_k) is not None:
+                idx = int(params[idx_k])
+                nodes = ensure_nodes(idx)
+                if idx < 0 or idx >= len(nodes):
+                    return fail("element_not_found", f"Element index {idx} not found.")
+                eb = node_bounds(nodes[idx])
+                if not eb:
+                    return fail("element_not_clickable", f"Element {idx} has no valid screen bounds.")
+                synth_params[x_k] = int(eb["x"] + eb["width"] / 2)
+                synth_params[y_k] = int(eb["y"] + eb["height"] / 2)
+        meta, err = run_x11_synthetic(desktop, "drag", synth_params, pid, win_meta)
+        if err:
+            return err
+        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png")
+        return ok({"action": kind, "verified": False, "snapshot": snap, **meta})
 
     if el_idx is not None:
         nodes = CACHED_NODES.get(win_meta["id"])
@@ -632,17 +732,25 @@ def handle_action(kind, params):
                 if err:
                     return err
         else:
-            if kind in ("click", "scroll") and (synth_params.get("x") is None or synth_params.get("y") is None):
+            if kind in ("click", "scroll", "hover") and (synth_params.get("x") is None or synth_params.get("y") is None):
                 return fail("element_not_clickable", f"Element {el_idx} has no valid screen bounds.")
-            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
+            if kind == "hover":
+                meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png"))
+            else:
+                meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
             if err:
                 return err
     else:
-        meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
+        if kind == "hover":
+            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png"))
+        else:
+            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
         if err:
             return err
 
-    snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, bool(params.get("noScreenshot")), "png")
+    snap = meta.pop("_snapshot", None) if isinstance(meta, dict) else None
+    if snap is None:
+        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png")
     return ok({"action": kind, "verified": meta["effect"] == "confirmed", "snapshot": snap, **meta})
 
 
@@ -652,8 +760,8 @@ def dispatch(req):
         desktop, err = get_desktop()
         a11y_ok = err is None and desktop is not None
         a11y_hint = (err.get("hint") or err.get("error")) if err else None
-        shot_ok = bool(shutil.which("grim")) if is_wayland() else bool(shutil.which("import") or shutil.which("scrot"))
-        shot_hint = None if shot_ok else ("Install `grim` for Wayland screenshots." if is_wayland() else "Install `import` or `scrot` for X11 screenshots.")
+        shot_ok = PRIMS.has_wayland_screenshot_tool() if is_wayland() else bool(shutil.which("import") or shutil.which("scrot"))
+        shot_hint = None if shot_ok else ("Install `grim`, `spectacle`, or `gnome-screenshot` for Wayland screenshots." if is_wayland() else "Install `import` or `scrot` for X11 screenshots.")
         return ok([
             {"id": "accessibility", "granted": a11y_ok, "status": "granted" if a11y_ok else "denied", **({"hint": a11y_hint} if a11y_hint else {})},
             {"id": "screenshots", "granted": shot_ok, "status": "granted" if shot_ok else "denied", **({"hint": shot_hint} if shot_hint else {})},
@@ -693,7 +801,19 @@ def dispatch(req):
         _, app, win, win_index, err = resolve_target(params, need_window=True)
         if err:
             return err
-        return ok(build_snapshot(app, win, win_index, params.get("maxElements") or DEFAULT_MAX_NODES, bool(params.get("noScreenshot") or params.get("textOnly")), params.get("screenshotFormat") or "png"))
+        return ok(build_snapshot(
+            app, win, win_index,
+            params.get("maxElements") or DEFAULT_MAX_NODES,
+            bool(params.get("noScreenshot") or params.get("textOnly")),
+            params.get("screenshotFormat") or "png",
+            bool(params.get("annotate")),
+        ))
+    if op == "readClipboard":
+        return PRIMS.read_clipboard(_RT, params)
+    if op == "writeClipboard":
+        return PRIMS.write_clipboard(_RT, params)
+    if op == "captureDisplay":
+        return PRIMS.capture_display(_RT, params)
     if op == "action":
         return handle_action(req.get("kind"), params)
     return fail("invalid_argument", f"Unknown helper operation: {op}")

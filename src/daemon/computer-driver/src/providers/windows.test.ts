@@ -50,59 +50,76 @@ describe("Windows native provider", () => {
     const scriptPath = resolveWindowsHelperScriptPath();
     expect(scriptPath.replaceAll("\\", "/")).toMatch(/assets\/windows\/runtime\.ps1$/);
     const source = readFileSync(scriptPath, "utf8");
-    expect(source).toContain("CacheRequest");
-    expect(source).toContain("IsPassword");
-    expect(source).toContain("[REDACTED]");
-    expect(source).toContain("credentialuibroker");
-    expect(source).toContain("BLOCKED_APP_TOKENS");
-    expect(source).toContain("PrintWindow");
-    expect(source).toContain("IsLikelyBlank");
-    expect(source).toContain('"computer-driver-"');
-    expect(source).not.toContain('"alook-computer-"');
-    expect(source).toContain("GetWindowDC");
-    expect(source).toContain("IsIconic(hWnd)");
-    expect(source).toContain("g.ReleaseHdc(dst)");
-    expect(source).toContain("GetCursorPos");
-    expect(source).toContain("SetCursorPos");
-    expect(source).toContain("Thread.Sleep(25)");
-    expect(source).toContain("SetProcessDpiAwarenessContext");
-    expect(source).toContain("SetProcessDPIAware");
-    expect(source).toContain("AttachThreadInput");
-    expect(source).toContain("GetCurrentThreadId");
-    expect(source).toContain("BringWindowToTop");
-    expect(source).toContain("MAX_CACHED_WINDOWS = 32");
-    expect(source).toContain("WALK_DEADLINE_MS = 8000");
-    expect(source).toContain("_elementOrder");
-    expect(source).toContain("StreamReader([Console]::OpenStandardInput()");
-    expect(source).toContain("StreamWriter([Console]::OpenStandardOutput()");
-    expect(source).not.toContain("[Console]::InputEncoding");
-    expect(source).not.toContain("[Console]::OutputEncoding");
-    expect(source).not.toContain("System.Windows.Forms");
-    expect(source).toContain('{ "cmdorctrl", 0x11 }');
-    expect(source).toContain('{ "forwarddelete", 0x2E }');
-    expect(source).toContain('{ "-", 0xBD }');
-    expect(source).toContain("IsExtendedVk");
-    expect(source).toContain("SplitCombo");
-    expect(source).toContain("TryRectCenter");
-    expect(source).toContain("if (kids == null)");
-    expect(source).not.toContain("kids.Count == 0) {");
-    expect(source).toContain("bool semanticOk = string.Equals(btn, \"left\"");
-    expect(source).toContain("UipiFail()");
-    expect(source).toContain("Password field requires foreground typing");
-    expect(source).toContain('route = "accessibility"');
-    expect(source).not.toContain('"uia_pattern"');
-    expect(source).not.toContain('"uia_value"');
-    expect(source).not.toContain('"uia_scroll"');
+    const primSource = readFileSync(join(scriptPath, "..", "primitives.cs"), "utf8");
+    const combinedSource = `${source}\n${primSource}`;
+    expect(combinedSource).toContain("CacheRequest");
+    expect(combinedSource).toContain("IsPassword");
+    expect(combinedSource).toContain("[REDACTED]");
+    expect(combinedSource).toContain("credentialuibroker");
+    expect(combinedSource).toContain("BLOCKED_APP_TOKENS");
+    expect(combinedSource).toContain("PrintWindow");
+    expect(combinedSource).toContain("IsLikelyBlank");
+    expect(combinedSource).toContain('"computer-driver-"');
+    expect(combinedSource).not.toContain('"alook-computer-"');
+    expect(combinedSource).toContain("GetWindowDC");
+    expect(combinedSource).toContain("IsIconic(hWnd)");
+    expect(combinedSource).toContain("g.ReleaseHdc(dst)");
+    expect(combinedSource).toContain("GetCursorPos");
+    expect(combinedSource).toContain("SetCursorPos");
+    expect(combinedSource).toContain("Thread.Sleep(25)");
+    expect(combinedSource).toContain("SetProcessDpiAwarenessContext");
+    expect(combinedSource).toContain("SetProcessDPIAware");
+    expect(combinedSource).toContain("AttachThreadInput");
+    expect(combinedSource).toContain("GetCurrentThreadId");
+    expect(combinedSource).toContain("BringWindowToTop");
+    expect(combinedSource).toContain("MAX_CACHED_WINDOWS = 32");
+    expect(combinedSource).toContain("WALK_DEADLINE_MS = 8000");
+    expect(combinedSource).toContain("_elementOrder");
+    expect(combinedSource).toContain("StreamReader([Console]::OpenStandardInput()");
+    expect(combinedSource).toContain("StreamWriter([Console]::OpenStandardOutput()");
+    expect(combinedSource).not.toContain("[Console]::InputEncoding");
+    expect(combinedSource).not.toContain("[Console]::OutputEncoding");
+    expect(combinedSource).not.toContain("System.Windows.Forms");
+    expect(combinedSource).toContain("ExcludeClipboardContentFromMonitorProcessing");
+    expect(combinedSource).toContain("CanIncludeInClipboardHistory");
+    expect(combinedSource).toContain("CanUploadToCloudClipboard");
+    expect(combinedSource).toContain("Clipboard Viewer Ignore");
+    expect(combinedSource).toContain("GlobalSize");
+    expect(combinedSource).toContain("IsZeroClipboardFlag");
+    expect(combinedSource).toContain("SaveScaledBitmap");
+    expect(combinedSource).toContain("BitBlt failed capturing display");
+    expect(combinedSource).toContain("TryInt");
+    expect(combinedSource).toContain("EnumDisplayMonitors");
+    expect(combinedSource).toContain("DrawSomBoxes");
+    expect(combinedSource).toContain("SetWindowPos");
+    expect(combinedSource).toContain("SendDrag");
+    expect(combinedSource).toContain('{ "cmdorctrl", 0x11 }');
+    expect(combinedSource).toContain('{ "forwarddelete", 0x2E }');
+    expect(combinedSource).toContain('{ "-", 0xBD }');
+    expect(combinedSource).toContain("IsExtendedVk");
+    expect(combinedSource).toContain("SplitCombo");
+    expect(combinedSource).toContain("TryRectCenter");
+    expect(combinedSource).toContain("if (kids == null)");
+    expect(combinedSource).not.toContain("kids.Count == 0) {");
+    expect(combinedSource).toContain('bool semanticOk = string.Equals(btn, "left"');
+    expect(combinedSource).toContain("UipiFail()");
+    expect(combinedSource).toContain("Password field requires foreground typing");
+    expect(combinedSource).toContain('route = "accessibility"');
+    expect(combinedSource).not.toContain('"uia_pattern"');
+    expect(combinedSource).not.toContain('"uia_value"');
+    expect(combinedSource).not.toContain('"uia_scroll"');
     expect(source).toContain("param(");
     expect(source).toContain("[switch]$Serve");
 
-    // Verify balanced braces in PowerShell + inline C# source.
-    let braceBalance = 0;
-    for (const ch of source) {
-      if (ch === "{") braceBalance += 1;
-      else if (ch === "}") braceBalance -= 1;
+    // Verify balanced braces in PowerShell + inline C# + primitives.cs source.
+    for (const text of [source, primSource]) {
+      let braceBalance = 0;
+      for (const ch of text) {
+        if (ch === "{") braceBalance += 1;
+        else if (ch === "}") braceBalance -= 1;
+      }
+      expect(braceBalance).toBe(0);
     }
-    expect(braceBalance).toBe(0);
   });
 
   it("builds PowerShell spawn arguments with optional pwsh override", () => {
@@ -266,6 +283,8 @@ if (process.platform === "win32") {
         JSON.stringify({ op: "listWindows", params: { app: ".exe" } }),
         JSON.stringify({ op: "listWindows", params: { app: "1Password" } }),
         JSON.stringify({ op: "listWindows", params: { app: "C:\\Windows\\System32\\ConsentUI.exe" } }),
+        JSON.stringify({ op: "writeClipboard", params: { text: "alook-win-clip-test" } }),
+        JSON.stringify({ op: "readClipboard", params: { maxChars: 10 } }),
       ].join("\n") + "\n";
 
       const serveOut = execFileSync(
@@ -279,11 +298,16 @@ if (process.platform === "win32") {
         .filter((line) => line.trim().length > 0)
         .map((line) => JSON.parse(line) as { ok: boolean; code?: string; result?: unknown });
 
-      expect(responses).toHaveLength(4);
+      expect(responses).toHaveLength(6);
       expect(responses[0]?.ok).toBe(true);
       expect(responses[1]).toMatchObject({ ok: false, code: "app_not_found" });
       expect(responses[2]).toMatchObject({ ok: false, code: "app_blocked" });
       expect(responses[3]).toMatchObject({ ok: false, code: "security_prompt_blocked" });
+      expect(responses[4]).toMatchObject({ ok: true, result: { ok: true, length: 19 } });
+      expect(responses[5]).toMatchObject({
+        ok: true,
+        result: { ok: true, text: "alook-win-", length: 19, truncated: true, empty: false },
+      });
 
       // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
       const probeScript = [

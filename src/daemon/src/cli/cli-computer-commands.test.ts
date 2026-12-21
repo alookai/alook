@@ -1,11 +1,12 @@
 import * as http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputerError, formatElementToken } from "@alook/computer-driver";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
+import { resolveDaemonMacosHelperPath } from "./computer-driver-factory.js";
 import { main, setComputerRuntimeForTesting, type CliInputStream } from "./index.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -331,5 +332,46 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     });
 
     expect(fallbackSpy).not.toHaveBeenCalled();
+  });
+
+  it("auto-discovers Alook Computer Use.app helper on darwin while rejecting leaf/intermediate symlinks and honoring env override", () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-helper-factory-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const helperApp = join(root, "Alook.app", "Contents", "Helpers", "Alook Computer Use.app");
+    const plist = join(helperApp, "Contents", "Info.plist");
+    const helper = join(helperApp, "Contents", "MacOS", "Alook Computer Use");
+    mkdirSync(dirname(helper), { recursive: true });
+    writeFileSync(plist, "<plist/>", "utf8");
+    writeFileSync(helper, "#!/bin/sh\n", "utf8");
+    chmodSync(helper, 0o755);
+
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBe(helper);
+    expect(resolveDaemonMacosHelperPath({}, { platform: "linux", searchRoots: [root] })).toBeUndefined();
+    expect(
+      resolveDaemonMacosHelperPath({ ALOOK_COMPUTER_MACOS_HELPER: "/custom/helper" }, { platform: "darwin", searchRoots: [root] }),
+    ).toBe("/custom/helper");
+
+    // Leaf symlink rejected
+    const outside = join(root, "outside");
+    writeFileSync(outside, "#!/bin/sh\n", "utf8");
+    chmodSync(outside, 0o755);
+    rmSync(helper);
+    symlinkSync(outside, helper);
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
+
+    // Restore valid leaf, replace intermediate Helpers dir with symlink -> must be rejected (P1-A1)
+    rmSync(helper);
+    writeFileSync(helper, "#!/bin/sh\n", "utf8");
+    chmodSync(helper, 0o755);
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBe(helper);
+    const helpersDir = join(root, "Alook.app", "Contents", "Helpers");
+    const realHelpers = join(root, "RealHelpers");
+    mkdirSync(join(realHelpers, "Alook Computer Use.app", "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(realHelpers, "Alook Computer Use.app", "Contents", "Info.plist"), "<plist/>", "utf8");
+    writeFileSync(join(realHelpers, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"), "#!/bin/sh\n", "utf8");
+    chmodSync(join(realHelpers, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"), 0o755);
+    rmSync(helpersDir, { recursive: true, force: true });
+    symlinkSync(realHelpers, helpersDir, process.platform === "win32" ? "junction" : "dir");
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
   });
 });

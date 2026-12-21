@@ -135,18 +135,33 @@ import {
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 
 const schema = describeComputerSchema();
-if (schema.version !== 1 || !isComputerMutationOp("click") || isComputerMutationOp("status")) {
+if (
+  schema.version !== 1
+  || !isComputerMutationOp("click")
+  || !isComputerMutationOp("writeClipboard")
+  || !isComputerMutationOp("hover")
+  || !isComputerMutationOp("drag")
+  || !isComputerMutationOp("windowAction")
+  || isComputerMutationOp("status")
+  || isComputerMutationOp("readClipboard")
+  || isComputerMutationOp("captureDisplay")
+) {
   throw new Error("unexpected schema exports");
 }
 const provider = createFakeComputerProvider({ platform: "macos" });
 const driver = createComputerDriverWithProvider(provider);
 const status = await driver.execute({ op: "status" });
 if (!status.available) throw new Error("expected available fake driver");
-const batch = await driver.executeBatch([{ op: "status" }, { op: "listApps" }]);
-if (!batch.ok || batch.completed !== 2) throw new Error("expected batch success");
-const snap = await driver.observe({ app: "Notes" });
+const batch = await driver.executeBatch([{ op: "status" }, { op: "listApps" }, { op: "readClipboard" }, { op: "captureDisplay" }]);
+if (!batch.ok || batch.completed !== 4) throw new Error("expected batch success");
+const snap = await driver.observe({ app: "Notes", annotate: true });
 const click = await driver.click({ app: "Notes", elementToken: formatElementToken(snap.id, 2) });
 if (click.effect !== "confirmed") throw new Error("expected confirmed click");
+const cw = await driver.writeClipboard({ text: "pack-ok" });
+const cr = await driver.readClipboard();
+if (cw.length !== 7 || cr.text !== "pack-ok") throw new Error("expected clipboard roundtrip");
+const wa = await driver.windowAction({ app: "Notes", action: "minimize" });
+if (wa.action !== "windowAction") throw new Error("expected windowAction result");
 if (!isBlockedApp("1Password")) throw new Error("expected 1Password blocked");
 await driver.dispose();
 

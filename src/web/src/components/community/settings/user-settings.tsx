@@ -7,7 +7,7 @@ import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useEffect, useLayoutEffect } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toastApiError } from "@/lib/api/client"
-import { User, LogOut, Palette, Database, Camera, Shield, CreditCard, FileText, KeyRound } from "@/components/icons/lucide";
+import { User, LogOut, Palette, Database, Camera, Shield, CreditCard, FileText, KeyRound, Monitor } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -32,15 +32,39 @@ import { useDeploymentConfig } from "@/hooks/use-deployment-config"
 import { AutomationSettings } from "./automation-settings"
 import { AccountDeletionFlow } from "./account-deletion-flow"
 import { Input } from "@/components/ui/input"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceSettings } from "./appearance-settings"
+import { ComputerUsePermissions } from "./computer-use-permissions"
+import {
+  isMacosDesktopRuntime,
+  type ComputerPermissionsController,
+  type ComputerPermissionsStatus,
+} from "@/lib/computer-permissions"
 
-type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing" | "automation"
+type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
+type UserSettingsInitialTab = UserSettingsTab | "storage" | "automation" | "computer_use" | "computer-use"
+type AdvancedSubTab = "storage" | "automation" | "computer_use"
+
+function resolveInitialTabs(
+  initialTab: UserSettingsInitialTab,
+  computerUseEnabled: boolean,
+): { tab: UserSettingsTab; advancedSubTab: AdvancedSubTab } {
+  if (initialTab === "storage") {
+    return { tab: "advanced", advancedSubTab: "storage" }
+  }
+  if (initialTab === "automation") {
+    return { tab: "advanced", advancedSubTab: "automation" }
+  }
+  if (initialTab === "computer_use" || initialTab === "computer-use") {
+    return { tab: "advanced", advancedSubTab: computerUseEnabled ? "computer_use" : "storage" }
+  }
+  return { tab: initialTab, advancedSubTab: "storage" }
+}
 
 const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
   { value: "profile", label: "My Profile", icon: User },
   { value: "billing", label: "Subscription & billing", icon: CreditCard },
   { value: "appearance", label: "Appearance", icon: Palette },
-  { value: "automation", label: "Automation", icon: KeyRound },
   { value: "advanced", label: "Advanced", icon: Database },
   { value: "privacy", label: "Privacy Policy", icon: Shield },
   { value: "terms", label: "Terms of Service", icon: FileText },
@@ -48,7 +72,20 @@ const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
 
 const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const
 
-export function AdvancedSettings() {
+function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSION }: { webVersion?: string }) {
+  if (!webVersion) return null
+  return (
+    <footer
+      data-testid={tid.settingsWebVersion}
+      className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
+    >
+      Web v{webVersion}
+      <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>Build {WEB_BUILD_ID}</span>
+    </footer>
+  )
+}
+
+export function AdvancedSettings({ showVersionFooter = true }: { showVersionFooter?: boolean } = {}) {
   const [confirmOpen, setConfirmOpen] = useAtom(useCreateAtom(false))
   const [clearError, setClearError] = useAtom(useCreateAtom<string | null>(null))
   const queryClient = useQueryClient()
@@ -57,7 +94,6 @@ export function AdvancedSettings() {
   const clearing = clear.isPending
   const cacheSize = size.isPending ? "loading" : size.isError ? "unavailable" : size.data
   const view = useCreateStore({ active: true, generation: 0 })
-  const webVersion = process.env.NEXT_PUBLIC_APP_VERSION
 
   useLayoutEffect(() => {
     view.setState((state) => ({ ...state, active: true }))
@@ -124,25 +160,22 @@ export function AdvancedSettings() {
             Clear temporary files
           </Button>
         </section>
-        {webVersion ? (
-          <footer
-            data-testid={tid.settingsWebVersion}
-            className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
-          >
-            Web v{webVersion}
-            <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>Build {WEB_BUILD_ID}</span>
-          </footer>
-        ) : null}
+        {showVersionFooter ? <AdvancedVersionFooter /> : null}
       </div>
     </>
   )
 }
 
-export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
+export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, computerUseEnabled: computerUseEnabledProp, computerPermissionsController, computerPermissionsInitialStatus, computerPermissionsResetDialogOpen, webVersion = process.env.NEXT_PUBLIC_APP_VERSION, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
   titleId?: string
-  initialTab?: UserSettingsTab
+  initialTab?: UserSettingsInitialTab
   billingReturn?: BillingReturn
   billingEnabled?: boolean
+  computerUseEnabled?: boolean
+  computerPermissionsController?: ComputerPermissionsController
+  computerPermissionsInitialStatus?: ComputerPermissionsStatus
+  computerPermissionsResetDialogOpen?: boolean
+  webVersion?: string
   onClose: () => void
   onDirtyChange?: (dirty: boolean) => void
   userId: string | null
@@ -167,12 +200,21 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
   }))
   const deploymentConfig = useDeploymentConfig(billingEnabledProp === undefined)
   const billingEnabled = billingEnabledProp ?? deploymentConfig.billingEnabled
+  const computerUseEnabled = computerUseEnabledProp ?? isMacosDesktopRuntime()
   const tabs = billingEnabled
     ? USER_SETTINGS_TABS
     : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
-  const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialTab))
-  useEffect(() => { setTab(initialTab) }, [initialTab, setTab])
+  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled)
+  const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialResolved.tab))
+  const [advancedSubTab, setAdvancedSubTab] = useAtom(useCreateAtom<AdvancedSubTab>(initialResolved.advancedSubTab))
+  useEffect(() => {
+    const resolved = resolveInitialTabs(initialTab, computerUseEnabled)
+    setTab(resolved.tab)
+    setAdvancedSubTab(resolved.advancedSubTab)
+  }, [initialTab, computerUseEnabled, setTab, setAdvancedSubTab])
   const activeTab: UserSettingsTab = !billingEnabled && tab === "billing" ? "profile" : tab
+  const activeAdvancedSubTab: AdvancedSubTab =
+    !computerUseEnabled && advancedSubTab === "computer_use" ? "storage" : advancedSubTab
   const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
   const [deletionOpen, setDeletionOpen] = useAtom(useCreateAtom(false))
 
@@ -223,7 +265,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
         value={activeTab}
         onValueChange={setTab}
         label="User Settings"
-        title={activeTab === "automation" ? "Automation" : activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
+        title={activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
         tabs={tabs}
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
         disabled={deletionOpen}
@@ -313,14 +355,61 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
               </div>
             </div>
           </SettingsShellPanel>
-          <SettingsShellPanel value="automation" fill>
-            {tab === "automation" && userId ? <AutomationSettings key={userId} userId={userId} /> : null}
-          </SettingsShellPanel>
           <SettingsShellPanel value="appearance">
             <AppearanceSettings />
           </SettingsShellPanel>
-          <SettingsShellPanel value="advanced" className="h-full">
-            <AdvancedSettings />
+          <SettingsShellPanel value="advanced" fill className="h-full">
+            <div className="flex min-h-full w-full flex-1 flex-col">
+              <Tabs
+                value={activeAdvancedSubTab}
+                onValueChange={(nextValue) => {
+                  if (nextValue === "storage" || nextValue === "automation" || nextValue === "computer_use") {
+                    setAdvancedSubTab(nextValue)
+                  }
+                }}
+                className="flex w-full flex-1 flex-col gap-6"
+              >
+                <TabsList aria-label="Advanced sections" className="h-auto w-fit shrink-0 scrollbar-none">
+                  <TabsTrigger value="storage" className="min-h-11 px-4 sm:min-h-9">
+                    <Database aria-hidden="true" className="size-4" />
+                    Storage
+                  </TabsTrigger>
+                  <TabsTrigger value="automation" className="min-h-11 px-4 sm:min-h-9">
+                    <KeyRound aria-hidden="true" className="size-4" />
+                    Automation
+                  </TabsTrigger>
+                  {computerUseEnabled ? (
+                    <TabsTrigger value="computer_use" className="min-h-11 px-4 sm:min-h-9">
+                      <Monitor aria-hidden="true" className="size-4" />
+                      Computer Use
+                    </TabsTrigger>
+                  ) : null}
+                </TabsList>
+
+                <TabsContent value="storage" className="flex min-h-0 flex-1 flex-col">
+                  <AdvancedSettings showVersionFooter={false} />
+                </TabsContent>
+                <TabsContent value="automation" className="flex min-h-0 flex-1 flex-col">
+                  {activeTab === "advanced" && activeAdvancedSubTab === "automation" && userId ? (
+                    <AutomationSettings key={userId} userId={userId} />
+                  ) : null}
+                </TabsContent>
+                {computerUseEnabled ? (
+                  <TabsContent value="computer_use" className="flex min-h-0 flex-1 flex-col">
+                    {activeTab === "advanced" && activeAdvancedSubTab === "computer_use" ? (
+                      <ComputerUsePermissions
+                        controller={computerPermissionsController}
+                        initialStatus={computerPermissionsInitialStatus}
+                        initialResetDialogOpen={computerPermissionsResetDialogOpen}
+                      />
+                    ) : null}
+                  </TabsContent>
+                ) : null}
+              </Tabs>
+              {webVersion ? (
+                <AdvancedVersionFooter webVersion={webVersion} />
+              ) : null}
+            </div>
           </SettingsShellPanel>
           <SettingsShellPanel value="privacy">
             <div className="w-full pb-8">

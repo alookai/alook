@@ -542,13 +542,91 @@ async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
     parse_shell_environment(&output.stdout, cfg!(windows))
 }
 
+#[cfg(all(desktop, target_os = "macos"))]
+fn verify_no_symlink_segments(
+    base: &std::path::Path,
+    segments: &[&str],
+    require_exec: bool,
+) -> Option<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    let euid = unsafe { geteuid() };
+    let base_meta = std::fs::symlink_metadata(base).ok()?;
+    let base_uid = base_meta.uid();
+    if base_meta.file_type().is_symlink()
+        || !base_meta.file_type().is_dir()
+        || (base_uid != 0 && base_uid != euid)
+    {
+        return None;
+    }
+    let mut cur = base.to_path_buf();
+    for (idx, seg) in segments.iter().enumerate() {
+        cur.push(seg);
+        let meta = std::fs::symlink_metadata(&cur).ok()?;
+        let uid = meta.uid();
+        if meta.file_type().is_symlink() || (uid != 0 && uid != euid) {
+            return None;
+        }
+        if idx + 1 < segments.len() {
+            if !meta.file_type().is_dir() {
+                return None;
+            }
+        } else {
+            if !meta.file_type().is_file() {
+                return None;
+            }
+            if require_exec && (meta.permissions().mode() & 0o111) == 0 {
+                return None;
+            }
+        }
+    }
+    Some(cur)
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
+    let contents_dir = current_exe.parent()?.parent()?;
+    verify_no_symlink_segments(
+        contents_dir,
+        &["Helpers", "Alook Computer Use.app", "Contents", "Info.plist"],
+        false,
+    )?;
+    verify_no_symlink_segments(
+        contents_dir,
+        &[
+            "Helpers",
+            "Alook Computer Use.app",
+            "Contents",
+            "MacOS",
+            "Alook Computer Use",
+        ],
+        true,
+    )
+}
+
 #[cfg(desktop)]
 pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, String> {
     let cfg = daemon_config();
     let args = daemon_argv(&cfg, extra_args);
+    let env_entries = resolve_environment().await?;
 
     let mut command = Command::new(executable(cfg.command));
-    command.env_clear().envs(resolve_environment().await?);
+    command.env_clear().envs(env_entries.iter().cloned());
+    #[cfg(target_os = "macos")]
+    if !env_entries
+        .iter()
+        .any(|(key, value)| key == "ALOOK_COMPUTER_MACOS_HELPER" && !value.trim().is_empty())
+    {
+        if let Some(helper) = std::env::current_exe()
+            .ok()
+            .as_deref()
+            .and_then(resolve_bundled_computer_helper)
+        {
+            command.env("ALOOK_COMPUTER_MACOS_HELPER", helper);
+        }
+    }
     if let Some(cwd) = &cfg.cwd {
         command.current_dir(cwd);
     }
@@ -1470,5 +1548,55 @@ mod tests {
 
         assert_eq!(error, "process timed out");
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolves_bundled_macos_computer_helper_and_rejects_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!(
+            "alook-helper-resolve-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = root.join("Alook.app/Contents/MacOS/Alook");
+        let helper_app = root.join("Alook.app/Contents/Helpers/Alook Computer Use.app");
+        let plist = helper_app.join("Contents/Info.plist");
+        let helper = helper_app.join("Contents/MacOS/Alook Computer Use");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        assert!(resolve_bundled_computer_helper(&exe).is_none());
+
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(&helper, b"#!/bin/sh\n").unwrap();
+        // Missing Info.plist or non-executable binary must be rejected.
+        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        std::fs::write(&plist, b"<plist/>").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(resolve_bundled_computer_helper(&exe).as_deref(), Some(helper.as_path()));
+
+        // Leaf symlink helper must be rejected.
+        let real_bin = root.join("outside-helper");
+        std::fs::write(&real_bin, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&real_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_file(&helper).unwrap();
+        symlink(&real_bin, &helper).unwrap();
+        assert!(resolve_bundled_computer_helper(&exe).is_none());
+
+        // Intermediate Helpers directory symlink must be rejected.
+        let real_helpers = root.join("RealHelpers");
+        let real_helper = real_helpers.join("Alook Computer Use.app/Contents/MacOS/Alook Computer Use");
+        std::fs::create_dir_all(real_helper.parent().unwrap()).unwrap();
+        std::fs::write(real_helpers.join("Alook Computer Use.app/Contents/Info.plist"), b"<plist/>").unwrap();
+        std::fs::write(&real_helper, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&real_helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let helpers_dir = root.join("Alook.app/Contents/Helpers");
+        std::fs::remove_dir_all(&helpers_dir).unwrap();
+        symlink(&real_helpers, &helpers_dir).unwrap();
+        assert!(resolve_bundled_computer_helper(&exe).is_none());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

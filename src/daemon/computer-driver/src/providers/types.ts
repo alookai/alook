@@ -1,8 +1,10 @@
 import type {
-  ClickParams, ComputerActionKind, ComputerActionResult, ComputerAppInfo, ComputerCapabilities,
-  ComputerDriverOptions, ComputerPermissionState, ComputerPlatform, ComputerSnapshot,
-  ComputerWindowInfo, HotkeyParams, LaunchAppParams, ListWindowsParams, ObserveParams,
-  PressKeyParams, ScrollParams, SetValueParams, TypeTextParams,
+  CaptureDisplayParams, ClickParams, ComputerActionKind, ComputerActionResult, ComputerAppInfo,
+  ComputerCapabilities, ComputerClipboardReadResult, ComputerClipboardWriteResult,
+  ComputerDisplayCaptureResult, ComputerDriverOptions, ComputerPermissionState, ComputerPlatform,
+  ComputerSnapshot, ComputerWindowInfo, DragParams, HotkeyParams, HoverParams, LaunchAppParams,
+  ListWindowsParams, ObserveParams, PressKeyParams, ReadClipboardParams, ScrollParams,
+  SetValueParams, TypeTextParams, WindowActionParams, WriteClipboardParams,
 } from "../contract.js";
 
 export type ComputerProviderOptions = ComputerDriverOptions;
@@ -14,6 +16,9 @@ export interface ComputerProviderActionMap {
   pressKey: PressKeyParams;
   hotkey: HotkeyParams;
   scroll: ScrollParams;
+  hover: HoverParams;
+  drag: DragParams;
+  windowAction: WindowActionParams;
 }
 
 export interface ComputerProvider {
@@ -26,5 +31,8 @@ export interface ComputerProvider {
   listWindows(params: ListWindowsParams): Promise<ComputerWindowInfo[]>;
   getAppState(params: ObserveParams): Promise<ComputerSnapshot>;
   action<K extends ComputerActionKind>(kind: K, params: ComputerProviderActionMap[K]): Promise<ComputerActionResult>;
+  readClipboard(params?: ReadClipboardParams): Promise<ComputerClipboardReadResult>;
+  writeClipboard(params: WriteClipboardParams): Promise<ComputerClipboardWriteResult>;
+  captureDisplay(params?: CaptureDisplayParams): Promise<ComputerDisplayCaptureResult>;
   dispose(): Promise<void>;
 }

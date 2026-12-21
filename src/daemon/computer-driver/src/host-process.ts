@@ -147,28 +147,113 @@ export interface NdjsonProcessHostOptions {
 export interface NdjsonCallOptions { replayable?: boolean; timeoutMs?: number }
 
 type ManagedChild = ChildProcessByStdio<Writable, Readable, Readable>;
-interface ActiveRequest {
+export interface ActiveNdjsonRequest<TTimer = unknown> {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
-  timer: NodeJS.Timeout;
+  timer: TTimer;
   replayable: boolean;
   written: boolean;
 }
 
-function sendSignalSafely(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (!isValidExternalPid(pid)) return;
+function sendSignalSafely(pid: number | undefined, signal: NodeJS.Signals | 0): boolean {
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return false;
   try {
     process.kill(pid, signal);
+    return true;
   } catch {
-    // Process already exited.
+    return false;
+  }
+}
+
+export async function terminatePidWithEscalation(
+  pid: number | undefined,
+  graceMs: number = DEFAULT_KILL_GRACE_MS,
+): Promise<void> {
+  if (!sendSignalSafely(pid, "SIGTERM")) return;
+  const deadline = Date.now() + Math.max(50, graceMs);
+  while (Date.now() < deadline) {
+    if (!sendSignalSafely(pid, 0)) return;
+    await new Promise<void>((r) => { setTimeout(r, 40); });
+  }
+  if (sendSignalSafely(pid, 0)) sendSignalSafely(pid, "SIGKILL");
+}
+
+export function withUnprovenCommitment(
+  err: ComputerError,
+  active: Pick<ActiveNdjsonRequest, "replayable" | "written"> | null,
+): ComputerError {
+  if (!active || active.replayable || !active.written) return err;
+  if (err.code !== "action_timeout" && err.code !== "helper_unavailable") return err;
+  return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
+}
+
+export function drainNdjsonChunk(
+  buffer: Uint8Array,
+  chunk: Uint8Array,
+  maxBytes: number,
+): { buffer: Uint8Array; values: unknown[]; error?: ComputerError } {
+  if (buffer.length + chunk.length > maxBytes) {
+    return {
+      buffer: Buffer.alloc(0),
+      values: [],
+      error: new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`),
+    };
+  }
+  let next = buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([buffer, chunk]);
+  const values: unknown[] = [];
+  for (let nl = next.indexOf(0x0a); nl !== -1; nl = next.indexOf(0x0a)) {
+    const line = next.subarray(0, nl).toString("utf8").replace(/\r$/, "").trim();
+    const rest = next.subarray(nl + 1);
+    next = rest.length === 0 ? Buffer.alloc(0) : rest;
+    if (line.length === 0) continue;
+    try {
+      values.push(JSON.parse(line));
+    } catch (err) {
+      return {
+        buffer: Buffer.alloc(0),
+        values,
+        error: new ComputerError("helper_unavailable", `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`),
+      };
+    }
+  }
+  return { buffer: next, values };
+}
+
+export function isTrustedNoSymlinkPath(
+  baseDir: string,
+  segments: readonly string[],
+  options: { requireExecutable?: boolean; allowRootOwner?: boolean; expectDir?: boolean } = {},
+): boolean {
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const ownerOk = (stUid: number): boolean =>
+    uid === undefined || stUid === uid || (options.allowRootOwner === true && stUid === 0);
+  try {
+    const baseSt = lstatSync(baseDir);
+    if (baseSt.isSymbolicLink() || !baseSt.isDirectory()) return false;
+    let cur = baseDir;
+    for (let i = 0; i < segments.length; i += 1) {
+      cur = join(cur, segments[i]!);
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return false;
+      const isLast = i === segments.length - 1;
+      if (!isLast || options.expectDir) {
+        if (!st.isDirectory()) return false;
+      } else {
+        if (!st.isFile() || !ownerOk(st.uid)) return false;
+        if (options.requireExecutable && process.platform !== "win32" && (st.mode & 0o111) === 0) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
 export class NdjsonProcessHost {
   private child: ManagedChild | null = null;
-  private stdoutBuffer: Buffer = Buffer.alloc(0);
+  private stdoutBuffer: Uint8Array = Buffer.alloc(0);
   private stderrTail = "";
-  private active: ActiveRequest | null = null;
+  private active: ActiveNdjsonRequest<NodeJS.Timeout> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private queue: Promise<void> = Promise.resolve();
   private pendingCount = 0;
@@ -234,16 +319,10 @@ export class NdjsonProcessHost {
     }
   }
 
-  private withUnprovenCommitment(err: ComputerError, active: ActiveRequest | null): ComputerError {
-    if (!active || active.replayable || !active.written) return err;
-    if (err.code !== "action_timeout" && err.code !== "helper_unavailable") return err;
-    return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
-  }
-
   private failAndKill(child: ManagedChild, error: ComputerError): void {
     this.detachChild(child);
     void this.terminateChild(child);
-    this.settleActive("reject", this.withUnprovenCommitment(error, this.active));
+    this.settleActive("reject", withUnprovenCommitment(error, this.active));
   }
 
   private sendSingleRequest(
@@ -258,7 +337,7 @@ export class NdjsonProcessHost {
         const hint = this.stderrTail ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
         this.failAndKill(child, new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`, hint));
       }, timeoutMs).unref();
-      const entry: ActiveRequest = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
+      const entry: ActiveNdjsonRequest<NodeJS.Timeout> = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
       this.active = entry;
       try {
         child.stdin.write(payload, "utf8", (err) => {
@@ -302,24 +381,12 @@ export class NdjsonProcessHost {
   private handleStdoutChunk(child: ManagedChild, chunk: Buffer): void {
     if (this.child !== child) return;
     const maxBytes = this.options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
-    if (this.stdoutBuffer.length + chunk.length > maxBytes) {
-      this.failAndKill(child, new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`));
-      return;
+    const drained = drainNdjsonChunk(this.stdoutBuffer, chunk, maxBytes);
+    this.stdoutBuffer = drained.buffer;
+    for (const value of drained.values) {
+      if (this.active) this.settleActive("resolve", value);
     }
-
-    this.stdoutBuffer = this.stdoutBuffer.length === 0 ? chunk : Buffer.concat([this.stdoutBuffer, chunk]);
-    for (let nl = this.stdoutBuffer.indexOf(0x0a); nl !== -1; nl = this.stdoutBuffer.indexOf(0x0a)) {
-      const line = this.stdoutBuffer.subarray(0, nl).toString("utf8").replace(/\r$/, "").trim();
-      const rest = this.stdoutBuffer.subarray(nl + 1);
-      this.stdoutBuffer = rest.length === 0 ? Buffer.alloc(0) : rest;
-      if (line.length === 0 || !this.active) continue;
-      try {
-        this.settleActive("resolve", JSON.parse(line));
-      } catch (err) {
-        this.failAndKill(child, new ComputerError("helper_unavailable", `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`));
-        return;
-      }
-    }
+    if (drained.error) this.failAndKill(child, drained.error);
   }
 
   private handleChildFailure(child: ManagedChild, message: string): void {
@@ -327,7 +394,7 @@ export class NdjsonProcessHost {
     this.detachChild(child);
     this.clearIdleTimer();
     const hint = this.stderrTail.trim() ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
-    const err = this.withUnprovenCommitment(new ComputerError("helper_unavailable", message, hint), this.active);
+    const err = withUnprovenCommitment(new ComputerError("helper_unavailable", message, hint), this.active);
     this.settleActive("reject", err);
   }
 
