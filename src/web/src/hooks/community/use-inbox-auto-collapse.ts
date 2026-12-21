@@ -69,6 +69,16 @@ function destinationMatches(observed: string | null, expected: string) {
   return removeHandoff(observed) === removeHandoff(expected)
 }
 
+function blurActivePopoverControl() {
+  if (typeof document === "undefined") return
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return
+  const popover = active.closest<HTMLElement>("[data-alook-userbar-popover]")
+  if (!popover) return
+  popover.dataset.alookClosingNav = "1"
+  active.blur()
+}
+
 export function useInboxAutoCollapse({
   queryClient,
   publishedHref,
@@ -134,6 +144,7 @@ export function useInboxAutoCollapse({
       ticket,
     }
     publishProjection(store, lease)
+    blurActivePopoverControl()
     setOpen(false)
     onClose?.()
     return epoch
@@ -155,6 +166,7 @@ export function useInboxAutoCollapse({
     if (lease) cancelInboxProjectionTicket(lease.ticket)
     publishProjection(store, null)
     const previousOpen = openAtom.get()
+    blurActivePopoverControl()
     setOpen(false)
     onClose?.()
     return previousOpen

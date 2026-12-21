@@ -60,6 +60,7 @@ export type SharedChannelSurfaceProps = {
   onOpenProfile: OpenProfile
   resolveUserName: (userId: string) => string
   embedded?: boolean
+  deferColdSwitchMount?: boolean
 }
 
 export function useChannelRightPanel(channelId: string) {
@@ -167,6 +168,7 @@ export function ChannelMessageSurfaceShell({
   draftKey,
   embedded = false,
   secondary,
+  deferColdSwitchMount,
   passContextSheetType = false,
 }: SharedChannelSurfaceProps & {
   subtype: "text" | "thread"
@@ -266,6 +268,7 @@ export function ChannelMessageSurfaceShell({
                   />
                 ) : undefined,
                 ...(isThread ? {} : { embedded, secondary }),
+                ...(deferColdSwitchMount ? { deferColdSwitchMount: true } : {}),
               }}
               footerProps={{
                 "data-onboarding-target": "channel-composer",

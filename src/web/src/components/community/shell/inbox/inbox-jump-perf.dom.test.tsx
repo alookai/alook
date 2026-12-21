@@ -120,12 +120,17 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
   it("unmounts UserBarPopover and its blur backdrop synchronously on Commit #1 when jumping from Inbox", async () => {
     const owner = await createCommunityQueryOwner()
     const observedCommits: Array<{ route: string; backdropPresent: boolean; extensionActive: string }> = []
+    let activeInsidePopoverOnClose = true
 
     function Harness() {
       const anchorRef = useRef<HTMLDivElement>(null)
       const [route, setRoute] = useState("/c/channels/s1/origin")
       const [ext, setExt] = useState(initialUserBarExtensionState)
       const closeInboxExt = useCallback(() => {
+        activeInsidePopoverOnClose = Boolean(
+          document.activeElement instanceof HTMLElement
+          && document.activeElement.closest("[data-alook-userbar-popover]"),
+        )
         setExt((state) => userBarExtensionReducer(state, { type: "extension.close", extension: "inbox" }))
       }, [])
       const inbox = useInboxAutoCollapse({
@@ -205,8 +210,12 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     fireEvent.click(screen.getByTestId("open-inbox"))
     await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
 
-    fireEvent.click(screen.getByTestId("inbox-jump-btn"))
+    const jumpBtn = screen.getByTestId("inbox-jump-btn")
+    jumpBtn.focus()
+    expect(document.activeElement).toBe(jumpBtn)
+    fireEvent.click(jumpBtn)
 
+    expect(activeInsidePopoverOnClose).toBe(false)
     expect(screen.getByTestId("active-route").textContent).toBe("/c/channels/s1/c1")
     expect(observedCommits.length).toBeGreaterThanOrEqual(1)
     // Hard gate: on the VERY FIRST commit where destination route mounts, the Inbox
@@ -221,6 +230,9 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
   it("renders CommunityNavigationLink anchors and triggers hover prefetch on non-DM Inbox cards (channel, thread, todo, marked, pinned)", async () => {
     const owner = await createCommunityQueryOwner()
     await seedConversationEntry(owner.client, conversationEntryFixture())
+    // Keep c1 in directory channels collection (matching post-boot state) while clearing
+    // its cached conversationEntry so hover warmup must fire even for known channels.
+    owner.client.removeQueries()
     apiFetchMock.mockReturnValue(new Promise(() => {}))
 
     const view = render(
@@ -263,7 +275,12 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     expect(childLink.tagName).toBe("A")
     expect(childLink.getAttribute("href")).toBe("/c/channels/s1/thr_1")
 
-    // Hovering an unvisited cross-server/thread card warms entry + server metadata before click
+    // Hovering BOTH an already-known channel (c1) and an unvisited thread (thr_1) warms entry before click
+    fireEvent.pointerEnter(channelLink)
+    await waitFor(() => {
+      const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
+      expect(urls.some((u) => u.includes("/api/community/channels/c1/messages?entry=1"))).toBe(true)
+    })
     fireEvent.pointerEnter(childLink)
     await waitFor(() => {
       const urls = apiFetchMock.mock.calls.map(([url]) => String(url))

@@ -661,17 +661,17 @@ export function useMessageListVirtualizer({
       const { width: rootWidth, observed: observedRect, hasObservedRect, visible: scrollVisible } = readScrollViewportRect(virtualizer)
       const widthBucket = viewportWidthBucketRef.current
       const getCached = heightCacheRef.current.getCachedItemSize
+      const scrollOffset = virtualizer.scrollOffset
+      const isDetached = scrollBridgeControlRef.current?.getMode() === "detached"
+      const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
+      const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
-      const canDeferInitialRowRead = (deferInitialRowRead || coldDesktopSwitchOnMount) && isFirstRowBatchForScope
+      const canDeferInitialRowRead = (deferInitialRowRead || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || (isSameItemsMount && !isDetached))
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current || canDeferInitialRowRead)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
       const estimatedNodes = new Set<HTMLElement>()
       const connected: HTMLElement[] = []
-      const scrollOffset = virtualizer.scrollOffset
-      const isDetached = scrollBridgeControlRef.current?.getMode() === "detached"
-      const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
-      const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       for (let i = 0; i < pendingNodes.length; i += 1) {
         const node = pendingNodes[i]!
         if (!node.isConnected || premeasuredSizes.has(node)) continue

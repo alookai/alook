@@ -90,16 +90,14 @@ export function warmInboxJumpTarget(
       staleTime: 60_000,
     }).catch(() => undefined)
   }
-  if (!registry.collections.channels.get(target.channelId)) {
-    void startConversationNavigationWarmup(queryClient, {
-      href: target.href,
-      viewerId: registry.accountId,
-      channelId: target.channelId,
-      ...(target.serverId ? { serverId: target.serverId } : {}),
-      scopeKind: target.serverId ? "channel" : "dm",
-      ...(target.channelType === "forum" ? { expectedSurfaceKind: "forum" as const }
-        : target.channelType === "thread" ? { expectedSurfaceKind: "thread" as const } : {}),
-      ...(target.anchorSeq != null ? { anchorSeq: target.anchorSeq } : {}),
-    })
-  }
+  void startConversationNavigationWarmup(queryClient, {
+    href: target.href,
+    viewerId: registry.accountId,
+    channelId: target.channelId,
+    ...(target.serverId ? { serverId: target.serverId } : {}),
+    scopeKind: target.serverId ? "channel" : "dm",
+    ...(target.channelType === "forum" ? { expectedSurfaceKind: "forum" as const }
+      : target.channelType === "thread" ? { expectedSurfaceKind: "thread" as const } : {}),
+    ...(target.anchorSeq != null ? { anchorSeq: target.anchorSeq } : {}),
+  })
 }

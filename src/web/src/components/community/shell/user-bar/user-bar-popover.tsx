@@ -76,6 +76,10 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
           details.cancel()
           return
         }
+        if (details.reason === "focus-out" && cardRef.current?.closest("[data-alook-closing-nav]")) {
+          details.cancel()
+          return
+        }
         if (details.reason === "escape-key") {
           if (inbox && typeof document !== "undefined" && hasOpenInboxChildOverlay(document)) {
             details.cancel()

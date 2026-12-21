@@ -98,6 +98,7 @@ export type MessageListProps = {
   embedded?: boolean
   secondary?: boolean
   compactOverscan?: boolean
+  deferColdSwitchMount?: boolean
   workAgentRuntime?: string | null
 }
 
