@@ -283,9 +283,8 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   })
   const reducedMotion = useReducedMotion()
   const breakpoint = useBreakpoint()
-  const timelineEnabled = breakpoint === "desktop"
-    && !controller.selectMode
-    && !controller.isLoading
+  const timelineEnabled = breakpoint === "desktop" && !resolvedProps.embedded && !controller.selectMode
+  const timelineReady = !controller.isLoading
     && !controller.initialPosition.showSkeleton
     && !(resolvedProps.messages.length === 0 && resolvedProps.initialLoadError)
   const timeline = useMessageTimeline({
@@ -298,6 +297,8 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     capsuleHeight,
     scopeKey: controller.scopeKey,
     enabled: timelineEnabled,
+    ready: timelineReady,
+    defaultWide: !resolvedProps.secondary,
     onJump: controller.jumpTo,
   })
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion

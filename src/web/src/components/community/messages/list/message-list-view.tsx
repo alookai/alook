@@ -213,15 +213,19 @@ export function renderMessageListView(
               </ScrollAreaContent>
             </ScrollAreaViewport>
           </div>
-          <ScrollBar orientation="vertical" className={timeline?.visible ? "right-7" : undefined} />
+          <ScrollBar orientation="vertical" />
         </ScrollAreaRoot>
-        {timeline?.visible && (
-          <MessageTimelineRail
-            timeline={timeline}
-            capsuleHeight={capsuleHeight}
-            viewerUserId={props.viewerUserId}
-            resolveUserName={props.resolveUserName}
-          />
+        {(timeline?.reserveSlot || timeline?.visible) && (
+          <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 sm:flex">
+            {timeline.visible && (
+              <MessageTimelineRail
+                timeline={timeline}
+                capsuleHeight={capsuleHeight}
+                viewerUserId={props.viewerUserId}
+                resolveUserName={props.resolveUserName}
+              />
+            )}
+          </div>
         )}
       </div>
     </div>

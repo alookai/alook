@@ -36,6 +36,7 @@ const emptyUi = (scopeKey: string): PreviewUiState => ({
 
 export type MessageTimelineState = {
   containerRef: (node: HTMLDivElement | null) => void
+  reserveSlot: boolean
   visible: boolean
   anchors: TimelineAnchor[]
   activeId: string | null
@@ -100,7 +101,7 @@ function findActiveAnchor(
 }
 
 export function useMessageTimeline({
-  messages, items, viewerUserId, resolveUserName, scrollRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, onJump,
+  messages, items, viewerUserId, resolveUserName, scrollRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
 }: {
   messages: readonly Msg[]
   items: readonly FlatItem[]
@@ -111,6 +112,8 @@ export function useMessageTimeline({
   capsuleHeight: number
   scopeKey: string
   enabled: boolean
+  ready?: boolean
+  defaultWide?: boolean
   onJump: (id: string, seq?: number) => void
 }): MessageTimelineState {
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
@@ -148,7 +151,9 @@ export function useMessageTimeline({
     }
   }, [containerEl, enabled])
 
-  const railEligible = enabled && size.width >= MIN_RAIL_WIDTH_PX
+  const measured = size.width > 0
+  const reserveSlot = enabled && (measured ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
+  const railEligible = enabled && ready && size.width >= MIN_RAIL_WIDTH_PX
   const timeline = useMemo(
     () => (railEligible ? buildMessageTimeline(messages, { viewerUserId, resolveUserName }) : EMPTY_TIMELINE),
     [messages, railEligible, resolveUserName, viewerUserId],
@@ -264,7 +269,7 @@ export function useMessageTimeline({
   const previewAnchor = useMemo(() => (previewId ? anchors.find((a) => a.id === previewId) ?? null : null), [anchors, previewId])
 
   return {
-    containerRef, visible, anchors, activeId,
+    containerRef, reserveSlot, visible, anchors, activeId,
     highlightedId: scopedUi.hoveredId ?? scopedUi.focusedId ?? activeId,
     focusedId: scopedUi.focusedId,
     previewAnchor,

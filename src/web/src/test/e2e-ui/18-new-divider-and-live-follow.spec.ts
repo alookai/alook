@@ -247,6 +247,17 @@ test("NEW divider does not fight upward scrolling while a peer message arrives",
   const divider = page.getByTestId(tid.newDivider)
   await expect(divider).toBeInViewport()
   await expect(jumpToMyLast).toBeHidden()
+  await scroller.evaluate(element => new Promise<void>(resolve => {
+    let lastTop = element.scrollTop
+    let settled = 0
+    const tick = () => {
+      if (Math.abs(element.scrollTop - lastTop) < 0.5) settled += 1
+      else { lastTop = element.scrollTop; settled = 0 }
+      if (settled >= 3) resolve()
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  }))
 
   const box = await scroller.boundingBox()
   expect(box).not.toBeNull()
