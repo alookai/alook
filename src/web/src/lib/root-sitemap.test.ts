@@ -97,6 +97,10 @@ describe("sitemap", () => {
   it("omits unverifiable modification dates from static routes", async () => {
     const entries = buildRootSitemap(manifest);
     const datedUrls = new Set([
+      "https://alook.ai/discord-alternative",
+      "https://alook.ai/multiplayer-ai",
+      "https://alook.ai/chatgpt-group-chat",
+      "https://alook.ai/claude-group-chat",
       "https://alook.ai/changelog",
       "https://alook.ai/blog",
       "https://alook.ai/blog/revised",
@@ -106,6 +110,15 @@ describe("sitemap", () => {
 
     expect(entries.find((entry) => entry.url === "https://alook.ai/changelog"))
       .toHaveProperty("lastModified", LATEST_CHANGELOG_DATE);
+    for (const pillarUrl of [
+      "https://alook.ai/discord-alternative",
+      "https://alook.ai/multiplayer-ai",
+      "https://alook.ai/chatgpt-group-chat",
+      "https://alook.ai/claude-group-chat",
+    ]) {
+      expect(entries.find((entry) => entry.url === pillarUrl))
+        .toHaveProperty("lastModified", "2026-12-21");
+    }
 
     for (const entry of entries) {
       if (!datedUrls.has(entry.url)) {

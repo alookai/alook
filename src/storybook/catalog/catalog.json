@@ -1388,7 +1388,7 @@
       "examples": [
         {
           "story": "web-pages-public-pages--home",
-          "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
+          "region": "Server route wrapper for CampaignPillarRoute (multiplayer-ai) reusing the LandingPage visual sections"
         }
       ],
       "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
@@ -8177,6 +8177,39 @@
       "reason": "The authored story mounts the original visual components reused by campaign landing variants. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/campaign-pillar-route.tsx",
+      "application": "Web",
+      "candidates": [
+        "CampaignPillarRoute"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server Component route wrapper composing WebPage/BreadcrumbList JSON-LD, CampaignLandingPage, RSC CampaignPillarSections pillarSlot, and LandingFaqSection faqSlot"
+        }
+      ],
+      "reason": "The authored story mounts the original visual primitives reused by this Server Component wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/components/home/campaign-pillar-sections.tsx",
+      "application": "Web",
+      "candidates": [
+        "CampaignPillarSections",
+        "LinkComponent",
+        "PillarSection",
+        "RelatedGuideCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Data-driven pillar guide sections rendered inside CampaignLandingPage using shared Card, DocumentNavigationLink, and landing CSS tokens with no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual primitives reused by these pillar guide sections. Use the indicated region; route-specific copy requires separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/home/deferred-landing-media.tsx",
       "application": "Web",
       "candidates": [
@@ -8722,21 +8755,6 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/multiplayer-ai-page.tsx",
-      "application": "Web",
-      "candidates": [
-        "MultiplayerAiPage"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--home",
-          "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
-        }
-      ],
-      "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/home/public-site-header.tsx",

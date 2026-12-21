@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractBlogHeadings, getBlogHeadingsBySlug, slugifyHeading } from "./headings";
+import { getPostBySlug } from "./posts";
 
 describe("blog headings extractor", () => {
   it("matches github-slugger style slugs", () => {
@@ -47,6 +48,21 @@ describe("blog headings extractor", () => {
     const mdx = "## Safe <scr<script>ipt>Heading</script> Title";
     expect(extractBlogHeadings(mdx)).toEqual([
       { id: "safe-heading-title", text: "Safe Heading Title" },
+    ]);
+  });
+
+  it("preserves /blog/multiplayer-ai slug, 4 locked H2 anchor IDs, and narrowed non-cannibalizing title", async () => {
+    const post = await getPostBySlug("multiplayer-ai");
+    expect(post?.slug).toBe("multiplayer-ai");
+    expect(post?.title).toBe("Multiplayer AI for Coding Teams: Setups, Tools & Accounts");
+    expect(post?.title).not.toMatch(/what is multiplayer ai/i);
+
+    const headingIds = getBlogHeadingsBySlug("multiplayer-ai").map((h) => h.id);
+    expect(headingIds.slice(0, 4)).toEqual([
+      "what-multiplayer-ai-means-for-coding-teams",
+      "what-do-coding-teams-share-in-multiplayer-ai",
+      "how-should-coding-teams-choose-a-multiplayer-ai-setup",
+      "which-account-does-a-shared-agent-use",
     ]);
   });
 });

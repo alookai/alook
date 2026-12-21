@@ -33,15 +33,19 @@
 
 /multiplayer-ai
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/multiplayer-ai.md>; rel="alternate"; type="text/markdown"
 
 /chatgpt-group-chat
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/chatgpt-group-chat.md>; rel="alternate"; type="text/markdown"
 
 /claude-group-chat
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/claude-group-chat.md>; rel="alternate"; type="text/markdown"
 
 /discord-alternative
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/discord-alternative.md>; rel="alternate"; type="text/markdown"
 
 /agents
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
@@ -176,6 +180,18 @@
 
 /security.md
   Link: <https://alook.ai/security>; rel="canonical"
+
+/multiplayer-ai.md
+  Link: <https://alook.ai/multiplayer-ai>; rel="canonical"
+
+/claude-group-chat.md
+  Link: <https://alook.ai/claude-group-chat>; rel="canonical"
+
+/chatgpt-group-chat.md
+  Link: <https://alook.ai/chatgpt-group-chat>; rel="canonical"
+
+/discord-alternative.md
+  Link: <https://alook.ai/discord-alternative>; rel="canonical"
 
 /compare/:slug.md
   Link: <https://alook.ai/compare/:slug>; rel="canonical"

@@ -27,3 +27,35 @@ export function buildFaqSchema(faqs: ReadonlyArray<{ question: string; answer: s
     })),
   }
 }
+
+export function buildRootPillarSchema({
+  title,
+  description,
+  path,
+  breadcrumbLabel,
+  dateModified,
+}: {
+  title: string
+  description: string
+  path: `/${string}`
+  breadcrumbLabel: string
+  dateModified: string
+}) {
+  const url = `https://alook.ai${path}`
+  return serializeJsonLd({
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        name: title,
+        url,
+        description,
+        dateModified,
+      },
+      buildBreadcrumbSchema([
+        { name: "Home", item: "https://alook.ai/" },
+        { name: breadcrumbLabel, item: url },
+      ]),
+    ],
+  })
+}
