@@ -155,7 +155,6 @@ function entryKey(agentId: string, handle: string): string {
 }
 
 export class LocalCloneRuntime {
-  readonly stateDir: string;
   readonly store: LocalClonesStore;
   private readonly workspaceRootDir: string;
   private readonly entries = new Map<string, ActiveCloneEntry>();
@@ -178,7 +177,6 @@ export class LocalCloneRuntime {
   private closing = false;
 
   constructor(private readonly opts: LocalCloneRuntimeOptions) {
-    this.stateDir = opts.stateDir;
     this.workspaceRootDir = path.join(opts.stateDir, "workspaces");
     this.sendRetryBaseMs = opts.sendRetryBaseMs ?? DEFAULT_SEND_RETRY_BASE_MS;
     this.maxConsecutiveSendFailures = opts.maxConsecutiveSendFailures ?? DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES;

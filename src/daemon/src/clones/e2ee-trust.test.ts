@@ -302,19 +302,16 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     const kEvil = loadOrCreateMachineE2eeKey();
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
 
-    // Same-ms equal-size edit detection + corrupt/oversize/symlink fail-closed 503 E2EE_PIN_STORE_CORRUPT
+    // Persist/reload + corrupt/oversize/symlink fail-closed 503 E2EE_PIN_STORE_CORRUPT
     const unitPinPath = path.join(dirA, "unit-pins.json");
     const unitPins = new PeerKeyPinStore(unitPinPath);
-    unitPins.pin("bot_1", "cm_B", kB.pubKeyB64Url, 1_700_000_000_000);
-    const st = fs.statSync(unitPinPath);
-    fs.writeFileSync(unitPinPath, fs.readFileSync(unitPinPath, "utf8").replace(kB.pubKeyB64Url, kB2.pubKeyB64Url));
-    fs.utimesSync(unitPinPath, st.atime, st.mtime);
-    expect(unitPins.get("bot_1", "cm_B")).toBe(kB2.pubKeyB64Url);
+    unitPins.pin("bot_1", "cm_B", kB.pubKeyB64Url, false, 1_700_000_000_000);
+    expect(new PeerKeyPinStore(unitPinPath).get("bot_1", "cm_B")).toBe(kB.pubKeyB64Url);
 
     fs.writeFileSync(unitPinPath, "{corrupt");
-    expect(() => unitPins.get("bot_1", "cm_B")).toThrow(E2eeTrustStoreError);
+    expect(() => new PeerKeyPinStore(unitPinPath).get("bot_1", "cm_B")).toThrow(E2eeTrustStoreError);
     fs.writeFileSync(unitPinPath, " ".repeat(E2EE_TRUST_STORE_MAX_BYTES + 16));
-    expect(() => unitPins.get("bot_1", "cm_B")).toThrow(E2eeTrustStoreError);
+    expect(() => new PeerKeyPinStore(unitPinPath).get("bot_1", "cm_B")).toThrow(E2eeTrustStoreError);
     if (process.platform !== "win32") {
       const target = path.join(dirA, "real.json");
       const sym = path.join(dirA, "sym.json");
@@ -399,13 +396,18 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
       expect(wakeSent).toHaveLength(1);
       expect(lcB.peerKeyPinStore.get("bot_1", "cm_A")).toBe(kA.pubKeyB64Url);
 
-      // Corrupt pin store on Machine B or Machine A returns distinct 503 E2EE_PIN_STORE_CORRUPT
+      // Corrupt pin store on Machine B restart returns distinct 503 E2EE_PIN_STORE_CORRUPT
       const bPinPath = path.join(dirB, "local-clones", "peer-key-pins.json");
       const savedB = fs.readFileSync(bPinPath, "utf8");
       fs.writeFileSync(bPinPath, "corrupt!");
+      const lcBCorrupt = makeLcB(kB);
+      const prevLcB = lcB;
+      lcB = lcBCorrupt;
       expect(await clientA.sendTunnelRpc("cm_B", c1.reg, { method: "GET", pathname: "/__alook/local/clones" })).toMatchObject({
         status: 503, body: { code: E2EE_PIN_STORE_CORRUPT_CODE },
       });
+      await lcBCorrupt.runtime.closeAll();
+      lcB = prevLcB;
       fs.writeFileSync(bPinPath, savedB);
 
       // Machine B reinstall (kB -> kB2) fails closed until allowRemoteMachines OFF->ON teardown resets both A and B

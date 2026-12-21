@@ -6,7 +6,6 @@ import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "
 export class PiiError extends Error {
   readonly hint?: string;
   readonly pluginName?: string;
-  readonly sourceBotId?: string;
   readonly triggeredFilters?: readonly { id: string; name: string }[];
 
   constructor(
@@ -16,14 +15,12 @@ export class PiiError extends Error {
       message?: string;
       hint?: string;
       pluginName?: string;
-      sourceBotId?: string;
       triggeredFilters?: readonly { id: string; name: string }[];
     },
   ) {
     super(details?.message ?? (pluginId ? `${code}: ${pluginId}` : code));
     this.hint = details?.hint;
     this.pluginName = details?.pluginName;
-    this.sourceBotId = details?.sourceBotId;
     this.triggeredFilters = details?.triggeredFilters;
   }
 }

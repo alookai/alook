@@ -148,7 +148,6 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getChannel: () => WsControlChannel | null;
   getWorkThreads?: () => WorkThreadManager | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
-  resolveWorkThreadPiiAlertTarget?: CredentialProxyOptions["resolveWorkThreadPiiAlertTarget"];
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -158,16 +157,6 @@ export function createDaemonCredentialProxyOptions(
   return {
     localServices: deps.localServices,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
-    ...(deps.resolveWorkThreadPiiAlertTarget
-      ? { resolveWorkThreadPiiAlertTarget: deps.resolveWorkThreadPiiAlertTarget }
-      : {}),
-    onBrokenPiiFilter: ({ subjectId, workThread, error }) => {
-      if (!workThread) return;
-      deps.log.warn("work thread blocked by broken PII filter", {
-        subjectId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    },
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,

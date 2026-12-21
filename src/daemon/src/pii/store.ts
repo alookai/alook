@@ -13,13 +13,11 @@ const BOT_ID_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
 type Pipeline = z.infer<typeof storedPipeline>;
-type RuntimePlugin = Pipeline["plugins"][number] & { sourceBotId?: string };
-type RuntimePipeline = { version: 1; revision: number; plugins: RuntimePlugin[] };
 
 const DEFAULTS_BY_ID = new Map<string, (typeof PII_DEFAULTS)[number]>(PII_DEFAULTS.map((plugin) => [plugin.id, plugin]));
 const REGISTRATION_PROBE_TEXTS = ["", "Hello world", "Hello world\nSecond line 123"] as const;
 
-const isUnmodifiedBuiltin = (plugin: Pick<RuntimePlugin, "id" | "source">): boolean =>
+const isUnmodifiedBuiltin = (plugin: Pick<Pipeline["plugins"][number], "id" | "source">): boolean =>
   DEFAULTS_BY_ID.get(plugin.id)?.source === plugin.source;
 
 function sha256Hex(value: string): string {
@@ -38,15 +36,13 @@ function upgradeLegacyBuiltins(pipeline: Pipeline): { pipeline: Pipeline; upgrad
   return upgraded ? { pipeline: { ...pipeline, plugins }, upgraded: true } : { pipeline, upgraded: false };
 }
 
-function annotatePluginError(pipeline: RuntimePipeline, error: unknown): never {
+function annotatePluginError(pipeline: Pipeline, error: unknown): never {
   if (error instanceof PiiError && (error.code === "PII_PLUGIN_FAILED" || error.code === "PII_PLUGIN_TIMEOUT" || error.code === "PII_INVALID_RESULT")) {
     const plugin = error.pluginId ? pipeline.plugins.find((candidate) => candidate.id === error.pluginId) : undefined;
     const pluginName = error.pluginName ?? plugin?.name;
-    const sourceBotId = error.sourceBotId ?? plugin?.sourceBotId;
-    const baseLabel = pluginName && error.pluginId
+    const label = pluginName && error.pluginId
       ? `"${pluginName}" (${error.pluginId})`
       : pluginName ? `"${pluginName}"` : error.pluginId ?? "a privacy filter";
-    const label = sourceBotId ? `${baseLabel} (inherited from bot ${sourceBotId})` : baseLabel;
     const hint = error.hint ?? (
       error.code === "PII_INVALID_RESULT"
         ? `Privacy filter ${label} returned a non-boolean value. Disable or update it in Home -> Privacy to return a boolean ((text: string) => boolean).`
@@ -54,12 +50,7 @@ function annotatePluginError(pipeline: RuntimePipeline, error: unknown): never {
           ? `Privacy filter ${label} timed out. Disable or simplify it in Home -> Privacy (filters must be fast sync (text: string) => boolean functions).`
           : `Privacy filter ${label} failed during execution. Disable or fix it in Home -> Privacy (filters must be pure sync (text: string) => boolean functions).`
     );
-    throw new PiiError(error.code, error.pluginId, {
-      message: error.message,
-      hint,
-      ...(pluginName ? { pluginName } : {}),
-      ...(sourceBotId ? { sourceBotId } : {}),
-    });
+    throw new PiiError(error.code, error.pluginId, { message: error.message, hint, ...(pluginName ? { pluginName } : {}) });
   }
   throw error;
 }
@@ -71,9 +62,9 @@ export interface PiiStoreOptions {
 export class PiiStore {
   private readonly runner = new PiiRunner();
   private readonly pipelines = new Map<string, Pipeline>();
-  private readonly compiled = new WeakMap<RuntimePipeline, readonly { id: string; code: string }[]>();
+  private readonly compiled = new WeakMap<Pipeline, readonly { id: string; code: string }[]>();
   private mutationVersion = 0;
-  private inheritedCache: { key: string; pipeline: RuntimePipeline } | null = null;
+  private inheritedCache: { key: string; pipeline: Pipeline } | null = null;
   constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {}
 
   close(): Promise<void> { return this.runner.close(); }
@@ -110,7 +101,7 @@ export class PiiStore {
     return pipeline;
   }
 
-  private readMachineInherited(persist = true): RuntimePipeline {
+  private readMachineInherited(persist = true): Pipeline {
     const base = this.readOwn(WORK_THREADS_PII_ID, persist);
     const active = this.options?.getActiveBotIds?.();
     const botIds = active !== undefined
@@ -123,7 +114,7 @@ export class PiiStore {
         : [];
     const key = `${this.mutationVersion}|${base.revision}|${botIds.join(",")}`;
     if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
-    const plugins: RuntimePlugin[] = base.plugins.map((p) => ({ ...p }));
+    const plugins = base.plugins.map((p) => ({ ...p }));
     const usedIds = new Set(plugins.map((p) => p.id));
     const seenSources = new Set(plugins.filter((p) => p.enabled && !isUnmodifiedBuiltin(p)).map((p) => p.source));
     for (const botId of botIds) {
@@ -134,15 +125,15 @@ export class PiiStore {
         let id = p.id;
         for (let suffix = 1; usedIds.has(id); suffix += 1) id = suffix === 1 ? `${botId}:${p.id}` : `${botId}:${p.id}:${suffix}`;
         usedIds.add(id);
-        plugins.push({ ...p, id, sourceBotId: botId });
+        plugins.push({ ...p, id });
       }
     }
-    const pipeline: RuntimePipeline = { version: 1, revision: base.revision, plugins };
+    const pipeline: Pipeline = { version: 1, revision: base.revision, plugins };
     this.inheritedCache = { key, pipeline };
     return pipeline;
   }
 
-  private read(botId: string, persist = true): RuntimePipeline {
+  private read(botId: string, persist = true): Pipeline {
     return botId === WORK_THREADS_PII_ID ? this.readMachineInherited(persist) : this.readOwn(botId, persist);
   }
 
@@ -164,7 +155,7 @@ export class PiiStore {
     }
   }
 
-  private snapshot(pipeline: RuntimePipeline): PiiSnapshot {
+  private snapshot(pipeline: Pipeline): PiiSnapshot {
     return {
       revision: pipeline.revision,
       plugins: pipeline.plugins.map(({ id, name, description, enabled }) => ({ id, name, description, enabled })),
@@ -265,7 +256,7 @@ export class PiiStore {
     return { texts: [...texts], triggeredFilters: [...triggeredById.values()] };
   }
 
-  private async filterPipelineWithResult(pipeline: RuntimePipeline, text: string) {
+  private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
     let result;
     try {
       result = await this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
@@ -282,7 +273,7 @@ export class PiiStore {
     return { text, triggeredFilters };
   }
 
-  private compiledPlugins(pipeline: RuntimePipeline): readonly { id: string; code: string }[] {
+  private compiledPlugins(pipeline: Pipeline): readonly { id: string; code: string }[] {
     let plugins = this.compiled.get(pipeline);
     if (!plugins) {
       plugins = pipeline.plugins.filter((plugin) => plugin.enabled).map((plugin) => {

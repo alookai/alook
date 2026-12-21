@@ -85,7 +85,6 @@ export function createRemoteTunnelClient(deps: {
 }): RemoteTunnelClient {
   const peerCache = new Map<string, CachedPeerInfo>();
   const peerKeyPinStore = deps.peerKeyPinStore ?? new PeerKeyPinStore();
-  let lastPinRevision = -1;
   const timeoutMs = deps.timeoutMs ?? (REMOTE_TUNNEL_TIMEOUT_MS + 2_000);
 
   const botHeaders = (reg: InternalRegistration, extra?: Record<string, string>) => ({
@@ -113,9 +112,6 @@ export function createRemoteTunnelClient(deps: {
     const cacheKey = `${reg.agentId}\0${targetMachineId}`;
     let pinned: string | undefined;
     try {
-      const rev = peerKeyPinStore.revision();
-      if (lastPinRevision !== -1 && rev !== lastPinRevision) peerCache.clear();
-      lastPinRevision = rev;
       pinned = peerKeyPinStore.get(reg.agentId, targetMachineId);
     } catch (err) {
       return {
@@ -127,9 +123,13 @@ export function createRemoteTunnelClient(deps: {
     }
     const cached = peerCache.get(cacheKey);
     if (cached) {
-      return pinned && cached.pubKey !== pinned
-        ? { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) }
-        : { ok: true, peer: cached };
+      if (!pinned) {
+        peerCache.delete(cacheKey);
+      } else if (cached.pubKey !== pinned) {
+        return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
+      } else {
+        return { ok: true, peer: cached };
+      }
     }
     const r = await deps.fetchUpstream(
       `/api/community/machines/${encodeURIComponent(targetMachineId)}`,
@@ -154,14 +154,15 @@ export function createRemoteTunnelClient(deps: {
     if (pinned && json.e2eePubKey !== pinned) {
       return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
     }
-    const peer: CachedPeerInfo = {
-      pubKey: json.e2eePubKey,
-      ...(typeof json.hostFingerprint === "string" && json.hostFingerprint
-        ? { hostFingerprint: json.hostFingerprint }
-        : {}),
+    return {
+      ok: true,
+      peer: {
+        pubKey: json.e2eePubKey,
+        ...(typeof json.hostFingerprint === "string" && json.hostFingerprint
+          ? { hostFingerprint: json.hostFingerprint }
+          : {}),
+      },
     };
-    peerCache.set(cacheKey, peer);
-    return { ok: true, peer };
   };
 
   return {
@@ -235,6 +236,7 @@ export function createRemoteTunnelClient(deps: {
           return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid channel payload");
         }
         peerKeyPinStore.pin(reg.agentId, targetMachineId, resolved.peer.pubKey);
+        peerCache.set(`${reg.agentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };
       } catch (err) {
         if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);

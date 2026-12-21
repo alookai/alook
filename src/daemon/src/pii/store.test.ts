@@ -562,8 +562,7 @@ describe("work_threads local-machine custom PII inheritance", () => {
     await expect(store.filterWithResult("work_threads", "please CRASH_ME")).rejects.toMatchObject({
       code: "PII_PLUGIN_FAILED",
       pluginName: "FlakyFilter",
-      sourceBotId: "bot_alpha",
-      hint: expect.stringContaining("bot_alpha"),
+      hint: expect.stringContaining("Home -> Privacy"),
     });
   });
 

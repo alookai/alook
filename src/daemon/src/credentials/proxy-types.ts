@@ -65,10 +65,6 @@ export interface CredentialProxyOptions {
   pullSendAlignment?: PullSendAlignmentGuardOptions;
   ackBeacons?: InboxAckBeaconStore;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
-  resolveWorkThreadPiiAlertTarget?: (
-    error: unknown,
-  ) => { botId: string; runnerKey: string; ownerHandle?: string } | undefined;
-  onBrokenPiiFilter?: (info: { subjectId: string; workThread: boolean; error: unknown }) => void;
   piiErrorAlertCooldownMs?: number;
   computerDriverFactory?: ComputerDriverFactory;
 }

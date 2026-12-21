@@ -15,6 +15,7 @@ import {
   E2EE_UPGRADE_REQUIRED_CODE,
   E2EE_UPGRADE_REQUIRED_ERROR,
   E2eeTrustStoreError,
+  tunnelErrFrame,
   tunnelReplayKey,
   type TunnelReplayGuard,
 } from "./e2ee-trust.js";
@@ -241,19 +242,12 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
 }): Promise<MachineTunnelResFrame> {
   const { cmd, selfMachineId, e2eeKey, replayGuard, handle } = params;
   const now = params.now ?? Date.now;
-  const errRes = (status: number, code: string, error: string): MachineTunnelResFrame => ({
-    type: "machine:tunnel_res",
-    requestId: cmd.requestId,
-    status,
-    error,
-    code,
-  });
   if (!selfMachineId || !e2eeKey) {
-    return errRes(503, "clones_unavailable", "remote local clones E2EE unavailable");
+    return tunnelErrFrame(cmd.requestId, 503, "clones_unavailable", "remote local clones E2EE unavailable");
   }
   const replayKey = replayGuard ? tunnelReplayKey(cmd) : null;
   if (replayGuard && replayKey && replayGuard.isDuplicate(replayKey, now())) {
-    return errRes(409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
+    return tunnelErrFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
   }
   const aadCtx: TunnelAadContext = {
     src: cmd.sourceMachineId,
@@ -269,20 +263,20 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
     ({ payload, resKey, issuedAt } = openTunnelReq<TReq>(e2eeKey, cmd.sourcePubKey, aadCtx, cmd.envelope, now));
   } catch (err) {
     if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
-      return errRes(426, E2EE_UPGRADE_REQUIRED_CODE, err.message);
+      return tunnelErrFrame(cmd.requestId, 426, E2EE_UPGRADE_REQUIRED_CODE, err.message);
     }
     if (err instanceof E2eeEnvelopeError && err.code === "E2EE_STALE_ENVELOPE") {
-      return errRes(409, "E2EE_STALE_ENVELOPE", err.message);
+      return tunnelErrFrame(cmd.requestId, 409, "E2EE_STALE_ENVELOPE", err.message);
     }
-    return errRes(409, "E2EE_KEY_MISMATCH", "E2EE key mismatch or tampered envelope");
+    return tunnelErrFrame(cmd.requestId, 409, "E2EE_KEY_MISMATCH", "E2EE key mismatch or tampered envelope");
   }
   if (replayGuard && replayKey) {
     try {
       if (!replayGuard.claim(replayKey, issuedAt, now())) {
-        return errRes(409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
+        return tunnelErrFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
       }
     } catch (err) {
-      if (err instanceof E2eeTrustStoreError) return errRes(429, err.code, err.message);
+      if (err instanceof E2eeTrustStoreError) return tunnelErrFrame(cmd.requestId, 429, err.code, err.message);
       throw err;
     }
   }

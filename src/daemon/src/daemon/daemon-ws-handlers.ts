@@ -8,6 +8,7 @@ import {
   E2EE_PIN_STORE_CORRUPT_CODE,
   E2EE_PIN_STORE_CORRUPT_ERROR,
   E2eeTrustStoreError,
+  tunnelErrFrame,
   type PeerKeyPinStore,
   type TunnelReplayGuard,
 } from "../clones/e2ee-trust.js";
@@ -257,11 +258,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       }
       const pinStore = resolvePinStore();
       const replayGuard = resolveReplayGuard();
-      const rejectWake = (status: number, code: string, error: string): void => {
-        channel.reportMachineTunnelRes({ type: "machine:tunnel_res", requestId: command.requestId, status, error, code });
-      };
       if (!pinStore || !replayGuard) {
-        rejectWake(503, "clones_unavailable", "remote E2EE trust store unavailable");
+        channel.reportMachineTunnelRes(tunnelErrFrame(command.requestId, 503, "clones_unavailable", "remote E2EE trust store unavailable"));
         return;
       }
       try {
@@ -271,7 +269,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
             agentId: command.agentId,
             sourceMachineId: command.sourceMachineId,
           });
-          rejectWake(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+          channel.reportMachineTunnelRes(tunnelErrFrame(command.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR));
           return;
         }
       } catch (err) {
@@ -280,11 +278,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
           sourceMachineId: command.sourceMachineId,
           error: String(err),
         });
-        rejectWake(
+        channel.reportMachineTunnelRes(tunnelErrFrame(
+          command.requestId,
           503,
           err instanceof E2eeTrustStoreError ? err.code : E2EE_PIN_STORE_CORRUPT_CODE,
           err instanceof E2eeTrustStoreError ? err.message : E2EE_PIN_STORE_CORRUPT_ERROR,
-        );
+        ));
         return;
       }
       const resFrame = await openAndSealTunnel<

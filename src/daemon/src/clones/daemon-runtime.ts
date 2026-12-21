@@ -47,6 +47,7 @@ import {
   E2eeTrustStoreError,
   PeerKeyPinStore,
   TunnelReplayGuard,
+  tunnelErrFrame,
 } from "./e2ee-trust.js";
 import { sanitizeAgentId } from "./jsonl-log.js";
 import {
@@ -490,24 +491,14 @@ export function createDaemonLocalCloneRuntime(
     },
   });
 
-  const tunnelErr = (
-    requestId: string,
-    status: number,
-    code: string,
-    error: string,
-  ): MachineTunnelResFrame => ({ type: "machine:tunnel_res", requestId, status, error, code });
-
   const checkInboundRpcPin = (cmd: MachineTunnelReqFrame): MachineTunnelResFrame | null => {
     try {
-      if (
-        peerKeyPinStore.hasOtherMachinePin(cmd.agentId, cmd.sourceMachineId)
-        || !peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey).ok
-      ) {
+      if (!peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
         deps.log.warn("rejected remote clone tunnel RPC due to E2EE key pin mismatch", {
           agentId: cmd.agentId,
           sourceMachineId: cmd.sourceMachineId,
         });
-        return tunnelErr(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+        return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
       }
     } catch (err) {
       deps.log.warn("rejected remote clone tunnel RPC due to unreadable E2EE pin store", {
@@ -516,8 +507,8 @@ export function createDaemonLocalCloneRuntime(
         error: String(err),
       });
       return err instanceof E2eeTrustStoreError
-        ? tunnelErr(cmd.requestId, 503, err.code, err.message)
-        : tunnelErr(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
+        ? tunnelErrFrame(cmd.requestId, 503, err.code, err.message)
+        : tunnelErrFrame(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
     }
     return null;
   };
@@ -533,9 +524,7 @@ export function createDaemonLocalCloneRuntime(
     listRemoteAgentIds,
     async teardownRemoteAgent(agentId: string, issuedAt?: number): Promise<boolean> {
       return enqueueForAgent(agentId, async () => {
-        if (deps.getBot(agentId)) {
-          return peerKeyPinStore.clear(agentId);
-        }
+        if (deps.getBot(agentId)) return peerKeyPinStore.clear(agentId);
         const meta = getRemoteMainBot(agentId);
         if (issuedAt !== undefined && meta && issuedAt < meta.authorizedAt) return false;
         await runtime.wipeAgent(agentId);
@@ -545,10 +534,10 @@ export function createDaemonLocalCloneRuntime(
     },
     async handleTunnelReq(cmd: MachineTunnelReqFrame): Promise<MachineTunnelResFrame> {
       if (cmd.kind !== "rpc" || !cmd.mainBot || cmd.mainBot.botId !== cmd.agentId) {
-        return tunnelErr(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
+        return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
       }
       if (deps.getBot(cmd.agentId)) {
-        return tunnelErr(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
+        return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
       }
       const pinViolation = checkInboundRpcPin(cmd);
       if (pinViolation) return pinViolation;
@@ -565,14 +554,7 @@ export function createDaemonLocalCloneRuntime(
                 body: { error: "cannot tunnel to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
               };
             }
-            const lockedPinViolation = checkInboundRpcPin(cmd);
-            if (lockedPinViolation) {
-              return {
-                status: lockedPinViolation.status,
-                body: { error: lockedPinViolation.error, code: lockedPinViolation.code },
-              };
-            }
-            peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey);
+            peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
             upsertRemoteMainBot(cmd.mainBot!, cmd.sourceMachineId);
             const now = Date.now();
             for (const [k, v] of nonceCache) {

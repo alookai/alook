@@ -18,10 +18,6 @@ export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local">
   & Partial<Pick<PiiStore, "filterBatchWithResult" | "hasEnabledFilters">>;
 
 const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
-
-export function isBrokenPiiFilterError(error: unknown): error is PiiError {
-  return error instanceof PiiError && RUNTIME_BROKEN_FILTER_CODES.has(error.code);
-}
 const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;
 const MAX_OWNER_ALERT_COOLDOWN_ENTRIES = 256;
 const OWNER_ALERT_IN_FLIGHT = new WeakMap<Map<string, number>, Set<string>>();
