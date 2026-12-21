@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
+import { isImeConfirming } from "@/lib/ime"
 import type React from "react"
 import { Users, MessagesSquare, ChevronLeft, Check, LoaderCircle, X, AtSign, UserMinus, Ban, UserPlus, Search, MoreVertical } from "@/components/icons/lucide";
 import { toastApiError } from "@/lib/api/client"
@@ -294,6 +295,34 @@ export function FriendsPage({
   }
 
   const [addValue, setAddValue] = useAtom(useCreateAtom(""))
+  const addInputRef = useRef<HTMLInputElement>(null)
+  const addInputComposingRef = useRef(false)
+  const ignoreBlurCommitRef = useRef(false)
+  const touchTapRef = useRef<{ clear: () => void; defer: (value: string) => void } | null>(null)
+  const clearTouchTap = useCallback(() => {
+    touchTapRef.current?.clear()
+    touchTapRef.current = null
+  }, [])
+  const setAddInputNode = useCallback((node: HTMLInputElement | null) => {
+    addInputRef.current = node
+    return () => { addInputRef.current = null; clearTouchTap() }
+  }, [clearTouchTap])
+  const armTouchTap = (pointerId: number, target: HTMLButtonElement) => {
+    clearTouchTap()
+    const controller = new AbortController()
+    let deferred: string | null = null
+    const cancel = () => { clearTouchTap(); if (deferred !== null) setAddValue(deferred) }
+    let timer = setTimeout(cancel, 1000)
+    const opts = { capture: true, signal: controller.signal }
+    window.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) cancel() }, opts)
+    window.addEventListener("pointerup", (e) => {
+      if (e.pointerId === pointerId) {
+        if (!(e.target instanceof Node) || !target.contains(e.target)) cancel()
+        else { clearTimeout(timer); timer = setTimeout(cancel, 300) }
+      }
+    }, opts)
+    touchTapRef.current = { clear: () => { controller.abort(); clearTimeout(timer) }, defer: (v) => { deferred = v } }
+  }
 
   const [sendState, setSendState] = useAtom(useCreateAtom<{ status: "idle" | "sending" | "sent" | "failed"; name?: string }>({ status: "idle" }))
   const [searchTerm, setSearchTerm] = useAtom(useCreateAtom(""))
@@ -409,11 +438,18 @@ export function FriendsPage({
   }
 
   const sendRequest = (u: { id: string; name: string; discriminator: string }) => {
+    clearTouchTap()
     if (!isCurrentSearch() || searchTerm !== addValue.trim() || !searchQuery.data?.ids.includes(u.id)) return
     const username = `${u.name}#${u.discriminator}`
+    const input = addInputRef.current
+    const wasComposing = addInputComposingRef.current
     setAddValue("")
     setSearchTerm("")
     setSendState({ status: "sending", name: username })
+    if (wasComposing || (input && document.activeElement === input)) {
+      ignoreBlurCommitRef.current = true
+      try { input?.blur() } finally { if (!wasComposing) ignoreBlurCommitRef.current = false }
+    }
     void Promise.resolve(onSendRequest?.({ userId: u.id, username }))
       .then((ok) => setSendState({ status: ok === false ? "failed" : "sent", name: username }))
       .catch(() => setSendState({ status: "failed", name: username }))
@@ -617,14 +653,26 @@ export function FriendsPage({
               <div className="relative">
                 <AtSign className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  ref={setAddInputNode}
                   className="h-11 pl-9"
                   placeholder="Search by username"
                   value={addValue}
                   aria-invalid={notFound || searchFailed || undefined}
                   aria-describedby="friends-add-status"
-                  onChange={(e) => { setAddValue(e.target.value); if (sendState.status !== "idle") setSendState({ status: "idle" }) }}
+                  onFocus={() => { clearTouchTap(); addInputComposingRef.current = false; ignoreBlurCommitRef.current = false }}
+                  onCompositionStart={() => { clearTouchTap(); addInputComposingRef.current = true; ignoreBlurCommitRef.current = false }}
+                  onCompositionEnd={() => { addInputComposingRef.current = false }}
+                  onChange={(e) => {
+                    if (touchTapRef.current) { touchTapRef.current.defer(e.target.value); return }
+                    if (ignoreBlurCommitRef.current) return
+                    setAddValue(e.target.value)
+                    if (sendState.status !== "idle") setSendState({ status: "idle" })
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                    clearTouchTap()
+                    ignoreBlurCommitRef.current = false
+                    addInputComposingRef.current = isImeConfirming(e) || e.key === "Process"
+                    if (e.key !== "Enter" || addInputComposingRef.current) return
                     e.preventDefault()
 
                     const only = searchResults.length === 1 ? searchResults[0]! : null
@@ -650,6 +698,11 @@ export function FriendsPage({
                     return (
                       <button
                         key={userId}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                          if (e.pointerType !== "mouse" && !rel && searchActionable) armTouchTap(e.pointerId, e.currentTarget)
+                        }}
                         onClick={() => { if (!rel) sendRequest(u) }}
                         disabled={!!rel || !searchActionable}
                         className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-transparent"
