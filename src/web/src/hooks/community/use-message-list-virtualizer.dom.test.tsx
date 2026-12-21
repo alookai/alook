@@ -1970,7 +1970,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("defers synchronous offsetHeight reads only on Commit #1 when deferInitialRowRead is enabled (cold desktop thread split panel) without affecting default cold mounts", () => {
+  it("defers synchronous offsetHeight reads and scroll attach on Commit #1 for cold desktop switches (deferInitialRowRead) without affecting default/WorkThread/mobile mounts", () => {
     const prevInnerWidth = window.innerWidth
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
     let offsetHeightReads = 0
@@ -1979,10 +1979,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       return 84
     })
     try {
-      // 1) Cold desktop thread split-panel mount (deferInitialRowRead=true):
-      // seeds estimates on Commit #1 with 0 sync offsetHeight reads (ResizeObserver measures before paint).
+      // 1) Cold desktop switch with known fallback viewport (e.g. cold thread open or Inbox jump to unvisited text channel):
+      // defers scrollElement attach, caps Commit #1 to <= 5 rows, and performs 0 sync offsetHeight reads.
+      recordObservedScrollRect("test:other-desktop-channel", 900, 700)
       const coldThreadScope = "test:cold-desktop-thread-no-sync-read"
-      const threadItems = makeMessageItems("cold-thread", 15)
+      const threadItems = makeMessageItems("cold-thread", 30)
+      const coldVirtualizer: { current: VirtualizerInstance | null } = { current: null }
       const threadView = render(
         <VirtualListHarness
           items={threadItems}
@@ -1990,12 +1992,15 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
           deferInitialRowRead
           scrollBridgeControl={createMockScrollBridgeControl()}
           setupScroller={installScrollerMetrics}
+          onVirtualizer={(instance) => { coldVirtualizer.current = instance }}
         />,
       )
       expect(offsetHeightReads).toBe(0)
+      expect(coldVirtualizer.current?.scrollElement).toBeNull()
+      expect(threadView.container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(5)
       threadView.unmount()
 
-      // 2) Default cold mount (e.g. WorkThreadView / Storybook / mobile, deferInitialRowRead=false):
+      // 2) Default cold mount (e.g. WorkThreadView / mobile, deferInitialRowRead=false):
       // preserves synchronous Commit #1 measurement so exact row heights are available immediately.
       offsetHeightReads = 0
       const coldDefaultScope = "test:cold-default-sync-read"

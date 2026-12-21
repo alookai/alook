@@ -160,7 +160,9 @@ function VirtualizedMessageRows({
     transientPinKey,
     hasInitialPositionTarget,
     compactOverscan: Boolean(resolvedProps.compactOverscan),
-    deferInitialRowRead: resolvedProps.kind === "thread"
+    deferInitialRowRead: (resolvedProps.active === false || resolvedProps.kind === "thread")
+      && !resolvedProps.workAgentRuntime
+      && !resolvedProps.alignTop
       && !hasInitialPositionTarget
       && typeof window !== "undefined"
       && window.innerWidth >= 640,
