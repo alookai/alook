@@ -84,6 +84,30 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(compiled).toBe(false);
   });
 
+  it("self-heals execute bits on a non-executable 0o644 prebuilt binary (as unpacked by npm install)", () => {
+    const dir = makeTempDir("macos-helper-nonexec-");
+    const prebuiltBin = join(dir, "alook-computer-macos");
+    writeFileSync(prebuiltBin, "#!/bin/sh\necho ok\n", { mode: 0o644 });
+    let compiled = false;
+
+    const resolved = resolveMacosHelperBinary(
+      { cacheDir: join(dir, "cache") },
+      {
+        resolvePrebuilt: () => prebuiltBin,
+        readXcodeSelectPath: () => null,
+        compileSwift: () => {
+          compiled = true;
+        },
+      },
+    );
+
+    expect(compiled).toBe(false);
+    expect(resolved).toBe(prebuiltBin);
+    if (process.platform !== "win32") {
+      expect(statSync(resolved).mode & 0o111).not.toBe(0);
+    }
+  });
+
   it("fails cleanly without invoking /usr/bin/swiftc when Command Line Tools are missing", () => {
     let compileCalled = false;
     const missingSwiftc = findInstalledSwiftc(
@@ -146,40 +170,37 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(caps.observation.screenshots).toBe(true);
     expect(caps.background).toEqual({ semanticActions: true, pointer: false, keyboard: false });
 
-    const seenCalls: Array<{ method: string; replayable?: boolean }> = [];
+    const seenCalls: Array<{ op: string; replayable?: boolean }> = [];
     const provider = createMacosComputerProvider(
       { helperPaths: { macos: "/fake/bin" } },
       {
         isExecutable: () => true,
-        createHost: () => ({
+        hostFactory: () => ({
           isRunning: true,
           pid: 9999,
-          async call(req: unknown, opts) {
-            const payload = req as { id: number; method: string; params: Record<string, unknown> };
-            seenCalls.push({ method: payload.method, replayable: opts?.replayable });
-            if (payload.method === "permissions") {
-              return { id: payload.id, ok: true, result: [{ id: "accessibility", granted: true, status: "granted" }] } as never;
+          async call(req: unknown, opts?: { replayable?: boolean }) {
+            const payload = req as { op: string; kind?: string; params?: Record<string, unknown> };
+            seenCalls.push({ op: payload.op, replayable: opts?.replayable });
+            if (payload.op === "permissions") {
+              return { ok: true, result: [{ id: "accessibility", granted: true, status: "granted" }] } as never;
             }
-            if (payload.method === "action") {
+            if (payload.op === "action") {
               return {
-                id: payload.id,
                 ok: false,
-                error: {
-                  code: "background_unavailable",
-                  message: "Window not focused.",
-                  hint: "Pass --restore-window.",
-                  details: { active: false },
-                },
+                code: "background_unavailable",
+                error: "Window not focused.",
+                hint: "Pass --restore-window.",
+                details: { active: false },
               } as never;
             }
             return {
-              id: payload.id,
               ok: false,
-              error: { code: "unknown_weird_code", message: "Unexpected helper issue." },
+              code: "unknown_weird_code",
+              error: "Unexpected helper issue.",
             } as never;
           },
           async dispose() {},
-        }),
+        }) as unknown as NdjsonProcessHost,
       },
     );
 
@@ -195,9 +216,9 @@ describe("macOS provider helper resolution & protocol", () => {
     });
 
     expect(seenCalls).toEqual([
-      { method: "permissions", replayable: true },
-      { method: "action", replayable: false },
-      { method: "launchApp", replayable: false },
+      { op: "permissions", replayable: true },
+      { op: "action", replayable: false },
+      { op: "launchApp", replayable: false },
     ]);
     await provider.dispose();
   });
@@ -217,14 +238,8 @@ describe.skipIf(!hasMacosSwiftc)("macOS live Swift helper integration", () => {
     const provider = createMacosComputerProvider(
       { cacheDir, helperPaths: { macos: binaryPath }, idleTimeoutMs: 60_000 },
       {
-        createHost: (bin, opts) => {
-          activeHost = createNdjsonProcessHost({
-            command: bin,
-            args: ["--serve"],
-            env: opts.env,
-            idleTimeoutMs: opts.idleTimeoutMs,
-            requestTimeoutMs: opts.requestTimeoutMs,
-          });
+        hostFactory: (opts) => {
+          activeHost = createNdjsonProcessHost(opts);
           return activeHost;
         },
       },

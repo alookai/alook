@@ -67,5 +67,9 @@ if (existsSync(computerDriverAssetsSrc)) {
     recursive: true,
     filter: (src) => !src.includes("__pycache__") && !src.endsWith(".pyc"),
   });
+  const macosHelperDest = resolve(computerDriverAssetsDest, "macos", "alook-computer-macos");
+  if (existsSync(macosHelperDest)) {
+    chmodSync(macosHelperDest, 0o755);
+  }
   console.log("copied", computerDriverAssetsSrc, "->", computerDriverAssetsDest);
 }

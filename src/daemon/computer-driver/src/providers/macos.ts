@@ -1,31 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { ComputerError, type ComputerCapabilities } from "../contract.js";
 import {
-  ComputerError,
-  isComputerErrorCode,
-  type ComputerActionKind,
-  type ComputerActionResult,
-  type ComputerAppInfo,
-  type ComputerCapabilities,
-  type ComputerPermissionState,
-  type ComputerSnapshot,
-  type ComputerWindowInfo,
-  type LaunchAppParams,
-  type ListWindowsParams,
-  type ObserveParams,
-} from "../contract.js";
-import {
-  createNdjsonProcessHost,
   defaultCacheDir,
   resolveNativeAssetPath,
   resolvePrebuiltHelperPath,
   sanitizeChildEnv,
-  type NdjsonCallOptions,
   type NdjsonProcessHost,
+  type NdjsonProcessHostOptions,
 } from "../host-process.js";
-import type { ComputerProvider, ComputerProviderActionMap, ComputerProviderOptions } from "./types.js";
+import { createNdjsonComputerProvider } from "./ndjson-provider.js";
+import type { ComputerProvider, ComputerProviderOptions } from "./types.js";
 
 const MACOS_HELPER_ASSET_PATH = "macos/alook-computer-macos";
 const MACOS_HELPER_SOURCE_PATH = "macos/main.swift";
@@ -41,19 +28,7 @@ interface MacosHelperDeps {
   compileSwift?: (swiftcPath: string, sourcePath: string, outPath: string) => void;
   resolvePrebuilt?: (relativePath: string, options: { explicitPath?: string; assetsDir?: string }) => string | undefined;
   resolveSource?: (relativePath: string, options: { assetsDir?: string }) => string;
-  createHost?: (binaryPath: string, options: ComputerProviderOptions) => Pick<NdjsonProcessHost, "call" | "dispose" | "isRunning" | "pid">;
-}
-
-interface HelperResponse {
-  id?: number | string | null;
-  ok?: boolean;
-  result?: unknown;
-  error?: {
-    code?: unknown;
-    message?: unknown;
-    hint?: unknown;
-    details?: unknown;
-  };
+  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonProcessHost;
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -65,6 +40,42 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
+function isRegularFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function ensureExecutablePrebuilt(
+  prebuiltPath: string,
+  options: ComputerProviderOptions,
+  checkExec: (p: string) => boolean,
+): string | null {
+  if (checkExec(prebuiltPath)) return prebuiltPath;
+  if (!isRegularFile(prebuiltPath)) return null;
+  try {
+    chmodSync(prebuiltPath, 0o755);
+    if (checkExec(prebuiltPath)) return prebuiltPath;
+  } catch {
+    // Fall back to a writable cached copy for read-only install roots.
+  }
+  const hash = createHash("sha256").update(readFileSync(prebuiltPath)).digest("hex").slice(0, 16);
+  const cachedPath = join(options.cacheDir ?? defaultCacheDir(), "macos", `prebuilt-${hash}`, "alook-computer-macos");
+  if (checkExec(cachedPath)) return cachedPath;
+  mkdirSync(dirname(cachedPath), { recursive: true });
+  const tmpPath = `${cachedPath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    copyFileSync(prebuiltPath, tmpPath);
+    chmodSync(tmpPath, 0o755);
+    renameSync(tmpPath, cachedPath);
+    return checkExec(cachedPath) ? cachedPath : null;
+  } catch {
+    rmSync(tmpPath, { force: true });
+    return null;
+  }
+}
 function readSystemXcodeSelectPath(options: ComputerProviderOptions): string | null {
   try {
     const out = execFileSync("xcode-select", ["-p"], {
@@ -170,7 +181,10 @@ export function resolveMacosHelperBinary(options: ComputerProviderOptions = {}, 
   const prebuilt = deps.resolvePrebuilt
     ? deps.resolvePrebuilt(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir })
     : resolvePrebuiltHelperPath(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir });
-  if (prebuilt && checkExec(prebuilt)) return prebuilt;
+  if (prebuilt) {
+    const runnable = ensureExecutablePrebuilt(prebuilt, options, checkExec);
+    if (runnable) return runnable;
+  }
 
   const devDir = deps.readXcodeSelectPath ? deps.readXcodeSelectPath() : readSystemXcodeSelectPath(options);
   const swiftcPath = findInstalledSwiftc(options, { ...deps, readXcodeSelectPath: () => devDir });
@@ -219,81 +233,31 @@ export function macosCapabilities(): ComputerCapabilities {
   };
 }
 
-function mapHelperError(raw: HelperResponse["error"]): ComputerError {
-  const code = isComputerErrorCode(raw?.code) ? raw.code : "accessibility_error";
-  const message = typeof raw?.message === "string" && raw.message.length > 0
-    ? raw.message
-    : "macOS helper returned an error.";
-  const hint = typeof raw?.hint === "string" ? raw.hint : undefined;
-  const details = raw?.details && typeof raw.details === "object" && !Array.isArray(raw.details)
-    ? (raw.details as Readonly<Record<string, unknown>>)
-    : undefined;
-  return new ComputerError(code, message, hint, details);
-}
-
 export function createMacosComputerProvider(
   options: ComputerProviderOptions = {},
   deps: MacosHelperDeps = {},
 ): ComputerProvider {
-  type HostLike = Pick<NdjsonProcessHost, "call" | "dispose" | "isRunning" | "pid">;
   let resolvedBinary: string | undefined;
-  let host: HostLike | null = null;
-  let reqSeq = 0;
 
-  const ensureHost = (): HostLike => {
-    if (host) return host;
-    const binary = resolvedBinary ?? resolveMacosHelperBinary(options, deps);
-    resolvedBinary = binary;
-    host = deps.createHost
-      ? deps.createHost(binary, options)
-      : createNdjsonProcessHost({
-          command: binary,
-          args: ["--serve"],
-          env: options.env,
-          redactEnvPatterns: options.redactEnvPatterns,
-          idleTimeoutMs: options.idleTimeoutMs,
-          requestTimeoutMs: options.requestTimeoutMs,
-        });
-    return host;
-  };
-
-  const callHelper = async <T>(method: string, params: Record<string, unknown>, callOpts: NdjsonCallOptions): Promise<T> => {
-    const id = ++reqSeq;
-    const response = await ensureHost().call<{ id: number; method: string; params: Record<string, unknown> }, HelperResponse>(
-      { id, method, params },
-      callOpts,
-    );
-    if (!response || typeof response !== "object") {
-      throw new ComputerError("helper_unavailable", "macOS helper returned a malformed response.");
-    }
-    if (response.ok !== true) throw mapHelperError(response.error);
-    return response.result as T;
-  };
-
-  return {
+  return createNdjsonComputerProvider({
     platform: "macos",
-    capabilities: () => macosCapabilities(),
-    helperPath() {
+    capabilities: macosCapabilities,
+    options,
+    hostFactory: deps.hostFactory,
+    resolveSpawn: () => {
+      const binary = resolvedBinary ?? resolveMacosHelperBinary(options, deps);
+      resolvedBinary = binary;
+      return { command: binary, args: ["--serve"], helperPath: binary };
+    },
+    peekHelperPath: () => {
       if (resolvedBinary) return resolvedBinary;
-      const explicit = options.helperPaths?.macos?.trim();
       const checkExec = deps.isExecutable ?? isExecutableFile;
+      const explicit = options.helperPaths?.macos?.trim();
       if (explicit && checkExec(resolve(explicit))) return resolve(explicit);
       const prebuilt = deps.resolvePrebuilt
         ? deps.resolvePrebuilt(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir })
         : resolvePrebuiltHelperPath(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir });
       return prebuilt && checkExec(prebuilt) ? prebuilt : undefined;
     },
-    permissions: () => callHelper<ComputerPermissionState[]>("permissions", {}, { replayable: true }),
-    listApps: () => callHelper<ComputerAppInfo[]>("listApps", {}, { replayable: true }),
-    launchApp: (params: LaunchAppParams) => callHelper<ComputerAppInfo>("launchApp", { ...params }, { replayable: false }),
-    listWindows: (params: ListWindowsParams) => callHelper<ComputerWindowInfo[]>("listWindows", { ...params }, { replayable: true }),
-    getAppState: (params: ObserveParams) => callHelper<ComputerSnapshot>("observe", { ...params }, { replayable: true }),
-    action: <K extends ComputerActionKind>(kind: K, params: ComputerProviderActionMap[K]) =>
-      callHelper<ComputerActionResult>("action", { kind, params }, { replayable: false }),
-    async dispose() {
-      const active = host;
-      host = null;
-      if (active) await active.dispose();
-    },
-  };
+  });
 }

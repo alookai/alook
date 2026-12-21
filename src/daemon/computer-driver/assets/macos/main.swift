@@ -25,7 +25,9 @@ struct HelperError: Error {
 
 private let securityPromptTokens = [
   "securityagent", "universalaccessauthwarn", "coreautha", "coreservicesuiagent",
+  "corelocationagent", "usernotificationcenter",
   "com.apple.securityagent", "com.apple.universalaccessauthwarn", "com.apple.coreservicesuiagent",
+  "com.apple.corelocationagent", "com.apple.usernotificationcenter",
 ]
 private let blockedAppTokens = [
   "1password", "agilebits.onepassword", "bitwarden", "dashlane", "lastpass", "nordpass",
@@ -449,10 +451,15 @@ private let keyCodeMap: [String: CGKeyCode] = [
 ]
 
 private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, restoreWindow: Bool) throws {
-  if app.isActive { return }
+  let isMinimized = axBool(win.axWindow, kAXMinimizedAttribute) == true
+  if app.isActive && !isMinimized { return }
   guard restoreWindow else {
     throw HelperError("background_unavailable", "Target application \"\(app.localizedName ?? "app")\" is not focused for synthetic input.",
                       hint: "Pass --restore-window to bring the target window forward for synthetic pointer/keyboard input.")
+  }
+  if isMinimized {
+    _ = AXUIElementSetAttributeValue(win.axWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    usleep(40_000)
   }
   if #available(macOS 14.0, *) { app.activate() } else { app.activate(options: [.activateIgnoringOtherApps]) }
   _ = AXUIElementPerformAction(win.axWindow, kAXRaiseAction as CFString)
@@ -473,7 +480,10 @@ private func postMouseClick(at pt: CGPoint, button: String, clicks: Int) throws 
     down.post(tap: .cghidEventTap)
     up.post(tap: .cghidEventTap)
   }
-  if let prev = saved { CGWarpMouseCursorPosition(prev) }
+  if let prev = saved {
+    usleep(20_000)
+    CGWarpMouseCursorPosition(prev)
+  }
 }
 
 private func postScroll(at pt: CGPoint?, direction: String, amount: Int) throws {
@@ -487,7 +497,10 @@ private func postScroll(at pt: CGPoint?, direction: String, amount: Int) throws 
     throw HelperError("accessibility_error", "Failed to construct CGEvent scroll event.")
   }
   ev.post(tap: .cghidEventTap)
-  if pt != nil, let prev = saved { CGWarpMouseCursorPosition(prev) }
+  if pt != nil, let prev = saved {
+    usleep(20_000)
+    CGWarpMouseCursorPosition(prev)
+  }
 }
 
 private func postUnicodeText(_ text: String) throws {
@@ -731,7 +744,7 @@ private func handleMethod(_ method: String, params: [String: Any], state: Helper
   case "listWindows":
     guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
     return try enumerateWindows(for: try resolveRunningApp(appName)).map { $0.info }
-  case "observe":
+  case "observe", "getAppState":
     guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
     let app = try resolveRunningApp(appName)
     return try observeWindow(app: app, win: try selectWindow(app, params: params), params: params, state: state)
@@ -756,23 +769,25 @@ while let line = readLine(strippingNewline: true) {
   let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
   if trimmed.isEmpty { continue }
   autoreleasepool {
-    var reqId: Any = NSNull()
     do {
       guard let data = trimmed.data(using: .utf8),
             let req = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let method = req["method"] as? String else {
-        throw HelperError("invalid_argument", "Request must be a JSON object with a \"method\" string.")
+            let method = (req["op"] as? String) ?? (req["method"] as? String) else {
+        throw HelperError("invalid_argument", "Request must be a JSON object with an \"op\" string.")
       }
-      if let id = req["id"] { reqId = id }
-      let result = try handleMethod(method, params: (req["params"] as? [String: Any]) ?? [:], state: state)
-      writeJSONLine(["id": reqId, "ok": true, "result": result])
+      var params = (req["params"] as? [String: Any]) ?? [:]
+      if method == "action", let kind = req["kind"] as? String {
+        params = ["kind": kind, "params": params]
+      }
+      let result = try handleMethod(method, params: params, state: state)
+      writeJSONLine(["ok": true, "result": result])
     } catch let err as HelperError {
-      var errObj: [String: Any] = ["code": err.code, "message": err.message]
+      var errObj: [String: Any] = ["ok": false, "code": err.code, "error": err.message]
       if let hint = err.hint { errObj["hint"] = hint }
       if let details = err.details { errObj["details"] = details }
-      writeJSONLine(["id": reqId, "ok": false, "error": errObj])
+      writeJSONLine(errObj)
     } catch {
-      writeJSONLine(["id": reqId, "ok": false, "error": ["code": "accessibility_error", "message": error.localizedDescription]])
+      writeJSONLine(["ok": false, "code": "accessibility_error", "error": error.localizedDescription])
     }
   }
 }

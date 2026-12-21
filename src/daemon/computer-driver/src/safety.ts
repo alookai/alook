@@ -4,7 +4,9 @@ const CONTROL_OR_FORMAT_RE = /\p{Cc}|\p{Cf}/gu;
 
 const SECURITY_PROMPT_TOKENS = [
   "securityagent", "universalaccessauthwarn", "coreautha", "coreservicesuiagent",
+  "corelocationagent", "usernotificationcenter",
   "com.apple.securityagent", "com.apple.universalaccessauthwarn", "com.apple.coreservicesuiagent",
+  "com.apple.corelocationagent", "com.apple.usernotificationcenter",
   "credentialuibroker", "consentui", "consent.exe",
   "polkit", "polkit-gnome-authentication-agent", "polkit-kde-authentication-agent",
 ] as const;
