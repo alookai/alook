@@ -871,7 +871,7 @@ describe("canonical execution plan", () => {
   it("selects the active app package without retired CLI suites", () => {
     const result = plan(["src/app/src/commands/inbox.ts"])
     expect(result.change_class).toBe("package")
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/app", "@alook/daemon"])
+    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/app", "@alook/computer-driver", "@alook/daemon"])
     expect(result.suites.static).toEqual(["@alook/app"])
     expect(result.suites.unit).toEqual(["src/app"])
     expect(result.suites.integration).toEqual([])
@@ -926,6 +926,7 @@ describe("canonical execution plan", () => {
       "@alook/agent-driver",
       "@alook/api",
       "@alook/app",
+      "@alook/computer-driver",
       "@alook/daemon",
       "@alook/email-worker",
       "@alook/queue-worker",

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, chmodSync, copyFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 const bin = resolve("dist/cli/index.js");
@@ -59,3 +59,17 @@ mkdirSync(distAssetsDir, { recursive: true });
 const caveatFontDest = resolve(distAssetsDir, "caveat-latin.woff2");
 copyFileSync(caveatFontSrc, caveatFontDest);
 console.log("copied", caveatFontSrc, "->", caveatFontDest);
+
+const computerDriverAssetsSrc = resolve("computer-driver/assets");
+if (existsSync(computerDriverAssetsSrc)) {
+  const computerDriverAssetsDest = resolve(distAssetsDir, "computer-driver");
+  cpSync(computerDriverAssetsSrc, computerDriverAssetsDest, {
+    recursive: true,
+    filter: (src) => !src.includes("__pycache__") && !src.endsWith(".pyc"),
+  });
+  const macosHelperDest = resolve(computerDriverAssetsDest, "macos", "alook-computer-macos");
+  if (existsSync(macosHelperDest)) {
+    chmodSync(macosHelperDest, 0o755);
+  }
+  console.log("copied", computerDriverAssetsSrc, "->", computerDriverAssetsDest);
+}

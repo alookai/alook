@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/oxlint/configuration_schema.json",
   "extends": ["../../.oxlintrc.ts.json"],
-  "ignorePatterns": ["dist/**", "coverage/**", "agent-driver/**"],
+  "ignorePatterns": ["dist/**", "coverage/**", "agent-driver/**", "computer-driver/**"],
   "overrides": [
     {
       "files": [

@@ -36,6 +36,7 @@ import type {
   InboxPullObservationFailureReason,
 } from "./proxy-inbox-observer.js";
 import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
+import { createLazyComputerDriverController } from "./proxy-local-computer.js";
 import {
   DEFAULT_CAPABILITY_RESOLVER,
   type CapabilityResolver,
@@ -130,6 +131,7 @@ export async function startCredentialProxy(
   const onPullSettled = options.onInboxPullSettled;
   const onProxyRequest = options.onProxyRequest;
   const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
+  const computerController = createLazyComputerDriverController(options.computerDriverFactory);
   const piiAlertCooldowns = new Map<string, number>();
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
@@ -191,6 +193,7 @@ export async function startCredentialProxy(
           pullSendAlignmentGuard,
           selfMachineId,
           remoteTunnel,
+          computerController,
         });
         return;
       }
@@ -587,8 +590,9 @@ export async function startCredentialProxy(
     url,
     port,
     fetchUpstream,
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async () => {
+      await computerController.dispose().catch(() => undefined);
+      await new Promise<void>((resolve) => {
         for (const [handle, runObservation] of [...pendingPullObservations]) {
           clearImmediate(handle);
           pendingPullObservations.delete(handle);
@@ -598,6 +602,7 @@ export async function startCredentialProxy(
         upstreamAgent.destroy();
         server.closeAllConnections?.();
         server.close(() => resolve());
-      }),
+      });
+    },
   };
 }

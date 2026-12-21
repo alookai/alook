@@ -10,13 +10,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish @alook/daemon to npm
+  check:
+    name: Check @alook/daemon npm version
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.check.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -36,35 +38,86 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
+  build-macos-helper:
+    name: Build universal macOS computer-driver helper
+    runs-on: macos-latest
+    needs: [check]
+    if: needs.check.outputs.skip == 'false'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build universal Mach-O helper
+        run: |
+          OUT="src/daemon/computer-driver/assets/macos/alook-computer-macos"
+          node src/daemon/computer-driver/scripts/build-macos-helper.mjs --out "$OUT"
+          INFO=$(file "$OUT")
+          echo "$INFO"
+          echo "$INFO" | grep -q "universal binary"
+          echo "$INFO" | grep -q "arm64"
+          echo "$INFO" | grep -q "x86_64"
+          SIZE=$(stat -f%z "$OUT")
+          if [ "$SIZE" -ge 1048576 ]; then
+            echo "Universal macOS helper exceeded 1 MiB limit: $SIZE bytes" >&2
+            exit 1
+          fi
+
+      - name: Upload macOS helper artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: computer-driver-macos-helper
+          path: src/daemon/computer-driver/assets/macos/alook-computer-macos
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish @alook/daemon to npm
+    runs-on: ubuntu-latest
+    needs: [check, build-macos-helper]
+    if: needs.check.outputs.skip == 'false'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: steps.check.outputs.skip == 'false'
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: steps.check.outputs.skip == 'false'
         with:
           bun-version: 1.3.11
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        if: steps.check.outputs.skip == 'false'
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: pnpm
 
       - name: Upgrade npm for Trusted Publishers
-        if: steps.check.outputs.skip == 'false'
         run: |
           npm install -g --prefix="$RUNNER_TEMP/npm-new" npm@latest
           echo "$RUNNER_TEMP/npm-new/bin" >> "$GITHUB_PATH"
 
       - run: pnpm install --frozen-lockfile
-        if: steps.check.outputs.skip == 'false'
+
+      - name: Download prebuilt macOS helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: computer-driver-macos-helper
+          path: src/daemon/computer-driver/assets/macos
+
+      - name: Mark prebuilt macOS helper executable
+        run: chmod +x src/daemon/computer-driver/assets/macos/alook-computer-macos
 
       - name: Build daemon and its native prerequisites
-        if: steps.check.outputs.skip == 'false'
-        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build --force
+
+      - name: Verify prebuilt macOS helper is packaged and executable
+        run: test -x src/daemon/dist/assets/computer-driver/macos/alook-computer-macos
 
       - name: Publish to npm (OIDC)
-        if: steps.check.outputs.skip == 'false'
         working-directory: src/daemon
         run: npm publish --access public

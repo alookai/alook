@@ -1,0 +1,363 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ComputerError } from "../contract.js";
+import {
+  buildWindowsHelperSpawnSpec,
+  createWindowsComputerProvider,
+  createWindowsComputerProviderWithHooks,
+  resolveWindowsHelperScriptPath,
+  resolveWindowsPowerShellCommand,
+  windowsCapabilities,
+} from "./windows.js";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeMockHelper(script: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "win-provider-test-"));
+  tempDirs.push(dir);
+  const path = join(dir, "mock-win-helper.mjs");
+  writeFileSync(path, script, "utf8");
+  return path;
+}
+
+describe("Windows native provider", () => {
+  it("declares truthful capabilities and resolves bundled runtime.ps1 with CacheRequest and IsPassword redaction", () => {
+    const caps = windowsCapabilities();
+    expect(caps.platform).toBe("windows");
+    expect(caps.observation).toEqual({
+      accessibilityTree: true,
+      treeDiff: true,
+      screenshots: true,
+      disabledState: true,
+    });
+    expect(caps.background).toEqual({
+      semanticActions: true,
+      pointer: false,
+      keyboard: false,
+    });
+    expect(caps.actions.click).toBe(true);
+    expect(caps.actions.typeTextElement).toBe(true);
+
+    const scriptPath = resolveWindowsHelperScriptPath();
+    expect(scriptPath.replaceAll("\\", "/")).toMatch(/assets\/windows\/runtime\.ps1$/);
+    const source = readFileSync(scriptPath, "utf8");
+    expect(source).toContain("CacheRequest");
+    expect(source).toContain("IsPassword");
+    expect(source).toContain("[REDACTED]");
+    expect(source).toContain("credentialuibroker");
+    expect(source).toContain("BLOCKED_APP_TOKENS");
+    expect(source).toContain("PrintWindow");
+    expect(source).toContain("IsLikelyBlank");
+    expect(source).toContain('"computer-driver-"');
+    expect(source).not.toContain('"alook-computer-"');
+    expect(source).toContain("GetWindowDC");
+    expect(source).toContain("IsIconic(hWnd)");
+    expect(source).toContain("g.ReleaseHdc(dst)");
+    expect(source).toContain("GetCursorPos");
+    expect(source).toContain("SetCursorPos");
+    expect(source).toContain("Thread.Sleep(25)");
+    expect(source).toContain("SetProcessDpiAwarenessContext");
+    expect(source).toContain("SetProcessDPIAware");
+    expect(source).toContain("AttachThreadInput");
+    expect(source).toContain("GetCurrentThreadId");
+    expect(source).toContain("BringWindowToTop");
+    expect(source).toContain("MAX_CACHED_WINDOWS = 32");
+    expect(source).toContain("WALK_DEADLINE_MS = 8000");
+    expect(source).toContain("_elementOrder");
+    expect(source).toContain("StreamReader([Console]::OpenStandardInput()");
+    expect(source).toContain("StreamWriter([Console]::OpenStandardOutput()");
+    expect(source).not.toContain("[Console]::InputEncoding");
+    expect(source).not.toContain("[Console]::OutputEncoding");
+    expect(source).not.toContain("System.Windows.Forms");
+    expect(source).toContain('{ "cmdorctrl", 0x11 }');
+    expect(source).toContain('{ "forwarddelete", 0x2E }');
+    expect(source).toContain('{ "-", 0xBD }');
+    expect(source).toContain("IsExtendedVk");
+    expect(source).toContain("SplitCombo");
+    expect(source).toContain("TryRectCenter");
+    expect(source).toContain("if (kids == null)");
+    expect(source).not.toContain("kids.Count == 0) {");
+    expect(source).toContain("bool semanticOk = string.Equals(btn, \"left\"");
+    expect(source).toContain("UipiFail()");
+    expect(source).toContain("Password field requires foreground typing");
+    expect(source).toContain('route = "accessibility"');
+    expect(source).not.toContain('"uia_pattern"');
+    expect(source).not.toContain('"uia_value"');
+    expect(source).not.toContain('"uia_scroll"');
+    expect(source).toContain("param(");
+    expect(source).toContain("[switch]$Serve");
+
+    // Verify balanced braces in PowerShell + inline C# source.
+    let braceBalance = 0;
+    for (const ch of source) {
+      if (ch === "{") braceBalance += 1;
+      else if (ch === "}") braceBalance -= 1;
+    }
+    expect(braceBalance).toBe(0);
+  });
+
+  it("builds PowerShell spawn arguments with optional pwsh override", () => {
+    const spec = buildWindowsHelperSpawnSpec();
+    expect(spec.command).toBe("powershell.exe");
+    expect(spec.args.slice(0, 5)).toEqual([
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+    ]);
+    expect(spec.args[6]).toBe("-Serve");
+    expect(resolveWindowsPowerShellCommand({ PWSH_PATH: "/usr/local/bin/pwsh" })).toBe("/usr/local/bin/pwsh");
+    expect(resolveWindowsPowerShellCommand({ POWERSHELL_PATH: "C:\\pwsh.exe" })).toBe("C:\\pwsh.exe");
+  });
+
+  it("handles NDJSON protocol, error mapping, read-only replay, and strict non-replay on mutations", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "win-provider-state-"));
+    tempDirs.push(dir);
+    const marker = join(dir, "crashed-once.flag");
+
+    const helperScript = writeMockHelper(`
+import { existsSync, writeFileSync } from "node:fs";
+import readline from "node:readline";
+const marker = ${JSON.stringify(marker)};
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.op === "permissions") {
+    process.stdout.write(JSON.stringify({ ok: true, result: [
+      { id: "accessibility", granted: true, status: "granted" },
+      { id: "screenshots", granted: true, status: "granted" },
+    ] }) + "\\n");
+    return;
+  }
+  if (req.op === "listApps") {
+    if (!existsSync(marker)) {
+      writeFileSync(marker, "1");
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify({ ok: true, result: [
+      { id: "notepad:101", name: "Notepad", pid: 101, active: true },
+    ] }) + "\\n");
+    return;
+  }
+  if (req.op === "listWindows") {
+    process.stdout.write(JSON.stringify({ ok: true, result: [
+      { id: "0x100", index: 0, title: "Untitled - Notepad", appPid: 101, focused: true },
+    ] }) + "\\n");
+    return;
+  }
+  if (req.op === "getAppState") {
+    if (req.params?.app === "MissingApp") {
+      process.stdout.write(JSON.stringify({
+        ok: false,
+        code: "app_not_found",
+        error: "Application not found: MissingApp",
+        hint: "Launch it first.",
+        details: { app: "MissingApp" },
+      }) + "\\n");
+      return;
+    }
+    process.stdout.write(JSON.stringify({ ok: true, result: {
+      id: "win-1",
+      app: { id: "notepad:101", name: "Notepad", pid: 101, active: true },
+      window: { id: "0x100", index: 0, title: "Untitled - Notepad", appPid: 101, focused: true },
+      treeText: '0 Window "Untitled - Notepad"\\n\\t1 Edit "Text" val="hello"',
+      elementCount: 2,
+    } }) + "\\n");
+    return;
+  }
+  if (req.op === "action" && req.kind === "setValue") {
+    if (req.params?.value === "CRASH_NOW") {
+      process.exit(2);
+    }
+    process.stdout.write(JSON.stringify({ ok: true, result: {
+      action: "setValue",
+      effect: "confirmed",
+      delivery: "background",
+      route: "accessibility",
+      evidence: "ValuePattern.SetValue:readback_match=true",
+      committed: "committed",
+      verified: true,
+      snapshot: {
+        id: "win-2",
+        app: { id: "notepad:101", name: "Notepad", pid: 101, active: true },
+        window: { id: "0x100", index: 0, title: "Untitled - Notepad", appPid: 101, focused: true },
+        treeText: '0 Window "Untitled - Notepad"\\n\\t1 Edit "Text" val="updated"',
+        elementCount: 2,
+      },
+    } }) + "\\n");
+    return;
+  }
+  process.stdout.write(JSON.stringify({ ok: false, code: "invalid_argument", error: "unexpected op" }) + "\\n");
+});
+`);
+
+    const provider = createWindowsComputerProviderWithHooks(
+      { idleTimeoutMs: 60_000 },
+      { resolveSpawn: () => ({ command: process.execPath, args: [helperScript], helperPath: helperScript }) },
+    );
+
+    try {
+      expect(provider.helperPath?.()).toBe(helperScript);
+      const perms = await provider.permissions();
+      expect(perms).toEqual([
+        { id: "accessibility", granted: true, status: "granted" },
+        { id: "screenshots", granted: true, status: "granted" },
+      ]);
+
+      // Read-only op replays cleanly across first helper crash.
+      const apps = await provider.listApps();
+      expect(apps).toEqual([{ id: "notepad:101", name: "Notepad", pid: 101, active: true }]);
+
+      const windows = await provider.listWindows({ app: "Notepad" });
+      expect(windows[0]?.id).toBe("0x100");
+
+      // Preserves ComputerError code, hint, and details.
+      await expect(provider.getAppState({ app: "MissingApp" })).rejects.toMatchObject({
+        name: "ComputerError",
+        code: "app_not_found",
+        hint: "Launch it first.",
+        details: { app: "MissingApp" },
+      });
+
+      const action = await provider.action("setValue", { app: "Notepad", elementIndex: 1, value: "updated" });
+      expect(action.effect).toBe("confirmed");
+      expect(action.delivery).toBe("background");
+      expect(action.committed).toBe("committed");
+      expect(action.route).toBe("accessibility");
+
+      // Mutation NEVER replays on crash.
+      await expect(
+        provider.action("setValue", { app: "Notepad", elementIndex: 1, value: "CRASH_NOW" }),
+      ).rejects.toBeInstanceOf(ComputerError);
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it("reports permissions unavailable cleanly when configured helper path is missing", async () => {
+    const provider = createWindowsComputerProvider({ helperPaths: { windows: "/nonexistent/runtime.ps1" } });
+    expect(provider.helperPath?.()).toBeUndefined();
+    const perms = await provider.permissions();
+    expect(perms.every((p) => !p.granted && p.status === "unsupported")).toBe(true);
+    await expect(provider.listApps()).rejects.toMatchObject({ code: "helper_unavailable" });
+    await provider.dispose();
+  });
+});
+
+if (process.platform === "win32") {
+  describe("Windows live PowerShell runtime behavior", () => {
+    it("runs runtime.ps1 over console-less piped UTF-8 stdio and validates SplitCombo, security/blocklist, and TryRectCenter", { timeout: 60_000 }, () => {
+      const scriptPath = resolveWindowsHelperScriptPath();
+      const psCmd = resolveWindowsPowerShellCommand();
+
+      // 1) Console-less piped UTF-8 NDJSON I/O against runtime.ps1 -Serve
+      const requests = [
+        JSON.stringify({ op: "permissions" }),
+        JSON.stringify({ op: "listWindows", params: { app: ".exe" } }),
+        JSON.stringify({ op: "listWindows", params: { app: "1Password" } }),
+        JSON.stringify({ op: "listWindows", params: { app: "C:\\Windows\\System32\\ConsentUI.exe" } }),
+      ].join("\n") + "\n";
+
+      const serveOut = execFileSync(
+        psCmd,
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
+        { input: requests, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+      );
+      const responses = serveOut
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as { ok: boolean; code?: string; result?: unknown });
+
+      expect(responses).toHaveLength(4);
+      expect(responses[0]?.ok).toBe(true);
+      expect(responses[1]).toMatchObject({ ok: false, code: "app_not_found" });
+      expect(responses[2]).toMatchObject({ ok: false, code: "app_blocked" });
+      expect(responses[3]).toMatchObject({ ok: false, code: "security_prompt_blocked" });
+
+      // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
+      const probeScript = [
+        `& ${JSON.stringify(scriptPath)} | Out-Null`,
+        "$cx = 0; $cy = 0",
+        "$emptyOk = [AlookWinComputerHelper]::TryRectCenter([System.Windows.Rect]::Empty, [ref]$cx, [ref]$cy)",
+        "$zeroOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(10, 20, 0, 50)), [ref]$cx, [ref]$cy)",
+        "$validOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(100, 200, 40, 20)), [ref]$cx, [ref]$cy)",
+        "$blackBmp = New-Object System.Drawing.Bitmap(16, 16)",
+        "$blankBlack = [AlookWinComputerHelper]::IsLikelyBlank($blackBmp)",
+        "$blackBmp.SetPixel(8, 8, [System.Drawing.Color]::FromArgb(255, 10, 20, 30))",
+        "$nonBlankFalse = [AlookWinComputerHelper]::IsLikelyBlank($blackBmp)",
+        "$blackBmp.Dispose()",
+        "$res = @{",
+        "  splitMinus = @([AlookWinComputerHelper]::SplitCombo('ctrl+-'))",
+        "  splitPlus = @([AlookWinComputerHelper]::SplitCombo('ctrl++'))",
+        "  splitBarePlus = @([AlookWinComputerHelper]::SplitCombo('+'))",
+        "  splitDoublePlus = ($null -eq [AlookWinComputerHelper]::SplitCombo('++'))",
+        "  splitMalformed = ($null -eq [AlookWinComputerHelper]::SplitCombo('+ctrl+q'))",
+        "  blockedFullPath = [AlookWinComputerHelper]::IsBlockedAppName('C:\\Program Files\\1Password\\1Password.exe')",
+        "  secFullPath = [AlookWinComputerHelper]::IsSecurityProc('C:\\Windows\\System32\\ConsentUI.exe')",
+        "  normalAllowed = (-not [AlookWinComputerHelper]::IsBlockedAppName('notepad.exe')) -and (-not [AlookWinComputerHelper]::IsSecurityProc('notepad.exe'))",
+        "  emptyRectRejected = (-not $emptyOk)",
+        "  zeroRectRejected = (-not $zeroOk)",
+        "  validRectOk = $validOk",
+        "  validCenter = @($cx, $cy)",
+        "  blankBlack = $blankBlack",
+        "  nonBlankFalse = $nonBlankFalse",
+        "}",
+        "$res | ConvertTo-Json -Compress",
+      ].join("\n");
+
+      const probeOut = execFileSync(
+        psCmd,
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", probeScript],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const probeLines = probeOut
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0);
+      expect(JSON.parse(probeLines[0]!)).toEqual({ ok: true, result: { ready: true } });
+      const parsed = JSON.parse(probeLines[probeLines.length - 1]!) as {
+        splitMinus: string[];
+        splitPlus: string[];
+        splitBarePlus: string[];
+        splitDoublePlus: boolean;
+        splitMalformed: boolean;
+        blockedFullPath: boolean;
+        secFullPath: boolean;
+        normalAllowed: boolean;
+        emptyRectRejected: boolean;
+        zeroRectRejected: boolean;
+        validRectOk: boolean;
+        validCenter: [number, number];
+        blankBlack: boolean;
+        nonBlankFalse: boolean;
+      };
+      expect(parsed).toEqual({
+        splitMinus: ["ctrl", "-"],
+        splitPlus: ["ctrl", "+"],
+        splitBarePlus: ["+"],
+        splitDoublePlus: true,
+        splitMalformed: true,
+        blockedFullPath: true,
+        secFullPath: true,
+        normalAllowed: true,
+        emptyRectRejected: true,
+        zeroRectRejected: true,
+        validRectOk: true,
+        validCenter: [120, 210],
+        blankBlack: true,
+        nonBlankFalse: false,
+      });
+    });
+  });
+}

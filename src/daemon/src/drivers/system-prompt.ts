@@ -168,7 +168,7 @@ function cliCommandsSection(): string {
     "- **Messaging & Inbox**: `inbox pull` | `message send` | `message attachment upload|download` | `message property list|set|remove` | `message mark list`",
     "- **Spaces & People**: `server list|member|join|leave` | `channel list|history|member|leave|rename` | `friend request|list|remove`",
     "- **Rich Content & Schedule**: `page preview|upload|read|write|list|delete` | `schedule list|create|update|delete`",
-    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete`",
+    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete` | `computer schema|exec`",
   ].join("\n");
 }
 
@@ -188,6 +188,7 @@ function guidesAndCapabilitiesSection(): string {
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
     "| Standing specialist role / separate backend (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
     "| Blocking sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
+    "| Operating a local desktop app GUI when no CLI/API exists (background-first; ask before foregrounding) | `computer schema` / `computer -h` |",
     "| Parallel topics in a busy channel or a long-lived forum topic | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
   ].join("\n");
 }

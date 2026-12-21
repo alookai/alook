@@ -4,6 +4,7 @@ packages:
   - "src/ui-perf-check"
   - "src/daemon"
   - "src/daemon/agent-driver"
+  - "src/daemon/computer-driver"
   - "src/web"
   - "src/api"
   - "src/email-worker"
