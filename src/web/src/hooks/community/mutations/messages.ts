@@ -74,7 +74,7 @@ function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageSt
     : { kind: "channel", id: input.channelId, serverId: input.serverId }
 }
 
-function resolveMessageConversationType(
+export function resolveMessageConversationType(
   registry: ReturnType<typeof useCommunityMutationOrigin>["registry"],
   channelId: string,
   serverId?: string | null,

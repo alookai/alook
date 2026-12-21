@@ -335,4 +335,64 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
       sqlite.close()
     }
   })
+
+  it("hydrates pendingFirstHumanMessage on GET /users/me/profile only for recent unactivated attributed humans and stays fail-open under rollout skew", async () => {
+    const sqlLog: string[] = []
+    const { sqlite, db } = createMigratedDb({
+      foreignKeys: true,
+      logQuery: (sqlText) => sqlLog.push(sqlText),
+    })
+    realDbHolder.current = db
+    try {
+      const now = new Date().toISOString()
+      const oldCreatedAt = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString()
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString()
+      sqlite.prepare("INSERT INTO user (id, name, email, discriminator, isBot, createdAt) VALUES ('u_pending', 'Pending', 'p@test.local', '0001', 0, ?), ('u_activated', 'Activated', 'a@test.local', '0002', 0, ?), ('u_legacy', 'Legacy', 'l@test.local', '0003', 0, ?), ('u_old', 'Old', 'o@test.local', '0004', 0, ?)").run(now, now, now, oldCreatedAt)
+      sqlite.prepare("INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES ('s1', 'tok_pending', 'u_pending', ?, ?, ?), ('s2', 'tok_activated', 'u_activated', ?, ?, ?), ('s3', 'tok_legacy', 'u_legacy', ?, ?, ?), ('s4', 'tok_old', 'u_old', ?, ?, ?)").run(expiresAt, now, now, expiresAt, now, now, expiresAt, now, now, expiresAt, now, now)
+
+      await queries.productAnalytics.recordSignupBaseline(db, { userId: "u_pending", signupMethod: "google", appVersion: "0.1.109", entrySource: "web_landing", now })
+      await queries.productAnalytics.recordSignupBaseline(db, { userId: "u_activated", signupMethod: "google", appVersion: "0.1.109", entrySource: "web_landing", now })
+      await queries.productAnalytics.recordFirstHumanMessage(db, { userId: "u_activated", conversationType: "dm", appVersion: "0.1.109", now })
+      await queries.productAnalytics.recordSignupBaseline(db, { userId: "u_old", signupMethod: "email", appVersion: "0.1.100", entrySource: "web_direct", now: oldCreatedAt })
+
+      const env = makeEnv()
+      const headers = (token: string) => ({
+        Origin: "https://alook.ai",
+        Cookie: signedSessionCookie(token),
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      })
+
+      const pendingRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_pending") }, env)
+      expect(pendingRes.status).toBe(200)
+      await expect(pendingRes.json()).resolves.toMatchObject({ id: "u_pending", pendingFirstHumanMessage: "web_landing" })
+
+      const activatedRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_activated") }, env)
+      expect(activatedRes.status).toBe(200)
+      expect(await activatedRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
+
+      const legacyRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_legacy") }, env)
+      expect(legacyRes.status).toBe(200)
+      expect(await legacyRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
+
+      sqlLog.length = 0
+      const oldRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_old") }, env)
+      expect(oldRes.status).toBe(200)
+      expect(await oldRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
+      expect(sqlLog.filter((s) => s.includes("user_attribution"))).toEqual([])
+
+      // Rollout skew: missing user_attribution table must never break /users/me/profile
+      const skewSpy = vi
+        .spyOn(queries.productAnalytics, "getPendingFirstHumanMessage")
+        .mockRejectedValueOnce(new Error("D1_ERROR: no such table: user_attribution"))
+      try {
+        const skewRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_pending") }, env)
+        expect(skewRes.status).toBe(200)
+        expect(await skewRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
+      } finally {
+        skewSpy.mockRestore()
+      }
+    } finally {
+      sqlite.close()
+    }
+  })
 })

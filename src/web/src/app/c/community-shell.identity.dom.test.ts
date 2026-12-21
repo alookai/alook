@@ -418,3 +418,52 @@ it("skips boot /me/read-state when /me/attention embeds readState and gates both
     view.unmount()
   }
 })
+
+it("hydrates cross-device first_human_message activation from /me/profile on fresh localStorage without re-arming legacy/activated users", async () => {
+  localStorage.clear()
+  const nativeFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+  vi.stubGlobal("fetch", nativeFetch)
+  const { captureFirstHumanMessage } = await import("@/lib/product-analytics")
+
+  // 1. Fresh device for unactivated user receives pendingFirstHumanMessage from /me/profile
+  fixtures.fetch.mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") return Promise.resolve({ ...self(fixtures.user.id), pendingFirstHumanMessage: "web_landing" })
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(localStorage.getItem("alook:first-human-message-pending")).not.toBeNull())
+    expect(JSON.parse(localStorage.getItem("alook:first-human-message-pending")!)).toMatchObject({
+      accountId: "user-a",
+      entrySource: "web_landing",
+    })
+
+    // First real message on this new device stamps /first-human-message strictly once
+    captureFirstHumanMessage("user-a", "dm")
+    captureFirstHumanMessage("user-a", "dm")
+    expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(
+      "/api/community/analytics/first-human-message",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ conversationType: "dm" }) }),
+    )
+    expect(localStorage.getItem("alook:first-human-message-pending")).toBeNull()
+  } finally {
+    view.unmount()
+  }
+
+  // 2. Activated or legacy user (field omitted) never arms localStorage
+  fixtures.user = { id: "user-b", name: "B", email: "b@example.test", avatar: "B" }
+  fixtures.fetch.mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") return Promise.resolve(self("user-b"))
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+  const view2 = render(tree())
+  try {
+    await waitFor(() => expect(view2.getByText("content")).toBeDefined())
+    expect(localStorage.getItem("alook:first-human-message-pending")).toBeNull()
+  } finally {
+    view2.unmount()
+    localStorage.clear()
+  }
+})

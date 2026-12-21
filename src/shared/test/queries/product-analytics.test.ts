@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   enrichUserAttribution,
+  getPendingFirstHumanMessage,
   recordFirstCheckout,
   recordFirstHumanMessage,
   recordSignupBaseline,
@@ -159,12 +160,16 @@ describe("product analytics D1 attribution queries", () => {
     const { sqlite, db } = createMigratedDb({ foreignKeys: true });
     try {
       seedUser(sqlite, "u1", "2026-04-20T10:00:00.000Z");
+      seedUser(sqlite, "u_legacy", "2026-04-20T10:00:00.000Z");
+      expect(await getPendingFirstHumanMessage(db, "u_legacy")).toBeNull();
       await recordSignupBaseline(db, {
         userId: "u1",
         signupMethod: "email",
+        entrySource: "web_landing",
         appVersion: "0.1.104",
         now: "2026-04-20T10:00:00.000Z",
       });
+      expect(await getPendingFirstHumanMessage(db, "u1")).toEqual({ entrySource: "web_landing" });
 
       expect(
         await recordFirstHumanMessage(db, {
@@ -174,6 +179,7 @@ describe("product analytics D1 attribution queries", () => {
           now: "2026-04-20T10:05:00.000Z",
         }),
       ).toEqual({ recorded: true });
+      expect(await getPendingFirstHumanMessage(db, "u1")).toBeNull();
       expect(
         await recordFirstHumanMessage(db, {
           userId: "u1",

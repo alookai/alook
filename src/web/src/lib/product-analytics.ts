@@ -229,6 +229,18 @@ export function armFirstHumanMessageActivation(input: { accountId?: string | nul
   try { storage.setItem(firstHumanMessageKey, JSON.stringify(record)) } catch {}
 }
 
+export function hydratePendingFirstHumanMessageActivation(input: { accountId: string; entrySource?: string }): void {
+  if (!input.accountId) return
+  const storage = firstHumanMessageStorage()
+  if (!storage) return
+  const existing = readPendingFirstHumanMessage(storage)
+  if (existing && (existing.accountId === null || existing.accountId === input.accountId)) return
+  armFirstHumanMessageActivation({
+    accountId: input.accountId,
+    ...(isAllowed(AUTH_ENTRY_SOURCES, input.entrySource) ? { entrySource: input.entrySource } : {}),
+  })
+}
+
 export function bindPendingFirstHumanMessageAccount(accountId: string): void {
   const storage = accountId ? firstHumanMessageStorage() : null
   const pending = storage ? readPendingFirstHumanMessage(storage) : null

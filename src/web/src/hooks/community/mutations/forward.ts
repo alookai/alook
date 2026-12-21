@@ -7,6 +7,8 @@ import type { CommunityMessageResource } from "@alook/shared"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { useCommunityMutationOrigin } from "../community-origin"
+import { resolveMessageConversationType } from "./messages"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { communityKeys } from "@/lib/query-keys"
 
 export type ForwardMessagesArgs = {
@@ -61,6 +63,11 @@ export function useForwardMessages() {
         },
       )
       origin.assert(original)
+      captureFirstHumanMessage(
+        original.viewerId,
+        resolveMessageConversationType(origin.registry, targetChannelId),
+        () => origin.assert(original),
+      )
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true }, { cancelRefetch: false })
       return result
     },

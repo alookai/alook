@@ -80,7 +80,8 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   })
   .get("/me/profile", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
-    const userId = c.get("actor")!.userId
+    const actor = c.get("actor")!
+    const userId = actor.userId
     const [profile, viewer] = await Promise.all([
       withD1Retry(() => queries.communityUserProfile.getProfile(db, userId), {
         route: "community/profile:self-profile",
@@ -90,6 +91,13 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       }),
     ])
     if (!viewer) return c.json({ error: "profile not found" }, 404)
+    const createdMs = Date.parse(viewer.createdAt)
+    let pendingFirstHumanMessage: Awaited<ReturnType<typeof queries.productAnalytics.getPendingFirstHumanMessage>> = null
+    if (actor.kind === "human" && Number.isFinite(createdMs) && Date.now() - createdMs <= 30 * 24 * 60 * 60 * 1000) {
+      try {
+        pendingFirstHumanMessage = await queries.productAnalytics.getPendingFirstHumanMessage(db, userId)
+      } catch {}
+    }
     return c.json(
       CommunitySelfProfileReadSchema.parse({
         id: viewer.id,
@@ -101,6 +109,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         discriminator: viewer.discriminator,
         statusEmoji: profile?.statusEmoji ?? null,
         statusText: profile?.statusText ?? null,
+        ...(pendingFirstHumanMessage ? { pendingFirstHumanMessage: pendingFirstHumanMessage.entrySource } : {}),
       }),
       200,
     )
