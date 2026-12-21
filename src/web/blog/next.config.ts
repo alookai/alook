@@ -28,7 +28,16 @@ const nextConfig: NextConfig = {
 		root: path.resolve(__dirname, "../../.."),
 	},
 	async redirects() {
-		return blogRedirectRules;
+		return [
+			...blogRedirectRules,
+			...blogRedirectRules
+				.filter(({ source, destination }) => source.startsWith("/blog/") && destination.startsWith("/blog/"))
+				.map(({ source, destination, statusCode }) => ({
+					source: `${source}.md`,
+					destination: `${destination}.md`,
+					statusCode,
+				})),
+		];
 	},
 };
 
