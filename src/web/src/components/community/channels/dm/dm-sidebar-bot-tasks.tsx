@@ -14,11 +14,19 @@ import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
-export function BotTaskSpinner() {
+export function BotTaskSpinner({
+  dataSlot = "dm-bot-task-spinner",
+  label,
+}: {
+  dataSlot?: string
+  label?: string
+} = {}) {
   return (
     <svg
-      data-slot="dm-bot-task-spinner"
-      aria-hidden="true"
+      data-slot={dataSlot}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
       viewBox="0 0 14 14"
       fill="none"
       className={styles.spinner}

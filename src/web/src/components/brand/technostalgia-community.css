@@ -2611,17 +2611,6 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
   opacity: 0.85;
 }
 
-@keyframes dm-bot-task-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.alook-tn [data-slot="dm-bot-task-spinner"] {
-  animation: dm-bot-task-spin 1.1s linear infinite;
-  will-change: transform;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .alook-tn :is(
     [data-slot="switch-thumb"],
@@ -2646,7 +2635,6 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
   }
 
   .alook-tn :is([data-slot="radio-group-indicator"] > span, [data-slot="checkbox-indicator"] > svg),
-  .alook-tn [data-slot="dm-bot-task-spinner"],
   .alook-tn [data-testid="community-scroll-to-present"],
   [data-slot="active-sessions-dot-matrix"][data-energized="true"],
   [data-slot="active-sessions-dot-matrix"][data-combo-band="liftoff"],

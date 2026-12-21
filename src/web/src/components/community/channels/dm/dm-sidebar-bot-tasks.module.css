@@ -47,10 +47,18 @@
   justify-content: center;
 }
 
+@keyframes dm-bot-task-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .spinner {
   width: 10px;
   height: 10px;
   color: var(--status-online);
+  animation: dm-bot-task-spin 1.1s linear infinite;
+  will-change: transform;
 }
 
 .idleDot {
@@ -153,4 +161,10 @@
 .showMore:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }
