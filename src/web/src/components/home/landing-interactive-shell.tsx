@@ -373,7 +373,9 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     ? resolveServerThemeScope({ serverId, serverThemeRaw: activeServerThemeRaw, shellPackId: effectiveShellScope.packId, shellMode: effectiveShellScope.mode })
     : null
 
-  const userBarClearancePx = resolveCommunityUserBarClearancePx(breakpoint)
+  const userBarClearancePx = breakpoint === "unknown"
+    ? undefined
+    : resolveCommunityUserBarClearancePx(breakpoint)
 
   return <CommunityShellLayout breakpoint={breakpoint} surface={surface} testId="landing-interactive-shell" label="Alook workspace"
     shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={userBarClearancePx}

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { useInboxShortcut } from "@/hooks/community/use-inbox-shortcut"
+import inboxDockTriggerCssRaw from "./inbox-dock-trigger.module.css?raw"
 import { InboxDockTrigger } from "./inbox-dock-trigger"
 import { selectInboxPinnedDms } from "./use-shell-inbox-controller"
 
@@ -125,6 +126,23 @@ describe("InboxDockTrigger", () => {
     fireEvent.click(trigger)
     expect(onRequestFocus).toHaveBeenCalledTimes(1)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it("locks trigger and surface sizing in px CSS without conflicting rem utility classes", () => {
+    const view = render(
+      <InboxDockTrigger breakpoint="desktop" hasUnread unreadCount={2} todoCount={0} />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    const surface = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-surface"]')!
+    const remSizeToken = /^(?:sm:)?(?:h|min-w)-/
+
+    expect(trigger.className.split(/\s+/).filter((token) => remSizeToken.test(token))).toEqual([])
+    expect(surface.className.split(/\s+/).filter((token) => remSizeToken.test(token))).toEqual([])
+    expect(inboxDockTriggerCssRaw).toMatch(/\.trigger\s*\{[^}]*height:\s*44px;[^}]*min-width:\s*44px;/)
+    expect(inboxDockTriggerCssRaw).toMatch(/\.surface\s*\{[^}]*height:\s*36px;[^}]*min-width:\s*36px;/)
+    expect(inboxDockTriggerCssRaw).toMatch(
+      /@media\s*\(min-width:\s*640px\)\s*\{[\s\S]*?\.trigger\s*\{[^}]*height:\s*34px;[^}]*min-width:\s*34px;[\s\S]*?\.surface\s*\{[^}]*height:\s*34px;[^}]*min-width:\s*34px;/,
+    )
   })
 })
 

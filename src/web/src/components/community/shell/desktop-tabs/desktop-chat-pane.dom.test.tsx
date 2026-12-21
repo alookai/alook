@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { act, fireEvent, mockElementGeometry, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { DesktopChatPane } from "./desktop-chat-pane"
+import tabBarCssRaw from "./desktop-tab-bar.module.css?raw"
 import styles from "./desktop-tab-bar.module.css"
 import { defaultPaneWidth, maxPaneWidth, mayRemoveDesktopPane, readPaneWidth, useDesktopPaneGuard, useDesktopPaneItem, useDesktopPaneToggle, useOpenDesktopPane, writePaneWidth } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
@@ -341,7 +342,15 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
       expect(tab.compareDocumentPosition(closeBtn) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
       expect(closeBtn.parentElement).toHaveClass(styles.tabCloseWrap)
       expect(closeBtn).toHaveClass(styles.tabCloseButton)
+      expect(tabSlot).toHaveClass(styles.tabSlot, "group/tab")
+      expect(tabSlot.className).not.toMatch(/\b(?:max-w-52|shrink-0|bg-accent\/85|hover:bg-accent\/55)\b/)
     }
+
+    // Hidden multi-tab close buttons disable pointer events until active, hovered, or focused
+    expect(tabBarCssRaw).toMatch(/\.tabCloseButton\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/)
+    expect(tabBarCssRaw).toMatch(
+      /\.tabSlot\[data-active="true"\]\s+\.tabCloseButton,\s*\.tabSlot:hover\s+\.tabCloseButton,\s*\.tabSlot:focus-within\s+\.tabCloseButton\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/,
+    )
 
     // Keyboard navigation still cycles tabs cleanly
     const [firstTab, secondTab, thirdTab] = screen.getAllByRole("tab")

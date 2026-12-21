@@ -368,7 +368,9 @@ export function ShellFrameView({
     profileElement,
     userBarActiveExtension,
   ])
-  const userBarClearancePx = resolveCommunityUserBarClearancePx(breakpoint)
+  const userBarClearancePx = breakpoint === "unknown"
+    ? undefined
+    : resolveCommunityUserBarClearancePx(breakpoint)
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
       <CommunityChunkErrorBoundary

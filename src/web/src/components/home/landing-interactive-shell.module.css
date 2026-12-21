@@ -29,7 +29,9 @@
   .skeletonChat { display: none; }
   .skeletonUser { width: 100%; padding-inline: 12px; }
   .skeletonUserInner { height: 56px; padding-inline: 10px 6px; }
-  .skeletonUserTarget { width: 44px; height: 44px; }
+  .skeletonUserActions { gap: 4px; }
+  .skeletonUserTarget { width: 36px; height: 36px; }
+  .skeletonUserActions .skeletonUserTarget { width: 44px; height: 44px; }
   .skeletonUserVisual { width: 36px; height: 36px; }
 }
 

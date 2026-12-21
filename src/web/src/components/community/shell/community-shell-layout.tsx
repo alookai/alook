@@ -38,8 +38,6 @@ import {
   COMMUNITY_SIDEBAR_MAX_WIDTH,
   COMMUNITY_SIDEBAR_MIN_WIDTH,
   COMMUNITY_SEPARATOR_WIDTH,
-  COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
-  COMMUNITY_USER_BAR_HEIGHT_CSS,
   desktopSidebarRestoreTarget,
   desktopUserBarInitialOverlayCssWidth,
   desktopUserBarOverlayWidth,
@@ -772,9 +770,16 @@ export function CommunityShellLayout({
           aria-hidden={mobileRailHidden || isInitialDetail || undefined}
           className={cn(
             shellScopeDomProps?.className,
+            styles.railHost,
             "flex min-h-0",
             isInitialDetail && "invisible sm:visible sm:contents",
           )}
+          style={{
+            ...shellScopeDomProps?.style,
+            ...(hasCustomUserBarClearance
+              ? ({ "--community-rail-bottom-inset": `${resolvedUserBarClearancePx}px` } as CSSProperties)
+              : {}),
+          }}
         >
           {rail}
         </div>
@@ -968,15 +973,9 @@ export function CommunityShellLayout({
                 !hasCustomUserBarClearance && "h-17 sm:h-15",
               )}
               style={{
-                ...(hasCustomUserBarClearance
+                ...(hasCustomUserBarClearance || breakpoint !== "unknown"
                   ? { height: `${resolvedUserBarClearancePx}px` }
-                  : breakpoint !== "unknown"
-                    ? {
-                        height: isDesktop
-                          ? COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS
-                          : COMMUNITY_USER_BAR_HEIGHT_CSS,
-                      }
-                    : {}),
+                  : {}),
                 backgroundImage: "linear-gradient(to top, var(--app-frame), transparent), linear-gradient(to top, var(--shell-active-sidebar-bg, var(--sidebar)), transparent)",
                 backgroundSize: `${COMMUNITY_RAIL_WIDTH}px 100%, calc(100% - ${COMMUNITY_RAIL_WIDTH}px) 100%`,
                 backgroundPosition: "left bottom, right bottom",

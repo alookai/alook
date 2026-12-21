@@ -85,8 +85,7 @@ export function DesktopPaneTabs({ items, active, select, close, closeInstance, o
             const Icon = PANE_ICONS[item.icon ?? "file"]
             return (
               <div key={item.key} data-slot="desktop-pane-tab" data-closable="true" data-active={isActive ? "true" : "false"} role="presentation"
-                className={cn(multi && [styles.tabSlot, "max-w-52 shrink-0"], "group/tab relative flex h-7 min-w-0 items-center rounded-md border-0 transition-colors duration-150",
-                  multi ? (isActive ? "bg-accent/85 text-foreground" : "bg-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground") : "max-w-full bg-transparent text-foreground")}>
+                className={multi ? cn(styles.tabSlot, "group/tab") : "group/tab relative flex h-7 max-w-full min-w-0 items-center rounded-md border-0 bg-transparent text-foreground transition-colors duration-150"}>
                 <button type="button" role="tab" id={id + "tab" + index} title={item.title} aria-controls={id + "body" + index} aria-selected={isActive} tabIndex={isActive ? 0 : -1}
                   className={cn("flex h-full w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pl-2 pr-7 text-left text-xs outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     multi ? (isActive ? "font-medium text-foreground" : "font-normal text-muted-foreground group-hover/tab:text-foreground") : "text-sm font-medium text-foreground")}

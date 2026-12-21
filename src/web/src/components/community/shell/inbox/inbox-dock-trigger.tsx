@@ -112,14 +112,14 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       }}
       className={cn(
         styles.trigger,
-        "h-11 w-auto min-w-11 gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-8.5 sm:min-w-8.5 dark:hover:bg-transparent",
+        "w-auto gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-transparent",
         hasAttention || open ? "text-foreground" : "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
       )}
     >
       <span id={descriptionId} className="sr-only">{srDescription}</span>
       <span
         data-slot="inbox-action-surface" data-variant={showCount ? "unread" : undefined} data-has-count={showCount ? "true" : undefined} data-open={open ? "true" : undefined}
-        className={cn(styles.surface, "relative isolate inline-flex h-9 min-w-9 items-center justify-center rounded-full bg-transparent px-3 whitespace-nowrap shadow-none data-[has-count=true]:pr-1.75 data-[variant=unread]:text-(--inbox-unread-foreground) sm:h-8.5 sm:min-w-8.5")}
+        className={cn(styles.surface, "relative isolate inline-flex items-center justify-center rounded-full bg-transparent px-3 whitespace-nowrap shadow-none data-[has-count=true]:pr-1.75 data-[variant=unread]:text-(--inbox-unread-foreground)")}
       >
         <span data-slot="inbox-action-icon" className="relative z-1 inline-grid flex-none place-items-center">
           <Inbox aria-hidden="true" className="size-4.5 shrink-0" />

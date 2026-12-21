@@ -135,6 +135,7 @@
 
 .tabCloseButton {
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--motion-fast, 120ms) var(--ease-out, ease-out);
 }
 
@@ -142,6 +143,7 @@
 .tabSlot:hover .tabCloseButton,
 .tabSlot:focus-within .tabCloseButton {
   opacity: 1;
+  pointer-events: auto;
 }
 
 @keyframes desktopTabRunningPulse {

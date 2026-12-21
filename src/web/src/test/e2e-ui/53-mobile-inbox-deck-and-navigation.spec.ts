@@ -248,7 +248,7 @@ test.describe("mobile Inbox deck and navigation", () => {
       expect(resizeOpen.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
       expect(resizeOpen.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
       expect(resizeOpen.unreadCard!.height).toBeGreaterThanOrEqual(237)
-      await testInfo.attach("native-iphone-52px-resize-open", {
+      await testInfo.attach("native-iphone-60px-resize-open", {
         body: await bob.page.screenshot(),
         contentType: "image/png",
       })

@@ -46,7 +46,9 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
     )
   }
 
-  const pendingUserBarClearance = resolveCommunityUserBarClearancePx(breakpoint)
+  const pendingUserBarClearance = breakpoint === "unknown"
+    ? undefined
+    : resolveCommunityUserBarClearancePx(breakpoint)
   return (
     <CommunityShellLayout
       breakpoint={breakpoint}

@@ -1,3 +1,8 @@
+.trigger {
+  height: 44px;
+  min-width: 44px;
+}
+
 .trigger::after { content: none; }
 
 .surface {
@@ -80,6 +85,10 @@
 .countPill [data-slot="inbox-unread-overflow-count"] { font-size: 11px; }
 
 @media (min-width: 640px) {
+  .trigger {
+    height: 34px;
+    min-width: 34px;
+  }
   .surface {
     height: 34px;
     min-width: 34px;
