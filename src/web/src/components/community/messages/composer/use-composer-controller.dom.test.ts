@@ -592,6 +592,7 @@ describe("useComposerController", () => {
     expect(handleRef.current?.isEmpty()).toBe(false)
     const transfersBeforeReset = transferPendingFiles.mock.calls.length
     handleRef.current?.resetAfterSubmit()
+    expect(mocks.clearDraft).toHaveBeenCalledWith("viewer:server/channel")
     expect(clearPendingFiles).toHaveBeenCalledWith()
     expect(resetPopups).toHaveBeenCalled()
     expect(transferPendingFiles).toHaveBeenCalledTimes(transfersBeforeReset)

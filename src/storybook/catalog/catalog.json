@@ -3116,6 +3116,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmMentionGroupDialog"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-dmmentiongroupprompt--desktop-light",
+          "region": "DmMentionGroupDialog triggered from 1:1 DM composer when mentioning non-current contacts"
+        },
+        {
+          "story": "web-business-dmmentiongroupprompt--desktop-dark",
+          "region": "DmMentionGroupDialog dark theme verification"
+        }
+      ],
+      "reason": "The authored story mounts real DmView + DmMentionGroupDialog across light/dark desktop and mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/channels/dm/dm-route-error-frame.tsx",
       "application": "Web",
       "candidates": [
@@ -12585,6 +12604,30 @@
       "title": "Web/Business/Development diagnostic",
       "name": "Draggable",
       "source": "src/storybook/stories/business/diagnostic-pill.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--desktop-light",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Desktop Light",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--desktop-dark",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Desktop Dark",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--mobile-light",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Mobile Light",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--mobile-dark",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Mobile Dark",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
     },
     {
       "id": "web-business-empty-states--shared-primitive",

@@ -667,6 +667,8 @@ export function useComposerController(
       })
       isComposingAtom.set(false)
       syncDocState(editor, { bareEmpty: true, sendable: false })
+      const activeDraftKey = protocol.get().draftKey
+      if (activeDraftKey) clearComposerDraft(activeDraftKey)
       clearPendingFiles()
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()

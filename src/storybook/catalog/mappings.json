@@ -7034,6 +7034,20 @@
     ],
     "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
   },
+  "src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-dmmentiongroupprompt--desktop-light",
+        "region": "DmMentionGroupDialog triggered from 1:1 DM composer when mentioning non-current contacts"
+      },
+      {
+        "story": "web-business-dmmentiongroupprompt--desktop-dark",
+        "region": "DmMentionGroupDialog dark theme verification"
+      }
+    ],
+    "reason": "The authored story mounts real DmView + DmMentionGroupDialog across light/dark desktop and mobile viewports."
+  },
   "src/web/src/components/community/channels/dm/group-dm-chrome.tsx": {
     "kind": "composition",
     "examples": [

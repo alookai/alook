@@ -183,6 +183,21 @@ describe("rankMentionItems", () => {
     expect(items.map((i) => i.label)).toEqual(["Evan You#6524", "Alli#6011"])
   })
 
+  it("omits @everyone in dm-contacts context while preserving recency-ordered contacts", () => {
+    const contactRoster: Member[] = [
+      { id: "u_evan", userId: "u_evan", name: "Evan You", discriminator: "6524", avatar: "E", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "bot" },
+      { id: "u_cecilia", userId: "u_cecilia", name: "Cecilia", discriminator: "7971", avatar: "C", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "bot" },
+      { id: "u_everett", userId: "u_everett", name: "Everett", discriminator: "1234", avatar: "E", avatarVersion: 0, status: "offline", sub: "", role: "member", kind: "human" },
+    ]
+    const emptyQuery = rankMentionItems(contactRoster, "dm-contacts", "")
+    expect(emptyQuery.some((i) => i.kind !== "member")).toBe(false)
+    expect(emptyQuery.map((i) => i.label)).toEqual(["Evan You#6524", "Cecilia#7971", "Everett#1234"])
+
+    const filtered = rankMentionItems(contactRoster, "dm-contacts", "ev")
+    expect(filtered.some((i) => i.kind !== "member")).toBe(false)
+    expect(filtered.map((i) => i.label)).toEqual(["Evan You#6524", "Everett#1234"])
+  })
+
   it("carries the stable userId separately from the membership row id — so the popover avatar seed matches every other surface", () => {
     // Regression: the mention popover seeded its <Avatar> from the membership
     // row id while every other surface (member list, DMs, profile card) seeds
