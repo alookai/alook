@@ -306,4 +306,111 @@ describe("theme-parity-audit", () => {
       }),
     ])
   })
+
+  it("recognizes running animations on SVG child elements and ancestor elements without masking static parity regressions", () => {
+    const host = createHost()
+    const { light, dark } = withDarkToggle(host, () => {
+      host.innerHTML = `
+        <style>
+          @keyframes parity-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+          }
+          @keyframes parity-pulse {
+            from { opacity: 0.7; }
+            to { opacity: 1; }
+          }
+          .svg-animated-child {
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: parity-spin 2s linear infinite;
+          }
+          .animated-ancestor {
+            animation: parity-pulse 2s linear infinite;
+          }
+          .shift-on-dark {
+            display: inline-block;
+            width: 18px;
+            height: 18px;
+          }
+          .dark .shift-on-dark {
+            width: 24px;
+          }
+        </style>
+        <svg data-testid="animated-svg" class="shift-on-dark" viewBox="0 0 24 24">
+          <g class="svg-animated-child">
+            <path d="M4 12h16" stroke="currentColor" stroke-width="2" />
+          </g>
+        </svg>
+        <div class="animated-ancestor">
+          <span data-testid="child-under-animated" class="shift-on-dark">Live</span>
+        </div>
+        <svg data-testid="static-broken-svg" class="shift-on-dark" viewBox="0 0 24 24">
+          <path d="M4 12h16" stroke="currentColor" stroke-width="2" />
+        </svg>
+        <div data-testid="static-broken-box" class="shift-on-dark">Static</div>
+      `
+    })
+
+    const animatedSvg = host.querySelector('[data-testid="animated-svg"]')!
+    const childUnderAnimated = host.querySelector('[data-testid="child-under-animated"]')!
+    const staticBrokenSvg = host.querySelector('[data-testid="static-broken-svg"]')!
+    const staticBrokenBox = host.querySelector('[data-testid="static-broken-box"]')!
+
+    expect(light.elements.get(animatedSvg)?.hasRunningAnimation).toBe(true)
+    expect(light.elements.get(childUnderAnimated)?.hasRunningAnimation).toBe(true)
+    expect(light.elements.get(staticBrokenSvg)?.hasRunningAnimation).toBe(false)
+    expect(light.elements.get(staticBrokenBox)?.hasRunningAnimation).toBe(false)
+
+    const violations = compareThemeParitySnapshots(light, dark)
+    const sizeSelectors = violations
+      .filter((v) => v.kind === "layout-size")
+      .map((v) => v.selector)
+
+    expect(sizeSelectors).not.toContain('svg[data-testid="animated-svg"]')
+    expect(sizeSelectors).not.toContain('span[data-testid="child-under-animated"]')
+    expect(sizeSelectors).toContain('svg[data-testid="static-broken-svg"]')
+    expect(sizeSelectors).toContain('div[data-testid="static-broken-box"]')
+  })
+
+  it("handles mocked/older environments where getAnimations is undefined or ignores subtree options", () => {
+    const host = createHost()
+    host.innerHTML = `
+      <svg data-testid="mock-svg" width="20" height="20" viewBox="0 0 20 20">
+        <g data-testid="mock-svg-g">
+          <path data-testid="mock-svg-path" d="M2 10h16" stroke="#333" stroke-width="2" />
+        </g>
+      </svg>
+      <div data-testid="mock-parent" style="width:40px;height:20px;">
+        <span data-testid="mock-child" style="display:inline-block;width:20px;height:20px;">Hi</span>
+      </div>
+    `
+    const svg = host.querySelector('[data-testid="mock-svg"]')!
+    const path = host.querySelector('[data-testid="mock-svg-path"]')!
+    const parent = host.querySelector('[data-testid="mock-parent"]')!
+    const child = host.querySelector('[data-testid="mock-child"]')!
+
+    Object.defineProperty(svg, "getAnimations", {
+      configurable: true,
+      value: () => {
+        throw new Error("options unsupported")
+      },
+    })
+    Object.defineProperty(path, "getAnimations", {
+      configurable: true,
+      value: () => [{ playState: "running" } as Animation],
+    })
+    Object.defineProperty(child, "getAnimations", {
+      configurable: true,
+      value: undefined,
+    })
+    Object.defineProperty(parent, "getAnimations", {
+      configurable: true,
+      value: () => [{ playState: "running" } as Animation],
+    })
+
+    const snap = captureThemeParitySnapshot(host, host)
+    expect(snap.elements.get(svg)?.hasRunningAnimation).toBe(true)
+    expect(snap.elements.get(child)?.hasRunningAnimation).toBe(true)
+  })
 })

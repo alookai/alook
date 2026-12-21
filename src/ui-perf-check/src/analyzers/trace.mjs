@@ -169,6 +169,37 @@ function formatStackFrame(frame) {
   return `${fn} @ ${shortUrl}:${line}:${col}`
 }
 
+const MAX_SHIFTED_NODE_LENGTH = 180
+
+function formatShiftedNode(source) {
+  if (typeof source === 'string') {
+    return source.length > MAX_SHIFTED_NODE_LENGTH
+      ? `${source.slice(0, MAX_SHIFTED_NODE_LENGTH - 3)}...`
+      : source
+  }
+  if (!source || typeof source !== 'object') return ''
+  const base = source.node || '<detached>'
+  const nodePart = source.classSummary ? `${base}.${source.classSummary}` : base
+  const label = source.ancestor ? `${source.ancestor} > ${nodePart}` : nodePart
+  const prev = source.previousRect
+  const curr = source.currentRect
+  let rectSuffix = ''
+  if (prev && curr) {
+    const [px, py, pw, ph, cx, cy, cw, ch] = [
+      prev.x, prev.y, prev.width, prev.height, curr.x, curr.y, curr.width, curr.height,
+    ].map(v => Math.round(v ?? 0))
+    rectSuffix = ` (${px},${py},${pw}x${ph}->${cx},${cy},${cw}x${ch} dx=${cx - px} dy=${cy - py})`
+  }
+  const full = `${label}${rectSuffix}`
+  if (full.length <= MAX_SHIFTED_NODE_LENGTH) return full
+  if (rectSuffix && rectSuffix.length < MAX_SHIFTED_NODE_LENGTH) {
+    const maxLabel = MAX_SHIFTED_NODE_LENGTH - rectSuffix.length
+    const trimmed = maxLabel > 3 ? `${label.slice(0, maxLabel - 3)}...` : label.slice(0, maxLabel)
+    return `${trimmed}${rectSuffix}`
+  }
+  return `${full.slice(0, MAX_SHIFTED_NODE_LENGTH - 3)}...`
+}
+
 export function analyzeScenarioTrace({
   scenario,
   traceEvents = [],
@@ -542,7 +573,11 @@ export function analyzeScenarioTrace({
   const clsScore = round2(unexpectedShifts.reduce((sum, s) => sum + Number(s.value ?? 0), 0))
   if (clsScore > 0.01) {
     const shiftedNodes = [
-      ...new Set(unexpectedShifts.flatMap(s => (Array.isArray(s.sources) ? s.sources : []))),
+      ...new Set(
+        unexpectedShifts.flatMap(s =>
+          Array.isArray(s.sources) ? s.sources.map(formatShiftedNode).filter(Boolean) : [],
+        ),
+      ),
     ].slice(0, 6)
     hazards.push({
       ruleId: 'runtime-layout-shift',
