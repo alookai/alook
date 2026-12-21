@@ -1,3 +1,4 @@
+import vm from "node:vm"
 import {
   OPEN_ARTIFACT_SANDBOX,
   PUBLIC_PAGE_TESTIDS,
@@ -445,5 +446,172 @@ describe("GET /p/:token public share route", () => {
 
     expect(mocks.byToken).not.toHaveBeenCalled()
     expect(mocks.rate).not.toHaveBeenCalled()
+  })
+
+  it("parses and executes all inline scripts for public doc, slides, page, and unavailable shells in node:vm", async () => {
+    const extractScripts = (html: string) =>
+      [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]!)
+
+    type Listener = (event?: Record<string, unknown>) => void
+    type MockEl = {
+      hidden: boolean; disabled: boolean; src: string; textContent: string
+      clientWidth: number; clientHeight: number
+      dataset: Record<string, string>; style: Record<string, string>
+      classList: { add: (c: string) => void; remove: (c: string) => void; has: (c: string) => boolean }
+      setAttribute: (k: string, v: string) => void; removeAttribute: (k: string) => void
+      addEventListener: (type: string, fn: Listener) => void; emit: (type: string, event?: Record<string, unknown>) => void
+      closest?: (selector: string) => unknown; querySelectorAll: (selector: string) => MockEl[]
+    }
+
+    const makeEl = (extra: Partial<MockEl> = {}): MockEl => {
+      const listeners = new Map<string, Listener[]>()
+      const classes = new Set<string>()
+      return {
+        hidden: false, disabled: false, src: "", textContent: "", clientWidth: 960, clientHeight: 540,
+        dataset: {}, style: {},
+        classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), has: (c) => classes.has(c) },
+        setAttribute: () => {}, removeAttribute: () => {},
+        addEventListener: (type, fn) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]) },
+        emit: (type, event = {}) => { for (const fn of listeners.get(type) ?? []) fn(event) },
+        querySelectorAll: () => [],
+        ...extra,
+      }
+    }
+
+    const makeBaseEnv = (ids: Record<string, MockEl> = {}, all: Record<string, MockEl[]> = {}) => {
+      const anchor = makeEl()
+      const badge = makeEl()
+      const dismiss = makeEl()
+      const docListeners = new Map<string, Listener[]>()
+      const byId = new Map<string, MockEl>([
+        ["alook-badge-anchor", anchor], ["alook-badge", badge], ["alook-badge-dismiss", dismiss],
+        ...Object.entries(ids),
+      ])
+      const allBySelector = new Map<string, MockEl[]>(Object.entries(all))
+      return {
+        anchor,
+        dismiss,
+        emitDoc: (type: string, event: Record<string, unknown> = {}) => {
+          for (const fn of docListeners.get(type) ?? []) fn(event)
+        },
+        ctx: {
+          Math, Number, String, Error, encodeURIComponent,
+          performance: { now: () => 100 },
+          setTimeout: (fn: () => void) => { fn(); return 1 },
+          clearTimeout: () => {},
+          document: {
+            getElementById: (id: string) => byId.get(id) ?? null,
+            querySelectorAll: (selector: string) => allBySelector.get(selector) ?? [],
+            addEventListener: (type: string, fn: Listener) => {
+              docListeners.set(type, [...(docListeners.get(type) ?? []), fn])
+            },
+          },
+          window: { addEventListener: () => {} },
+        } as Record<string, unknown>,
+      }
+    }
+
+    const r2Env = (md: string) => {
+      const rec = { etag: "vm_etag", httpEtag: '"vm_etag"', customMetadata: {}, text: async () => md }
+      return makeEnv({
+        ALOOK_PAGE_HOST: undefined,
+        COMMUNITY_MEDIA: {
+          head: vi.fn(async (key: string) => (key.endsWith("content.md") ? rec : null)),
+          get: vi.fn(async (key: string) => (key.endsWith("content.md") ? rec : null)),
+        } as unknown as R2Bucket,
+      })
+    }
+
+    // 1. Unavailable shell (PUBLIC_BADGE_SCRIPT)
+    const unavailableScripts = extractScripts(await (await app.request("https://alook.page/p/short", {}, makeEnv())).text())
+    expect(unavailableScripts).toHaveLength(1)
+    expect(() => new vm.Script(unavailableScripts[0]!)).not.toThrow()
+    const badgeEnv = makeBaseEnv()
+    vm.runInNewContext(unavailableScripts[0]!, badgeEnv.ctx)
+    badgeEnv.dismiss.emit("click", { stopPropagation: () => {} })
+    expect(badgeEnv.anchor.hidden).toBe(true)
+
+    // 2. Public Docs shell (PUBLIC_DOC_SCRIPT + PUBLIC_BADGE_SCRIPT)
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc_vm", artifactId: "doc_vm", ownerUserId: "owner",
+      publicShareToken: validToken, type: "docs", title: "VM Doc",
+    })
+    const docScripts = extractScripts(
+      await (await app.request(`https://alook.page/p/${validToken}`, {}, r2Env("# VM Doc\n\n```ts\nconst ok = 1\n```"))).text(),
+    )
+    expect(docScripts).toHaveLength(1)
+    expect(() => new vm.Script(docScripts[0]!)).not.toThrow()
+    const docEnv = makeBaseEnv()
+    const copied: string[] = []
+    docEnv.ctx.navigator = { clipboard: { writeText: async (text: string) => { copied.push(text) } } }
+    vm.runInNewContext(docScripts[0]!, docEnv.ctx)
+    const copyBtn = makeEl({
+      textContent: "Copy",
+      closest: (sel: string) =>
+        sel === "[data-copy-code]"
+          ? copyBtn
+          : sel === ".doc-code-block"
+            ? { querySelector: () => ({ textContent: "const ok = 1" }) }
+            : null,
+    })
+    docEnv.emitDoc("click", { target: copyBtn })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(copied).toEqual(["const ok = 1"])
+    docEnv.dismiss.emit("click", { stopPropagation: () => {} })
+    expect(docEnv.anchor.hidden).toBe(true)
+
+    // 3. Public Slides shell (SLIDES_SCRIPT + PUBLIC_BADGE_SCRIPT)
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_slides_vm", artifactId: "sld_vm", ownerUserId: "owner",
+      publicShareToken: validToken, type: "slides", title: "VM Slides",
+    })
+    const slidesScripts = extractScripts(
+      await (await app.request(`https://alook.page/p/${validToken}`, {}, r2Env("# Slide 1\n\n---\n\n## Slide 2"))).text(),
+    )
+    expect(slidesScripts).toHaveLength(1)
+    expect(() => new vm.Script(slidesScripts[0]!)).not.toThrow()
+    const prevBtn = makeEl()
+    const nextBtn = makeEl()
+    const countEl = makeEl()
+    const slidesEnv = makeBaseEnv(
+      { "s-stage": makeEl(), "s-wrap": makeEl(), "s-prev": prevBtn, "s-next": nextBtn, "s-count": countEl },
+      { ".slide": [makeEl({ dataset: { clicks: "0" } }), makeEl({ dataset: { clicks: "0" } })], ".dot": [makeEl(), makeEl()] },
+    )
+    vm.runInNewContext(slidesScripts[0]!, slidesEnv.ctx)
+    expect(countEl.textContent).toBe("01 / 02")
+    expect(prevBtn.disabled).toBe(true)
+    nextBtn.emit("click")
+    expect(countEl.textContent).toBe("02 / 02")
+    expect(nextBtn.disabled).toBe(true)
+    slidesEnv.emitDoc("keydown", { key: "ArrowLeft", preventDefault: () => {} })
+    expect(countEl.textContent).toBe("01 / 02")
+    slidesEnv.dismiss.emit("click", { stopPropagation: () => {} })
+    expect(slidesEnv.anchor.hidden).toBe(true)
+
+    // 4. Public Page shell (viewerScript + PUBLIC_BADGE_SCRIPT)
+    const pageScripts = extractScripts(await (await app.request(`https://alook.page/p/${validToken}`, {}, makeEnv())).text())
+    expect(pageScripts).toHaveLength(1)
+    expect(() => new vm.Script(pageScripts[0]!)).not.toThrow()
+    const frame = makeEl()
+    const retryBtn = makeEl()
+    const pageEnv = makeBaseEnv({
+      "alook-public-frame": frame, "alook-public-loading": makeEl(),
+      "alook-public-error": makeEl({ hidden: true }), "alook-public-retry": retryBtn,
+    })
+    const fetchCalls: string[] = []
+    pageEnv.ctx.setTimeout = () => 1
+    pageEnv.ctx.fetch = async (url: string) => {
+      fetchCalls.push(url)
+      return { ok: true, status: 200, json: async () => ({ directUrl: "https://art-public123456.alook.page/_pub/v2/refreshed/index.html" }) }
+    }
+    vm.runInNewContext(pageScripts[0]!, pageEnv.ctx)
+    frame.emit("load")
+    expect(frame.dataset.visible).toBe("true")
+    retryBtn.emit("click")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetchCalls).toEqual([`/api/public/pages/${validToken}/viewer-token`])
+    expect(frame.src).toBe("https://art-public123456.alook.page/_pub/v2/refreshed/index.html")
+    pageEnv.dismiss.emit("click", { stopPropagation: () => {} })
+    expect(pageEnv.anchor.hidden).toBe(true)
   })
 })

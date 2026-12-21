@@ -2912,6 +2912,96 @@ describe("Release upgrade gate contract", () => {
     })
 
     expect(() => new vm.Script(probes.buildSeedLsScript())).not.toThrow()
-    expect(() => new vm.Script(probes.buildArmTrapFragmentScript())).not.toThrow()
+    expect(() => new vm.Script(probes.buildArmTrapFragmentScript("arm-unit"))).not.toThrow()
+    expect(() => new vm.Script(probes.REFETCH_ONLINE_SCRIPT)).not.toThrow()
+    expect(() => new vm.Script(probes.buildClickAppUpdateReloadScript())).not.toThrow()
+
+    const dispatched: string[] = []
+    class FakeEvent {
+      constructor(readonly type: string) {}
+    }
+    const onlineCtx = {
+      Event: FakeEvent,
+      window: { dispatchEvent: (event: FakeEvent) => { dispatched.push(event.type); return true } },
+    }
+    vm.runInNewContext(probes.REFETCH_ONLINE_SCRIPT, onlineCtx)
+    expect(dispatched).toEqual(["online", "focus"])
+
+    const clickReports: Array<Record<string, unknown>> = []
+    let popoverOpen = false
+    let reloadClicks = 0
+    const reloadBtn = { textContent: " Reload ", click: () => { reloadClicks += 1 } }
+    const badgeEl = {
+      textContent: "Update ready",
+      getAttribute: (name: string) => (name === "aria-label" ? "App update available" : null),
+      click: () => { popoverOpen = true },
+    }
+    await vm.runInNewContext(probes.buildClickAppUpdateReloadScript(), {
+      Array,
+      Error,
+      JSON,
+      Promise,
+      String,
+      setTimeout,
+      location: { href: "http://127.0.0.1/c" },
+      document: {
+        querySelector: (selector: string) => {
+          if (selector === '[data-testid="daemon-update-badge"]') return badgeEl
+          if (selector === '[data-testid="community-server-rail-daemon-update-popover"]') {
+            return popoverOpen ? { querySelectorAll: () => [reloadBtn] } : null
+          }
+          return null
+        },
+      },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        clickReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(reloadClicks).toBe(1)
+    expect(clickReports).toEqual([{
+      event: "probe",
+      probeId: "action:click-app-update-reload",
+      badgeLabel: "App update available",
+      reloadText: "Reload",
+    }])
+
+    const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
+    let trapSwSource = ""
+    const controller = serverMod.createReleaseServerController({}, { push: () => {} })
+    await controller.handleRequest(
+      { method: "GET", url: "/trap-sw.js" },
+      { writeHead: () => {}, end: (body: string) => { trapSwSource = body } },
+    )
+    expect(() => new vm.Script(trapSwSource)).not.toThrow()
+    const swListeners = new Map<string, (event: Record<string, unknown>) => void>()
+    let skipped = false
+    let claimed = false
+    const swSelf = {
+      addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) => { swListeners.set(type, fn) },
+      skipWaiting: async () => { skipped = true },
+      clients: { claim: async () => { claimed = true } },
+    }
+    vm.runInNewContext(trapSwSource, {
+      self: swSelf,
+      URL,
+      Response,
+      caches: { open: async () => ({ match: async () => null }) },
+    })
+    const waitPromises: Promise<unknown>[] = []
+    swListeners.get("install")?.({ waitUntil: (p: Promise<unknown>) => waitPromises.push(p) })
+    swListeners.get("activate")?.({ waitUntil: (p: Promise<unknown>) => waitPromises.push(p) })
+    await Promise.all(waitPromises)
+    expect(skipped).toBe(true)
+    expect(claimed).toBe(true)
+    let fetchedResponse: Promise<Response> | null = null
+    swListeners.get("fetch")?.({
+      request: { method: "GET", url: "http://127.0.0.1/c/me/bots" },
+      respondWith: (p: Promise<Response>) => { fetchedResponse = p },
+    })
+    expect(fetchedResponse).not.toBeNull()
+    const trappedRes = await fetchedResponse!
+    expect(trappedRes.status).toBe(200)
+    expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
   })
 })

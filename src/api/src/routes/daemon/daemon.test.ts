@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { makeMockDbServices, mockSharedDbQueries } from "../route-test-helpers"
-import { queries } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 
 const mockDispatchOneUnreadWake = vi.fn()
@@ -97,6 +96,7 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
   }
 })
 
+import { queries } from "@alook/shared/db"
 import { app } from "../../app"
 
 const REPORT_ID = "dbr_0123456789abcdef"

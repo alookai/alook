@@ -61,6 +61,8 @@ describe("HTML preview response preparation", () => {
     expect(HTML_PREVIEW_CSP).toContain("connect-src 'none'")
     expect(HTML_PREVIEW_CSP).toContain("form-action 'none'")
     expect(HTML_PREVIEW_CSP).toContain("frame-src 'none'")
+    expect(HTML_PREVIEW_CSP).toContain("worker-src 'none'")
+    expect(HTML_PREVIEW_CSP).toContain("child-src 'none'")
     expect(HTML_PREVIEW_CSP).toContain("base-uri 'none'")
   })
 })

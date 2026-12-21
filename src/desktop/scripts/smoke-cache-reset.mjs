@@ -20,6 +20,7 @@ import {
 import {
   REFETCH_ONLINE_SCRIPT,
   buildArmTrapFragmentScript,
+  buildClickAppUpdateReloadScript,
   buildProbeScript,
   buildSeedLsScript,
 } from "./smoke-cache-reset-probes.mjs";
@@ -51,61 +52,6 @@ function writeTriggerAtomic(filePath, content) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
     }
   }
-}
-
-function buildClickAppUpdateReloadScript() {
-  return `(async () => {
-  const findReload = () => {
-    const popover = document.querySelector('[data-testid="community-server-rail-daemon-update-popover"]');
-    if (!popover) return null;
-    return Array.from(popover.querySelectorAll("button")).find((btn) =>
-      /^\\s*reload\\s*$/i.test(btn.textContent || ""),
-    ) ?? null;
-  };
-  let reloadBtn = findReload();
-  let badgeLabel = null;
-  if (!reloadBtn) {
-    let badge = document.querySelector('[data-testid="daemon-update-badge"]');
-    for (let i = 0; i < 60 && !badge; i += 1) {
-      await new Promise((r) => setTimeout(r, 50));
-      badge = document.querySelector('[data-testid="daemon-update-badge"]');
-    }
-    if (!badge) {
-      throw new Error("Missing daemon-update-badge in visible PrevRelease UI (href=" + location.href + ")");
-    }
-    badgeLabel = badge.getAttribute("aria-label") || (badge.textContent || "").trim();
-    badge.click();
-    for (let i = 0; i < 40 && !reloadBtn; i += 1) {
-      await new Promise((r) => setTimeout(r, 50));
-      reloadBtn = findReload();
-    }
-  }
-  if (!reloadBtn) {
-    throw new Error("AppUpdatePanel Reload button did not appear after clicking daemon-update-badge");
-  }
-  const reloadText = (reloadBtn.textContent || "").trim();
-  reloadBtn.click();
-  await fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      event: "probe",
-      probeId: "action:click-app-update-reload",
-      badgeLabel,
-      reloadText,
-    }),
-  });
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      event: "probe-error",
-      probeId: "action:click-app-update-reload",
-      message: String(err),
-    }),
-  }).catch(() => {});
-});`;
 }
 
 function resolveBinaryPath() {
