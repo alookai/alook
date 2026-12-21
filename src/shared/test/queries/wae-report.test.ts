@@ -33,7 +33,9 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.dauByClientVersion).toContain("INTERVAL '1' DAY, 'Asia/Shanghai'");
     expect(queries.dauByClientVersion).toContain("blob3 NOT LIKE 'anon_%'");
     expect(queries.dauByClientVersion).toContain("SUM(_sample_interval)");
+    expect(queries.dauByClientVersion).toContain("MAX(_sample_interval) AS max_sample_interval");
     expect(queries.dauByClientVersion).toContain("blob6 = '0.1.109'");
+    expect(queries.dailyUserActivity).toContain("ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT 100000");
     expect(queries.interactions).toContain("SUM(_sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.5)(double1, _sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.95)(double1, _sample_interval)");
@@ -96,21 +98,32 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     const { sqlite, db } = createMigratedDb({ foreignKeys: true });
     try {
       sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES (?, ?, ?, 0, ?)").run("u1", "U1", "u1@test.local", "2026-12-01T02:00:00.000Z");
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES (?, ?, ?, 0, ?)").run("u_old", "UOld", "uold@test.local", "2026-12-01T02:00:00.000Z");
       await recordSignupBaseline(db, { userId: "u1", signupMethod: "google", entrySource: "invite", appVersion: "0.1.109", now: "2026-12-01T02:00:00.000Z" });
       await enrichUserAttribution(db, { userId: "u1", entrySource: "invite", clientType: "web", appVersion: "0.1.109", firstLandingPage: "/c/invite", now: "2026-12-01T02:01:00.000Z" });
+      await recordSignupBaseline(db, { userId: "u_old", signupMethod: "google", entrySource: "invite", appVersion: "0.1.108", now: "2026-12-01T02:00:00.000Z" });
+      await enrichUserAttribution(db, { userId: "u_old", entrySource: "invite", clientType: "web", appVersion: "0.1.108", firstLandingPage: "/c/invite", now: "2026-12-01T02:01:00.000Z" });
       await sqlite.backup(dbFile);
 
-      const runner = vi.fn(async (sql: string) => (sql.includes("GROUP BY day_utc8, actor_id") ? dailyRows : []));
+      const runner = vi.fn(async (sql: string) => (
+        sql.includes("GROUP BY day_utc8, actor_id")
+          ? dailyRows
+          : sql.includes("max_sample_interval")
+            ? [{ day_utc8: "2026-12-08", client_type: "web", app_version: "0.1.109", dau: 2, pings: 4, max_sample_interval: 2 }]
+            : []
+      ));
       const report = await runWaeReport({
         dataset: "alook_analytics",
         since: "2026-12-01T00:00:00.000Z",
         until: "2026-12-09T00:00:00.000Z",
-        version: null,
+        version: "0.1.109",
         compare: null,
         withD1: false,
         sqlitePath: dbFile,
       }, runner);
       expect(runner).toHaveBeenCalledTimes(7);
+      expect(report.maxSampleInterval).toBe(2);
+      expect(report.retentionSummary.truncated).toBe(false);
       expect(report.channelRetention).toEqual([
         { entry_source: "invite", first_landing_page: "/c/invite", signups: 1, d1_pct: 100, d3_pct: 0, d7_pct: 100, d14_pct: null, d30_pct: null },
       ]);
@@ -127,7 +140,7 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(rows).toEqual([{ total: 42 }]);
     expect(okFetch).toHaveBeenCalledWith(
       "https://api.cloudflare.com/client/v4/accounts/acc_1/analytics_engine/sql",
-      expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer tok_1", "Content-Type": "text/plain" } }),
+      expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer tok_1", "Content-Type": "text/plain" }, signal: expect.any(AbortSignal) }),
     );
     const errFetch = vi.fn(async () => new Response("bad sql", { status: 400 }));
     await expect(queryWaeSql("BAD", { accountId: "acc_1", apiToken: "tok_1", fetchImpl: errFetch as unknown as typeof fetch })).rejects.toThrow(/400/);

@@ -31,7 +31,6 @@ import {
 } from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"
@@ -68,7 +67,7 @@ export function useCreateForumThread() {
       assert()
       const attachmentIds = attachments?.map((a) => a.id)
       const structure = await measureAnalyticsOperation(
-        ANALYTICS_EVENTS.MESSAGE_SEND,
+        "message.send",
         () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token,
           `/api/community/channels/${channelId}/messages`,
           {

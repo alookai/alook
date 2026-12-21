@@ -351,4 +351,13 @@ describe("analytics-foundation client SDK", () => {
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events.map((e) => e.errorCode)).toEqual(["http_503", "rate_limited"])
   })
+
+  it("exposes synchronous globalThis.__alookResetAnalytics to clear queued timers without extra module imports", () => {
+    trackAnalyticsEvent({ kind: "operation", name: "app.boot", outcome: "ok" })
+    const hook = (globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics
+    expect(typeof hook).toBe("function")
+    hook?.()
+    vi.advanceTimersByTime(10_000)
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+  })
 })

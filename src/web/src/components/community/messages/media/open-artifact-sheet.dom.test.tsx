@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
-import { resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { flushAnalyticsEvents } from "@/lib/analytics-foundation"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
 import {
@@ -45,7 +45,6 @@ describe("OpenArtifactSheet", () => {
   })
 
   afterEach(() => {
-    resetAnalyticsFoundationForTests()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -853,5 +852,62 @@ describe("OpenArtifactSheet", () => {
     expect(sheet).toHaveAttribute("data-fullscreen", "false")
     fireEvent.click(screen.getByTestId(tid.openArtifactFullscreen))
     expect(sheet).toHaveAttribute("data-fullscreen", "true")
+  })
+
+  it("tracks page_preview once on prefetched cache hit and does not double-count retries", async () => {
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    // Case 1: Hover prefetch -> click cache hit (0 extra fetches) must still emit page_preview once.
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({
+        embedUrl: "https://art-static.alook.page/_p/v1/sig-cache/index.html",
+        directUrl: "https://art-static.alook.page/_p/v1/sig-cache/index.html",
+        staticDirect: true,
+        contentOrigin: "https://art-static.alook.page",
+        allowedOrigins: ["https://art-static.alook.page"],
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .mockRejectedValueOnce(new ApiError("Host down", 503))
+      .mockResolvedValueOnce({
+        embedUrl: "https://art-launch.alook.page/_p/v1/sig-retry/index.html",
+        directUrl: "https://art-launch.alook.page/_p/v1/sig-retry/index.html",
+        staticDirect: true,
+        contentOrigin: "https://art-launch.alook.page",
+        allowedOrigins: ["https://art-launch.alook.page"],
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+    const view = renderCommunity(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
+      </>,
+    )
+    fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(samplePage.id)))
+    await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(1))
+    flushAnalyticsEvents()
+    expect(sendBeacon).not.toHaveBeenCalled()
+
+    view.rerender(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
+      </>,
+    )
+    await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+    expect(apiSpy).toHaveBeenCalledTimes(1)
+    flushAnalyticsEvents()
+    const cacheBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(cacheBatch.events.filter((e) => e.target === "page_preview")).toHaveLength(1)
+
+    // Case 2: Retry after transient viewer-token failure must not double-count page_preview.
+    const retryPage = { ...samplePage, id: "pg_retry_1" }
+    view.rerender(<OpenArtifactSheet page={retryPage} open onOpenChange={vi.fn()} />)
+    const retryBtn = await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(3))
+    flushAnalyticsEvents()
+    const retryBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(retryBatch.events.filter((e) => e.target === "page_preview")).toHaveLength(1)
   })
 })

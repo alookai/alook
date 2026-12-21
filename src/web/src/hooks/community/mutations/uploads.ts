@@ -1,5 +1,4 @@
 "use client"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { buildAttachmentUploadFormData, type UploadTarget, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 
@@ -33,11 +32,11 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
         : buildAttachmentUploadFormData({ file, thumbnailBlob, width, height, displayMode })
       const isSticker = Boolean(builtinMemeSlug) || displayMode === "sticker"
       const result = await measureAnalyticsOperation(
-        ANALYTICS_EVENTS.ATTACHMENT_UPLOAD,
+        "attachment.upload",
         () => origin.request<UploadFileResult>(original, path, { method: "POST", body, signal: assertCommand ? undefined : assertActive?.signal, assertActive: assertCommand ?? assertActive }),
         { surface: isSticker ? "sticker" : "file" },
       )
-      if (isSticker) trackAnalyticsEvent({ kind: "feature", name: ANALYTICS_EVENTS.FEATURE_USE, surface: "composer", target: "sticker_meme" })
+      if (isSticker) trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "composer", target: "sticker_meme" })
       return result
     },
   })

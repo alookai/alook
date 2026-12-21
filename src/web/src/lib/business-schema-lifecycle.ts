@@ -3,7 +3,7 @@ import { createStore } from "@tanstack/store"
 
 const trackUpgradeRecovery = (target: string, outcome: "ok" | "error" | "timeout", errorCode?: string, durationMs?: number) => {
   void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
-    kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode, durationMs,
+    kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode, ...(durationMs !== undefined ? { durationMs } : {}),
   })).catch(() => {})
 }
 import {
@@ -213,7 +213,9 @@ function createNavigationWatchdog(onStall: () => void, onPageHide?: (event: Even
 
 function setFailedState(expectedVersion?: number, errorCode = "update_failed"): void {
   clearDeadline(); deadlineStartedAt = null; clearSchemaWatchdog(); applying = false; explicitRetryActive = false; retiring = false; retiringSchema = false
-  trackUpgradeRecovery("schema_update", errorCode === "navigation_stall" ? "timeout" : "error", errorCode, recoveryStartedAt ? Date.now() - recoveryStartedAt : 0)
+  const elapsed = recoveryStartedAt !== null ? Date.now() - recoveryStartedAt : undefined
+  recoveryStartedAt = null
+  trackUpgradeRecovery("schema_update", errorCode === "navigation_stall" ? "timeout" : "error", errorCode, elapsed)
   businessSchemaLifecycle.setState(({ edgeReady: _e, ready: _r, ...rest }) => ({
     ...rest, phase: "failed", expectedVersion: Math.max(expectedVersion ?? rest.expectedVersion, rest.expectedVersion),
   }))
@@ -393,7 +395,7 @@ businessSchemaLifecycle.subscribe(() => {
   const previous = lastPhase
   lastPhase = phase
   if (phase === "current" && previous !== "current") {
-    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; schemaSwUnregistered = false; lastAutoRecovery = null
+    attempt += 1; retiring = false; retiringSchema = false; applying = false; explicitRetryActive = false; autoUpdateInFlight = false; manualReloadInFlight = false; schemaSwUnregistered = false; lastAutoRecovery = null; recoveryStartedAt = null
     for (const owner of owners) if (!owner.registered) owners.delete(owner)
     clearSchemaWatchdog(); stopLoop()
   }

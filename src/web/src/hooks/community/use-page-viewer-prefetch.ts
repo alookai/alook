@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -277,6 +278,15 @@ export function useAlookDocQuery(
       return result
     },
   }, owner.queryClient)
+}
+
+export function useTrackPagePreview(activePageKey: string | null, pageType: string | undefined): void {
+  const trackedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!activePageKey || !pageType || trackedRef.current === activePageKey) return
+    trackedRef.current = activePageKey
+    trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: pageType, target: "page_preview" })
+  }, [activePageKey, pageType])
 }
 
 export function useConsumePrefetchedPageViewer(

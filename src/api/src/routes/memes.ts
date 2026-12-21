@@ -8,7 +8,6 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { requireHumanAuth } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
 import { readAnalyticsConsent } from "../services/misc-domain"
@@ -109,7 +108,7 @@ export const memesRoutes = new Hono<AppEnv>()
       }
 
       if (result.ok && readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") !== "denied") {
-        recordAnalyticsEvent(c.env, { kind: "feature", name: ANALYTICS_EVENTS.FEATURE_USE, actorId: userId, surface: "meme_library", target: "sticker_meme" })
+        recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", actorId: userId, surface: "meme_library", target: "sticker_meme" })
       }
       return result.ok
         ? "builtin" in result

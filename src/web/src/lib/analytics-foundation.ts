@@ -2,13 +2,11 @@
 
 import {
   ANALYTICS_ANON_PREFIX,
-  ANALYTICS_EVENTS,
   ANALYTICS_MAX_BATCH_EVENTS,
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
   parseAnalyticsEvent,
-  utc8CalendarDate,
   type AnalyticsClientType,
   type AnalyticsEventInput,
   type AnalyticsEventOutcome,
@@ -116,6 +114,7 @@ function handleVisibilityChange(): void {
 }
 
 function ensureLifecycleAndSchedule(): void {
+  ;(globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics = resetAnalyticsFoundationForTests
   if (!lifecycleBound && typeof window !== "undefined" && typeof document !== "undefined") {
     lifecycleBound = true
     try {
@@ -203,11 +202,12 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
 export function trackDailyActivePing(accountId: string, now?: number | Date): void {
   try {
     if (typeof window === "undefined" || !accountId || readAnalyticsConsent() === "denied") return
-    const day = utc8CalendarDate(now)
+    const ms = now instanceof Date ? now.getTime() : (now ?? Date.now())
+    const day = new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
     const key = `${DAU_PREFIX}${accountId}:${detectClientType()}`
     if (window.localStorage.getItem(key) === day) return
     window.localStorage.setItem(key, day)
-    trackAnalyticsEvent({ kind: "activity", name: ANALYTICS_EVENTS.DAU_PING })
+    trackAnalyticsEvent({ kind: "activity", name: "dau.ping" })
   } catch {}
 }
 

@@ -1,4 +1,3 @@
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { BillingCheckoutRequestSchema, BillingPortalRequestSchema, BillingRedirectResponseSchema, BillingSummarySchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -65,10 +64,10 @@ export const billingRoutes = new Hono<AppEnv>()
         analyticsSkipReason,
       )
       const response = BillingRedirectResponseSchema.parse(result)
-      recordAnalyticsEvent(c.env, { kind: "operation", name: ANALYTICS_EVENTS.CHECKOUT_START, actorId: auth.userId, surface: "billing", outcome: "ok", durationMs: Date.now() - startedAt })
+      recordAnalyticsEvent(c.env, { kind: "operation", name: "checkout.start", actorId: auth.userId, surface: "billing", outcome: "ok", durationMs: Date.now() - startedAt })
       return billingResponse(response)
     } catch (error) {
-      recordAnalyticsEvent(c.env, { kind: "operation", name: ANALYTICS_EVENTS.CHECKOUT_START, actorId: auth.userId, surface: "billing", outcome: "error", errorCode: error instanceof ApiBillingError ? error.code.toLowerCase() : "billing_unavailable", durationMs: Date.now() - startedAt })
+      recordAnalyticsEvent(c.env, { kind: "operation", name: "checkout.start", actorId: auth.userId, surface: "billing", outcome: "error", errorCode: error instanceof ApiBillingError ? error.code.toLowerCase() : "billing_unavailable", durationMs: Date.now() - startedAt })
       return billingFailure(error, "checkout")
     }
   })

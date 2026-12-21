@@ -1,5 +1,4 @@
 import type { InitialMessageWindow, MessageWindowData } from "./message-window-contract"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { hashKey, infiniteQueryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query"
@@ -52,7 +51,7 @@ async function fetchMessagesTransport(
   surface: string,
 ): Promise<WireMessagesPage> {
   const transport = await measureAnalyticsOperation(
-    ANALYTICS_EVENTS.CONVERSATION_LOAD,
+    "conversation.load",
     () => withConversationReadDeadline(signal, (readSignal) => apiFetchCommunity<MessagesTransportPage>(
       url,
       { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
@@ -82,7 +81,7 @@ export const channelMessagesQueryFn =
       pageParam,
       tag,
     )
-    const page = await fetchMessagesTransport(url, signal, publicationToken, pageParam.mode)
+    const page = await fetchMessagesTransport(url, signal, publicationToken, pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode)
     await publishCommunityMessages(originalClient, {
       channelId,
       messages: page.messages,

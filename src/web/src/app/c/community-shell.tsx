@@ -1,7 +1,6 @@
 "use client"
 
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
@@ -138,7 +137,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
           }], registry, timeoutController.signal,
         )
         const profile = measureBoot
-          ? await measureAnalyticsOperation(ANALYTICS_EVENTS.APP_BOOT, loadProfile, { surface: "community" })
+          ? await measureAnalyticsOperation("app.boot", loadProfile, { surface: "community" })
           : await loadProfile()
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")

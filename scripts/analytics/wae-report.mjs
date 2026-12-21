@@ -8,12 +8,14 @@ const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DATASET_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const RETENTION_OFFSETS = [1, 3, 7, 14, 30];
+const DAILY_ACTIVITY_LIMIT = 100_000;
 const D1_DB_NAME = "alook-app";
 const DAY_MS = 86_400_000;
 
 const nextUtcDayIso = (d) => { const [y, m, day] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, day + 1)).toISOString(); };
 const toWaeDateTime = (iso) => iso.slice(0, 19).replace("T", " ");
 const utc8Day = (raw) => String(raw ?? "").slice(0, 10);
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const diffDays = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 
 export function buildWaeReportQueries({ dataset = "alook_analytics", since, until, version = null, compare = null, limit = 50 }) {
@@ -26,12 +28,13 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
   const lim = Math.max(1, Math.min(200, Math.floor(Number(limit) || 50)));
   const timeWhere = `timestamp >= toDateTime('${toWaeDateTime(since)}') AND timestamp < toDateTime('${toWaeDateTime(until)}')`;
   const where = version !== null ? `${timeWhere} AND blob6 = '${version}'` : timeWhere;
+  const dauWhere = `${where} AND blob1 = 'activity' AND blob2 = 'dau.ping' AND blob3 != '' AND blob3 NOT LIKE 'anon_%'`;
   const day = `toStartOfInterval(timestamp, INTERVAL '1' DAY, 'Asia/Shanghai')`;
   const uniq = `COUNT(DISTINCT if(blob3 != '', blob3, NULL))`;
   const q = (p, alias) => `ROUND(quantileExactWeighted(${p})(double1, _sample_interval), 1) AS ${alias}`;
   const queries = {
-    dauByClientVersion: `SELECT ${day} AS day_utc8, blob4 AS client_type, blob6 AS app_version, COUNT(DISTINCT blob3) AS dau, SUM(_sample_interval) AS pings FROM ${dataset} WHERE ${where} AND blob1 = 'activity' AND blob2 = 'dau.ping' AND blob3 != '' AND blob3 NOT LIKE 'anon_%' GROUP BY day_utc8, client_type, app_version ORDER BY day_utc8 DESC, dau DESC LIMIT ${lim} FORMAT JSON`,
-    dailyUserActivity: `SELECT ${day} AS day_utc8, blob3 AS actor_id, blob4 AS client_type, blob6 AS app_version FROM ${dataset} WHERE ${where} AND blob1 = 'activity' AND blob2 = 'dau.ping' AND blob3 != '' AND blob3 NOT LIKE 'anon_%' GROUP BY day_utc8, actor_id, client_type, app_version ORDER BY day_utc8 ASC FORMAT JSON`,
+    dauByClientVersion: `SELECT ${day} AS day_utc8, blob4 AS client_type, blob6 AS app_version, COUNT(DISTINCT blob3) AS dau, SUM(_sample_interval) AS pings, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, client_type, app_version ORDER BY day_utc8 DESC, dau DESC LIMIT ${lim} FORMAT JSON`,
+    dailyUserActivity: `SELECT ${day} AS day_utc8, blob3 AS actor_id, blob4 AS client_type, blob6 AS app_version FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, actor_id, client_type, app_version ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT ${DAILY_ACTIVITY_LIMIT} FORMAT JSON`,
     interactions: `SELECT blob2 AS event_name, blob7 AS surface, blob8 AS target, blob4 AS client_type, blob5 AS platform, SUM(_sample_interval) AS events, ${uniq} AS unique_actors FROM ${dataset} WHERE ${where} AND blob1 = 'interaction' GROUP BY event_name, surface, target, client_type, platform ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     operations: `SELECT blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS total, SUM(if(blob9 != 'ok', _sample_interval, 0)) AS failures, ROUND(100.0 * SUM(if(blob9 != 'ok', _sample_interval, 0)) / SUM(_sample_interval), 2) AS fail_pct, COUNT(DISTINCT if(blob9 != 'ok' AND blob3 != '', blob3, NULL)) AS affected_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'operation' GROUP BY op_name, surface, client_type, app_version ORDER BY total DESC LIMIT ${lim} FORMAT JSON`,
     topOperationErrors: `SELECT blob2 AS op_name, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS failures, ${uniq} AS affected_actors FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND blob9 != 'ok' GROUP BY op_name, error_code, client_type, app_version ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
@@ -48,7 +51,7 @@ function accumulateRetention(items, maxDay, sizeKey) {
     const g = groups.get(key) ?? { ...dims, [sizeKey]: 0, counts: Object.fromEntries(RETENTION_OFFSETS.map((n) => [n, [0, 0]])) };
     g[sizeKey] += 1;
     for (const n of RETENTION_OFFSETS) {
-      if (maxDay && diffDays(startDay, maxDay) >= n) { g.counts[n][1] += 1; if ([...days].some((d) => diffDays(startDay, d) === n)) g.counts[n][0] += 1; }
+      if (maxDay && diffDays(startDay, maxDay) >= n) { g.counts[n][1] += 1; if (days.has(addDays(startDay, n))) g.counts[n][0] += 1; }
     }
     groups.set(key, g);
   }
@@ -80,7 +83,7 @@ export function computeRetentionFromDailyActivity(rows) {
     if (maxDay && [...rec.days].some((d) => diffDays(d, maxDay) < 30)) mau += 1;
     items.push({ key: `${rec.clientType}\t${rec.appVersion}`, dims: { client_type: rec.clientType, app_version: rec.appVersion }, startDay: rec.firstDay, days: rec.days });
   }
-  return { latestDayUtc8: maxDay || null, wau, mau, retention: accumulateRetention(items, maxDay, "cohort_users") };
+  return { latestDayUtc8: maxDay || null, wau, mau, truncated: rows.length >= DAILY_ACTIVITY_LIMIT, retention: accumulateRetention(items, maxDay, "cohort_users") };
 }
 
 export function joinD1AttributionRetention(dailyRows, attributionRows) {
@@ -97,15 +100,17 @@ export function joinD1AttributionRetention(dailyRows, attributionRows) {
 
 export async function queryWaeSql(sql, { accountId = process.env.CLOUDFLARE_ACCOUNT_ID, apiToken = process.env.CLOUDFLARE_API_TOKEN, fetchImpl = fetch } = {}) {
   if (!accountId || !apiToken) throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required");
-  const res = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/analytics_engine/sql`, { method: "POST", headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "text/plain" }, body: sql });
+  const res = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/analytics_engine/sql`, { method: "POST", headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "text/plain" }, body: sql, signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`WAE SQL error (${res.status}): ${await res.text()}`);
   const payload = await res.json();
   return Array.isArray(payload?.data) ? payload.data : [];
 }
 
-function readD1Attribution({ since, until, sqlitePath }) {
+function readD1Attribution({ since, until, version = null, sqlitePath }) {
   if (!ISO_TS_RE.test(since) || !ISO_TS_RE.test(until)) throw new Error("since and until must be ISO UTC timestamps");
-  const sql = `SELECT user_id, created_at, entry_source, first_landing_page FROM user_attribution WHERE created_at >= '${since}' AND created_at < '${until}'`;
+  if (version !== null && !VERSION_RE.test(version)) throw new Error(`invalid version filter: ${version}`);
+  const verClause = version !== null ? ` AND signup_app_version = '${version}'` : "";
+  const sql = `SELECT user_id, created_at, entry_source, first_landing_page FROM user_attribution WHERE created_at >= '${since}' AND created_at < '${until}'${verClause}`;
   if (sqlitePath) {
     const Sqlite = createRequire(new URL("../../src/shared/package.json", import.meta.url))("better-sqlite3");
     const sqlite = new Sqlite(sqlitePath, { readonly: true });
@@ -146,9 +151,10 @@ export async function runWaeReport(opts, runner = queryWaeSql) {
     runner(q.dauByClientVersion), runner(q.dailyUserActivity), runner(q.interactions), runner(q.operations),
     runner(q.topOperationErrors), runner(q.upgradeRecovery), runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
   ]);
+  const maxSampleInterval = dauByClientVersion.reduce((m, r) => Math.max(m, Number(r.max_sample_interval) || 1), 1);
   const retentionSummary = computeRetentionFromDailyActivity(dailyUserActivity);
   const channelRetention = (opts.withD1 || opts.sqlitePath) ? joinD1AttributionRetention(dailyUserActivity, readD1Attribution(opts)) : null;
-  return { window: { dataset: opts.dataset, since: opts.since, until: opts.until, version: opts.version, compare: opts.compare }, dauByClientVersion, retentionSummary, interactions, operations, topOperationErrors, upgradeRecovery, featureAdoption, ...(versionCompare ? { versionCompare } : {}), ...(channelRetention ? { channelRetention } : {}) };
+  return { window: { dataset: opts.dataset, since: opts.since, until: opts.until, version: opts.version, compare: opts.compare }, maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, topOperationErrors, upgradeRecovery, featureAdoption, ...(versionCompare ? { versionCompare } : {}), ...(channelRetention ? { channelRetention } : {}) };
 }
 
 async function main() {
@@ -156,7 +162,7 @@ async function main() {
   if (opts.sqlOnly) { console.log(JSON.stringify(buildWaeReportQueries(opts), null, 2)); return; }
   const r = await runWaeReport(opts);
   if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
-  console.log(`# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n\nWAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** (latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"})\n`);
+  console.log(`# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n\nWAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** (latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"}${r.retentionSummary.truncated ? ", WARNING: daily activity hit 100k row cap" : ""})\n`);
   for (const [title, rows] of [
     ["1. DAU by Client & Version", r.dauByClientVersion], ["2. Cohort Retention (UTC+8)", r.retentionSummary.retention],
     ...(r.channelRetention ? [["2b. Channel & Landing Page Retention (D1 Join)", r.channelRetention]] : []),
@@ -164,6 +170,7 @@ async function main() {
     ["4b. Top Operation Error Codes", r.topOperationErrors], ["5. Upgrade Self-Healing", r.upgradeRecovery], ["6. Feature Adoption", r.featureAdoption],
     ...(r.versionCompare ? [["7. Version Release Diff", r.versionCompare]] : []),
   ]) console.log(`## ${title}\n${formatTable(rows)}\n`);
+  console.log(`_Note: Counts and p50/p95/p99 are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); \`COUNT(DISTINCT actor_id)\` is a lower bound when \`max_sample_interval > 1\`._`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) void main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().catch((err) => { console.error(err instanceof Error ? err.message : String(err)); process.exitCode = 1; });

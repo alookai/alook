@@ -16,7 +16,6 @@ import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireDaemonAuth } from "../../middleware/auth"
 import { uploadAndPersistAttachment } from "../../services/attachment-upload"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { getPrimaryDb } from "../../services/db"
 import { withR2Retry } from "../../services/r2-retry"
@@ -238,7 +237,7 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       try {
         const body = text.length > 0 ? JSON.parse(text) : {}
         if (res.status === 200) {
-          recordAnalyticsEvent(c.env, { kind: "feature", name: ANALYTICS_EVENTS.FEATURE_USE, actorId: actor.ownerUserId, surface: "remote_clone", target: "cross_machine" })
+          recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "remote_clone", target: "cross_machine" })
         }
         return c.json(body, res.status as 200)
       } catch {

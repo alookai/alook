@@ -1,7 +1,6 @@
 import { queries, withD1Retry } from "@alook/shared/db"
 import { SCHEDULE_DEFAULT_DURATION_MINUTES, SCHEDULE_MAX_EVENTS_PER_OWNER, ScheduleCreateRequestSchema, ScheduleUpdateRequestSchema } from "@alook/shared"
 import { Hono } from "hono"
-import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { requireCommunityActor } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
 import { syncOwnerScheduleAlarm } from "../services/daemon-im-audit"
@@ -182,7 +181,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           eventId: created.event.id,
           reason: "created",
         })
-        recordAnalyticsEvent(c.env, { kind: "feature", name: ANALYTICS_EVENTS.FEATURE_USE, actorId: bot.ownerUserId, surface: "schedule", target: "schedule_create" })
+        recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "schedule", target: "schedule_create" })
 
         const creators = await listHouseholdCreators(db, bot.ownerUserId)
         const [event] = await hydrateScheduleEvents(

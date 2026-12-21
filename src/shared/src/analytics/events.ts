@@ -33,29 +33,6 @@ export const ANALYTICS_MAX_VALUE = 1_000_000
 export const ANALYTICS_PUBLIC_MAX_VALUE = 1_000
 export const ANALYTICS_ANON_PREFIX = "anon_"
 
-export const ANALYTICS_EVENTS = {
-  DAU_PING: "dau.ping",
-  PAGE_VIEW: "page.view",
-  CTA_CLICK: "cta.click",
-  DOWNLOAD_CLICK: "download.click",
-  PROMPT_ACTION: "prompt.action",
-  INVITE_VISIT: "invite.visit",
-  APP_BOOT: "app.boot",
-  CONVERSATION_LOAD: "conversation.load",
-  MESSAGE_SEND: "message.send",
-  AUTH_SIGN_IN: "auth.sign_in",
-  RUNTIME_CONNECT: "runtime.connect",
-  ATTACHMENT_UPLOAD: "attachment.upload",
-  CHECKOUT_START: "checkout.start",
-  UPGRADE_RECOVERY: "upgrade.recovery",
-  FEATURE_USE: "feature.use",
-} as const
-
-export function utc8CalendarDate(now: number | Date = Date.now()): string {
-  const ms = typeof now === "number" ? now : now.getTime()
-  return new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
-}
-
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]

@@ -725,6 +725,7 @@ describe("Desktop product analytics", () => {
     trackPricingView({ auth_state: "guest", current_plan: "none" })
     trackPricingCtaClick({ entry_point: "pricing_page", cta_action: "choose_plan", plan_id: "studio", auth_state: "guest", current_plan: "none" })
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/" })
+    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/12345" })
     await captureProductAnalytics({ event: "desktop_download_clicked", surface: "download_page", platform: "macos", delivery: "direct_installer" })
     await captureProductAnalytics({ event: "web_desktop_prompt_action", variant: "banner", action: "dismiss" })
     await captureProductAnalytics({ event: "invitation_link_visit", token: "secret-invite-token" })
@@ -738,6 +739,7 @@ describe("Desktop product analytics", () => {
       ["interaction", "page.view", "pricing", "guest", "", ""],
       ["interaction", "cta.click", "pricing_page", "pricing_studio", "", ""],
       ["interaction", "cta.click", "home", "hero_sign_in", "", ""],
+      ["interaction", "cta.click", "page", "hero_sign_in", "", ""],
       ["interaction", "download.click", "download_page", "macos_direct_installer", "", ""],
       ["interaction", "prompt.action", "banner", "dismiss", "", ""],
       ["interaction", "invite.visit", "invite", "", "", ""],
