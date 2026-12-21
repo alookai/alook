@@ -59,14 +59,52 @@ export async function installPerfObservers(page) {
       }).observe({ type: 'long-animation-frame', buffered: false });
     } catch {}
     try {
+      const roundRect = (r) => r ? {
+        x: Math.round(r.x ?? 0),
+        y: Math.round(r.y ?? 0),
+        width: Math.round(r.width ?? 0),
+        height: Math.round(r.height ?? 0),
+      } : null;
+      const describeNode = (el) => {
+        if (!el || !el.tagName) return { label: '', identified: false };
+        const id = el.id ? '#' + el.id : '';
+        const testId = el.getAttribute && el.getAttribute('data-testid');
+        const slot = !testId && el.getAttribute && el.getAttribute('data-slot');
+        const attr = testId ? '[data-testid=' + testId + ']' : (slot ? '[data-slot=' + slot + ']' : '');
+        return { label: el.tagName.toLowerCase() + id + attr, identified: Boolean(id || attr) };
+      };
+      const classSummaryOf = (el) => {
+        const raw = typeof el?.className === 'string'
+          ? el.className
+          : (typeof el?.className?.baseVal === 'string' ? el.className.baseVal : '');
+        return raw.trim().split(/\\s+/).filter(Boolean).slice(0, 3).join('.');
+      };
+      const findAncestorIdent = (el) => {
+        let cur = el?.parentElement || null;
+        for (let depth = 0; cur && depth < 12; depth += 1) {
+          const info = describeNode(cur);
+          if (info.identified) return info.label;
+          cur = cur.parentElement || null;
+        }
+        return '';
+      };
       new PerformanceObserver((list) => {
         for (const e of list.getEntries()) {
           const sources = Array.isArray(e.sources) ? e.sources.map(src => {
             const n = src.node;
-            if (!n || !n.tagName) return '<detached>';
-            const id = n.id ? '#' + n.id : '';
-            const slot = n.getAttribute && (n.getAttribute('data-testid') || n.getAttribute('data-slot'));
-            return n.tagName.toLowerCase() + id + (slot ? '[data-slot=' + slot + ']' : '');
+            const previousRect = roundRect(src.previousRect);
+            const currentRect = roundRect(src.currentRect);
+            if (!n || !n.tagName) {
+              return { node: '<detached>', ancestor: '', classSummary: '', previousRect, currentRect };
+            }
+            const info = describeNode(n);
+            return {
+              node: info.label,
+              ancestor: info.identified ? '' : findAncestorIdent(n),
+              classSummary: info.identified ? '' : classSummaryOf(n),
+              previousRect,
+              currentRect,
+            };
           }) : [];
           window.__uiPerfCheck.shifts.push({
             value: e.value ?? 0,
@@ -165,12 +203,15 @@ export async function withCdpTrace(cdp, page, scenario, fn, options = {}) {
   const samples = [first.analysis]
   let lastResult = first.result
   for (let retry = 0; retry < 2; retry++) {
-    if (typeof beforeRetry === 'function') await beforeRetry()
+    if (typeof beforeRetry === 'function' && (await beforeRetry()) === false) break
     const next = await runSingleCdpTrace(cdp, page, scenario, fn, singleOpts)
     lastResult = next.result
     samples.push(next.analysis)
   }
-  return { result: lastResult, analysis: selectMedianTimingAnalysis(samples) }
+  return {
+    result: lastResult,
+    analysis: samples.length > 1 ? selectMedianTimingAnalysis(samples) : first.analysis,
+  }
 }
 
 export async function sampleCdpMetrics(cdp) {

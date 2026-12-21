@@ -149,6 +149,22 @@ test('runSingleCdpTrace and withCdpTrace retry 2x on pure timing spike and fail 
     assert.equal(analysis.hazards.length, 0)
     assert.equal(analysis.confirmationSamples.length, 3)
 
+    // beforeRetry returning false stops retrying cleanly and keeps the failing analysis
+    drainCall = 0
+    let abortFnCalls = 0
+    const abortCdp = createFakeCdp({ traceBatchesByRun: [[]] })
+    const abortRes = await withCdpTrace(
+      abortCdp,
+      page,
+      'sidebar_toggle',
+      async () => { abortFnCalls += 1; return 'first-only' },
+      { beforeRetry: async () => false },
+    )
+    assert.equal(abortFnCalls, 1)
+    assert.equal(abortRes.result, 'first-only')
+    assert.equal(abortRes.analysis.hazards[0].ruleId, 'runtime-loaf-inp-breach')
+    assert.equal(abortRes.analysis.confirmationSamples, undefined)
+
     // Deterministic timer storm should NOT retry even if confirmTimingBreach is true
     const timerBatch = Array.from({ length: 120 }, () => ({ ph: 'X', name: 'TimerFire', dur: 100 }))
     const detCdp = createFakeCdp({ traceBatchesByRun: [timerBatch] })
@@ -338,5 +354,134 @@ test('runSingleCdpTrace uses max(before, peak, after) DOM denominator so normal 
     globalThis.window = prevWindow
     globalThis.document = prevDoc
     globalThis.requestAnimationFrame = prevRaf
+  }
+})
+
+test('installPerfObservers enriches layout-shift sources with ancestor slot/testid, class summary, and rect deltas', async () => {
+  const initScripts = []
+  const observers = []
+  const prevWindow = globalThis.window
+  const prevPerformanceObserver = globalThis.PerformanceObserver
+  globalThis.window = {}
+  globalThis.PerformanceObserver = class FakePerformanceObserver {
+    constructor(cb) {
+      this.cb = cb
+      this.observedType = null
+      observers.push(this)
+    }
+    observe(opts) {
+      this.observedType = opts?.type ?? null
+    }
+  }
+  const page = {
+    async addInitScript(script) { initScripts.push(script) },
+    async evaluate(fn, arg) { return fn(arg) },
+  }
+
+  try {
+    await installPerfObservers(page)
+    assert.equal(initScripts.length, 1)
+    new Function(initScripts[0])()
+
+    const shiftObserver = observers.find(o => o.observedType === 'layout-shift')
+    assert.ok(shiftObserver)
+
+    const makeEl = ({ tagName, id = '', attrs = {}, className = '', parentElement = null }) => ({
+      tagName,
+      id,
+      className,
+      parentElement,
+      getAttribute: name => (Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null),
+    })
+
+    const directNode = makeEl({
+      tagName: 'ASIDE',
+      attrs: { 'data-testid': 'sidebar-pane' },
+      className: 'w-60 shrink-0',
+    })
+    const slotAncestor = makeEl({
+      tagName: 'SECTION',
+      attrs: { 'data-slot': 'scroll-area-viewport' },
+    })
+    const bareDiv = makeEl({
+      tagName: 'DIV',
+      className: 'flex flex-col gap-2 min-h-0 overflow-hidden',
+      parentElement: slotAncestor,
+    })
+    const testIdAncestor = makeEl({
+      tagName: 'MAIN',
+      attrs: { 'data-testid': 'mobile-shell' },
+    })
+    const bareChildNoClass = makeEl({
+      tagName: 'DIV',
+      parentElement: testIdAncestor,
+    })
+
+    shiftObserver.cb({
+      getEntries: () => [
+        {
+          value: 0.06,
+          hadRecentInput: false,
+          sources: [
+            {
+              node: directNode,
+              previousRect: { x: 0, y: 0, width: 240, height: 800 },
+              currentRect: { x: 0, y: 48, width: 240, height: 800 },
+            },
+            {
+              node: bareDiv,
+              previousRect: { x: 0, y: 48, width: 390, height: 600 },
+              currentRect: { x: 0, y: 96, width: 390, height: 600 },
+            },
+            {
+              node: bareChildNoClass,
+              previousRect: { x: 10, y: 20, width: 370, height: 500 },
+              currentRect: { x: 10, y: 68, width: 370, height: 500 },
+            },
+            {
+              node: null,
+              previousRect: { x: 0, y: 10, width: 100, height: 40 },
+              currentRect: { x: 0, y: 30, width: 100, height: 40 },
+            },
+          ],
+        },
+      ],
+    })
+
+    const drained = await drainPerfBuffers(page)
+    assert.equal(drained.shifts.length, 1)
+    assert.deepEqual(drained.shifts[0].sources, [
+      {
+        node: 'aside[data-testid=sidebar-pane]',
+        ancestor: '',
+        classSummary: '',
+        previousRect: { x: 0, y: 0, width: 240, height: 800 },
+        currentRect: { x: 0, y: 48, width: 240, height: 800 },
+      },
+      {
+        node: 'div',
+        ancestor: 'section[data-slot=scroll-area-viewport]',
+        classSummary: 'flex.flex-col.gap-2',
+        previousRect: { x: 0, y: 48, width: 390, height: 600 },
+        currentRect: { x: 0, y: 96, width: 390, height: 600 },
+      },
+      {
+        node: 'div',
+        ancestor: 'main[data-testid=mobile-shell]',
+        classSummary: '',
+        previousRect: { x: 10, y: 20, width: 370, height: 500 },
+        currentRect: { x: 10, y: 68, width: 370, height: 500 },
+      },
+      {
+        node: '<detached>',
+        ancestor: '',
+        classSummary: '',
+        previousRect: { x: 0, y: 10, width: 100, height: 40 },
+        currentRect: { x: 0, y: 30, width: 100, height: 40 },
+      },
+    ])
+  } finally {
+    globalThis.window = prevWindow
+    globalThis.PerformanceObserver = prevPerformanceObserver
   }
 })

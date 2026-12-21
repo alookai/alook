@@ -526,3 +526,49 @@ test('evaluates runtime-forced-reflow-loop within a <=50ms burst window while pr
     ['runtime-forced-layout-total-budget', 'error'],
   ])
 })
+
+test('formats enriched CLS shifted-node descriptors with ancestor slot/testid, trimmed class summary, rect delta, and bounded length', () => {
+  const res = analyzeScenarioTrace({
+    scenario: 'mobile_viewport_navigation',
+    totalDomNodes: 900,
+    layoutShifts: [
+      {
+        hadRecentInput: false,
+        value: 0.06,
+        sources: [
+          {
+            node: 'aside[data-testid=sidebar-pane]',
+            ancestor: '',
+            classSummary: '',
+            previousRect: { x: 0, y: 0, width: 240, height: 800 },
+            currentRect: { x: 0, y: 48, width: 240, height: 800 },
+          },
+          {
+            node: 'div',
+            ancestor: 'section[data-slot=scroll-area-viewport]',
+            classSummary: 'flex.flex-col.gap-2',
+            previousRect: { x: 0, y: 48, width: 390, height: 600 },
+            currentRect: { x: 0, y: 96, width: 390, height: 600 },
+          },
+          {
+            node: 'div',
+            ancestor: 'main[data-testid=extremely-long-ancestor-identifier-that-keeps-going-and-going-well-past-normal-limits]',
+            classSummary: 'very-long-class-name-one.very-long-class-name-two.very-long-class-name-three',
+            previousRect: { x: 0, y: 12, width: 390, height: 100 },
+            currentRect: { x: 4, y: 52, width: 390, height: 100 },
+          },
+          'legacy-div[data-slot=legacy]',
+        ],
+      },
+    ],
+  })
+
+  const clsHazard = res.hazards.find(h => h.ruleId === 'runtime-layout-shift')
+  assert.ok(clsHazard)
+  assert.equal(clsHazard.shiftedNodes[0], 'aside[data-testid=sidebar-pane] (0,0,240x800->0,48,240x800 dx=0 dy=48)')
+  assert.equal(clsHazard.shiftedNodes[1], 'section[data-slot=scroll-area-viewport] > div.flex.flex-col.gap-2 (0,48,390x600->0,96,390x600 dx=0 dy=48)')
+  assert.ok(clsHazard.shiftedNodes[2].length <= 180)
+  assert.match(clsHazard.shiftedNodes[2], /\(0,12,390x100->4,52,390x100 dx=4 dy=40\)$/)
+  assert.equal(clsHazard.shiftedNodes[3], 'legacy-div[data-slot=legacy]')
+  assert.match(clsHazard.reason, /section\[data-slot=scroll-area-viewport\] > div\.flex\.flex\.col|section\[data-slot=scroll-area-viewport\] > div\.flex\.flex-col\.gap-2/)
+})

@@ -169,6 +169,9 @@ export async function runInboxChannelJumpProbe({
   dataset,
   coveredSurfaces,
   scenarioTraces,
+  withCdpTraceFn = withAlookCdpTrace,
+  waitForPaintedFn = waitForPainted,
+  settleFramesFn = settleFrames,
 }) {
   const inboxBtn = page.locator('[data-testid="community-inbox-trigger"]').first()
   if (!(await inboxBtn.count())) return
@@ -178,7 +181,7 @@ export async function runInboxChannelJumpProbe({
     if (await tabList.isVisible().catch(() => false)) {
       await page.keyboard.press('Escape')
       await tabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-      await settleFrames(page, 2)
+      await settleFramesFn(page, 2)
     }
   }
 
@@ -190,18 +193,17 @@ export async function runInboxChannelJumpProbe({
         && !vp.hasAttribute('data-deck-commit')
         && !vp.hasAttribute('data-deck-entering')
     }, { timeout: 5000 }).catch(() => {})
-    await settleFrames(page, 2)
+    await settleFramesFn(page, 2)
   }
-
-  await inboxBtn.click()
-  await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-  await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
-  await waitForDeckSettled()
 
   const preferredSel = dataset.serverA.betaCh
     ? `[data-deck-active="true"] [data-testid="community-inbox-unread-channel-${dataset.serverA.betaCh}"]`
     : null
-  const fallbackSel = '[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]'
+  const excludedSelectors = [dataset.serverA.largeCh, dataset.serverA.forumCh]
+    .filter(Boolean)
+    .map(id => `:not([data-testid="community-inbox-unread-channel-${id}"])`)
+    .join('')
+  const fallbackSel = `[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]${excludedSelectors}`
   const nextDot = page.locator('[data-testid="community-inbox-deck-dots"] button[aria-current="true"] + button').first()
   const firstDot = page.locator('[data-testid="community-inbox-deck-dots"] button').first()
   const stepToMatch = async (sel) => {
@@ -215,44 +217,92 @@ export async function runInboxChannelJumpProbe({
     }
     return null
   }
-  let channelLink = preferredSel ? await stepToMatch(preferredSel) : null
-  if (!channelLink) {
-    if (await firstDot.count()) {
-      await firstDot.click()
-      await waitForDeckSettled()
-    }
-    channelLink = await stepToMatch(fallbackSel)
-  }
-  if (!channelLink) {
+
+  const openInboxAndPrepareTarget = async () => {
     await ensureClosed()
-    return
+    await inboxBtn.click()
+    await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+    await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+    await waitForDeckSettled()
+
+    let channelLink = preferredSel ? await stepToMatch(preferredSel) : null
+    if (!channelLink) {
+      if (await firstDot.count()) {
+        await firstDot.click()
+        await waitForDeckSettled()
+      }
+      channelLink = await stepToMatch(fallbackSel)
+    }
+    if (!channelLink) {
+      await ensureClosed()
+      return null
+    }
+
+    const testId = await channelLink.getAttribute('data-testid')
+    const targetChannelId = testId?.replace('community-inbox-unread-channel-', '') ?? null
+    if (!targetChannelId) {
+      await ensureClosed()
+      return null
+    }
+
+    // Hover intent warmup (parity with ChannelSidebar hover before click)
+    const warmupResponse = page
+      .waitForResponse(
+        res => res.request().method() === 'GET' && res.url().includes(`/api/community/channels/${targetChannelId}/messages`),
+        { timeout: 1500 },
+      )
+      .catch(() => null)
+    await channelLink.hover()
+    await warmupResponse
+    await settleFramesFn(page, 2)
+    return { channelLink, targetChannelId }
   }
 
-  const testId = await channelLink.getAttribute('data-testid')
-  const targetChannelId = testId?.replace('community-inbox-unread-channel-', '') ?? null
-  if (!targetChannelId) {
-    await ensureClosed()
-    return
+  let settledCurrentTarget = false
+  const settleReadAndReturnToLargeChannel = async (channelId) => {
+    if (settledCurrentTarget) return
+    settledCurrentTarget = true
+    // Let target channel finish settling its tail read ack before returning to serverA.largeCh
+    // so subsequent probes or retries do not observe a mid-flight lastReadSeq flip.
+    const scrollToPresentBtn = page.locator('[data-testid="community-scroll-to-present"]').first()
+    const readAck = page
+      .waitForResponse(
+        res => res.request().method() === 'PUT' && res.url().includes(`/api/community/channels/${channelId}/read`),
+        { timeout: 1500 },
+      )
+      .catch(() => null)
+    if (await scrollToPresentBtn.isVisible().catch(() => false)) {
+      await scrollToPresentBtn.click().catch(() => {})
+    }
+    await readAck
+    await settleFramesFn(page, 2)
+
+    // Return cleanly to serverA.largeCh so subsequent probes/retries start from expected channel
+    const srvABtn = page.locator(`[data-testid="community-server-icon-${dataset.serverA.id}"]`).first()
+    const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`)
+    if (!(await largeRow.count()) && (await srvABtn.count())) {
+      await srvABtn.click()
+      await largeRow.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+    }
+    if (await largeRow.count()) {
+      await largeRow.click()
+      await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
+      await settleFramesFn(page, 2)
+    }
   }
+
+  let target = await openInboxAndPrepareTarget()
+  if (!target) return
 
   coveredSurfaces.add('inbox_popover')
-  // Hover intent warmup (parity with ChannelSidebar hover before click)
-  const warmupResponse = page
-    .waitForResponse(
-      res => res.request().method() === 'GET' && res.url().includes(`/api/community/channels/${targetChannelId}/messages`),
-      { timeout: 1500 },
-    )
-    .catch(() => null)
-  await channelLink.hover()
-  await warmupResponse
-  await settleFrames(page, 2)
-
-  let jumpFloor = null
-  const { analysis } = await withAlookCdpTrace(
+  const jumpFloors = []
+  const { analysis } = await withCdpTraceFn(
     cdp,
     page,
     'inbox_channel_jump',
     async () => {
+      settledCurrentTarget = false
+      const { channelLink, targetChannelId } = target
       const blockingMessageRequests = []
       const onRequest = req => {
         if (req.method() !== 'GET') return
@@ -269,57 +319,42 @@ export async function runInboxChannelJumpProbe({
       let backdropStillMountedOnCommit = false
       try {
         await channelLink.click()
-        await waitForPainted(page, targetChannelId, 1)
+        await waitForPaintedFn(page, targetChannelId, 1)
         backdropStillMountedOnCommit = await page.evaluate(
           sel => document.querySelectorAll(sel).length > 0,
           INBOX_BACKDROP_SELECTOR,
         )
-        await settleFrames(page, 2)
+        await settleFramesFn(page, 2)
       } finally {
         page.off('request', onRequest)
         skeletonCount = await stopDomSelectorObserver(page, 'inbox-jump:skeleton')
       }
-      jumpFloor = analyzeInboxJumpFloor({
-        scenario: 'inbox_channel_jump',
-        skeletonCount,
-        blockingMessageRequests,
-        backdropStillMountedOnCommit,
-      })
+      jumpFloors.push(
+        analyzeInboxJumpFloor({
+          scenario: 'inbox_channel_jump',
+          skeletonCount,
+          blockingMessageRequests,
+          backdropStillMountedOnCommit,
+        }),
+      )
     },
-    { beforeRetry: ensureClosed, confirmTimingBreach: false },
+    {
+      beforeRetry: async () => {
+        await settleReadAndReturnToLargeChannel(target.targetChannelId)
+        const next = await openInboxAndPrepareTarget()
+        if (!next) return false
+        target = next
+        return true
+      },
+    },
   )
 
-  if (jumpFloor) {
-    analysis.inboxJumpFloor = jumpFloor
-    analysis.hazards.push(...jumpFloor.hazards)
+  const finalJumpFloor = jumpFloors.find(f => f.hazards.length > 0) ?? jumpFloors.at(-1) ?? null
+  if (finalJumpFloor) {
+    analysis.inboxJumpFloor = finalJumpFloor
+    analysis.hazards.push(...finalJumpFloor.hazards)
   }
   scenarioTraces.push(analysis)
 
-  // Let target channel finish settling its tail read ack before returning to serverA.largeCh
-  // so subsequent warm_channel_switch does not observe a mid-flight lastReadSeq flip.
-  const scrollToPresentBtn = page.locator('[data-testid="community-scroll-to-present"]').first()
-  const readAck = page
-    .waitForResponse(
-      res => res.request().method() === 'PUT' && res.url().includes(`/api/community/channels/${targetChannelId}/read`),
-      { timeout: 1500 },
-    )
-    .catch(() => null)
-  if (await scrollToPresentBtn.isVisible().catch(() => false)) {
-    await scrollToPresentBtn.click().catch(() => {})
-  }
-  await readAck
-  await settleFrames(page, 2)
-
-  // Return cleanly to serverA.largeCh so subsequent probes start from expected channel
-  const srvABtn = page.locator(`[data-testid="community-server-icon-${dataset.serverA.id}"]`).first()
-  const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`)
-  if (!(await largeRow.count()) && (await srvABtn.count())) {
-    await srvABtn.click()
-    await largeRow.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
-  }
-  if (await largeRow.count()) {
-    await largeRow.click()
-    await waitForPainted(page, dataset.serverA.largeCh, 5)
-    await settleFrames(page, 2)
-  }
+  await settleReadAndReturnToLargeChannel(target.targetChannelId)
 }

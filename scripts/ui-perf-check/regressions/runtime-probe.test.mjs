@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runWorkThreadsProbe } from '../runtime-probe.mjs'
+import { runInboxChannelJumpProbe } from '../probes/thread-and-inbox-jump-probes.mjs'
 import { scrollVirtualSidebarTo, seedWorkThreads } from '../probes/work-threads-probe.mjs'
 import { buildHeavyWorkTurnPayload, connectWorkMockDaemon, pairPerfWorkMachine, PERF_HEAVY_TOOL_COUNT, PERF_STREAM_FRAME_COUNT, PERF_WORK_MACHINE_HOST, runHeavyWorkTurnExpandAndScrollProbe } from '../probes/work-threads-stream-probe.mjs'
 
@@ -987,4 +988,137 @@ test('connectWorkMockDaemon acks machine:heartbeat, survives post-open error, re
     }),
     /perf-tool-04 missing/,
   )
+})
+
+test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unread targets and never masks deterministic jumpFloor hazards', async () => {
+  const dataset = {
+    serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta', forumCh: 'ch-forum' },
+  }
+
+  function makeInboxHarness({ unreadQueue, sampleHazards, skeletonOnAttempt = new Set() }) {
+    const queue = [...unreadQueue]
+    const events = []
+    let activeUnread = null
+    let inboxOpen = false
+    let attempt = 0
+    const requestListeners = new Set()
+
+    const makeLocator = (selector) => ({
+      first() { return this },
+      async count() {
+        if (selector === '[data-testid="community-inbox-trigger"]') return 1
+        if (selector.includes('community-inbox-unread-channel-ch-beta')) return activeUnread === 'ch-beta' ? 1 : 0
+        if (selector.includes('[data-testid^="community-inbox-unread-channel-"]')) return activeUnread ? 1 : 0
+        if (selector.includes('community-channel-row-ch-large')) return 1
+        if (selector.includes('community-inbox-deck-dots')) return 0
+        return 0
+      },
+      async isVisible() {
+        if (selector === '[data-testid="community-inbox-tab-list"]') return inboxOpen
+        return false
+      },
+      async waitFor() {},
+      async getAttribute(attr) {
+        if (attr === 'data-testid' && activeUnread) return `community-inbox-unread-channel-${activeUnread}`
+        return null
+      },
+      async hover() { events.push(`hover:${activeUnread}`) },
+      async click() {
+        if (selector === '[data-testid="community-inbox-trigger"]') {
+          inboxOpen = true
+          activeUnread = queue.shift() ?? null
+          events.push(`open-inbox:${activeUnread ?? 'empty'}`)
+          return
+        }
+        if (selector.includes('community-channel-row-ch-large')) {
+          events.push('return:ch-large')
+          return
+        }
+        if (selector.includes('community-inbox-unread-channel-')) {
+          inboxOpen = false
+          events.push(`jump:${activeUnread}`)
+        }
+      },
+    })
+
+    const page = {
+      locator: makeLocator,
+      keyboard: { async press(k) { if (k === 'Escape') inboxOpen = false } },
+      on(ev, fn) { if (ev === 'request') requestListeners.add(fn) },
+      off(ev, fn) { if (ev === 'request') requestListeners.delete(fn) },
+      async waitForFunction() {},
+      async waitForResponse() { return null },
+      async evaluate(fn, arg) {
+        if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+        if (typeof arg === 'string' && arg.startsWith('inbox-jump:')) {
+          return skeletonOnAttempt.has(attempt) ? 1 : 0
+        }
+        return false
+      },
+    }
+
+    const withCdpTraceFn = async (_cdp, _page, scenario, fn, opts) => {
+      assert.notEqual(opts?.confirmTimingBreach, false, 'inbox_channel_jump must keep 3-sample timing confirmation enabled')
+      const samples = []
+      for (let i = 0; i < 3; i += 1) {
+        if (i > 0) {
+          const canRetry = await opts.beforeRetry()
+          if (canRetry === false) break
+        }
+        attempt = i + 1
+        await fn()
+        const hazards = sampleHazards[i] ?? []
+        samples.push({ scenario, metrics: { maxLoafMs: hazards.length ? 260 : 40 }, hazards })
+        if (i === 0 && hazards.length === 0) break
+      }
+      const errCount = samples.filter(s => s.hazards.length > 0).length
+      const median = errCount * 2 > samples.length
+        ? samples.find(s => s.hazards.length > 0)
+        : samples.find(s => s.hazards.length === 0) ?? samples[0]
+      return { result: undefined, analysis: { ...median, hazards: [...median.hazards], sampleCount: samples.length } }
+    }
+
+    return { page, events, withCdpTraceFn }
+  }
+
+  const runCase = async (opts) => {
+    const h = makeInboxHarness(opts)
+    const traces = []
+    await runInboxChannelJumpProbe({
+      page: h.page,
+      cdp: {},
+      dataset,
+      coveredSurfaces: new Set(),
+      scenarioTraces: traces,
+      withCdpTraceFn: h.withCdpTraceFn,
+      waitForPaintedFn: async (_p, cid) => { h.events.push(`painted:${cid}`) },
+      settleFramesFn: async () => {},
+    })
+    return { trace: traces[0], events: h.events }
+  }
+
+  const spike = [{ ruleId: 'runtime-loaf-inp-breach', severity: 'error' }]
+
+  // Case 1: Single transient timing spike recovers via 2 retries on fresh unread targets
+  const c1 = await runCase({ unreadQueue: ['ch-beta', 'ch-server-b', 'ch-dm-1'], sampleHazards: [spike, [], []] })
+  assert.equal(c1.trace.sampleCount, 3)
+  assert.equal(c1.trace.hazards.length, 0)
+  assert.deepEqual(
+    c1.events.filter(e => e.startsWith('jump:') || e.startsWith('return:')),
+    ['jump:ch-beta', 'return:ch-large', 'jump:ch-server-b', 'return:ch-large', 'jump:ch-dm-1', 'return:ch-large'],
+  )
+
+  // Case 2: Persistent 2/3 timing breach still fails hard (0 budget relaxation)
+  const c2 = await runCase({ unreadQueue: ['ch-beta', 'ch-server-b', 'ch-dm-1'], sampleHazards: [spike, spike, []] })
+  assert.equal(c2.trace.hazards[0].ruleId, 'runtime-loaf-inp-breach')
+
+  // Case 3: Empty unread deck stops retries cleanly without masking attempt 1's deterministic jumpFloor hazard
+  const c3 = await runCase({ unreadQueue: ['ch-beta'], sampleHazards: [spike, [], []], skeletonOnAttempt: new Set([1]) })
+  assert.equal(c3.trace.sampleCount, 1)
+  assert.ok(c3.trace.hazards.some(hz => hz.ruleId === 'runtime-inbox-jump-skeleton-flash'))
+
+  // Case 4: Even when 2 clean retries run, attempt 1's deterministic jumpFloor hazard is preserved
+  const c4 = await runCase({ unreadQueue: ['ch-beta', 'ch-server-b', 'ch-dm-1'], sampleHazards: [spike, [], []], skeletonOnAttempt: new Set([1]) })
+  assert.equal(c4.trace.sampleCount, 3)
+  assert.ok(c4.trace.hazards.some(hz => hz.ruleId === 'runtime-inbox-jump-skeleton-flash'))
 })

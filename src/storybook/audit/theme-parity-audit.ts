@@ -296,11 +296,33 @@ function hasEffectiveBoxShadow(raw: string): boolean {
   return true
 }
 
-function hasElementRunningAnimation(el: Element): boolean {
-  if (typeof el.getAnimations !== "function") return false
-  const own = el.getAnimations()
-  if (own.some((anim) => anim.playState === "running")) return true
+function hasOwnRunningAnimation(node: Element, subtree = false): boolean {
+  if (typeof node.getAnimations !== "function") return false
+  try {
+    const anims = subtree ? node.getAnimations({ subtree: true }) : node.getAnimations()
+    return anims.some((anim) => anim.playState === "running")
+  } catch {
+    if (!subtree) return false
+    try {
+      return node.getAnimations().some((anim) => anim.playState === "running")
+    } catch {
+      return false
+    }
+  }
+}
+
+function hasElementRunningAnimation(el: Element, root?: HTMLElement): boolean {
   if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    if (hasOwnRunningAnimation(cur)) return true
+    if (cur === root || cur === document.body || cur === document.documentElement) break
+  }
+  if (el instanceof SVGElement) {
+    if (hasOwnRunningAnimation(el, true)) return true
+    for (const desc of el.querySelectorAll("*")) {
+      if (hasOwnRunningAnimation(desc)) return true
+    }
+  }
   return false
 }
 
@@ -395,7 +417,7 @@ export function captureThemeParitySnapshot(
       selector: describeElement(el),
       visible,
       isSvgGroup,
-      hasRunningAnimation: hasElementRunningAnimation(el) || isLiveTimeDrivenElement(el),
+      hasRunningAnimation: hasElementRunningAnimation(el, root) || isLiveTimeDrivenElement(el),
       isScrollbarPart,
       allowDarkNeonGlow: isAllowedDarkNeonGlow(el),
       borderWidths: [
