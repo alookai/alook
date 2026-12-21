@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "../account-cache-lifecycle"
-import { assessConversationScope, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
+import { assessConversationScope, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import type { MessageWindowData } from "../messages/message-window"
 
@@ -661,29 +661,6 @@ describe("local New boundary derivation and cross-window lookup", () => {
       pages: windowData.pages.map(page => ({ ...page, hasMoreNewer: true })),
     })
     expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 5)).toBeUndefined()
-  })
-
-  it("finds a target message in another qualified cached window and rejects unqualified windows", async () => {
-    const { client, registry } = await createCommunityQueryOwner()
-    const newestEntry = entry()
-    newestEntry.messages = [{ ...newestEntry.messages[0], id: "m50", seq: 50 }]
-    newestEntry.page = { olderCursor: "old", newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 50 }
-    await publishConversationEntry(client, target, newestEntry, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-
-    const anchorTarget = { ...target, anchorMessageId: "m10" }
-    const anchorEntry = entry()
-    anchorEntry.selection = { reason: "explicit_anchor", anchorMessageId: "m10" }
-    anchorEntry.messages = [{ ...anchorEntry.messages[0], id: "m10", seq: 10, authorId: "peer" }]
-    anchorEntry.page = { olderCursor: "old10", newerCursor: "new10", hasMoreOlder: true, hasMoreNewer: true, latestSeq: 50 }
-    const anchorResource = await publishConversationEntry(client, anchorTarget, anchorEntry, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-
-    const scope = getQualifiedConversationScope(client, target)!
-    const hit = findCachedMessageWindowContaining(client, target, scope, "m10")
-    expect(hit?.window.key).toEqual(anchorResource.windowKey)
-    expect(hit?.data.pages[0].messages.map(message => message.id)).toEqual(["m10"])
-
-    await registry.collections.messages.utils.writeDelete("m10")
-    expect(findCachedMessageWindowContaining(client, target, scope, "m10")).toBeUndefined()
   })
 
   it("prioritizes a cached newest window over a newer anchor window on ordinary tail display", async () => {

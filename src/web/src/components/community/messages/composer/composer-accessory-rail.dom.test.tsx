@@ -13,11 +13,11 @@ vi.mock("@/components/ui/number-ticker", () => ({
 }))
 
 describe("ComposerAccessoryRail geometry", () => {
-  it("keeps present repeatable without loading presentation and retains failure retry", () => {
-    const onScroll = vi.fn(), onNew = vi.fn()
+  it("keeps present repeatable without loading presentation and retains failure retry alongside Jump to my last message", () => {
+    const onScroll = vi.fn(), onJumpToMyLastMessage = vi.fn()
     const view = (error: boolean, mode: "scroll" | "jump" = "jump") => <ComposerAccessoryRail typingNames={[]}
       scrollCount={0} scrollMode={mode} onScroll={onScroll} scrollError={error}
-      newVisible onNew={onNew} />
+      myLastMessageDirection="above" onJumpToMyLastMessage={onJumpToMyLastMessage} />
     const renderer = render(view(false))
     const rail = renderer.getByTestId(tid.composerAccessoryRail)
     const present = renderer.getByRole("button", { name: "Jump to present" })
@@ -32,81 +32,51 @@ describe("ComposerAccessoryRail geometry", () => {
     expect(rail).toHaveStyle({ height: "32px" })
     fireEvent.click(renderer.getByRole("button", { name: "Could not load recent messages. Retry" }))
     expect(onScroll).toHaveBeenCalledTimes(3)
-    fireEvent.click(renderer.getByRole("button", { name: "Jump to New" }))
-    expect(onNew).toHaveBeenCalledOnce()
+    fireEvent.click(renderer.getByRole("button", { name: "Jump to my last message" }))
+    expect(onJumpToMyLastMessage).toHaveBeenCalledOnce()
     renderer.rerender(view(false, "scroll"))
     expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
   })
 
-  it("retains the typing status and independent actions while the center joins and leaves New", () => {
-    const onNew = vi.fn(), onScroll = vi.fn()
-    const view = (count: number, pending = false) => <ComposerAccessoryRail typingNames={["Alice"]} scrollCount={count}
-      scrollMode="scroll" onScroll={onScroll} newVisible newPending={pending} onNew={onNew} />
+  it("retains the typing status and independent actions while the center joins and leaves Jump to my last message", () => {
+    const onJump = vi.fn(), onScroll = vi.fn()
+    const view = (count: number, dir: "above" | "below" | null = "above") => <ComposerAccessoryRail typingNames={["Alice"]} scrollCount={count}
+      scrollMode="scroll" onScroll={onScroll} myLastMessageDirection={dir} onJumpToMyLastMessage={onJump} />
     const renderer = render(view(0))
     const typing = renderer.getByRole("status")
     expect(typing).toHaveTextContent("Alice is typing")
     expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
-    fireEvent.click(renderer.getByRole("button", { name: "Jump to New" }))
-    expect(onNew).toHaveBeenCalledOnce()
+    fireEvent.click(renderer.getByRole("button", { name: "Jump to my last message" }))
+    expect(onJump).toHaveBeenCalledOnce()
     expect(onScroll).not.toHaveBeenCalled()
-    renderer.rerender(view(4))
+    renderer.rerender(view(4, "above"))
     expect(renderer.getByRole("status")).toBe(typing)
     fireEvent.click(renderer.getByRole("button", { name: "Scroll to bottom, 4 more below" }))
     expect(onScroll).toHaveBeenCalledOnce()
-    renderer.rerender(view(0))
+    renderer.rerender(view(0, "below"))
     expect(renderer.getByRole("status")).toBe(typing)
-    expect(renderer.getByRole("button", { name: "Jump to New" })).toBeDefined()
-    renderer.rerender(view(0, true))
+    expect(renderer.getByTestId(tid.scrollToMyLastMessage)).toHaveAttribute("data-direction", "below")
+    renderer.rerender(view(0, null))
     expect(renderer.getByRole("status")).toBe(typing)
-    expect(renderer.getByTestId(tid.scrollToNew)).toBeDisabled()
-    expect(onNew).toHaveBeenCalledOnce()
+    expect(renderer.queryByTestId(tid.scrollToMyLastMessage)).toBeNull()
   })
 
-  it("shows New by itself, keeps the present action independent and keeps an accepted pending jump visible without changing the center count", () => {
-    const onNew = vi.fn(), onScroll = vi.fn()
-    const view = (pending: boolean, count = 0) => <ComposerAccessoryRail typingNames={[]} scrollCount={count} scrollMode="scroll"
-      onScroll={onScroll} newVisible newPending={pending} onNew={onNew} />
-    const renderer = render(view(false))
+  it("shows Jump to my last message by itself and keeps the present action independent", () => {
+    const onJump = vi.fn(), onScroll = vi.fn()
+    const view = (dir: "above" | "below" | null, count = 0) => <ComposerAccessoryRail typingNames={[]} scrollCount={count} scrollMode="scroll"
+      onScroll={onScroll} myLastMessageDirection={dir} onJumpToMyLastMessage={onJump} />
+    const renderer = render(view("above"))
     expect(renderer.getByTestId(tid.composerAccessoryRail)).toBeDefined()
     expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
-    fireEvent.click(renderer.getByRole("button", { name: "Jump to New" }))
-    expect(onNew).toHaveBeenCalledOnce()
+    fireEvent.click(renderer.getByRole("button", { name: "Jump to my last message" }))
+    expect(onJump).toHaveBeenCalledOnce()
     expect(onScroll).not.toHaveBeenCalled()
-    renderer.rerender(view(false, 8))
-    expect(renderer.getByTestId(tid.scrollToNew)).toBeDefined()
-    expect(renderer.getByTestId(tid.scrollToPresent)).toBeDefined()
+    renderer.rerender(view("below", 8))
+    expect(renderer.getByTestId(tid.scrollToMyLastMessage)).toHaveAttribute("data-direction", "below")
+    expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("8")
     fireEvent.click(renderer.getByRole("button", { name: "Scroll to bottom, 8 more below" }))
     expect(onScroll).toHaveBeenCalledOnce()
-    expect(onNew).toHaveBeenCalledOnce()
-    renderer.rerender(view(true, 8))
-    const pendingNew = renderer.getByRole("button", { name: "Jump to New" })
-    expect(pendingNew).toBeDisabled()
-    expect(pendingNew).toHaveAttribute("aria-busy", "true")
-    expect(pendingNew).toHaveTextContent(/^New$/)
-    fireEvent.click(pendingNew)
-    expect(onNew).toHaveBeenCalledOnce()
-    expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("8")
-    expect(renderer.getByTestId(tid.scrollToPresent)).not.toHaveAttribute("aria-busy", "true")
-    renderer.rerender(view(false, 8))
-    expect(pendingNew).toBeEnabled()
-  })
-  it.each([0, 8])("keeps New transport loading out of the center with bottom count %i", count => {
-    const onNew = vi.fn(), onScroll = vi.fn()
-    const renderer = render(<ComposerAccessoryRail typingNames={[]} scrollCount={count} scrollMode="scroll"
-      onScroll={onScroll} newVisible newPending onNew={onNew} />)
-    const pendingNew = renderer.getByRole("button", { name: "Jump to New" })
-    expect(pendingNew).toBeDisabled()
-    expect(pendingNew).toHaveTextContent(/^New$/)
-    expect(renderer.queryByRole("button", { name: "Loading messages" })).toBeNull()
-    if (count === 0) expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
-    else {
-      const center = renderer.getByRole("button", { name: "Scroll to bottom, 8 more below" })
-      expect(center).toBeEnabled()
-      expect(center).not.toHaveAttribute("aria-busy", "true")
-      expect(center).toHaveTextContent("8")
-      fireEvent.click(center)
-      expect(onScroll).toHaveBeenCalledOnce()
-    }
+    expect(onJump).toHaveBeenCalledOnce()
   })
 
   it("mounts the accessory rail inside the conversation footer accessory slot", () => {
@@ -143,14 +113,14 @@ describe("ComposerAccessoryRail geometry", () => {
     expect(renderer.getByTestId(tid.scrollToPresent)).toBeInTheDocument()
   })
 
-  it("updates scroll count and New jump visibility from scrollIndicatorStore without re-rendering its parent", () => {
+  it("updates scroll count and Jump to my last message visibility from scrollIndicatorStore without re-rendering its parent", () => {
     const store = createStore<ScrollIndicatorState>({
       belowCount: 0,
-      newDividerVisibility: "visible",
+      trackedMessageVisibility: "visible",
       readingTail: true,
     })
     const onScroll = vi.fn()
-    const onNew = vi.fn()
+    const onJump = vi.fn()
     let parentRenders = 0
     function Parent() {
       parentRenders += 1
@@ -161,28 +131,34 @@ describe("ComposerAccessoryRail geometry", () => {
           scrollCount={undefined}
           scrollMode="scroll"
           onScroll={onScroll}
-          newEligible
-          onNew={onNew}
+          onJumpToMyLastMessage={onJump}
         />
       )
     }
     const renderer = render(<Parent />)
     expect(parentRenders).toBe(1)
     expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
-    expect(renderer.queryByTestId(tid.scrollToNew)).toBeNull()
+    expect(renderer.queryByTestId(tid.scrollToMyLastMessage)).toBeNull()
 
     act(() => {
-      store.setState((current) => ({ ...current, belowCount: 4, newDividerVisibility: "above", readingTail: false }))
+      store.setState((current) => ({ ...current, belowCount: 4, trackedMessageVisibility: "above", readingTail: false }))
     })
 
     expect(parentRenders).toBe(1)
     expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("4")
-    expect(renderer.getByTestId(tid.scrollToNew)).toBeInTheDocument()
+    expect(renderer.getByTestId(tid.scrollToMyLastMessage)).toHaveAttribute("data-direction", "above")
 
     act(() => {
-      store.setState((current) => ({ ...current, belowCount: 7 }))
+      store.setState((current) => ({ ...current, belowCount: 7, trackedMessageVisibility: "below" }))
     })
     expect(parentRenders).toBe(1)
     expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("7")
+    expect(renderer.getByTestId(tid.scrollToMyLastMessage)).toHaveAttribute("data-direction", "below")
+
+    act(() => {
+      store.setState((current) => ({ ...current, trackedMessageVisibility: "visible" }))
+    })
+    expect(parentRenders).toBe(1)
+    expect(renderer.queryByTestId(tid.scrollToMyLastMessage)).toBeNull()
   })
 })

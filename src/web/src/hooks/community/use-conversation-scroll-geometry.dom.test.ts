@@ -5,8 +5,8 @@ import {
   clampScrollTop,
   computeDragAnchorAdjustment,
   computeLoadedBelowCount,
-  computeNewDividerVisibility,
   computeTargetScrollTop,
+  computeTrackedMessageVisibility,
   distanceFromEnd,
   isInteractiveScrollTarget,
   messageContentBounds,
@@ -163,123 +163,50 @@ describe("use-conversation-scroll-geometry", () => {
     })
   })
 
-  it("classifies new-divider visibility from DOM rect and falls back to sequence range", () => {
+  it("classifies tracked message visibility from virtualizer bounds and DOM fallback across above, visible, below, and none", () => {
     const items: FlatItem[] = [
       makeMessageItem("m10", 10),
-      makeMessageItem("m11", 11),
-    ]
-    const root = makeScrollRoot({ clientHeight: 300, clientWidth: 400, scrollHeight: 900, scrollTop: 100 })
-    const dividerWrapper = document.createElement("div")
-    dividerWrapper.dataset.messageDividerFor = "m11"
-    const divider = document.createElement("div")
-    divider.setAttribute("data-new-divider", "")
-    mockRect(divider, { top: 40, bottom: 60, left: 0, right: 400 })
-    dividerWrapper.appendChild(divider)
-    root.appendChild(dividerWrapper)
-
-    expect(computeNewDividerVisibility(root, {
-      items,
-      newDividerBefore: "m11",
-      newDividerSeq: 11,
-      visible: true,
-      dataState: "ready",
-      viewportInsetEnd: 0,
-    })).toBe("visible")
-
-    mockRect(divider, { top: -40, bottom: -10, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, {
-      items,
-      newDividerBefore: "m11",
-      newDividerSeq: 11,
-      visible: true,
-      dataState: "ready",
-      viewportInsetEnd: 0,
-    })).toBe("above")
-
-    expect(computeNewDividerVisibility(root, {
-      items,
-      newDividerBefore: "m2",
-      newDividerSeq: 2,
-      visible: true,
-      dataState: "ready",
-      viewportInsetEnd: 0,
-    })).toBe("above")
-
-    expect(computeNewDividerVisibility(root, {
-      items,
-      newDividerBefore: "m20",
-      newDividerSeq: 20,
-      visible: true,
-      dataState: "ready",
-      viewportInsetEnd: 0,
-    })).toBe("below")
-  })
-
-  it("keeps new-divider visibility visible while the first unread message remains in viewport", () => {
-    const items: FlatItem[] = [
-      makeMessageItem("m10", 10),
-      { kind: "divider", key: "new:msg:m11", messageId: "m11", newDivider: true },
       makeMessageItem("m11", 11),
       makeMessageItem("m12", 12),
     ]
-    const root = makeScrollRoot({ clientHeight: 300, clientWidth: 400, scrollHeight: 900, scrollTop: 120 })
-    const makeDivider = (forId: string, top: number, bottom: number) => {
-      const wrap = document.createElement("div")
-      wrap.dataset.messageDividerFor = forId
-      const div = document.createElement("div")
-      div.setAttribute("data-new-divider", "")
-      mockRect(div, { top, bottom, left: 0, right: 400 })
-      wrap.appendChild(div)
-      return wrap
-    }
-    const dividerWrapper = makeDivider("m11", -24, -2)
+    const root = makeScrollRoot({ clientHeight: 300, clientWidth: 400, scrollHeight: 900, scrollTop: 200 })
+    const makeBridge = (start: number, end: number) => ({
+      getTotalSize: () => 900,
+      getListTopOffset: () => 0,
+      findLastIndexAbove: () => 1,
+      findFirstMessageAtOrBelow: () => 0,
+      estimatePrefixHeight: () => 0,
+      syncScrollOffset: () => {},
+      setTransientPinKeys: () => {},
+      getItemBounds: (idx: number) => (idx === 1 ? { start, end, size: end - start } : null),
+    })
+
+    expect(computeTrackedMessageVisibility(root, items, null, 40, true, makeBridge(50, 120))).toBe("none")
+    expect(computeTrackedMessageVisibility(root, items, "missing", 40, true, makeBridge(50, 120))).toBe("none")
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, false, makeBridge(50, 120))).toBe("none")
+    // Fully scrolled above viewport (end - padBottom <= scrollTop)
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true, makeBridge(50, 120))).toBe("above")
+    // Partially visible at top edge
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true, makeBridge(160, 230))).toBe("visible")
+    // Fully inside viewport above composer inset (300 - 40 = 260)
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true, makeBridge(240, 320))).toBe("visible")
+    // Below composer inset (topInRoot = 460 + 8 - 200 = 268 >= 260)
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true, makeBridge(460, 540))).toBe("below")
+
+    // DOM fallback when no bridge is provided
     const msg = document.createElement("div")
     msg.dataset.msgId = "m11"
-    mockRect(msg, { top: 2, bottom: 120, left: 0, right: 400 })
-    root.append(dividerWrapper, msg)
-
-    const ctx = { items, newDividerBefore: "m11", newDividerSeq: 11, visible: true, dataState: "ready" as const, viewportInsetEnd: 40 }
-    expect(computeNewDividerVisibility(root, ctx)).toBe("visible")
-    mockRect(msg, { top: -118, bottom: 2, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("visible")
-    mockRect(msg, { top: -120, bottom: 0, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("above")
-    mockRect(msg, { top: 0, bottom: 0, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("pending")
-    mockRect(msg, { top: 10, bottom: 90, left: 450, right: 550 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("pending")
-
-    dividerWrapper.remove()
-    mockRect(msg, { top: 10, bottom: 90, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("visible")
-    mockRect(msg, { top: 270, bottom: 350, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(root, ctx)).toBe("below")
-
-    msg.remove()
-    const makeBridge = (msgEnd: number) => ({
-      getTotalSize: () => 900, getListTopOffset: () => 0, findLastIndexAbove: () => 0, findFirstMessageAtOrBelow: () => 0,
-      estimatePrefixHeight: () => 0, syncScrollOffset: () => {}, setTransientPinKeys: () => {},
-      getItemBounds: (idx: number) => (idx === 1 ? { start: 96, end: 118, size: 22 } : idx === 2 ? { start: 118, end: msgEnd, size: msgEnd - 118 } : null),
-    })
-    expect(computeNewDividerVisibility(root, ctx, makeBridge(240))).toBe("pending")
-    expect(computeNewDividerVisibility(root, ctx, makeBridge(119))).toBe("above")
-    root.append(dividerWrapper)
-    expect(computeNewDividerVisibility(root, ctx, makeBridge(240))).toBe("pending")
-    expect(computeNewDividerVisibility(root, ctx, makeBridge(119))).toBe("above")
-
-    const foldItems: FlatItem[] = [
-      { kind: "divider", key: "new:msg:e1", messageId: "e1", newDivider: true },
-      { kind: "bot_error_fold", key: "bot-error-fold:e1", groupId: "e1", count: 2, expanded: false, memberIds: ["e1", "e2"], hiddenMessageIds: ["e1"] },
-    ]
-    const foldRoot = makeScrollRoot({ clientHeight: 300, clientWidth: 400, scrollHeight: 600, scrollTop: 100 })
-    const foldRow = document.createElement("div")
-    foldRow.dataset.messageRowKey = "bot-error-fold:e1"
-    mockRect(foldRow, { top: 0, bottom: 48, left: 0, right: 400 })
-    foldRoot.append(makeDivider("e1", -28, -4), foldRow)
-    const foldCtx = { items: foldItems, newDividerBefore: "e1", visible: true, dataState: "ready" as const, viewportInsetEnd: 0 }
-    expect(computeNewDividerVisibility(foldRoot, foldCtx)).toBe("visible")
-    mockRect(foldRow, { top: -48, bottom: 0, left: 0, right: 400 })
-    expect(computeNewDividerVisibility(foldRoot, foldCtx)).toBe("above")
+    root.appendChild(msg)
+    mockRect(msg, { top: 20, bottom: 100 })
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true)).toBe("visible")
+    mockRect(msg, { top: -80, bottom: 2 })
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true)).toBe("visible")
+    mockRect(msg, { top: -80, bottom: 0 })
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true)).toBe("above")
+    mockRect(msg, { top: 260, bottom: 340 })
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true)).toBe("below")
+    mockRect(msg, { top: 258, bottom: 340 })
+    expect(computeTrackedMessageVisibility(root, items, "m11", 40, true)).toBe("visible")
   })
 
   it("computes messageContentBounds from a single rect read without getComputedStyle and counts messages below without slicing", () => {
@@ -510,7 +437,7 @@ describe("use-conversation-scroll-geometry", () => {
       viewportInsetEnd: 0,
       dataState: "ready" as const,
       hasMoreNewer: false,
-      newDividerBefore: undefined,
+      trackedMessageId: null,
     }
     const baseGeo = { clientHeight: 400, clientWidth: 600, scrollHeight: 1600, scrollTop: 400, tailPaddingEnd: 16 }
     // Anchor at index 1 (start = 420, default padTop = 8, scrollTop = 400 -> viewportOffset = 28).

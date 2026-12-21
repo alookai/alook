@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
   findMessageIndex,
-  findMountScrollTargetIndex,
   measureMessageRow,
 } from "./use-conversation-scroll"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
@@ -37,18 +36,16 @@ describe("measureMessageRow", () => {
   })
 })
 
-describe("findMountScrollTargetIndex and findMessageIndex", () => {
-  it("prefers the new divider above the target message and falls back to the message row", () => {
+describe("findMessageIndex", () => {
+  it("resolves message indices while skipping non-message rows", () => {
     const items: FlatItem[] = [
       { kind: "leading", key: "rail:leading" },
       message("m1"),
       { kind: "divider", key: "new:m2", messageId: "m2", newDivider: true },
       message("m2"),
     ]
-    expect(findMountScrollTargetIndex(items, "m2")).toBe(2)
+    expect(findMessageIndex(items, "m1")).toBe(1)
     expect(findMessageIndex(items, "m2")).toBe(3)
-    expect(findMountScrollTargetIndex(items, "m1")).toBe(1)
-    expect(findMountScrollTargetIndex(items, "missing")).toBeNull()
     expect(findMessageIndex(items, "missing")).toBeNull()
   })
 })

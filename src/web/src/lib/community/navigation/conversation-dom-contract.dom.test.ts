@@ -9,7 +9,6 @@ import {
   findLastIndexedRowAbove,
   findMessageRowsContainer,
   queryMessageBodyById,
-  queryNewDivider,
   queryRowByKey,
   rowMessageBody,
 } from "./conversation-dom-contract"
@@ -27,7 +26,7 @@ describe("conversation DOM contract helpers", () => {
     expect(escapeAttrValue('msg:"a"\\b\nc')).toBe('msg:\\"a\\"\\\\b\\\nc')
   })
 
-  it("queries message bodies, row keys, and new dividers with safe escaping and fallback", () => {
+  it("queries message bodies and row keys with safe escaping and fallback", () => {
     const root = document.createElement("div")
     const row = document.createElement("div")
     row.dataset.messageRowKey = 'msg:"quoted"'
@@ -35,17 +34,10 @@ describe("conversation DOM contract helpers", () => {
     body.setAttribute(MESSAGE_ID_ATTR, 'm:"1"\\x')
     row.append(body)
 
-    const dividerRow = document.createElement("div")
-    dividerRow.dataset.messageDividerFor = 'm:"1"\\x'
-    const divider = document.createElement("div")
-    divider.setAttribute("data-new-divider", "")
-    dividerRow.append(divider)
-
-    root.append(row, dividerRow)
+    root.append(row)
 
     expect(queryMessageBodyById(root, 'm:"1"\\x')).toBe(body)
     expect(queryRowByKey(root, 'msg:"quoted"')).toBe(row)
-    expect(queryNewDivider(root, 'm:"1"\\x')).toBe(divider)
 
     const queryAllOnlyRoot = {
       querySelectorAll: () => [body] as unknown as NodeListOf<HTMLElement>,

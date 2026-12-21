@@ -213,7 +213,7 @@ export const tid = {
   settingsChannelNotifSelect: (id: string) => `community-settings-channel-notif-${id}`,
   settingsChannelNotifOption: (id: string, value: string) => `community-settings-channel-notif-${id}-${value}`,
   newDivider: "community-new-divider",
-  scrollToNew: "community-scroll-to-new",
+  scrollToMyLastMessage: "community-scroll-to-my-last-message",
   typingIndicator: "community-typing-indicator",
   channelRowFollowingBots: (channelId: string) => `community-channel-row-following-bots-${channelId}`,
   dmBlockedNotice: "community-dm-blocked-notice",

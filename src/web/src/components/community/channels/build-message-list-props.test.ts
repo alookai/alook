@@ -22,10 +22,7 @@ function makeFeed() {
     retryInitialLoad: vi.fn(),
     newDividerBefore: "msg-1",
     newBoundary: { afterSeq: 0, target: { id: "msg-1", seq: 1 } },
-    latestSeq: 1,
-    retiredNewTargetId: null,
-    loadNewTarget: vi.fn(),
-    readNewBoundary: vi.fn(),
+    retiredNewTargetId: undefined,
     setScrollRootEl: vi.fn(),
     initialDisplayReady: true,
     preserveInitialPresentation: true,
@@ -66,8 +63,8 @@ describe("buildMessageListProps", () => {
     expect(result.messages).toBe(feed.messages)
     expect(result.loading).toBe(false)
     expect(result.onRetryInitialLoad).toBe(feed.retryInitialLoad)
-    expect(result.onLoadNewTarget).toBe(feed.loadNewTarget)
-    expect(result.onReadNewBoundary).toBe(feed.readNewBoundary)
+    expect(result.newDividerBefore).toBe(feed.newDividerBefore)
+    expect(result.newBoundary).toBe(feed.newBoundary)
     expect(result.onScrollRoot).toBe(feed.setScrollRootEl)
     expect(result.initialScrollReady).toBe(true)
     expect(result.preserveInitialPresentation).toBe(true)

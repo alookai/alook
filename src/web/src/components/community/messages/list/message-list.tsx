@@ -8,6 +8,8 @@ import { isConversationAccessError } from "@/lib/community/navigation/conversati
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useBreakpoint } from "@/hooks/use-mobile"
+import { useMessageTimeline } from "@/hooks/community/use-message-timeline"
 import {
   MessageSelectionQuoteHostContext,
   useMessageSelectionQuote,
@@ -280,6 +282,26 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     onQuote: props.onQuote,
   })
   const reducedMotion = useReducedMotion()
+  const breakpoint = useBreakpoint()
+  const timelineEnabled = breakpoint === "desktop" && !resolvedProps.embedded
+  const timelineReady = !controller.selectMode
+    && !controller.isLoading
+    && !controller.initialPosition.showSkeleton
+    && !(resolvedProps.messages.length === 0 && resolvedProps.initialLoadError)
+  const timeline = useMessageTimeline({
+    messages: visibleMessages,
+    items: controller.items,
+    viewerUserId: props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined,
+    resolveUserName,
+    scrollRef: controller.scrollRef,
+    virtualizerBridge: virtualizerBridgeProxy,
+    capsuleHeight,
+    scopeKey: controller.scopeKey,
+    enabled: timelineEnabled,
+    ready: timelineReady,
+    defaultWide: !resolvedProps.secondary,
+    onJump: controller.jumpTo,
+  })
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion
   const notifyArrivalRowMounted = useMessageArrivalMotion(controller.items, controller.scrollRef, {
     active: motionActive,
@@ -296,21 +318,23 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     resolvedProps.positioningActive !== false,
     firstMessageKeyOf(controller.items),
   ) ?? null
-  return renderMessageListView(resolvedProps, controller, () => (
-    <MessageUpdateMotionContext.Provider value={motionActive}>
-      <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
-        <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
-          <VirtualizedMessageRows
-            controller={controller}
-            resolvedProps={resolvedProps}
-            bridgeProxy={virtualizerBridgeProxy}
-            activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
-            selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
-            transientPinKey={prependPinKey}
-            onRowMounted={notifyArrivalRowMounted}
-          />
-        </MessageOverlayHostProvider>
-      </MessageSelectionQuoteHostContext.Provider>
-    </MessageUpdateMotionContext.Provider>
-  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton)
+  return (
+    <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
+      {renderMessageListView(resolvedProps, controller, () => (
+        <MessageUpdateMotionContext.Provider value={motionActive}>
+          <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+            <VirtualizedMessageRows
+              controller={controller}
+              resolvedProps={resolvedProps}
+              bridgeProxy={virtualizerBridgeProxy}
+              activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
+              selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
+              transientPinKey={prependPinKey}
+              onRowMounted={notifyArrivalRowMounted}
+            />
+          </MessageSelectionQuoteHostContext.Provider>
+        </MessageUpdateMotionContext.Provider>
+      ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, timeline)}
+    </MessageOverlayHostProvider>
+  )
 }

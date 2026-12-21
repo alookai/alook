@@ -71,8 +71,8 @@ it.each(["text", "dm"] as const)("reveals the qualified $0 history cache while o
       initialScrollReady={feed.initialDisplayReady} preserveInitialPresentation={feed.preserveInitialPresentation} positionScope={feed.positionScope} positionEntry={feed.positionEntry}
       positionDataState={feed.positionDataState} targetPositionDataState={feed.targetPositionDataState} messageWindow={feed.messageWindow}
       messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage}
-      newBoundary={newBoundary} latestSeq={feed.latestSeq} retiredNewTargetId={feed.retiredNewTargetId}
-        onLoadNewTarget={feed.loadNewTarget} onReadNewBoundary={feed.readNewBoundary} hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer}
+      newBoundary={newBoundary} retiredNewTargetId={feed.retiredNewTargetId}
+      hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer}
       onUserTakeover={feed.onUserTakeover} onRetryInitialLoad={feed.retryInitialLoad} retryingInitialLoad={feed.retryingInitialLoad} onOpenThread={() => {}} />
       <ConversationFooterShell><textarea aria-label="Draft" /></ConversationFooterShell>
     </div></ConversationFooterSlotProvider>
@@ -142,8 +142,7 @@ it.each((["text", "dm"] as const).flatMap(kind => (["unchanged", "new messages",
       positionScope={feed.positionScope} positionEntry={feed.positionEntry} positionDataState={feed.positionDataState}
       targetPositionDataState={feed.targetPositionDataState} messageWindow={feed.messageWindow}
       messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage}
-      newBoundary={feed.newBoundary} latestSeq={feed.latestSeq} retiredNewTargetId={feed.retiredNewTargetId}
-      onLoadNewTarget={feed.loadNewTarget} onReadNewBoundary={feed.readNewBoundary}
+      newBoundary={feed.newBoundary} retiredNewTargetId={feed.retiredNewTargetId}
       hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer}
       isFetchingNewer={feed.isFetchingNewer}
       onJumpToPresent={feed.jumpToPresent} presentVersion={feed.presentVersion} presentRequest={feed.presentRequest}
@@ -367,8 +366,8 @@ it.each(kinds.flatMap(kind => [
         initialScrollReady={feed.initialDisplayReady} preserveInitialPresentation={feed.preserveInitialPresentation} positionScope={feed.positionScope} positionEntry={feed.positionEntry}
         positionDataState={feed.positionDataState} targetPositionDataState={feed.targetPositionDataState} messageWindow={feed.messageWindow}
       messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage}
-        newBoundary={newBoundary} latestSeq={feed.latestSeq} retiredNewTargetId={feed.retiredNewTargetId}
-        onLoadNewTarget={feed.loadNewTarget} onReadNewBoundary={feed.readNewBoundary} hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer}
+        newBoundary={newBoundary} retiredNewTargetId={feed.retiredNewTargetId}
+        hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer}
         onUserTakeover={feed.onUserTakeover} onRetryInitialLoad={feed.retryInitialLoad} retryingInitialLoad={feed.retryingInitialLoad} onOpenThread={() => {}} />
         <ConversationFooterShell><div>composer</div></ConversationFooterShell>
       </div></ConversationFooterSlotProvider>
@@ -441,7 +440,7 @@ it.each(kinds.flatMap(kind => [
         expect(feed.messages.map(row => row.id)).toEqual(rows.map(row => row.id))
         expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBeLessThanOrEqual(1)
         expect(feed.newBoundary?.target?.id).toBe("m61")
-        expect(view.getByRole("button", { name: "Jump to New" })).toBeVisible()
+        expect(view.queryByRole("button", { name: "Jump to New" })).toBeNull()
       }
       if (repairFailure) {
         expect(root).toHaveAttribute("data-pagination-enabled", "false")
@@ -505,8 +504,8 @@ it.each(kinds.flatMap(kind => (["success", "offline", "timeout"] as const).map(r
         initialScrollReady={feed.initialDisplayReady} preserveInitialPresentation={feed.preserveInitialPresentation} positionScope={feed.positionScope} positionEntry={feed.positionEntry}
         positionDataState={feed.positionDataState} targetPositionDataState={feed.targetPositionDataState} messageWindow={feed.messageWindow}
       messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage}
-        newBoundary={newBoundary} latestSeq={feed.latestSeq} retiredNewTargetId={feed.retiredNewTargetId}
-        onLoadNewTarget={feed.loadNewTarget} onReadNewBoundary={feed.readNewBoundary} scrollToMessageId="m60" hasMoreNewer={feed.hasMoreNewer}
+        newBoundary={newBoundary} retiredNewTargetId={feed.retiredNewTargetId}
+        scrollToMessageId="m60" hasMoreNewer={feed.hasMoreNewer}
         onRetryInitialLoad={feed.retryInitialLoad} retryingInitialLoad={feed.retryingInitialLoad} onOpenThread={() => {}} />
     }
     const view = render(<CommunityTestProvider {...owner}><Probe /></CommunityTestProvider>)

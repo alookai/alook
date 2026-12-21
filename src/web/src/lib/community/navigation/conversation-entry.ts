@@ -261,24 +261,6 @@ export function findConversationDisplayWindow(client: QueryClient, target: Conve
   return conversationDisplayWindows(client, target, scope)?.[0]
 }
 
-export function findCachedMessageWindowContaining(
-  client: QueryClient,
-  target: ConversationEntryTarget,
-  scope: ConversationWindowScope,
-  messageId: string,
-): { window: ConversationDisplayWindow; data: MessageWindowData } | undefined {
-  const windows = conversationDisplayWindows(client, target, scope)
-  if (!windows) return
-  for (const window of windows) {
-    if (!messageWindowIdentity(window.key)) continue
-    const data = client.getQueryData<MessageWindowData>(window.key)
-    if (data?.pages.some(page => page.messages.some(message => message.id === messageId))) {
-      return { window, data }
-    }
-  }
-  return undefined
-}
-
 export type LocalConversationNewBoundary = {
   boundary: CommunityConversationEntryRead["newBoundary"]
   latestSeq: number

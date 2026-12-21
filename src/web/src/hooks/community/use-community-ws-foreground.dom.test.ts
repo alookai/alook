@@ -170,16 +170,10 @@ describe("community foreground message reconciliation", () => {
       await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
       await vi.waitFor(() => expect(feed.result.current.messages.map(row => row.id)).toEqual(["m1", "m2"]))
       const foreground = sample("foreground-window-published")
-      let newRead!: Awaited<ReturnType<typeof feed.result.current.readNewBoundary>>
-      await act(async () => { newRead = await feed.result.current.readNewBoundary(1) })
-      const newLoad = feed.result.current.loadNewTarget("m2")
-      sample("after-public-new-read-and-load")
-      console.info("entry-foreground317-public " + JSON.stringify({ newRead: newRead ?? null, newLoadAccepted: newLoad.accepted }))
       expect(foreground.windowIds).toEqual(["m1", "m2"])
       expect(foreground.entryCanRead).toBe(true)
       expect(feed.result.current.targetLoadError).toBeNull()
-      expect(newRead).toEqual({ boundary: fresh.newBoundary, latestSeq: 2 })
-      expect(newLoad.accepted).toBe(true)
+      expect(feed.result.current.newBoundary).toEqual(fresh.newBoundary)
     } finally {
       console.info("entry-foreground317-observations " + JSON.stringify({ requests, samples }))
     }
@@ -195,8 +189,6 @@ describe("community foreground message reconciliation", () => {
     expect(feed.result.current.positionDataState).toBe("ready")
     expect(feed.result.current.targetLoadError).toBeInstanceOf(ConversationReadTimeoutError)
     expect(feed.result.current.newBoundary).toBeUndefined()
-    expect(await feed.result.current.readNewBoundary(1)).toBeUndefined()
-    expect(feed.result.current.loadNewTarget("m2").accepted).toBe(false)
     expect(entries).toHaveLength(2)
     expect(entries[1]!.path).toBe(entries[0]!.path)
   })

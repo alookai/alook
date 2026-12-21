@@ -4141,8 +4141,8 @@
           "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
         },
         {
-          "story": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
-          "region": "Deterministic ComposerAccessoryRail with Jump to New semantic pill and scroll control"
+          "story": "web-business-composer-accessory-rail--my-last-message-and-scroll-controls",
+          "region": "Deterministic ComposerAccessoryRail with Jump to my last message pill and scroll control"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4487,6 +4487,31 @@
         {
           "story": "web-business-conversation-surfaces--text-channel",
           "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/list/message-timeline-rail.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageTimelineRail",
+        "TimelineParticipantAvatar",
+        "TimelinePreviewCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-timeline-navigation--desktop-channel",
+          "region": "Desktop channel timeline navigation rail with hover preview card and participant stack"
+        },
+        {
+          "story": "web-business-timeline-navigation--desktop-channel-dark",
+          "region": "Desktop dark channel timeline navigation rail and Technostalgia hover preview card"
+        },
+        {
+          "story": "web-business-timeline-navigation--split-and-narrow",
+          "region": "Split-pane width threshold check (620px active vs 460px auto-hidden)"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -12413,9 +12438,21 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
-      "id": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
+      "id": "web-business-composer-accessory-rail--my-last-message-and-scroll-controls",
       "title": "Web/Business/Composer accessory rail",
-      "name": "New Jump And Scroll Controls",
+      "name": "My Last Message And Scroll Controls",
+      "source": "src/storybook/stories/business/composer-accessory-rail.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-accessory-rail--my-last-message-below",
+      "title": "Web/Business/Composer accessory rail",
+      "name": "My Last Message Below",
+      "source": "src/storybook/stories/business/composer-accessory-rail.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-accessory-rail--live-conversation-jump-to-my-last-message",
+      "title": "Web/Business/Composer accessory rail",
+      "name": "Live Conversation Jump To My Last Message",
       "source": "src/storybook/stories/business/composer-accessory-rail.stories.tsx"
     },
     {
@@ -14061,6 +14098,24 @@
       "title": "Web/Business/Threads and panels",
       "name": "Post Tags",
       "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--desktop-channel",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Desktop Channel",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--desktop-channel-dark",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Desktop Channel Dark",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--split-and-narrow",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Split And Narrow",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

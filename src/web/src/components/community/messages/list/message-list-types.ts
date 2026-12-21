@@ -21,10 +21,7 @@ export type MessageListProps = {
   pinnedIds?: Set<string>
   newDividerBefore?: string
   newBoundary?: CommunityConversationEntryRead["newBoundary"]
-  latestSeq?: number
   retiredNewTargetId?: string
-  onLoadNewTarget?: (id: string) => MessageRequest
-  onReadNewBoundary?: (afterSeq: number) => Promise<{ boundary: CommunityConversationEntryRead["newBoundary"]; latestSeq: number } | undefined>
   typingUsers?: string[]
   typingScope?: string
   composerAccessoryEnd?: ReactNode
