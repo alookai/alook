@@ -526,6 +526,7 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
   const readDraft = (target: Page) => target.evaluate(key => localStorage.getItem(key), gate.draftKey)
   await expect.poll(() => readDraft(page)).toContain("leftover draft across deploy")
   await page.goto(gate.channelUrl(1))
+  await expect(composerEditable(page)).toBeVisible({ timeout: 15_000 })
   const draft = await readDraft(page)
   const cold = await context.newPage()
   await cold.goto("about:blank")
@@ -535,18 +536,20 @@ test("@update-gate warm open stays 0ms Cache-First, and hidden plus cold N tabs 
   const isAutoReloadRaceError = (error: unknown) => /Execution context was destroyed|Cannot find context|Real update requires an existing active root registration/i.test(String(error))
   await updateRoot(page).catch(error => { if (!isAutoReloadRaceError(error)) throw error })
   const settledWorkerBuild = () => page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.getRegistration()
+    const registration = await navigator.serviceWorker.getRegistration("/")
     const active = registration?.active
-    if (!active || active.state !== "activated" || registration.installing || registration.waiting) return null
+    if (!active || active.state !== "activated" || registration.installing || registration.waiting) {
+      return `pending:active=${active?.state ?? "none"},installing=${registration?.installing?.state ?? "none"},waiting=${registration?.waiting?.state ?? "none"}`
+    }
     const channel = new MessageChannel()
     return new Promise<string | null>(resolve => {
-      setTimeout(() => resolve(null), 1_000)
+      setTimeout(() => resolve("timeout:worker-version"), 1_000)
       channel.port1.onmessage = event => resolve(event.data?.buildId ?? null)
       active.postMessage({ type: "alook:worker-version" }, [channel.port2])
     })
   }).catch(error => {
     if (!isAutoReloadRaceError(error)) throw error
-    return null
+    return "race:reloading"
   })
   await expect.poll(settledWorkerBuild, { timeout: 15_000 }).toBe(gate.to.mainBuildId)
 

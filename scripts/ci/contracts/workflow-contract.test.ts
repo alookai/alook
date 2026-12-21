@@ -1002,6 +1002,8 @@ describe("CI dependency setup", () => {
     expect(desktopBundles).toContain("build-update-qa-releases.ts")
     expect(desktopBundles).toContain("--web-only")
     expect(desktopBundles).toContain("--prev-out .ci/prev-release-web")
+    expect(desktopBundles).toContain(`printf 'artifact_name=desktop-web-bundles-%s\\n' "\${{ github.run_id }}"`)
+    expect(desktopBundles).toContain("overwrite: true")
     expect(desktopBundles).toContain("retention-days: 1")
     expect(desktopBundles).not.toContain("actions/cache/save")
     expect(desktopBundles).not.toContain("cache: pnpm")

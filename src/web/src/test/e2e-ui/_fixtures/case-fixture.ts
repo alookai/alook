@@ -376,7 +376,7 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
               }
               if (session.cookie === originalSessions.get(key)) throw new Error("Additional-session cleanup must not retire the original resource session")
               const signal = () => {
-                const remaining = caseCleanupGuard - Date.now()
+                const remaining = caseResources.deadline - Date.now()
                 if (remaining <= 0) throw new Error("Additional case session retirement exceeded its original deadline")
                 return AbortSignal.timeout(remaining)
               }

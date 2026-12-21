@@ -66,6 +66,7 @@ export function ServiceWorkerRegistration() {
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const lastSwUpdateAtRef = useRef(Number.NEGATIVE_INFINITY)
   const didInitialCheckRef = useRef(false)
+  const pendingForceRegisterRef = useRef(false)
   const isBusinessRoute = pathname !== null ? isBusinessDocumentPath(pathname) : isCurrentBusinessDocument()
   const overlayVisible = phase !== "current"
     && isCurrentBusinessDocument()
@@ -75,7 +76,7 @@ export function ServiceWorkerRegistration() {
   useBusinessRouteEntryCheck(pathname)
 
   useEffect(() => {
-    const arrivedFromUpgrade = rememberBusinessUpdateAttempt()
+    if (rememberBusinessUpdateAttempt()) pendingForceRegisterRef.current = true
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
     let registrationPromise: Promise<void> | null = null
@@ -93,8 +94,9 @@ export function ServiceWorkerRegistration() {
       if (disposed || registrationPromise) return
       const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
+      const shouldForceRegister = forceRegister || pendingForceRegisterRef.current
       const pending = (async () => {
-        if (!forceRegister && typeof container.getRegistration === "function") {
+        if (!shouldForceRegister && typeof container.getRegistration === "function") {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
           if (disposed) return
           if (existing) {
@@ -115,6 +117,7 @@ export function ServiceWorkerRegistration() {
           }
         }
         if (disposed) return
+        pendingForceRegisterRef.current = false
         lastSwUpdateAtRef.current = Date.now()
         await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       })()
@@ -123,9 +126,9 @@ export function ServiceWorkerRegistration() {
       registrationPromise = pending
     }
 
-    const check = (force = false, forceRegister = false) => {
+    const check = (force = false) => {
       if (disposed) return
-      ensureRegistered(forceRegister)
+      ensureRegistered()
       if (isBusinessRoute && document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
         void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals?.scheduleUnfocusedUpdate() })
       }
@@ -197,11 +200,11 @@ export function ServiceWorkerRegistration() {
       onWindowLoad = () => {
         if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
         onWindowLoad = undefined
-        check(true, arrivedFromUpgrade)
+        check(true)
       }
       window.addEventListener("load", onWindowLoad, { once: true })
     } else {
-      check(isInitialMount, arrivedFromUpgrade)
+      check(isInitialMount)
     }
 
     return () => {

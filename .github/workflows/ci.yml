@@ -1223,7 +1223,7 @@ jobs:
       - name: Record bundle artifact identity
         id: artifact_identity
         run: |
-          printf 'artifact_name=desktop-web-bundles-%s-%s\n' "${{ github.run_id }}" "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+          printf 'artifact_name=desktop-web-bundles-%s\n' "${{ github.run_id }}" >> "$GITHUB_OUTPUT"
           printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -1312,6 +1312,7 @@ jobs:
           name: ${{ steps.artifact_identity.outputs.artifact_name }}
           path: ${{ runner.temp }}/desktop-web-bundles.tar.gz
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   desktop-rust-linux:

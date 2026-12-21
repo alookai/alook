@@ -96,6 +96,18 @@ type WebBundleEntry = {
   schemaVersion?: number
 }
 
+function materializeOverlayRelease(
+  repo: string,
+  target: string,
+  srcOut: string,
+  git: { head: string; tree: string },
+  meta: { tag?: string } = {},
+) {
+  overlayRelease(repo, target, "", SKIP_WEB_OUT)
+  copyWebOut(srcOut, resolve(target, "src/web/out"))
+  return describeRelease(target, git, meta)
+}
+
 export function materializeFromWebBundles(
   repo: string,
   bundlesDir: string,
@@ -128,9 +140,7 @@ export function materializeFromWebBundles(
       throw new Error(`Bundle ${name} sw.js sha256 mismatch: expected ${entry.swSha256}, got ${swHash}`)
     }
     const target = resolve(out, name)
-    overlayRelease(repo, target, "", SKIP_WEB_OUT)
-    copyWebOut(srcOut, resolve(target, "src/web/out"))
-    return describeRelease(target, { head: entry.head, tree: entry.tree }, entry.tag ? { tag: entry.tag } : {})
+    return materializeOverlayRelease(repo, target, srcOut, { head: entry.head, tree: entry.tree }, entry.tag ? { tag: entry.tag } : {})
   }
 
   const manifest = {
@@ -235,9 +245,7 @@ function main() {
       copyWebOut(srcOut, targetDir)
       return describeWebOnlyRelease(targetDir, "PrevRelease/out", prevIdentity, { tag: prevTag })
     }
-    overlayRelease(repo, prevOut, "", SKIP_WEB_OUT)
-    copyWebOut(srcOut, resolve(prevOut, "src/web/out"))
-    return describeRelease(prevOut, prevIdentity, { tag: prevTag })
+    return materializeOverlayRelease(repo, prevOut, srcOut, prevIdentity, { tag: prevTag })
   }
   let prevRelease: ReturnType<typeof finalizePrevRelease>
 

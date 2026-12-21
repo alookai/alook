@@ -79,6 +79,29 @@ describe("verify-release-upgrade-gate", () => {
     expect(harness.logs.join("\n")).toContain("Release upgrade gate PASSED")
   })
 
+  it("fails closed when only one update-gate shard passed or only the legacy unsharded check name exists", () => {
+    const missingWebkit = makeAllPassingRuns().filter((run) => run.name !== "Update N to N+1 dual-build gate (webkit)")
+    const missingWebkitResult = evaluateCheckRuns(missingWebkit, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(missingWebkitResult.outcome).toBe("missing")
+    expect(missingWebkitResult.missing.map((item) => item.name)).toEqual(["Update N to N+1 dual-build gate (webkit)"])
+
+    const missingChromium = makeAllPassingRuns().filter((run) => run.name !== "Update N to N+1 dual-build gate (chromium)")
+    const missingChromiumResult = evaluateCheckRuns(missingChromium, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(missingChromiumResult.outcome).toBe("missing")
+    expect(missingChromiumResult.missing.map((item) => item.name)).toEqual(["Update N to N+1 dual-build gate (chromium)"])
+
+    const legacyUnsharded = [
+      ...makeAllPassingRuns().filter((run) => !run.name.startsWith("Update N to N+1 dual-build gate (")),
+      ghRun({ id: 900, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "success" }),
+    ]
+    const legacyResult = evaluateCheckRuns(legacyUnsharded, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(legacyResult.outcome).toBe("missing")
+    expect(legacyResult.missing.map((item) => item.name)).toEqual([
+      "Update N to N+1 dual-build gate (chromium)",
+      "Update N to N+1 dual-build gate (webkit)",
+    ])
+  })
+
   it("fails closed immediately when any required check is skipped", async () => {
     for (const skippedName of REQUIRED_RELEASE_UPGRADE_CHECKS) {
       const harness = createClockHarness()
