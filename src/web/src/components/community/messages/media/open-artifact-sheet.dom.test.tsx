@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
+import { resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
 import {
@@ -44,6 +45,7 @@ describe("OpenArtifactSheet", () => {
   })
 
   afterEach(() => {
+    resetAnalyticsFoundationForTests()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
