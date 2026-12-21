@@ -37,6 +37,76 @@ describe("ComputerDriver conformance", () => {
     expect(allowed.effect).toBe("confirmed");
     expect(allowed.committed).toBeUndefined();
     expect(provider.calls.some((c) => c.method === "action:hotkey")).toBe(true);
+
+    // Order-independent reversed/malformed combos are caught & canonicalized before provider
+    await expect(driver.hotkey({ app: "Notes", key: "Q+Cmd" })).rejects.toMatchObject({ code: "system_shortcut_blocked" });
+    await expect(driver.hotkey({ app: "Notes", key: "+Cmd+Q" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await driver.hotkey({ app: "Notes", key: "C+Cmd" });
+    const lastHotkey = provider.calls.filter((c) => c.method === "action:hotkey").at(-1);
+    expect(lastHotkey?.params).toMatchObject({ key: "meta+c" });
+  });
+
+  it("blocks launchApp before calling provider and blocks listWindows on PIDs resolving to blocked apps", async () => {
+    const provider = createFakeComputerProvider({
+      apps: [
+        { id: "app-notes", name: "Notes", pid: 4201, bundleId: "com.example.notes" },
+        { id: "app-pw", name: "Passwords", pid: 9999, bundleId: "com.apple.Passwords" },
+      ],
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    await expect(driver.launchApp({ app: "1Password" })).rejects.toMatchObject({ code: "app_blocked" });
+    expect(provider.calls).toHaveLength(0);
+
+    await expect(driver.listWindows({ app: "pid:9999" })).rejects.toMatchObject({ code: "app_blocked" });
+    expect(provider.calls.some((c) => c.method === "listWindows")).toBe(false);
+  });
+
+  it("does not corrupt full-window baseline on subtree observe or erase captureId on noScreenshot", async () => {
+    let seq = 0;
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: (params) => {
+          seq += 1;
+          if (params.elementIndex !== undefined) {
+            return makeSnapshot(`sub-${seq}`, '0 Button "SubOnly"');
+          }
+          return makeSnapshot(`snap-${seq}`, '0 Window "Notes"\n\t1 Button "Save"', {
+            screenshot: params.noScreenshot ? undefined : { path: `/tmp/shot-${seq}.png`, format: "png" },
+          });
+        },
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    // First observation with noScreenshot must NOT produce a valid captureId
+    const noShotFirst = await driver.observe({ app: "Notes", noScreenshot: true });
+    await expect(
+      driver.click({ app: "Notes", x: 5, y: 5, captureId: noShotFirst.id }),
+    ).rejects.toMatchObject({ code: "window_stale" });
+
+    // Full observation with screenshot records both snapshotId and captureId
+    const full = await driver.observe({ app: "Notes" });
+    expect(full.screenshot?.captureId).toBe(full.id);
+
+    // Subtree observe(elementIndex) must NOT overwrite full-window baseline or invalidate full.id token
+    const sub = await driver.observe({ app: "Notes", elementIndex: 1 });
+    expect(sub.treeText).toBe('0 Button "SubOnly"');
+    const clickAfterSub = await driver.click({ app: "Notes", elementToken: formatElementToken(full.id, 1) });
+    expect(clickAfterSub.effect).toBe("confirmed");
+
+    // Subsequent noScreenshot observe must preserve prior valid captureId
+    await driver.observe({ app: "Notes", noScreenshot: true });
+    const coordClick = await driver.click({ app: "Notes", x: 10, y: 10, captureId: clickAfterSub.snapshot.id });
+    expect(coordClick.effect).toBe("confirmed");
+  });
+
+  it("rejects invalid screenshotScale, screenshotMaxEdge, scroll amount, and click button", async () => {
+    const driver = createComputerDriverWithProvider(createFakeComputerProvider());
+    await expect(driver.observe({ app: "Notes", screenshotScale: 0 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.observe({ app: "Notes", screenshotMaxEdge: 0 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.scroll({ app: "Notes", direction: "down", amount: 0 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.click({ app: "Notes", x: 1, y: 2, button: "bogus" as "left" })).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("blocks resolved credential manager and security prompt metadata returned by provider", async () => {
@@ -254,8 +324,8 @@ describe("ComputerDriver conformance", () => {
     expect(provider.disposed).toBe(true);
   });
 
-  it("creates stub builtin driver cleanly for explicit platform options", async () => {
-    const driver = createComputerDriver({ platform: "linux" });
+  it("creates builtin driver cleanly for explicit platform options", async () => {
+    const driver = createComputerDriver({ platform: "linux", helperPaths: { linux: "/nonexistent/runtime.py" } });
     expect(driver.platform).toBe("linux");
     const status = await driver.status();
     expect(status.available).toBe(false);

@@ -179,11 +179,12 @@ export class ComputerTreeBaselines {
     const previous = existing && nowMs - existing.updatedAt <= ttlMs ? existing.treeText : undefined;
 
     this.entries.delete(windowKey);
+    const preservedCaptureId = options.captureId ?? (existing && nowMs - existing.updatedAt <= ttlMs ? existing.captureId : undefined);
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,
       ...(options.snapshotId !== undefined ? { snapshotId: options.snapshotId } : {}),
-      ...(options.captureId !== undefined ? { captureId: options.captureId } : {}),
+      ...(preservedCaptureId !== undefined ? { captureId: preservedCaptureId } : {}),
     });
     while (this.entries.size > maxWindows) {
       const oldestKey = this.entries.keys().next().value;

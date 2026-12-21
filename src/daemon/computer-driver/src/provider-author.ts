@@ -1,17 +1,20 @@
 export const PROVIDER_AUTHOR_CONTRACT_VERSION = 1 as const;
 
-export * from "./public-contract.js";
+export * from "./contract.js";
 export { createComputerDriverWithProvider } from "./driver.js";
 export type { CreateComputerDriverWithProviderOptions } from "./driver.js";
 export type { ComputerProvider, ComputerProviderActionMap, ComputerProviderOptions } from "./providers/types.js";
-export { createStubComputerProvider, emptyCapabilities } from "./providers/stub.js";
-export type { StubProviderConfig } from "./providers/stub.js";
+export {
+  createNdjsonComputerProvider, createScriptedNdjsonProvider, makeCapabilities,
+} from "./providers/ndjson-provider.js";
+export type { HelperSpawnSpec, ScriptedNdjsonProviderConfig } from "./providers/ndjson-provider.js";
 export { createBuiltinComputerProvider, resolveHostPlatform } from "./providers/registry.js";
 export {
   createNdjsonProcessHost, DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_KILL_GRACE_MS,
   DEFAULT_MAX_BUFFER_BYTES, DEFAULT_REDACTED_ENV_PATTERNS, DEFAULT_REQUEST_TIMEOUT_MS,
-  defaultCacheDir, getNativeAssetCandidates, isValidExternalPid, NdjsonProcessHost,
-  resolveNativeAssetPath, resolvePrebuiltHelperPath, sanitizeChildEnv,
+  defaultCacheDir, ensureOwnedPrivateDir, getNativeAssetCandidates, isValidExternalPid,
+  NdjsonProcessHost, resolveNativeAssetPath, resolvePrebuiltHelperPath,
+  sanitizeChildEnv, verifyOwnedRegularFile,
 } from "./host-process.js";
 export type {
   NdjsonCallOptions, NdjsonProcessHostOptions, ResolveNativeAssetOptions,

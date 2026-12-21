@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -160,7 +160,78 @@ describe("macOS provider helper resolution & protocol", () => {
     const first = resolveMacosHelperBinary({ cacheDir: join(dir, "cache") }, deps);
     const second = resolveMacosHelperBinary({ cacheDir: join(dir, "cache") }, deps);
     expect(first).toBe(second);
+    expect(first).toContain(`swift-${process.arch}-`);
     expect(compileCount).toBe(1);
+  });
+
+  it("rejects symlink cache binaries and re-materializes tampered prebuilt cache hits", () => {
+    const dir = makeTempDir("macos-helper-tamper-");
+    const prebuiltSrc = join(dir, "source-bin");
+    writeFileSync(prebuiltSrc, "#!/bin/sh\necho original\n", { mode: 0o644 });
+    const cacheDir = join(dir, "cache");
+    const noChmodExec = (p: string) => p !== prebuiltSrc && statSync(p).mode !== 0 && (statSync(p).mode & 0o111) !== 0;
+
+    // Force cached materialization by pointing prebuilt via a symlink (so in-place chmod is skipped)
+    const prebuiltLink = join(dir, "prebuilt-link");
+    symlinkSync(prebuiltSrc, prebuiltLink);
+    const materialized = resolveMacosHelperBinary(
+      { cacheDir },
+      { resolvePrebuilt: () => prebuiltLink, isExecutable: (p) => p !== prebuiltLink && noChmodExec(p) },
+    );
+    expect(readFileSync(materialized, "utf8")).toContain("original");
+
+    // Tamper with cached copy -> SHA-256 mismatch must trigger clean re-materialization
+    writeFileSync(materialized, "#!/bin/sh\necho tampered\n", { mode: 0o700 });
+    const repaired = resolveMacosHelperBinary(
+      { cacheDir },
+      { resolvePrebuilt: () => prebuiltLink, isExecutable: (p) => p !== prebuiltLink && noChmodExec(p) },
+    );
+    expect(readFileSync(repaired, "utf8")).toContain("original");
+
+    // Replace cached binary with symlink -> must refuse with helper_unavailable
+    rmSync(repaired);
+    symlinkSync(prebuiltSrc, repaired);
+    expect(() =>
+      resolveMacosHelperBinary(
+        { cacheDir },
+        { resolvePrebuilt: () => prebuiltLink, isExecutable: (p) => p !== prebuiltLink && noChmodExec(p) },
+      ),
+    ).toThrow(ComputerError);
+  });
+
+  it("strips committed: null on non-write actions via ndjson-provider", async () => {
+    const provider = createMacosComputerProvider(
+      { helperPaths: { macos: "/fake/bin" } },
+      {
+        isExecutable: () => true,
+        hostFactory: () => ({
+          isRunning: true,
+          pid: 9999,
+          async call() {
+            return {
+              ok: true,
+              result: {
+                action: "click",
+                effect: "confirmed",
+                delivery: "background",
+                committed: null,
+                snapshot: {
+                  id: "s1",
+                  app: { id: "a", name: "Notes", pid: 10 },
+                  window: { id: "w", index: 0, title: "T", appPid: 10 },
+                  treeText: '0 Window "T"',
+                  elementCount: 1,
+                },
+              },
+            } as never;
+          },
+          async dispose() {},
+        }) as unknown as NdjsonProcessHost,
+      },
+    );
+    const res = await provider.action("click", { app: "Notes", elementIndex: 0 });
+    expect("committed" in res).toBe(false);
+    await provider.dispose();
   });
 
   it("declares truthful capabilities, sets replayable flags, and maps helper errors cleanly", async () => {
@@ -264,7 +335,13 @@ describe.skipIf(!hasMacosSwiftc)("macOS live Swift helper integration", () => {
       await expect(provider.listWindows({ app: "SecurityAgent" })).rejects.toMatchObject({
         code: "security_prompt_blocked",
       });
+      await expect(provider.listWindows({ app: "CoreAuthUI" })).rejects.toMatchObject({
+        code: "security_prompt_blocked",
+      });
       await expect(provider.listWindows({ app: "1Password" })).rejects.toMatchObject({
+        code: "app_blocked",
+      });
+      await expect(provider.listWindows({ app: "Passwords" })).rejects.toMatchObject({
         code: "app_blocked",
       });
 

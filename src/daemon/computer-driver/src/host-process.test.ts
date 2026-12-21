@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ComputerError } from "./contract.js";
 import {
   createNdjsonProcessHost,
+  defaultCacheDir,
+  ensureOwnedPrivateDir,
   isValidExternalPid,
   resolveNativeAssetPath,
   resolvePrebuiltHelperPath,
@@ -67,7 +69,13 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
         SERVICE_API_KEY: "secret-4",
         NODE_OPTIONS: "--require /bad.js",
         LD_PRELOAD: "/bad.so",
+        LD_LIBRARY_PATH: "/bad/lib",
         DYLD_INSERT_LIBRARIES: "/bad.dylib",
+        DYLD_LIBRARY_PATH: "/bad/dyld",
+        DYLD_FRAMEWORK_PATH: "/bad/fw",
+        DYLD_FORCE_FLAT_NAMESPACE: "1",
+        PYTHONPATH: "/bad/py",
+        PYTHONSTARTUP: "/bad/start.py",
         npm_config_package: "pkg@1.0.0",
         EXTRA_PRIVATE: "should-strip",
       },
@@ -137,6 +145,7 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
       const initial = await host.call<{ op: string; value: string }, { pid: number }>({ op: "echo", value: "a" });
       await expect(host.call({ op: "crash" }, { replayable: false })).rejects.toMatchObject({
         code: "helper_unavailable",
+        details: { committed: "unproven" },
       });
       const recovered = await host.call<{ op: string; value: string }, { pid: number; count: number }>({ op: "echo", value: "b" });
       expect(recovered.pid).not.toBe(initial.pid);
@@ -161,5 +170,28 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
     } finally {
       await host.dispose();
     }
+  });
+
+  it("isolates defaultCacheDir by UID, rejects symlink cache dirs, and prevents orphan spawns after dispose()", async () => {
+    const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+    expect(defaultCacheDir()).toContain(`computer-driver-cache-${uid}`);
+
+    const dir = mkdtempSync(join(tmpdir(), "computer-driver-symlink-"));
+    tempDirs.push(dir);
+    const realTarget = join(dir, "real");
+    const linkPath = join(dir, "link");
+    mkdirSync(realTarget);
+    symlinkSync(realTarget, linkPath);
+    expect(() => ensureOwnedPrivateDir(linkPath)).toThrow(ComputerError);
+
+    const host = createFixtureHost({ requestTimeoutMs: 5_000 });
+    const first = host.call({ op: "delay", id: "slow", ms: 200 }, { replayable: false });
+    const queued = host.call({ op: "echo", value: "must-not-spawn" }, { replayable: false });
+    await host.dispose();
+    await expect(first).rejects.toMatchObject({ code: "helper_unavailable" });
+    await expect(queued).rejects.toMatchObject({ code: "helper_unavailable" });
+    expect(host.isRunning).toBe(false);
+    await expect(host.call({ op: "echo", value: "after-dispose" })).rejects.toMatchObject({ code: "helper_unavailable" });
+    expect(host.isRunning).toBe(false);
   });
 });

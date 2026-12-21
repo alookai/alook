@@ -20,6 +20,8 @@ describe("safety guards", () => {
       "universalAccessAuthWarn",
       "com.apple.universalAccessAuthWarn",
       "coreautha",
+      "CoreAuthUI",
+      "com.apple.LocalAuthentication.UIAgent",
       "CoreServicesUIAgent",
       "com.apple.CoreServicesUIAgent",
       "CoreLocationAgent",
@@ -32,6 +34,9 @@ describe("safety guards", () => {
       "polkit",
       "polkit-gnome-authentication-agent",
       "polkit-kde-authentication-agent",
+      "hyprpolkitagent",
+      "pinentry",
+      "ssh-askpass",
     ])("hard-blocks %s with security_prompt_blocked", (target) => {
       expect(isSecurityPromptApp(target)).toBe(true);
       try {
@@ -66,6 +71,15 @@ describe("safety guards", () => {
       "Proton Pass",
       "ch.proton.pass",
       "KeePassXC",
+      "Enpass",
+      "Keeper",
+      "Strongbox",
+      "RoboForm",
+      "Seahorse",
+      "KWallet",
+      "Passwords",
+      "Passwords.app",
+      "com.apple.Passwords",
       "Keychain Access",
       "com.apple.keychainaccess",
     ])("blocks %s", (target) => {
@@ -98,6 +112,10 @@ describe("safety guards", () => {
       ["Command+Q", "macos"],
       ["Shift+Cmd+Q", "macos"],
       ["Ctrl+Cmd+Q", "macos"],
+      ["Cmd+Opt+Shift+Q", "macos"],
+      ["Q+Cmd", "macos"],
+      ["F4+Alt", "windows"],
+      ["Ctrl+Alt+Shift+Del", "windows"],
       ["Opt+Cmd+Esc", "macos"],
       ["Option+Command+Escape", "macos"],
       ["Alt+F4", "windows"],
@@ -133,6 +151,17 @@ describe("safety guards", () => {
       expect(isBlockedSystemShortcut("Ctrl+Q", "macos")).toBe(false);
       expect(isBlockedSystemShortcut("CmdOrCtrl+Q", "windows")).toBe(false);
       expect(isBlockedSystemShortcut("Enter", "linux")).toBe(false);
+    });
+
+    it("rejects malformed empty-segment or duplicate-plus combos and allows literal + / Cmd++", () => {
+      for (const bad of ["+Cmd+Q", "Cmd++Q", "Cmd+", "++", "Cmd+A+B"]) {
+        expect(() => normalizeKeyCombo(bad, "macos")).toThrow(ComputerError);
+        expect(() => assertKeyComboAllowed(bad, { platform: "macos" })).toThrow(ComputerError);
+      }
+      expect(normalizeKeyCombo("+", "macos")).toBe("+");
+      expect(normalizeKeyCombo("Cmd++", "macos")).toBe("meta++");
+      expect(assertKeyComboAllowed("Cmd++", { platform: "macos" })).toBe("meta++");
+      expect(isBlockedSystemShortcut("Cmd+Shift+L", "macos")).toBe(false);
     });
 
     it("allows blocked shortcuts only when allowSystemShortcut is explicitly true", () => {

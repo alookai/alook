@@ -1,67 +1,31 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { ComputerError, type ComputerCapabilities, type ComputerEnv } from "../contract.js";
-import { resolveNativeAssetPath, type NdjsonProcessHost, type NdjsonProcessHostOptions } from "../host-process.js";
-import { createNdjsonComputerProvider, type HelperSpawnSpec } from "./ndjson-provider.js";
+import type { ComputerCapabilities, ComputerEnv } from "../contract.js";
+import type { NdjsonProcessHost, NdjsonProcessHostOptions } from "../host-process.js";
+import {
+  createScriptedNdjsonProvider,
+  makeCapabilities,
+  resolveScriptHelperPath,
+  type HelperSpawnSpec,
+} from "./ndjson-provider.js";
 import type { ComputerProvider, ComputerProviderOptions } from "./types.js";
 
 const WINDOWS_RUNTIME_ASSET = "windows/runtime.ps1";
 
 export function windowsCapabilities(): ComputerCapabilities {
-  return {
-    platform: "windows",
-    actions: {
-      click: true,
-      setValue: true,
-      typeText: true,
-      typeTextElement: true,
-      pressKey: true,
-      hotkey: true,
-      scroll: true,
-      launchApp: true,
-      secondaryAction: true,
-    },
-    observation: {
-      accessibilityTree: true,
-      treeDiff: true,
-      screenshots: true,
-      disabledState: true,
-    },
-    background: {
-      semanticActions: true,
-      pointer: false,
-      keyboard: false,
-    },
-  };
+  return makeCapabilities("windows");
 }
 
 export function resolveWindowsPowerShellCommand(env: ComputerEnv = process.env): string {
-  const configured = env.POWERSHELL_PATH?.trim() || env.PWSH_PATH?.trim();
-  if (configured) return configured;
-  return "powershell.exe";
+  return env.POWERSHELL_PATH?.trim() || env.PWSH_PATH?.trim() || "powershell.exe";
 }
 
 export function resolveWindowsHelperScriptPath(options: ComputerProviderOptions = {}): string {
-  const explicit = options.helperPaths?.windows?.trim();
-  if (explicit) {
-    const resolved = resolve(explicit);
-    if (!existsSync(resolved)) {
-      throw new ComputerError(
-        "helper_unavailable",
-        `Configured Windows helper script was not found: "${resolved}".`,
-        "Check options.helperPaths.windows or omit it to use the bundled windows/runtime.ps1.",
-      );
-    }
-    return resolved;
-  }
-  return resolveNativeAssetPath(WINDOWS_RUNTIME_ASSET, { assetsDir: options.assetsDir });
+  return resolveScriptHelperPath("windows", WINDOWS_RUNTIME_ASSET, options);
 }
 
 export function buildWindowsHelperSpawnSpec(options: ComputerProviderOptions = {}): HelperSpawnSpec {
   const scriptPath = resolveWindowsHelperScriptPath(options);
-  const command = resolveWindowsPowerShellCommand(options.env ?? process.env);
   return {
-    command,
+    command: resolveWindowsPowerShellCommand(options.env ?? process.env),
     args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
     helperPath: scriptPath,
   };
@@ -76,21 +40,17 @@ export function createWindowsComputerProviderWithHooks(
   options: ComputerProviderOptions = {},
   hooks: WindowsProviderTestHooks = {},
 ): ComputerProvider {
-  const peekHelperPath = (): string | undefined => {
-    try {
-      return hooks.resolveSpawn ? hooks.resolveSpawn().helperPath : resolveWindowsHelperScriptPath(options);
-    } catch {
-      return undefined;
-    }
-  };
-
-  return createNdjsonComputerProvider({
+  return createScriptedNdjsonProvider({
     platform: "windows",
+    assetPath: WINDOWS_RUNTIME_ASSET,
     capabilities: windowsCapabilities,
-    resolveSpawn: hooks.resolveSpawn ?? (() => buildWindowsHelperSpawnSpec(options)),
-    peekHelperPath,
+    buildSpawn: (scriptPath) => ({
+      command: resolveWindowsPowerShellCommand(options.env ?? process.env),
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
+      helperPath: scriptPath,
+    }),
     options,
-    hostFactory: hooks.hostFactory,
+    hooks,
   });
 }
 

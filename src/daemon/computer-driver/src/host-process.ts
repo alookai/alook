@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -13,7 +13,7 @@ export const DEFAULT_KILL_GRACE_MS = 1_500;
 const MAX_STDERR_CHARS = 4_096;
 
 export const DEFAULT_REDACTED_ENV_PATTERNS: readonly RegExp[] = [
-  /^(?:NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES|NPM_CONFIG_PACKAGE)$/i,
+  /^(?:NODE_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|DYLD_FORCE_FLAT_NAMESPACE|NPM_CONFIG_PACKAGE|PYTHONPATH|PYTHONSTARTUP)$/i,
   /(?:^|_)(?:SECRET|PRIVATE_KEY|API_KEY|SERVICE_KEY|MACHINE_KEY|ACCESS_CODE|PROXY_CONFIG)$/i,
   /(?:^|_)TOKEN(?:$|_)/i,
 ];
@@ -52,7 +52,36 @@ export function isValidExternalPid(pid: unknown): pid is number {
 }
 
 export function defaultCacheDir(): string {
-  return join(tmpdir(), "computer-driver-cache");
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+  return join(tmpdir(), `computer-driver-cache-${uid}`);
+}
+
+export function verifyOwnedRegularFile(filePath: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    if (!st.isFile() || st.isSymbolicLink()) return false;
+    if (typeof process.getuid === "function" && st.uid !== process.getuid()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function ensureOwnedPrivateDir(dirPath: string): void {
+  const resolved = resolve(dirPath);
+  if (!existsSync(resolved)) {
+    mkdirSync(resolved, { recursive: true, mode: 0o700 });
+  }
+  const st = lstatSync(resolved);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new ComputerError("helper_unavailable", `Cache directory "${resolved}" is a symlink or not a directory.`);
+  }
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) {
+    throw new ComputerError("helper_unavailable", `Cache directory "${resolved}" is not owned by the current user.`);
+  }
+  if (process.platform !== "win32" && (st.mode & 0o077) !== 0) {
+    chmodSync(resolved, 0o700);
+  }
 }
 
 export interface ResolveNativeAssetOptions { assetsDir?: string; packageRoot?: string }
@@ -109,7 +138,13 @@ export interface NdjsonProcessHostOptions {
 export interface NdjsonCallOptions { replayable?: boolean; timeoutMs?: number }
 
 type ManagedChild = ChildProcessByStdio<Writable, Readable, Readable>;
-interface ActiveRequest { resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: NodeJS.Timeout }
+interface ActiveRequest {
+  resolve: (value: unknown) => void;
+  reject: (reason: Error) => void;
+  timer: NodeJS.Timeout;
+  replayable: boolean;
+  written: boolean;
+}
 
 function sendSignalSafely(pid: number | undefined, signal: NodeJS.Signals): void {
   if (!isValidExternalPid(pid)) return;
@@ -128,6 +163,7 @@ export class NdjsonProcessHost {
   private idleTimer: NodeJS.Timeout | null = null;
   private queue: Promise<void> = Promise.resolve();
   private pendingCount = 0;
+  private disposed = false;
   constructor(private readonly options: NdjsonProcessHostOptions) {}
 
   get isRunning(): boolean {
@@ -139,6 +175,9 @@ export class NdjsonProcessHost {
   }
 
   call<TReq, TRes = unknown>(request: TReq, options: NdjsonCallOptions = {}): Promise<TRes> {
+    if (this.disposed) {
+      return Promise.reject(new ComputerError("helper_unavailable", "Helper host has been disposed."));
+    }
     this.pendingCount += 1;
     const run = this.queue.then(() => this.runSerialized<TReq, TRes>(request, options));
     this.queue = run.then(() => undefined, () => undefined);
@@ -146,6 +185,7 @@ export class NdjsonProcessHost {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     this.clearIdleTimer();
     const child = this.child;
     this.child = null;
@@ -155,21 +195,26 @@ export class NdjsonProcessHost {
   }
 
   private async runSerialized<TReq, TRes>(request: TReq, options: NdjsonCallOptions): Promise<TRes> {
+    if (this.disposed) {
+      this.pendingCount = Math.max(0, this.pendingCount - 1);
+      throw new ComputerError("helper_unavailable", "Helper host has been disposed.");
+    }
     this.clearIdleTimer();
     const payload = `${JSON.stringify(request)}\n`;
     const timeoutMs = options.timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const replayable = options.replayable === true;
     try {
       try {
-        return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs)) as TRes;
+        return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs, replayable)) as TRes;
       } catch (error) {
-        if (options.replayable === true && error instanceof ComputerError && error.code === "helper_unavailable") {
-          return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs)) as TRes;
+        if (replayable && !this.disposed && error instanceof ComputerError && error.code === "helper_unavailable") {
+          return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs, true)) as TRes;
         }
         throw error;
       }
     } finally {
       this.pendingCount = Math.max(0, this.pendingCount - 1);
-      if (this.pendingCount === 0 && this.isRunning) this.armIdleTimer();
+      if (!this.disposed && this.pendingCount === 0 && this.isRunning) this.armIdleTimer();
     }
   }
 
@@ -180,23 +225,36 @@ export class NdjsonProcessHost {
     }
   }
 
+  private withUnprovenCommitment(err: ComputerError, active: ActiveRequest | null): ComputerError {
+    if (!active || active.replayable || !active.written) return err;
+    if (err.code !== "action_timeout" && err.code !== "helper_unavailable") return err;
+    return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
+  }
+
   private failAndKill(child: ManagedChild, error: ComputerError): void {
     this.detachChild(child);
     void this.terminateChild(child);
-    this.settleActive("reject", error);
+    this.settleActive("reject", this.withUnprovenCommitment(error, this.active));
   }
 
-  private sendSingleRequest(child: ManagedChild, payload: string, timeoutMs: number): Promise<unknown> {
+  private sendSingleRequest(
+    child: ManagedChild,
+    payload: string,
+    timeoutMs: number,
+    replayable: boolean,
+  ): Promise<unknown> {
     return new Promise<unknown>((resolvePromise, rejectPromise) => {
       const timer = setTimeout(() => {
         if (this.active?.timer !== timer) return;
         const hint = this.stderrTail ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
         this.failAndKill(child, new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`, hint));
       }, timeoutMs).unref();
-      this.active = { resolve: resolvePromise, reject: rejectPromise, timer };
+      const entry: ActiveRequest = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
+      this.active = entry;
       try {
         child.stdin.write(payload, "utf8", (err) => {
           if (err) this.handleChildFailure(child, `Failed writing request to helper: ${err.message}`);
+          else entry.written = true;
         });
       } catch (err) {
         this.handleChildFailure(child, `Failed writing request to helper: ${err instanceof Error ? err.message : String(err)}`);
@@ -205,6 +263,7 @@ export class NdjsonProcessHost {
   }
 
   private ensureChild(): ManagedChild {
+    if (this.disposed) throw new ComputerError("helper_unavailable", "Helper host has been disposed.");
     if (this.isRunning && this.child) return this.child;
     this.stdoutBuffer = Buffer.alloc(0);
     this.stderrTail = "";
@@ -242,7 +301,8 @@ export class NdjsonProcessHost {
     this.stdoutBuffer = this.stdoutBuffer.length === 0 ? chunk : Buffer.concat([this.stdoutBuffer, chunk]);
     for (let nl = this.stdoutBuffer.indexOf(0x0a); nl !== -1; nl = this.stdoutBuffer.indexOf(0x0a)) {
       const line = this.stdoutBuffer.subarray(0, nl).toString("utf8").replace(/\r$/, "").trim();
-      this.stdoutBuffer = this.stdoutBuffer.subarray(nl + 1);
+      const rest = this.stdoutBuffer.subarray(nl + 1);
+      this.stdoutBuffer = rest.length === 0 ? Buffer.alloc(0) : rest;
       if (line.length === 0 || !this.active) continue;
       try {
         this.settleActive("resolve", JSON.parse(line));
@@ -258,7 +318,8 @@ export class NdjsonProcessHost {
     this.detachChild(child);
     this.clearIdleTimer();
     const hint = this.stderrTail.trim() ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
-    this.settleActive("reject", new ComputerError("helper_unavailable", message, hint));
+    const err = this.withUnprovenCommitment(new ComputerError("helper_unavailable", message, hint), this.active);
+    this.settleActive("reject", err);
   }
 
   private settleActive(kind: "resolve" | "reject", value: unknown): void {

@@ -113,7 +113,10 @@ jobs:
         run: chmod +x src/daemon/computer-driver/assets/macos/alook-computer-macos
 
       - name: Build daemon and its native prerequisites
-        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build --force
+
+      - name: Verify prebuilt macOS helper is packaged and executable
+        run: test -x src/daemon/dist/assets/computer-driver/macos/alook-computer-macos
 
       - name: Publish to npm (OIDC)
         working-directory: src/daemon

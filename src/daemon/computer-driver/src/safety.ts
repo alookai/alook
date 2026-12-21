@@ -3,19 +3,23 @@ import { ComputerError, type ComputerPlatform } from "./contract.js";
 const CONTROL_OR_FORMAT_RE = /\p{Cc}|\p{Cf}/gu;
 
 const SECURITY_PROMPT_TOKENS = [
-  "securityagent", "universalaccessauthwarn", "coreautha", "coreservicesuiagent",
-  "corelocationagent", "usernotificationcenter",
+  "securityagent", "universalaccessauthwarn", "coreautha", "coreauthui",
+  "coreservicesuiagent", "corelocationagent", "usernotificationcenter", "localauthentication",
   "com.apple.securityagent", "com.apple.universalaccessauthwarn", "com.apple.coreservicesuiagent",
-  "com.apple.corelocationagent", "com.apple.usernotificationcenter",
+  "com.apple.corelocationagent", "com.apple.usernotificationcenter", "com.apple.localauthentication.uiagent",
   "credentialuibroker", "consentui", "consent.exe",
   "polkit", "polkit-gnome-authentication-agent", "polkit-kde-authentication-agent",
+  "hyprpolkitagent", "pinentry", "ssh-askpass",
 ] as const;
 
 const BLOCKED_APP_TOKENS = [
   "1password", "agilebits.onepassword", "bitwarden", "dashlane", "lastpass", "nordpass",
   "proton pass", "protonpass", "ch.proton.pass", "me.proton.pass",
-  "keepass", "keychain access", "com.apple.keychainaccess",
+  "keepass", "keepassxc", "enpass", "keeper", "strongbox", "roboform",
+  "seahorse", "kwallet", "keychain access", "com.apple.keychainaccess", "com.apple.passwords",
 ] as const;
+
+const EXACT_BLOCKED_APP_NAMES = new Set(["passwords", "passwords.app"]);
 
 const MODIFIER_ALIASES: Readonly<Record<string, "ctrl" | "alt" | "shift" | "meta" | "cmdorctrl">> = {
   cmd: "meta", command: "meta", meta: "meta", super: "meta", win: "meta", windows: "meta",
@@ -26,14 +30,27 @@ const MODIFIER_ALIASES: Readonly<Record<string, "ctrl" | "alt" | "shift" | "meta
 const KEY_ALIASES: Readonly<Record<string, string>> = {
   escape: "esc", esc: "esc", delete: "del", del: "del", forwarddelete: "del",
   backspace: "backspace", bs: "backspace", return: "enter", enter: "enter",
-  spacebar: "space", space: "space",
+  spacebar: "space", space: "space", plus: "+",
 };
 
-const BLOCKED_GLOBAL_COMBOS = new Set<string>([
-  "meta+q", "meta+shift+q", "ctrl+meta+q", "alt+meta+esc", "alt+f4",
-  "meta+l", "alt+ctrl+del", "alt+ctrl+backspace",
-  ...Array.from({ length: 12 }, (_, i) => `alt+ctrl+f${i + 1}`),
-]);
+interface BlockedComboRule {
+  readonly reqMods: readonly string[];
+  readonly key: string;
+  readonly superset: boolean;
+  readonly linuxOnly?: boolean;
+}
+
+const BLOCKED_COMBO_RULES: readonly BlockedComboRule[] = [
+  { reqMods: ["meta"], key: "q", superset: true },
+  { reqMods: ["alt", "meta"], key: "esc", superset: true },
+  { reqMods: ["alt"], key: "f4", superset: true },
+  { reqMods: ["meta"], key: "l", superset: false },
+  { reqMods: ["alt", "ctrl"], key: "del", superset: true },
+  { reqMods: ["alt", "ctrl"], key: "backspace", superset: true },
+  ...Array.from({ length: 12 }, (_, i) => ({ reqMods: ["alt", "ctrl"], key: `f${i + 1}`, superset: true })),
+  { reqMods: ["ctrl"], key: "q", superset: false, linuxOnly: true },
+  { reqMods: ["ctrl", "shift"], key: "q", superset: false, linuxOnly: true },
+];
 
 export const REDACTED_VALUE = "[REDACTED]";
 export type AppBlockTarget = string | { name?: string; bundleId?: string; id?: string };
@@ -47,13 +64,18 @@ function targetLabel(target: AppBlockTarget): string {
   return stripControlAndFormatChars(raw).trim();
 }
 
-function matchesAnyToken(target: AppBlockTarget, tokens: readonly string[]): boolean {
-  const candidates = typeof target === "string"
+function normalizedCandidates(target: AppBlockTarget): string[] {
+  const list = typeof target === "string"
     ? [target]
     : [target.name, target.bundleId, target.id].filter((v): v is string => typeof v === "string");
-  for (const raw of candidates) {
-    const normalized = stripControlAndFormatChars(raw).toLowerCase().replace(/\s+/g, " ").trim();
-    if (!normalized) continue;
+  return list
+    .map((raw) => stripControlAndFormatChars(raw).toLowerCase().replace(/\s+/g, " ").trim())
+    .filter((v) => v.length > 0);
+}
+
+function matchesAnyToken(target: AppBlockTarget, tokens: readonly string[], exactNames?: ReadonlySet<string>): boolean {
+  for (const normalized of normalizedCandidates(target)) {
+    if (exactNames?.has(normalized)) return true;
     const compact = normalized.replace(/\s+/g, "");
     if (tokens.some((token) => normalized.includes(token) || compact.includes(token.replace(/\s+/g, "")))) {
       return true;
@@ -76,7 +98,7 @@ export function assertNotSecurityPrompt(target: AppBlockTarget): void {
 }
 
 export function isBlockedApp(target: AppBlockTarget): boolean {
-  return matchesAnyToken(target, BLOCKED_APP_TOKENS);
+  return matchesAnyToken(target, BLOCKED_APP_TOKENS, EXACT_BLOCKED_APP_NAMES);
 }
 
 export function assertAppAllowed(target: AppBlockTarget): void {
@@ -89,52 +111,89 @@ export function assertAppAllowed(target: AppBlockTarget): void {
   );
 }
 
-export function normalizeKeyCombo(combo: string, platform: ComputerPlatform): string {
+function parseKeyComboParts(combo: string, platform: ComputerPlatform): { mods: Set<string>; key: string } {
   const cleaned = stripControlAndFormatChars(combo).trim();
-  if (!cleaned) return "";
+  if (!cleaned) {
+    throw new ComputerError("invalid_argument", "Key combo must be a non-empty string.");
+  }
 
-  const parts: string[] = [];
-  let current = "";
-  for (const ch of cleaned) {
-    if (ch === "+" && current.trim().length > 0) {
-      parts.push(current.trim());
-      current = "";
+  let rawTokens: string[];
+  if (cleaned === "+") {
+    rawTokens = ["+"];
+  } else if (cleaned.endsWith("++")) {
+    const prefix = cleaned.slice(0, -2);
+    if (!prefix || prefix.endsWith("+")) {
+      throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": empty segment or duplicate "+" delimiter.`);
+    }
+    rawTokens = [...prefix.split("+"), "+"];
+  } else {
+    rawTokens = cleaned.split("+");
+  }
+
+  const mods = new Set<string>();
+  const keys: string[] = [];
+  for (const segment of rawTokens) {
+    const trimmed = segment.trim();
+    if (!trimmed) {
+      throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": empty segment or duplicate "+" delimiter.`);
+    }
+    const token = trimmed === "+" ? "+" : trimmed.toLowerCase().replace(/[\s_-]+/g, "");
+    const mapped = MODIFIER_ALIASES[token];
+    if (mapped) {
+      mods.add(mapped === "cmdorctrl" ? (platform === "macos" ? "meta" : "ctrl") : mapped);
     } else {
-      current += ch;
+      keys.push(KEY_ALIASES[token] ?? token);
     }
   }
-  if (current.trim().length > 0) parts.push(current.trim());
 
-  const modifiers = new Set<string>();
-  let primaryKey = "";
-  for (let i = 0; i < parts.length; i += 1) {
-    const token = parts[i]!.toLowerCase().replace(/[\s_-]+/g, "");
-    const mapped = MODIFIER_ALIASES[token];
-    const resolved = mapped === "cmdorctrl" ? (platform === "macos" ? "meta" : "ctrl") : mapped;
-    if (resolved && i < parts.length - 1) modifiers.add(resolved);
-    else if (resolved && parts.length === 1) primaryKey = resolved;
-    else primaryKey = KEY_ALIASES[token] ?? token;
+  if (keys.length > 1) {
+    throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": multiple non-modifier keys.`);
   }
+  if (keys.length === 0) {
+    if (rawTokens.length === 1 && mods.size === 1) {
+      const solo = [...mods][0]!;
+      mods.clear();
+      return { mods, key: solo };
+    }
+    throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": missing primary key.`);
+  }
+  return { mods, key: keys[0]! };
+}
 
-  const sorted = [...modifiers].sort();
-  return primaryKey ? [...sorted, primaryKey].join("+") : sorted.join("+");
+export function normalizeKeyCombo(combo: string, platform: ComputerPlatform): string {
+  const { mods, key } = parseKeyComboParts(combo, platform);
+  const sorted = [...mods].sort();
+  return sorted.length > 0 ? `${sorted.join("+")}+${key}` : key;
 }
 
 export function isBlockedSystemShortcut(combo: string, platform: ComputerPlatform): boolean {
-  const normalized = normalizeKeyCombo(combo, platform);
-  return Boolean(normalized) && (BLOCKED_GLOBAL_COMBOS.has(normalized) || (platform === "linux" && normalized === "ctrl+q"));
+  let parsed: { mods: Set<string>; key: string };
+  try {
+    parsed = parseKeyComboParts(combo, platform);
+  } catch {
+    return false;
+  }
+  return BLOCKED_COMBO_RULES.some((rule) => {
+    if (rule.linuxOnly && platform !== "linux") return false;
+    if (rule.key !== parsed.key) return false;
+    if (rule.superset) return rule.reqMods.every((m) => parsed.mods.has(m));
+    return parsed.mods.size === rule.reqMods.length && rule.reqMods.every((m) => parsed.mods.has(m));
+  });
 }
 
 export function assertKeyComboAllowed(
   combo: string,
   options: { platform: ComputerPlatform; allowSystemShortcut?: boolean },
-): void {
-  if (options.allowSystemShortcut === true || !isBlockedSystemShortcut(combo, options.platform)) return;
-  throw new ComputerError(
-    "system_shortcut_blocked",
-    `System shortcut "${stripControlAndFormatChars(combo).trim()}" is blocked by safety policy.`,
-    "Pass allowSystemShortcut: true to explicitly permit this shortcut.",
-  );
+): string {
+  const canonical = normalizeKeyCombo(combo, options.platform);
+  if (options.allowSystemShortcut !== true && isBlockedSystemShortcut(canonical, options.platform)) {
+    throw new ComputerError(
+      "system_shortcut_blocked",
+      `System shortcut "${stripControlAndFormatChars(combo).trim()}" is blocked by safety policy.`,
+      "Pass allowSystemShortcut: true to explicitly permit this shortcut.",
+    );
+  }
+  return canonical;
 }
 
 export function maskSensitiveValue(isSensitive: boolean, value: string): string;
