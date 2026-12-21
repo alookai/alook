@@ -40,6 +40,23 @@ export function stageBlogBuildId(blogDir: string, outputDir: string): string {
 	return buildId;
 }
 
+export function stageBlogStaticRedirects(blogDir: string, outputDir: string): number {
+	const redirectsPath = resolve(blogDir, "src/lib/blog/redirects.json");
+	if (!existsSync(redirectsPath)) {
+		throw new Error("Blog build is missing src/lib/blog/redirects.json");
+	}
+	const rules = JSON.parse(readFileSync(redirectsPath, "utf8")) as Array<{
+		source: string;
+		destination: string;
+		statusCode: number;
+	}>;
+	const lines = rules
+		.filter(({ source, destination }) => source.startsWith("/blog/") && destination.startsWith("/blog/"))
+		.map(({ source, destination, statusCode }) => `${source}.md ${destination}.md ${statusCode}`);
+	writeFileSync(resolve(outputDir, "assets/_redirects"), lines.length ? `${lines.join("\n")}\n` : "", "utf8");
+	return lines.length;
+}
+
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
 	const blogDir = resolve(dirname(scriptPath), "..");
@@ -48,5 +65,6 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
 	stageBlogPrefixedStaticAssets(outputDir);
 	const buildId = stageBlogBuildId(blogDir, outputDir);
 	const mirrorCount = stageBlogMarkdownMirrors(blogDir, outputDir);
-	console.log(`Staged Blog prerendered cache, prefixed static assets, build ID (${buildId}), and ${mirrorCount} Markdown mirrors for Workers Static Assets.`);
+	const redirectCount = stageBlogStaticRedirects(blogDir, outputDir);
+	console.log(`Staged Blog prerendered cache, prefixed static assets, build ID (${buildId}), ${mirrorCount} Markdown mirrors, and ${redirectCount} static Markdown redirects for Workers Static Assets.`);
 }

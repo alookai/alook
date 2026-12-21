@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { stageBlogBuildId, stageBlogCacheAssets, stageBlogPrefixedStaticAssets } from "./stage-cache-assets";
+import { stageBlogBuildId, stageBlogCacheAssets, stageBlogPrefixedStaticAssets, stageBlogStaticRedirects } from "./stage-cache-assets";
 
 const roots: string[] = [];
 function fixture() {
@@ -63,5 +63,22 @@ describe("Blog static cache packaging", () => {
 		writeFileSync(join(root, ".next/BUILD_ID"), "build-2026-12-16\n");
 		expect(stageBlogBuildId(root, outDir)).toBe("build-2026-12-16");
 		expect(readFileSync(join(outDir, "blog-build-id.js"), "utf8")).toContain('return "build-2026-12-16"');
+	});
+	it("generates Workers Static Assets _redirects for retired blog .md mirrors from redirects.json", () => {
+		const root = fixture();
+		const outDir = join(root, ".open-next");
+		mkdirSync(join(root, "src/lib/blog"), { recursive: true });
+		mkdirSync(join(outDir, "assets"), { recursive: true });
+		writeFileSync(
+			join(root, "src/lib/blog/redirects.json"),
+			JSON.stringify([
+				{ source: "/guides", destination: "/blog/prevent-coding-agents-duplicating-work", statusCode: 301 },
+				{ source: "/blog/claude-code-slack-integration", destination: "/blog/connect-claude-code-and-codex-to-slack", statusCode: 301 },
+			]),
+		);
+		expect(stageBlogStaticRedirects(root, outDir)).toBe(1);
+		expect(readFileSync(join(outDir, "assets/_redirects"), "utf8")).toBe(
+			"/blog/claude-code-slack-integration.md /blog/connect-claude-code-and-codex-to-slack.md 301\n",
+		);
 	});
 });
