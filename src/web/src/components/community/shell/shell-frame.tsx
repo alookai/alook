@@ -212,6 +212,7 @@ export function ShellFrame(props: ShellFrameProps) {
     viewerId: currentUser.id,
     dismissNativeConversation,
     onCloseExtension: closeInboxExtension,
+    deferJumpNavigation: breakpoint !== "mobile",
     onPreviewImage: profile.previewImage,
     onPreviewAttachment: profile.previewAttachment,
     onOpenPage: profile.openPage,

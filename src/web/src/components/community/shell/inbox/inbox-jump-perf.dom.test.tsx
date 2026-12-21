@@ -11,6 +11,7 @@ import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
 import { UserBarPopover } from "@/components/community/shell/user-bar/user-bar-popover"
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
+import { useShellInboxController } from "@/components/community/shell/inbox/use-shell-inbox-controller"
 import { initialUserBarExtensionState, userBarExtensionReducer } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import { tid } from "@/lib/community/testids"
 import type { InboxPinnedDm, InboxTodo, Marked, UnreadServer } from "@/lib/community/models/inbox"
@@ -343,5 +344,143 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     )
     const pinnedRow = screen.getByTestId(tid.inboxPinnedRow("dm_pinned_1"))
     expect(pinnedRow.querySelector("a[href='/c/me/dm_pinned_1']")).not.toBeNull()
+  })
+
+  it("splits desktop Inbox jump across 2 frames (Frame 1 unmounts Popover/backdrop, Frame 2 pushes) and cancels stale jumps on reopen", async () => {
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    const pushImmediate = vi.fn()
+    const pushedEvents: Array<{ href: string; backdropPresent: boolean }> = []
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = vi.fn()
+
+    try {
+      function SplitHarness() {
+        const anchorRef = useRef<HTMLDivElement>(null)
+        const [route, setRoute] = useState("/c/channels/s1/origin")
+        const [ext, setExt] = useState(initialUserBarExtensionState)
+        const closeInboxExt = useCallback(() => {
+          setExt((state) => userBarExtensionReducer(state, { type: "extension.close", extension: "inbox" }))
+        }, [])
+        const router = React.useMemo(() => ({
+          push: vi.fn(),
+          pushImmediate: (href: string, prepare?: () => void) => {
+            prepare?.()
+            pushedEvents.push({
+              href,
+              backdropPresent: Boolean(document.querySelector('[data-slot="inbox-backdrop"]')),
+            })
+            pushImmediate(href)
+            setRoute(href)
+          },
+          replace: vi.fn(),
+          prefetch: vi.fn(),
+        }), [])
+        const ctrl = useShellInboxController({
+          router,
+          queryClient: owner.client,
+          cancelPendingNavigation: vi.fn(),
+          publishedHref: route,
+          navigationPending: false,
+          pendingHref: null,
+          viewerId: "u_viewer",
+          onCloseExtension: closeInboxExt,
+          deferJumpNavigation: true,
+        })
+        const inboxActive = ext.active === "inbox" && ctrl.open
+        return (
+          <div>
+            <div ref={anchorRef} data-testid={tid.userBar}>
+              <button
+                type="button"
+                data-testid="open-inbox-split"
+                onClick={() => {
+                  ctrl.onOpenChange(true)
+                  setExt((state) => userBarExtensionReducer(state, { type: "extension.open", extension: "inbox" }))
+                }}
+              >
+                Open
+              </button>
+            </div>
+            <div data-testid="split-route">{route}</div>
+            <UserBarPopover
+              open={inboxActive}
+              anchor={anchorRef}
+              inbox
+              modeKey="inbox"
+              onDismiss={closeInboxExt}
+              onEscape={closeInboxExt}
+            >
+              {inboxActive ? (
+                <div data-testid={tid.userBarExtension}>
+                  <button
+                    type="button"
+                    data-testid="split-jump-c1"
+                    onClick={() => ctrl.popoverProps.onOpenChannel?.(unreadServer, unreadServer.channels[0]!, true)}
+                  >
+                    Jump c1
+                  </button>
+                </div>
+              ) : null}
+            </UserBarPopover>
+          </div>
+        )
+      }
+
+      render(
+        <QueryClientProvider client={owner.client}>
+          <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+            <CommunityDbProvider registry={owner.registry}>
+              <SplitHarness />
+            </CommunityDbProvider>
+          </CommunityRuntimeProvider>
+        </QueryClientProvider>,
+      )
+
+      // 1) Normal jump: Frame 1 unmounts Popover + backdrop synchronously BEFORE pushImmediate fires on Frame 2
+      fireEvent.click(screen.getByTestId("open-inbox-split"))
+      await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
+
+      fireEvent.click(screen.getByTestId("split-jump-c1"))
+      // Frame 1 committed: Popover + blur backdrop are GONE immediately, channel switch NOT yet pushed
+      expect(document.querySelector('[data-slot="inbox-backdrop"]')).toBeNull()
+      expect(pushImmediate).not.toHaveBeenCalled()
+      expect(rafCallbacks.length).toBeGreaterThanOrEqual(1)
+
+      // Advance Frame 1 rAF -> Frame 2 post-paint macrotask
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+
+      expect(pushImmediate).toHaveBeenCalledTimes(1)
+      expect(pushedEvents).toEqual([{ href: "/c/channels/s1/c1", backdropPresent: false }])
+      expect(screen.getByTestId("split-route").textContent).toBe("/c/channels/s1/c1")
+
+      // 2) Reopening Inbox before Frame 2 cancels the stale scheduled jump
+      fireEvent.click(screen.getByTestId("open-inbox-split"))
+      await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
+      fireEvent.click(screen.getByTestId("split-jump-c1"))
+      expect(document.querySelector('[data-slot="inbox-backdrop"]')).toBeNull()
+      // User immediately re-opens Inbox before Frame 2 fires
+      fireEvent.click(screen.getByTestId("open-inbox-split"))
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      expect(pushImmediate).toHaveBeenCalledTimes(1)
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+    }
   })
 })
