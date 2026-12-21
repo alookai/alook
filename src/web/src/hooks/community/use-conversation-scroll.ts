@@ -186,7 +186,7 @@ function createScrollEngine(
     props.onInitialPositionSettled?.(outcome)
   }
 
-  const syncIndicators = (incrementRevision = false, knownBelow?: number, knownGeo?: GeometrySnapshot | null) => {
+  const syncIndicators = (incrementRevision = false, knownBelow?: number, knownGeo: GeometrySnapshot | null = lastGeometry) => {
     const readingTail = !props.hasMoreNewer && state.mode === "following"
     const suppressBelow = !props.hasMoreNewer && (state.mode === "following" || (state.mode === "jumping" && state.kind === "present"))
     const belowCount = suppressBelow ? 0 : (knownBelow ?? computeLoadedBelowCount(props.items, getRoot(), props.viewportInsetEnd, props.virtualizerBridge, knownGeo))
@@ -682,7 +682,7 @@ function createScrollEngine(
 
   return {
     setRoot(next: HTMLDivElement | null) {
-      if (rootEl !== next) lastSyncedLayout = null
+      if (rootEl !== next) lastSyncedLayout = lastGeometry = null
       rootEl = next
     },
     setProps(next: ResolvedProps) { props = next },

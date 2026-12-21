@@ -57,6 +57,8 @@ import type {
   ReplyTarget,
 } from "./message-channel-controller-types"
 
+const EMPTY_PINNED_IDS = new Set<string>()
+
 export function useMessageChannelController({
   channelId,
   serverId,
@@ -151,7 +153,7 @@ export function useMessageChannelController({
   const { mutateAsync: uploadFileAsync } = useUploadFile()
   const typingScope = `ch:${channelId}`
   const pinnedIds = useMemo(
-    () => new Set(feed.pinned.map((message) => message.id)),
+    () => (feed.pinned.length === 0 ? EMPTY_PINNED_IDS : new Set(feed.pinned.map((message) => message.id))),
     [feed.pinned],
   )
   const consumeScrollTarget = useCallback((targetId: string) => {

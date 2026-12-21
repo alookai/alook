@@ -137,6 +137,9 @@ export function useForumTags(channelId: string | null, enabled: boolean): UseQue
 export type PinsResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; resources: import("@alook/shared").CommunityResourceBundle }
 export type PinsWindowResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; observed?: boolean }
 
+const EMPTY_PINS: Msg[] = []
+const EMPTY_PIN_IDS: string[] = []
+
 export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
   async ({ signal }: { signal?: AbortSignal } = {}): Promise<PinsWindowResponse> => {
     const publicationToken = captureCommunityLiveSnapshotToken(queryClient, channelId)
@@ -166,14 +169,21 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
   })
   const pending = useMutationState({ filters: { mutationKey: ["community", "pin-command"], status: "pending" }, select: (mutation) => ({ channelId: (mutation.state.variables as { channelId: string }).channelId, messageId: (mutation.state.variables as { messageId: string }).messageId, pinned: mutation.options.mutationKey?.[2] === "pin" }) })
   const ids = useMemo(() => {
-    const ids = new Set(query.data?.pins.map((row) => row.id) ?? [])
-    for (const command of pending) if (command.channelId === channelId) { if (command.pinned) ids.add(command.messageId); else ids.delete(command.messageId) }
-    return [...ids]
+    const rawPins = query.data?.pins
+    const hasPendingForChannel = pending.some((command) => command.channelId === channelId)
+    if ((!rawPins || rawPins.length === 0) && !hasPendingForChannel) return EMPTY_PIN_IDS
+    const next = new Set(rawPins?.map((row) => row.id) ?? [])
+    for (const command of pending) if (command.channelId === channelId) { if (command.pinned) next.add(command.messageId); else next.delete(command.messageId) }
+    return next.size === 0 ? EMPTY_PIN_IDS : [...next]
   }, [query.data?.pins, pending, channelId])
   const canonicalMessages = useCanonicalMessagesById(ids)
+  const pins = useMemo(
+    () => (ids.length === 0 ? EMPTY_PINS : materializeCanonicalMessages(ids.map((id) => ({ id })), canonicalMessages)),
+    [canonicalMessages, ids],
+  )
   return {
     ...query,
-    pins: materializeCanonicalMessages(ids.map((id) => ({ id })), canonicalMessages),
+    pins,
     canonicalPending: enabled && ids.length > 0 && !!query.data && !query.isError && ids.some(id => !canonicalMessages?.has(id)),
   }
 }

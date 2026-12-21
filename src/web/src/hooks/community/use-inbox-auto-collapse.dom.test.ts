@@ -232,4 +232,39 @@ describe("useInboxAutoCollapse", () => {
     }))
     expect(hook.current.isLatestProjection(epoch)).toBe(false)
   })
+
+  it("commits synchronous in-app history pushes in one step without extra submitted-phase rerenders", async () => {
+    const targetHref = "/c/channels/s1/c2"
+    const previousUrl = window.location.pathname + window.location.search
+    window.history.replaceState(null, "", "/c/channels/s1/c1")
+    let renderCount = 0
+    const rendered = renderHook(
+      ({ publishedHref }: { publishedHref: string }) => {
+        renderCount += 1
+        return useInboxAutoCollapse({
+          queryClient: {} as Options["queryClient"],
+          publishedHref,
+          navigationPending: false,
+          pendingHref: null,
+        })
+      },
+      { initialProps: { publishedHref: "/c/channels/s1/c1" } },
+    )
+    try {
+      let epoch = 0
+      await act(async () => {
+        epoch = rendered.result.current.beginProjection(target("g-sync", "c2"), targetHref)
+      })
+      const rendersBeforeSubmit = renderCount
+      await act(async () => {
+        window.history.pushState(null, "", targetHref)
+        rendered.result.current.markProjectionSubmitted(epoch)
+      })
+      expect(renderCount).toBe(rendersBeforeSubmit)
+      expect(mocks.activate).toHaveBeenCalledTimes(1)
+    } finally {
+      rendered.unmount()
+      window.history.replaceState(null, "", previousUrl || "/")
+    }
+  })
 })
