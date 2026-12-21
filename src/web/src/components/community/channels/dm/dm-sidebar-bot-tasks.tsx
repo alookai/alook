@@ -14,10 +14,11 @@ import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
-function BotTaskStatusIndicator({ working }: { working: boolean }) {
-  return working ? (
+export function BotTaskSpinner() {
+  return (
     <svg
       data-slot="dm-bot-task-spinner"
+      aria-hidden="true"
       viewBox="0 0 14 14"
       fill="none"
       className={styles.spinner}
@@ -37,6 +38,12 @@ function BotTaskStatusIndicator({ working }: { working: boolean }) {
         strokeLinecap="round"
       />
     </svg>
+  )
+}
+
+function BotTaskStatusIndicator({ working }: { working: boolean }) {
+  return working ? (
+    <BotTaskSpinner />
   ) : (
     <span
       data-slot="dm-bot-task-idle-dot"

@@ -1600,17 +1600,19 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
   })
 
-  it("renders working avatar spinning ring vs idle online dot, tightens expanded bot rows, and marks cross-model tasks cleanly in Option B well", async () => {
+  it("omits outer avatar working ring, renders line-2 spinner vs Home status icon alongside online dot, tightens expanded rows, and marks cross-model tasks cleanly in Option B well", async () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [
         { id: "bot-cecilia", isActive: true, runtime: "claude", modelName: "claude-sonnet-4-5" },
         { id: "bot-claudette", isActive: true, runtime: "agy", modelName: "gemini-4-neon" },
         { id: "bot-austina", isActive: true, runtime: "agy", modelName: "gemini-4-neon" },
+        { id: "bot-minimal", isActive: true, runtime: null, modelName: null },
       ],
       profilesByUserId: new Map([
         ["bot-cecilia", { id: "bot-cecilia", name: "Cecilia", presence: "online" }],
         ["bot-claudette", { id: "bot-claudette", name: "Claudette", presence: "online" }],
         ["bot-austina", { id: "bot-austina", name: "Austina", presence: "online" }],
+        ["bot-minimal", { id: "bot-minimal", name: "Minimal", presence: "online" }],
       ]),
       botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
         ["bot-cecilia", {
@@ -1641,6 +1643,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           state: "working",
           clones: [],
         }],
+        ["bot-minimal", {
+          botId: "bot-minimal",
+          machineId: "m-1",
+          online: true,
+          state: "working",
+          clones: [],
+        }],
       ]),
       workProjects: [],
       workThreads: [],
@@ -1651,28 +1660,49 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       expect(getByTestId(tid.serverRailActiveSessionsBotGroup("bot-cecilia"))).toBeInTheDocument()
     })
 
-    // Working main bot (Cecilia): outer spinning ring + sr-only Working, no bottom-right presence dot
+    const popover = getByTestId(tid.serverRailActiveSessionsPopover)
+    expect(popover.querySelector('[data-slot="active-sessions-bot-working-ring"]')).toBeNull()
+
+    // Working main bot (Cecilia): clean avatar + online dot, line-2 spinning loader + sr-only Working
     const ceciliaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-cecilia"))
     const ceciliaAvatar = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
-    const ceciliaRing = ceciliaAvatar.querySelector('[data-slot="active-sessions-bot-working-ring"]')
-    expect(ceciliaRing).not.toBeNull()
-    expect(ceciliaRing).toHaveAttribute("aria-hidden", "true")
-    expect(ceciliaAvatar.querySelector('[data-presence="online"]')).toBeNull()
-    expect(ceciliaAvatar.querySelector(".sr-only")).toHaveTextContent("Working")
+    expect(ceciliaAvatar.querySelector('[data-presence="online"]')).not.toBeNull()
+    const ceciliaMeta = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
+    const ceciliaStatus = ceciliaMeta.querySelector('[data-slot="active-sessions-bot-status"]')!
+    expect(ceciliaStatus).toHaveAttribute("data-status", "working")
+    expect(ceciliaStatus).toHaveAttribute("aria-hidden", "true")
+    expect(ceciliaStatus.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(ceciliaStatus.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).toBeNull()
+    expect(ceciliaMeta.querySelector(".sr-only")).toHaveTextContent("Working")
 
-    // Idle main bot with working task (Claudette): no spinning ring, keeps online presence dot + sr-only Idle
+    // Idle main bot with working task (Claudette): clean avatar + online dot, line-2 Home icon + sr-only Idle
     const claudetteGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-claudette"))
     const claudetteAvatar = claudetteGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
-    expect(claudetteAvatar.querySelector('[data-slot="active-sessions-bot-working-ring"]')).toBeNull()
     expect(claudetteAvatar.querySelector('[data-presence="online"]')).not.toBeNull()
-    expect(claudetteAvatar.querySelector(".sr-only")).toHaveTextContent("Idle")
+    const claudetteMeta = claudetteGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
+    const claudetteStatus = claudetteMeta.querySelector('[data-slot="active-sessions-bot-status"]')!
+    expect(claudetteStatus).toHaveAttribute("data-status", "idle")
+    expect(claudetteStatus).toHaveAttribute("aria-hidden", "true")
+    expect(claudetteStatus.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).not.toBeNull()
+    expect(claudetteStatus.querySelector('[data-slot="dm-bot-task-spinner"]')).toBeNull()
+    expect(claudetteMeta.querySelector(".sr-only")).toHaveTextContent("Idle")
 
-    // Working solo bot (Austina): spinning ring, py-2 spacing, semibold name
+    // Working solo bot (Austina): online dot, line-2 spinner, py-2 spacing, semibold name
     const austinaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-austina"))
-    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-working-ring"]')).not.toBeNull()
+    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-avatar"] [data-presence="online"]')).not.toBeNull()
+    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-status"] [data-slot="dm-bot-task-spinner"]')).not.toBeNull()
     const austinaRow = austinaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
     expect(austinaRow.className).toContain("py-2")
     expect(austinaRow.querySelector(".truncate")?.className).toContain("font-semibold")
+
+    // Working solo bot with no model metadata still shows line-2 working spinner without empty meta wrapper
+    const minimalGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-minimal"))
+    const minimalMeta = minimalGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
+    expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-status"]')).toHaveAttribute("data-status", "working")
+    expect(minimalMeta.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(minimalMeta.querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
+    expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-model"]')).toBeNull()
+    expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-task-count"]')).toBeNull()
 
     // Expanded vs collapsed bot row spacing (pt-2 pb-1 when expanded, py-2 when collapsed)
     const ceciliaRow = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
