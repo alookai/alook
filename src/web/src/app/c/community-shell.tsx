@@ -2,6 +2,7 @@
 
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
+import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { apiFetch } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -13,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
 
@@ -99,6 +100,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
   const [stallRetry, setStallRetry] = useState(0)
+  const bootMeasuredRef = useRef(false)
   const { isSuccess, isFetching, isError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
     queryFn: async ({ signal }) => {
@@ -112,7 +114,9 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         timeoutController.abort(new DOMException("Timed out loading your profile", "TimeoutError"))
       }, SELF_PROFILE_FETCH_TIMEOUT_MS)
       try {
-        const profile = await loadAndSeedProfiles(
+        const measureBoot = !bootMeasuredRef.current
+        bootMeasuredRef.current = true
+        const loadProfile = () => loadAndSeedProfiles(
           async origin => parseCommunitySelfProfileRead(await apiFetch<unknown>("/api/community/users/me/profile", { ...origin, signal: timeoutController.signal }), viewerId),
           (profile) => [{
             id: profile.id,
@@ -132,8 +136,12 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
             },
           }], registry, timeoutController.signal,
         )
+        const profile = measureBoot
+          ? await measureAnalyticsOperation("app.boot", loadProfile, { surface: "community" })
+          : await loadProfile()
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
+        trackDailyActivePing(profile.id)
         if (profile.pendingFirstHumanMessage) {
           hydratePendingFirstHumanMessageActivation({
             accountId: profile.id,

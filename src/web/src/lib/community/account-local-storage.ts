@@ -71,6 +71,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook-server-theme-opt-outs",
   "alook:native-system-notification:conversation-dismissals",
   "alook:first-touch-v1",
+  "alook:wae-dau:",
 ] as const
 
 const ACCOUNT_SCOPED_SESSION_PREFIXES = [

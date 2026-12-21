@@ -297,6 +297,7 @@ export const previewNetworkHandlers = [
       expiresAt: "2026-11-27T14:00:00Z",
     })
   }),
+  http.post("*/api/analytics/events", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/community/memes", () => communityJson({ memes: [] })),
   http.get("*/api/community/memes/builtin/:slug", () =>
     new HttpResponse('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"/>', {

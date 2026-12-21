@@ -4,6 +4,7 @@ import {
   measureAnalyticsOperation,
   resetAnalyticsFoundationForTests,
   trackAnalyticsEvent,
+  trackDailyActivePing,
 } from "./analytics-foundation"
 
 function clearCookies() {
@@ -36,6 +37,7 @@ describe("analytics-foundation client SDK", () => {
     vi.useFakeTimers()
     clearCookies()
     window.sessionStorage.clear()
+    window.localStorage.clear()
     resetAnalyticsFoundationForTests()
 
     sendBeaconMock = vi.fn(() => true)
@@ -313,5 +315,49 @@ describe("analytics-foundation client SDK", () => {
     expect(sendBeaconMock).toHaveBeenCalledTimes(1)
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events.map((e) => e.kind)).toEqual(["operation", "lifecycle"])
+  })
+
+  it("emits dau.ping once per UTC+8 calendar day per account/client and respects Privacy opt-out", async () => {
+    const beforeMidnight = Date.parse("2026-12-20T15:59:59.000Z")
+    const afterMidnight = Date.parse("2026-12-20T16:00:01.000Z")
+
+    trackDailyActivePing("usr_a", beforeMidnight)
+    trackDailyActivePing("usr_a", beforeMidnight)
+    trackDailyActivePing("usr_b", beforeMidnight)
+    trackDailyActivePing("usr_a", afterMidnight)
+    flushAnalyticsEvents()
+
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toHaveLength(3)
+    expect(payload.events.every((e) => e.kind === "activity" && e.name === "dau.ping")).toBe(true)
+    expect(window.localStorage.getItem("alook:wae-dau:usr_a:web")).toBe("2026-12-21")
+    expect(window.localStorage.getItem("alook:wae-dau:usr_b:web")).toBe("2026-12-20")
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    trackDailyActivePing("usr_c", afterMidnight)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    expect(window.localStorage.getItem("alook:wae-dau:usr_c:web")).toBeNull()
+  })
+
+  it("extracts sanitized .code or http_<status> error codes in measureAnalyticsOperation", async () => {
+    const statusErr = Object.assign(new Error("unavailable"), { status: 503 })
+    const codedErr = Object.assign(new Error("limited"), { code: "RATE_LIMITED" })
+    await expect(measureAnalyticsOperation("message.send", () => Promise.reject(statusErr))).rejects.toBe(statusErr)
+    await expect(measureAnalyticsOperation("message.send", () => Promise.reject(codedErr))).rejects.toBe(codedErr)
+    flushAnalyticsEvents()
+
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events.map((e) => e.errorCode)).toEqual(["http_503", "rate_limited"])
+  })
+
+  it("exposes synchronous globalThis.__alookResetAnalytics to clear queued timers without extra module imports", () => {
+    trackAnalyticsEvent({ kind: "operation", name: "app.boot", outcome: "ok" })
+    const hook = (globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics
+    expect(typeof hook).toBe("function")
+    hook?.()
+    vi.advanceTimersByTime(10_000)
+    expect(sendBeaconMock).not.toHaveBeenCalled()
   })
 })

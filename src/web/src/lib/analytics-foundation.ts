@@ -7,6 +7,7 @@ import {
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
   parseAnalyticsEvent,
+  type AnalyticsClientType,
   type AnalyticsEventInput,
   type AnalyticsEventOutcome,
   type AnalyticsPlatform,
@@ -17,6 +18,7 @@ import { readAnalyticsConsent } from "@/lib/analytics-consent"
 
 const ENDPOINT = "/api/analytics/events"
 const ANON_KEY = "alook:analytics-anon-id"
+const DAU_PREFIX = "alook:wae-dau:"
 const MAX_BUFFER_EVENTS = 64
 const FLUSH_INTERVAL_MS = 5_000
 const NATIVE_PLATFORMS = new Set<string>(["macos", "windows", "linux", "ios", "android"])
@@ -112,6 +114,7 @@ function handleVisibilityChange(): void {
 }
 
 function ensureLifecycleAndSchedule(): void {
+  ;(globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics = resetAnalyticsFoundationForTests
   if (!lifecycleBound && typeof window !== "undefined" && typeof document !== "undefined") {
     lifecycleBound = true
     try {
@@ -174,13 +177,17 @@ export function flushAnalyticsEvents(): void {
   } catch {}
 }
 
+function detectClientType(): AnalyticsClientType {
+  return isTauri() ? (isMobile() ? "mobile" : "desktop") : "web"
+}
+
 export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
   try {
     if (typeof window === "undefined") return
     if (readAnalyticsConsent() === "denied" && !isPrivacyOptOutExempt(event.kind)) return
     const normalized = parseAnalyticsEvent(event, {
       actorId: getAnonActorId(),
-      clientType: isTauri() ? (isMobile() ? "mobile" : "desktop") : "web",
+      clientType: detectClientType(),
       platform: detectPlatform(),
       appVersion: process.env.NEXT_PUBLIC_APP_VERSION ?? "",
       entrySource: detectEntrySource(),
@@ -189,6 +196,18 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
     if (buffer.length >= MAX_BUFFER_EVENTS) buffer.shift()
     buffer.push(normalized)
     ensureLifecycleAndSchedule()
+  } catch {}
+}
+
+export function trackDailyActivePing(accountId: string, now?: number | Date): void {
+  try {
+    if (typeof window === "undefined" || !accountId || readAnalyticsConsent() === "denied") return
+    const ms = now instanceof Date ? now.getTime() : (now ?? Date.now())
+    const day = new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
+    const key = `${DAU_PREFIX}${accountId}:${detectClientType()}`
+    if (window.localStorage.getItem(key) === day) return
+    window.localStorage.setItem(key, day)
+    trackAnalyticsEvent({ kind: "activity", name: "dau.ping" })
   } catch {}
 }
 
@@ -213,6 +232,18 @@ function classifyOperationError(
   } catch {}
   if (outcome === "cancelled") return { outcome, errorCode: "aborted" }
   if (outcome === "timeout") return { outcome, errorCode: "timeout" }
+  if (error && typeof error === "object") {
+    const rawCode = "code" in error && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code.toLowerCase()
+      : ""
+    if (rawCode && isValidAnalyticsSlug(rawCode)) return { outcome, errorCode: rawCode }
+    const status = "status" in error && typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : null
+    if (status && Number.isInteger(status) && status >= 100 && status <= 599) {
+      return { outcome, errorCode: `http_${status}` }
+    }
+  }
   return { outcome, errorCode: "unknown_error" }
 }
 

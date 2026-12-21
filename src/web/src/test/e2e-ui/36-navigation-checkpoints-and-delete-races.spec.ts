@@ -242,6 +242,7 @@ test.describe("server switch pending checkpoint", () => {
     await expect(page.getByRole("heading", { name: channelAName })).toBeVisible({ timeout: 30_000 })
 
     const readOnlyPostPaths = new Set([
+      "/api/analytics/events",
       "/api/community/messages/batch",
       "/api/community/messages/tags/batch",
       "/api/community/channels/participants/batch",
@@ -659,6 +660,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect(channelHeader(page, channelAName)).toBeVisible({ timeout: 30_000 })
 
     const readOnlyPostPaths = new Set([
+      "/api/analytics/events",
       "/api/community/messages/batch",
       "/api/community/messages/tags/batch",
       "/api/community/channels/participants/batch",

@@ -140,8 +140,9 @@ export function expectFramelessInboxContract(geometry: SurfaceGeometry) {
 export function observeWrites(page: Page) {
   const writes: string[] = []
   const listener = (request: Request) => {
-    if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) {
-      writes.push(`${request.method()} ${new URL(request.url()).pathname}`)
+    const pathname = new URL(request.url()).pathname
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && pathname !== "/api/analytics/events") {
+      writes.push(`${request.method()} ${pathname}`)
     }
   }
   page.on("request", listener)

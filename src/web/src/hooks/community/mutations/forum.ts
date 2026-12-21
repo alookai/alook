@@ -31,6 +31,7 @@ import {
 } from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"
 import { scheduleAccountAttentionReconcile } from "../use-account-attention"
@@ -65,12 +66,16 @@ export function useCreateForumThread() {
       await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload(), origin.registry!.collections.channelMemberships.preload()])
       assert()
       const attachmentIds = attachments?.map((a) => a.id)
-      const structure = await origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token,
-        `/api/community/channels/${channelId}/messages`,
-        {
-          method: "POST", signal: assertActive?.signal, assertActive,
-          body: JSON.stringify({ content: name, attachments: attachmentIds, mentionType, nonce: `${nonce}:opener` }),
-        },
+      const structure = await measureAnalyticsOperation(
+        "message.send",
+        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token,
+          `/api/community/channels/${channelId}/messages`,
+          {
+            method: "POST", signal: assertActive?.signal, assertActive,
+            body: JSON.stringify({ content: name, attachments: attachmentIds, mentionType, nonce: `${nonce}:opener` }),
+          },
+        ),
+        { surface: "forum" },
       )
       assert()
       captureFirstHumanMessage(token.viewerId, "thread", () => origin.assert(token))

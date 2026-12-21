@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { WorkLiveTurnSnapshot, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { ApiError } from "@/lib/errors"
@@ -628,7 +629,11 @@ export function captureWorkbenchFirstHumanMessage(queryClient: QueryClient, user
 export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: SendWorkTurnInput) => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
+    mutationFn: (input: SendWorkTurnInput) => measureAnalyticsOperation(
+      "message.send",
+      () => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
+      { surface: "workbench" },
+    ),
     onSuccess: (res) => {
       if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
       captureWorkbenchFirstHumanMessage(queryClient, currentUserId)

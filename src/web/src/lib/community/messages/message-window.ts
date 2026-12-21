@@ -1,5 +1,6 @@
 import type { InitialMessageWindow, MessageWindowData } from "./message-window-contract"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { hashKey, infiniteQueryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import { COMMUNITY_CONTRACT_HEADER, type CommunityMessageSurfaceReceipt } from "@alook/shared"
 import { apiFetchCommunity } from "../account-cache-lifecycle"
@@ -47,11 +48,16 @@ async function fetchMessagesTransport(
   url: string,
   signal: AbortSignal | undefined,
   token: ReturnType<typeof captureCommunityLiveSnapshotToken>,
+  surface: string,
 ): Promise<WireMessagesPage> {
-  const transport = await withConversationReadDeadline(signal, (readSignal) => apiFetchCommunity<MessagesTransportPage>(
-    url,
-    { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
-  ))
+  const transport = await measureAnalyticsOperation(
+    "conversation.load",
+    () => withConversationReadDeadline(signal, (readSignal) => apiFetchCommunity<MessagesTransportPage>(
+      url,
+      { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
+    )),
+    { surface },
+  )
   const { surfaceReceipt: _surfaceReceipt, ...page } = transport
   return page
 }
@@ -75,7 +81,7 @@ export const channelMessagesQueryFn =
       pageParam,
       tag,
     )
-    const page = await fetchMessagesTransport(url, signal, publicationToken)
+    const page = await fetchMessagesTransport(url, signal, publicationToken, pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode)
     await publishCommunityMessages(originalClient, {
       channelId,
       messages: page.messages,

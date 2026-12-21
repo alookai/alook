@@ -271,16 +271,46 @@ describe("community/memes routes", () => {
     }))
 
     const { ctx } = makeCtx()
+    const writeDataPoint = vi.fn()
     const res = await app.fetch(
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: baseHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({ sourceAttachmentId: "src_att_1" }),
       }),
-      makeEnv(),
+      { ...makeEnv(), ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
       ctx,
     )
     expect(res.status).toBe(201)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: expect.arrayContaining(["feature", "feature.use", "u1", "meme_library", "sticker_meme"]),
+    }))
+
+    // Opted-out user must not emit feature.use WAE event
+    const deniedWrite = vi.fn()
+    mockGetReadableAttachmentById.mockResolvedValueOnce({
+      id: "src_att_1", uploaderId: "other_user", r2Key: "attachments/source/src_att_1.webp", thumbnailR2Key: null,
+      filename: "wave.webp", contentType: "image/webp", size: webp.byteLength, width: 160, height: 120, displayMode: null,
+    })
+    mockR2Get.mockResolvedValueOnce({ size: webp.byteLength, body: new Response(webp).body })
+    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce({
+      id: "meme_new", ownerUserId: "u1", attachmentId: "att_copy_1", contentHash: "h1", lastUsedAt: null, createdAt: 5_000,
+      r2Key: "attachments/sha256/h1", thumbnailR2Key: null, filename: "wave.webp", contentType: "image/webp",
+      size: webp.byteLength, width: 160, height: 120, displayMode: "sticker",
+    })
+    const deniedHeaders = baseHeaders({ "content-type": "application/json" })
+    deniedHeaders.Cookie = `${deniedHeaders.Cookie}; alook_analytics_consent=v1.denied`
+    const deniedRes = await app.fetch(
+      new Request("https://alook.ai/api/community/memes", {
+        method: "POST",
+        headers: deniedHeaders,
+        body: JSON.stringify({ sourceAttachmentId: "src_att_1" }),
+      }),
+      { ...makeEnv(), ANALYTICS: { writeDataPoint: deniedWrite } } as unknown as ApiEnv,
+      ctx,
+    )
+    expect(deniedRes.status).toBe(200)
+    expect(deniedWrite).not.toHaveBeenCalled()
     const body = (await res.json()) as { meme: Record<string, unknown>; deduped: boolean }
     expect(body.deduped).toBe(false)
     expect(body.meme).toMatchObject({
