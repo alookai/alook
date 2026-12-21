@@ -6,7 +6,6 @@ import {
   WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
-import { queries } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -82,6 +81,7 @@ vi.mock("@alook/shared/db", () =>
   }),
 )
 
+import { queries } from "@alook/shared/db"
 import { app } from "../../app"
 
 const SECRET = "machines-routes-secret"
