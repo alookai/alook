@@ -141,6 +141,17 @@ describe("buildDmMentionCandidates", () => {
       currentPeerId: "u_peer",
     })
     expect(blockedPeer).toEqual({ candidates: [], peerEligible: false })
+
+    const inactiveBotPeer = buildDmMentionCandidates({
+      dms,
+      friends,
+      bots,
+      blockedUserIds: new Set(),
+      currentUserId: "u_me",
+      currentPeerId: "u_inactive",
+      peerOwnedByViewer: true,
+    })
+    expect(inactiveBotPeer).toEqual({ candidates: [], peerEligible: false })
   })
 })
 

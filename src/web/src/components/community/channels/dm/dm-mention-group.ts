@@ -115,7 +115,10 @@ export function buildDmMentionCandidates({
   }
 
   const peerEligible = Boolean(
-    currentPeerId && !blockedUserIds.has(currentPeerId) && (eligible.has(currentPeerId) || peerOwnedByViewer),
+    currentPeerId
+      && !blockedUserIds.has(currentPeerId)
+      && !inactiveBotIds.has(currentPeerId)
+      && (eligible.has(currentPeerId) || peerOwnedByViewer),
   )
   if (!peerEligible) return { candidates: [], peerEligible: false }
 

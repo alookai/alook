@@ -20,6 +20,7 @@ import {
 } from "./dm-mention-group"
 
 type PromptState = {
+  id: number
   markdown: string
   attachments?: SendAttachment[]
   mentionType?: MentionType
@@ -92,8 +93,8 @@ export function useDmMentionGroup({
   const currentScopeKey = `${currentUser.id}\0${dmId}`
   const [scopeKey, setScopeKey] = useState(currentScopeKey)
   const [promptState, setPromptState] = useState<PromptState | null>(null)
-  const creatingScopeRef = useRef<string | null>(null)
-  const requestSeqRef = useRef(0)
+  const promptSeqRef = useRef(0)
+  const busyPromptIdRef = useRef<number | null>(null)
 
   if (scopeKey !== currentScopeKey) {
     setScopeKey(currentScopeKey)
@@ -116,33 +117,35 @@ export function useDmMentionGroup({
       currentPeerId: peer.userId,
     })
     if (mentionedOthers.length === 0) return false
-    setPromptState({ markdown, attachments, mentionType, meta, peer, mentionedOthers, creating: false, error: null })
+    const id = ++promptSeqRef.current
+    setPromptState({ id, markdown, attachments, mentionType, meta, peer, mentionedOthers, creating: false, error: null })
     return true
   }, [currentUser.id, isGroupDm, muted, peer, pool.candidates, pool.peerEligible])
 
   const sendInCurrentDm = useCallback((muteFirst: boolean) => {
-    if (!activePrompt || creatingScopeRef.current === currentScopeKey) return
+    if (!activePrompt || busyPromptIdRef.current === activePrompt.id) return
+    busyPromptIdRef.current = activePrompt.id
     const snapshot = activePrompt
     if (muteFirst) muteDmMentionGroupPrompt(currentUser.id)
     setPromptState(null)
     const accepted = commitDirectDmSend(snapshot.markdown, snapshot.attachments, snapshot.mentionType, snapshot.meta)
     if (accepted) composerRef.current?.resetAfterSubmit({ transferFiles: true })
-  }, [activePrompt, commitDirectDmSend, composerRef, currentScopeKey, currentUser.id])
+  }, [activePrompt, commitDirectDmSend, composerRef, currentUser.id])
 
   const onClose = useCallback(() => {
-    if (creatingScopeRef.current === currentScopeKey) return
+    if (activePrompt && busyPromptIdRef.current === activePrompt.id) return
     setPromptState(null)
-  }, [currentScopeKey])
+  }, [activePrompt])
   const onDismiss = useCallback(() => sendInCurrentDm(false), [sendInCurrentDm])
   const onMute = useCallback(() => sendInCurrentDm(true), [sendInCurrentDm])
 
   const onAccept = useCallback(() => {
-    if (!activePrompt || creatingScopeRef.current === currentScopeKey) return
+    if (!activePrompt || busyPromptIdRef.current === activePrompt.id) return
     const snapshot = activePrompt
+    const promptId = snapshot.id
     const assertActive = captureActiveView()
-    const seq = ++requestSeqRef.current
-    creatingScopeRef.current = currentScopeKey
-    setPromptState((cur) => (cur ? { ...cur, creating: true, error: null } : cur))
+    busyPromptIdRef.current = promptId
+    setPromptState((cur) => (cur?.id === promptId ? { ...cur, creating: true, error: null } : cur))
     void (async () => {
       try {
         const memberIds = [snapshot.peer.userId, ...snapshot.mentionedOthers.map((m) => m.userId)]
@@ -161,15 +164,17 @@ export function useDmMentionGroup({
         onEndTyping()
         composerRef.current?.resetAfterSubmit({ transferFiles: receipt.accepted })
         clearReplyTo()
-        if (requestSeqRef.current === seq) setPromptState(null)
+        setPromptState((cur) => (cur?.id === promptId ? null : cur))
         navigateToDm(dmHref(conversation.id))
       } catch (err) {
-        if (!isAbortError(err) && requestSeqRef.current === seq) {
+        if (isAbortError(err)) {
+          setPromptState((cur) => (cur?.id === promptId ? null : cur))
+        } else {
           const message = err instanceof Error && err.message ? err.message : "Couldn’t create group chat. Try again."
-          setPromptState((cur) => (cur ? { ...cur, creating: false, error: message } : cur))
+          setPromptState((cur) => (cur?.id === promptId ? { ...cur, creating: false, error: message } : cur))
         }
       } finally {
-        if (requestSeqRef.current === seq) creatingScopeRef.current = null
+        if (busyPromptIdRef.current === promptId) busyPromptIdRef.current = null
       }
     })()
   }, [
@@ -179,7 +184,6 @@ export function useDmMentionGroup({
     clearReplyTo,
     composerRef,
     createGroupDm,
-    currentScopeKey,
     currentUser,
     navigateToDm,
     onEndTyping,

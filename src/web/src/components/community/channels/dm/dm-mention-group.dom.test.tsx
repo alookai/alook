@@ -1,6 +1,6 @@
 import React, { createElement, useEffect, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
@@ -385,10 +385,12 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     expect(screen.getByText("Create a group with Alli and Evan You, and send your message there?")).toBeInTheDocument()
     expect(mocks.api).not.toHaveBeenCalled()
 
-    // Same-tick double-click Yes must only POST /users/me/group-dms once
+    // Same-tick double-click Yes (before React re-renders) must only POST /users/me/group-dms once
     const yesButton = screen.getByTestId(tid.dmMentionGroupAccept)
-    fireEvent.click(yesButton)
-    fireEvent.click(yesButton)
+    act(() => {
+      yesButton.click()
+      yesButton.click()
+    })
 
     await waitFor(() => {
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1")
@@ -410,11 +412,31 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     view.unmount()
   })
 
-  it("clears prompt, error, and Creating state on cross-DM switch and never re-pops stale prompt on return", async () => {
-    const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null }
+  it("isolates cross-DM mid-create rejections, unlocks reopened dialogs on return, and clears dialog cleanly on AbortError", async () => {
+    const firstCreate: { resolve: ((v: unknown) => void) | null; reject: ((e: unknown) => void) | null } = {
+      resolve: null,
+      reject: null,
+    }
+    const secondCreate: { resolve: ((v: unknown) => void) | null } = { resolve: null }
+    let createCall = 0
     mocks.api.mockImplementation((url: string, options?: { method?: string }) => {
       if (url.includes("/users/me/group-dms") && options?.method === "POST") {
-        return new Promise((resolve) => { deferred.resolve = resolve })
+        createCall += 1
+        if (createCall === 1) {
+          return new Promise((resolve, reject) => {
+            firstCreate.resolve = resolve
+            firstCreate.reject = reject
+          })
+        }
+        if (createCall === 2) {
+          return new Promise((resolve) => {
+            secondCreate.resolve = resolve
+          })
+        }
+        return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }))
+      }
+      if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") {
+        return Promise.resolve({ message: { id: "m_grp_2", seq: 2 }, profiles: [] })
       }
       return Promise.resolve({})
     })
@@ -424,16 +446,47 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
     expect(screen.getByTestId(tid.dmMentionGroupAccept)).toHaveTextContent("Creating…")
 
-    // Switch to dm_evan mid-create: no dialog, no leaked Creating/error state
+    // Switch to dm_evan mid-create and open a fresh dialog there
     view.rerender(<DmView dmId="dm_evan" />)
     expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
 
-    // Switch back to dm_alli: stale prompt must NOT pop back up
+    // Stale dm_alli rejection must NOT leak an error alert into dm_evan's open dialog
+    firstCreate.reject?.(new Error("Stale dm_alli failure"))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+
+    // Start a create in dm_alli (pending), switch away and back while STILL pending,
+    // then reopen in dm_alli: Esc/Close and Yes must work immediately (not locked by stale ref)
+    view.rerender(<DmView dmId="dm_alli" />)
+    expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
+    expect(screen.getByTestId(tid.dmMentionGroupAccept)).toHaveTextContent("Creating…")
+
+    view.rerender(<DmView dmId="dm_evan" />)
     view.rerender(<DmView dmId="dm_alli" />)
     expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
 
-    // Resolving the abandoned create must not navigate or leak error
-    deferred.resolve?.(createdGroupPayload(["u_alli", "u_evan"]))
+    // Reopen while secondCreate (old dm_alli request) is still pending -> Close works immediately
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    expect(screen.getByTestId(tid.dmMentionGroupAccept)).not.toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+    })
+
+    // Reopen and hit AbortError on Yes -> dialog clears cleanly instead of locking on Creating…
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+    })
+
+    // Resolving the abandoned secondCreate afterwards must not navigate or pop errors
+    secondCreate.resolve?.(createdGroupPayload(["u_alli", "u_evan"]))
     await Promise.resolve()
     expect(mocks.navigatePath).not.toHaveBeenCalled()
     view.unmount()
@@ -477,20 +530,24 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     mocks.api.mockResolvedValue({ message: { id: "m_dm_1", seq: 1 }, profiles: [] })
     const { view } = await renderDmView()
 
-    // First verify No sends in 1:1 DM preserving replyTo and transferring attachments
+    // First verify same-tick double-click on No (before React unmounts dialog) sends ONLY ONCE
     fireEvent.click(screen.getByRole("button", { name: "StartReply" }))
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupDismiss))
+    const noButton = screen.getByTestId(tid.dmMentionGroupDismiss)
+    act(() => {
+      noButton.click()
+      noButton.click()
+    })
 
     await waitFor(() => {
-      const dmPost = mocks.api.mock.calls.find((call) => String(call[0]).includes("/channels/dm_alli/messages"))
-      expect(dmPost).toBeDefined()
-      expect(JSON.parse(dmPost![1].body as string)).toMatchObject({
+      const dmPosts = mocks.api.mock.calls.filter((call) => String(call[0]).includes("/channels/dm_alli/messages"))
+      expect(dmPosts).toHaveLength(1)
+      expect(JSON.parse(dmPosts[0]![1].body as string)).toMatchObject({
         content: "Loop in @Evan You#6524 and @Cecilia#7971",
         replyToId: "msg_reply_target",
       })
     })
-    expect(mocks.resetAfterSubmit).toHaveBeenCalledWith({ transferFiles: true })
+    expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
 
     // If send is temporarily rejected during No (navigationBlocked), next @mention send still prompts!
     mocks.api.mockClear()
@@ -506,8 +563,12 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
 
-    // Don't remind me persists per-account mute and skips subsequent prompts
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupMute))
+    // Same-tick double-click on Don't remind me (before React unmounts dialog) persists mute and sends ONLY ONCE
+    const muteButton = screen.getByTestId(tid.dmMentionGroupMute)
+    act(() => {
+      muteButton.click()
+      muteButton.click()
+    })
     await waitFor(() => {
       expect(localStorage.getItem(dmMentionGroupMutedKey("u_me"))).toBe("1")
       expect(mocks.api.mock.calls.filter((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toHaveLength(1)
