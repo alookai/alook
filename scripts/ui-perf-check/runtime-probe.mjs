@@ -127,6 +127,14 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces,
     })
 
+    await runInboxChannelJumpProbe({
+      page,
+      cdp,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+    })
+
     await runChannelInteractionProbes({
       page,
       cdp,
@@ -134,14 +142,6 @@ export async function runRuntimeProbe({ root, webUrl }) {
       coveredSurfaces,
       scenarioTraces,
       leakProbes,
-    })
-
-    await runInboxChannelJumpProbe({
-      page,
-      cdp,
-      dataset,
-      coveredSurfaces,
-      scenarioTraces,
     })
 
     await runQuickSwitcherProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })

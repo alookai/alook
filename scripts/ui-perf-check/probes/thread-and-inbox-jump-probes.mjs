@@ -141,17 +141,24 @@ export async function runInboxChannelJumpProbe({
   await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
   await waitForDeckSettled()
 
-  const channelLink = page.locator('[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]').first()
-  if (!(await channelLink.count())) {
+  const preferredSel = dataset.serverA.betaCh
+    ? `[data-deck-active="true"] [data-testid="community-inbox-unread-channel-${dataset.serverA.betaCh}"]`
+    : null
+  const fallbackSel = '[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]'
+  const findChannelLink = async (sel) => {
+    const loc = page.locator(sel).first()
+    if (await loc.count()) return loc
     const deckDots = page.locator('[data-testid="community-inbox-deck-dots"] button')
     const dotCount = Math.min(await deckDots.count(), 12)
     for (let i = 0; i < dotCount; i++) {
       await deckDots.nth(i).click()
       await waitForDeckSettled()
-      if (await channelLink.count()) break
+      if (await loc.count()) return loc
     }
+    return null
   }
-  if (!(await channelLink.count())) {
+  const channelLink = (preferredSel ? await findChannelLink(preferredSel) : null) ?? await findChannelLink(fallbackSel)
+  if (!channelLink) {
     await ensureClosed()
     return
   }

@@ -210,6 +210,7 @@ type VirtualListHarnessProps = {
   hasInitialPositionTarget?: boolean
   bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>
   deferWarmScrollAttach?: boolean
+  deferInitialRowRead?: boolean
   pinnedMessageIds?: readonly string[]
   compactOverscan?: boolean
   scrollElement?: HTMLDivElement | null
@@ -231,6 +232,7 @@ function VirtualListHarness({
   hasInitialPositionTarget,
   bridgeProxy,
   deferWarmScrollAttach,
+  deferInitialRowRead,
   pinnedMessageIds,
   compactOverscan,
   scrollElement,
@@ -258,6 +260,7 @@ function VirtualListHarness({
     hasInitialPositionTarget,
     bridgeProxy,
     deferWarmScrollAttach,
+    deferInitialRowRead,
     pinnedMessageIds,
     compactOverscan,
   })
@@ -1967,7 +1970,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("skips synchronous offsetHeight reads on cold compactOverscan thread mount and caps cold known-viewport channel switches to 5 rows on Commit #1", () => {
+  it("defers synchronous offsetHeight reads only on Commit #1 when deferInitialRowRead is enabled (cold desktop thread split panel) without affecting default cold mounts", () => {
     const prevInnerWidth = window.innerWidth
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
     let offsetHeightReads = 0
@@ -1975,17 +1978,16 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       offsetHeightReads += 1
       return 84
     })
-    const raf = installMockRaf()
     try {
-      // 1) Cold first-visit thread split panel mount (compactOverscan=true, no prior observed rect):
-      // must seed estimates without forcing synchronous offsetHeight reads in useLayoutEffect.
-      const coldThreadScope = "test:cold-compact-thread-no-sync-read"
+      // 1) Cold desktop thread split-panel mount (deferInitialRowRead=true):
+      // seeds estimates on Commit #1 with 0 sync offsetHeight reads (ResizeObserver measures before paint).
+      const coldThreadScope = "test:cold-desktop-thread-no-sync-read"
       const threadItems = makeMessageItems("cold-thread", 15)
       const threadView = render(
         <VirtualListHarness
           items={threadItems}
           scopeKey={coldThreadScope}
-          compactOverscan
+          deferInitialRowRead
           scrollBridgeControl={createMockScrollBridgeControl()}
           setupScroller={installScrollerMetrics}
         />,
@@ -1993,29 +1995,22 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(offsetHeightReads).toBe(0)
       threadView.unmount()
 
-      // 2) Cold channel switch with inherited (non-exact) viewport rect (Inbox jump to unvisited channel):
-      // must cap Commit #1 to 5 rows with 0 synchronous offsetHeight reads, then expand on subsequent rAFs.
-      recordObservedScrollRect("test:other-visited-channel", 900, 700)
-      const coldChannelScope = "test:cold-inbox-jump-channel"
-      const channelItems = makeMessageItems("cold-ch", 30)
+      // 2) Default cold mount (e.g. WorkThreadView / Storybook / mobile, deferInitialRowRead=false):
+      // preserves synchronous Commit #1 measurement so exact row heights are available immediately.
       offsetHeightReads = 0
-      const channelView = render(
+      const coldDefaultScope = "test:cold-default-sync-read"
+      const defaultItems = makeMessageItems("cold-default", 5)
+      const defaultView = render(
         <VirtualListHarness
-          items={channelItems}
-          scopeKey={coldChannelScope}
+          items={defaultItems}
+          scopeKey={coldDefaultScope}
           scrollBridgeControl={createMockScrollBridgeControl()}
           setupScroller={installScrollerMetrics}
         />,
       )
-      expect(offsetHeightReads).toBe(0)
-      const commit1Rows = channelView.container.querySelectorAll("[data-index]").length
-      expect(commit1Rows).toBeLessThanOrEqual(5)
-      raf.flushBatch()
-      raf.flushBatch()
-      expect(channelView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(commit1Rows)
-      channelView.unmount()
+      expect(offsetHeightReads).toBeGreaterThan(0)
+      defaultView.unmount()
     } finally {
-      raf.restore()
       restoreOffsetHeight()
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
     }
