@@ -1,4 +1,4 @@
-import { ComputerError, type ComputerPlatform } from "./contract.js";
+import { ComputerError, type ComputerBounds, type ComputerPlatform } from "./contract.js";
 
 const CONTROL_OR_FORMAT_RE = /\p{Cc}|\p{Cf}/gu;
 
@@ -209,4 +209,33 @@ export function maskSensitiveValue(isSensitive: boolean, value: string): string;
 export function maskSensitiveValue(isSensitive: boolean, value: string | undefined): string | undefined;
 export function maskSensitiveValue(isSensitive: boolean, value: string | undefined): string | undefined {
   return isSensitive ? REDACTED_VALUE : value;
+}
+
+export function isPointInsideBounds(x: number, y: number, bounds: ComputerBounds): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (
+    !Number.isFinite(bounds.x)
+    || !Number.isFinite(bounds.y)
+    || !Number.isFinite(bounds.width)
+    || !Number.isFinite(bounds.height)
+  ) {
+    return false;
+  }
+  if (bounds.width <= 0 || bounds.height <= 0) return false;
+  return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+}
+
+export function assertPointInsideBounds(
+  x: number,
+  y: number,
+  bounds: ComputerBounds,
+  label = "Coordinate",
+): void {
+  if (isPointInsideBounds(x, y, bounds)) return;
+  throw new ComputerError(
+    "invalid_argument",
+    `${label} (${x}, ${y}) is outside target window bounds (${bounds.x}, ${bounds.y}, ${bounds.width}x${bounds.height}).`,
+    "Re-observe the window and choose coordinates strictly inside the target window.",
+    { reason: "coordinate_out_of_bounds", x, y, bounds },
+  );
 }

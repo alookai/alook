@@ -15,7 +15,7 @@ import {
 } from "./contract.js";
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
-import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
+import { assertAppAllowed, assertKeyComboAllowed, assertPointInsideBounds } from "./safety.js";
 import { COMPUTER_BATCH_MAX_STEPS, isKnownComputerOp } from "./schema.js";
 import { ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, filterTreeText, parseTreeLines } from "./tree.js";
 
@@ -248,6 +248,7 @@ export function createComputerDriverWithProvider(
         fullTree: opts.fullTree === true || hasFilter,
         snapshotId: normalized.id,
         captureId,
+        captureBounds: normalized.window.bounds,
       });
       setSelectorMapping(selectorKey(selector), windowKey);
       for (const appName of new Set([selector.app, normalized.app.name, normalized.app.bundleId].filter((v): v is string => Boolean(v)))) {
@@ -286,16 +287,40 @@ export function createComputerDriverWithProvider(
     if (matched) assertAppAllowed(matched);
   };
 
+  const assertCaptureCoordsContained = (
+    selector: AppSelector,
+    captureId: string | undefined,
+    coords: ReadonlyArray<readonly [number | undefined, number | undefined, string]>,
+  ): void => {
+    if (captureId === undefined) return;
+    const windowKey = windowKeyBySelector.get(selectorKey(selector));
+    const bounds = windowKey !== undefined ? baselines.getLatestCaptureBounds(windowKey) : undefined;
+    if (!bounds) return;
+    for (const [x, y, label] of coords) {
+      if (x !== undefined && y !== undefined) {
+        assertPointInsideBounds(x, y, bounds, label);
+      }
+    }
+  };
+
   const runAction = <K extends ComputerActionKind>(
     kind: K,
     params: ComputerProviderActionMap[K],
     target: ResolvedElementTarget = {},
   ): Promise<ComputerActionResult> => {
-    const meta = params as AppSelector & { fullTree?: boolean; captureId?: string; key?: string; allowSystemShortcut?: boolean };
+    const meta = params as AppSelector & {
+      fullTree?: boolean;
+      captureId?: string;
+      key?: string;
+      allowSystemShortcut?: boolean;
+      x?: number;
+      y?: number;
+    };
     assertAppTarget(meta.app);
     return enqueue(async () => {
       await assertPidSelectorAllowed(meta.app);
       assertFreshness(meta, target.snapshotId, meta.captureId);
+      assertCaptureCoordsContained(meta, meta.captureId, [[meta.x, meta.y, `${kind} coordinate`]]);
       await authorize({
         operation: kind,
         app: meta.app,
@@ -331,6 +356,7 @@ export function createComputerDriverWithProvider(
 
   const launchApp = async (params: LaunchAppParams): Promise<ComputerAppInfo> => {
     assertAppTarget(params.app);
+    assertArg(!/\p{Cc}/u.test(params.app), '"app" must not contain control characters or NUL bytes.');
     return enqueue(async () => {
       await authorize({ operation: "launchApp", app: params.app });
       const app = await provider.launchApp(params);
@@ -402,6 +428,7 @@ export function createComputerDriverWithProvider(
 
   const scroll = async (params: ScrollParams): Promise<ComputerActionResult> => {
     assertArg(VALID_SCROLL_DIRECTIONS.has(params.direction), `Invalid scroll direction "${String(params.direction)}".`);
+    if (params.x !== undefined || params.y !== undefined) assertCoordPair(params.x, params.y);
     assertArg(params.amount === undefined || (typeof params.amount === "number" && Number.isFinite(params.amount) && params.amount >= 1), "amount must be a finite number >= 1.");
     return runAction("scroll", params, resolveElementTarget(params));
   };
@@ -459,7 +486,13 @@ export function createComputerDriverWithProvider(
       await assertPidSelectorAllowed(params.app);
       if (fromTarget.snapshotId !== undefined) assertFreshness(params, fromTarget.snapshotId, undefined);
       if (toTarget.snapshotId !== undefined) assertFreshness(params, toTarget.snapshotId, undefined);
-      if (params.captureId !== undefined) assertFreshness(params, undefined, params.captureId);
+      if (params.captureId !== undefined) {
+        assertFreshness(params, undefined, params.captureId);
+        assertCaptureCoordsContained(params, params.captureId, [
+          [params.fromX, params.fromY, "Drag start coordinate"],
+          [params.toX, params.toY, "Drag end coordinate"],
+        ]);
+      }
       await authorize({
         operation: "drag",
         app: params.app,

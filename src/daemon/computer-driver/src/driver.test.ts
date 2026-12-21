@@ -573,4 +573,64 @@ describe("ComputerDriver conformance", () => {
       expect(opSchema.returns.trim().length).toBeGreaterThan(0);
     }
   });
+
+  it("enforces early captureId window-bounds containment for click/scroll/hover/drag and rejects control chars in launchApp", async () => {
+    const bounds = { x: 100, y: 200, width: 400, height: 300 };
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: makeSnapshot("snap-b1", '0 Window "Notes"\n\t1 Button "Ok"', {
+          window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, bounds, focused: true },
+          screenshot: { captureId: "cap-b1", path: "/tmp/b1.png", format: "png", width: 400, height: 300 },
+        }),
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+    await driver.observe({ app: "Notes" });
+    const callsAfterObserve = provider.calls.length;
+
+    // Out-of-bounds coordinates rejected BEFORE reaching provider
+    await expect(driver.click({ app: "Notes", x: 99, y: 250, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+    await expect(driver.click({ app: "Notes", x: 500, y: 250, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+    await expect(driver.scroll({ app: "Notes", direction: "down", x: 250, y: 500, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+    await expect(driver.scroll({ app: "Notes", direction: "down", x: 250 })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(driver.hover({ app: "Notes", x: 50, y: 250, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+    await expect(
+      driver.drag({ app: "Notes", fromX: 50, fromY: 250, toX: 250, toY: 300, captureId: "cap-b1" }),
+    ).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+    await expect(
+      driver.drag({ app: "Notes", fromX: 250, fromY: 300, toX: 600, toY: 300, captureId: "cap-b1" }),
+    ).rejects.toMatchObject({
+      code: "invalid_argument",
+      details: { reason: "coordinate_out_of_bounds" },
+    });
+
+    // launchApp rejects NUL/control characters and still blocks obfuscated password managers
+    await expect(driver.launchApp({ app: "Notes\0evil" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.launchApp({ app: "Notes\ncalc" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.launchApp({ app: "1\u200BPassword" })).rejects.toMatchObject({ code: "app_blocked" });
+    expect(provider.calls).toHaveLength(callsAfterObserve);
+
+    // Strictly inside bounds succeeds
+    await expect(driver.click({ app: "Notes", x: 100, y: 200, captureId: "cap-b1" })).resolves.toMatchObject({ action: "click" });
+    await expect(driver.scroll({ app: "Notes", direction: "down", x: 499, y: 499, captureId: "cap-b1" })).resolves.toMatchObject({ action: "scroll" });
+    await expect(driver.hover({ app: "Notes", x: 250, y: 350, captureId: "cap-b1" })).resolves.toMatchObject({ action: "hover" });
+    await expect(driver.drag({ app: "Notes", fromX: 120, fromY: 220, toX: 480, toY: 480, captureId: "cap-b1" })).resolves.toMatchObject({ action: "drag" });
+  });
 });

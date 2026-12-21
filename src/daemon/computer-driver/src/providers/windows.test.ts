@@ -93,6 +93,14 @@ describe("Windows native provider", () => {
     expect(combinedSource).toContain("DrawSomBoxes");
     expect(combinedSource).toContain("SetWindowPos");
     expect(combinedSource).toContain("SendDrag");
+    expect(combinedSource).toContain("WindowFromPoint");
+    expect(combinedSource).toContain("GetAncestor");
+    expect(combinedSource).toContain("AssertPointerTargetAllowed");
+    expect(combinedSource).toContain("AssertNoBlockedWindowOverlapsRect");
+    expect(combinedSource).toContain("LaunchAppSafely");
+    expect(combinedSource).toContain("ValidateWindowsLaunchTarget");
+    expect(combinedSource).toContain("UseShellExecute = false");
+    expect(combinedSource).not.toContain("UseShellExecute = true");
     expect(combinedSource).toContain('{ "cmdorctrl", 0x11 }');
     expect(combinedSource).toContain('{ "forwarddelete", 0x2E }');
     expect(combinedSource).toContain('{ "-", 0xBD }');
@@ -285,6 +293,9 @@ if (process.platform === "win32") {
         JSON.stringify({ op: "listWindows", params: { app: "C:\\Windows\\System32\\ConsentUI.exe" } }),
         JSON.stringify({ op: "writeClipboard", params: { text: "alook-win-clip-test" } }),
         JSON.stringify({ op: "readClipboard", params: { maxChars: 10 } }),
+        JSON.stringify({ op: "launchApp", params: { app: "evil.lnk" } }),
+        JSON.stringify({ op: "launchApp", params: { app: "ms-settings:privacy" } }),
+        JSON.stringify({ op: "launchApp", params: { app: "1Password" } }),
       ].join("\n") + "\n";
 
       const serveOut = execFileSync(
@@ -298,7 +309,7 @@ if (process.platform === "win32") {
         .filter((line) => line.trim().length > 0)
         .map((line) => JSON.parse(line) as { ok: boolean; code?: string; result?: unknown });
 
-      expect(responses).toHaveLength(6);
+      expect(responses).toHaveLength(9);
       expect(responses[0]?.ok).toBe(true);
       expect(responses[1]).toMatchObject({ ok: false, code: "app_not_found" });
       expect(responses[2]).toMatchObject({ ok: false, code: "app_blocked" });
@@ -308,6 +319,9 @@ if (process.platform === "win32") {
         ok: true,
         result: { ok: true, text: "alook-win-", length: 19, truncated: true, empty: false },
       });
+      expect(responses[6]).toMatchObject({ ok: false, code: "invalid_argument" });
+      expect(responses[7]).toMatchObject({ ok: false, code: "invalid_argument" });
+      expect(responses[8]).toMatchObject({ ok: false, code: "app_blocked" });
 
       // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
       const probeScript = [
@@ -336,6 +350,17 @@ if (process.platform === "win32") {
         "  validCenter = @($cx, $cy)",
         "  blankBlack = $blankBlack",
         "  nonBlankFalse = $nonBlankFalse",
+        "  inRectTrue = [AlookWinComputerHelper]::IsPointInsideRect(150, 250, 100, 200, 500, 400)",
+        "  inRectEdgeFalse = [AlookWinComputerHelper]::IsPointInsideRect(500, 250, 100, 200, 500, 400)",
+        "  overlapTrue = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 50, 50, 150, 150)",
+        "  overlapFalse = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 100, 100, 200, 200)",
+        "  launchExeOk = ($null -eq [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('notepad.exe'))",
+        "  launchLnkBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('C:\\Users\\x\\evil.lnk'))",
+        "  launchUrlBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('evil.url'))",
+        "  launchProtoBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('https://evil.example'))",
+        "  launchMsSettingsBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('ms-settings:privacy'))",
+        "  launchUncBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('\\\\attacker\\share\\x.exe'))",
+        "  launchTraversalBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('..\\evil.exe'))",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
@@ -365,6 +390,17 @@ if (process.platform === "win32") {
         validCenter: [number, number];
         blankBlack: boolean;
         nonBlankFalse: boolean;
+        inRectTrue: boolean;
+        inRectEdgeFalse: boolean;
+        overlapTrue: boolean;
+        overlapFalse: boolean;
+        launchExeOk: boolean;
+        launchLnkBad: boolean;
+        launchUrlBad: boolean;
+        launchProtoBad: boolean;
+        launchMsSettingsBad: boolean;
+        launchUncBad: boolean;
+        launchTraversalBad: boolean;
       };
       expect(parsed).toEqual({
         splitMinus: ["ctrl", "-"],
@@ -381,6 +417,17 @@ if (process.platform === "win32") {
         validCenter: [120, 210],
         blankBlack: true,
         nonBlankFalse: false,
+        inRectTrue: true,
+        inRectEdgeFalse: false,
+        overlapTrue: true,
+        overlapFalse: false,
+        launchExeOk: true,
+        launchLnkBad: true,
+        launchUrlBad: true,
+        launchProtoBad: true,
+        launchMsSettingsBad: true,
+        launchUncBad: true,
+        launchTraversalBad: true,
       });
     });
   });

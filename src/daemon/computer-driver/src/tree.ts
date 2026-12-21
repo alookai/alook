@@ -1,3 +1,5 @@
+import type { ComputerBounds } from "./contract.js";
+
 export const NO_TREE_CHANGE_MESSAGE = "No change in the accessibility tree since the previous snapshot.";
 export const DEFAULT_BASELINE_MAX_WINDOWS = 32;
 export const DEFAULT_BASELINE_TTL_MS = 120_000;
@@ -145,6 +147,7 @@ interface BaselineEntry {
   updatedAt: number;
   snapshotId?: string;
   captureId?: string;
+  captureBounds?: ComputerBounds;
 }
 
 export class ComputerTreeBaselines {
@@ -166,10 +169,15 @@ export class ComputerTreeBaselines {
     return this.entries.get(windowKey)?.captureId;
   }
 
+  getLatestCaptureBounds(windowKey: string): ComputerBounds | undefined {
+    this.pruneExpired();
+    return this.entries.get(windowKey)?.captureBounds;
+  }
+
   update(
     windowKey: string,
     fullTreeText: string,
-    options: { fullTree?: boolean; snapshotId?: string; captureId?: string } = {},
+    options: { fullTree?: boolean; snapshotId?: string; captureId?: string; captureBounds?: ComputerBounds } = {},
   ): string | undefined {
     const nowMs = (this.options.now ?? Date.now)();
     const ttlMs = this.options.ttlMs ?? DEFAULT_BASELINE_TTL_MS;
@@ -179,12 +187,17 @@ export class ComputerTreeBaselines {
     const previous = existing && nowMs - existing.updatedAt <= ttlMs ? existing.treeText : undefined;
 
     this.entries.delete(windowKey);
-    const preservedCaptureId = options.captureId ?? (existing && nowMs - existing.updatedAt <= ttlMs ? existing.captureId : undefined);
+    const isFreshExisting = Boolean(existing && nowMs - existing.updatedAt <= ttlMs);
+    const preservedCaptureId = options.captureId ?? (isFreshExisting ? existing?.captureId : undefined);
+    const preservedCaptureBounds = options.captureId !== undefined
+      ? options.captureBounds
+      : (options.captureBounds ?? (isFreshExisting ? existing?.captureBounds : undefined));
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,
       ...(options.snapshotId !== undefined ? { snapshotId: options.snapshotId } : {}),
       ...(preservedCaptureId !== undefined ? { captureId: preservedCaptureId } : {}),
+      ...(preservedCaptureBounds !== undefined ? { captureBounds: preservedCaptureBounds } : {}),
     });
     while (this.entries.size > maxWindows) {
       const oldestKey = this.entries.keys().next().value;

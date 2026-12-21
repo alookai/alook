@@ -66,11 +66,13 @@ func assertNoActiveSecurityPrompt() throws {
   guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
   for item in list {
     let owner = item[kCGWindowOwnerName as String] as? String
-    if matchesTokens([owner], securityPromptTokens) {
+    let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+    let bundleId = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+    if matchesTokens([owner, bundleId], securityPromptTokens) {
       var rect = CGRect.zero
       if let b = item[kCGWindowBounds as String] as? NSDictionary { CGRectMakeWithDictionaryRepresentation(b, &rect) }
       if rect.width > 1 && rect.height > 1 {
-        throw HelperError("security_prompt_blocked", "Synthetic input blocked while OS security dialog \"\(owner ?? "SecurityPrompt")\" is visible.",
+        throw HelperError("security_prompt_blocked", "Synthetic input blocked while OS security dialog \"\(owner ?? bundleId ?? "SecurityPrompt")\" is visible.",
                           hint: "Security and permission dialogs require direct user interaction.")
       }
     }
@@ -119,7 +121,7 @@ private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
   return arr.map { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetType($0 as! AXValue) == .axError ? nil : $0 }
 }
 
-private func axBounds(_ el: AXUIElement) -> CGRect? {
+func axBounds(_ el: AXUIElement) -> CGRect? {
   guard let posRaw = axAttr(el, kAXPositionAttribute), let sizeRaw = axAttr(el, kAXSizeAttribute),
         CFGetTypeID(posRaw) == AXValueGetTypeID(), CFGetTypeID(sizeRaw) == AXValueGetTypeID() else { return nil }
   var pt = CGPoint.zero
@@ -311,6 +313,13 @@ private func captureWindowScreenshot(
   if let err = resolvedContentErr { return shotError(err.localizedDescription, nil) }
   guard let targetWin = resolvedWin, targetWin.frame.width > 1, targetWin.frame.height > 1 else {
     return shotError("Target window is minimized or unavailable to ScreenCaptureKit.", nil)
+  }
+  if let ownerApp = targetWin.owningApplication {
+    do {
+      try assertAppAllowed(name: ownerApp.applicationName, bundleId: ownerApp.bundleIdentifier)
+    } catch let err as HelperError {
+      return shotError(err.message, err.hint)
+    } catch {}
   }
 
   let requestedScale = max(0.25, min(2.0, (params["screenshotScale"] as? NSNumber)?.doubleValue ?? 1.0))
@@ -592,13 +601,18 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   }
   func fgClick(at pt: CGPoint, button: String, clicks: Int) throws {
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
+    try assertPointerTargetAllowed(at: pt, app: app, win: win, label: "Click coordinate")
     try postMouseClick(at: pt, button: button, clicks: clicks)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
     evidence = "cgevent:click(\(button)x\(clicks))"
   }
   func fgType(_ text: String, focusEl: AXUIElement? = nil) throws {
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
-    if let el = focusEl, let rect = axBounds(el) { try postMouseClick(at: CGPoint(x: rect.midX, y: rect.midY), button: "left", clicks: 1) }
+    if let el = focusEl, let rect = axBounds(el) {
+      let focusPt = CGPoint(x: rect.midX, y: rect.midY)
+      try assertPointerTargetAllowed(at: focusPt, app: app, win: win, label: "Element focus coordinate")
+      try postMouseClick(at: focusPt, button: "left", clicks: 1)
+    }
     try postUnicodeText(text)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"; committed = "unproven"
     evidence = "cgevent:typeText"
@@ -709,14 +723,19 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
       guard let r = axBounds(el) else { throw HelperError("element_not_clickable", "Element \(idx) has no screen bounds for scroll.") }
       pt = CGPoint(x: r.midX, y: r.midY)
     } else {
-      pt = win.bounds.map { CGPoint(x: $0.midX, y: $0.midY) }
+      pt = (axBounds(win.axWindow) ?? win.bounds).map { CGPoint(x: $0.midX, y: $0.midY) }
     }
-    try postScroll(at: pt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
+    guard let scrollPt = pt else {
+      throw HelperError("window_not_focused", "Target window has no valid on-screen bounds for scroll.")
+    }
+    try assertPointerTargetAllowed(at: scrollPt, app: app, win: win, label: "Scroll coordinate")
+    try postScroll(at: scrollPt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
 
   case "hover":
     let pt = try resolvePoint("elementIndex", "x", "y", label: "hover")
     return try withRestoredPointer(delayBeforeWarp: false) {
+      try assertPointerTargetAllowed(at: pt, app: app, win: win, label: "Hover coordinate")
       CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
       let waitMs = min(max(0, (params["waitMs"] as? NSNumber)?.intValue ?? 100), 3000)
       if waitMs > 0 { usleep(UInt32(waitMs) * 1000) }
@@ -731,6 +750,8 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     let steps = min(max(2, (params["steps"] as? NSNumber)?.intValue ?? 10), 30)
     let durationMs = min(max(50, (params["durationMs"] as? NSNumber)?.intValue ?? 250), 3000)
     return try withRestoredPointer(delayBeforeWarp: true) {
+      try assertPointerTargetAllowed(at: fromPt, app: app, win: win, label: "Drag start coordinate")
+      try assertPointerTargetAllowed(at: toPt, app: app, win: win, label: "Drag end coordinate")
       try postDrag(from: fromPt, to: toPt, button: button, steps: steps, durationMs: durationMs)
       usleep(30_000)
       let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
@@ -751,10 +772,11 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
 }
 
 private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
-  guard let appName = params["app"] as? String, !appName.trimmingCharacters(in: .whitespaces).isEmpty else {
+  guard let rawAppName = params["app"] as? String else {
     throw HelperError("invalid_argument", "\"app\" is required.")
   }
-  try assertAppAllowed(name: appName, bundleId: appName)
+  try assertAppAllowed(name: rawAppName, bundleId: rawAppName)
+  let appName = try validateLaunchAppName(rawAppName)
   var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
     ?? freshRunningApps().first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
   if appURL == nil {
@@ -764,10 +786,11 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
       if FileManager.default.fileExists(atPath: full) { appURL = URL(fileURLWithPath: full); break }
     }
   }
-  guard let targetURL = appURL else { throw HelperError("app_not_found", "Could not locate application \"\(appName)\".") }
-  let expectedName = targetURL.deletingPathExtension().lastPathComponent
-  let expectedBundleId = Bundle(url: targetURL)?.bundleIdentifier
-  try assertAppAllowed(name: expectedName, bundleId: expectedBundleId)
+  guard let rawTargetURL = appURL else { throw HelperError("app_not_found", "Could not locate application \"\(appName)\".") }
+  let validated = try validateResolvedAppBundle(rawTargetURL)
+  let targetURL = validated.url
+  let expectedName = validated.name
+  let expectedBundleId = validated.bundleId
 
   let activate = (params["activate"] as? Bool) ?? false
   let findRunning: () -> NSRunningApplication? = {
