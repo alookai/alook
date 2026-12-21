@@ -182,13 +182,13 @@ export function createMessageActions({
       original()
       const message = getMessage(id)
       const name = deriveThreadName(message, context.channelName)
-      startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+      const timerToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
       try {
         const data = await createThreadAsync({ serverId, channelId, messageId: id, name, assertActive: original })
         original()
         actionContext.get().onOpenThread?.(data.id)
       } catch (error) {
-        cancelAnalyticsTimer("nav")
+        cancelAnalyticsTimer("nav", timerToken)
         toastApiError(error, "Failed to create thread", original)
       }
     },

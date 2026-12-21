@@ -280,6 +280,7 @@ export function useAlookDocQuery(
     },
   }, owner.queryClient)
   useFinishAnalyticsTimerOnPaint("page.open", open && Boolean(query.data), pageId ?? undefined)
+  useFinishAnalyticsTimerOnPaint("page.open", open && query.isError && !query.isFetching, pageId ?? undefined, { outcome: "error", errorCode: "doc_load_failed" })
   return query
 }
 

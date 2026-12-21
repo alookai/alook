@@ -41,10 +41,12 @@ export interface MeasureAnalyticsOperationMeta {
 }
 
 export type AnalyticsTimerMeta = { surface?: string; target?: string; entrySource?: string; preserve?: string }
-type PendingTimer = { name: string; startedAt: number; surface?: string; target?: string; entrySource?: string }
+type PendingTimer = { token: number; name: string; startedAt: number; surface?: string; target?: string; entrySource?: string }
 
 const buffer: NormalizedAnalyticsEvent[] = []
 const pendingTimers = new Map<string, PendingTimer>()
+const pendingRafs = new Map<string, number>()
+let timerSeq = 0
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let idleHandle: number | null = null
 let cachedAnonId: string | null = null
@@ -223,20 +225,30 @@ export function trackDailyActivePing(accountId: string, now?: number | Date): vo
   } catch {}
 }
 
-export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): void {
-  try {
-    if (typeof window === "undefined" || !key || !name) return
-    const now = nowMs()
-    for (const [k, entry] of pendingTimers) if (now - entry.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
-    const existing = pendingTimers.get(key)
-    if (meta?.preserve && existing?.name === name && existing.surface === meta.preserve) return
-    pendingTimers.delete(key)
-    while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
-    pendingTimers.set(key, { name, startedAt: now, surface: meta?.surface, target: meta?.target, entrySource: meta?.entrySource })
-  } catch {}
+function cancelPendingRaf(key: string): void {
+  const id = pendingRafs.get(key)
+  if (id !== undefined) { pendingRafs.delete(key); try { window.cancelAnimationFrame?.(id) } catch {} }
 }
 
-export function cancelAnalyticsTimer(key: string): void { pendingTimers.delete(key) }
+export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): number {
+  try {
+    if (typeof window === "undefined" || !key || !name) return 0
+    const now = nowMs()
+    for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
+    const cur = pendingTimers.get(key)
+    if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) return cur.token
+    cancelPendingRaf(key); pendingTimers.delete(key)
+    while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
+    const token = ++timerSeq
+    pendingTimers.set(key, { token, name, startedAt: now, surface: meta?.surface, target: meta?.target, entrySource: meta?.entrySource })
+    return token
+  } catch { return 0 }
+}
+
+export function cancelAnalyticsTimer(key: string, token?: number): void {
+  if (token !== undefined) { if (pendingTimers.get(key)?.token === token) pendingTimers.delete(key); return }
+  pendingTimers.delete(key); cancelPendingRaf(key)
+}
 
 export function finishAnalyticsTimer(
   key: string,
@@ -248,19 +260,23 @@ export function finishAnalyticsTimer(
     pendingTimers.delete(key)
     const elapsed = nowMs() - entry.startedAt
     if (elapsed < 0 || elapsed > PENDING_TIMER_TTL_MS) return false
-    const emit = () => trackAnalyticsEvent({
-      kind: "operation", name: entry.name, outcome: options?.outcome ?? "ok", errorCode: options?.errorCode,
-      surface: entry.surface ?? options?.surface, target: options?.target ?? entry.target, entrySource: entry.entrySource,
-      durationMs: Math.max(0, nowMs() - entry.startedAt),
-    })
+    const emit = () => {
+      const ms = nowMs() - entry.startedAt
+      if (ms < 0 || ms > PENDING_TIMER_TTL_MS) return
+      trackAnalyticsEvent({
+        kind: "operation", name: entry.name, outcome: options?.outcome ?? "ok", errorCode: options?.errorCode,
+        surface: entry.surface ?? options?.surface, target: options?.target ?? entry.target, entrySource: entry.entrySource, durationMs: ms,
+      })
+    }
     if (options?.afterPaint && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(() => { try { emit() } catch {} })
+      cancelPendingRaf(key)
+      pendingRafs.set(key, window.requestAnimationFrame(() => { pendingRafs.delete(key); try { emit() } catch {} }))
     } else emit()
     return true
   } catch { return false }
 }
 
-export function clearAnalyticsAccountState(): void { lastDauAccountId = null; pendingTimers.clear() }
+export function clearAnalyticsAccountState(): void { lastDauAccountId = null; pendingTimers.clear(); for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key) }
 
 function classifyOperationError(
   error: unknown,

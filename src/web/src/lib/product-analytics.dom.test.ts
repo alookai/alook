@@ -767,6 +767,7 @@ describe("Desktop product analytics", () => {
     const nowSpy = vi.spyOn(Date, "now").mockReturnValueOnce(1_000_000).mockReturnValueOnce(1_000_420)
     markAuthSignInStart()
     await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: "web_direct" })
+    window.sessionStorage.setItem("alook:wae-auth-start", "999000")
     await captureProductAnalytics({ event: "sign_in_failed", method: "email_otp", failureStage: "send_code", error: { status: 429 }, durationMs: 180 })
     await vi.dynamicImportSettled()
     flushAnalyticsEvents()

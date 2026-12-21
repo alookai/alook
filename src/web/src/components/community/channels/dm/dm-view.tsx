@@ -695,7 +695,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       original()
       const message = messagesRef.current.find((item) => item.id === id)
       const name = deriveThreadName(message, displayName)
-      startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+      const timerToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
       try {
         const created = await createThreadAsync({
           serverId: null,
@@ -707,7 +707,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         original()
         handleOpenGroupDmThread(created.id)
       } catch (error) {
-        cancelAnalyticsTimer("nav")
+        cancelAnalyticsTimer("nav", timerToken)
         toastApiError(error, "Failed to create thread", original)
       }
     })()

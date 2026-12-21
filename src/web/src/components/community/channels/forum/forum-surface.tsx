@@ -15,7 +15,7 @@ import { ConversationResourceProvider } from "@/hooks/community/conversation-res
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
-import { useConversationActivity } from "@/contexts/view-activity"
+import { useConversationActivity, useConversationPresentation } from "@/contexts/view-activity"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 
@@ -75,8 +75,9 @@ function ForumSurfaceContent({
   const initialLoadError = accessError || (!feed.displayReady && (
     feed.isError || !!feed.initialLoadError || !!readState.error || retrying
   ))
+  const presented = useConversationPresentation()
   useReportSkeletonVisibility(!initialLoadError && feed.posts.length === 0 && (!feed.selectionReady || feed.isPending))
-  useFinishAnalyticsTimerOnPaint("nav", feed.displayReady || (feed.selectionReady && !feed.isPending), forumChannelId)
+  useFinishAnalyticsTimerOnPaint("nav", presented && (feed.displayReady || (feed.selectionReady && !feed.isPending)), forumChannelId)
   const readMessages = useMemo(
     () =>
       feed.posts.flatMap((post) => (

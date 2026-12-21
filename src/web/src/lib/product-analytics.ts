@@ -45,19 +45,13 @@ type EventFrameWindow = Window & {
 const firstHumanMessageKey = "alook:first-human-message-pending"
 const firstHumanMessageTtlMs = 30 * 24 * 60 * 60 * 1000
 const authSignInStartKey = "alook:wae-auth-start"
-
-export function markAuthSignInStart(): void {
-  try { if (typeof window !== "undefined") window.sessionStorage.setItem(authSignInStartKey, String(Date.now())) } catch {}
-}
-
+export function markAuthSignInStart(): void { try { window.sessionStorage.setItem(authSignInStartKey, String(Date.now())) } catch {} }
 function consumeAuthSignInDurationMs(explicit?: number): number | undefined {
+  let raw: string | null = null
+  try { raw = window.sessionStorage.getItem(authSignInStartKey); if (raw) window.sessionStorage.removeItem(authSignInStartKey) } catch {}
   if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) return explicit
-  try {
-    const raw = typeof window !== "undefined" ? window.sessionStorage.getItem(authSignInStartKey) : null
-    if (raw) window.sessionStorage.removeItem(authSignInStartKey)
-    const elapsed = raw ? Date.now() - Number(raw) : -1
-    return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 600_000 ? elapsed : undefined
-  } catch { return undefined }
+  const elapsed = raw ? Date.now() - Number(raw) : -1
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 600_000 ? elapsed : undefined
 }
 
 function isAllowed<T extends string>(list: readonly T[], value: unknown): value is T {

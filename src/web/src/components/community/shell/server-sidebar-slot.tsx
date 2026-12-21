@@ -386,18 +386,22 @@ function ServerSidebar({
     // The visible-row observer is the only optimistic/read writer. Navigation
     // itself must leave account unread state untouched.
     markSwitch("channel", id)
-    startAnalyticsTimer("nav", "channel.switch", { surface: categories.some((c) => c.channels.some((ch) => ch.id === id && ch.type === "forum")) ? "forum" : "channel" })
+    const href = channelHref(serverId, id)
+    const ui = getCommunityRuntime(queryClient).ui.get()
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: communityDb?.collections.channels.get(id)?.type === "forum" ? "forum" : "channel" })
+    }
     cancelPendingNavigation()
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(channelHref(serverId, id))
-  }, [cancelPendingNavigation, categories, queryClient, serverId])
+    ui.uiHandlers.navigatePath?.(href)
+  }, [cancelPendingNavigation, communityDb, queryClient, serverId])
 
   const setActiveForumThread = useCallback((_parentId: string, id: string) => {
     markSwitch("channel", id)
-    startAnalyticsTimer("nav", "thread.open", { surface: "open" })
+    const href = channelHref(serverId, id)
+    const ui = getCommunityRuntime(queryClient).ui.get()
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open" })
     cancelPendingNavigation()
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
-      channelHref(serverId, id),
-    )
+    ui.uiHandlers.navigatePath?.(href)
   }, [cancelPendingNavigation, queryClient, serverId])
 
   const onSidebarOpenSettings = useCallback((section?: SettingsSection) => {

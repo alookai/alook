@@ -149,11 +149,12 @@ export function useShellInboxController({
   onPreviewAttachment,
   onOpenPage,
 }: Options) {
+  const activeHref = (navigationPending ? pendingHref : null) ?? publishedHref
   const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
-    if (!href.startsWith("/c/me/friends")) startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox" })
+    if (!href.startsWith("/c/me/friends") && href !== activeHref) startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox" })
     if (router.pushImmediate) router.pushImmediate(href, prepare)
     else { prepare?.(); router.push(href) }
-  }, [router])
+  }, [activeHref, router])
   const attention = useInboxAttention()
   const unreadFeed = attention.servers
   const unreadDms = attention.dms

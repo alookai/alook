@@ -953,4 +953,53 @@ describe("OpenArtifactSheet", () => {
     })
     resetAnalyticsFoundationForTests()
   })
+
+  it("re-emits page.open across A -> B(unloaded) -> A and close/reopen, and emits error on token failure", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
+      const id = String(url).includes("pg_b") ? "b" : "a"
+      return {
+        embedUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
+        directUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
+        staticDirect: true,
+        contentOrigin: "https://art-launch.alook.page",
+        allowedOrigins: ["https://art-launch.alook.page"],
+        expiresAt: "2026-11-27T13:00:00Z",
+      }
+    })
+
+    const pageA = { ...samplePage, id: "pg_a" }
+    const pageB = { ...samplePage, id: "pg_b" }
+    const view = renderCommunity(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
+
+    view.rerender(<OpenArtifactSheet page={pageB} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/b/"))
+
+    view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/a/"))
+    fireEvent.load(screen.getByTestId(tid.openArtifactFrame))
+
+    view.rerender(<OpenArtifactSheet page={pageA} open={false} onOpenChange={vi.fn()} />)
+    view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
+
+    apiSpy.mockRejectedValueOnce(new ApiError("Down", 503))
+    view.rerender(<OpenArtifactSheet page={{ ...samplePage, id: "pg_err" }} open onOpenChange={vi.fn()} />)
+    await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
+
+    flushAnalyticsEvents()
+    const batches = await Promise.all(sendBeacon.mock.calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })))
+    const openEvents = batches.flatMap((b) => b.events).filter((e) => e.name === "page.open")
+    expect(openEvents.map((e) => [e.outcome, e.errorCode])).toEqual([
+      ["ok", ""],
+      ["ok", ""],
+      ["ok", ""],
+      ["error", "token_load_failed"],
+    ])
+    resetAnalyticsFoundationForTests()
+  })
 })

@@ -101,9 +101,10 @@ function MeDmSidebar({
   const friendsActive = pathname === "/c/me/friends"
 
   const enterDm = useCallback((id: string) => {
-    startAnalyticsTimer("nav", "channel.switch", { surface: "dm" })
-    communityRuntime.ui.get().uiHandlers.navigatePath?.(dmHref(id))
-  }, [communityRuntime.ui])
+    const href = dmHref(id)
+    if (pathname !== href) startAnalyticsTimer("nav", "channel.switch", { surface: "dm" })
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
+  }, [communityRuntime.ui, pathname])
 
   const onShowFriends = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)

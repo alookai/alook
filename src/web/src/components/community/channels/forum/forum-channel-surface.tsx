@@ -114,7 +114,7 @@ export function ForumChannelSurface({
   }, [channelId, setPanelState])
   const createForumThread = useCallback(async (post: NewForumThread) => {
     post.assertActive?.()
-    startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    const timerToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
     const data = await createForumThreadMut.mutateAsync({
       nonce: post.nonce,
       assertActive: post.assertActive,
@@ -123,7 +123,7 @@ export function ForumChannelSurface({
       content: post.content,
       attachments: post.attachments,
       mentionType: post.mentionType,
-    }).catch((error) => { cancelAnalyticsTimer("nav"); throw error })
+    }).catch((error) => { cancelAnalyticsTimer("nav", timerToken); throw error })
     post.assertActive?.()
     post.onCreated?.()
     onOpenPost(data.threadId)
