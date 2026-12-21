@@ -36,7 +36,7 @@ afterEach(() => {
   while (tmpDirs.length > 0) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
 });
 
-function makePiiStub(secret: string, options?: { synced?: boolean }): PiiProxy {
+function makePiiStub(secret: string): PiiProxy {
   return {
     filterWithResult: async (_botId, text) => ({
       text,
@@ -47,7 +47,6 @@ function makePiiStub(secret: string, options?: { synced?: boolean }): PiiProxy {
       triggeredFilters: texts.some((t) => t.includes(secret)) ? [{ id: "f1", name: "SecretGuard" }] : [],
     }),
     local: async () => ({ revision: 0, plugins: [] }),
-    ...(options?.synced === false ? {} : { hasSyncedPipeline: () => true }),
   };
 }
 

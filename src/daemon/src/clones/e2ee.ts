@@ -12,7 +12,6 @@ import {
 } from "../server/contract.js";
 import {
   E2EE_MAX_CLOCK_SKEW_MS,
-  E2EE_REPLAY_CAPACITY_EXCEEDED_CODE,
   E2EE_UPGRADE_REQUIRED_CODE,
   E2EE_UPGRADE_REQUIRED_ERROR,
   E2eeTrustStoreError,
@@ -25,14 +24,9 @@ const GCM_IV_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 const E2EE_INNER_VERSION = 2;
 
-export type E2eeEnvelopeErrorCode =
-  | "E2EE_STALE_ENVELOPE"
-  | "E2EE_KEY_MISMATCH"
-  | typeof E2EE_UPGRADE_REQUIRED_CODE;
-
 export class E2eeEnvelopeError extends Error {
   constructor(
-    readonly code: E2eeEnvelopeErrorCode,
+    readonly code: "E2EE_STALE_ENVELOPE" | "E2EE_KEY_MISMATCH" | typeof E2EE_UPGRADE_REQUIRED_CODE,
     message: string,
   ) {
     super(message);
@@ -50,7 +44,6 @@ export interface TunnelAadContext {
   agentId: string;
   requestId: string;
   kind: "rpc" | "wake";
-  issuedAt?: number;
 }
 
 function pubKeyToB64Url(pub: crypto.KeyObject): string {
@@ -129,27 +122,6 @@ function deriveKeys(
   };
 }
 
-function resolveIssuedAt(raw: number | undefined, now: () => number): number {
-  const issuedAt = raw ?? now();
-  if (typeof issuedAt !== "number" || !Number.isSafeInteger(issuedAt) || issuedAt <= 0) {
-    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "invalid E2EE envelope issuedAt");
-  }
-  return issuedAt;
-}
-
-function assertFreshIssuedAt(issuedAt: unknown, expectedIssuedAt: number | undefined, nowMs: number): number {
-  if (typeof issuedAt !== "number" || !Number.isSafeInteger(issuedAt) || issuedAt <= 0) {
-    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "missing or invalid E2EE envelope issuedAt");
-  }
-  if (expectedIssuedAt !== undefined && expectedIssuedAt !== issuedAt) {
-    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "E2EE envelope issuedAt mismatch");
-  }
-  if (Math.abs(nowMs - issuedAt) > E2EE_MAX_CLOCK_SKEW_MS) {
-    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "E2EE envelope expired or clock skew exceeded");
-  }
-  return issuedAt;
-}
-
 function aadFor(ctx: TunnelAadContext, epk: string): Buffer {
   return Buffer.from(
     JSON.stringify([ctx.src, ctx.dst, ctx.agentId, ctx.requestId, ctx.kind, epk]),
@@ -157,16 +129,10 @@ function aadFor(ctx: TunnelAadContext, epk: string): Buffer {
   );
 }
 
-function gcmSeal(
-  key: Buffer,
-  epk: string,
-  ctx: TunnelAadContext,
-  payload: unknown,
-  issuedAt: number,
-): E2eeEnvelope {
+function gcmSeal(key: Buffer, epk: string, aad: Buffer, payload: unknown, issuedAt: number): E2eeEnvelope {
   const iv = crypto.randomBytes(GCM_IV_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
-  cipher.setAAD(aadFor(ctx, epk));
+  cipher.setAAD(aad);
   const wrapped = { __e2eeV: E2EE_INNER_VERSION, issuedAt, payload };
   const ct = Buffer.concat([cipher.update(JSON.stringify(wrapped), "utf8"), cipher.final()]);
   return {
@@ -177,12 +143,7 @@ function gcmSeal(
   };
 }
 
-function gcmOpen<T>(
-  key: Buffer,
-  ctx: TunnelAadContext,
-  env: E2eeEnvelope,
-  nowMs: number,
-): { payload: T; issuedAt: number } {
+function gcmOpen<T>(key: Buffer, aad: Buffer, env: E2eeEnvelope, nowMs: number): { payload: T; issuedAt: number } {
   if (
     !E2EE_PUBKEY_RE.test(env.epk)
     || !E2EE_IV_RE.test(env.iv)
@@ -197,7 +158,7 @@ function gcmOpen<T>(
     throw new E2eeEnvelopeError("E2EE_KEY_MISMATCH", "invalid AES-GCM IV or authentication tag length");
   }
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
-  decipher.setAAD(aadFor(ctx, env.epk));
+  decipher.setAAD(aad);
   decipher.setAuthTag(tag);
   const plaintext = Buffer.concat([decipher.update(Buffer.from(env.ct, "base64url")), decipher.final()]);
   const parsed = JSON.parse(plaintext.toString("utf8")) as {
@@ -205,19 +166,19 @@ function gcmOpen<T>(
     issuedAt?: unknown;
     payload?: unknown;
   } | null;
-  if (
-    !parsed
-    || typeof parsed !== "object"
-    || Array.isArray(parsed)
-    || parsed.__e2eeV !== E2EE_INNER_VERSION
-  ) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.__e2eeV !== E2EE_INNER_VERSION) {
     throw new E2eeEnvelopeError(E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR);
   }
-  if (!("payload" in parsed)) {
-    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "invalid E2EE envelope freshness binding");
+  if (
+    !("payload" in parsed)
+    || typeof parsed.issuedAt !== "number"
+    || !Number.isSafeInteger(parsed.issuedAt)
+    || parsed.issuedAt <= 0
+    || Math.abs(nowMs - parsed.issuedAt) > E2EE_MAX_CLOCK_SKEW_MS
+  ) {
+    throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "E2EE envelope expired or clock skew exceeded");
   }
-  const issuedAt = assertFreshIssuedAt(parsed.issuedAt, ctx.issuedAt, nowMs);
-  return { payload: parsed.payload as T, issuedAt };
+  return { payload: parsed.payload as T, issuedAt: parsed.issuedAt };
 }
 
 export function sealTunnelReq(
@@ -227,11 +188,10 @@ export function sealTunnelReq(
   payload: unknown,
   now: () => number = Date.now,
 ): { envelope: E2eeEnvelope; resKey: Buffer } {
-  const issuedAt = resolveIssuedAt(ctx.issuedAt, now);
   const epk = crypto.generateKeyPairSync("x25519");
   const epkB64Url = pubKeyToB64Url(epk.publicKey);
   const { reqKey, resKey } = deriveKeys(myKey.privKeyObj, epk.privateKey, peerPubKey, ctx.requestId, true);
-  return { envelope: gcmSeal(reqKey, epkB64Url, ctx, payload, issuedAt), resKey };
+  return { envelope: gcmSeal(reqKey, epkB64Url, aadFor(ctx, epkB64Url), payload, now()), resKey };
 }
 
 export function openTunnelReq<T>(
@@ -248,7 +208,7 @@ export function openTunnelReq<T>(
     ctx.requestId,
     false,
   );
-  const { payload, issuedAt } = gcmOpen<T>(reqKey, ctx, envelope, now());
+  const { payload, issuedAt } = gcmOpen<T>(reqKey, aadFor(ctx, envelope.epk), envelope, now());
   return { payload, resKey, issuedAt };
 }
 
@@ -259,8 +219,7 @@ export function sealTunnelRes(
   payload: unknown,
   now: () => number = Date.now,
 ): E2eeEnvelope {
-  const issuedAt = resolveIssuedAt(ctx.issuedAt, now);
-  return gcmSeal(resKey, epk, ctx, payload, issuedAt);
+  return gcmSeal(resKey, epk, aadFor(ctx, epk), payload, now());
 }
 
 export function openTunnelRes<T>(
@@ -269,21 +228,7 @@ export function openTunnelRes<T>(
   envelope: E2eeEnvelope,
   now: () => number = Date.now,
 ): T {
-  return gcmOpen<T>(resKey, ctx, envelope, now()).payload;
-}
-
-function tunnelErrorFrame(
-  requestId: string,
-  status: number,
-  code: string,
-  error: string,
-): MachineTunnelResFrame {
-  return { type: "machine:tunnel_res", requestId, status, error, code };
-}
-
-function mapTrustStoreError(requestId: string, err: E2eeTrustStoreError): MachineTunnelResFrame {
-  const status = err.code === E2EE_REPLAY_CAPACITY_EXCEEDED_CODE ? 429 : 503;
-  return tunnelErrorFrame(requestId, status, err.code, err.message);
+  return gcmOpen<T>(resKey, aadFor(ctx, envelope.epk), envelope, now()).payload;
 }
 
 export async function openAndSealTunnel<TReq, TRes>(params: {
@@ -296,19 +241,19 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
 }): Promise<MachineTunnelResFrame> {
   const { cmd, selfMachineId, e2eeKey, replayGuard, handle } = params;
   const now = params.now ?? Date.now;
+  const errRes = (status: number, code: string, error: string): MachineTunnelResFrame => ({
+    type: "machine:tunnel_res",
+    requestId: cmd.requestId,
+    status,
+    error,
+    code,
+  });
   if (!selfMachineId || !e2eeKey) {
-    return tunnelErrorFrame(cmd.requestId, 503, "clones_unavailable", "remote local clones E2EE unavailable");
+    return errRes(503, "clones_unavailable", "remote local clones E2EE unavailable");
   }
   const replayKey = replayGuard ? tunnelReplayKey(cmd) : null;
-  if (replayGuard && replayKey) {
-    try {
-      if (replayGuard.isDuplicate(replayKey, now())) {
-        return tunnelErrorFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
-      }
-    } catch (err) {
-      if (err instanceof E2eeTrustStoreError) return mapTrustStoreError(cmd.requestId, err);
-      throw err;
-    }
+  if (replayGuard && replayKey && replayGuard.isDuplicate(replayKey, now())) {
+    return errRes(409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
   }
   const aadCtx: TunnelAadContext = {
     src: cmd.sourceMachineId,
@@ -324,34 +269,28 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
     ({ payload, resKey, issuedAt } = openTunnelReq<TReq>(e2eeKey, cmd.sourcePubKey, aadCtx, cmd.envelope, now));
   } catch (err) {
     if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
-      return tunnelErrorFrame(cmd.requestId, 426, E2EE_UPGRADE_REQUIRED_CODE, err.message);
+      return errRes(426, E2EE_UPGRADE_REQUIRED_CODE, err.message);
     }
     if (err instanceof E2eeEnvelopeError && err.code === "E2EE_STALE_ENVELOPE") {
-      return tunnelErrorFrame(cmd.requestId, 409, "E2EE_STALE_ENVELOPE", err.message);
+      return errRes(409, "E2EE_STALE_ENVELOPE", err.message);
     }
-    return tunnelErrorFrame(cmd.requestId, 409, "E2EE_KEY_MISMATCH", "E2EE key mismatch or tampered envelope");
+    return errRes(409, "E2EE_KEY_MISMATCH", "E2EE key mismatch or tampered envelope");
   }
   if (replayGuard && replayKey) {
     try {
       if (!replayGuard.claim(replayKey, issuedAt, now())) {
-        return tunnelErrorFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
+        return errRes(409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
       }
     } catch (err) {
-      if (err instanceof E2eeTrustStoreError) return mapTrustStoreError(cmd.requestId, err);
+      if (err instanceof E2eeTrustStoreError) return errRes(429, err.code, err.message);
       throw err;
     }
   }
-  const flushPromise = replayGuard ? replayGuard.flush().catch(() => {}) : null;
-  let result: TRes;
-  try {
-    result = await handle(payload);
-  } finally {
-    if (flushPromise) await flushPromise;
-  }
+  const result = await handle(payload);
   return {
     type: "machine:tunnel_res",
     requestId: cmd.requestId,
     status: 200,
-    envelope: sealTunnelRes(resKey, e2eeKey.pubKeyB64Url, { ...aadCtx, issuedAt: now() }, result, now),
+    envelope: sealTunnelRes(resKey, e2eeKey.pubKeyB64Url, aadCtx, result, now),
   };
 }

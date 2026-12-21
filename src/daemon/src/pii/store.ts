@@ -11,46 +11,16 @@ export const WORK_THREADS_PII_ID = "work_threads";
 const BOT_ID_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
-const storedPipeline = z.strictObject({
-  version: z.literal(1),
-  revision: z.number().int().nonnegative(),
-  plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS),
-  remoteSynced: z.literal(true).optional(),
-});
-type StoredPlugin = z.infer<typeof storedPlugin>;
+const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
 type Pipeline = z.infer<typeof storedPipeline>;
-
-interface RuntimePlugin extends StoredPlugin {
-  sourceBotId?: string;
-}
-
-interface RuntimePipeline {
-  version: 1;
-  revision: number;
-  plugins: RuntimePlugin[];
-  remoteSynced?: true;
-}
-
-const syncedBuiltinPlugin = z.strictObject({
-  builtin: z.literal(true),
-  id: z.string().min(1).max(128),
-  enabled: z.boolean(),
-});
-
-const SyncedPiiPipelineSchema = z.strictObject({
-  version: z.literal(1),
-  revision: z.number().int().nonnegative(),
-  plugins: z.array(z.union([syncedBuiltinPlugin, storedPlugin])).max(PII_MAX_PLUGINS),
-});
-export type SyncedPiiPipeline = z.infer<typeof SyncedPiiPipelineSchema>;
+type RuntimePlugin = Pipeline["plugins"][number] & { sourceBotId?: string };
+type RuntimePipeline = { version: 1; revision: number; plugins: RuntimePlugin[] };
 
 const DEFAULTS_BY_ID = new Map<string, (typeof PII_DEFAULTS)[number]>(PII_DEFAULTS.map((plugin) => [plugin.id, plugin]));
 const REGISTRATION_PROBE_TEXTS = ["", "Hello world", "Hello world\nSecond line 123"] as const;
 
-function isUnmodifiedBuiltin(plugin: Pick<StoredPlugin, "id" | "source">): boolean {
-  const builtin = DEFAULTS_BY_ID.get(plugin.id);
-  return Boolean(builtin && builtin.source === plugin.source);
-}
+const isUnmodifiedBuiltin = (plugin: Pick<RuntimePlugin, "id" | "source">): boolean =>
+  DEFAULTS_BY_ID.get(plugin.id)?.source === plugin.source;
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -101,14 +71,10 @@ export interface PiiStoreOptions {
 export class PiiStore {
   private readonly runner = new PiiRunner();
   private readonly pipelines = new Map<string, Pipeline>();
-  private readonly fileStamps = new Map<string, string>();
   private readonly compiled = new WeakMap<RuntimePipeline, readonly { id: string; code: string }[]>();
   private mutationVersion = 0;
-  private workThreadsCache: { fingerprint: string; pipeline: RuntimePipeline } | null = null;
-  constructor(
-    private readonly directory: string,
-    private readonly options?: PiiStoreOptions,
-  ) {}
+  private inheritedCache: { key: string; pipeline: RuntimePipeline } | null = null;
+  constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {}
 
   close(): Promise<void> { return this.runner.close(); }
 
@@ -127,12 +93,9 @@ export class PiiStore {
       return created;
     }
     let parsed: Pipeline;
-    let stamp = "";
     try {
       const file = join(directory, "pipelines.json");
-      const stat = statSync(file);
-      if (stat.size > 16 * 1024 * 1024) throw 0;
-      stamp = `${stat.mtimeMs}:${stat.size}`;
+      if (statSync(file).size > 16 * 1024 * 1024) throw 0;
       parsed = storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
     } catch {
       throw new PiiError("PII_CONFIG_UNAVAILABLE");
@@ -140,112 +103,60 @@ export class PiiStore {
     const { pipeline, upgraded } = upgradeLegacyBuiltins(parsed);
     if (upgraded) {
       try { this.save(botId, pipeline); }
-      catch {
-        this.pipelines.set(botId, pipeline);
-        this.fileStamps.set(botId, stamp);
-      }
+      catch { this.pipelines.set(botId, pipeline); }
     } else {
       this.pipelines.set(botId, pipeline);
-      this.fileStamps.set(botId, stamp);
     }
     return pipeline;
   }
 
-  private readWorkThreads(persist = true): RuntimePipeline {
+  private readMachineInherited(persist = true): RuntimePipeline {
     const base = this.readOwn(WORK_THREADS_PII_ID, persist);
-    const ownedBotDirs: Array<{ botId: string; stamp: string }> = [];
-    const activeBotIds = this.options?.getActiveBotIds?.();
-    let botIds: string[] = [];
-    if (activeBotIds !== undefined) {
-      botIds = [...new Set(activeBotIds)]
-        .filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id))
-        .sort();
-    } else if (existsSync(this.directory)) {
-      let entries;
-      try {
-        entries = readdirSync(this.directory, { withFileTypes: true });
-      } catch {
-        throw new PiiError("PII_CONFIG_UNAVAILABLE");
-      }
-      botIds = entries
-        .filter((entry) => entry.isDirectory() && entry.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(entry.name))
-        .map((entry) => entry.name)
-        .sort();
-    }
-    for (const candidateId of botIds) {
-      const piiDir = join(this.directory, candidateId, "pii");
-      if (!existsSync(piiDir)) continue;
-      const file = join(piiDir, "pipelines.json");
-      let stamp: string;
-      try {
-        const stat = statSync(file);
-        stamp = `${stat.mtimeMs}:${stat.size}`;
-      } catch {
-        throw new PiiError("PII_CONFIG_UNAVAILABLE");
-      }
-      if (this.pipelines.has(candidateId) && this.fileStamps.get(candidateId) !== stamp) {
-        this.pipelines.delete(candidateId);
-        this.fileStamps.delete(candidateId);
-      }
-      ownedBotDirs.push({ botId: candidateId, stamp });
-    }
-    const fingerprint = `${this.mutationVersion}|${base.revision}|${ownedBotDirs.map((b) => `${b.botId}=${b.stamp}`).join(",")}`;
-    if (this.workThreadsCache?.fingerprint === fingerprint) {
-      return this.workThreadsCache.pipeline;
-    }
-    const mergedPlugins: RuntimePlugin[] = base.plugins.map((plugin) => ({ ...plugin }));
-    const usedIds = new Set(mergedPlugins.map((plugin) => plugin.id));
-    const seenCustomSources = new Set(
-      mergedPlugins
-        .filter((plugin) => plugin.enabled && !isUnmodifiedBuiltin(plugin))
-        .map((plugin) => plugin.source),
-    );
-    for (const { botId } of ownedBotDirs) {
-      const botPipeline = this.readOwn(botId, false);
-      if (botPipeline.remoteSynced === true) continue;
-      for (const plugin of botPipeline.plugins) {
-        if (!plugin.enabled || isUnmodifiedBuiltin(plugin) || seenCustomSources.has(plugin.source)) continue;
-        seenCustomSources.add(plugin.source);
-        let mergedId = plugin.id;
-        if (usedIds.has(mergedId)) {
-          mergedId = `${botId}:${plugin.id}`;
-          let suffix = 1;
-          while (usedIds.has(mergedId)) {
-            mergedId = `${botId}:${plugin.id}:${suffix}`;
-            suffix += 1;
-          }
-        }
-        usedIds.add(mergedId);
-        mergedPlugins.push({ ...plugin, id: mergedId, sourceBotId: botId });
+    const active = this.options?.getActiveBotIds?.();
+    const botIds = active !== undefined
+      ? [...new Set(active)].filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id)).sort()
+      : existsSync(this.directory)
+        ? readdirSync(this.directory, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
+          .map((e) => e.name)
+          .sort()
+        : [];
+    const key = `${this.mutationVersion}|${base.revision}|${botIds.join(",")}`;
+    if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
+    const plugins: RuntimePlugin[] = base.plugins.map((p) => ({ ...p }));
+    const usedIds = new Set(plugins.map((p) => p.id));
+    const seenSources = new Set(plugins.filter((p) => p.enabled && !isUnmodifiedBuiltin(p)).map((p) => p.source));
+    for (const botId of botIds) {
+      if (!existsSync(join(this.directory, botId, "pii"))) continue;
+      for (const p of this.readOwn(botId, false).plugins) {
+        if (!p.enabled || isUnmodifiedBuiltin(p) || seenSources.has(p.source)) continue;
+        seenSources.add(p.source);
+        let id = p.id;
+        for (let suffix = 1; usedIds.has(id); suffix += 1) id = suffix === 1 ? `${botId}:${p.id}` : `${botId}:${p.id}:${suffix}`;
+        usedIds.add(id);
+        plugins.push({ ...p, id, sourceBotId: botId });
       }
     }
-    const merged: RuntimePipeline = { version: 1, revision: base.revision, plugins: mergedPlugins };
-    this.workThreadsCache = { fingerprint, pipeline: merged };
-    return merged;
+    const pipeline: RuntimePipeline = { version: 1, revision: base.revision, plugins };
+    this.inheritedCache = { key, pipeline };
+    return pipeline;
   }
 
   private read(botId: string, persist = true): RuntimePipeline {
-    return botId === WORK_THREADS_PII_ID ? this.readWorkThreads(persist) : this.readOwn(botId, persist);
+    return botId === WORK_THREADS_PII_ID ? this.readMachineInherited(persist) : this.readOwn(botId, persist);
   }
 
   private save(botId: string, pipeline: Pipeline): void {
     const directory = this.directoryFor(botId);
     const temporary = join(directory, `.${randomUUID()}.tmp`);
-    const targetFile = join(directory, "pipelines.json");
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       chmodSync(directory, 0o700);
       writeFileSync(temporary, JSON.stringify(pipeline), { mode: 0o600, flag: "wx" });
-      renameSync(temporary, targetFile);
+      renameSync(temporary, join(directory, "pipelines.json"));
       this.pipelines.set(botId, pipeline);
-      try {
-        const stat = statSync(targetFile);
-        this.fileStamps.set(botId, `${stat.mtimeMs}:${stat.size}`);
-      } catch {
-        this.fileStamps.delete(botId);
-      }
       this.mutationVersion += 1;
-      this.workThreadsCache = null;
+      this.inheritedCache = null;
     } catch {
       throw new PiiError("PII_CONFIG_UNAVAILABLE");
     } finally {
@@ -266,105 +177,6 @@ export class PiiStore {
 
   hasEnabledFilters(botId: string): boolean {
     return this.read(botId).plugins.some((plugin) => plugin.enabled);
-  }
-
-  getSyncRevision(botId: string): number {
-    return this.readOwn(botId, false).revision;
-  }
-
-  exportForSync(botId: string): SyncedPiiPipeline {
-    const pipeline = this.readOwn(botId, false);
-    const plugins = pipeline.plugins.map((plugin) =>
-      isUnmodifiedBuiltin(plugin)
-        ? { builtin: true as const, id: plugin.id, enabled: plugin.enabled }
-        : {
-            id: plugin.id,
-            name: plugin.name,
-            description: plugin.description,
-            enabled: plugin.enabled,
-            source: plugin.source,
-          },
-    );
-    return { version: 1, revision: pipeline.revision, plugins };
-  }
-
-  applySyncedPipeline(botId: string, synced: SyncedPiiPipeline): void {
-    if (botId === WORK_THREADS_PII_ID) throw new PiiError("PII_INVALID_REQUEST");
-    const directory = this.directoryFor(botId);
-    const parsed = SyncedPiiPipelineSchema.safeParse(synced);
-    if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-    let existing = this.pipelines.get(botId);
-    if (!existing && existsSync(directory)) {
-      existing = this.readOwn(botId, false);
-    }
-    if (existing && existing.remoteSynced !== true) {
-      throw new PiiError("PII_INVALID_REQUEST", undefined, {
-        message: "Refusing to overwrite local bot PII configuration with remote sync.",
-      });
-    }
-    if (existing && parsed.data.revision < existing.revision) {
-      return;
-    }
-    const plugins: StoredPlugin[] = [];
-    for (const item of parsed.data.plugins) {
-      if ("builtin" in item) {
-        const builtin = DEFAULTS_BY_ID.get(item.id);
-        if (!builtin) throw new PiiError("PII_INVALID_REQUEST");
-        plugins.push({ ...builtin, enabled: item.enabled });
-      } else {
-        if (!isTrustedNativeBuiltinSource(item.id, item.source)) {
-          compilePiiSource(item.source);
-        }
-        plugins.push({
-          id: item.id,
-          name: item.name,
-          description: item.description,
-          enabled: item.enabled,
-          source: item.source,
-        });
-      }
-    }
-    const next: Pipeline = {
-      version: 1,
-      revision: parsed.data.revision,
-      plugins,
-      remoteSynced: true,
-    };
-    if (existing && JSON.stringify(existing) === JSON.stringify(next)) return;
-    this.save(botId, next);
-  }
-
-  getSyncedRevision(botId: string): number | null {
-    const directory = this.directoryFor(botId);
-    const cached = this.pipelines.get(botId);
-    if (cached) return cached.remoteSynced === true ? cached.revision : null;
-    if (!existsSync(directory)) return null;
-    const loaded = this.readOwn(botId, false);
-    return loaded.remoteSynced === true ? loaded.revision : null;
-  }
-
-  hasSyncedPipeline(botId: string): boolean {
-    return this.getSyncedRevision(botId) !== null;
-  }
-
-  clearSyncedPipeline(botId: string): void {
-    const directory = this.directoryFor(botId);
-    let isRemoteSynced = this.pipelines.get(botId)?.remoteSynced === true;
-    if (!isRemoteSynced && existsSync(directory)) {
-      try {
-        isRemoteSynced = this.readOwn(botId, false).remoteSynced === true;
-      } catch {
-        isRemoteSynced = false;
-      }
-    }
-    if (!isRemoteSynced) return;
-    this.pipelines.delete(botId);
-    this.fileStamps.delete(botId);
-    this.mutationVersion += 1;
-    this.workThreadsCache = null;
-    try {
-      rmSync(directory, { recursive: true, force: true });
-    } catch {}
   }
 
   async local(botId: string, input: PiiLocalRequest): Promise<PiiSnapshot> {

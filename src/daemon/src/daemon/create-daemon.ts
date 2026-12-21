@@ -293,9 +293,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
-  const localClonesStateDir = join(localClonesStateRoot, "local-clones");
-  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateDir, "peer-key-pins.json"));
-  const tunnelReplayGuard = new TunnelReplayGuard(join(localClonesStateDir, "tunnel-replay-cache.json"));
+  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateRoot, "local-clones", "peer-key-pins.json"));
+  const tunnelReplayGuard = new TunnelReplayGuard();
 
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: localClonesStateRoot,
@@ -679,7 +678,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           for (const result of teardownResults) {
             if (result.status === "rejected") failures.push(result.reason);
           }
-          try { await tunnelReplayGuard.flush(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }

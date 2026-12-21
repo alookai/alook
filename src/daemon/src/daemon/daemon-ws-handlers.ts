@@ -3,8 +3,8 @@ import type { DaemonImTriggerConfig } from "@alook/shared";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
+  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
   E2EE_KEY_PIN_MISMATCH_CODE,
-  E2EE_KEY_PIN_MISMATCH_ERROR,
   E2EE_PIN_STORE_CORRUPT_CODE,
   E2EE_PIN_STORE_CORRUPT_ERROR,
   E2eeTrustStoreError,
@@ -204,20 +204,10 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       const lc = deps.getLocalClones?.();
       if (lc) {
         void lc.teardownRemoteAgent(command.agentId, command.issuedAt).catch((err) => {
-          log.warn("remote local clones teardown failed", {
-            agentId: command.agentId,
-            error: String(err),
-          });
+          log.warn("remote local clones teardown failed", { agentId: command.agentId, error: String(err) });
         });
       } else {
-        try {
-          resolvePinStore()?.clear(command.agentId);
-        } catch (err) {
-          log.warn("failed to clear peer E2EE pins on teardown", {
-            agentId: command.agentId,
-            error: String(err),
-          });
-        }
+        try { resolvePinStore()?.clear(command.agentId); } catch {}
       }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
@@ -267,47 +257,34 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       }
       const pinStore = resolvePinStore();
       const replayGuard = resolveReplayGuard();
+      const rejectWake = (status: number, code: string, error: string): void => {
+        channel.reportMachineTunnelRes({ type: "machine:tunnel_res", requestId: command.requestId, status, error, code });
+      };
       if (!pinStore || !replayGuard) {
-        channel.reportMachineTunnelRes({
-          type: "machine:tunnel_res",
-          requestId: command.requestId,
-          status: 503,
-          error: "remote E2EE trust store unavailable",
-          code: "clones_unavailable",
-        });
+        rejectWake(503, "clones_unavailable", "remote E2EE trust store unavailable");
         return;
       }
-      let pinCheck: ReturnType<PeerKeyPinStore["check"]>;
       try {
-        pinCheck = pinStore.check(command.agentId, command.sourceMachineId, command.sourcePubKey);
+        const pinCheck = pinStore.check(command.agentId, command.sourceMachineId, command.sourcePubKey);
+        if (!pinCheck.ok || !pinCheck.pinned) {
+          log.warn("rejected remote clone wake due to unpinned or mismatched peer E2EE key", {
+            agentId: command.agentId,
+            sourceMachineId: command.sourceMachineId,
+          });
+          rejectWake(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+          return;
+        }
       } catch (err) {
         log.warn("rejected remote clone wake due to unreadable E2EE pin store", {
           agentId: command.agentId,
           sourceMachineId: command.sourceMachineId,
           error: String(err),
         });
-        channel.reportMachineTunnelRes({
-          type: "machine:tunnel_res",
-          requestId: command.requestId,
-          status: 503,
-          error: err instanceof E2eeTrustStoreError ? err.message : E2EE_PIN_STORE_CORRUPT_ERROR,
-          code: err instanceof E2eeTrustStoreError ? err.code : E2EE_PIN_STORE_CORRUPT_CODE,
-        });
-        return;
-      }
-      if (!pinCheck.ok || !pinCheck.pinned) {
-        log.warn("rejected remote clone wake due to unpinned or mismatched peer E2EE key", {
-          agentId: command.agentId,
-          sourceMachineId: command.sourceMachineId,
-          pinned: pinCheck.ok ? pinCheck.pinned : true,
-        });
-        channel.reportMachineTunnelRes({
-          type: "machine:tunnel_res",
-          requestId: command.requestId,
-          status: 403,
-          error: E2EE_KEY_PIN_MISMATCH_ERROR,
-          code: E2EE_KEY_PIN_MISMATCH_CODE,
-        });
+        rejectWake(
+          503,
+          err instanceof E2eeTrustStoreError ? err.code : E2EE_PIN_STORE_CORRUPT_CODE,
+          err instanceof E2eeTrustStoreError ? err.message : E2EE_PIN_STORE_CORRUPT_ERROR,
+        );
         return;
       }
       const resFrame = await openAndSealTunnel<

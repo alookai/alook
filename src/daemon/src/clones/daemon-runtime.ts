@@ -17,6 +17,7 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { runtimeModelName } from "../runtime-config.js";
 import {
   formatLocalClonesBase,
@@ -39,7 +40,6 @@ import {
 import {
   E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
   E2EE_KEY_PIN_MISMATCH_CODE,
-  E2EE_KEY_PIN_MISMATCH_ERROR,
   E2EE_PIN_STORE_CORRUPT_CODE,
   E2EE_PIN_STORE_CORRUPT_ERROR,
   E2EE_UPGRADE_REQUIRED_CODE,
@@ -120,8 +120,7 @@ export function createDaemonLocalCloneRuntime(
   const stateDir = path.join(deps.stateRootDir, "local-clones");
   const peerKeyPinStore =
     deps.peerKeyPinStore ?? new PeerKeyPinStore(path.join(stateDir, "peer-key-pins.json"));
-  const replayGuard =
-    deps.replayGuard ?? new TunnelReplayGuard(path.join(stateDir, "tunnel-replay-cache.json"));
+  const replayGuard = deps.replayGuard ?? new TunnelReplayGuard();
   const metaCache = new Map<string, PersistedRemoteMainBotMeta>();
   const agentQueues = new Map<string, Promise<void>>();
   const nonceCache = new Map<string, { value: { status: number; body: unknown }; expiresAt: number }>();
@@ -188,7 +187,6 @@ export function createDaemonLocalCloneRuntime(
   const deleteRemoteMainBot = (agentId: string): void => {
     metaCache.delete(agentId);
     peerKeyPinStore.clear(agentId);
-    deps.piiProxy?.clearSyncedPipeline?.(agentId);
     for (const key of [...nonceCache.keys()]) {
       if (key.startsWith(`${agentId}::`)) nonceCache.delete(key);
     }
@@ -247,42 +245,19 @@ export function createDaemonLocalCloneRuntime(
   const sendRemoteWakeOnce = async (
     agentId: string,
     remoteMeta: PersistedRemoteMainBotMeta,
-    payload: {
-      channel: string;
-      messages: unknown[];
-      hasMore: boolean;
-      ackBeaconId: string | null;
-    },
+    payload: { channel: string; messages: unknown[]; hasMore: boolean; ackBeaconId: string | null },
   ): Promise<boolean> => {
-    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) {
-      return false;
-    }
+    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) return false;
     let targetPubKey: string | undefined;
     try {
       targetPubKey = peerKeyPinStore.get(agentId, remoteMeta.sourceMachineId);
     } catch (err) {
-      deps.log.warn(E2EE_PIN_STORE_CORRUPT_ERROR, {
-        agentId,
-        targetMachineId: remoteMeta.sourceMachineId,
-        error: String(err),
-      });
+      deps.log.warn(E2EE_PIN_STORE_CORRUPT_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, error: String(err) });
       return false;
     }
-    if (!targetPubKey) {
-      deps.log.warn("skipped remote wake because peer E2EE key is not pinned", {
-        agentId,
-        targetMachineId: remoteMeta.sourceMachineId,
-      });
-      return false;
-    }
+    if (!targetPubKey) return false;
     const requestId = randomUUID();
-    const aadCtx = {
-      src: deps.selfMachineId,
-      dst: remoteMeta.sourceMachineId,
-      agentId,
-      requestId,
-      kind: "wake" as const,
-    };
+    const aadCtx = { src: deps.selfMachineId, dst: remoteMeta.sourceMachineId, agentId, requestId, kind: "wake" as const };
     const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, targetPubKey, aadCtx, payload);
     const res = await deps.sendMachineTunnelReq({
       type: "machine:tunnel_req",
@@ -293,43 +268,20 @@ export function createDaemonLocalCloneRuntime(
       sourcePubKey: deps.e2eeKey.pubKeyB64Url,
       envelope,
     });
-    if (res && res.status === 426 && res.code === E2EE_UPGRADE_REQUIRED_CODE) {
-      deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, {
-        agentId,
-        targetMachineId: remoteMeta.sourceMachineId,
-        status: res.status,
-        code: res.code,
-      });
+    if (res?.status === 426 && res.code === E2EE_UPGRADE_REQUIRED_CODE) {
+      deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
       return false;
     }
-    if (
-      res
-      && (
-        (res.status === 409 && res.code === "E2EE_KEY_MISMATCH")
-        || (res.status === 403 && res.code === E2EE_KEY_PIN_MISMATCH_CODE)
-      )
-    ) {
-      deps.log.warn(E2EE_KEY_MISMATCH_ACTIONABLE_ERROR, {
-        agentId,
-        targetMachineId: remoteMeta.sourceMachineId,
-        status: res.status,
-        code: res.code,
-      });
+    if ((res?.status === 409 && res.code === "E2EE_KEY_MISMATCH") || (res?.status === 403 && res.code === E2EE_KEY_PIN_MISMATCH_CODE)) {
+      deps.log.warn(E2EE_KEY_MISMATCH_ACTIONABLE_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, status: res.status, code: res.code });
       return false;
     }
-    if (!res || res.status !== 200 || !res.envelope) {
-      return false;
-    }
+    if (!res || res.status !== 200 || !res.envelope) return false;
     try {
-      const opened = openTunnelRes<{ delivered?: boolean }>(resKey, aadCtx, res.envelope);
-      return opened.delivered === true;
+      return openTunnelRes<{ delivered?: boolean }>(resKey, aadCtx, res.envelope).delivered === true;
     } catch (err) {
       if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
-        deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, {
-          agentId,
-          targetMachineId: remoteMeta.sourceMachineId,
-          code: err.code,
-        });
+        deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
         return false;
       }
       throw err;
@@ -512,16 +464,9 @@ export function createDaemonLocalCloneRuntime(
       return deliverLocalPromptToMain(agentId, message);
     },
     scrubNoticeText: async (agentId, handle, text) => {
-      if (!deps.piiProxy) {
-        if (!deps.getBot(agentId)) {
-          return `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
-        }
-        return text;
-      }
-      if (!deps.getBot(agentId) && !deps.piiProxy.hasSyncedPipeline?.(agentId)) {
-        return `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
-      }
-      const filtered = await deps.piiProxy.filterWithResult(agentId, text);
+      if (!deps.piiProxy) return text;
+      const subjectId = deps.getBot(agentId) ? agentId : WORK_THREADS_PII_ID;
+      const filtered = await deps.piiProxy.filterWithResult(subjectId, text);
       if (filtered.triggeredFilters.length > 0) {
         return `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
       }
@@ -554,20 +499,15 @@ export function createDaemonLocalCloneRuntime(
 
   const checkInboundRpcPin = (cmd: MachineTunnelReqFrame): MachineTunnelResFrame | null => {
     try {
-      if (peerKeyPinStore.hasOtherMachinePin(cmd.agentId, cmd.sourceMachineId)) {
-        deps.log.warn("rejected remote clone tunnel RPC from non-pinned host machine", {
+      if (
+        peerKeyPinStore.hasOtherMachinePin(cmd.agentId, cmd.sourceMachineId)
+        || !peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey).ok
+      ) {
+        deps.log.warn("rejected remote clone tunnel RPC due to E2EE key pin mismatch", {
           agentId: cmd.agentId,
           sourceMachineId: cmd.sourceMachineId,
         });
-        return tunnelErr(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR);
-      }
-      const pinCheck = peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey);
-      if (!pinCheck.ok) {
-        deps.log.warn("rejected remote clone tunnel RPC due to persisted E2EE key pin mismatch", {
-          agentId: cmd.agentId,
-          sourceMachineId: cmd.sourceMachineId,
-        });
-        return tunnelErr(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR);
+        return tunnelErr(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
       }
     } catch (err) {
       deps.log.warn("rejected remote clone tunnel RPC due to unreadable E2EE pin store", {
@@ -634,42 +574,6 @@ export function createDaemonLocalCloneRuntime(
             }
             peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey);
             upsertRemoteMainBot(cmd.mainBot!, cmd.sourceMachineId);
-            if (inner?.piiSync !== undefined) {
-              if (deps.piiProxy?.applySyncedPipeline) {
-                try {
-                  deps.piiProxy.applySyncedPipeline(cmd.agentId, inner.piiSync);
-                } catch (err) {
-                  deps.log.warn("failed to apply synced PII rules from remote host machine", {
-                    agentId: cmd.agentId,
-                    error: String(err),
-                  });
-                  return {
-                    status: 422,
-                    body: {
-                      error: "invalid synced PII configuration",
-                      code: "PII_CONFIG_UNAVAILABLE",
-                    },
-                  };
-                }
-              }
-            } else if (deps.piiProxy?.applySyncedPipeline) {
-              const syncedRev = deps.piiProxy.getSyncedRevision
-                ? deps.piiProxy.getSyncedRevision(cmd.agentId)
-                : deps.piiProxy.hasSyncedPipeline?.(cmd.agentId) ? 0 : null;
-              const requiredRev =
-                typeof inner?.piiSyncRevision === "number" && Number.isSafeInteger(inner.piiSyncRevision)
-                  ? inner.piiSyncRevision
-                  : null;
-              if (syncedRev === null || (requiredRev !== null && syncedRev < requiredRev)) {
-                return {
-                  status: 422,
-                  body: {
-                    error: "remote PII policy sync required",
-                    code: "PII_SYNC_REQUIRED",
-                  },
-                };
-              }
-            }
             const now = Date.now();
             for (const [k, v] of nonceCache) {
               if (v.expiresAt <= now) nonceCache.delete(k);

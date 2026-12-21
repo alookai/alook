@@ -15,26 +15,7 @@ import { LOCAL_PII_PATH } from "./constants.js";
 
 export { LOCAL_PII_PATH };
 export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local">
-  & Partial<Pick<
-    PiiStore,
-    | "filterBatchWithResult"
-    | "hasEnabledFilters"
-    | "getSyncRevision"
-    | "getSyncedRevision"
-    | "exportForSync"
-    | "applySyncedPipeline"
-    | "hasSyncedPipeline"
-    | "clearSyncedPipeline"
-  >>;
-
-export function assertRemotePiiSynced(piiProxy: PiiProxy | undefined, agentId: string): void {
-  if (!piiProxy || !piiProxy.hasSyncedPipeline?.(agentId)) {
-    throw new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
-      message: "Remote clone PII policy has not been synced from the host machine.",
-      hint: "Wait for or retry an RPC from the host machine so custom PII rules are synced before sending messages or uploads.",
-    });
-  }
-}
+  & Partial<Pick<PiiStore, "filterBatchWithResult" | "hasEnabledFilters">>;
 
 const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
 

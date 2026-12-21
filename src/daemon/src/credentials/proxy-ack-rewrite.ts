@@ -2,7 +2,6 @@ import type * as http from "http";
 import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
-  assertRemotePiiSynced,
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
   filterPiiJsonStringsRequest,
@@ -81,7 +80,7 @@ export async function prepareRequestBodyAndAckState(params: {
   const isWorkThreadPageArchive = Boolean(
     reg.workThread && isWorkThreadPageArchiveWrite(matched?.spec.id, req.method),
   );
-  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+  const piiSubjectId = (reg.workThread || reg.clone?.remoteLocalOnly) ? WORK_THREADS_PII_ID : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
       ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
@@ -113,15 +112,6 @@ export async function prepareRequestBodyAndAckState(params: {
       requestHasAckCursors = true;
     }
   };
-
-  if (reg.clone?.remoteLocalOnly && matched?.requestTransform?.startsWith("pii")) {
-    try {
-      assertRemotePiiSynced(piiProxy, piiSubjectId);
-    } catch (error) {
-      req.resume();
-      return failPii(error);
-    }
-  }
 
   if (matched?.requestTransform === "piiExternalSend") {
     try {

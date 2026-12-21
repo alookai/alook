@@ -4,7 +4,8 @@ import type { URL } from "url";
 import { serializeClonesError } from "../clones/beacons.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
-import { assertRemotePiiSynced, checkTextsForPii, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { checkTextsForPii, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
   LOCAL_CLONES_REF,
@@ -159,16 +160,7 @@ async function checkCrossMachinePii(
   piiProxy: PiiProxy | undefined,
   agentId: string,
   texts: readonly string[],
-  remoteLocalOnly = false,
 ): Promise<boolean> {
-  if (remoteLocalOnly) {
-    try {
-      assertRemotePiiSynced(piiProxy, agentId);
-    } catch (err) {
-      writePiiError(res, err);
-      return false;
-    }
-  }
   if (!piiProxy) return true;
   const nonEmpty = texts.filter((t) => t.length > 0);
   if (nonEmpty.length === 0) return true;
@@ -663,7 +655,8 @@ export async function handleClonesChatRoute(params: {
     }
     if (isCrossMachine) {
       const piiTexts = [text, ...(resolvedAtts?.map((att) => att.filename) ?? [])];
-      if (!(await checkCrossMachinePii(res, piiProxy, reg.agentId, piiTexts, Boolean(reg.clone?.remoteLocalOnly)))) return;
+      const piiSubjectId = reg.clone?.remoteLocalOnly ? WORK_THREADS_PII_ID : reg.agentId;
+      if (!(await checkCrossMachinePii(res, piiProxy, piiSubjectId, piiTexts))) return;
     }
     const actorKey = localAlignmentActorKey(reg);
     const base = remoteId
