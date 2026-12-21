@@ -437,7 +437,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(followEvents().some((e) => e.channelId === "th_other")).toBe(false)
   })
 
-  it("aborts projected following if concurrent unmark already cleared following=true, and skips archived threads", async () => {
+  it("aborts projected following or unfollowed on concurrent mark races, and skips archived threads", async () => {
     const { env, followEvents } = setupMarkEnv()
     mockResolveMessageRefForBot.mockResolvedValueOnce({
       ok: true,
@@ -457,6 +457,27 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       (await req.bot("PUT", "/api/community/messages/resolve/properties", {
         env,
         body: { channel: "/team#1234/general", seq: 12, property: { type: "mark", value: true, follow: true } },
+      })).status,
+    ).toBe(200)
+
+    // Reverse race: lagging DELETE sees a newer concurrent PUT follow=true in getMessageMark -> must NOT emit stale unfollowed.
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_rev_race",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    mockUnmarkMessage.mockResolvedValueOnce({ id: "mk_rev", following: 1 })
+    mockListFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_rev_race", channelId: "ch_1", seq: 13, createdAt: "2026-12-21T10:01:00.000Z" },
+    ])
+    mockHasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_rev_race", serverId: "srv_1", archived: 0 })
+    mockGetMessageMark.mockResolvedValueOnce({ id: "mk_rev", note: null, following: true, updatedAt: "2026-12-21T10:01:00.000Z" })
+    expect(
+      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
+        env,
+        body: { channel: "/team#1234/general", seq: 13, property: { type: "mark", value: true } },
       })).status,
     ).toBe(200)
 

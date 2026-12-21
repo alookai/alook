@@ -9,6 +9,7 @@ import {
   communityMessageMark,
 } from "../../community-schema";
 import { jsonTextSet } from "../json-set";
+import { filterChannelVisibleUserIds, listReadableChannelsForUser } from "./channel";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 
 export interface RemovedBotFollowRow {
@@ -17,11 +18,16 @@ export interface RemovedBotFollowRow {
   serverId: string | null;
 }
 
+export interface ProjectedRemovedBotFollowRow extends RemovedBotFollowRow {
+  ownerUserId: string | null;
+}
+
 export function buildSelectProjectedSideThreadsForBotsInChannel(
   db: Database,
   channelId: string,
   userIds: readonly string[],
 ) {
+  const parentChannel = aliasedTable(communityChannel, "projected_cleanup_parent");
   const userMatcher =
     userIds.length === 1
       ? eq(communityMessageMark.userId, userIds[0]!)
@@ -29,19 +35,30 @@ export function buildSelectProjectedSideThreadsForBotsInChannel(
   return db
     .select({
       botId: communityMessageMark.userId,
+      ownerUserId: user.ownerUserId,
       channelId: sql<string>`${communityChannel.id}`.as("projected_channel_id"),
       serverId: communityChannel.serverId,
     })
     .from(communityMessageMark)
+    .innerJoin(parentChannel, eq(parentChannel.id, communityMessageMark.channelId))
     .innerJoin(
       communityChannel,
       and(eq(communityChannel.parentChannelId, communityMessageMark.channelId), eq(communityChannel.parentMessageId, communityMessageMark.messageId)),
     )
     .innerJoin(user, eq(user.id, communityMessageMark.userId))
-    .where(and(userMatcher, eq(communityMessageMark.following, 1), eq(communityMessageMark.channelId, channelId), eq(communityChannel.type, "thread"), eq(communityChannel.archived, 0), eq(user.isBot, true)));
+    .where(and(
+      userMatcher,
+      eq(communityMessageMark.following, 1),
+      eq(communityMessageMark.channelId, channelId),
+      or(eq(parentChannel.type, "text"), eq(parentChannel.type, "group_dm")),
+      eq(parentChannel.archived, 0),
+      eq(communityChannel.type, "thread"),
+      eq(communityChannel.archived, 0),
+      eq(user.isBot, true),
+    ));
 }
 
-export function mergeRemovedBotFollows(
+function mergeRemovedBotFollows(
   direct: readonly RemovedBotFollowRow[],
   projected: readonly RemovedBotFollowRow[],
 ): RemovedBotFollowRow[] {
@@ -53,6 +70,25 @@ export function mergeRemovedBotFollows(
       .filter((row) => !seen.has(`${row.botId}:${row.channelId}`) && (seen.add(`${row.botId}:${row.channelId}`), true))
       .map((row) => ({ botId: row.botId, channelId: row.channelId, serverId: row.serverId ?? null })),
   ];
+}
+
+export async function filterAndMergeRemovedBotFollows(
+  db: Database,
+  channelId: string,
+  direct: readonly RemovedBotFollowRow[],
+  projected: readonly ProjectedRemovedBotFollowRow[],
+  extraVisibleOwnerIds?: readonly string[],
+): Promise<RemovedBotFollowRow[]> {
+  if (projected.length === 0) return [...direct];
+  const ownerIds = [...new Set(projected.map((row) => row.ownerUserId).filter((id): id is string => Boolean(id)))];
+  const visibleOwners = ownerIds.length > 0
+    ? await filterChannelVisibleUserIds(db, channelId, ownerIds)
+    : new Set<string>();
+  for (const id of extraVisibleOwnerIds ?? []) visibleOwners.add(id);
+  return mergeRemovedBotFollows(
+    direct,
+    projected.filter((row) => row.ownerUserId !== null && visibleOwners.has(row.ownerUserId)),
+  );
 }
 
 export async function listBotChannelFollowTargets(
@@ -84,16 +120,20 @@ export async function listBotChannelFollowTargets(
         eq(communityMessageMark.following, 1),
         eq(parentChannel.id, communityMessageMark.channelId),
         or(eq(parentChannel.type, "text"), eq(parentChannel.type, "group_dm")),
+        eq(parentChannel.archived, 0),
         eq(communityChannel.parentChannelId, parentChannel.id),
         eq(communityChannel.parentMessageId, communityMessageMark.messageId),
         eq(communityChannel.type, "thread"),
         eq(communityChannel.archived, 0),
       )),
   ]);
+  const readableProjectedIds = projectedRows.length > 0
+    ? new Set((await listReadableChannelsForUser(db, ownerId, projectedRows.map((row) => row.channelId))).map((r) => r.id))
+    : null;
   const seen = new Set(directRows.map((row) => row.channelId));
   return [
     ...directRows,
-    ...projectedRows.filter((row) => !seen.has(row.channelId) && (seen.add(row.channelId), true)),
+    ...projectedRows.filter((row) => readableProjectedIds!.has(row.channelId) && !seen.has(row.channelId) && (seen.add(row.channelId), true)),
   ];
 }
 
@@ -176,7 +216,7 @@ export async function cleanupDroppedPermissionState(
   const results = (await db.batch(statements as any)) as any[];
   const directFollows = followsIdx >= 0 ? ((results[followsIdx] as RemovedBotFollowRow[]) ?? []) : [];
   const projectedFollows = projectedFollowsIdx >= 0
-    ? ((results[projectedFollowsIdx] as RemovedBotFollowRow[]) ?? [])
+    ? ((results[projectedFollowsIdx] as ProjectedRemovedBotFollowRow[]) ?? [])
     : [];
-  return mergeRemovedBotFollows(directFollows, projectedFollows);
+  return filterAndMergeRemovedBotFollows(db, channelId, directFollows, projectedFollows);
 }

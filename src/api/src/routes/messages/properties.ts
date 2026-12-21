@@ -186,11 +186,12 @@ function syncProjectedSideThreadFollow(
     const [hasDirect, visibleIds, currentMark, profile] = await Promise.all([
       queries.communityBotFollow.hasBotChannelFollow(db, { botId: args.botId, channelId: childThread.id }),
       queries.communityChannel.filterChannelVisibleUserIds(db, childThread.id, [args.botId, args.ownerUserId]),
-      args.isFollowingMessage ? queries.communityMessageMark.getMessageMark(db, args.botId, args.messageId) : Promise.resolve(null),
+      queries.communityMessageMark.getMessageMark(db, args.botId, args.messageId),
       args.isFollowingMessage ? args.loadBotProfile() : Promise.resolve(null),
     ])
     if (hasDirect || !visibleIds.has(args.ownerUserId)) return
     if (args.isFollowingMessage && (!visibleIds.has(args.botId) || !currentMark?.following)) return
+    if (!args.isFollowingMessage && currentMark?.following) return
     await broadcastToUserSafe(
       fanoutDeps,
       args.ownerUserId,

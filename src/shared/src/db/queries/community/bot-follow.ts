@@ -433,7 +433,7 @@ export async function clearBotChannelFollowsForMachine(
   const [projectedThreadRows, retainedParentMarks] = await Promise.all([
     eligibleParentIds.length > 0
       ? Promise.all(
-          chunk(eligibleParentIds, maxInParams(4)).map((batch) =>
+          chunk(eligibleParentIds, maxInParams(6)).map((batch) =>
             db
               .select({ channelId: communityChannel.id, serverId: communityChannel.serverId })
               .from(communityMessageMark)

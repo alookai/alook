@@ -1,5 +1,5 @@
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
-import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedPermissionState, mergeRemovedBotFollows, type RemovedBotFollowRow } from "./channel-permission-cleanup";
+import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedPermissionState, filterAndMergeRemovedBotFollows, type ProjectedRemovedBotFollowRow, type RemovedBotFollowRow } from "./channel-permission-cleanup";
 import {
   buildDeleteChannelPinForUserStatement,
   buildDeleteChannelPinsForChannelStatement,
@@ -1521,7 +1521,7 @@ export async function deleteChannelMemberAndChildParticipants(
     ?? (results[handoffIdx] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
   if (removed) {
-    const removedFollows = mergeRemovedBotFollows((results[followsIdx] as RemovedBotFollowRow[]) ?? [], (results[0] as RemovedBotFollowRow[]) ?? []);
+    const removedFollows = await filterAndMergeRemovedBotFollows(db, channelId, (results[followsIdx] as RemovedBotFollowRow[]) ?? [], (results[0] as ProjectedRemovedBotFollowRow[]) ?? [], extraBotUserIds.length > 0 ? [userId] : undefined);
     const removedBotUserIds = botAccessIdx >= 0
       ? ((results[botAccessIdx] as Array<{ userId: string }>) ?? []).map((row) => row.userId)
       : [];

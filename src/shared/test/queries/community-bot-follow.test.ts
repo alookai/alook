@@ -634,8 +634,40 @@ describe("communityBotFollow queries (real migrations)", () => {
         "bot_1:ch_thread",
       ])
 
-      // 4. Teardown (c): bot delete / machine delete target lookup includes projected group_dm side threads.
+      // 4. Teardown (c): bot delete / machine delete target lookup includes owner-readable projected
+      // group_dm side threads while excluding non-member group_dm, owner-unreadable private channel,
+      // archived parent channels, and archived child threads.
+      sqlite.exec(`
+        UPDATE community_server_member SET allow_bot_in_private_without_owner = 1
+          WHERE server_id = 'srv_1' AND user_id = 'owner_1';
+        INSERT INTO community_category (id, server_id, name, position, private) VALUES
+          ('cat_priv_no_owner', 'srv_1', 'Secret No Owner', 2, 1);
+        INSERT INTO community_channel (id, server_id, category_id, name, type, archived, created_at) VALUES
+          ('ch_priv_no_owner', 'srv_1', 'cat_priv_no_owner', 'bot-only-priv', 'text', 0, '${now}'),
+          ('ch_priv_arch', 'srv_1', 'cat_priv', 'archived-priv', 'text', 1, '${now}'),
+          ('ch_group_other', NULL, NULL, 'Other Group', 'group_dm', 0, '${now}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_pno_bot', 'ch_priv_no_owner', 'bot_1', 'access', '${now}'),
+          ('cm_pa_owner', 'ch_priv_arch', 'owner_1', 'access', '${now}'),
+          ('cm_pa_bot', 'ch_priv_arch', 'bot_1', 'access', '${now}'),
+          ('cm_go_other', 'ch_group_other', 'owner_2', 'access', '${now}'),
+          ('cm_go_bot', 'ch_group_other', 'bot_1', 'access', '${now}');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_pno', 'ch_priv_no_owner', 'bot_1', 'Bot only root', 1, '${now}'),
+          ('msg_pa', 'ch_priv_arch', 'owner_1', 'Archived parent root', 1, '${now}'),
+          ('msg_go', 'ch_group_other', 'owner_2', 'Other group root', 1, '${now}'),
+          ('msg_grp_arch', 'ch_group', 'owner_1', 'Archived thread root', 2, '${now}');
+        INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at) VALUES
+          ('thr_pno', 'srv_1', 'ch_priv_no_owner', 'msg_pno', 'Bot only thread', 'thread', 0, '${now}'),
+          ('thr_pa', 'srv_1', 'ch_priv_arch', 'msg_pa', 'Archived parent thread', 'thread', 0, '${now}'),
+          ('thr_go', NULL, 'ch_group_other', 'msg_go', 'Other group thread', 'thread', 0, '${now}'),
+          ('thr_grp_arch', NULL, 'ch_group', 'msg_grp_arch', 'Archived child thread', 'thread', 1, '${now}');
+      `)
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_group", messageId: "msg_grp_td", following: true })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_group", messageId: "msg_grp_arch", following: true })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_group_other", messageId: "msg_go", following: true })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_priv_no_owner", messageId: "msg_pno", following: true })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_priv_arch", messageId: "msg_pa", following: true })
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", serverId: null, now })
       const deleteTargets = await botQueries.listBotChannelFollowTargets(db, "bot_1", "owner_1")
       expect(deleteTargets.map((t) => `${t.channelId}:${t.serverId}`).sort()).toEqual([
@@ -643,7 +675,33 @@ describe("communityBotFollow queries (real migrations)", () => {
         "ch_grp_td_thread:null",
       ])
 
-      // 5. >100 channel chunking in clearBotChannelFollowsForMachine.
+      // Negative teardown ACL + archived checks for cleanupDroppedPermissionState and deleteChannelMemberAndChildParticipants:
+      // owner_1 lacks access to ch_priv_no_owner (allow_bot_in_private_without_owner = 1), and ch_priv_arch is archived,
+      // so neither projected thread (thr_pno / thr_pa) may leak into removedFollows.
+      const droppedNoOwner = await cleanupDroppedPermissionState(db, "ch_priv_no_owner", ["bot_1"], {
+        clearFollows: true,
+        clearMarks: true,
+        clearChildNotify: true,
+      })
+      expect(droppedNoOwner.some((f) => f.channelId === "thr_pno")).toBe(false)
+      const droppedArchivedParent = await cleanupDroppedPermissionState(db, "ch_priv_arch", ["bot_1"], {
+        clearFollows: true,
+        clearMarks: true,
+        clearChildNotify: true,
+      })
+      expect(droppedArchivedParent.some((f) => f.channelId === "thr_pa")).toBe(false)
+
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_priv_no_owner", messageId: "msg_pno", following: true })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_priv_no_owner", serverId: "srv_1", now })
+      const removedNoOwner = await channelQueries.deleteChannelMemberAndChildParticipants(db, "ch_priv_no_owner", "bot_1")
+      expect(removedNoOwner.status).toBe("removed")
+      if (removedNoOwner.status === "removed") {
+        expect(removedNoOwner.removedFollows.map((f) => `${f.botId}:${f.channelId}`)).toEqual([
+          "bot_1:ch_priv_no_owner",
+        ])
+      }
+
+      // 5. >100 channel chunking in clearBotChannelFollowsForMachine: every D1 statement must stay <= 100 bind params.
       const bulkIds: string[] = []
       for (let i = 0; i < 105; i += 1) {
         const chId = `ch_bulk_${i}`
@@ -660,7 +718,15 @@ describe("communityBotFollow queries (real migrations)", () => {
         .run(now)
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_bulk_104", messageId: "msg_bulk_104", following: true })
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_bulk_104", serverId: "srv_1", now })
-      const bulkCleared = await q.clearBotChannelFollowsForMachine(db, {
+      const capturedBulkSql: Array<{ query: string; params: unknown[] }> = []
+      const loggedBulkDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            capturedBulkSql.push({ query, params })
+          },
+        },
+      }) as unknown as Database
+      const bulkCleared = await q.clearBotChannelFollowsForMachine(loggedBulkDb, {
         machineId: "machine_1",
         botId: "bot_1",
         channelIds: bulkIds,
@@ -671,6 +737,10 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect(bulkCleared.unfollowedProjectedThreads).toEqual([
         { channelId: "thr_bulk_104", serverId: "srv_1" },
       ])
+      expect(capturedBulkSql.length).toBeGreaterThan(0)
+      for (const stmt of capturedBulkSql) {
+        expect(stmt.params.length).toBeLessThanOrEqual(100)
+      }
     } finally {
       sqlite.close()
     }
