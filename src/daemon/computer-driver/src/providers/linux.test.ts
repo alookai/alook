@@ -71,6 +71,10 @@ describe("Linux native provider", () => {
     expect(source).toContain('"--", key');
     expect(source).toContain('"--", str(cx), str(cy)');
     expect(source).toContain("assert_no_security_foreground");
+    expect(source).toContain("_private_screenshot_dir");
+    expect(source).toContain("computer-driver-shots-");
+    expect(source).toContain("0o600");
+    expect(source).not.toContain("alook-computer-");
 
     if (process.platform !== "win32") {
       const compileDir = mkdtempSync(join(tmpdir(), "linux-pycompile-"));
@@ -312,6 +316,64 @@ describe("Linux native provider", () => {
       expect(sp.sentOnNoBoundsPwd).toBe(false);
       expect(sp.resNoBoundsClick).toBe("element_not_clickable");
       expect(sp.resNoBoundsScroll).toBe("element_not_clickable");
+
+      // Verify UID-private screenshot directory (0o700), symlink rejection, standalone filename prefix, and 0o600 file perms.
+      const shotSandbox = mkdtempSync(join(tmpdir(), "linux-shot-priv-"));
+      tempDirs.push(shotSandbox);
+      const shotOut = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, os, stat, sys, types",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "base = sys.argv[2]",
+            "mod.tempfile.gettempdir = lambda: base",
+            "d = mod._private_screenshot_dir()",
+            "dir_mode = stat.S_IMODE(os.lstat(d).st_mode)",
+            "os.environ['DISPLAY'] = ':0'",
+            "os.environ.pop('WAYLAND_DISPLAY', None)",
+            "mod.shutil.which = lambda name: '/usr/bin/scrot' if name == 'scrot' else None",
+            "def fake_shot_run(cmd, **kw):",
+            "  out = cmd[-1]",
+            "  with open(out, 'wb') as f: f.write(b'PNG')",
+            "  os.chmod(out, 0o644)",
+            "  return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
+            "mod.subprocess.run = fake_shot_run",
+            "shot = mod.capture_screenshot({'x': 0, 'y': 0, 'width': 10, 'height': 10}, 'png')",
+            "file_mode = stat.S_IMODE(os.lstat(shot['path']).st_mode)",
+            "os.unlink(shot['path'])",
+            "os.rmdir(d)",
+            "decoy = os.path.join(base, 'decoy')",
+            "os.makedirs(decoy)",
+            "os.symlink(decoy, d)",
+            "symlink_rejected = False",
+            "try:",
+            "  mod._private_screenshot_dir()",
+            "except PermissionError:",
+            "  symlink_rejected = True",
+            "print(json.dumps({'dir': d, 'dirMode': dir_mode, 'shotPath': shot['path'], 'fileMode': file_mode, 'symlinkRejected': symlink_rejected}))",
+          ].join("\n"),
+          scriptPath,
+          shotSandbox,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const shotRes = JSON.parse(shotOut.trim()) as {
+        dir: string;
+        dirMode: number;
+        shotPath: string;
+        fileMode: number;
+        symlinkRejected: boolean;
+      };
+      expect(shotRes.dir).toContain("computer-driver-shots-");
+      expect(shotRes.dirMode).toBe(0o700);
+      expect(shotRes.shotPath).toMatch(/computer-driver-[0-9a-f]+\.png$/);
+      expect(shotRes.fileMode).toBe(0o600);
+      expect(shotRes.symlinkRejected).toBe(true);
     }
   });
 

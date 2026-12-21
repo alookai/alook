@@ -56,6 +56,9 @@ describe("Windows native provider", () => {
     expect(source).toContain("credentialuibroker");
     expect(source).toContain("BLOCKED_APP_TOKENS");
     expect(source).toContain("PrintWindow");
+    expect(source).toContain("IsLikelyBlank");
+    expect(source).toContain('"computer-driver-"');
+    expect(source).not.toContain('"alook-computer-"');
     expect(source).toContain("GetWindowDC");
     expect(source).toContain("IsIconic(hWnd)");
     expect(source).toContain("g.ReleaseHdc(dst)");
@@ -289,6 +292,11 @@ if (process.platform === "win32") {
         "$emptyOk = [AlookWinComputerHelper]::TryRectCenter([System.Windows.Rect]::Empty, [ref]$cx, [ref]$cy)",
         "$zeroOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(10, 20, 0, 50)), [ref]$cx, [ref]$cy)",
         "$validOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(100, 200, 40, 20)), [ref]$cx, [ref]$cy)",
+        "$blackBmp = New-Object System.Drawing.Bitmap(16, 16)",
+        "$blankBlack = [AlookWinComputerHelper]::IsLikelyBlank($blackBmp)",
+        "$blackBmp.SetPixel(8, 8, [System.Drawing.Color]::FromArgb(255, 10, 20, 30))",
+        "$nonBlankFalse = [AlookWinComputerHelper]::IsLikelyBlank($blackBmp)",
+        "$blackBmp.Dispose()",
         "$res = @{",
         "  splitMinus = @([AlookWinComputerHelper]::SplitCombo('ctrl+-'))",
         "  splitPlus = @([AlookWinComputerHelper]::SplitCombo('ctrl++'))",
@@ -302,6 +310,8 @@ if (process.platform === "win32") {
         "  zeroRectRejected = (-not $zeroOk)",
         "  validRectOk = $validOk",
         "  validCenter = @($cx, $cy)",
+        "  blankBlack = $blankBlack",
+        "  nonBlankFalse = $nonBlankFalse",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
@@ -329,6 +339,8 @@ if (process.platform === "win32") {
         zeroRectRejected: boolean;
         validRectOk: boolean;
         validCenter: [number, number];
+        blankBlack: boolean;
+        nonBlankFalse: boolean;
       };
       expect(parsed).toEqual({
         splitMinus: ["ctrl", "-"],
@@ -343,6 +355,8 @@ if (process.platform === "win32") {
         zeroRectRejected: true,
         validRectOk: true,
         validCenter: [120, 210],
+        blankBlack: true,
+        nonBlankFalse: false,
       });
     });
   });

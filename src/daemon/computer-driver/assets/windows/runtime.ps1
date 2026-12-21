@@ -333,6 +333,25 @@ public static class AlookWinComputerHelper {
     }
   }
 
+  public static bool IsLikelyBlank(Bitmap bmp) {
+    if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0) return true;
+    int w = bmp.Width, h = bmp.Height;
+    int[,] pts = new int[,] {
+      { w / 2, h / 2 },
+      { w / 4, h / 4 },
+      { (3 * w) / 4, h / 4 },
+      { w / 4, (3 * h) / 4 },
+      { (3 * w) / 4, (3 * h) / 4 }
+    };
+    for (int i = 0; i < 5; i++) {
+      int px = Math.Max(0, Math.Min(w - 1, pts[i, 0]));
+      int py = Math.Max(0, Math.Min(h - 1, pts[i, 1]));
+      Color c = bmp.GetPixel(px, py);
+      if (c.A != 0 && (c.R != 0 || c.G != 0 || c.B != 0)) return false;
+    }
+    return true;
+  }
+
   private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format) {
     string fmt = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase) ? "jpeg" : "png";
     if (IsIconic(hWnd)) return Map("path", "", "format", fmt, "error", "Window is minimized.");
@@ -342,23 +361,27 @@ public static class AlookWinComputerHelper {
     try {
       using (Bitmap raw = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
         using (Graphics g = Graphics.FromImage(raw)) {
+          bool printed = false;
           IntPtr dst = g.GetHdc();
-          try {
-            if (!PrintWindow(hWnd, dst, 2)) {
+          try { printed = PrintWindow(hWnd, dst, 2); }
+          finally { g.ReleaseHdc(dst); }
+          if (!printed || IsLikelyBlank(raw)) {
+            IntPtr dst2 = g.GetHdc();
+            try {
               IntPtr src = GetWindowDC(hWnd);
               if (src != IntPtr.Zero) {
-                try { BitBlt(dst, 0, 0, w, h, src, 0, 0, 0x00CC0020); }
+                try { BitBlt(dst2, 0, 0, w, h, src, 0, 0, 0x00CC0020); }
                 finally { ReleaseDC(hWnd, src); }
               }
+            } finally {
+              g.ReleaseHdc(dst2);
             }
-          } finally {
-            g.ReleaseHdc(dst);
           }
         }
         int edge = maxEdge > 0 ? maxEdge : DEFAULT_MAX_EDGE;
         double ratio = Math.Max(w, h) > edge ? (double)edge / Math.Max(w, h) : 1.0;
         int tw = Math.Max(1, (int)Math.Round(w * ratio)), th = Math.Max(1, (int)Math.Round(h * ratio));
-        string outPath = Path.Combine(Path.GetTempPath(), "alook-computer-" + Guid.NewGuid().ToString("N") + (fmt == "jpeg" ? ".jpg" : ".png"));
+        string outPath = Path.Combine(Path.GetTempPath(), "computer-driver-" + Guid.NewGuid().ToString("N") + (fmt == "jpeg" ? ".jpg" : ".png"));
         ImageFormat imgFmt = fmt == "jpeg" ? ImageFormat.Jpeg : ImageFormat.Png;
         if (tw != w || th != h) {
           using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format32bppArgb)) {

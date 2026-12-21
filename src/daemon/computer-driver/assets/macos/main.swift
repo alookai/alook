@@ -182,6 +182,7 @@ private func enumerateWindows(for app: NSRunningApplication) throws -> [Resolved
   }
   let appEl = AXUIElementCreateApplication(app.processIdentifier)
   AXUIElementSetMessagingTimeout(appEl, 1.5)
+  AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
   let focusedWin = axAttr(appEl, kAXFocusedWindowAttribute)
   let axWindows = (axAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
   let cgWins = queryCGWindows(onScreenOnly: false).filter { $0.pid == app.processIdentifier }

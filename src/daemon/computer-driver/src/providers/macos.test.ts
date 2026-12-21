@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ComputerError } from "../contract.js";
-import { createNdjsonProcessHost, type NdjsonProcessHost } from "../host-process.js";
+import { createNdjsonProcessHost, resolveNativeAssetPath, type NdjsonProcessHost } from "../host-process.js";
 import {
   createMacosComputerProvider,
   findInstalledSwiftc,
@@ -292,6 +292,12 @@ describe("macOS provider helper resolution & protocol", () => {
       { op: "launchApp", replayable: false },
     ]);
     await provider.dispose();
+  });
+
+  it("enables AXManualAccessibility (and not AXEnhancedUserInterface) in main.swift for Chromium/Electron apps", () => {
+    const source = readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8");
+    expect(source).toContain('AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)');
+    expect(source).not.toContain("AXEnhancedUserInterface");
   });
 });
 

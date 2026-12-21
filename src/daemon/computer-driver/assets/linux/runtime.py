@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -328,9 +329,28 @@ def resolve_target(params, need_window=True):
     return desktop, app, win, win_index, err
 
 
+def _private_screenshot_dir():
+    uid = os.getuid()
+    shot_dir = os.path.join(tempfile.gettempdir(), f"computer-driver-shots-{uid}")
+    try:
+        st = os.lstat(shot_dir)
+    except FileNotFoundError:
+        os.makedirs(shot_dir, mode=0o700, exist_ok=True)
+        st = os.lstat(shot_dir)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+        raise PermissionError(f"Refusing untrusted screenshot directory: {shot_dir}")
+    os.chmod(shot_dir, 0o700)
+    return shot_dir
+
+
 def capture_screenshot(bounds, fmt="png"):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
-    out_path = os.path.join(tempfile.gettempdir(), f"alook-computer-{uuid.uuid4().hex}.{('jpg' if out_fmt == 'jpeg' else 'png')}")
+    try:
+        shot_dir = _private_screenshot_dir()
+    except Exception as exc:
+        return {"path": "", "format": out_fmt, "error": str(exc)}
+    ext = "jpg" if out_fmt == "jpeg" else "png"
+    out_path = os.path.join(shot_dir, f"computer-driver-{uuid.uuid4().hex}.{ext}")
     valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
     used_crop = False
     if is_wayland():
@@ -363,6 +383,7 @@ def capture_screenshot(bounds, fmt="png"):
                 except OSError:
                     pass
             return {"path": "", "format": out_fmt, "error": (proc.stderr or f"screenshot exit {proc.returncode}").strip()}
+        os.chmod(out_path, 0o600)
         info = {"path": out_path, "format": out_fmt}
         if used_crop and bounds:
             info.update({"width": bounds["width"], "height": bounds["height"]})
