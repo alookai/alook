@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   COMPUTER_COMMAND_OPS,
   ComputerError,
   formatElementToken,
+  parseElementToken,
   type ComputerAuthorizationContext,
   type ComputerSnapshot,
 } from "./contract.js";
 import { createComputerDriver } from "./driver.js";
+import { resolveNativeAssetPath } from "./host-process.js";
 import {
   COMPUTER_BATCH_MAX_STEPS,
   COMPUTER_OPERATION_SCHEMAS,
@@ -150,23 +153,33 @@ describe("ComputerDriver conformance", () => {
 
     const first = await driver.observe({ app: "Notes", textOnly: true });
     expect(first.treeDiff).toBeUndefined();
+    expect(first.treeText).toContain('Button "New"');
     expect(provider.calls[0]?.params).toMatchObject({ noScreenshot: true });
 
     // displayOnly preview must NOT mutate active baseline or invalidate snap-1 token!
     const preview = await driver.observe({ app: "Notes", displayOnly: true });
     expect(preview.id).toBe("snap-2");
     expect(preview.treeDiff).toBeUndefined();
+    expect(preview.treeText).toContain('preview-only');
 
-    // snap-1 token is STILL fresh after displayOnly preview
+    // snap-1 token is STILL fresh after displayOnly preview; post-click returns treeDiff and omits redundant treeText!
     const clickAfterPreview = await driver.click({ app: "Notes", elementToken: formatElementToken(first.id, 2) });
     expect(clickAfterPreview.effect).toBe("confirmed");
     expect(clickAfterPreview.snapshot.treeDiff).toBe(NO_TREE_CHANGE_MESSAGE);
+    expect(clickAfterPreview.snapshot.treeText).toBeUndefined();
 
     const fourth = await driver.observe({ app: "Notes" });
     expect(fourth.treeDiff).toBe('~ \t\t3 TextField "Search" value="abc"');
+    expect(fourth.treeText).toBeUndefined();
+
+    // fullTree: true explicitly returns full treeText and omits treeDiff
+    const full = await driver.observe({ app: "Notes", fullTree: true });
+    expect(full.treeDiff).toBeUndefined();
+    expect(full.treeText).toContain('value="abc"');
 
     const filtered = await driver.observe({ app: "Notes", query: "search", maxElements: 2 });
     expect(filtered.treeDiff).toBeUndefined();
+    expect(filtered.treeText).toContain("Notes");
     expect(filtered.truncated).toBe(true);
     expect(filtered.elementCount).toBe(2);
   });
@@ -187,31 +200,39 @@ describe("ComputerDriver conformance", () => {
 
     const snap1 = await driver.observe({ app: "Notes" });
     expect(snap1.screenshot?.captureId).toBe("snap-1");
+    expect(formatElementToken("mac-1-3D6BDB5A", 20)).toBe("mac-1-3D6BDB5A:20");
+    expect(parseElementToken("mac-1-3D6BDB5A:20")).toEqual({ snapshotId: "mac-1-3D6BDB5A", elementIndex: 20 });
 
+    // Accepts canonical "<snapshotId>:<index>" format
     const clickOk = await driver.click({ app: "Notes", elementToken: formatElementToken(snap1.id, 1) });
     expect(clickOk.effect).toBe("confirmed");
     expect(clickOk.snapshot.id).toBe("snap-2");
 
+    // Also accepts legacy "s<snapshotId>:<index>" format against latest snapshot
+    const legacyOk = await driver.click({ app: "Notes", elementToken: `s${clickOk.snapshot.id}:1` });
+    expect(legacyOk.effect).toBe("confirmed");
+    expect(legacyOk.snapshot.id).toBe("snap-3");
+
     const callsBeforeStale = provider.calls.length;
     await expect(
       driver.click({ app: "Notes", elementToken: formatElementToken("snap-1", 1) }),
-    ).rejects.toMatchObject({ code: "element_not_found", details: { latestSnapshotId: "snap-2" } });
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestSnapshotId: "snap-3" } });
 
     await expect(
       driver.setValue({ app: "Notes", elementIndex: 1, snapshotId: "snap-1", value: "x" }),
-    ).rejects.toMatchObject({ code: "element_not_found", details: { latestSnapshotId: "snap-2" } });
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestSnapshotId: "snap-3" } });
 
     await expect(
       driver.click({ app: "Notes", x: 10, y: 20, captureId: "snap-1" }),
-    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-2" } });
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-3" } });
 
     await expect(
       driver.scroll({ app: "Notes", direction: "down", x: 10, y: 20, captureId: "snap-1" }),
-    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-2" } });
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-3" } });
 
     expect(provider.calls).toHaveLength(callsBeforeStale);
 
-    const coordClick = await driver.click({ app: "Notes", x: 10, y: 20, captureId: "snap-2" });
+    const coordClick = await driver.click({ app: "Notes", x: 10, y: 20, captureId: "snap-3" });
     expect(coordClick.effect).toBe("confirmed");
   });
 
@@ -345,13 +366,23 @@ describe("ComputerDriver conformance", () => {
     const doc = describeComputerSchema();
     expect(doc.version).toBe(1);
     expect(doc.batch).toEqual({ maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true });
+    expect(doc.notes.some((n) => n.includes("Standalone CLI") && n.includes("daemon"))).toBe(true);
+    expect(doc.notes.some((n) => n.includes("elementIndex"))).toBe(true);
     expect(doc.operations).toEqual(COMPUTER_OPERATION_SCHEMAS);
     expect(doc.operations.map((entry) => entry.op)).toEqual([...COMPUTER_COMMAND_OPS]);
 
     const clickSchema = describeComputerSchema("click");
     expect(clickSchema.op).toBe("click");
     expect(clickSchema.kind).toBe("mutation");
-    expect(clickSchema.params.elementToken).toBeTruthy();
+    expect(clickSchema.params.elementToken).toContain("<snapshotId>:<index>");
+
+    // Regression: zero stale CLI flags in native runtime hints across all 3 platforms
+    for (const asset of ["macos/main.swift", "windows/runtime.ps1", "linux/runtime.py"]) {
+      const src = readFileSync(resolveNativeAssetPath(asset), "utf8");
+      expect(src, asset).not.toContain("--restore-window");
+      expect(src, asset).not.toContain("--allow-system-shortcut");
+      expect(src, asset).toContain('restoreWindow');
+    }
 
     expect(() => describeComputerSchema("bogusOp")).toThrow(ComputerError);
     try {

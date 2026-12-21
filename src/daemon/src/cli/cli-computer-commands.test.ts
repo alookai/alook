@@ -54,6 +54,7 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     expect(help.stdout).toContain("schema");
     expect(help.stdout).toContain("exec");
     expect(help.stdout).toContain("alook computer schema click");
+    expect(help.stdout).toContain("Standalone CLI exits after each call");
 
     const fullSchema = await runCli(["computer", "schema"]);
     expect(fullSchema.json?.success).toMatchObject({
@@ -296,14 +297,14 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     ]);
     expect(click.json?.success).toMatchObject({ action: "click", effect: "confirmed" });
 
-    // Stale token error propagates exact error message, code, hint, and details through proxy envelope!
+    // Stale token error propagates exact error message, window_stale code, hint, and details through proxy envelope!
     const stale = await runCli([
       "computer", "exec", "click", "--json",
-      JSON.stringify({ app: "Notes", elementToken: "s999:2" }),
+      JSON.stringify({ app: "Notes", elementToken: "999:2" }),
     ]);
     expect(stale.json).toMatchObject({
       error: expect.stringContaining('Snapshot "999" is stale'),
-      code: "element_not_found",
+      code: "window_stale",
       hint: expect.any(String),
       details: { latestSnapshotId: expect.any(String) },
     });

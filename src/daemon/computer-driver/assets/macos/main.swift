@@ -95,13 +95,27 @@ private func axBool(_ el: AXUIElement, _ attr: String) -> Bool? { asBool(axAttr(
 private let nodeBatchAttrs: CFArray = [
   kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
   kAXPlaceholderValueAttribute, kAXValueAttribute, kAXEnabledAttribute,
-  kAXFocusedAttribute, kAXChildrenAttribute,
+  kAXFocusedAttribute, kAXChildrenAttribute, kAXIdentifierAttribute,
 ] as [CFString] as CFArray
+
+private let passthroughContainerRoles: Set<String> = [
+  "AXGroup", "AXGenericElement", "AXUnknown", "AXScrollArea",
+  "AXSplitGroup", "AXLayoutArea", "AXList", "AXSection",
+]
+private let interactiveAxActions: Set<String> = [
+  kAXPressAction, kAXConfirmAction, kAXIncrementAction, kAXDecrementAction,
+]
+
+private func hasInteractiveAction(_ el: AXUIElement) -> Bool {
+  var names: CFArray?
+  guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return false }
+  return list.contains { interactiveAxActions.contains($0) }
+}
 
 private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
   var values: CFArray?
   guard AXUIElementCopyMultipleAttributeValues(el, nodeBatchAttrs, [], &values) == .success,
-        let arr = values as? [AnyObject] else { return Array(repeating: nil, count: 9) }
+        let arr = values as? [AnyObject] else { return Array(repeating: nil, count: 10) }
   return arr.map { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetType($0 as! AXValue) == .axError ? nil : $0 }
 }
 
@@ -161,14 +175,40 @@ private func appInfoDict(_ app: NSRunningApplication) -> [String: Any] {
   return dict
 }
 
+private func freshRunningApps() -> [NSRunningApplication] {
+  var ordered: [NSRunningApplication] = []
+  var seenPids = Set<pid_t>()
+  for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+    if seenPids.insert(app.processIdentifier).inserted { ordered.append(app) }
+  }
+  if let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+    for item in list {
+      if let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+         !seenPids.contains(pid),
+         let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
+        seenPids.insert(pid)
+        ordered.append(app)
+      }
+    }
+  }
+  return ordered
+}
+
 private func resolveRunningApp(_ selector: String) throws -> NSRunningApplication {
   try assertAppAllowed(name: selector, bundleId: selector)
   let needle = selector.trimmingCharacters(in: .whitespacesAndNewlines)
   let lower = needle.lowercased()
-  let apps = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }
   let pidTarget = lower.hasPrefix("pid:") ? Int32(lower.dropFirst(4)) : Int32(needle)
-  let match: NSRunningApplication? = pidTarget.flatMap { pid in apps.first { $0.processIdentifier == pid } }
-    ?? apps.first { $0.bundleIdentifier?.lowercased() == lower || $0.localizedName?.lowercased() == lower }
+  if let pid = pidTarget, let byPid = NSRunningApplication(processIdentifier: pid), !byPid.isTerminated {
+    try assertAppAllowed(name: byPid.localizedName, bundleId: byPid.bundleIdentifier)
+    return byPid
+  }
+  if let byBid = NSRunningApplication.runningApplications(withBundleIdentifier: needle).first(where: { !$0.isTerminated }) {
+    try assertAppAllowed(name: byBid.localizedName, bundleId: byBid.bundleIdentifier)
+    return byBid
+  }
+  let apps = freshRunningApps()
+  let match: NSRunningApplication? = apps.first { $0.bundleIdentifier?.lowercased() == lower || $0.localizedName?.lowercased() == lower }
     ?? apps.first { ($0.localizedName?.lowercased().contains(lower) ?? false) || ($0.bundleIdentifier?.lowercased().contains(lower) ?? false) }
   guard let found = match else { throw HelperError("app_not_found", "Application \"\(selector)\" is not running.") }
   try assertAppAllowed(name: found.localizedName, bundleId: found.bundleIdentifier)
@@ -359,33 +399,48 @@ private func observeWindow(
   var truncated = false
   var nextIndex = 0
 
-  func walk(_ el: AXUIElement, depth: Int) {
+  func walk(_ el: AXUIElement, depth: Int, traversalDepth: Int) {
     if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; return }
-    if depth > HelperState.maxDepth { return }
-    let idx = nextIndex; nextIndex += 1; elMap[idx] = el
+    if traversalDepth > HelperState.maxDepth { return }
     let b = axCopyBatch(el)
     let rawRole = asString(b[0]) ?? "AXUnknown"
+    let subrole = asString(b[1]) ?? ""
     let shortRole = rawRole.hasPrefix("AX") ? String(rawRole.dropFirst(2)) : rawRole
     let title = asString(b[2]) ?? ""; let desc = asString(b[3]) ?? ""; let placeholder = asString(b[4]) ?? ""
     let cleanLabel = sanitizeText(!title.isEmpty ? title : (!desc.isEmpty ? desc : placeholder))
-    let cleanVal = isSecureRole(rawRole, asString(b[1]) ?? "") ? "[REDACTED]" : sanitizeText(asString(b[5]) ?? "")
+    let cleanVal = isSecureRole(rawRole, subrole) ? "[REDACTED]" : sanitizeText(asString(b[5]) ?? "")
+    let cleanId = sanitizeText(asString(b[9]) ?? "")
+    let focused = asBool(b[7]) == true
+    let children = b[8] as? [AXUIElement]
 
+    if traversalDepth > 0 && passthroughContainerRoles.contains(rawRole)
+      && cleanLabel.isEmpty && cleanVal.isEmpty && cleanId.isEmpty && !focused && !hasInteractiveAction(el) {
+      if let children {
+        for child in children {
+          if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
+          walk(child, depth: depth, traversalDepth: traversalDepth + 1)
+        }
+      }
+      return
+    }
+
+    let idx = nextIndex; nextIndex += 1; elMap[idx] = el
     var parts = ["\(String(repeating: "\t", count: depth))\(idx) \(shortRole)"]
     if !cleanLabel.isEmpty { parts.append(quote(cleanLabel)) }
     if !cleanVal.isEmpty && cleanVal != cleanLabel { parts.append("value=\(quote(cleanVal))") }
     if asBool(b[6]) == false { parts.append("[disabled]") }
-    if asBool(b[7]) == true && depth > 0 { parts.append("[focused]") }
+    if focused && depth > 0 { parts.append("[focused]") }
     lines.append(parts.joined(separator: " "))
 
-    if let children = b[8] as? [AXUIElement] {
+    if let children {
       for child in children {
         if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
-        walk(child, depth: depth + 1)
+        walk(child, depth: depth + 1, traversalDepth: traversalDepth + 1)
       }
     }
   }
 
-  walk(rootEl, depth: 0)
+  walk(rootEl, depth: 0, traversalDepth: 0)
   if subtreeIndex == nil { state.storeElements(windowKey: windowKey, map: elMap) }
   let snapId = state.nextSnapshotId()
   var result: [String: Any] = ["id": snapId, "app": appInfoDict(app), "window": win.info, "treeText": lines.joined(separator: "\n"), "elementCount": nextIndex]
@@ -420,7 +475,7 @@ private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, 
   if isTargetWindowFocused(app, win: win) { return }
   guard restoreWindow else {
     throw HelperError("background_unavailable", "Target window in \"\(app.localizedName ?? "app")\" is not focused for synthetic input.",
-                      hint: "Pass --restore-window to bring the target window forward for synthetic pointer/keyboard input.")
+                      hint: "Pass \"restoreWindow\": true to bring the target window forward for synthetic pointer/keyboard input.")
   }
   if axBool(win.axWindow, kAXMinimizedAttribute) == true {
     _ = AXUIElementSetAttributeValue(win.axWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -556,12 +611,14 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
     try postMouseClick(at: pt, button: button, clicks: clicks)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
+    evidence = "cgevent:click(\(button)x\(clicks))"
   }
   func fgType(_ text: String, focusEl: AXUIElement? = nil) throws {
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
     if let el = focusEl, let rect = axBounds(el) { try postMouseClick(at: CGPoint(x: rect.midX, y: rect.midY), button: "left", clicks: 1) }
     try postUnicodeText(text)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"; committed = "unproven"
+    evidence = "cgevent:typeText"
   }
 
   switch kind {
@@ -577,8 +634,8 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
           if isToggle {
             let afterVal = axString(el, kAXValueAttribute) ?? ""
             effect = beforeVal != afterVal ? "confirmed" : "suspected_noop"
-            evidence = "value: \(beforeVal) -> \(afterVal)"; verified = beforeVal != afterVal
-          } else { verified = true }
+            evidence = "ax:AXPress value: \(beforeVal) -> \(afterVal)"; verified = beforeVal != afterVal
+          } else { evidence = "ax:AXPress"; verified = true }
           break
         }
       }
@@ -666,7 +723,7 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
   }
   try assertAppAllowed(name: appName, bundleId: appName)
   var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
-    ?? NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
+    ?? freshRunningApps().first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
   if appURL == nil {
     let candidate = appName.hasSuffix(".app") ? appName : "\(appName).app"
     for dir in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
@@ -675,15 +732,68 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
     }
   }
   guard let targetURL = appURL else { throw HelperError("app_not_found", "Could not locate application \"\(appName)\".") }
-  try assertAppAllowed(name: targetURL.deletingPathExtension().lastPathComponent, bundleId: Bundle(url: targetURL)?.bundleIdentifier)
+  let expectedName = targetURL.deletingPathExtension().lastPathComponent
+  let expectedBundleId = Bundle(url: targetURL)?.bundleIdentifier
+  try assertAppAllowed(name: expectedName, bundleId: expectedBundleId)
 
-  let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = (params["activate"] as? Bool) ?? false
-  var launched: NSRunningApplication?; var openErr: Error?
-  let sema = DispatchSemaphore(value: 0)
-  NSWorkspace.shared.openApplication(at: targetURL, configuration: cfg) { app, err in launched = app; openErr = err; sema.signal() }
-  if sema.wait(timeout: .now() + 15.0) == .timedOut { throw HelperError("action_timeout", "Timed out launching \"\(appName)\".") }
-  if let err = openErr { throw HelperError("app_not_found", "Failed to launch \"\(appName)\": \(err.localizedDescription)") }
-  guard let resultApp = launched else { throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.") }
+  let activate = (params["activate"] as? Bool) ?? false
+  let findRunning: () -> NSRunningApplication? = {
+    if let bid = expectedBundleId,
+       let live = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated }) {
+      return live
+    }
+    let apps = freshRunningApps()
+    if let byUrl = apps.first(where: { $0.bundleURL?.standardizedFileURL == targetURL.standardizedFileURL }) { return byUrl }
+    return apps.first { $0.localizedName?.lowercased() == expectedName.lowercased() || $0.localizedName?.lowercased() == appName.lowercased() }
+  }
+  let hasAXWindow: (NSRunningApplication) -> Bool = { running in
+    guard AXIsProcessTrusted() else { return true }
+    let appEl = AXUIElementCreateApplication(running.processIdentifier)
+    AXUIElementSetMessagingTimeout(appEl, 0.5)
+    AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    return ((axAttr(appEl, kAXWindowsAttribute) as? [AXUIElement])?.isEmpty == false)
+  }
+
+  var launched: NSRunningApplication?
+  var usedOpenBg = false
+  if !activate {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    proc.arguments = ["-g", "-a", targetURL.path]
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    if (try? proc.run()) != nil {
+      let openDeadline = ProcessInfo.processInfo.systemUptime + 5.0
+      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline {
+        usleep(50_000)
+      }
+      if proc.isRunning {
+        proc.terminate()
+      } else {
+        usedOpenBg = proc.terminationStatus == 0
+      }
+    }
+  }
+
+  if !usedOpenBg {
+    let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = activate
+    var openErr: Error?
+    let sema = DispatchSemaphore(value: 0)
+    NSWorkspace.shared.openApplication(at: targetURL, configuration: cfg) { app, err in launched = app; openErr = err; sema.signal() }
+    if sema.wait(timeout: .now() + 15.0) == .timedOut { throw HelperError("action_timeout", "Timed out launching \"\(appName)\".") }
+    if let err = openErr { throw HelperError("app_not_found", "Failed to launch \"\(appName)\": \(err.localizedDescription)") }
+  }
+
+  let waitDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+  while ProcessInfo.processInfo.systemUptime < waitDeadline {
+    if launched == nil || launched?.isTerminated == true { launched = findRunning() }
+    if let running = launched, !running.isTerminated, hasAXWindow(running) { break }
+    usleep(100_000)
+  }
+  if launched == nil || launched?.isTerminated == true { launched = findRunning() }
+  guard let resultApp = launched, !resultApp.isTerminated else {
+    throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.")
+  }
   try assertAppAllowed(name: resultApp.localizedName, bundleId: resultApp.bundleIdentifier)
   return appInfoDict(resultApp)
 }
@@ -699,8 +809,8 @@ private func handleOp(_ op: String, params: [String: Any], state: HelperState) t
     return [axItem, scItem]
   case "listApps":
     let visiblePids = Set(queryCGWindows(onScreenOnly: true).map { $0.pid })
-    return NSWorkspace.shared.runningApplications
-      .filter { !$0.isTerminated && ($0.activationPolicy == .regular || ($0.activationPolicy == .accessory && visiblePids.contains($0.processIdentifier))) }
+    return freshRunningApps()
+      .filter { $0.activationPolicy == .regular || ($0.activationPolicy == .accessory && visiblePids.contains($0.processIdentifier)) }
       .map(appInfoDict)
   case "launchApp": return try launchApp(params)
   case "listWindows":

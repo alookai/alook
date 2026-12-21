@@ -85,6 +85,10 @@ function selectorKey(selector: AppSelector): string {
   return `${appKey}|default`;
 }
 
+function matchesSnapshotId(candidate: string, expected: string): boolean {
+  return candidate === expected || (candidate.length > 1 && candidate.startsWith("s") && candidate.slice(1) === expected);
+}
+
 function resolveElementTarget(input: ElementTargetParams): ResolvedElementTarget {
   let elementIndex = input.elementIndex;
   let snapshotId = input.snapshotId?.trim() || undefined;
@@ -93,20 +97,24 @@ function resolveElementTarget(input: ElementTargetParams): ResolvedElementTarget
 
   if (input.elementToken !== undefined) {
     const parsed = parseElementToken(input.elementToken);
-    assertArg(parsed !== null, `Invalid elementToken "${input.elementToken}".`, 'Expected format "s<snapshotId>:<elementIndex>".');
+    assertArg(parsed !== null, `Invalid elementToken "${input.elementToken}".`, 'Expected format "<snapshotId>:<elementIndex>".');
     assertArg(elementIndex === undefined || elementIndex === parsed.elementIndex, `elementIndex (${elementIndex}) conflicts with elementToken index (${parsed.elementIndex}).`);
-    assertArg(snapshotId === undefined || snapshotId === parsed.snapshotId, `snapshotId ("${snapshotId}") conflicts with elementToken snapshot ("${parsed.snapshotId}").`);
+    assertArg(
+      snapshotId === undefined || matchesSnapshotId(parsed.snapshotId, snapshotId),
+      `snapshotId ("${snapshotId}") conflicts with elementToken snapshot ("${parsed.snapshotId}").`,
+    );
     elementIndex = parsed.elementIndex;
-    snapshotId = parsed.snapshotId;
+    snapshotId = snapshotId ?? parsed.snapshotId;
   }
   return omitUndefined({ elementIndex, snapshotId });
 }
 
 function matchesWaitPredicates(snapshot: ComputerSnapshot, params: WaitParams): boolean {
+  const text = snapshot.treeText ?? snapshot.treeDiff ?? "";
   if (params.windowTitle !== undefined && !snapshot.window.title.toLowerCase().includes(params.windowTitle.toLowerCase())) return false;
-  if (params.text !== undefined && !snapshot.treeText.toLowerCase().includes(params.text.toLowerCase())) return false;
+  if (params.text !== undefined && !text.toLowerCase().includes(params.text.toLowerCase())) return false;
   if (params.enabled !== undefined) {
-    const lines = parseTreeLines(snapshot.treeText);
+    const lines = parseTreeLines(text);
     if (typeof params.enabled === "number") {
       const target = lines.find((line) => line.index === params.enabled);
       if (!target || target.disabled) return false;
@@ -162,9 +170,9 @@ export function createComputerDriverWithProvider(
     const windowKey = windowKeyBySelector.get(selectorKey(selector));
     if (snapshotId !== undefined) {
       const latestId = windowKey !== undefined ? baselines.getLatestSnapshotId(windowKey) : undefined;
-      if (latestId !== snapshotId) {
+      if (latestId === undefined || !matchesSnapshotId(snapshotId, latestId)) {
         throw new ComputerError(
-          "element_not_found",
+          "window_stale",
           `Snapshot "${snapshotId}" is stale or unknown for "${selector.app}"${latestId ? ` (latest is "${latestId}")` : ""}.`,
           "Re-observe the window to obtain a fresh snapshotId or elementToken before acting.",
           latestId ? { latestSnapshotId: latestId } : undefined,
@@ -200,9 +208,10 @@ export function createComputerDriverWithProvider(
       ? { ...snapshot, screenshot: { ...snapshot.screenshot!, captureId: snapshot.id } }
       : snapshot;
 
+    const rawTreeText = normalized.treeText ?? "";
     let diff: string | undefined;
     if (!opts.displayOnly && opts.subtreeIndex === undefined) {
-      diff = baselines.update(windowKey, normalized.treeText, {
+      diff = baselines.update(windowKey, rawTreeText, {
         fullTree: opts.fullTree === true || hasFilter,
         snapshotId: normalized.id,
         captureId,
@@ -217,12 +226,15 @@ export function createComputerDriverWithProvider(
       }
     }
 
-    const { treeDiff: _ignored, ...rest } = normalized;
+    const { treeDiff: _ignored, treeText: _rawTree, ...restWithoutTree } = normalized;
     if (Boolean(opts.query?.trim()) || opts.maxElements !== undefined) {
-      const filtered = filterTreeText(normalized.treeText, { query: opts.query, maxElements: opts.maxElements });
-      return { ...rest, treeText: filtered.treeText, elementCount: filtered.elementCount, truncated: normalized.truncated === true || filtered.truncated };
+      const filtered = filterTreeText(rawTreeText, { query: opts.query, maxElements: opts.maxElements });
+      return { ...restWithoutTree, treeText: filtered.treeText, elementCount: filtered.elementCount, truncated: normalized.truncated === true || filtered.truncated };
     }
-    return diff !== undefined ? { ...rest, treeDiff: diff } : rest;
+    if (diff !== undefined && opts.fullTree !== true) {
+      return { ...restWithoutTree, treeDiff: diff };
+    }
+    return { ...restWithoutTree, treeText: rawTreeText };
   };
 
   const runAction = <K extends ComputerActionKind>(

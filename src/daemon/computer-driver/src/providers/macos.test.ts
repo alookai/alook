@@ -260,7 +260,7 @@ describe("macOS provider helper resolution & protocol", () => {
                 ok: false,
                 code: "background_unavailable",
                 error: "Window not focused.",
-                hint: "Pass --restore-window.",
+                hint: 'Pass "restoreWindow": true.',
                 details: { active: false },
               } as never;
             }
@@ -279,7 +279,7 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(perms).toHaveLength(1);
     await expect(provider.action("click", { app: "Notes", x: 1, y: 2 })).rejects.toMatchObject({
       code: "background_unavailable",
-      hint: "Pass --restore-window.",
+      hint: 'Pass "restoreWindow": true.',
       details: { active: false },
     });
     await expect(provider.launchApp({ app: "Notes" })).rejects.toMatchObject({
@@ -294,10 +294,22 @@ describe("macOS provider helper resolution & protocol", () => {
     await provider.dispose();
   });
 
-  it("enables AXManualAccessibility (and not AXEnhancedUserInterface) in main.swift for Chromium/Electron apps", () => {
+  it("enables AXManualAccessibility, background /usr/bin/open -g launch, wrapper pruning, click evidence, and JSON hints in main.swift", () => {
     const source = readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8");
     expect(source).toContain('AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)');
     expect(source).not.toContain("AXEnhancedUserInterface");
+    expect(source).toContain('"/usr/bin/open"');
+    expect(source).toContain('proc.arguments = ["-g", "-a", targetURL.path]');
+    expect(source).not.toContain('["-g", "-a", appName]');
+    expect(source).not.toContain('["-g", "-b", appName]');
+    expect(source).toContain("proc.terminate()");
+    expect(source).not.toContain("proc.waitUntilExit()");
+    expect(source).toContain("seenPids");
+    expect(source).toContain("passthroughContainerRoles");
+    expect(source).toContain('evidence = "ax:AXPress"');
+    expect(source).toContain('evidence = "cgevent:click(');
+    expect(source).toContain('\\"restoreWindow\\": true');
+    expect(source).not.toContain("--restore-window");
   });
 });
 
@@ -358,6 +370,29 @@ describe("macOS live Swift helper integration", () => {
       if (axGranted) {
         const windows = await provider.listWindows({ app: targetApp });
         expect(Array.isArray(windows)).toBe(true);
+
+        // Background launchApp({ activate: false }) creates an immediately observable window without stealing focus
+        const frontBefore = apps.find((a) => a.active)?.bundleId;
+        const calcWasRunning = apps.some((a) => a.bundleId === "com.apple.calculator");
+        try {
+          const launched = await provider.launchApp({ app: "Calculator", activate: false });
+          expect(launched.pid).toBeGreaterThan(1);
+          const calcSnap = await provider.getAppState({ app: "Calculator", noScreenshot: true });
+          expect(calcSnap.elementCount).toBeGreaterThan(0);
+          expect(calcSnap.treeText).toBeTruthy();
+          if (frontBefore && frontBefore !== "com.apple.calculator") {
+            const appsAfter = await provider.listApps();
+            expect(appsAfter.find((a) => a.active)?.bundleId).toBe(frontBefore);
+          }
+        } finally {
+          if (!calcWasRunning) {
+            try {
+              execFileSync("osascript", ["-e", 'tell application "Calculator" to quit'], { stdio: "ignore", timeout: 5_000 });
+            } catch {
+              // Best-effort cleanup
+            }
+          }
+        }
       } else {
         await expect(provider.listWindows({ app: targetApp })).rejects.toMatchObject({
           code: "permission_denied",

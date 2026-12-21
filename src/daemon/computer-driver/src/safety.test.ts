@@ -139,6 +139,8 @@ describe("safety guards", () => {
       } catch (err) {
         expect(err).toBeInstanceOf(ComputerError);
         expect((err as ComputerError).code).toBe("system_shortcut_blocked");
+        expect((err as ComputerError).hint).toContain('"allowSystemShortcut": true');
+        expect((err as ComputerError).hint).not.toContain("--allow-system-shortcut");
       }
     });
 

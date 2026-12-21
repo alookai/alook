@@ -477,7 +477,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
         return None, sec_err
     already_focused = bool(win_meta.get("focused"))
     if not already_focused and not params.get("restoreWindow"):
-        return None, fail("window_not_focused", f"Synthetic {kind} on X11 requires focusing the target window.", "Pass restoreWindow: true.")
+        return None, fail("window_not_focused", f"Synthetic {kind} on X11 requires focusing the target window.", 'Pass "restoreWindow": true.')
     xdotool = shutil.which("xdotool")
     if not xdotool:
         return None, fail("helper_unavailable", "xdotool is required for X11 synthetic input.", "Install xdotool.")
