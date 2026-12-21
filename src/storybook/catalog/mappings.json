@@ -2822,6 +2822,24 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/list/message-timeline-rail.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-timeline-navigation--desktop-channel",
+        "region": "Desktop channel timeline navigation rail with hover preview card and participant stack"
+      },
+      {
+        "story": "web-business-timeline-navigation--desktop-channel-dark",
+        "region": "Desktop dark channel timeline navigation rail and Technostalgia hover preview card"
+      },
+      {
+        "story": "web-business-timeline-navigation--split-and-narrow",
+        "region": "Split-pane width threshold check (620px active vs 460px auto-hidden)"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-overlay-host.tsx": {
     "kind": "composition",
     "examples": [

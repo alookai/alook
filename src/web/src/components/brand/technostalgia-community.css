@@ -2657,3 +2657,49 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
     transition: none !important;
   }
 }
+
+/* Timeline Navigation: Technostalgia tick contrast, press suppression, and raised preview card */
+.alook-tn button[data-slot="timeline-tick"] {
+  transition: none;
+}
+
+.alook-tn button[data-slot="timeline-tick"]:active {
+  transform: none;
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .timeline-tick-bar {
+  opacity: 0.26;
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .timeline-tick-btn[data-active="true"] .timeline-tick-bar {
+  opacity: 0.6;
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-bar {
+  opacity: 0.48;
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-btn[data-highlighted="true"] .timeline-tick-bar {
+  opacity: 1;
+}
+
+.alook-tn [data-slot="timeline-preview-card"] {
+  border: var(--tn-stroke) solid var(--tn-line);
+  border-radius: 14px;
+  background-color: var(--tn-surface);
+  color: var(--tn-text);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 75%),
+    0 12px 28px -10px rgb(60 45 20 / 26%),
+    0 2px 8px -2px rgb(60 45 20 / 12%);
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="timeline-preview-card"] {
+  border-color: rgb(255 255 255 / 12%);
+  background-color: var(--tn-surface);
+  color: var(--tn-text);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 8%),
+    0 0 0 1px rgb(91 124 255 / 16%),
+    0 16px 34px -10px rgb(0 0 0 / 82%);
+}

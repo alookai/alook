@@ -4473,6 +4473,30 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/list/message-timeline-rail.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageTimelineRail",
+        "TimelineParticipantAvatar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-timeline-navigation--desktop-channel",
+          "region": "Desktop channel timeline navigation rail with hover preview card and participant stack"
+        },
+        {
+          "story": "web-business-timeline-navigation--desktop-channel-dark",
+          "region": "Desktop dark channel timeline navigation rail and Technostalgia hover preview card"
+        },
+        {
+          "story": "web-business-timeline-navigation--split-and-narrow",
+          "region": "Split-pane width threshold check (620px active vs 460px auto-hidden)"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/messages/list/virtual-cursor-list.tsx",
       "application": "Web",
       "candidates": [
@@ -14036,6 +14060,24 @@
       "title": "Web/Business/Threads and panels",
       "name": "Post Tags",
       "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--desktop-channel",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Desktop Channel",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--desktop-channel-dark",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Desktop Channel Dark",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-timeline-navigation--split-and-narrow",
+      "title": "Web/Business/Timeline navigation",
+      "name": "Split And Narrow",
+      "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",
