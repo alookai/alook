@@ -1,7 +1,5 @@
 param([switch]$Serve)
 $ErrorActionPreference = "Stop"
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $csharpSource = @'
 using System;
@@ -23,17 +21,27 @@ public static class AlookWinComputerHelper {
   private const int DEFAULT_MAX_ELEMENTS = 400;
   private const int DEFAULT_MAX_EDGE = 1280;
   private const int MAX_CACHED_WINDOWS = 32;
-  private static readonly string[] SECURITY_PROCS = new string[] {
-    "credentialuibroker", "consent", "consentui", "logonui"
+  private const long WALK_DEADLINE_MS = 8000;
+
+  private static readonly HashSet<string> SECURITY_PROCS = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+    "credentialuibroker", "consent", "consentui", "logonui", "lsass"
+  };
+  private static readonly string[] BLOCKED_APP_TOKENS = new string[] {
+    "1password", "bitwarden", "dashlane", "lastpass", "nordpass", "protonpass",
+    "keepass", "enpass", "keeper", "strongbox", "roboform"
   };
   private static readonly Dictionary<string, ushort> VK_MAP = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase) {
-    { "ctrl", 0x11 }, { "control", 0x11 }, { "alt", 0x12 }, { "option", 0x12 }, { "opt", 0x12 },
+    { "ctrl", 0x11 }, { "control", 0x11 }, { "cmdorctrl", 0x11 }, { "alt", 0x12 }, { "option", 0x12 }, { "opt", 0x12 },
     { "shift", 0x10 }, { "meta", 0x5B }, { "win", 0x5B }, { "windows", 0x5B }, { "cmd", 0x5B }, { "command", 0x5B }, { "super", 0x5B },
     { "enter", 0x0D }, { "return", 0x0D }, { "tab", 0x09 }, { "esc", 0x1B }, { "escape", 0x1B },
-    { "space", 0x20 }, { "spacebar", 0x20 }, { "backspace", 0x08 }, { "bs", 0x08 }, { "del", 0x2E }, { "delete", 0x2E },
+    { "space", 0x20 }, { "spacebar", 0x20 }, { "backspace", 0x08 }, { "bs", 0x08 },
+    { "del", 0x2E }, { "delete", 0x2E }, { "forwarddelete", 0x2E }, { "insert", 0x2D }, { "ins", 0x2D },
     { "up", 0x26 }, { "down", 0x28 }, { "left", 0x25 }, { "right", 0x27 },
-    { "home", 0x24 }, { "end", 0x23 }, { "pageup", 0x21 }, { "pagedown", 0x22 }
+    { "home", 0x24 }, { "end", 0x23 }, { "pageup", 0x21 }, { "pagedown", 0x22 },
+    { "-", 0xBD }, { "=", 0xBB }, { "[", 0xDB }, { "]", 0xDD }, { "\\", 0xDC },
+    { ";", 0xBA }, { "'", 0xDE }, { ",", 0xBC }, { ".", 0xBE }, { "/", 0xBF }, { "`", 0xC0 }
   };
+
   private static long _snapshotSeq = 0;
   private static readonly Dictionary<string, List<AutomationElement>> _elements =
     new Dictionary<string, List<AutomationElement>>(StringComparer.OrdinalIgnoreCase);
@@ -41,9 +49,7 @@ public static class AlookWinComputerHelper {
 
   static AlookWinComputerHelper() {
     try {
-      if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
-        SetProcessDPIAware();
-      }
+      if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();
     } catch {
       try { SetProcessDPIAware(); } catch { }
     }
@@ -73,14 +79,13 @@ public static class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
   [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
-  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
   [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
-  [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+  [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr hWnd);
   [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
   [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
@@ -88,6 +93,7 @@ public static class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern int GetSystemMetrics(int idx);
   [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
   [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
+  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 
   private static string Str(Hashtable p, string key, string fallback) {
     return (p != null && p[key] != null) ? p[key].ToString() : fallback;
@@ -105,33 +111,51 @@ public static class AlookWinComputerHelper {
     }
     return h;
   }
-  private static Hashtable Ok(object result) {
-    return Map("ok", true, "result", result);
-  }
+  private static Hashtable Ok(object result) { return Map("ok", true, "result", result); }
   private static Hashtable Fail(string code, string error, string hint) {
     return Map("ok", false, "code", code, "error", error, "hint", string.IsNullOrEmpty(hint) ? null : hint);
+  }
+  private static Hashtable UipiFail() {
+    return Fail("permission_denied", "Windows UIPI or input restriction blocked synthetic input.", "Target window may be elevated (Administrator).");
   }
   private static string DeliveryAfter(IntPtr fgBefore, IntPtr hWnd) {
     IntPtr fgAfter = GetForegroundWindow();
     return (fgAfter != fgBefore && fgAfter == hWnd) ? "foreground" : "background";
   }
+  private static string NormalizeProcName(string name) {
+    string s = (name ?? "").Trim();
+    if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s.Substring(0, s.Length - 4);
+    return s;
+  }
   private static bool IsSecurityProc(string name) {
+    return !string.IsNullOrEmpty(name) && SECURITY_PROCS.Contains(NormalizeProcName(name));
+  }
+  private static bool IsBlockedAppName(string name) {
     if (string.IsNullOrEmpty(name)) return false;
-    string low = name.ToLowerInvariant();
-    for (int i = 0; i < SECURITY_PROCS.Length; i++) {
-      if (low.Contains(SECURITY_PROCS[i])) return true;
+    string low = NormalizeProcName(name).ToLowerInvariant().Replace(" ", "");
+    for (int i = 0; i < BLOCKED_APP_TOKENS.Length; i++) {
+      if (low.Contains(BLOCKED_APP_TOKENS[i])) return true;
     }
     return false;
+  }
+  private static void AssertProcAllowed(string pname) {
+    if (IsSecurityProc(pname)) throw new InvalidOperationException("SECURITY_PROMPT:" + pname);
+    if (IsBlockedAppName(pname)) throw new InvalidOperationException("APP_BLOCKED:" + pname);
+  }
+  private static uint ForegroundPid(out IntPtr fg) {
+    fg = GetForegroundWindow();
+    uint pid = 0;
+    if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out pid);
+    return pid;
   }
   private static string ProcName(int pid) {
     try { using (Process p = Process.GetProcessById(pid)) return p.ProcessName ?? ""; }
     catch { return ""; }
   }
   private static void AssertNotSecurityForeground() {
-    IntPtr fg = GetForegroundWindow();
-    if (fg == IntPtr.Zero) return;
-    uint pid;
-    GetWindowThreadProcessId(fg, out pid);
+    IntPtr fg;
+    uint pid = ForegroundPid(out fg);
+    if (pid == 0) return;
     string pname = ProcName((int)pid);
     if (IsSecurityProc(pname)) throw new InvalidOperationException("SECURITY_PROMPT:" + pname);
   }
@@ -167,118 +191,88 @@ public static class AlookWinComputerHelper {
     );
   }
 
-  public static Hashtable Permissions() {
-    bool uiaOk = true;
-    string hint = null;
-    try { if (AutomationElement.RootElement == null) { uiaOk = false; hint = "UIA RootElement unavailable."; } }
-    catch (Exception ex) { uiaOk = false; hint = ex.Message; }
-    return Ok(new Hashtable[] {
-      Map("id", "accessibility", "granted", uiaOk, "status", uiaOk ? "granted" : "denied", "hint", hint),
-      Map("id", "screenshots", "granted", true, "status", "granted")
-    });
-  }
-
-  public static Hashtable ListApps() {
-    IntPtr fg = GetForegroundWindow();
-    uint fgPid = 0;
-    if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
-    Dictionary<int, Hashtable> apps = new Dictionary<int, Hashtable>();
-    foreach (IntPtr hWnd in VisibleWindows()) {
-      uint pid;
-      GetWindowThreadProcessId(hWnd, out pid);
-      int ipid = (int)pid;
-      if (ipid <= 0 || apps.ContainsKey(ipid)) continue;
-      string name = ProcName(ipid);
-      if (!string.IsNullOrEmpty(name)) {
-        apps[ipid] = Map("id", name.ToLowerInvariant() + ":" + ipid, "name", name, "pid", ipid, "active", pid == fgPid);
-      }
-    }
-    return Ok(new List<Hashtable>(apps.Values).ToArray());
-  }
-
-  public static Hashtable LaunchApp(Hashtable p) {
-    string appName = Str(p, "app", "");
-    bool activate = Bool(p, "activate", true);
-    if (IsSecurityProc(appName)) return Fail("security_prompt_blocked", "Refused to launch OS security prompt.", null);
-    ProcessStartInfo psi = new ProcessStartInfo(appName);
-    psi.UseShellExecute = true;
-    if (!activate) psi.WindowStyle = ProcessWindowStyle.Minimized;
-    Process proc = Process.Start(psi);
-    if (proc == null) return Fail("app_not_found", "Failed to launch: " + appName, null);
-    try { proc.WaitForInputIdle(3000); } catch { }
-    return Ok(Map("id", proc.ProcessName.ToLowerInvariant() + ":" + proc.Id, "name", proc.ProcessName, "pid", proc.Id, "active", activate));
-  }
-
   private static List<IntPtr> FindWindows(string selector, out int matchedPid, out string matchedName) {
     matchedPid = 0;
     matchedName = "";
     string needle = (selector ?? "").Trim().ToLowerInvariant();
+    if (needle.Length == 0) return new List<IntPtr>();
+    string needleProc = NormalizeProcName(needle);
     int numPid;
     bool isPid = int.TryParse(needle, out numPid);
-    List<IntPtr> hits = new List<IntPtr>();
-    foreach (IntPtr hWnd in VisibleWindows()) {
+    List<IntPtr> all = VisibleWindows();
+    int bestTier = 99;
+    foreach (IntPtr hWnd in all) {
       uint pid;
       GetWindowThreadProcessId(hWnd, out pid);
       string pname = ProcName((int)pid);
-      string title = TitleOf(hWnd);
-      bool match = (isPid && (int)pid == numPid) || pname.ToLowerInvariant() == needle
-        || pname.ToLowerInvariant().Contains(needle) || (!string.IsNullOrEmpty(title) && title.ToLowerInvariant().Contains(needle));
-      if (!match) continue;
-      if (IsSecurityProc(pname)) throw new InvalidOperationException("SECURITY_PROMPT:" + pname);
-      if (matchedPid == 0) { matchedPid = (int)pid; matchedName = pname; }
+      string pLow = NormalizeProcName(pname).ToLowerInvariant();
+      string tLow = TitleOf(hWnd).ToLowerInvariant();
+      int tier = 99;
+      if (isPid && (int)pid == numPid) tier = 1;
+      else if (pLow == needleProc) tier = 2;
+      else if (pLow.Length > 0 && pLow.Contains(needleProc)) tier = 3;
+      else if (tLow.Length > 0 && tLow.Contains(needle)) tier = 4;
+      if (tier < bestTier) {
+        bestTier = tier;
+        matchedPid = (int)pid;
+        matchedName = pname;
+      }
+    }
+    List<IntPtr> hits = new List<IntPtr>();
+    if (matchedPid == 0) return hits;
+    AssertProcAllowed(matchedName);
+    foreach (IntPtr hWnd in all) {
+      uint pid;
+      GetWindowThreadProcessId(hWnd, out pid);
       if ((int)pid == matchedPid) hits.Add(hWnd);
     }
     return hits;
   }
 
-  private static IntPtr PickWindow(List<IntPtr> wins, string windowId, int windowIndex, out int selectedIdx) {
-    selectedIdx = 0;
-    if (!string.IsNullOrEmpty(windowId)) {
-      for (int i = 0; i < wins.Count; i++) {
-        if (string.Equals("0x" + wins[i].ToInt64().ToString("x"), windowId, StringComparison.OrdinalIgnoreCase)
-          || wins[i].ToInt64().ToString() == windowId) { selectedIdx = i; return wins[i]; }
-      }
+  private static IntPtr ResolveTarget(Hashtable p, out int pid, out string appName, out int selIdx, out Hashtable err) {
+    err = null;
+    selIdx = 0;
+    string app = Str(p, "app", "");
+    List<IntPtr> wins = FindWindows(app, out pid, out appName);
+    if (wins.Count == 0) {
+      err = Fail("app_not_found", "Application not found: " + app, null);
       return IntPtr.Zero;
     }
-    if (windowIndex >= 0) {
-      if (windowIndex >= wins.Count) return IntPtr.Zero;
-      selectedIdx = windowIndex;
-      return wins[windowIndex];
+    string winId = Str(p, "windowId", null);
+    int winIdx = Int(p, "windowIndex", -1);
+    if (!string.IsNullOrEmpty(winId)) {
+      for (int i = 0; i < wins.Count; i++) {
+        if (string.Equals("0x" + wins[i].ToInt64().ToString("x"), winId, StringComparison.OrdinalIgnoreCase)
+          || wins[i].ToInt64().ToString() == winId) {
+          selIdx = i;
+          return wins[i];
+        }
+      }
+      err = Fail("window_not_found", "Window not found for " + appName, null);
+      return IntPtr.Zero;
+    }
+    if (winIdx >= 0) {
+      if (winIdx >= wins.Count) {
+        err = Fail("window_not_found", "Window index out of range for " + appName, null);
+        return IntPtr.Zero;
+      }
+      selIdx = winIdx;
+      return wins[winIdx];
     }
     return wins[0];
-  }
-
-  public static Hashtable ListWindows(Hashtable p) {
-    try {
-      string selector = Str(p, "app", "");
-      int pid; string name;
-      List<IntPtr> wins = FindWindows(selector, out pid, out name);
-      if (wins.Count == 0) return Fail("app_not_found", "Application not found: " + selector, null);
-      IntPtr fg = GetForegroundWindow();
-      Hashtable[] arr = new Hashtable[wins.Count];
-      for (int i = 0; i < wins.Count; i++) arr[i] = WindowInfo(wins[i], i, pid, fg);
-      return Ok(arr);
-    } catch (InvalidOperationException ex) {
-      if (ex.Message.StartsWith("SECURITY_PROMPT:")) return Fail("security_prompt_blocked", "Blocked security prompt: " + ex.Message.Substring(16), null);
-      throw;
-    }
   }
 
   private static CacheRequest MakeCacheRequest() {
     CacheRequest cr = new CacheRequest();
     cr.TreeScope = TreeScope.Element | TreeScope.Children;
     cr.AutomationElementMode = AutomationElementMode.Full;
-    AutomationProperty[] props = new AutomationProperty[] {
-      AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty,
-      AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty, AutomationElement.BoundingRectangleProperty,
-      AutomationElement.ProcessIdProperty, ValuePattern.ValueProperty, TogglePattern.ToggleStateProperty,
-      SelectionItemPattern.IsSelectedProperty, ExpandCollapsePattern.ExpandCollapseStateProperty
-    };
-    foreach (AutomationProperty prop in props) cr.Add(prop);
-    AutomationPattern[] pats = new AutomationPattern[] {
-      ValuePattern.Pattern, TogglePattern.Pattern, SelectionItemPattern.Pattern, ExpandCollapsePattern.Pattern
-    };
-    foreach (AutomationPattern pat in pats) cr.Add(pat);
+    cr.Add(AutomationElement.NameProperty);
+    cr.Add(AutomationElement.ControlTypeProperty);
+    cr.Add(AutomationElement.IsEnabledProperty);
+    cr.Add(AutomationElement.IsPasswordProperty);
+    cr.Add(AutomationElement.BoundingRectangleProperty);
+    cr.Add(ValuePattern.Pattern);
+    cr.Add(ValuePattern.ValueProperty);
     return cr;
   }
 
@@ -288,9 +282,9 @@ public static class AlookWinComputerHelper {
     return s.Length > 160 ? s.Substring(0, 160) : s;
   }
 
-  private static void Walk(AutomationElement el, int depth, int maxEl, CacheRequest cr, List<AutomationElement> list, List<string> lines, ref bool truncated) {
+  private static void Walk(AutomationElement el, int depth, int maxEl, CacheRequest cr, Stopwatch sw, List<AutomationElement> list, List<string> lines, ref bool truncated) {
     if (el == null || depth > MAX_DEPTH) return;
-    if (list.Count >= maxEl) { truncated = true; return; }
+    if (list.Count >= maxEl || sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; return; }
     int idx = list.Count;
     list.Add(el);
     string role = "Element", name = "", val = "";
@@ -305,7 +299,9 @@ public static class AlookWinComputerHelper {
       if (el.Cached.IsPassword) val = "[REDACTED]";
       else {
         object vpObj;
-        if (el.TryGetCachedPattern(ValuePattern.Pattern, out vpObj) && vpObj is ValuePattern) val = Clean(((ValuePattern)vpObj).Cached.Value);
+        if (el.TryGetCachedPattern(ValuePattern.Pattern, out vpObj) && vpObj is ValuePattern) {
+          val = Clean(((ValuePattern)vpObj).Cached.Value);
+        }
       }
     } catch { }
     StringBuilder sb = new StringBuilder();
@@ -318,31 +314,40 @@ public static class AlookWinComputerHelper {
       sb.Append(string.Format(" @({0},{1} {2}x{3})", (int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Width), (int)Math.Round(rect.Height)));
     }
     lines.Add(sb.ToString());
+    if (sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; return; }
     AutomationElementCollection kids = null;
-    try { kids = el.CachedChildren; } catch { }
-    if (kids == null || kids.Count == 0) {
+    try { kids = el.CachedChildren; } catch { kids = null; }
+    if (kids == null) {
       try { using (cr.Activate()) { kids = el.GetUpdatedCache(cr).CachedChildren; } } catch { kids = null; }
     }
-    if (kids == null) return;
+    if (kids == null || kids.Count == 0) return;
     for (int i = 0; i < kids.Count; i++) {
-      if (list.Count >= maxEl) { truncated = true; break; }
-      Walk(kids[i], depth + 1, maxEl, cr, list, lines, ref truncated);
+      if (list.Count >= maxEl || sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; break; }
+      Walk(kids[i], depth + 1, maxEl, cr, sw, list, lines, ref truncated);
     }
   }
 
   private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format) {
     string fmt = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase) ? "jpeg" : "png";
-    RECT r = BoundsOf(hWnd);
+    if (IsIconic(hWnd)) return Map("path", "", "format", fmt, "error", "Window is minimized.");
+    RECT r;
+    GetWindowRect(hWnd, out r);
     int w = Math.Max(1, r.Right - r.Left), h = Math.Max(1, r.Bottom - r.Top);
     try {
       using (Bitmap raw = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
         using (Graphics g = Graphics.FromImage(raw)) {
           IntPtr dst = g.GetHdc();
-          if (!PrintWindow(hWnd, dst, 2)) {
-            IntPtr src = GetDC(hWnd);
-            if (src != IntPtr.Zero) { BitBlt(dst, 0, 0, w, h, src, 0, 0, 0x00CC0020); ReleaseDC(hWnd, src); }
+          try {
+            if (!PrintWindow(hWnd, dst, 2)) {
+              IntPtr src = GetWindowDC(hWnd);
+              if (src != IntPtr.Zero) {
+                try { BitBlt(dst, 0, 0, w, h, src, 0, 0, 0x00CC0020); }
+                finally { ReleaseDC(hWnd, src); }
+              }
+            }
+          } finally {
+            g.ReleaseHdc(dst);
           }
-          g.ReleaseHdc(dst);
         }
         int edge = maxEdge > 0 ? maxEdge : DEFAULT_MAX_EDGE;
         double ratio = Math.Max(w, h) > edge ? (double)edge / Math.Max(w, h) : 1.0;
@@ -376,19 +381,19 @@ public static class AlookWinComputerHelper {
     }
   }
 
-  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt, out List<AutomationElement> list) {
-    list = new List<AutomationElement>();
+  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt) {
+    List<AutomationElement> list = new List<AutomationElement>();
     List<string> lines = new List<string>();
     bool truncated = false;
+    Stopwatch sw = Stopwatch.StartNew();
     CacheRequest cr = MakeCacheRequest();
     using (cr.Activate()) {
       AutomationElement root = AutomationElement.FromHandle(hWnd);
-      if (root != null) Walk(root.GetUpdatedCache(cr), 0, maxEl > 0 ? maxEl : DEFAULT_MAX_ELEMENTS, cr, list, lines, ref truncated);
+      if (root != null) Walk(root.GetUpdatedCache(cr), 0, maxEl > 0 ? maxEl : DEFAULT_MAX_ELEMENTS, cr, sw, list, lines, ref truncated);
     }
     CacheElements(pid + ":0x" + hWnd.ToInt64().ToString("x"), list);
-    IntPtr fg = GetForegroundWindow();
-    uint fgPid = 0;
-    if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+    IntPtr fg;
+    uint fgPid = ForegroundPid(out fg);
     string snapId = "win-" + Interlocked.Increment(ref _snapshotSeq);
     Hashtable shot = noShot ? null : CaptureShot(hWnd, maxEdge, fmt);
     if (shot != null) shot["captureId"] = snapId;
@@ -403,24 +408,6 @@ public static class AlookWinComputerHelper {
     );
   }
 
-  public static Hashtable GetAppState(Hashtable p) {
-    try {
-      AssertNotSecurityForeground();
-      string app = Str(p, "app", "");
-      int pid; string name;
-      List<IntPtr> wins = FindWindows(app, out pid, out name);
-      if (wins.Count == 0) return Fail("app_not_found", "Application not found: " + app, null);
-      int selIdx; IntPtr hWnd = PickWindow(wins, Str(p, "windowId", null), Int(p, "windowIndex", -1), out selIdx);
-      if (hWnd == IntPtr.Zero) return Fail("window_not_found", "Window not found for " + name, null);
-      bool noShot = Bool(p, "noScreenshot", false) || Bool(p, "textOnly", false);
-      List<AutomationElement> list;
-      return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png"), out list));
-    } catch (InvalidOperationException ex) {
-      if (ex.Message.StartsWith("SECURITY_PROMPT:")) return Fail("security_prompt_blocked", "Blocked security prompt: " + ex.Message.Substring(16), null);
-      throw;
-    }
-  }
-
   private static bool EnsureForeground(IntPtr hWnd, bool restore) {
     IntPtr fg = GetForegroundWindow();
     if (fg == hWnd) return true;
@@ -430,9 +417,7 @@ public static class AlookWinComputerHelper {
     uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
     bool attached = false;
     try {
-      if (fgTid != 0 && fgTid != curTid) {
-        attached = AttachThreadInput(curTid, fgTid, true);
-      }
+      if (fgTid != 0 && fgTid != curTid) attached = AttachThreadInput(curTid, fgTid, true);
       if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
       BringWindowToTop(hWnd);
       SetForegroundWindow(hWnd);
@@ -443,7 +428,7 @@ public static class AlookWinComputerHelper {
     return GetForegroundWindow() == hWnd;
   }
 
-  private static void SendClick(int x, int y, string btn, int clicks) {
+  private static bool SendClick(int x, int y, string btn, int clicks) {
     POINT saved;
     bool hasSaved = GetCursorPos(out saved);
     try {
@@ -463,16 +448,13 @@ public static class AlookWinComputerHelper {
         INPUT d = new INPUT(); d.type = 0; d.u.mi.dwFlags = down; seq.Add(d);
         INPUT u = new INPUT(); u.type = 0; u.u.mi.dwFlags = up; seq.Add(u);
       }
-      SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+      return SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT))) > 0;
     } finally {
-      if (hasSaved) {
-        Thread.Sleep(25);
-        SetCursorPos(saved.X, saved.Y);
-      }
+      if (hasSaved) { Thread.Sleep(25); SetCursorPos(saved.X, saved.Y); }
     }
   }
 
-  private static void SendWheel(int x, int y, string dir, int amount) {
+  private static bool SendWheel(int x, int y, string dir, int amount) {
     POINT saved;
     bool hasSaved = GetCursorPos(out saved);
     try {
@@ -482,32 +464,62 @@ public static class AlookWinComputerHelper {
       inp.type = 0;
       inp.u.mi.dwFlags = (dir == "left" || dir == "right") ? 0x01000u : 0x0800u;
       inp.u.mi.mouseData = unchecked((uint)((dir == "down" || dir == "left") ? -delta : delta));
-      SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
+      return SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT))) > 0;
     } finally {
-      if (hasSaved) {
-        Thread.Sleep(25);
-        SetCursorPos(saved.X, saved.Y);
-      }
+      if (hasSaved) { Thread.Sleep(25); SetCursorPos(saved.X, saved.Y); }
     }
   }
 
-  private static void SendText(string text) {
+  private static bool SendText(string text) {
     List<INPUT> seq = new List<INPUT>();
     for (int i = 0; i < text.Length; i++) {
-      INPUT d = new INPUT(); d.type = 1; d.u.ki.wScan = text[i]; d.u.ki.dwFlags = 0x0004; seq.Add(d);
-      INPUT u = new INPUT(); u.type = 1; u.u.ki.wScan = text[i]; u.u.ki.dwFlags = 0x0006; seq.Add(u);
+      char ch = text[i];
+      if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+      if (ch == '\r' || ch == '\n') {
+        INPUT rd = new INPUT(); rd.type = 1; rd.u.ki.wVk = 0x0D; seq.Add(rd);
+        INPUT ru = new INPUT(); ru.type = 1; ru.u.ki.wVk = 0x0D; ru.u.ki.dwFlags = 0x0002; seq.Add(ru);
+      } else {
+        INPUT d = new INPUT(); d.type = 1; d.u.ki.wScan = ch; d.u.ki.dwFlags = 0x0004; seq.Add(d);
+        INPUT u = new INPUT(); u.type = 1; u.u.ki.wScan = ch; u.u.ki.dwFlags = 0x0006; seq.Add(u);
+      }
     }
-    if (seq.Count > 0) SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+    return seq.Count == 0 || SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT))) > 0;
   }
 
-  private static bool SendKeys(string combo) {
-    string[] parts = combo.Split('+');
+  private static bool IsExtendedVk(ushort vk) {
+    return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C;
+  }
+
+  private static List<string> SplitCombo(string combo) {
+    string s = (combo ?? "").Trim();
+    if (s.Length == 0) return null;
+    if (s == "+") return new List<string> { "+" };
+    bool trailingPlus = s.EndsWith("++");
+    string head = trailingPlus ? s.Substring(0, s.Length - 2) : s;
+    List<string> parts = new List<string>();
+    if (head.Length > 0) {
+      string[] raw = head.Split('+');
+      for (int i = 0; i < raw.Length; i++) {
+        string tok = raw[i].Trim();
+        if (tok.Length == 0) return null;
+        parts.Add(tok);
+      }
+    }
+    if (trailingPlus) parts.Add("+");
+    return parts.Count > 0 ? parts : null;
+  }
+
+  private static int SendKeys(string combo) {
+    List<string> parts = SplitCombo(combo);
+    if (parts == null) return -1;
     List<ushort> vks = new List<ushort>();
-    for (int i = 0; i < parts.Length; i++) {
-      string t = parts[i].Trim();
+    bool needShiftForPlus = false;
+    for (int i = 0; i < parts.Count; i++) {
+      string t = parts[i];
       ushort vk = 0;
       int fn;
-      if (!VK_MAP.TryGetValue(t, out vk)) {
+      if (t == "+") { vk = 0xBB; needShiftForPlus = true; }
+      else if (!VK_MAP.TryGetValue(t, out vk)) {
         if (t.Length == 1) {
           char c = char.ToUpperInvariant(t[0]);
           if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) vk = (ushort)c;
@@ -515,14 +527,22 @@ public static class AlookWinComputerHelper {
           vk = (ushort)(0x6F + fn);
         }
       }
-      if (vk == 0) return false;
+      if (vk == 0) return -1;
       vks.Add(vk);
     }
+    if (needShiftForPlus && !vks.Contains(0x10)) vks.Insert(0, 0x10);
     List<INPUT> seq = new List<INPUT>();
-    for (int i = 0; i < vks.Count; i++) { INPUT d = new INPUT(); d.type = 1; d.u.ki.wVk = vks[i]; seq.Add(d); }
-    for (int i = vks.Count - 1; i >= 0; i--) { INPUT u = new INPUT(); u.type = 1; u.u.ki.wVk = vks[i]; u.u.ki.dwFlags = 0x0002; seq.Add(u); }
-    SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-    return true;
+    for (int i = 0; i < vks.Count; i++) {
+      INPUT d = new INPUT(); d.type = 1; d.u.ki.wVk = vks[i];
+      if (IsExtendedVk(vks[i])) d.u.ki.dwFlags = 0x0001;
+      seq.Add(d);
+    }
+    for (int i = vks.Count - 1; i >= 0; i--) {
+      INPUT u = new INPUT(); u.type = 1; u.u.ki.wVk = vks[i];
+      u.u.ki.dwFlags = IsExtendedVk(vks[i]) ? 0x0003u : 0x0002u;
+      seq.Add(u);
+    }
+    return SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT))) > 0 ? 1 : 0;
   }
 
   private static AutomationElement RequireElement(IntPtr hWnd, int winIdx, int pid, string appName, int idx, bool reqEnabled, out Hashtable err) {
@@ -530,140 +550,213 @@ public static class AlookWinComputerHelper {
     string key = pid + ":0x" + hWnd.ToInt64().ToString("x");
     List<AutomationElement> list;
     if (!_elements.TryGetValue(key, out list) || idx >= list.Count) {
-      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png", out list);
+      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png");
+      _elements.TryGetValue(key, out list);
     }
-    if (idx < 0 || idx >= list.Count) { err = Fail("element_not_found", "Element " + idx + " not found.", null); return null; }
+    if (list == null || idx < 0 || idx >= list.Count) { err = Fail("element_not_found", "Element " + idx + " not found.", null); return null; }
     if (reqEnabled && !list[idx].Current.IsEnabled) { err = Fail("element_not_enabled", "Element " + idx + " is disabled.", null); return null; }
     return list[idx];
   }
 
   private static string ApplyValuePattern(AutomationElement el, ValuePattern vp, string desired, out string effect, out string evidence) {
     vp.SetValue(desired);
-    bool isPwd = el.Current.IsPassword;
-    string rb = isPwd ? desired : (vp.Current.Value ?? "");
+    if (el.Current.IsPassword) {
+      effect = "unverifiable";
+      evidence = "ValuePattern:[REDACTED]";
+      return "unproven";
+    }
+    string rb = vp.Current.Value ?? "";
     string committed = rb == desired ? "committed" : "not_committed";
     effect = committed == "committed" ? "confirmed" : "suspected_noop";
-    evidence = isPwd ? "ValuePattern:[REDACTED]" : "ValuePattern:readback=" + (rb == desired);
+    evidence = "ValuePattern:readback=" + (rb == desired);
     return committed;
   }
 
-  public static Hashtable ExecuteAction(string kind, Hashtable p) {
-    try {
-      AssertNotSecurityForeground();
-      string app = Str(p, "app", "");
-      bool restore = Bool(p, "restoreWindow", false), noShot = Bool(p, "noScreenshot", false);
-      int elIdx = Int(p, "elementIndex", -1);
-      int pid; string appName;
-      List<IntPtr> wins = FindWindows(app, out pid, out appName);
-      if (wins.Count == 0) return Fail("app_not_found", "Application not found: " + app, null);
-      int selIdx; IntPtr hWnd = PickWindow(wins, Str(p, "windowId", null), Int(p, "windowIndex", -1), out selIdx);
-      if (hWnd == IntPtr.Zero) return Fail("window_not_found", "Window not found for " + appName, null);
+  private static Hashtable ExecuteAction(string kind, Hashtable p) {
+    AssertNotSecurityForeground();
+    int pid, selIdx;
+    string appName;
+    Hashtable err;
+    IntPtr hWnd = ResolveTarget(p, out pid, out appName, out selIdx, out err);
+    if (err != null) return err;
 
-      IntPtr fgBefore = GetForegroundWindow();
-      string effect = "confirmed", route = "accessibility", evidence = "", committed = null, delivery = "background";
-      bool isRight = string.Equals(Str(p, "button", "left"), "right", StringComparison.OrdinalIgnoreCase);
-      Hashtable elErr;
-      object pat;
+    bool restore = Bool(p, "restoreWindow", false), noShot = Bool(p, "noScreenshot", false);
+    int elIdx = Int(p, "elementIndex", -1);
+    IntPtr fgBefore = GetForegroundWindow();
+    string effect = "confirmed", route = "accessibility", evidence = "", committed = null, delivery = "background";
+    object pat;
 
-      if (kind == "click" && elIdx >= 0 && !isRight) {
-        AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out elErr);
-        if (elErr != null) return elErr;
-        if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pat)) {
-          ((InvokePattern)pat).Invoke(); evidence = "InvokePattern.Invoke";
-        } else if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pat)) {
-          TogglePattern tp = (TogglePattern)pat; ToggleState before = tp.Current.ToggleState; tp.Toggle();
-          effect = before != tp.Current.ToggleState ? "confirmed" : "suspected_noop";
-          evidence = "TogglePattern:" + before + "->" + tp.Current.ToggleState;
-        } else if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat)) {
-          SelectionItemPattern sp = (SelectionItemPattern)pat; sp.Select();
-          evidence = "SelectionItemPattern.Select:" + sp.Current.IsSelected;
-        } else if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pat)) {
-          ExpandCollapsePattern ep = (ExpandCollapsePattern)pat;
-          if (ep.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) ep.Expand(); else ep.Collapse();
-          evidence = "ExpandCollapsePattern:" + ep.Current.ExpandCollapseState;
-        } else {
-          if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element lacks a UIA invoke pattern and window is not focused.", "Pass restoreWindow: true for foreground click.");
-          Rect br = el.Current.BoundingRectangle;
-          SendClick((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), "left", Int(p, "clicks", 1));
-          route = "synthetic_events"; delivery = "foreground"; evidence = "SendInput:element_center";
-        }
-        if (route == "accessibility") delivery = DeliveryAfter(fgBefore, hWnd);
-      } else if (kind == "setValue") {
-        AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out elErr);
-        if (elErr != null) return elErr;
-        string desired = Str(p, "value", "");
-        if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pat)) {
-          ValuePattern vp = (ValuePattern)pat;
-          if (vp.Current.IsReadOnly) return Fail("value_not_settable", "Element value is read-only.", null);
-          committed = ApplyValuePattern(el, vp, desired, out effect, out evidence);
-        } else if (el.TryGetCurrentPattern(RangeValuePattern.Pattern, out pat)) {
-          double num; if (!double.TryParse(desired, out num)) return Fail("invalid_argument", "Range requires numeric value.", null);
-          RangeValuePattern rp = (RangeValuePattern)pat; rp.SetValue(num);
-          committed = Math.Abs(rp.Current.Value - num) < 0.001 ? "committed" : "not_committed";
-          effect = committed == "committed" ? "confirmed" : "suspected_noop";
-          evidence = "RangeValuePattern:" + rp.Current.Value;
-        } else return Fail("value_not_settable", "Element does not support ValuePattern or RangeValuePattern.", null);
-        delivery = DeliveryAfter(fgBefore, hWnd);
-      } else if (kind == "typeText" && elIdx >= 0) {
-        AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out elErr);
-        if (elErr != null) return elErr;
-        string text = Str(p, "text", "");
-        if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pat)) {
-          ValuePattern vp = (ValuePattern)pat;
-          if (vp.Current.IsReadOnly) return Fail("value_not_settable", "Element value is read-only.", null);
-          string target = (el.Current.IsPassword ? "" : (vp.Current.Value ?? "")) + text;
-          committed = ApplyValuePattern(el, vp, target, out effect, out evidence);
-          route = "accessibility"; delivery = DeliveryAfter(fgBefore, hWnd);
-        } else {
-          if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element lacks ValuePattern for background typing.", "Pass restoreWindow: true to focus and type.");
-          el.SetFocus(); SendText(text);
-          route = "synthetic_events"; delivery = "foreground"; committed = "unproven"; effect = "unverifiable"; evidence = "SendInput:unicode";
-        }
-      } else if (kind == "scroll" && elIdx >= 0) {
-        AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, false, out elErr);
-        if (elErr != null) return elErr;
-        string dir = Str(p, "direction", "down");
-        if (el.TryGetCurrentPattern(ScrollPattern.Pattern, out pat)) {
-          ScrollAmount ha = dir == "left" ? ScrollAmount.SmallDecrement : (dir == "right" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
-          ScrollAmount va = dir == "up" ? ScrollAmount.SmallDecrement : (dir == "down" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
-          ((ScrollPattern)pat).Scroll(ha, va);
-          route = "accessibility"; evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
-        } else {
-          if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass restoreWindow: true.");
-          Rect br = el.Current.BoundingRectangle;
-          SendWheel((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), dir, Int(p, "amount", 3));
-          route = "synthetic_events"; delivery = "foreground"; evidence = "SendInput:wheel:" + dir;
-        }
+    if (kind == "click" && elIdx >= 0) {
+      AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
+      if (err != null) return err;
+      string btn = Str(p, "button", "left");
+      int clicks = Int(p, "clicks", 1);
+      bool semanticOk = string.Equals(btn, "left", StringComparison.OrdinalIgnoreCase) && clicks == 1;
+      if (semanticOk && el.TryGetCurrentPattern(InvokePattern.Pattern, out pat)) {
+        ((InvokePattern)pat).Invoke(); evidence = "InvokePattern.Invoke";
+      } else if (semanticOk && el.TryGetCurrentPattern(TogglePattern.Pattern, out pat)) {
+        TogglePattern tp = (TogglePattern)pat; ToggleState before = tp.Current.ToggleState; tp.Toggle();
+        effect = before != tp.Current.ToggleState ? "confirmed" : "suspected_noop";
+        evidence = "TogglePattern:" + before + "->" + tp.Current.ToggleState;
+      } else if (semanticOk && el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat)) {
+        SelectionItemPattern sp = (SelectionItemPattern)pat; sp.Select();
+        evidence = "SelectionItemPattern.Select:" + sp.Current.IsSelected;
+      } else if (semanticOk && el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pat)) {
+        ExpandCollapsePattern ep = (ExpandCollapsePattern)pat;
+        if (ep.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) ep.Expand(); else ep.Collapse();
+        evidence = "ExpandCollapsePattern:" + ep.Current.ExpandCollapseState;
       } else {
-        if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Target window is not focused for synthetic input.", "Pass restoreWindow: true to restore and focus.");
-        route = "synthetic_events"; delivery = "foreground";
-        RECT wr = BoundsOf(hWnd);
-        int cx = Int(p, "x", wr.Left + (wr.Right - wr.Left) / 2), cy = Int(p, "y", wr.Top + (wr.Bottom - wr.Top) / 2);
-        if (kind == "click") {
-          string btn = Str(p, "button", "left");
-          SendClick(cx, cy, btn, Int(p, "clicks", 1));
-          evidence = "SendInput:click:" + btn;
-        } else if (kind == "typeText") {
-          SendText(Str(p, "text", "")); committed = "unproven"; effect = "unverifiable"; evidence = "SendInput:unicode";
-        } else if (kind == "pressKey" || kind == "hotkey") {
-          string key = Str(p, "key", "");
-          if (!SendKeys(key)) return Fail("invalid_argument", "Unsupported Windows key token: " + key, null);
-          effect = "unverifiable"; evidence = "SendInput:key:" + key;
-        } else if (kind == "scroll") {
-          string dir = Str(p, "direction", "down");
-          SendWheel(cx, cy, dir, Int(p, "amount", 3));
-          evidence = "SendInput:wheel:" + dir;
-        } else return Fail("action_not_supported", "Unsupported action: " + kind, null);
+        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element action requires foreground synthetic click.", "Pass restoreWindow: true for foreground click.");
+        Rect br = el.Current.BoundingRectangle;
+        if (!SendClick((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), btn, clicks)) return UipiFail();
+        route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:element_center:" + btn;
       }
+      if (route == "accessibility") delivery = DeliveryAfter(fgBefore, hWnd);
+    } else if (kind == "setValue") {
+      AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
+      if (err != null) return err;
+      string desired = Str(p, "value", "");
+      if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pat)) {
+        ValuePattern vp = (ValuePattern)pat;
+        if (vp.Current.IsReadOnly) return Fail("value_not_settable", "Element value is read-only.", null);
+        committed = ApplyValuePattern(el, vp, desired, out effect, out evidence);
+      } else if (el.TryGetCurrentPattern(RangeValuePattern.Pattern, out pat)) {
+        double num; if (!double.TryParse(desired, out num)) return Fail("invalid_argument", "Range requires numeric value.", null);
+        RangeValuePattern rp = (RangeValuePattern)pat; rp.SetValue(num);
+        committed = Math.Abs(rp.Current.Value - num) < 0.001 ? "committed" : "not_committed";
+        effect = committed == "committed" ? "confirmed" : "suspected_noop";
+        evidence = "RangeValuePattern:" + rp.Current.Value;
+      } else return Fail("value_not_settable", "Element does not support ValuePattern or RangeValuePattern.", null);
+      delivery = DeliveryAfter(fgBefore, hWnd);
+    } else if (kind == "typeText" && elIdx >= 0) {
+      AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
+      if (err != null) return err;
+      string text = Str(p, "text", "");
+      bool isPwd = el.Current.IsPassword;
+      if (!isPwd && el.TryGetCurrentPattern(ValuePattern.Pattern, out pat)) {
+        ValuePattern vp = (ValuePattern)pat;
+        if (vp.Current.IsReadOnly) return Fail("value_not_settable", "Element value is read-only.", null);
+        committed = ApplyValuePattern(el, vp, (vp.Current.Value ?? "") + text, out effect, out evidence);
+        delivery = DeliveryAfter(fgBefore, hWnd);
+      } else {
+        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", isPwd ? "Password field requires foreground typing to avoid overwriting existing secret." : "Element lacks ValuePattern for background typing.", "Pass restoreWindow: true to focus and type.");
+        el.SetFocus();
+        if (!SendText(text)) return UipiFail();
+        route = "synthetic_events"; delivery = "foreground"; committed = "unproven"; effect = "unverifiable"; evidence = "SendInput:unicode";
+      }
+    } else if (kind == "scroll" && elIdx >= 0) {
+      AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, false, out err);
+      if (err != null) return err;
+      string dir = Str(p, "direction", "down");
+      if (el.TryGetCurrentPattern(ScrollPattern.Pattern, out pat)) {
+        ScrollAmount ha = dir == "left" ? ScrollAmount.SmallDecrement : (dir == "right" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
+        ScrollAmount va = dir == "up" ? ScrollAmount.SmallDecrement : (dir == "down" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
+        ((ScrollPattern)pat).Scroll(ha, va);
+        evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
+      } else {
+        if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass restoreWindow: true.");
+        Rect br = el.Current.BoundingRectangle;
+        if (!SendWheel((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), dir, Int(p, "amount", 3))) return UipiFail();
+        route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:wheel:" + dir;
+      }
+    } else {
+      if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Target window is not focused for synthetic input.", "Pass restoreWindow: true to restore and focus.");
+      route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable";
+      RECT wr = BoundsOf(hWnd);
+      int cx = Int(p, "x", wr.Left + (wr.Right - wr.Left) / 2), cy = Int(p, "y", wr.Top + (wr.Bottom - wr.Top) / 2);
+      if (kind == "click") {
+        string btn = Str(p, "button", "left");
+        if (!SendClick(cx, cy, btn, Int(p, "clicks", 1))) return UipiFail();
+        evidence = "SendInput:click:" + btn;
+      } else if (kind == "typeText") {
+        if (!SendText(Str(p, "text", ""))) return UipiFail();
+        committed = "unproven"; evidence = "SendInput:unicode";
+      } else if (kind == "pressKey" || kind == "hotkey") {
+        string key = Str(p, "key", "");
+        int kr = SendKeys(key);
+        if (kr < 0) return Fail("invalid_argument", "Unsupported Windows key token: " + key, null);
+        if (kr == 0) return UipiFail();
+        evidence = "SendInput:key:" + key;
+      } else if (kind == "scroll") {
+        string dir = Str(p, "direction", "down");
+        if (!SendWheel(cx, cy, dir, Int(p, "amount", 3))) return UipiFail();
+        evidence = "SendInput:wheel:" + dir;
+      } else return Fail("action_not_supported", "Unsupported action: " + kind, null);
+    }
 
-      List<AutomationElement> fresh;
-      Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", out fresh);
-      return Ok(Map(
-        "action", kind, "effect", effect, "delivery", delivery, "route", route,
-        "evidence", evidence, "committed", committed, "verified", effect == "confirmed", "snapshot", snap
-      ));
+    Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png");
+    return Ok(Map(
+      "action", kind, "effect", effect, "delivery", delivery, "route", route,
+      "evidence", evidence, "committed", committed, "verified", effect == "confirmed", "snapshot", snap
+    ));
+  }
+
+  public static Hashtable Dispatch(string op, string kind, Hashtable p) {
+    try {
+      switch (op) {
+        case "permissions": {
+          bool uiaOk = true; string hint = null;
+          try { if (AutomationElement.RootElement == null) { uiaOk = false; hint = "UIA RootElement unavailable."; } }
+          catch (Exception ex) { uiaOk = false; hint = ex.Message; }
+          return Ok(new Hashtable[] {
+            Map("id", "accessibility", "granted", uiaOk, "status", uiaOk ? "granted" : "denied", "hint", hint),
+            Map("id", "screenshots", "granted", true, "status", "granted")
+          });
+        }
+        case "listApps": {
+          IntPtr fg; uint fgPid = ForegroundPid(out fg);
+          Dictionary<int, Hashtable> apps = new Dictionary<int, Hashtable>();
+          foreach (IntPtr hWnd in VisibleWindows()) {
+            uint pid; GetWindowThreadProcessId(hWnd, out pid);
+            int ipid = (int)pid;
+            if (ipid <= 0 || apps.ContainsKey(ipid)) continue;
+            string name = ProcName(ipid);
+            if (!string.IsNullOrEmpty(name)) {
+              apps[ipid] = Map("id", name.ToLowerInvariant() + ":" + ipid, "name", name, "pid", ipid, "active", pid == fgPid);
+            }
+          }
+          return Ok(new List<Hashtable>(apps.Values).ToArray());
+        }
+        case "launchApp": {
+          string appName = Str(p, "app", "");
+          bool activate = Bool(p, "activate", true);
+          AssertProcAllowed(appName);
+          ProcessStartInfo psi = new ProcessStartInfo(appName);
+          psi.UseShellExecute = true;
+          if (!activate) psi.WindowStyle = ProcessWindowStyle.Minimized;
+          Process proc = Process.Start(psi);
+          if (proc == null) return Fail("app_not_found", "Failed to launch: " + appName, null);
+          try { proc.WaitForInputIdle(3000); } catch { }
+          string resolvedName = appName;
+          int resolvedPid = 0;
+          try { resolvedPid = proc.Id; resolvedName = proc.ProcessName ?? appName; } catch { }
+          return Ok(Map("id", resolvedName.ToLowerInvariant() + ":" + resolvedPid, "name", resolvedName, "pid", resolvedPid, "active", activate));
+        }
+        case "listWindows": {
+          int pid; string name;
+          List<IntPtr> wins = FindWindows(Str(p, "app", ""), out pid, out name);
+          if (wins.Count == 0) return Fail("app_not_found", "Application not found: " + Str(p, "app", ""), null);
+          IntPtr fg = GetForegroundWindow();
+          Hashtable[] arr = new Hashtable[wins.Count];
+          for (int i = 0; i < wins.Count; i++) arr[i] = WindowInfo(wins[i], i, pid, fg);
+          return Ok(arr);
+        }
+        case "getAppState": {
+          AssertNotSecurityForeground();
+          int pid, selIdx; string name; Hashtable err;
+          IntPtr hWnd = ResolveTarget(p, out pid, out name, out selIdx, out err);
+          if (err != null) return err;
+          bool noShot = Bool(p, "noScreenshot", false) || Bool(p, "textOnly", false);
+          return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png")));
+        }
+        case "action":
+          return ExecuteAction(kind, p);
+        default:
+          return Fail("invalid_argument", "Unknown helper operation: " + op, null);
+      }
     } catch (InvalidOperationException ex) {
       if (ex.Message.StartsWith("SECURITY_PROMPT:")) return Fail("security_prompt_blocked", "Blocked security prompt: " + ex.Message.Substring(16), null);
+      if (ex.Message.StartsWith("APP_BLOCKED:")) return Fail("app_blocked", "Blocked sensitive credential manager: " + ex.Message.Substring(12), null);
       return Fail("accessibility_error", ex.Message, null);
     } catch (Exception ex) {
       return Fail("accessibility_error", ex.Message, null);
@@ -673,7 +766,7 @@ public static class AlookWinComputerHelper {
 '@
 
 Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @(
-  "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Drawing", "System.Windows.Forms", "System.Core"
+  "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Drawing", "System.Core"
 )
 
 function Convert-ToMap($obj) {
@@ -682,28 +775,25 @@ function Convert-ToMap($obj) {
   return $ht
 }
 
-function Invoke-ComputerRequest($req) {
-  $op = [string]$req.op
-  $p = Convert-ToMap $req.params
-  switch ($op) {
-    "permissions" { return [AlookWinComputerHelper]::Permissions() }
-    "listApps" { return [AlookWinComputerHelper]::ListApps() }
-    "launchApp" { return [AlookWinComputerHelper]::LaunchApp($p) }
-    "listWindows" { return [AlookWinComputerHelper]::ListWindows($p) }
-    "getAppState" { return [AlookWinComputerHelper]::GetAppState($p) }
-    "action" { return [AlookWinComputerHelper]::ExecuteAction([string]$req.kind, $p) }
-    default { return @{ ok = $false; code = "invalid_argument"; error = "Unknown helper operation: $op" } }
-  }
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$writer = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
+$writer.AutoFlush = $true
+
+if (-not $Serve) {
+  $writer.WriteLine('{"ok":true,"result":{"ready":true}}')
+  exit 0
 }
 
-if (-not $Serve) { Write-Output '{"ok":true,"result":{"ready":true}}'; exit 0 }
-
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
 while ($true) {
-  $line = [Console]::In.ReadLine()
+  $line = $reader.ReadLine()
   if ($null -eq $line) { break }
   if ([string]::IsNullOrWhiteSpace($line)) { continue }
-  try { $resp = Invoke-ComputerRequest ($line | ConvertFrom-Json) }
-  catch { $resp = @{ ok = $false; code = "accessibility_error"; error = $_.Exception.Message } }
-  [Console]::Out.WriteLine(($resp | ConvertTo-Json -Depth 12 -Compress))
-  [Console]::Out.Flush()
+  try {
+    $req = $line | ConvertFrom-Json
+    $resp = [AlookWinComputerHelper]::Dispatch([string]$req.op, [string]$req.kind, (Convert-ToMap $req.params))
+  } catch {
+    $resp = @{ ok = $false; code = "accessibility_error"; error = $_.Exception.Message }
+  }
+  $writer.WriteLine(($resp | ConvertTo-Json -Depth 12 -Compress))
 }

@@ -172,7 +172,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
       });
       return;
     case "computerLocal":
-      await handleLocalComputerRoute(req, res, computerController);
+      await handleLocalComputerRoute(req, res, localVerdict.reg, computerController);
       return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });

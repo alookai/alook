@@ -213,6 +213,36 @@ describe("alook computer CLI commands", () => {
       fakeStdin("b"),
     );
     expect(badText.json?.error).toContain("mutually exclusive");
+
+    const emptyMax = await runCli(["computer", "state", "--app", "Notes", "--max-elements", ""]);
+    expect(emptyMax.json?.error).toContain("--max-elements");
+
+    const emptyX = await runCli(["computer", "click", "--app", "Notes", "--x", "", "--y", "10"]);
+    expect(emptyX.json?.error).toContain("--x");
+  });
+
+  it("fails closed without standalone fallback when proxy env is configured but unreadable or empty", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-cli-computer-bad-proxy-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const emptyToken = join(dir, "empty.token");
+    writeFileSync(emptyToken, "", "utf8");
+    const fallbackSpy = vi.fn();
+
+    setComputerRuntimeForTesting({
+      env: { ALOOK_PROXY_CONFIG: join(dir, "missing-config.json") },
+      createDriver: fallbackSpy,
+    });
+    const badCfg = await runCli(["computer", "status"]);
+    expect(badCfg.json?.error).toContain("refusing standalone fallback");
+    expect(fallbackSpy).not.toHaveBeenCalled();
+
+    setComputerRuntimeForTesting({
+      env: { ALOOK_PROXY_URL: "http://127.0.0.1:1", ALOOK_PROXY_TOKEN_FILE: emptyToken },
+      createDriver: fallbackSpy,
+    });
+    const emptyVoucher = await runCli(["computer", "status"]);
+    expect(emptyVoucher.json?.error).toContain("empty_voucher");
+    expect(fallbackSpy).not.toHaveBeenCalled();
   });
 
   it("routes commands through the running daemon proxy when proxy env is configured, preserving warm baselines", async () => {
@@ -255,12 +285,13 @@ describe("alook computer CLI commands", () => {
     ]);
     expect(click.json?.success).toMatchObject({ action: "click", effect: "confirmed" });
 
-    // Stale token error propagates code, hint, and details through proxy envelope!
+    // Stale token error propagates exact error message, code, hint, and details through proxy envelope!
     const stale = await runCli([
       "computer", "click", "--app", "Notes",
       "--element-token", "s999:2",
     ]);
     expect(stale.json).toMatchObject({
+      error: expect.stringContaining('Snapshot "999" is stale'),
       code: "element_not_found",
       hint: expect.any(String),
       details: { latestSnapshotId: expect.any(String) },

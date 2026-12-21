@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -16,52 +17,47 @@ DEFAULT_MAX_NODES = 400
 MAX_CACHED_WINDOWS = 32
 WALK_DEADLINE_SECONDS = 8.0
 SECURITY_AGENTS = (
-    "polkit-gnome-authentication-agent",
-    "polkit-kde-authentication-agent",
-    "polkit-mate-authentication-agent",
+    "polkit",
+    "hyprpolkitagent",
+    "pinentry",
+    "ssh-askpass",
     "lxpolkit",
-    "xfce-polkit",
+)
+BLOCKED_APPS = (
+    "1password",
+    "bitwarden",
+    "dashlane",
+    "lastpass",
+    "nordpass",
+    "protonpass",
+    "keepass",
+    "seahorse",
+    "kwallet",
+    "enpass",
+    "keeper",
+    "strongbox",
+    "roboform",
 )
 ATSPI_HINT = (
     "Install python3-gi and gir1.2-atspi-2.0, and ensure at-spi2-core is running "
     "(e.g. `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core`)."
 )
 XDOTOOL_MODIFIERS = {
-    "ctrl": "ctrl",
-    "control": "ctrl",
-    "alt": "alt",
-    "opt": "alt",
-    "option": "alt",
+    "ctrl": "ctrl", "control": "ctrl", "cmdorctrl": "ctrl",
+    "alt": "alt", "opt": "alt", "option": "alt",
     "shift": "shift",
-    "meta": "super",
-    "cmd": "super",
-    "command": "super",
-    "win": "super",
-    "windows": "super",
-    "super": "super",
-    "cmdorctrl": "ctrl",
+    "meta": "super", "cmd": "super", "command": "super", "win": "super", "windows": "super", "super": "super",
 }
 XDOTOOL_KEYSYMS = {
-    "enter": "Return",
-    "return": "Return",
-    "esc": "Escape",
-    "escape": "Escape",
-    "tab": "Tab",
-    "space": "space",
-    "spacebar": "space",
-    "backspace": "BackSpace",
-    "bs": "BackSpace",
-    "del": "Delete",
-    "delete": "Delete",
-    "forwarddelete": "Delete",
-    "up": "Up",
-    "down": "Down",
-    "left": "Left",
-    "right": "Right",
-    "home": "Home",
-    "end": "End",
-    "pageup": "Page_Up",
-    "pagedown": "Page_Down",
+    "enter": "Return", "return": "Return", "esc": "Escape", "escape": "Escape",
+    "tab": "Tab", "space": "space", "spacebar": "space",
+    "backspace": "BackSpace", "bs": "BackSpace",
+    "del": "Delete", "delete": "Delete", "forwarddelete": "Delete", "insert": "Insert", "ins": "Insert",
+    "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+    "home": "Home", "end": "End", "pageup": "Page_Up", "pagedown": "Page_Down",
+    "-": "minus", "=": "equal", "/": "slash", "[": "bracketleft", "]": "bracketright",
+    "\\": "backslash", ";": "semicolon", "'": "apostrophe", ",": "comma", ".": "period",
+    "`": "grave", "+": "plus",
 }
 
 try:
@@ -88,6 +84,39 @@ SNAPSHOT_SEQ = 0
 CACHED_NODES = collections.OrderedDict()
 
 
+def is_wayland():
+    return bool(os.environ.get("WAYLAND_DISPLAY", "").strip())
+
+
+def ok(result):
+    return {"ok": True, "result": result}
+
+
+def fail(code, error, hint=None):
+    out = {"ok": False, "code": code, "error": error}
+    if hint:
+        out["hint"] = hint
+    return out
+
+
+def is_security_agent(name):
+    low = (name or "").strip().lower()
+    return any(tok in low for tok in SECURITY_AGENTS)
+
+
+def is_blocked_app(name):
+    compact = (name or "").strip().lower().replace(" ", "")
+    return any(tok in compact for tok in BLOCKED_APPS)
+
+
+def check_app_policy(name):
+    if is_security_agent(name):
+        return fail("security_prompt_blocked", f"Blocked OS security prompt: {name}")
+    if is_blocked_app(name):
+        return fail("app_blocked", f"Blocked sensitive credential manager: {name}")
+    return None
+
+
 def cache_window_nodes(win_id, nodes):
     CACHED_NODES[win_id] = nodes
     CACHED_NODES.move_to_end(win_id)
@@ -98,49 +127,44 @@ def cache_window_nodes(win_id, nodes):
 def to_xdotool_key(combo):
     raw = (combo or "").strip()
     if not raw:
-        return ""
-    parts = [part.strip() for part in raw.split("+") if part.strip()]
+        return None
+    if raw == "+":
+        return "plus"
+    trailing_plus = raw.endswith("++")
+    head = raw[:-2] if trailing_plus else raw
+    parts = []
+    if head:
+        for seg in head.split("+"):
+            tok = seg.strip()
+            if not tok:
+                return None
+            parts.append(tok)
+    if trailing_plus:
+        parts.append("+")
     if not parts:
-        return "plus" if "+" in raw else ""
+        return None
     out = []
     for idx, token in enumerate(parts):
+        if token in XDOTOOL_KEYSYMS:
+            out.append(XDOTOOL_KEYSYMS[token])
+            continue
+        if token.startswith("-"):
+            return None
         low = token.lower().replace(" ", "").replace("_", "").replace("-", "")
+        if not low:
+            return None
         is_last = idx == len(parts) - 1
-        if not is_last and low in XDOTOOL_MODIFIERS:
-            out.append(XDOTOOL_MODIFIERS[low])
-        elif is_last and len(parts) == 1 and low in XDOTOOL_MODIFIERS:
+        if (not is_last or len(parts) == 1) and low in XDOTOOL_MODIFIERS:
             out.append(XDOTOOL_MODIFIERS[low])
         elif low in XDOTOOL_KEYSYMS:
             out.append(XDOTOOL_KEYSYMS[low])
         elif low.startswith("f") and low[1:].isdigit() and 1 <= int(low[1:]) <= 24:
             out.append(f"F{int(low[1:])}")
-        elif len(token) == 1:
+        elif len(token) == 1 and token.isascii() and token.isalnum():
             out.append(token)
         else:
-            out.append(token)
-    return "+".join(out)
-
-
-def is_wayland():
-    return bool(os.environ.get("WAYLAND_DISPLAY", "").strip())
-
-
-def ok(result):
-    return {"ok": True, "result": result}
-
-
-def fail(code, error, hint=None, details=None):
-    out = {"ok": False, "code": code, "error": error}
-    if hint:
-        out["hint"] = hint
-    if details:
-        out["details"] = details
-    return out
-
-
-def is_security_agent(name):
-    low = (name or "").strip().lower()
-    return any(tok in low for tok in SECURITY_AGENTS)
+            return None
+    return "+".join(out) if out else None
 
 
 def clean_text(raw):
@@ -152,9 +176,7 @@ def get_desktop():
         return None, fail("helper_unavailable", f"AT-SPI2 Python bindings unavailable: {ATSPI_IMPORT_ERROR}", ATSPI_HINT)
     try:
         desktop = Atspi.get_desktop(0)
-        if desktop is None:
-            return None, fail("permission_denied", "AT-SPI2 desktop returned None.", ATSPI_HINT)
-        return desktop, None
+        return (desktop, None) if desktop is not None else (None, fail("permission_denied", "AT-SPI2 desktop returned None.", ATSPI_HINT))
     except Exception as exc:
         return None, fail("permission_denied", f"Failed to connect to AT-SPI2 desktop: {exc}", ATSPI_HINT)
 
@@ -185,27 +207,42 @@ def safe_pid(app_node):
         return 0
 
 
-def app_info(app_node):
-    name = (app_node.get_name() or "unknown").strip() or "unknown"
-    pid = safe_pid(app_node)
-    active = False
+def safe_children(node):
+    out = []
     try:
-        for i in range(app_node.get_child_count()):
-            win = app_node.get_child_at_index(i)
-            if win and has_state(win, Atspi.StateType.ACTIVE):
-                active = True
-                break
+        count = node.get_child_count()
     except Exception:
-        pass
+        return out
+    for i in range(count):
+        try:
+            child = node.get_child_at_index(i)
+            if child is not None:
+                out.append((i, child))
+        except Exception:
+            continue
+    return out
+
+
+def app_info(app_node):
+    try:
+        name = (app_node.get_name() or "unknown").strip() or "unknown"
+    except Exception:
+        name = "unknown"
+    pid = safe_pid(app_node)
+    active = any(has_state(win, Atspi.StateType.ACTIVE) for _, win in safe_children(app_node))
     return {"id": f"{name.lower()}:{pid}", "name": name, "pid": pid, "active": active}
 
 
 def window_info(win_node, index, pid):
+    try:
+        title = (win_node.get_name() or "").strip()
+    except Exception:
+        title = ""
     bounds = node_bounds(win_node)
     info = {
         "id": f"atspi:{pid}:{index}",
         "index": index,
-        "title": (win_node.get_name() or "").strip(),
+        "title": title,
         "appPid": pid,
         "minimized": has_state(win_node, Atspi.StateType.ICONIFIED),
         "focused": has_state(win_node, Atspi.StateType.ACTIVE),
@@ -215,34 +252,51 @@ def window_info(win_node, index, pid):
     return info
 
 
+def assert_no_security_foreground(desktop):
+    for _, app in safe_children(desktop):
+        try:
+            name = (app.get_name() or "").strip()
+        except Exception:
+            continue
+        if not is_security_agent(name):
+            continue
+        if any(has_state(win, Atspi.StateType.ACTIVE) for _, win in safe_children(app)):
+            return fail("security_prompt_blocked", f"Blocked active OS security prompt: {name}")
+    return None
+
+
 def find_app(desktop, selector):
     needle = (selector or "").strip().lower()
-    if is_security_agent(needle):
-        return None, fail("security_prompt_blocked", f"Blocked polkit authentication prompt: {selector}")
+    if not needle:
+        return None, fail("app_not_found", "Application selector cannot be empty.")
+    pol = check_app_policy(needle)
+    if pol:
+        return None, pol
     num_pid = int(needle) if needle.isdigit() else None
     partial = None
-    for i in range(desktop.get_child_count()):
-        app = desktop.get_child_at_index(i)
-        if app is None:
+    for _, app in safe_children(desktop):
+        try:
+            name = (app.get_name() or "").strip()
+        except Exception:
             continue
-        name = (app.get_name() or "").strip()
-        if is_security_agent(name):
-            if needle and needle in name.lower():
-                return None, fail("security_prompt_blocked", f"Blocked polkit authentication prompt: {name}")
-            continue
-        if (num_pid is not None and safe_pid(app) == num_pid) or name.lower() == needle:
-            return app, None
-        if partial is None and needle and needle in name.lower():
-            partial = app
+        pid = safe_pid(app)
+        exact = (num_pid is not None and pid == num_pid) or name.lower() == needle
+        if exact or (needle and needle in name.lower()):
+            pol = check_app_policy(name)
+            if pol:
+                return None, pol
+            if exact:
+                return app, None
+            if partial is None:
+                partial = app
     return (partial, None) if partial is not None else (None, fail("app_not_found", f"Application not found: {selector}"))
 
 
 def select_window(app_node, window_id=None, window_index=None):
     pid = safe_pid(app_node)
-    wins = [(i, app_node.get_child_at_index(i)) for i in range(app_node.get_child_count())]
-    wins = [(i, w) for i, w in wins if w is not None]
+    wins = safe_children(app_node)
     if not wins:
-        return None, -1, fail("window_not_found", f"No accessible windows for {app_node.get_name()}")
+        return None, -1, fail("window_not_found", "No accessible windows found.")
     if window_id:
         for idx, (orig, win) in enumerate(wins):
             if window_id in (f"atspi:{pid}:{idx}", f"atspi:{pid}:{orig}"):
@@ -258,18 +312,41 @@ def select_window(app_node, window_id=None, window_index=None):
     return wins[0][1], 0, None
 
 
+def resolve_target(params, need_window=True):
+    desktop, err = get_desktop()
+    if err:
+        return None, None, None, -1, err
+    app, err = find_app(desktop, params.get("app"))
+    if err:
+        return desktop, None, None, -1, err
+    if not need_window:
+        return desktop, app, None, -1, None
+    win, win_index, err = select_window(app, params.get("windowId"), params.get("windowIndex"))
+    return desktop, app, win, win_index, err
+
+
 def capture_screenshot(bounds, fmt="png"):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
     out_path = os.path.join(tempfile.gettempdir(), f"alook-computer-{uuid.uuid4().hex}.{('jpg' if out_fmt == 'jpeg' else 'png')}")
+    valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
+    used_crop = False
     if is_wayland():
         grim = shutil.which("grim")
         if not grim:
             return {"path": "", "format": out_fmt, "error": "grim not installed for Wayland screenshots"}
-        cmd = [grim] + (["-g", f"{bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}"] if bounds else []) + [out_path]
+        cmd = [grim]
+        if valid_crop:
+            cmd.extend(["-g", f"{bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}"])
+            used_crop = True
+        cmd.append(out_path)
     else:
         imp, scrot = shutil.which("import"), shutil.which("scrot")
         if imp:
-            cmd = [imp, "-window", "root"] + (["-crop", f"{bounds['width']}x{bounds['height']}+{bounds['x']}+{bounds['y']}"] if bounds else []) + [out_path]
+            cmd = [imp, "-window", "root"]
+            if valid_crop:
+                cmd.extend(["-crop", f"{bounds['width']}x{bounds['height']}+{bounds['x']}+{bounds['y']}"])
+                used_crop = True
+            cmd.append(out_path)
         elif scrot:
             cmd = [scrot, out_path]
         else:
@@ -277,22 +354,29 @@ def capture_screenshot(bounds, fmt="png"):
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
         if proc.returncode != 0 or not os.path.exists(out_path):
+            if os.path.exists(out_path):
+                try:
+                    os.unlink(out_path)
+                except OSError:
+                    pass
             return {"path": "", "format": out_fmt, "error": (proc.stderr or f"screenshot exit {proc.returncode}").strip()}
         info = {"path": out_path, "format": out_fmt}
-        if bounds:
+        if used_crop and bounds:
             info.update({"width": bounds["width"], "height": bounds["height"]})
         return info
     except Exception as exc:
+        if os.path.exists(out_path):
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
         return {"path": "", "format": out_fmt, "error": str(exc)}
 
 
 def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
     if node is None or depth > MAX_DEPTH:
         return
-    if deadline is not None and time.monotonic() >= deadline:
-        state["truncated"] = True
-        return
-    if len(nodes) >= max_nodes:
+    if len(nodes) >= max_nodes or (deadline is not None and time.monotonic() >= deadline):
         state["truncated"] = True
         return
     idx = len(nodes)
@@ -329,20 +413,11 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
     if deadline is not None and time.monotonic() >= deadline:
         state["truncated"] = True
         return
-    try:
-        count = node.get_child_count()
-    except Exception:
-        count = 0
-    for i in range(count):
+    for _, child in safe_children(node):
         if len(nodes) >= max_nodes or (deadline is not None and time.monotonic() >= deadline):
             state["truncated"] = True
             break
-        try:
-            child = node.get_child_at_index(i)
-        except Exception:
-            child = None
-        if child is not None:
-            walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline)
+        walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline)
 
 
 def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png"):
@@ -361,10 +436,10 @@ def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, n
         shot = capture_screenshot(win.get("bounds"), fmt)
         shot["captureId"] = snap_id
         snap["screenshot"] = shot
-    return snap, nodes
+    return snap
 
 
-def run_x11_synthetic(kind, params, pid, bounds):
+def run_x11_synthetic(desktop, kind, params, pid, win_meta):
     if is_wayland():
         return None, fail(
             "unsupported_capability",
@@ -373,80 +448,97 @@ def run_x11_synthetic(kind, params, pid, bounds):
         )
     if not os.environ.get("DISPLAY", "").strip():
         return None, fail("unsupported_capability", "No X11 DISPLAY available for synthetic input.")
-    if not params.get("restoreWindow"):
+    sec_err = assert_no_security_foreground(desktop)
+    if sec_err:
+        return None, sec_err
+    already_focused = bool(win_meta.get("focused"))
+    if not already_focused and not params.get("restoreWindow"):
         return None, fail("window_not_focused", f"Synthetic {kind} on X11 requires focusing the target window.", "Pass restoreWindow: true.")
     xdotool = shutil.which("xdotool")
     if not xdotool:
         return None, fail("helper_unavailable", "xdotool is required for X11 synthetic input.", "Install xdotool.")
+    bounds = win_meta.get("bounds") or {"x": 0, "y": 0, "width": 100, "height": 100}
     saved = {}
-    loc = subprocess.run([xdotool, "getmouselocation", "--shell"], capture_output=True, text=True, check=False)
+    loc = subprocess.run([xdotool, "getmouselocation", "--shell"], capture_output=True, text=True, timeout=5, check=False)
     for line in loc.stdout.splitlines() if loc.returncode == 0 else []:
         if "=" in line:
             k, v = line.split("=", 1)
             saved[k.strip()] = v.strip()
     moved_cursor = False
     try:
-        search = subprocess.run([xdotool, "search", "--pid", str(pid)], capture_output=True, text=True, check=False)
-        wids = [line.strip() for line in search.stdout.splitlines() if line.strip()]
-        if wids:
-            subprocess.run([xdotool, "windowactivate", "--sync", wids[0]], capture_output=True, check=False, timeout=5)
-        if kind == "click":
-            btn = {"left": "1", "middle": "2", "right": "3"}.get(str(params.get("button", "left")).lower(), "1")
+        if not already_focused:
+            title = (win_meta.get("title") or "").strip()
+            wids = []
+            if title:
+                s1 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid), "--name", title], capture_output=True, text=True, timeout=5, check=False)
+                if s1.returncode == 0:
+                    wids = [line.strip() for line in s1.stdout.splitlines() if line.strip()]
+            if not wids:
+                s2 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid)], capture_output=True, text=True, timeout=5, check=False)
+                if s2.returncode == 0:
+                    wids = [line.strip() for line in s2.stdout.splitlines() if line.strip()]
+            if wids:
+                subprocess.run([xdotool, "windowactivate", "--sync", wids[0]], capture_output=True, timeout=5, check=False)
+        if kind in ("click", "scroll"):
+            if kind == "click":
+                btn = {"left": "1", "middle": "2", "right": "3"}.get(str(params.get("button", "left")).lower(), "1")
+                repeat = max(1, int(params.get("clicks") or 1))
+            else:
+                btn = {"up": "4", "down": "5", "left": "6", "right": "7"}.get(str(params.get("direction") or "down"), "5")
+                repeat = max(1, int(params.get("amount") or 3))
             cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
             cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
             moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", str(cx), str(cy), "click", "--repeat", str(max(1, int(params.get("clicks") or 1))), btn], check=True, timeout=5)
-            return {"effect": "confirmed", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:click:{btn}"}, None
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], check=True, timeout=5)
+            return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:{kind}:{btn}"}, None
         if kind == "typeText":
             subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], check=True, timeout=10)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
         if kind in ("pressKey", "hotkey"):
             key = to_xdotool_key(str(params.get("key") or ""))
             if not key:
-                return None, fail("invalid_argument", "Empty key combo.")
-            subprocess.run([xdotool, "key", "--clearmodifiers", key], check=True, timeout=5)
+                return None, fail("invalid_argument", f"Invalid or unsupported X11 key combo: {params.get('key')}")
+            subprocess.run([xdotool, "key", "--clearmodifiers", "--", key], check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:key:{key}"}, None
-        if kind == "scroll":
-            btn = {"up": "4", "down": "5", "left": "6", "right": "7"}.get(str(params.get("direction") or "down"), "5")
-            cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
-            cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
-            moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", str(cx), str(cy), "click", "--repeat", str(max(1, int(params.get("amount") or 3))), btn], check=True, timeout=5)
-            return {"effect": "confirmed", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:scroll:{btn}"}, None
         return None, fail("action_not_supported", f"Unsupported action: {kind}")
     except Exception as exc:
         return None, fail("accessibility_error", f"X11 synthetic {kind} failed: {exc}")
     finally:
         if moved_cursor and "X" in saved and "Y" in saved:
             time.sleep(0.025)
-            subprocess.run([xdotool, "mousemove", saved["X"], saved["Y"]], capture_output=True, check=False)
+            subprocess.run([xdotool, "mousemove", "--", saved["X"], saved["Y"]], capture_output=True, timeout=5, check=False)
 
 
 def handle_action(kind, params):
-    desktop, err = get_desktop()
-    if err:
-        return err
-    app, err = find_app(desktop, params.get("app"))
-    if err:
-        return err
-    win, win_index, err = select_window(app, params.get("windowId"), params.get("windowIndex"))
+    desktop, app, win, win_index, err = resolve_target(params, need_window=True)
     if err:
         return err
     pid = safe_pid(app)
     win_meta = window_info(win, win_index, pid)
     el_idx = params.get("elementIndex")
-    is_right = kind == "click" and str(params.get("button", "left")).lower() == "right"
+    meta = None
+    synth_params = dict(params)
 
-    if el_idx is not None and kind in ("click", "setValue", "typeText") and not is_right:
+    if el_idx is not None:
         nodes = CACHED_NODES.get(win_meta["id"])
         if not nodes or el_idx >= len(nodes):
-            _, nodes = build_snapshot(app, win, win_index, max(DEFAULT_MAX_NODES, el_idx + 1), True)
+            build_snapshot(app, win, win_index, max(DEFAULT_MAX_NODES, el_idx + 1), True)
+            nodes = CACHED_NODES.get(win_meta["id"]) or []
         if el_idx < 0 or el_idx >= len(nodes):
             return fail("element_not_found", f"Element index {el_idx} not found.")
         target = nodes[el_idx]
-        if not has_state(target, Atspi.StateType.ENABLED):
+        if kind in ("click", "setValue", "typeText") and not has_state(target, Atspi.StateType.ENABLED):
             return fail("element_not_enabled", f"Element {el_idx} is disabled.")
-        if kind == "click":
+        el_bounds = node_bounds(target)
+        if el_bounds and synth_params.get("x") is None and synth_params.get("y") is None:
+            synth_params["x"] = int(el_bounds["x"] + el_bounds["width"] / 2)
+            synth_params["y"] = int(el_bounds["y"] + el_bounds["height"] / 2)
+
+        btn = str(params.get("button", "left")).lower()
+        clicks = max(1, int(params.get("clicks") or 1))
+        is_pwd = target.get_role() == getattr(Atspi.Role, "PASSWORD_TEXT", object())
+
+        if kind == "click" and btn == "left" and clicks == 1:
             act = target.get_action_iface()
             if act is None or act.get_n_actions() <= 0:
                 return fail("element_not_clickable", f"Element {el_idx} exposes no AT-SPI2 actions.")
@@ -463,10 +555,12 @@ def handle_action(kind, params):
             editable, val_iface = target.get_editable_text_iface(), target.get_value_iface()
             if editable is not None:
                 editable.set_text_contents(desired)
-                is_pwd = target.get_role() == getattr(Atspi.Role, "PASSWORD_TEXT", object())
-                rb = desired if is_pwd else (target.get_text_iface().get_text(0, -1) if target.get_text_iface() else desired)
-                committed = "committed" if rb == desired else "not_committed"
-                meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:EditableText.set_text_contents"}
+                if is_pwd:
+                    meta = {"effect": "unverifiable", "delivery": "background", "route": "accessibility", "committed": "unproven", "evidence": "atspi:EditableText:[REDACTED]"}
+                else:
+                    rb = target.get_text_iface().get_text(0, -1) if target.get_text_iface() else desired
+                    committed = "committed" if rb == desired else "not_committed"
+                    meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:EditableText.set_text_contents"}
             elif val_iface is not None:
                 try:
                     num = float(desired)
@@ -477,25 +571,31 @@ def handle_action(kind, params):
                 meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:Value.set_current_value"}
             else:
                 return fail("value_not_settable", f"Element {el_idx} does not support EditableText or Value.")
-        else:
+        elif kind == "typeText":
             text = str(params.get("text") or "")
-            editable = target.get_editable_text_iface()
-            if editable is None:
-                return fail("background_unavailable", f"Element {el_idx} does not support EditableText.")
-            ti = target.get_text_iface()
-            existing = ti.get_text(0, -1) if ti else ""
-            editable.insert_text(len(existing), text, len(text.encode("utf-8")))
-            after = ti.get_text(0, -1) if ti else existing + text
-            committed = "committed" if after.endswith(text) else "not_committed"
-            meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:EditableText.insert_text"}
+            editable = None if is_pwd else target.get_editable_text_iface()
+            if editable is not None:
+                ti = target.get_text_iface()
+                existing = ti.get_text(0, -1) if ti else ""
+                editable.insert_text(len(existing), text, len(text.encode("utf-8")))
+                after = ti.get_text(0, -1) if ti else existing + text
+                committed = "committed" if after.endswith(text) else "not_committed"
+                meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:EditableText.insert_text"}
+            else:
+                meta, err = run_x11_synthetic(desktop, "typeText", synth_params, pid, win_meta)
+                if err:
+                    return err
+        else:
+            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
+            if err:
+                return err
     else:
-        meta, err = run_x11_synthetic(kind, params, pid, win_meta.get("bounds") or {"x": 0, "y": 0, "width": 100, "height": 100})
+        meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
         if err:
             return err
 
-    snap, _ = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, bool(params.get("noScreenshot")), "png")
-    result = {"action": kind, "verified": meta["effect"] == "confirmed", "snapshot": snap, **meta}
-    return ok(result)
+    snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, bool(params.get("noScreenshot")), "png")
+    return ok({"action": kind, "verified": meta["effect"] == "confirmed", "snapshot": snap, **meta})
 
 
 def dispatch(req):
@@ -515,44 +615,37 @@ def dispatch(req):
         if err:
             return err
         apps = []
-        for i in range(desktop.get_child_count()):
-            app = desktop.get_child_at_index(i)
-            name = (app.get_name() or "").strip() if app else ""
+        for _, app in safe_children(desktop):
+            try:
+                name = (app.get_name() or "").strip()
+            except Exception:
+                continue
             if name and not is_security_agent(name):
                 apps.append(app_info(app))
         return ok(apps)
     if op == "launchApp":
         app_name = (params.get("app") or "").strip()
-        if is_security_agent(app_name):
-            return fail("security_prompt_blocked", f"Refused to launch security prompt: {app_name}")
+        pol = check_app_policy(app_name)
+        if pol:
+            return pol
         exe = shutil.which(app_name)
         if not exe and not os.path.exists(app_name):
             return fail("app_not_found", f"Executable not found: {app_name}")
         proc = subprocess.Popen([exe or app_name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        threading.Thread(target=proc.wait, daemon=True).start()
         time.sleep(0.2)
         return ok({"id": f"{os.path.basename(app_name).lower()}:{proc.pid}", "name": os.path.basename(app_name), "pid": proc.pid, "active": bool(params.get("activate", True))})
     if op == "listWindows":
-        desktop, err = get_desktop()
-        if err:
-            return err
-        app, err = find_app(desktop, params.get("app"))
+        _, app, _, _, err = resolve_target(params, need_window=False)
         if err:
             return err
         pid = safe_pid(app)
-        wins = [app.get_child_at_index(i) for i in range(app.get_child_count())]
-        return ok([window_info(w, idx, pid) for idx, w in enumerate(w for w in wins if w is not None)])
+        return ok([window_info(w, idx, pid) for idx, (_, w) in enumerate(safe_children(app))])
     if op == "getAppState":
-        desktop, err = get_desktop()
+        _, app, win, win_index, err = resolve_target(params, need_window=True)
         if err:
             return err
-        app, err = find_app(desktop, params.get("app"))
-        if err:
-            return err
-        win, win_index, err = select_window(app, params.get("windowId"), params.get("windowIndex"))
-        if err:
-            return err
-        snap, _ = build_snapshot(app, win, win_index, params.get("maxElements") or DEFAULT_MAX_NODES, bool(params.get("noScreenshot") or params.get("textOnly")), params.get("screenshotFormat") or "png")
-        return ok(snap)
+        return ok(build_snapshot(app, win, win_index, params.get("maxElements") or DEFAULT_MAX_NODES, bool(params.get("noScreenshot") or params.get("textOnly")), params.get("screenshotFormat") or "png"))
     if op == "action":
         return handle_action(req.get("kind"), params)
     return fail("invalid_argument", f"Unknown helper operation: {op}")

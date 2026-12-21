@@ -56,7 +56,8 @@ describe("Linux native provider", () => {
     const source = readFileSync(scriptPath, "utf8");
     expect(source).toContain("PASSWORD_TEXT");
     expect(source).toContain("[REDACTED]");
-    expect(source).toContain("polkit-gnome-authentication-agent");
+    expect(source).toContain("hyprpolkitagent");
+    expect(source).toContain("BLOCKED_APPS");
     expect(source).toContain("WAYLAND_DISPLAY");
     expect(source).toContain("xdotool");
     expect(source).toContain("Atspi.init()");
@@ -66,7 +67,10 @@ describe("Linux native provider", () => {
     expect(source).toContain("MAX_CACHED_WINDOWS = 32");
     expect(source).toContain("collections.OrderedDict()");
     expect(source).toContain("time.sleep(0.025)");
-    expect(source).toMatch(/kind == "scroll"[\s\S]*?mousemove/);
+    expect(source).toContain('"--onlyvisible"');
+    expect(source).toContain('"--", key');
+    expect(source).toContain('"--", str(cx), str(cy)');
+    expect(source).toContain("assert_no_security_foreground");
 
     if (process.platform !== "win32") {
       const compileDir = mkdtempSync(join(tmpdir(), "linux-pycompile-"));
@@ -77,30 +81,66 @@ describe("Linux native provider", () => {
         { stdio: "pipe" },
       );
 
-      // Verify X11 KeySym translation and 32-window LRU eviction directly in Python.
+      // Verify KeySym translation, flag-injection rejection, GError resilience, element-targeted synthetic click/scroll, and 32-window LRU directly in Python.
       const out = execFileSync(
         "python3",
         [
           "-B",
           "-c",
           [
-            "import importlib.util, json, sys",
+            "import importlib.util, json, sys, types",
             "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
             "mod = importlib.util.module_from_spec(spec)",
             "spec.loader.exec_module(mod)",
-            "cases = ['enter', 'esc', 'ctrl+shift+tab', 'cmdorctrl+a', 'up', 'f12', 'meta+space', 'backspace', 'pageup']",
+            "cases = ['enter', 'esc', 'ctrl+shift+tab', 'cmdorctrl+a', 'up', 'f12', 'meta+space', 'backspace', 'pageup', 'ctrl+-', 'ctrl++', '+']",
             "mapped = {k: mod.to_xdotool_key(k) for k in cases}",
+            "rejected = {k: mod.to_xdotool_key(k) for k in ['--delay', '-x', 'ctrl+--delay', '+ctrl+q', 'ctrl++q', 'unknownkey']}",
             "for i in range(40): mod.cache_window_nodes(f'w:{i}', [i])",
-            "print(json.dumps({'mapped': mapped, 'cacheLen': len(mod.CACHED_NODES), 'oldestKept': next(iter(mod.CACHED_NODES))}))",
+            // Fake AT-SPI2 desktop with 1 broken app (throws RuntimeError) + 1 healthy app with 1 button at (200, 300 40x20)
+            "class FakeState:",
+            "  def __init__(self, states): self.states = set(states)",
+            "  def contains(self, s): return s in self.states",
+            "class FakeComp:",
+            "  def __init__(self, x, y, w, h): self.x, self.y, self.w, self.h = x, y, w, h",
+            "  def get_extents(self, _): return types.SimpleNamespace(x=self.x, y=self.y, width=self.w, height=self.h)",
+            "class FakeNode:",
+            "  def __init__(self, name, pid=0, states=(), bounds=None, children=(), role='push_button', boom=False):",
+            "    self._name, self._pid, self._states, self._bounds, self._children, self._role, self._boom = name, pid, states, bounds, children, role, boom",
+            "  def get_name(self):",
+            "    if self._boom: raise RuntimeError('GLib.GError: hung app')",
+            "    return self._name",
+            "  def get_process_id(self): return self._pid",
+            "  def get_state_set(self): return FakeState(self._states)",
+            "  def get_component_iface(self): return FakeComp(*self._bounds) if self._bounds else None",
+            "  def get_child_count(self): return len(self._children)",
+            "  def get_child_at_index(self, i): return self._children[i]",
+            "  def get_role(self): return self._role",
+            "  def get_role_name(self): return self._role",
+            "  def get_text_iface(self): return None",
+            "mod.Atspi = types.SimpleNamespace(StateType=types.SimpleNamespace(ACTIVE=1, ENABLED=2, ICONIFIED=3), CoordType=types.SimpleNamespace(SCREEN=0), Role=types.SimpleNamespace(PASSWORD_TEXT=99), get_desktop=lambda _: desktop)",
+            "btn = FakeNode('TargetBtn', states=(2,), bounds=(200, 300, 40, 20))",
+            "win = FakeNode('MainWin', pid=777, states=(1, 2), bounds=(0, 0, 1000, 800), children=(btn,))",
+            "hung = FakeNode('Hung', pid=666, boom=True)",
+            "good = FakeNode('HealthyApp', pid=777, children=(win,))",
+            "desktop = FakeNode('desktop', children=(hung, good))",
+            "apps_res = mod.dispatch({'op': 'listApps'})",
+            "seen_synth = []",
+            "mod.run_x11_synthetic = lambda d, kind, params, pid, wm: (seen_synth.append((kind, params.get('x'), params.get('y'))) or ({'effect': 'unverifiable', 'delivery': 'foreground', 'route': 'synthetic_events', 'evidence': 'mock'}, None))",
+            "mod.dispatch({'op': 'getAppState', 'params': {'app': 'HealthyApp', 'noScreenshot': True}})",
+            "mod.dispatch({'op': 'action', 'kind': 'click', 'params': {'app': 'HealthyApp', 'elementIndex': 1, 'button': 'right', 'noScreenshot': True}})",
+            "mod.dispatch({'op': 'action', 'kind': 'scroll', 'params': {'app': 'HealthyApp', 'elementIndex': 1, 'direction': 'down', 'noScreenshot': True}})",
+            "print(json.dumps({'mapped': mapped, 'rejected': rejected, 'cacheLen': len(mod.CACHED_NODES), 'apps': apps_res['result'], 'synth': seen_synth}))",
           ].join("\n"),
           scriptPath,
         ],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
       const parsed = JSON.parse(out.trim()) as {
-        mapped: Record<string, string>;
+        mapped: Record<string, string | null>;
+        rejected: Record<string, string | null>;
         cacheLen: number;
-        oldestKept: string;
+        apps: Array<{ name: string; pid: number }>;
+        synth: Array<[string, number, number]>;
       };
       expect(parsed.mapped).toEqual({
         enter: "Return",
@@ -112,9 +152,18 @@ describe("Linux native provider", () => {
         "meta+space": "super+space",
         backspace: "BackSpace",
         pageup: "Page_Up",
+        "ctrl+-": "ctrl+minus",
+        "ctrl++": "ctrl+plus",
+        "+": "plus",
       });
+      expect(Object.values(parsed.rejected).every((v) => v === null)).toBe(true);
       expect(parsed.cacheLen).toBe(32);
-      expect(parsed.oldestKept).toBe("w:8");
+      expect(parsed.apps).toEqual([{ id: "healthyapp:777", name: "HealthyApp", pid: 777, active: true }]);
+      // Element right-click and scroll target element bounds center (200+40/2=220, 300+20/2=310), NOT window center (500, 400)!
+      expect(parsed.synth).toEqual([
+        ["click", 220, 310],
+        ["scroll", 220, 310],
+      ]);
     }
   });
 

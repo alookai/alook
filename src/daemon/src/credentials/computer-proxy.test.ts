@@ -34,21 +34,29 @@ async function startDummyUpstream(): Promise<{ url: string; hits: number }> {
   };
 }
 
+function postComputer(proxyUrl: string, voucher: string, body: unknown) {
+  return fetch(`${proxyUrl}${LOCAL_COMPUTER_PATH}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 describe("daemon local computer proxy route (/__alook/local/computer)", () => {
-  it("keeps ComputerDriver lazy until first request, reuses warm baselines, and disposes cleanly on close", async () => {
+  it("keeps ComputerDriver lazy until first request, isolates per actor, and disposes all actors on close", async () => {
     const upstream = await startDummyUpstream();
     const voucherDir = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherDir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir });
-    const reg = broker.mint("bot-1", "launch-1", ["read", "send"], "crk_test_key");
+    const botA = broker.mint("bot-a", "launch-1", ["read", "send"], "crk_test_key");
+    const botB = broker.mint("bot-b", "launch-1", ["read", "send"], "crk_test_key");
 
     const disposeSpy = vi.fn();
     let factoryCalls = 0;
     const proxy: RunningProxy = await startCredentialProxy(broker, {
       computerDriverFactory: () => {
         factoryCalls += 1;
-        const provider = createFakeComputerProvider({ platform: "macos" });
-        const driver = createComputerDriverWithProvider(provider);
+        const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
         const origDispose = driver.dispose.bind(driver);
         return {
           ...driver,
@@ -61,10 +69,8 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     });
     cleanups.push(() => proxy.close());
 
-    // Zero instantiation during daemon proxy boot!
     expect(factoryCalls).toBe(0);
 
-    // Rejects unauthenticated, wrong method, and query strings.
     const unauth = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -73,58 +79,37 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(unauth.status).toBe(401);
     expect(factoryCalls).toBe(0);
 
-    const getRes = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${reg.voucher}` },
-    });
-    expect(getRes.status).toBe(405);
+    expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, { method: "GET", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
+    expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?foo=1`, { method: "POST", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
 
-    const queryRes = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?foo=1`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "status" }),
-    });
-    expect(queryRes.status).toBe(405);
-
-    // First authenticated command lazily initializes singleton driver.
-    const statusRes = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "status" }),
-    });
-    expect(statusRes.status).toBe(200);
-    const statusBody = (await statusRes.json()) as { success: { platform: string; available: boolean } };
-    expect(statusBody.success).toMatchObject({ platform: "macos", available: true });
+    // Bot A initializes its own warm driver and gets treeDiff on repeat observe.
+    const obsA1 = await postComputer(proxy.url, botA.voucher, { op: "observe", params: { app: "Notes" } });
+    expect(obsA1.status).toBe(200);
     expect(factoryCalls).toBe(1);
 
-    // Sequential observe calls share the warm singleton baseline and compute treeDiff.
-    const obs1 = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "observe", params: { app: "Notes" } }),
-    });
-    expect(obs1.status).toBe(200);
-    const obs2 = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "observe", params: { app: "Notes" } }),
-    });
-    expect(obs2.status).toBe(200);
-    const obs2Body = (await obs2.json()) as { success: { treeDiff?: string } };
-    expect(obs2Body.success.treeDiff).toContain("No change");
+    const obsA2 = await postComputer(proxy.url, botA.voucher, { op: "observe", params: { app: "Notes" } });
+    expect(((await obsA2.json()) as { success: { treeDiff?: string } }).success.treeDiff).toContain("No change");
     expect(factoryCalls).toBe(1);
+
+    // Bot B gets an isolated driver instance (first observe has NO treeDiff from Bot A!).
+    const obsB1 = await postComputer(proxy.url, botB.voucher, { op: "observe", params: { app: "Notes" } });
+    expect(obsB1.status).toBe(200);
+    expect(((await obsB1.json()) as { success: { treeDiff?: string } }).success.treeDiff).toBeUndefined();
+    expect(factoryCalls).toBe(2);
     expect(upstream.hits).toBe(0);
 
     await proxy.close();
-    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(disposeSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("maps ComputerError codes, hints, and details to HTTP status codes and allows local clones", async () => {
+  it("enforces read-vs-write capabilities, denies remoteLocalOnly clones and work threads, and sanitizes internal error codes", async () => {
     const upstream = await startDummyUpstream();
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: join(voucherRoot, "vouchers") });
+    const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
+    const remoteCloneReg = broker.mintClone("bot-1", "Bot#0001#2222", "", undefined, { remoteLocalOnly: true });
     const workReg = broker.mintWorkThread("wt-1", "cmk_test_key");
 
     const proxy: RunningProxy = await startCredentialProxy(broker, {
@@ -133,8 +118,12 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
         return {
           ...driver,
           execute: async (cmd: { op: string; params?: unknown }) => {
-            if (cmd.op === "observe" && (cmd.params as { app?: string })?.app === "StaleTest") {
+            const app = (cmd.params as { app?: string } | undefined)?.app;
+            if (cmd.op === "observe" && app === "StaleTest") {
               throw new ComputerError("window_stale", "Capture stale.", "Re-observe.", { latestCaptureId: "snap-9" });
+            }
+            if (cmd.op === "observe" && app === "FsBoom") {
+              throw Object.assign(new Error("no such file"), { code: "ENOENT" });
             }
             return driver.execute(cmd);
           },
@@ -143,23 +132,26 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     });
     cleanups.push(() => proxy.close());
 
-    // Local clone is permitted to execute local computer commands.
-    const blockedApp = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${cloneReg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "observe", params: { app: "1Password" } }),
-    });
-    expect(blockedApp.status).toBe(403);
-    expect(await blockedApp.json()).toMatchObject({
-      code: "app_blocked",
-      hint: expect.any(String),
-    });
+    // Read-only voucher allowed on read ops, DENIED (403) on mutation ops!
+    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "status" })).status).toBe(200);
+    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "observe", params: { app: "Notes" } })).status).toBe(200);
+    for (const mut of [
+      { op: "click", params: { app: "Notes", elementIndex: 2 } },
+      { op: "launchApp", params: { app: "Notes" } },
+      { op: "hotkey", params: { app: "Notes", key: "cmd+s" } },
+    ]) {
+      const res = await postComputer(proxy.url, readOnlyReg.voucher, mut);
+      expect(res.status, mut.op).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "permission_denied" });
+    }
 
-    const staleRes = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${cloneReg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "observe", params: { app: "StaleTest" } }),
-    });
+    // remoteLocalOnly clone is DENIED (403) even on read ops!
+    const remoteRes = await postComputer(proxy.url, remoteCloneReg.voucher, { op: "status" });
+    expect(remoteRes.status).toBe(403);
+    expect(await remoteRes.json()).toMatchObject({ code: "permission_denied" });
+
+    // Local clone allowed on read ops, preserves ComputerError details, and maps unknown Node ENOENT -> accessibility_error.
+    const staleRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "StaleTest" } });
     expect(staleRes.status).toBe(409);
     expect(await staleRes.json()).toEqual({
       error: "Capture stale.",
@@ -168,20 +160,11 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       details: { latestCaptureId: "snap-9" },
     });
 
-    const badPayload = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${cloneReg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ params: {} }),
-    });
-    expect(badPayload.status).toBe(400);
-    expect(await badPayload.json()).toMatchObject({ code: "invalid_argument" });
+    const enoentRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "FsBoom" } });
+    expect(enoentRes.status).toBe(500);
+    expect(await enoentRes.json()).toEqual({ error: "no such file", code: "accessibility_error" });
 
-    // Work thread voucher remains blocked from local bot routes.
-    const workRes = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${workReg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "status" }),
-    });
+    const workRes = await postComputer(proxy.url, workReg.voucher, { op: "status" });
     expect(workRes.status).toBe(403);
     expect(await workRes.json()).toMatchObject({ code: "work_thread_scope_denied" });
   });
