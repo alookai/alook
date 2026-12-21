@@ -282,8 +282,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const closedTriggerFocusRing = await readTriggerFocusRing()
     expect(closedTriggerSurfaceStyle.targetHeight).toBe(44)
     expect(closedTriggerSurfaceStyle.targetWidth).toBeGreaterThanOrEqual(44)
-    expect(closedTriggerSurfaceStyle.surfaceHeight).toBe(30)
-    expect(closedTriggerSurfaceStyle.surfaceWidth).toBeGreaterThan(30)
+    expect(closedTriggerSurfaceStyle.surfaceHeight).toBe(36)
+    expect(closedTriggerSurfaceStyle.surfaceWidth).toBeGreaterThan(36)
     await inboxTrigger.click()
     await bob.page.mouse.move(0, 0)
     const mobileSurface = bob.page.getByTestId(tid.userBarExtension)
@@ -309,7 +309,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     }).toEqual({
       backgroundChanged: true,
       targetHeight: 44,
-      surfaceHeight: 30,
+      surfaceHeight: 36,
       boxShadow: "none",
     })
     await expect(bob.page.getByRole("button", { name: "Close Inbox" })).toHaveCount(1)
