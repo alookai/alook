@@ -66,11 +66,14 @@ describe("open-artifact-policy", () => {
     expect(isSafeExternalHttpUrl("javascript:void(0)")).toBeNull()
   })
 
-  it("hardens artifact iframe sandbox and allow policies against forms, downloads, popups, and clipboard access", () => {
-    expect(OPEN_ARTIFACT_SANDBOX).toBe("allow-scripts allow-same-origin")
+  it("hardens artifact iframe sandbox and allow policies against forms and clipboard access while allowing user popups and downloads", () => {
+    expect(OPEN_ARTIFACT_SANDBOX).toBe(
+      "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox",
+    )
     expect(OPEN_ARTIFACT_SANDBOX).not.toContain("allow-forms")
-    expect(OPEN_ARTIFACT_SANDBOX).not.toContain("allow-downloads")
-    expect(OPEN_ARTIFACT_SANDBOX).not.toContain("allow-popups")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-downloads")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-popups")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-popups-to-escape-sandbox")
     expect(OPEN_ARTIFACT_FRAME_ALLOW).toBe("fullscreen")
     expect(OPEN_ARTIFACT_FRAME_ALLOW).not.toContain("clipboard-write")
     expect(OPEN_ARTIFACT_FRAME_ALLOW).not.toContain("clipboard-read")

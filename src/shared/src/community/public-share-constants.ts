@@ -1,5 +1,5 @@
 export const OPEN_ARTIFACT_SANDBOX =
-  "allow-scripts allow-same-origin"
+  "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"
 
 export const OPEN_ARTIFACT_FRAME_ALLOW =
   "fullscreen"

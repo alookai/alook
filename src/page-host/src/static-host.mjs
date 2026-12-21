@@ -757,6 +757,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const contentType = object.httpMetadata?.contentType || contentTypeForPath(normalized);
   const lowerContentType = contentType.toLowerCase();
   const isHtml = lowerContentType.includes("text/html");
+  const isJs = /\b(?:text|application)\/(?:javascript|ecmascript)\b/.test(lowerContentType);
   const isSvg = lowerContentType.includes("image/svg+xml");
   const isXml = !isSvg && /\b(?:application|text)\/xml\b|\+xml\b/.test(lowerContentType);
   const headers = new Headers({
@@ -769,8 +770,10 @@ async function handleContentHost(request, url, env, ctx, origins) {
   if (isHtml) {
     headers.set(
       "content-security-policy",
-      `connect-src 'self'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${origins.join(" ")}`,
+      `connect-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${origins.join(" ")}`,
     );
+  } else if (isJs) {
+    headers.set("content-security-policy", "default-src 'none'; connect-src 'self'");
   } else if (isSvg) {
     headers.set("content-security-policy", `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${origins.join(" ")}`);
   } else if (isXml) {

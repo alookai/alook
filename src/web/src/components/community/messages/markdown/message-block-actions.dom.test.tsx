@@ -12,6 +12,8 @@ import {
   MESSAGE_BLOCK_EXPANDED_STORAGE_KEY,
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
+import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
+import { mermaid as defaultMermaidPlugin } from "@/lib/streamdown-plugins"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 import { tid } from "@/lib/community/testids"
 import { HtmlAttachmentPreview } from "../media/html-attachment-preview"
@@ -807,6 +809,33 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(svg.querySelector("style")?.textContent).toContain("url(#arrowhead)")
     expect(svg.querySelector("path[marker-end]")?.getAttribute("marker-end")).toBe("url(#arrowhead)")
     expect(svg.querySelector("text")?.textContent).toBe("Clean Label")
+    view.unmount()
+
+    clearMermaidSvgCache()
+    const parseSpy = vi.spyOn(DOMParser.prototype, "parseFromString")
+    const getMermaidSpy = vi.spyOn(defaultMermaidPlugin, "getMermaid").mockReturnValue({
+      initialize: () => {},
+      render: async () => ({
+        svg: sanitizeMermaidSvg('<svg viewBox="0 0 80 40"><script>alert(1)</script><text>Single Pass</text></svg>'),
+      }),
+    })
+    try {
+      const defaultView = renderCommunity(
+        <MessageBlockActionsContext value={true}>
+          <MessageBodyView plugins={{ mermaid: defaultMermaidPlugin }} text={"```mermaid\nflowchart LR\n  X --> Y\n```"} />
+        </MessageBlockActionsContext>,
+      )
+      await waitFor(() => {
+        const renderedSvg = defaultView.container.querySelector('[data-streamdown="mermaid"] svg')
+        expect(renderedSvg?.querySelector("text")?.textContent).toBe("Single Pass")
+      })
+      expect(defaultView.container.querySelector('[data-streamdown="mermaid"] script')).toBeNull()
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+      defaultView.unmount()
+    } finally {
+      getMermaidSpy.mockRestore()
+      parseSpy.mockRestore()
+    }
   })
 
   it("persists collapsed overrides for default-expanded blocks and expanded overrides for default-collapsed blocks across remount with a 200-entry LRU cap", async () => {
@@ -1084,7 +1113,17 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(getMermaidSpy).toHaveBeenCalledWith({
       securityLevel: "strict",
       htmlLabels: false,
-      flowchart: { htmlLabels: false },
+      secure: [
+        "secure",
+        "securityLevel",
+        "startOnLoad",
+        "maxTextSize",
+        "suppressErrorRendering",
+        "maxEdges",
+        "themeCSS",
+        "htmlLabels",
+        "flowchart",
+      ],
     })
 
     await act(async () => {

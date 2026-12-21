@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 const ALOOK_HOME_URL = "https://alook.ai";
 const PUBLIC_FRAME_NAME = "alook-public-page-frame";
-const STATIC_PAGE_SANDBOX = "allow-scripts allow-same-origin";
+const STATIC_PAGE_SANDBOX = "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox";
 const STATIC_PAGE_FRAME_ALLOW = "fullscreen";
 const PUBLIC_FAVICON_HTML = `<link rel="icon" type="image/svg+xml" href="/alook.svg"><link rel="icon" href="/favicon.ico">`;
 

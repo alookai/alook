@@ -13,10 +13,11 @@ import {
 } from "react"
 import type { DiagramPlugin } from "streamdown"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
 import {
+  MERMAID_SECURITY_CONFIG,
   mermaid as defaultMermaidPlugin,
   renderMermaidForShare,
-  sanitizeMermaidSvg,
 } from "@/lib/streamdown-plugins"
 
 const OVERFLOW_EPSILON_PX = 1
@@ -450,20 +451,20 @@ export function useMermaidDiagram(
     let cancelled = false
 
     const id = `alook-mermaid-${++mermaidRenderCounter}`
+    const isDefaultPlugin = plugin === defaultMermaidPlugin
     const renderPromise = shareMode
-      ? plugin === defaultMermaidPlugin
+      ? isDefaultPlugin
         ? renderMermaidForShare(id, chart)
         : plugin.getMermaid({
-          securityLevel: "strict",
-          htmlLabels: false,
-          flowchart: { htmlLabels: false },
+          ...MERMAID_SECURITY_CONFIG,
+          secure: [...MERMAID_SECURITY_CONFIG.secure],
         }).render(id, chart)
       : plugin.getMermaid().render(id, chart)
 
     void renderPromise
       .then((rendered) => {
         if (cancelled) return
-        const sanitizedSvg = sanitizeMermaidSvg(rendered.svg)
+        const sanitizedSvg = isDefaultPlugin ? rendered.svg : sanitizeMermaidSvg(rendered.svg)
         if (!sanitizedSvg) {
           setResult((prev) => ({
             key: renderKey,
