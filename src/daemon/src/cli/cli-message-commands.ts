@@ -322,7 +322,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       [
         "",
         "Notes:",
-        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>` (1:1 DM attachments cannot be forwarded outward by reference — download and re-upload them first).",
+        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>` (1:1 DM attachments cannot be forwarded outward by reference — run `message attachment download --id <id>` then `message attachment upload --file <path>`).",
         "  - To share a file with a remote machine's clone group, pass `--target /.local/<machineId>` so the remote machine is authorized to download it.",
         "  - For inline HTML previews, upload a self-contained UTF-8 .html file (<= 2 MiB) and see @alook-rich-format.md.",
         "",

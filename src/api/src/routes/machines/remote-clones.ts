@@ -110,7 +110,7 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
         404,
         "attachment not found",
         "ATTACHMENT_NOT_FOUND",
-        "Upload remote-machine files with `message attachment upload --target /.local/<machineId>`.",
+        "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
       )
     }
     const obj = await withR2Retry(

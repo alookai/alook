@@ -24,7 +24,7 @@ import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 const PAGE_LIMIT_HINT = "Delete an existing Page before creating a new one (run `alook page list` then `alook page delete --id <page_id>`)."
-const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward by reference; download and re-upload through the local PII filter if intended."
+const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward by reference; if intended, run `message attachment download --id <id>` and re-upload with `message attachment upload --file <path>` (automatically scanned by the local PII filter)."
 const SLIDES_ZIP_MAX_ASSETS = 40
 const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
 const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024

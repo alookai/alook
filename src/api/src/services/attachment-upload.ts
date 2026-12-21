@@ -612,7 +612,7 @@ export async function collectAttachmentToUserMeme(input: {
 }
 
 export const ATTACHMENT_REUPLOAD_HINT =
-  "1:1 DM attachments cannot be forwarded outward by reference; download and re-upload through the local PII filter if intended."
+  "1:1 DM attachments cannot be forwarded outward by reference; if intended, run `message attachment download --id <id>` and re-upload with `message attachment upload --file <path>` (automatically scanned by the local PII filter)."
 
 const remoteAuthErr = (status: 400 | 403 | 404, error: string, code: string) => ({
   ok: false as const,

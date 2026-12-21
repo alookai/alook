@@ -220,7 +220,7 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
               JSON.stringify({
                 error: "attachment not found",
                 code: "ATTACHMENT_NOT_FOUND",
-                hint: "Upload remote-machine files with `message attachment upload --target /.local/<machineId>`.",
+                hint: "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
               }),
             );
             return;

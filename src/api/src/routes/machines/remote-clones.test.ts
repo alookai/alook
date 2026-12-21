@@ -214,7 +214,7 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
       expect(blocked.status).toBe(404)
       await expect(blocked.json()).resolves.toMatchObject({
         code: "ATTACHMENT_NOT_FOUND",
-        hint: "Upload remote-machine files with `message attachment upload --target /.local/<machineId>`.",
+        hint: "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
       })
     }
 
