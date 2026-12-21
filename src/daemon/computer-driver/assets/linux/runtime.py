@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Persistent Linux AT-SPI2 + X11/Wayland NDJSON helper for @alook/computer-driver."""
 
+import collections
 import json
 import os
 import shutil
@@ -12,6 +13,8 @@ import uuid
 
 MAX_DEPTH = 32
 DEFAULT_MAX_NODES = 400
+MAX_CACHED_WINDOWS = 32
+WALK_DEADLINE_SECONDS = 8.0
 SECURITY_AGENTS = (
     "polkit-gnome-authentication-agent",
     "polkit-kde-authentication-agent",
@@ -23,6 +26,43 @@ ATSPI_HINT = (
     "Install python3-gi and gir1.2-atspi-2.0, and ensure at-spi2-core is running "
     "(e.g. `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core`)."
 )
+XDOTOOL_MODIFIERS = {
+    "ctrl": "ctrl",
+    "control": "ctrl",
+    "alt": "alt",
+    "opt": "alt",
+    "option": "alt",
+    "shift": "shift",
+    "meta": "super",
+    "cmd": "super",
+    "command": "super",
+    "win": "super",
+    "windows": "super",
+    "super": "super",
+    "cmdorctrl": "ctrl",
+}
+XDOTOOL_KEYSYMS = {
+    "enter": "Return",
+    "return": "Return",
+    "esc": "Escape",
+    "escape": "Escape",
+    "tab": "Tab",
+    "space": "space",
+    "spacebar": "space",
+    "backspace": "BackSpace",
+    "bs": "BackSpace",
+    "del": "Delete",
+    "delete": "Delete",
+    "forwarddelete": "Delete",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "home": "Home",
+    "end": "End",
+    "pageup": "Page_Up",
+    "pagedown": "Page_Down",
+}
 
 try:
     import gi  # type: ignore
@@ -30,13 +70,55 @@ try:
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi  # type: ignore
 
+    try:
+        Atspi.init()
+    except Exception:
+        pass
+    if hasattr(Atspi, "set_timeout"):
+        try:
+            Atspi.set_timeout(1500, 3000)
+        except Exception:
+            pass
     ATSPI_IMPORT_ERROR = None
 except Exception as exc:  # pragma: no cover
     Atspi = None
     ATSPI_IMPORT_ERROR = str(exc)
 
 SNAPSHOT_SEQ = 0
-CACHED_NODES = {}
+CACHED_NODES = collections.OrderedDict()
+
+
+def cache_window_nodes(win_id, nodes):
+    CACHED_NODES[win_id] = nodes
+    CACHED_NODES.move_to_end(win_id)
+    while len(CACHED_NODES) > MAX_CACHED_WINDOWS:
+        CACHED_NODES.popitem(last=False)
+
+
+def to_xdotool_key(combo):
+    raw = (combo or "").strip()
+    if not raw:
+        return ""
+    parts = [part.strip() for part in raw.split("+") if part.strip()]
+    if not parts:
+        return "plus" if "+" in raw else ""
+    out = []
+    for idx, token in enumerate(parts):
+        low = token.lower().replace(" ", "").replace("_", "").replace("-", "")
+        is_last = idx == len(parts) - 1
+        if not is_last and low in XDOTOOL_MODIFIERS:
+            out.append(XDOTOOL_MODIFIERS[low])
+        elif is_last and len(parts) == 1 and low in XDOTOOL_MODIFIERS:
+            out.append(XDOTOOL_MODIFIERS[low])
+        elif low in XDOTOOL_KEYSYMS:
+            out.append(XDOTOOL_KEYSYMS[low])
+        elif low.startswith("f") and low[1:].isdigit() and 1 <= int(low[1:]) <= 24:
+            out.append(f"F{int(low[1:])}")
+        elif len(token) == 1:
+            out.append(token)
+        else:
+            out.append(token)
+    return "+".join(out)
 
 
 def is_wayland():
@@ -204,8 +286,11 @@ def capture_screenshot(bounds, fmt="png"):
         return {"path": "", "format": out_fmt, "error": str(exc)}
 
 
-def walk_tree(node, depth, max_nodes, nodes, lines, state):
+def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None):
     if node is None or depth > MAX_DEPTH:
+        return
+    if deadline is not None and time.monotonic() >= deadline:
+        state["truncated"] = True
         return
     if len(nodes) >= max_nodes:
         state["truncated"] = True
@@ -241,12 +326,15 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state):
     if bounds:
         parts.append(f"@({bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']})")
     lines.append(" ".join(parts))
+    if deadline is not None and time.monotonic() >= deadline:
+        state["truncated"] = True
+        return
     try:
         count = node.get_child_count()
     except Exception:
         count = 0
     for i in range(count):
-        if len(nodes) >= max_nodes:
+        if len(nodes) >= max_nodes or (deadline is not None and time.monotonic() >= deadline):
             state["truncated"] = True
             break
         try:
@@ -254,15 +342,16 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state):
         except Exception:
             child = None
         if child is not None:
-            walk_tree(child, depth + 1, max_nodes, nodes, lines, state)
+            walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline)
 
 
 def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png"):
     global SNAPSHOT_SEQ
     nodes, lines, state = [], [], {"truncated": False}
-    walk_tree(win_node, 0, max_nodes or DEFAULT_MAX_NODES, nodes, lines, state)
+    deadline = time.monotonic() + WALK_DEADLINE_SECONDS
+    walk_tree(win_node, 0, max_nodes or DEFAULT_MAX_NODES, nodes, lines, state, deadline)
     win = window_info(win_node, win_index, safe_pid(app_node))
-    CACHED_NODES[win["id"]] = nodes
+    cache_window_nodes(win["id"], nodes)
     SNAPSHOT_SEQ += 1
     snap_id = f"linux-{SNAPSHOT_SEQ}"
     snap = {"id": snap_id, "app": app_info(app_node), "window": win, "treeText": "\n".join(lines), "elementCount": len(nodes)}
@@ -295,6 +384,7 @@ def run_x11_synthetic(kind, params, pid, bounds):
         if "=" in line:
             k, v = line.split("=", 1)
             saved[k.strip()] = v.strip()
+    moved_cursor = False
     try:
         search = subprocess.run([xdotool, "search", "--pid", str(pid)], capture_output=True, text=True, check=False)
         wids = [line.strip() for line in search.stdout.splitlines() if line.strip()]
@@ -304,24 +394,31 @@ def run_x11_synthetic(kind, params, pid, bounds):
             btn = {"left": "1", "middle": "2", "right": "3"}.get(str(params.get("button", "left")).lower(), "1")
             cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
             cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
+            moved_cursor = True
             subprocess.run([xdotool, "mousemove", "--sync", str(cx), str(cy), "click", "--repeat", str(max(1, int(params.get("clicks") or 1))), btn], check=True, timeout=5)
             return {"effect": "confirmed", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:click:{btn}"}, None
         if kind == "typeText":
             subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], check=True, timeout=10)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
         if kind in ("pressKey", "hotkey"):
-            key = str(params.get("key") or "")
+            key = to_xdotool_key(str(params.get("key") or ""))
+            if not key:
+                return None, fail("invalid_argument", "Empty key combo.")
             subprocess.run([xdotool, "key", "--clearmodifiers", key], check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:key:{key}"}, None
         if kind == "scroll":
             btn = {"up": "4", "down": "5", "left": "6", "right": "7"}.get(str(params.get("direction") or "down"), "5")
-            subprocess.run([xdotool, "click", "--repeat", str(max(1, int(params.get("amount") or 3))), btn], check=True, timeout=5)
+            cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
+            cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
+            moved_cursor = True
+            subprocess.run([xdotool, "mousemove", "--sync", str(cx), str(cy), "click", "--repeat", str(max(1, int(params.get("amount") or 3))), btn], check=True, timeout=5)
             return {"effect": "confirmed", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:scroll:{btn}"}, None
         return None, fail("action_not_supported", f"Unsupported action: {kind}")
     except Exception as exc:
         return None, fail("accessibility_error", f"X11 synthetic {kind} failed: {exc}")
     finally:
-        if "X" in saved and "Y" in saved:
+        if moved_cursor and "X" in saved and "Y" in saved:
+            time.sleep(0.025)
             subprocess.run([xdotool, "mousemove", saved["X"], saved["Y"]], capture_output=True, check=False)
 
 

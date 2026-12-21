@@ -56,6 +56,18 @@ describe("Windows native provider", () => {
     expect(source).toContain("PrintWindow");
     expect(source).toContain("GetCursorPos");
     expect(source).toContain("SetCursorPos");
+    expect(source).toContain("Thread.Sleep(25)");
+    expect(source).toContain("SetProcessDpiAwarenessContext");
+    expect(source).toContain("SetProcessDPIAware");
+    expect(source).toContain("AttachThreadInput");
+    expect(source).toContain("GetCurrentThreadId");
+    expect(source).toContain("BringWindowToTop");
+    expect(source).toContain("MAX_CACHED_WINDOWS = 32");
+    expect(source).toContain("_elementOrder");
+    expect(source).toContain('route = "accessibility"');
+    expect(source).not.toContain('"uia_pattern"');
+    expect(source).not.toContain('"uia_value"');
+    expect(source).not.toContain('"uia_scroll"');
     expect(source).toContain("param(");
     expect(source).toContain("[switch]$Serve");
 
@@ -146,7 +158,7 @@ rl.on("line", (line) => {
       action: "setValue",
       effect: "confirmed",
       delivery: "background",
-      route: "uia_pattern",
+      route: "accessibility",
       evidence: "ValuePattern.SetValue:readback_match=true",
       committed: "committed",
       verified: true,
@@ -196,7 +208,7 @@ rl.on("line", (line) => {
       expect(action.effect).toBe("confirmed");
       expect(action.delivery).toBe("background");
       expect(action.committed).toBe("committed");
-      expect(action.route).toBe("uia_pattern");
+      expect(action.route).toBe("accessibility");
 
       // Mutation NEVER replays on crash.
       await expect(

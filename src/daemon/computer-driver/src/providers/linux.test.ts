@@ -59,6 +59,14 @@ describe("Linux native provider", () => {
     expect(source).toContain("polkit-gnome-authentication-agent");
     expect(source).toContain("WAYLAND_DISPLAY");
     expect(source).toContain("xdotool");
+    expect(source).toContain("Atspi.init()");
+    expect(source).toContain("Atspi.set_timeout(1500, 3000)");
+    expect(source).toContain("WALK_DEADLINE_SECONDS = 8.0");
+    expect(source).toContain("time.monotonic()");
+    expect(source).toContain("MAX_CACHED_WINDOWS = 32");
+    expect(source).toContain("collections.OrderedDict()");
+    expect(source).toContain("time.sleep(0.025)");
+    expect(source).toMatch(/kind == "scroll"[\s\S]*?mousemove/);
 
     if (process.platform !== "win32") {
       const compileDir = mkdtempSync(join(tmpdir(), "linux-pycompile-"));
@@ -68,6 +76,45 @@ describe("Linux native provider", () => {
         ["-B", "-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)", scriptPath, join(compileDir, "runtime.pyc")],
         { stdio: "pipe" },
       );
+
+      // Verify X11 KeySym translation and 32-window LRU eviction directly in Python.
+      const out = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, sys",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "cases = ['enter', 'esc', 'ctrl+shift+tab', 'cmdorctrl+a', 'up', 'f12', 'meta+space', 'backspace', 'pageup']",
+            "mapped = {k: mod.to_xdotool_key(k) for k in cases}",
+            "for i in range(40): mod.cache_window_nodes(f'w:{i}', [i])",
+            "print(json.dumps({'mapped': mapped, 'cacheLen': len(mod.CACHED_NODES), 'oldestKept': next(iter(mod.CACHED_NODES))}))",
+          ].join("\n"),
+          scriptPath,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const parsed = JSON.parse(out.trim()) as {
+        mapped: Record<string, string>;
+        cacheLen: number;
+        oldestKept: string;
+      };
+      expect(parsed.mapped).toEqual({
+        enter: "Return",
+        esc: "Escape",
+        "ctrl+shift+tab": "ctrl+shift+Tab",
+        "cmdorctrl+a": "ctrl+a",
+        up: "Up",
+        f12: "F12",
+        "meta+space": "super+space",
+        backspace: "BackSpace",
+        pageup: "Page_Up",
+      });
+      expect(parsed.cacheLen).toBe(32);
+      expect(parsed.oldestKept).toBe("w:8");
     }
   });
 

@@ -22,6 +22,7 @@ public static class AlookWinComputerHelper {
   private const int MAX_DEPTH = 32;
   private const int DEFAULT_MAX_ELEMENTS = 400;
   private const int DEFAULT_MAX_EDGE = 1280;
+  private const int MAX_CACHED_WINDOWS = 32;
   private static readonly string[] SECURITY_PROCS = new string[] {
     "credentialuibroker", "consent", "consentui", "logonui"
   };
@@ -36,6 +37,17 @@ public static class AlookWinComputerHelper {
   private static long _snapshotSeq = 0;
   private static readonly Dictionary<string, List<AutomationElement>> _elements =
     new Dictionary<string, List<AutomationElement>>(StringComparer.OrdinalIgnoreCase);
+  private static readonly List<string> _elementOrder = new List<string>();
+
+  static AlookWinComputerHelper() {
+    try {
+      if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
+        SetProcessDPIAware();
+      }
+    } catch {
+      try { SetProcessDPIAware(); } catch { }
+    }
+  }
 
   [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
@@ -57,6 +69,11 @@ public static class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
@@ -348,6 +365,17 @@ public static class AlookWinComputerHelper {
     }
   }
 
+  private static void CacheElements(string key, List<AutomationElement> list) {
+    _elements[key] = list;
+    _elementOrder.Remove(key);
+    _elementOrder.Add(key);
+    while (_elements.Count > MAX_CACHED_WINDOWS && _elementOrder.Count > 0) {
+      string oldest = _elementOrder[0];
+      _elementOrder.RemoveAt(0);
+      _elements.Remove(oldest);
+    }
+  }
+
   private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt, out List<AutomationElement> list) {
     list = new List<AutomationElement>();
     List<string> lines = new List<string>();
@@ -357,7 +385,7 @@ public static class AlookWinComputerHelper {
       AutomationElement root = AutomationElement.FromHandle(hWnd);
       if (root != null) Walk(root.GetUpdatedCache(cr), 0, maxEl > 0 ? maxEl : DEFAULT_MAX_ELEMENTS, cr, list, lines, ref truncated);
     }
-    _elements[pid + ":0x" + hWnd.ToInt64().ToString("x")] = list;
+    CacheElements(pid + ":0x" + hWnd.ToInt64().ToString("x"), list);
     IntPtr fg = GetForegroundWindow();
     uint fgPid = 0;
     if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
@@ -394,10 +422,23 @@ public static class AlookWinComputerHelper {
   }
 
   private static bool EnsureForeground(IntPtr hWnd, bool restore) {
-    if (GetForegroundWindow() == hWnd) return true;
+    IntPtr fg = GetForegroundWindow();
+    if (fg == hWnd) return true;
     if (!restore) return false;
-    if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
-    SetForegroundWindow(hWnd);
+    uint curTid = GetCurrentThreadId();
+    uint fgPid;
+    uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+    bool attached = false;
+    try {
+      if (fgTid != 0 && fgTid != curTid) {
+        attached = AttachThreadInput(curTid, fgTid, true);
+      }
+      if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
+      BringWindowToTop(hWnd);
+      SetForegroundWindow(hWnd);
+    } finally {
+      if (attached) AttachThreadInput(curTid, fgTid, false);
+    }
     Thread.Sleep(60);
     return GetForegroundWindow() == hWnd;
   }
@@ -423,7 +464,12 @@ public static class AlookWinComputerHelper {
         INPUT u = new INPUT(); u.type = 0; u.u.mi.dwFlags = up; seq.Add(u);
       }
       SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-    } finally { if (hasSaved) SetCursorPos(saved.X, saved.Y); }
+    } finally {
+      if (hasSaved) {
+        Thread.Sleep(25);
+        SetCursorPos(saved.X, saved.Y);
+      }
+    }
   }
 
   private static void SendWheel(int x, int y, string dir, int amount) {
@@ -437,7 +483,12 @@ public static class AlookWinComputerHelper {
       inp.u.mi.dwFlags = (dir == "left" || dir == "right") ? 0x01000u : 0x0800u;
       inp.u.mi.mouseData = unchecked((uint)((dir == "down" || dir == "left") ? -delta : delta));
       SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
-    } finally { if (hasSaved) SetCursorPos(saved.X, saved.Y); }
+    } finally {
+      if (hasSaved) {
+        Thread.Sleep(25);
+        SetCursorPos(saved.X, saved.Y);
+      }
+    }
   }
 
   private static void SendText(string text) {
@@ -509,7 +560,7 @@ public static class AlookWinComputerHelper {
       if (hWnd == IntPtr.Zero) return Fail("window_not_found", "Window not found for " + appName, null);
 
       IntPtr fgBefore = GetForegroundWindow();
-      string effect = "confirmed", route = "uia_pattern", evidence = "", committed = null, delivery = "background";
+      string effect = "confirmed", route = "accessibility", evidence = "", committed = null, delivery = "background";
       bool isRight = string.Equals(Str(p, "button", "left"), "right", StringComparison.OrdinalIgnoreCase);
       Hashtable elErr;
       object pat;
@@ -536,7 +587,7 @@ public static class AlookWinComputerHelper {
           SendClick((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), "left", Int(p, "clicks", 1));
           route = "synthetic_events"; delivery = "foreground"; evidence = "SendInput:element_center";
         }
-        if (route == "uia_pattern") delivery = DeliveryAfter(fgBefore, hWnd);
+        if (route == "accessibility") delivery = DeliveryAfter(fgBefore, hWnd);
       } else if (kind == "setValue") {
         AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out elErr);
         if (elErr != null) return elErr;
@@ -562,7 +613,7 @@ public static class AlookWinComputerHelper {
           if (vp.Current.IsReadOnly) return Fail("value_not_settable", "Element value is read-only.", null);
           string target = (el.Current.IsPassword ? "" : (vp.Current.Value ?? "")) + text;
           committed = ApplyValuePattern(el, vp, target, out effect, out evidence);
-          route = "uia_value"; delivery = DeliveryAfter(fgBefore, hWnd);
+          route = "accessibility"; delivery = DeliveryAfter(fgBefore, hWnd);
         } else {
           if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element lacks ValuePattern for background typing.", "Pass restoreWindow: true to focus and type.");
           el.SetFocus(); SendText(text);
@@ -576,7 +627,7 @@ public static class AlookWinComputerHelper {
           ScrollAmount ha = dir == "left" ? ScrollAmount.SmallDecrement : (dir == "right" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
           ScrollAmount va = dir == "up" ? ScrollAmount.SmallDecrement : (dir == "down" ? ScrollAmount.SmallIncrement : ScrollAmount.NoAmount);
           ((ScrollPattern)pat).Scroll(ha, va);
-          route = "uia_scroll"; evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
+          route = "accessibility"; evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
         } else {
           if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass restoreWindow: true.");
           Rect br = el.Current.BoundingRectangle;
