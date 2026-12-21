@@ -37,7 +37,13 @@ vi.mock("../../services/db", () => ({
   getDb: (...args: unknown[]) => mockGetDb(...args),
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
-vi.mock("../../services/attachment-upload", () => ({ uploadAndPersistAttachment: (...args: unknown[]) => mockUploadAndPersistAttachment(...args) }))
+vi.mock("../../services/attachment-upload", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/attachment-upload")>()
+  return {
+    ...actual,
+    uploadAndPersistAttachment: (...args: unknown[]) => mockUploadAndPersistAttachment(...args),
+  }
+})
 vi.mock("../../services/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args) }))
 vi.mock("../../services/ws-do-client", () => ({ wsDoFetch: (...args: unknown[]) => mockWsDoFetch(...args) }))
 
@@ -206,6 +212,10 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
         makeEnv(new Uint8Array([1, 2, 3, 4])),
       )
       expect(blocked.status).toBe(404)
+      await expect(blocked.json()).resolves.toMatchObject({
+        code: "ATTACHMENT_NOT_FOUND",
+        hint: "Upload remote-machine files with `message attachment upload --target /.local/<machineId>`.",
+      })
     }
 
     // Reject cross-owner (404), disabled allowRemoteMachines (403), unbound bot (403), self-machine (400), same physical host (400 SAME_HOST_FORBIDDEN)

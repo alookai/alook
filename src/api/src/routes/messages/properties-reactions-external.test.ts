@@ -82,6 +82,7 @@ const q = vi.hoisted(() => ({
   communityAttachment: {
     getOwnedAttachmentById: vi.fn(),
     getReadableAttachmentById: vi.fn(),
+    getBotAttachableAttachmentById: vi.fn(),
   },
 }))
 
@@ -314,13 +315,13 @@ describe("community/messages marks, reactions, properties, and external-send rou
       },
     })
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({ ok: true, result: { message_id: 88 } }),
     )
     try {
-      // Human DM attachment readable by bot MUST NOT be attachable (getOwnedAttachmentById returns null)
+      // 1:1 DM attachment readable by bot MUST NOT be forwarded outward (getBotAttachableAttachmentById returns null)
       setupReplyRef()
-      q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce(null)
+      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
       q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
         id: "att_human_dm",
         uploaderId: "owner_1",
@@ -334,40 +335,63 @@ describe("community/messages marks, reactions, properties, and external-send rou
         env,
         body: { externalRef: "ext_tg_ref_1", text: "here", attachments: ["att_human_dm"] },
       })
-      expect(humanDenied.status).toBe(404)
-      expect(q.communityAttachment.getOwnedAttachmentById).toHaveBeenLastCalledWith(
+      expect(humanDenied.status).toBe(403)
+      await expect(humanDenied.json()).resolves.toMatchObject({
+        code: "ATTACHMENT_FORWARD_FORBIDDEN",
+        hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+      })
+      expect(q.communityAttachment.getBotAttachableAttachmentById).toHaveBeenLastCalledWith(
         expect.anything(),
         "att_human_dm",
         "bot_1",
-        { uploadScope: "bot" },
+        { ownUploadScope: "bot" },
       )
       expect(q.communityAttachment.getReadableAttachmentById).not.toHaveBeenCalled()
       expect(fetchSpy).not.toHaveBeenCalled()
 
-      // Non-'bot' scopes ('human' inbound, 'remote_clone', 'work_thread') are rejected even if returned
-      for (const badScope of ["human", "remote_clone", "work_thread"] as const) {
-        setupReplyRef()
-        q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
-          id: `att_${badScope}`,
-          uploaderId: "bot_1",
-          r2Key: "attachments/sha256/dmfile",
-          filename: "secret.txt",
-          contentType: "text/plain",
-          size: 20,
-          uploadScope: badScope,
-        })
-        const res = await req.bot("POST", "/api/community/messages/external-send", {
-          env,
-          body: { externalRef: "ext_tg_ref_1", text: "leak", attachments: [`att_${badScope}`] },
-        })
-        expect(res.status).toBe(404)
-      }
+      // 'remote_clone' attachment is rejected even if returned
+      setupReplyRef()
+      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+        id: "att_remote_clone",
+        uploaderId: "bot_1",
+        r2Key: "attachments/sha256/dmfile",
+        filename: "secret.txt",
+        contentType: "text/plain",
+        size: 20,
+        uploadScope: "remote_clone",
+      })
+      const remoteRes = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_tg_ref_1", text: "leak", attachments: ["att_remote_clone"] },
+      })
+      expect(remoteRes.status).toBe(403)
+      await expect(remoteRes.json()).resolves.toMatchObject({
+        code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      })
       expect(fetchSpy).not.toHaveBeenCalled()
+
+      // Server-channel human attachment (returned by getBotAttachableAttachmentById) succeeds
+      setupReplyRef()
+      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
+      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+        id: "att_server_human",
+        uploaderId: "owner_1",
+        r2Key: "attachments/sha256/botfile",
+        filename: "channel-report.txt",
+        contentType: "text/plain",
+        size: 15,
+        uploadScope: "human",
+      })
+      const serverAllowed = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_tg_ref_1", text: "from server", attachments: ["att_server_human"] },
+      })
+      expect(serverAllowed.status).toBe(200)
 
       // Bot's own 'bot'-scoped attachment succeeds
       setupReplyRef()
       q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
-      q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
+      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
         id: "att_bot_ok",
         uploaderId: "bot_1",
         r2Key: "attachments/sha256/botfile",
@@ -382,7 +406,7 @@ describe("community/messages marks, reactions, properties, and external-send rou
       })
       expect(okRes.status).toBe(200)
       await expect(okRes.json()).resolves.toMatchObject({ state: "sent", attachmentCount: 1 })
-      expect(fetchSpy).toHaveBeenCalledOnce()
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
     } finally {
       fetchSpy.mockRestore()
     }

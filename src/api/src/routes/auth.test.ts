@@ -1036,6 +1036,11 @@ describe("auth, native OAuth, and ws/token routes", () => {
       { method: "POST", url: "https://alook.ai/api/auth/%65mail-otp/check-verification-otp" },
       { method: "POST", url: "https://alook.ai/api/auth//email-otp/send-verification-otp" },
       { method: "POST", url: "https://alook.ai/api/auth/EMAIL-OTP/send-verification-otp" },
+      { method: "POST", url: "https://alook.ai/api/auth/email-otp/send-verification-otp/" },
+      { method: "POST", url: "https://alook.ai/api/auth/sign-up/email/" },
+      { method: "POST", url: "https://alook.ai/api/auth/update-user/" },
+      { method: "GET", url: "https://alook.ai/api/auth/get-session/" },
+      { method: "GET", url: "https://alook.ai/api/auth/" },
       { method: "GET", url: "https://alook.ai/api/auth/Get-Session" },
     ]
     for (const { method, url } of nonCanonicalCases) {

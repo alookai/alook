@@ -12,8 +12,11 @@ import apiPkg from "../../package.json"
 import {
   getAuth,
   isAppReviewEmail,
+  OTP_SEND_BETTER_AUTH_PATHS,
   PROD_DISABLED_BETTER_AUTH_PATHS,
   runWithAuthExecutionContext,
+  SERVER_ONLY_BETTER_AUTH_PATHS,
+  SERVER_ONLY_BETTER_AUTH_PREFIX,
 } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
@@ -42,26 +45,19 @@ import { buildClearAnalyticsUidCookies } from "../services/session-auth"
 import type { ApiEnv, AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
-const SERVER_ONLY_AUTH_PREFIX = "/api/auth/one-time-token"
+const AUTH_BASE_PATH = "/api/auth"
+const CANONICAL_AUTH_PATH_RE = /^\/api\/auth(?:\/[a-z0-9-]+)*$/
 const MAX_OTP_REQUEST_BODY_BYTES = 4096
 const MAX_TURNSTILE_TOKEN_LENGTH = 2048
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 const TURNSTILE_VERIFY_TIMEOUT_MS = 5000
 const TURNSTILE_TOKEN_HEADER = "X-Turnstile-Token"
-const OTP_SEND_PRIMARY_PATH = "/api/auth/email-otp/send-verification-otp"
-const PROD_DISABLED_AUTH_PATHS = new Set(
-  [...PROD_DISABLED_BETTER_AUTH_PATHS].map((path) => `/api/auth${path}`),
-)
-const OTP_SEND_PATHS = new Set([
-  OTP_SEND_PRIMARY_PATH,
-  "/api/auth/email-otp/request-password-reset",
-  "/api/auth/forget-password/email-otp",
-])
-const OTP_VERIFY_PATHS = new Set([
-  "/api/auth/sign-in/email-otp",
-  "/api/auth/email-otp/sign-in-email",
-  "/api/auth/email-otp/verify-email",
-  "/api/auth/email-otp/reset-password",
+const OTP_SEND_PRIMARY_SUBPATH = "/email-otp/send-verification-otp"
+const OTP_VERIFY_SUBPATHS = new Set([
+  "/sign-in/email-otp",
+  "/email-otp/sign-in-email",
+  "/email-otp/verify-email",
+  "/email-otp/reset-password",
 ])
 
 const attemptLog = createLogger({ service: "native-oauth/attempt" })
@@ -69,8 +65,6 @@ const cancelLog = createLogger({ service: "native-oauth/cancel" })
 const exchangeLog = createLogger({ service: "native-oauth/exchange" })
 const statusLog = createLogger({ service: "native-oauth/status" })
 const authAbuseLog = createLogger({ service: "auth/anti-abuse" })
-
-const NON_CANONICAL_AUTH_PATH_CHAR_RE = /[A-Z\\%\x00-\x20\x7f]/
 
 function extractRawPathname(rawUrl: string): string {
   const schemeEnd = rawUrl.indexOf("://")
@@ -90,40 +84,26 @@ function extractRawPathname(rawUrl: string): string {
   return endCandidates.length === 0 ? rest : rest.slice(0, Math.min(...endCandidates))
 }
 
-function isNonCanonicalAuthPath(rawPathname: string): boolean {
-  if (!rawPathname.startsWith("/api/auth/") && rawPathname !== "/api/auth") return true
-  if (rawPathname.includes("//") || NON_CANONICAL_AUTH_PATH_CHAR_RE.test(rawPathname)) return true
-  const segments = rawPathname.split("/")
-  return segments.some((segment) => segment === "." || segment === "..")
-}
-
-function isNonCanonicalAuthRequest(request: Request): boolean {
+function resolveCanonicalAuthSubpath(request: Request): string | null {
   const rawPathname = extractRawPathname(request.url)
-  if (isNonCanonicalAuthPath(rawPathname)) return true
+  if (!CANONICAL_AUTH_PATH_RE.test(rawPathname)) return null
   try {
-    return isNonCanonicalAuthPath(new URL(request.url).pathname)
+    const pathname = new URL(request.url).pathname
+    if (!CANONICAL_AUTH_PATH_RE.test(pathname)) return null
+    return pathname.slice(AUTH_BASE_PATH.length)
   } catch {
-    return true
+    return null
   }
-}
-
-function normalizeAuthPathname(request: Request): string {
-  return new URL(request.url).pathname.replace(/\/+$/, "")
 }
 
 function isServerOnlyAuthRequest(request: Request, isProd: boolean): boolean {
-  if (isNonCanonicalAuthRequest(request)) return true
-  const pathname = normalizeAuthPathname(request)
-  if (
-    pathname === "/api/auth/email-otp/check-verification-otp"
-    || pathname === "/api/auth/update-user"
-  ) {
-    return true
-  }
-  if (isProd && PROD_DISABLED_AUTH_PATHS.has(pathname)) return true
+  const subpath = resolveCanonicalAuthSubpath(request)
+  if (subpath === null) return true
+  if (SERVER_ONLY_BETTER_AUTH_PATHS.has(subpath)) return true
+  if (isProd && PROD_DISABLED_BETTER_AUTH_PATHS.has(subpath)) return true
   return (
-    pathname === SERVER_ONLY_AUTH_PREFIX
-    || pathname.startsWith(`${SERVER_ONLY_AUTH_PREFIX}/`)
+    subpath === SERVER_ONLY_BETTER_AUTH_PREFIX
+    || subpath.startsWith(`${SERVER_ONLY_BETTER_AUTH_PREFIX}/`)
   )
 }
 
@@ -249,8 +229,10 @@ async function gateAuthPostRequest(
   request: Request,
   env: ApiEnv,
 ): Promise<Response | null> {
-  const pathname = normalizeAuthPathname(request)
-  if (OTP_SEND_PATHS.has(pathname)) {
+  const subpath = resolveCanonicalAuthSubpath(request)
+  if (subpath === null) return serverOnlyNotFound()
+  const pathname = `${AUTH_BASE_PATH}${subpath}`
+  if (OTP_SEND_BETTER_AUTH_PATHS.has(subpath)) {
     const parsed = await readBoundedOtpSendBody(request.clone())
     if (!parsed.ok && parsed.reason === "oversized") {
       void request.body?.cancel().catch(() => {})
@@ -263,7 +245,7 @@ async function gateAuthPostRequest(
     const email = parsed.ok ? parsed.email : ""
     const bodyType = parsed.ok ? parsed.type : ""
     const isProd = isProductionMode(env)
-    if (isProd && pathname === OTP_SEND_PRIMARY_PATH && parsed.ok && parsed.hasForgetPassword) {
+    if (isProd && subpath === OTP_SEND_PRIMARY_SUBPATH && parsed.ok && parsed.hasForgetPassword) {
       void request.body?.cancel().catch(() => {})
       return serverOnlyNotFound()
     }
@@ -272,7 +254,7 @@ async function gateAuthPostRequest(
     if (!turnstile) return null
 
     if (
-      pathname === OTP_SEND_PRIMARY_PATH
+      subpath === OTP_SEND_PRIMARY_SUBPATH
       && bodyType === "sign-in"
       && email
       && isAppReviewEmail(env, email)
@@ -343,7 +325,7 @@ async function gateAuthPostRequest(
     return null
   }
 
-  if (OTP_VERIFY_PATHS.has(pathname)) {
+  if (OTP_VERIFY_SUBPATHS.has(subpath)) {
     const isProd = isProductionMode(env)
     const secCtx = await extractRequestSecurityContext(request, isProd)
     const rate = await checkRateLimit(env, "auth:otpVerifyIp", secCtx.ipHash)
@@ -631,7 +613,7 @@ export const authRoutes = new Hono<AppEnv>()
     const res = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
       getAuth(c.env).handler(c.req.raw),
     )
-    if (normalizeAuthPathname(c.req.raw) === "/api/auth/sign-out") {
+    if (resolveCanonicalAuthSubpath(c.req.raw) === "/sign-out") {
       const next = new Response(res.body, res)
       const isHttps = new URL(c.req.raw.url).protocol === "https:"
       for (const cookie of buildClearAnalyticsUidCookies(isHttps)) {

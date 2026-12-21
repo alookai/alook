@@ -70,17 +70,19 @@ export function fetchUpstreamAttachmentViaPool(
   reg: InternalRegistration,
   attachmentId: string,
   timeoutMs: number,
+  options?: { purpose?: "external_send" },
 ): Promise<
   | { ok: true; attachment: LocalExternalSendAttachment }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: number; error: string; code?: string; hint?: string }
 > {
-  const pathname = `/api/community/channels/resolve/attachments/${encodeURIComponent(attachmentId)}`;
+  const basePath = `/api/community/channels/resolve/attachments/${encodeURIComponent(attachmentId)}`;
+  const pathname = options?.purpose ? `${basePath}?purpose=${encodeURIComponent(options.purpose)}` : basePath;
   return new Promise((resolve) => {
     let settled = false;
     const finish = (
       result:
         | { ok: true; attachment: LocalExternalSendAttachment }
-        | { ok: false; status: number; error: string },
+        | { ok: false; status: number; error: string; code?: string; hint?: string },
     ) => {
       if (settled) return;
       settled = true;
@@ -106,11 +108,41 @@ export function fetchUpstreamAttachmentViaPool(
       (res) => {
         const status = res.statusCode ?? 0;
         if (status < 200 || status >= 300) {
-          res.resume();
-          finish({
-            ok: false,
-            status: status === 404 ? 404 : 502,
-            error: `Attachment unavailable (${attachmentId}: HTTP ${status})`,
+          const errChunks: Buffer[] = [];
+          let errLen = 0;
+          res.on("data", (chunk: Buffer) => {
+            if (errLen < 4096) {
+              errChunks.push(chunk.subarray(0, 4096 - errLen));
+              errLen += chunk.byteLength;
+            }
+          });
+          res.on("end", () => {
+            const outStatus = status === 403 || status === 404 ? status : 502;
+            let error = `Attachment unavailable (${attachmentId}: HTTP ${status})`;
+            let code: string | undefined;
+            let hint: string | undefined;
+            try {
+              const parsed = JSON.parse(Buffer.concat(errChunks).toString("utf8")) as Record<string, unknown>;
+              if (typeof parsed.error === "string" && parsed.error) error = parsed.error;
+              if (typeof parsed.code === "string" && parsed.code) code = parsed.code;
+              if (typeof parsed.hint === "string" && parsed.hint) hint = parsed.hint;
+            } catch {
+              // Non-JSON upstream error body; fall back to default status message.
+            }
+            finish({
+              ok: false,
+              status: outStatus,
+              error,
+              ...(code ? { code } : {}),
+              ...(hint ? { hint } : {}),
+            });
+          });
+          res.on("error", () => {
+            finish({
+              ok: false,
+              status: status === 403 || status === 404 ? status : 502,
+              error: `Attachment unavailable (${attachmentId}: HTTP ${status})`,
+            });
           });
           return;
         }

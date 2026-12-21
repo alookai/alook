@@ -24,6 +24,7 @@ import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 const PAGE_LIMIT_HINT = "Delete an existing Page before creating a new one (run `alook page list` then `alook page delete --id <page_id>`)."
+const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward by reference; download and re-upload through the local PII filter if intended."
 const SLIDES_ZIP_MAX_ASSETS = 40
 const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
 const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024
@@ -44,8 +45,14 @@ export interface PagePublishEnv extends PageHostEnv {
   COMMUNITY_MEDIA?: PagePublishMediaBucket
 }
 
-function fail(status: number, error: string, code?: string) {
-  return { ok: false as const, status, error, ...(code ? { code } : {}) }
+function fail(status: number, error: string, code?: string, hint?: string) {
+  return {
+    ok: false as const,
+    status,
+    error,
+    ...(code ? { code } : {}),
+    ...(hint ? { hint } : {}),
+  }
 }
 
 function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
@@ -138,16 +145,20 @@ async function readStaticPageArchive(
   attachmentId: string,
   requiredUploadScope: PagePublishUploadScope,
 ) {
-  const attachment = await queries.communityAttachment.getOwnedAttachmentById(
+  const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
     db,
     attachmentId,
     botId,
-    { uploadScope: requiredUploadScope },
+    { ownUploadScope: requiredUploadScope },
   )
+  if (!attachment || attachment.uploadScope === "remote_clone") {
+    return {
+      ok: false as const,
+      failure: fail(403, "Attachment cannot be published from a 1:1 DM or is not accessible", "ATTACHMENT_FORWARD_FORBIDDEN", ATTACHMENT_REUPLOAD_HINT),
+    }
+  }
   if (
-    !attachment
-    || (attachment.uploadScope !== undefined && attachment.uploadScope !== requiredUploadScope)
-    || attachment.contentType !== "application/zip"
+    attachment.contentType !== "application/zip"
     || !attachment.size
     || attachment.size > STATIC_PAGE_ZIP_MAX_BYTES
   ) {
@@ -511,17 +522,26 @@ async function registerMarkdownAttachment(
   }
   if (!env.COMMUNITY_MEDIA) return fail(503, kind === "slides" ? "Slides storage unavailable" : "Doc storage unavailable")
   const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
-  const attachment = await queries.communityAttachment.getOwnedAttachmentById(
+  const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
     db,
     attachmentId,
     botId,
-    { uploadScope: requiredUploadScope },
+    { ownUploadScope: requiredUploadScope },
   )
-  const validScope = attachment && (attachment.uploadScope === undefined || attachment.uploadScope === requiredUploadScope)
-  const isZip = kind === "slides" && validScope && attachment.contentType === "application/zip"
-  const isMd = validScope ? isMarkdownAttachment(attachment) : false
+  if (!attachment || attachment.uploadScope === "remote_clone") {
+    return fail(
+      403,
+      kind === "slides"
+        ? "Slides source file cannot be published from a 1:1 DM or is not accessible"
+        : "Markdown file cannot be published from a 1:1 DM or is not accessible",
+      "ATTACHMENT_FORWARD_FORBIDDEN",
+      ATTACHMENT_REUPLOAD_HINT,
+    )
+  }
+  const isZip = kind === "slides" && attachment.contentType === "application/zip"
+  const isMd = isMarkdownAttachment(attachment)
   const maxBytes = isZip ? SLIDES_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
-  if (!validScope || (!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
+  if ((!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
     return fail(400, kind === "slides" ? "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required" : "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required")
   }
   const cap = await checkPageCapacity(db, ownerUserId)

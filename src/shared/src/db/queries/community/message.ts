@@ -30,7 +30,7 @@ import {
 
 export { isMessageAttachmentConflict, isMessagePageConflict, type InsertedMessageAuthorProfile };
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
-import { attachmentOwnedWithScopeSql, attachmentReadableSql } from "./attachment";
+import { attachmentReadableSql } from "./attachment";
 import { markChannelMentionsReadBuilder, markMessageMentionReadBuilder } from "./mention";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
@@ -155,7 +155,10 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     .where(and(
       inArray(communityAttachment.id, ids),
       requiredUploadScope
-        ? attachmentOwnedWithScopeSql(db, data.authorId, requiredUploadScope)
+        ? attachmentReadableSql(db, data.authorId, {
+            excludeDmExceptChannelId: data.channelId,
+            ownUploadScope: requiredUploadScope,
+          })
         : and(
             attachmentReadableSql(db, data.authorId),
             ne(communityAttachment.uploadScope, "remote_clone"),

@@ -12,6 +12,7 @@ import {
   type ApiCloudImReplyTarget,
   type ApiImOutboundAttachment,
 } from "../../services/bot-external-send"
+import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { decryptOutboundImCreds } from "../../services/bot-im-control"
 import { getPrimaryDb } from "../../services/db"
 import type { AppEnv } from "../../types"
@@ -89,14 +90,21 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Attachment storage unavailable" }, 503)
       }
       for (const attachmentId of attachmentIds) {
-        const row = await queries.communityAttachment.getOwnedAttachmentById(
+        const row = await queries.communityAttachment.getBotAttachableAttachmentById(
           db,
           attachmentId,
           botUserId,
-          { uploadScope: "bot" },
+          { ownUploadScope: "bot" },
         )
-        if (!row || (row.uploadScope !== undefined && row.uploadScope !== "bot")) {
-          return c.json({ error: `Attachment not found: ${attachmentId}` }, 404)
+        if (!row || row.uploadScope === "remote_clone") {
+          return c.json(
+            {
+              error: `Attachment cannot be forwarded outward: ${attachmentId}`,
+              code: "ATTACHMENT_FORWARD_FORBIDDEN",
+              hint: ATTACHMENT_REUPLOAD_HINT,
+            },
+            403,
+          )
         }
         if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
           return c.json({ error: `Attachment exceeds max size: ${row.filename}` }, 413)

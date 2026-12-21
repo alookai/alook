@@ -164,12 +164,12 @@ export const PROD_DISABLED_BETTER_AUTH_PATHS = new Set([
   "/forget-password/email-otp",
   "/email-otp/reset-password",
 ])
-const SERVER_ONLY_BETTER_AUTH_PATHS = new Set([
+export const SERVER_ONLY_BETTER_AUTH_PATHS = new Set([
   "/update-user",
   "/email-otp/check-verification-otp",
 ])
-const SERVER_ONLY_BETTER_AUTH_PREFIX = "/one-time-token"
-const OTP_SEND_PATHS = new Set([
+export const SERVER_ONLY_BETTER_AUTH_PREFIX = "/one-time-token"
+export const OTP_SEND_BETTER_AUTH_PATHS = new Set([
   "/email-otp/send-verification-otp",
   "/email-otp/request-password-reset",
   "/forget-password/email-otp",
@@ -529,15 +529,15 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         if (isProd && PROD_DISABLED_BETTER_AUTH_PATHS.has(normalizedPath)) {
           throw new APIError("NOT_FOUND")
         }
-        if (OTP_SEND_PATHS.has(ctx.path)) {
+        if (OTP_SEND_BETTER_AUTH_PATHS.has(normalizedPath)) {
           const body = ctx.body as Record<string, unknown> | undefined
-          if (isProd && ctx.path === "/email-otp/send-verification-otp" && body?.type === "forget-password") {
+          if (isProd && normalizedPath === "/email-otp/send-verification-otp" && body?.type === "forget-password") {
             throw new APIError("NOT_FOUND")
           }
           if (typeof body?.email !== "string") return
           const rawEmail = body.email
           const otpType: EmailOtpType | null =
-            ctx.path === "/email-otp/send-verification-otp"
+            normalizedPath === "/email-otp/send-verification-otp"
               ? (typeof body.type === "string" && OTP_SEND_TYPES.has(body.type as EmailOtpType)
                   ? (body.type as EmailOtpType)
                   : null)
@@ -657,7 +657,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
           return
         }
 
-        if (ctx.path === "/sign-up/email") {
+        if (normalizedPath === "/sign-up/email") {
           const body = ctx.body as Record<string, unknown> | undefined
           if (typeof body?.email !== "string") return
           const rawEmail = body.email

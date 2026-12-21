@@ -1357,7 +1357,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   it("downloads attachment bytes from upstream for local ext_wx_ sends with attachments", async () => {
     const fileBytes = Buffer.from("hello-wechat-attachment");
     const server = await startTestServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/attachments/att_wx_1" && req.headers.authorization === `Bearer ${REAL_KEY}`) {
+      if (
+        req.url === "/api/community/channels/resolve/attachments/att_wx_1?purpose=external_send"
+        && req.headers.authorization === `Bearer ${REAL_KEY}`
+      ) {
         res.writeHead(200, {
           "content-type": "text/plain",
           "x-alook-filename": "utf-8''report%20final.txt",

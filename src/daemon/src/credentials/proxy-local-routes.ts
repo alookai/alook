@@ -272,8 +272,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       try {
         const resolvedAttachments: LocalExternalSendAttachment[] = [];
         const fetchTimeout = upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
-        const activePiiProxy = piiProxy ?? extFiltered.piiProxy;
-        const piiSubjectId = extFiltered.piiSubjectId ?? (reg.workThread ? "work_threads" : reg.agentId);
+        const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
         for (const attachmentId of extFiltered.attachments) {
           const cached = selfUploads?.get(reg.agentId, attachmentId) ?? null;
           if (cached) {
@@ -288,14 +287,19 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
             reg,
             attachmentId,
             fetchTimeout,
+            { purpose: "external_send" },
           );
           if (!fetched.ok) {
-            writeJson(res, fetched.status, { error: fetched.error });
+            writeJson(res, fetched.status, {
+              error: fetched.error,
+              ...(fetched.code ? { code: fetched.code } : {}),
+              ...(fetched.hint ? { hint: fetched.hint } : {}),
+            });
             return true;
           }
-          if (activePiiProxy) {
+          if (piiProxy) {
             try {
-              await scanAttachmentForPii(activePiiProxy, piiSubjectId, fetched.attachment);
+              await scanAttachmentForPii(piiProxy, piiSubjectId, fetched.attachment);
             } catch (piiError) {
               writePiiError(res, piiError);
               return true;

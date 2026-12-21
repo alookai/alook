@@ -14,14 +14,47 @@ afterEach(async () => {
 });
 
 async function startAttachmentUpstream(
-  files: Record<string, { body: Buffer; filename: string; contentType: string }>,
-): Promise<{ url: string }> {
+  files: Record<
+    string,
+    {
+      body: Buffer;
+      filename: string;
+      contentType: string;
+      uploadScope?: "bot" | "human" | "remote_clone" | "work_thread";
+      uploaderId?: string;
+      sourceChannelType?: "dm" | "text" | "group_dm" | "work_thread";
+    }
+  >,
+): Promise<{ url: string; requestedUrls: string[] }> {
+  const requestedUrls: string[] = [];
   const server = http.createServer((req, res) => {
-    const match = /^\/api\/community\/channels\/resolve\/attachments\/([^/?]+)$/.exec(req.url ?? "");
-    const entry = match ? files[decodeURIComponent(match[1]!)] : undefined;
+    const rawUrl = req.url ?? "";
+    requestedUrls.push(rawUrl);
+    const parsed = new URL(rawUrl, "http://127.0.0.1");
+    const match = /^\/api\/community\/channels\/resolve\/attachments\/([^/]+)$/.exec(parsed.pathname);
+    const id = match ? decodeURIComponent(match[1]!) : "";
+    const entry = id ? files[id] : undefined;
     if (!entry) {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "not found" }));
+      return;
+    }
+    const purpose = parsed.searchParams.get("purpose");
+    const authMatch = /^Bearer crk_(.+)$/.exec(String(req.headers.authorization ?? ""));
+    const callerBot = authMatch?.[1] ?? "";
+    const scope = entry.uploadScope ?? "bot";
+    const owner = entry.uploaderId ?? callerBot;
+    const isOwnBotUpload = scope === "bot" && owner === callerBot;
+    const isReadableNonDm = entry.sourceChannelType !== undefined && entry.sourceChannelType !== "dm";
+    if (purpose === "external_send" && (scope === "remote_clone" || (!isOwnBotUpload && !isReadableNonDm))) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: `Attachment cannot be forwarded outward: ${id}`,
+          code: "ATTACHMENT_FORWARD_FORBIDDEN",
+          hint: "1:1 DM attachments cannot be forwarded outward by reference; download and re-upload through the local PII filter if intended.",
+        }),
+      );
       return;
     }
     res.writeHead(200, {
@@ -34,7 +67,7 @@ async function startAttachmentUpstream(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const port = (server.address() as { port: number }).port;
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return { url: `http://127.0.0.1:${port}` };
+  return { url: `http://127.0.0.1:${port}`, requestedUrls };
 }
 
 function makePiiProxy(secret: string, throwRuntimeError?: boolean): PiiProxy {
@@ -164,5 +197,79 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     expect(res.status).toBe(422);
     await expect(res.json()).resolves.toMatchObject({ code: "PII_PLUGIN_FAILED" });
     expect(localExternalSend).not.toHaveBeenCalled();
+  });
+
+  it("sends ?purpose=external_send and rejects 1:1 DM and remote_clone attachments on WeChat localExternalSend even with ZERO PII filters while allowing server-channel and bot uploads", async () => {
+    const upstream = await startAttachmentUpstream({
+      att_owner_dm_image: {
+        body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        filename: "private-id-card.png",
+        contentType: "image/png",
+        uploadScope: "human",
+        uploaderId: "owner_1",
+        sourceChannelType: "dm",
+      },
+      att_remote_clone: {
+        body: Buffer.from("remote clone artifact"),
+        filename: "remote.txt",
+        contentType: "text/plain",
+        uploadScope: "remote_clone",
+        uploaderId: "bot_1",
+      },
+      att_server_channel_human: {
+        body: Buffer.from("server channel spec"),
+        filename: "spec.txt",
+        contentType: "text/plain",
+        uploadScope: "human",
+        uploaderId: "owner_1",
+        sourceChannelType: "text",
+      },
+      att_own_bot: {
+        body: Buffer.from("bot own report"),
+        filename: "report.txt",
+        contentType: "text/plain",
+        uploadScope: "bot",
+        uploaderId: "bot_1",
+      },
+    });
+    const localExternalSend = vi.fn(async (input: { externalRef: string }) => ({
+      ok: true as const,
+      response: { state: "sent" as const, externalRef: input.externalRef, platform: "wechat", messageId: "wx_ok" },
+    }));
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    // Explicitly NO pii proxy configured (zero PII filters).
+    const proxy = await startCredentialProxy(broker, {
+      localServices: {
+        selfUploads: new LocalSelfUploadCache(),
+        im: { sendExternalReply: localExternalSend },
+      } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    const postWx = (attachments: string[]) =>
+      fetch(`${proxy.url}/api/community/messages/external-send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ externalRef: "ext_wx_no_pii", text: "see file", attachments }),
+      });
+
+    for (const badId of ["att_owner_dm_image", "att_remote_clone"]) {
+      const denied = await postWx([badId]);
+      expect(denied.status, badId).toBe(403);
+      await expect(denied.json()).resolves.toMatchObject({
+        code: "ATTACHMENT_FORWARD_FORBIDDEN",
+        hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+      });
+    }
+    expect(localExternalSend).not.toHaveBeenCalled();
+    expect(upstream.requestedUrls).toEqual([
+      "/api/community/channels/resolve/attachments/att_owner_dm_image?purpose=external_send",
+      "/api/community/channels/resolve/attachments/att_remote_clone?purpose=external_send",
+    ]);
+
+    expect((await postWx(["att_server_channel_human"])).status).toBe(200);
+    expect((await postWx(["att_own_bot"])).status).toBe(200);
+    expect(localExternalSend).toHaveBeenCalledTimes(2);
   });
 });

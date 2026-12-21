@@ -1,13 +1,9 @@
-import {
-  createLogger,
-  isSamePhysicalHost,
-  isValidLocalMachineId,
-  sameHostForbiddenBody,
-} from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import { createLogger } from "@alook/shared"
+import { type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
+  authorizeRemoteCloneAttachmentAccess,
   runHumanAttachmentUpload,
   uploadAndPersistAttachment,
 } from "../../services/attachment-upload"
@@ -67,36 +63,16 @@ async function authorizeBotRemoteMachineUpload(
   if (!actor.isActive) {
     return Response.json({ error: "forbidden: bot is inactive", code: "BOT_INACTIVE" }, { status: 403 })
   }
-  if (!isValidLocalMachineId(remoteMachineId)) {
-    return Response.json({ error: "invalid machine id", code: "INVALID_MACHINE_ID" }, { status: 400 })
-  }
-  if (remoteMachineId === actor.machineId) {
-    return Response.json(
-      { error: "cannot scope remote clone upload to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
-      { status: 400 },
-    )
-  }
-  const [bot, targetMachine, sourceMachine] = await Promise.all([
-    queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId),
-    queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, remoteMachineId),
-    queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, actor.machineId),
-  ])
-  if (!bot || !bot.isActive) {
-    return Response.json({ error: "bot not found or inactive", code: "BOT_NOT_FOUND" }, { status: 403 })
-  }
-  if (!bot.allowRemoteMachines) {
-    return Response.json(
-      { error: "remote machine access is disabled for this bot", code: "REMOTE_MACHINES_DISABLED" },
-      { status: 403 },
-    )
-  }
-  if (!targetMachine) {
-    return Response.json({ error: "machine not found", code: "MACHINE_NOT_FOUND" }, { status: 404 })
-  }
-  if (isSamePhysicalHost(sourceMachine, targetMachine)) {
-    return Response.json(sameHostForbiddenBody(), { status: 400 })
-  }
-  return null
+  const authz = await authorizeRemoteCloneAttachmentAccess(db, {
+    ownerUserId: actor.ownerUserId,
+    botId: actor.userId,
+    remoteMachineId,
+    botMachineId: actor.machineId,
+    requireTargetMachine: true,
+    missingBotStatus: 403,
+    selfMachineMessage: "cannot scope remote clone upload to bot's own machine",
+  })
+  return authz.ok ? null : authz.response
 }
 
 export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(

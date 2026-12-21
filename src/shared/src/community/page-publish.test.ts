@@ -60,8 +60,8 @@ describe("registerSlidesAttachment", () => {
   it("registers single slides.md and handles idempotent re-register", async () => {
     const md = new TextEncoder().encode("# Q4 Deck\n\n---\n\n## Next");
     const { bucket, store } = makeMemoryBucket({ "att/slides.md": md });
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_1", r2Key: "att/slides.md", filename: "deck.md", contentType: "text/markdown", size: md.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_1", r2Key: "att/slides.md", filename: "deck.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "bot",
     } as never);
 
     const created = await registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_1");
@@ -86,8 +86,8 @@ describe("registerSlidesAttachment", () => {
       { path: "assets/hero.png", data: PNG_1X1 },
     ], "deck");
     const { bucket, store } = makeMemoryBucket({ "att/deck.zip": zip });
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_zip", r2Key: "att/deck.zip", filename: "deck.zip", contentType: "application/zip", size: zip.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_zip", r2Key: "att/deck.zip", filename: "deck.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "bot",
     } as never);
 
     const res = await registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_zip");
@@ -149,8 +149,8 @@ describe("registerSlidesAttachment", () => {
 
     for (const tc of cases) {
       const { bucket } = makeMemoryBucket({ "att/bad.zip": tc.bytes });
-      vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-        id: `att_${tc.name}`, r2Key: "att/bad.zip", filename: "bad.zip", contentType: "application/zip", size: tc.bytes.byteLength,
+      vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+        id: `att_${tc.name}`, r2Key: "att/bad.zip", filename: "bad.zip", contentType: "application/zip", size: tc.bytes.byteLength, uploadScope: "bot",
       } as never);
       const res = await registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", `att_${tc.name}`);
       expect(res.ok, tc.name).toBe(false);
@@ -169,8 +169,8 @@ describe("registerSlidesAttachment", () => {
     ], "deck");
 
     const { bucket, store, setFailPutKey } = makeMemoryBucket({ "att/race.zip": zip });
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_race", r2Key: "att/race.zip", filename: "race.zip", contentType: "application/zip", size: zip.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_race", r2Key: "att/race.zip", filename: "race.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "bot",
     } as never);
 
     // 1. Fail on content.md write -> assets and theme.css rolled back
@@ -218,8 +218,8 @@ describe("updatePageArchive", () => {
     const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
     const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength, uploadScope: "bot",
     } as never);
     const capacitySpy = vi.spyOn(queries.productPlan, "getPageCapacitySummary");
     const updateRowSpy = vi.spyOn(queries.communityPage, "updateOwnedStaticPage").mockResolvedValue({
@@ -308,10 +308,15 @@ describe("updatePageArchive", () => {
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({ ...existingPage, type: "slides" } as never);
     await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_v2")).resolves.toMatchObject({ ok: false, status: 400 });
 
-    // P2-1: Unowned/foreign attachment ID fails ownership check with 400 instead of leaking existence via 409.
+    // P2-1: Unowned/foreign or 1:1 DM attachment ID fails ownership/forwarding check with 403 ATTACHMENT_FORWARD_FORBIDDEN + re-upload hint.
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce(null as never);
-    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_foreign_tenant")).resolves.toMatchObject({ ok: false, status: 400 });
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce(null as never);
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_foreign_tenant")).resolves.toMatchObject({
+      ok: false,
+      status: 403,
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+    });
 
     // Idempotent retry with same attachment and omitted title returns immediately without touching page-host.
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
@@ -326,8 +331,8 @@ describe("updatePageArchive", () => {
     const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
     const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
     const getOwnedSpy = vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength, uploadScope: "bot",
     } as never);
 
     const deletedVersions: string[] = [];
@@ -433,10 +438,10 @@ describe("updatePageArchive", () => {
 
     // 5. Host config / archive / page-host error paths.
     expect(await updatePageArchive(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 503 });
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce(null as never);
-    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_missing")).toMatchObject({ ok: false, status: 400 });
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce({
-      id: "att_gone", r2Key: "att/gone.zip", filename: "gone.zip", contentType: "application/zip", size: 10,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_missing")).toMatchObject({ ok: false, status: 403, code: "ATTACHMENT_FORWARD_FORBIDDEN" });
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_gone", r2Key: "att/gone.zip", filename: "gone.zip", contentType: "application/zip", size: 10, uploadScope: "bot",
     } as never);
     expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_gone")).toMatchObject({ ok: false, status: 400 });
     const oversizedBucket = makeMemoryBucket({ "att/huge.zip": new Uint8Array(1) }).bucket;
@@ -445,8 +450,8 @@ describe("updatePageArchive", () => {
       const obj = await origGet(k);
       return obj ? { ...obj, size: 17 * 1024 * 1024 } : null;
     };
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce({
-      id: "att_huge", r2Key: "att/huge.zip", filename: "huge.zip", contentType: "application/zip", size: 10,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_huge", r2Key: "att/huge.zip", filename: "huge.zip", contentType: "application/zip", size: 10, uploadScope: "bot",
     } as never);
     expect(await updatePageArchive(db, { ...env, COMMUNITY_MEDIA: oversizedBucket }, "owner_1", "bot_1", existingPage.id, "att_huge")).toMatchObject({ ok: false, status: 400 });
 
@@ -496,8 +501,8 @@ describe("registerPageArchive", () => {
       ALOOK_PAGE_SERVICE_KEY: serviceKey,
     };
 
-    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
-      id: "att_hi", r2Key: "att/hi.zip", filename: "hi.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_hi", r2Key: "att/hi.zip", filename: "hi.zip", contentType: "application/zip", size: zipBytes.byteLength, uploadScope: "bot",
     } as never);
 
     // 1. Idempotent re-register returns existing page.
@@ -564,39 +569,49 @@ describe("registerPageArchive", () => {
       ALOOK_PAGE_SERVICE_KEY: "k".repeat(40),
     };
 
-    // work_thread_machine (botId === ownerUserId) cannot bind 'human' browser-uploaded file
-    const getOwnedSpy = vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById");
-    getOwnedSpy.mockResolvedValueOnce({
-      id: "att_human_md", r2Key: "att/private.md", filename: "private.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "human",
-    } as never);
-    const wtHumanDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_human_md", undefined, { requiredUploadScope: "work_thread" });
-    expect(wtHumanDoc.ok).toBe(false);
-    expect(getOwnedSpy).toHaveBeenLastCalledWith(db, "att_human_md", "owner_1", { uploadScope: "work_thread" });
+    // 1:1 DM attachment (getBotAttachableAttachmentById returns null) is rejected for work_thread_machine and bot
+    const getAttachableSpy = vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById");
+    getAttachableSpy.mockResolvedValueOnce(null as never);
+    const wtDmDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_human_dm_md", undefined, { requiredUploadScope: "work_thread" });
+    expect(wtDmDoc).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+    });
+    expect(getAttachableSpy).toHaveBeenLastCalledWith(db, "att_human_dm_md", "owner_1", { ownUploadScope: "work_thread" });
 
-    // work_thread_machine succeeds with 'work_thread' upload
-    getOwnedSpy.mockResolvedValueOnce({
+    // work_thread_machine succeeds with 'work_thread' upload OR readable server/work_thread human attachment
+    getAttachableSpy.mockResolvedValueOnce({
       id: "att_wt_md", r2Key: "att/private.md", filename: "private.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "work_thread",
     } as never);
     const wtOkDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_wt_md", undefined, { requiredUploadScope: "work_thread" });
     expect(wtOkDoc.ok).toBe(true);
 
-    // bot cannot bind 'human', 'remote_clone', or 'work_thread' archive in registerPageArchive or updatePageArchive
-    for (const badScope of ["human", "remote_clone", "work_thread"] as const) {
-      getOwnedSpy.mockResolvedValueOnce({
-        id: "att_bad_zip", r2Key: "att/private.zip", filename: "site.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: badScope,
-      } as never);
-      const res = await registerPageArchive(db, env, "owner_1", "bot_1", "att_bad_zip", "Title", { requiredUploadScope: "bot" });
-      expect(res.ok).toBe(false);
-      expect(getOwnedSpy).toHaveBeenLastCalledWith(db, "att_bad_zip", "bot_1", { uploadScope: "bot" });
-    }
+    // bot can publish readable server-channel 'human' attachment returned by getBotAttachableAttachmentById
+    getAttachableSpy.mockResolvedValueOnce({
+      id: "att_srv_md", r2Key: "att/private.md", filename: "server.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "human",
+    } as never);
+    const botSrvDoc = await registerSlidesAttachment(db, env, "owner_1", "bot_1", "att_srv_md", undefined, { requiredUploadScope: "bot" });
+    expect(botSrvDoc.ok).toBe(true);
+
+    // bot cannot bind 'remote_clone' archive or 1:1 DM archive (null) in registerPageArchive or updatePageArchive
+    getAttachableSpy.mockResolvedValueOnce({
+      id: "att_remote_zip", r2Key: "att/private.zip", filename: "site.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "remote_clone",
+    } as never);
+    expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_remote_zip", "Title", { requiredUploadScope: "bot" })).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+    });
+    expect(getAttachableSpy).toHaveBeenLastCalledWith(db, "att_remote_zip", "bot_1", { ownUploadScope: "bot" });
+
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({
       id: "page_1", artifactId: "art_1", archiveAttachmentId: "att_old", ownerUserId: "owner_1", botId: "bot_1", type: "page", title: "Old",
     } as never);
-    getOwnedSpy.mockResolvedValueOnce({
-      id: "att_human_zip", r2Key: "att/private.zip", filename: "site.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "human",
-    } as never);
-    const wtUpdateRejected = await updatePageArchive(db, env, "owner_1", "owner_1", "page_1", "att_human_zip", "New", { requiredUploadScope: "work_thread" });
-    expect(wtUpdateRejected.ok).toBe(false);
+    getAttachableSpy.mockResolvedValueOnce(null as never);
+    const wtUpdateRejected = await updatePageArchive(db, env, "owner_1", "owner_1", "page_1", "att_dm_zip", "New", { requiredUploadScope: "work_thread" });
+    expect(wtUpdateRejected).toMatchObject({ ok: false, status: 403, code: "ATTACHMENT_FORWARD_FORBIDDEN" });
     expect(hostFetch).not.toHaveBeenCalled();
   });
 });

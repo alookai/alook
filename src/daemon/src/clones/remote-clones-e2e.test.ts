@@ -94,7 +94,17 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
     const keyB = loadOrCreateMachineE2eeKey(path.join(dirB, "e2ee-key-cm_B.json"));
     const keyC = loadOrCreateMachineE2eeKey(path.join(dirC, "e2ee-key-cm_C.json"));
 
-    const r2 = new Map<string, { bytes: Buffer; filename: string; contentType: string; uploaderId: string }>();
+    const r2 = new Map<
+      string,
+      {
+        bytes: Buffer;
+        filename: string;
+        contentType: string;
+        uploaderId: string;
+        uploadScope: "bot" | "remote_clone";
+        remoteMachineId: string | null;
+      }
+    >();
     const wireTunnelBodies: string[] = [];
     let attSeq = 0;
     let allowRemoteBot1 = true;
@@ -180,16 +190,42 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
           fileBytes = rawBody.subarray(idx + 4, endIdx);
         }
         const id = `att_${++attSeq}`;
+        const isRemoteCloneUpload = url.pathname === "/api/community/machines/self/local-clones/attachments";
+        const authHeader = String(req.headers.authorization ?? "");
+        const machineFromKey = authHeader.match(/^Bearer cmk_(cm_[^/\s]+)$/)?.[1] ?? null;
+        const queryRemoteMachineId = url.searchParams.get("remoteMachineId");
+        const uploadScope = isRemoteCloneUpload || queryRemoteMachineId ? "remote_clone" : "bot";
+        const remoteMachineId = isRemoteCloneUpload ? machineFromKey : queryRemoteMachineId;
         const uploaderId = String(req.headers["x-alook-remote-bot-id"] ?? req.headers[brokerA.headerNames.agentId.toLowerCase()] ?? "bot_main_1");
-        r2.set(id, { bytes: Buffer.from(fileBytes), filename, contentType: fileContentType, uploaderId });
+        r2.set(id, { bytes: Buffer.from(fileBytes), filename, contentType: fileContentType, uploaderId, uploadScope, remoteMachineId });
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, filename, contentType: fileContentType, size: fileBytes.byteLength }));
         return;
       }
 
-      const dl = url.pathname.match(/^\/api\/community\/(?:channels\/resolve|machines\/self\/local-clones)\/attachments\/([^/]+)$/);
+      const dl = url.pathname.match(/^\/api\/community\/(channels\/resolve|machines\/self\/local-clones)\/attachments\/([^/]+)$/);
       if (dl && req.method === "GET") {
-        const entry = r2.get(dl[1]!);
+        const isRemoteCloneDownload = dl[1] === "machines/self/local-clones";
+        const entry = r2.get(dl[2]!);
         if (!entry) { res.writeHead(404).end(JSON.stringify({ error: "not found" })); return; }
+        if (isRemoteCloneDownload) {
+          const authHeader = String(req.headers.authorization ?? "");
+          const machineFromKey = authHeader.match(/^Bearer cmk_(cm_[^/\s]+)$/)?.[1] ?? null;
+          const botId = String(req.headers["x-alook-remote-bot-id"] ?? "");
+          if (
+            entry.uploaderId !== botId
+            || entry.uploadScope !== "remote_clone"
+            || entry.remoteMachineId !== machineFromKey
+          ) {
+            res.writeHead(404, { "content-type": "application/json" }).end(
+              JSON.stringify({
+                error: "attachment not found",
+                code: "ATTACHMENT_NOT_FOUND",
+                hint: "Upload remote-machine files with `message attachment upload --target /.local/<machineId>`.",
+              }),
+            );
+            return;
+          }
+        }
         res.writeHead(200, {
           "content-type": entry.contentType,
           "x-alook-filename": encodeURIComponent(entry.filename),
@@ -395,10 +431,16 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       const listBot2OnB = await (await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, { headers: { authorization: `Bearer ${vMain2.voucher}` } })).json() as { clones: unknown[] };
       expect(listBot2OnB.clones).toHaveLength(0);
 
-      // 3. Machine A standard attachment upload + send -a <id> to /.local/cm_B -> Machine B clone downloads cleanly!
+      // 3. Machine A cloud-scoped upload (without --target /.local/cm_B) MUST NOT be downloadable by Machine B clone,
+      // while uploading with --target /.local/cm_B tags uploadScope='remote_clone' + remoteMachineId='cm_B' and succeeds!
+      const cloudOnlyA = await apiMain1().attachmentUpload({
+        agentId: "bot_main_1",
+        file: { data: new Uint8Array(Buffer.from("CLOUD_ONLY_SECRET")), filename: "cloud-only.txt", contentType: "text/plain" },
+      });
       const fileFromA = Buffer.from("CONFIG_PAYLOAD_FROM_MACHINE_A");
       const upA = await apiMain1().attachmentUpload({
         agentId: "bot_main_1",
+        target: "/.local/cm_B",
         file: { data: new Uint8Array(fileFromA), filename: "spec-a.txt", contentType: "text/plain" },
       });
       const sendA = await apiMain1().send({
@@ -412,6 +454,10 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       expect(sessB).toBeDefined();
       expect(sessB.standingPrompt).toContain("/.local/cm_B");
       expect(sessB.prompts[0]).toContain("E2EE_PROMPT_A");
+
+      await expect(
+        sessB.api.attachmentDownload({ agentId: "bot_main_1", id: cloudOnlyA.id, destPath: path.join(dirB, "blocked.txt") }),
+      ).rejects.toThrow();
 
       const histOnB = await sessB.api.read({ agentId: "bot_main_1", channel: "/.local/cm_B" });
       const attOnB = histOnB.items.at(-1)!.content.attachments![0]!;

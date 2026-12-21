@@ -314,7 +314,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     "upload",
     "upload a local file (max 25 MiB; auto-computes image dimensions/thumbnails) and return its reusable attachment id; files are not delivered until sent via `message send -a <id>`",
   )
-    .option("--target <ref>", "optional legacy target (channel, DM, or thread ref)")
+    .option("--target <ref>", "target ref: required as /.local/<machineId> when sharing a file with a remote machine's clone group; optional legacy channel/DM/thread ref")
     .option("--file <path>", "local file to upload (required)")
     .option("--sticker", "upload an image as a frameless sticker (webp/gif/png/jpeg, <= 2 MiB)")
     .addHelpText(
@@ -322,11 +322,13 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       [
         "",
         "Notes:",
-        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>`.",
+        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>` (1:1 DM attachments cannot be forwarded outward by reference — download and re-upload them first).",
+        "  - To share a file with a remote machine's clone group, pass `--target /.local/<machineId>` so the remote machine is authorized to download it.",
         "  - For inline HTML previews, upload a self-contained UTF-8 .html file (<= 2 MiB) and see @alook-rich-format.md.",
         "",
-        "Example:",
-        '  alook message attachment upload --file /path/to/report.md',
+        "Examples:",
+        "  alook message attachment upload --file /path/to/report.md",
+        "  alook message attachment upload --target /.local/cm_gpu1 --file /path/to/config.json",
       ].join("\n"),
     )
     .action(jsonAction(cmdAttachmentUpload));

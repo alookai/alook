@@ -1,6 +1,7 @@
 import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
+import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { emitBotDmSystemEvents } from "./bot-dm-system-event"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
@@ -51,8 +52,10 @@ export type ApiCreateMessageResult =
     }
   | {
       ok: false
-      status: 400 | 404 | 409 | 429
+      status: 400 | 403 | 404 | 409 | 429
       error: string
+      code?: string
+      hint?: string
       retryAfterSec?: number
     }
 
@@ -605,6 +608,15 @@ export async function createCommunityMessage(
       if (replay) return replay
     }
     if (attachmentConflict) {
+      if (authorKind === "bot" || attachmentUploadScope !== undefined) {
+        return {
+          ok: false,
+          status: 403,
+          code: "ATTACHMENT_FORWARD_FORBIDDEN",
+          error: "attachment cannot be forwarded outward from a 1:1 DM or is not attachable to this target",
+          hint: ATTACHMENT_REUPLOAD_HINT,
+        }
+      }
       return {
         ok: false,
         status: 400,

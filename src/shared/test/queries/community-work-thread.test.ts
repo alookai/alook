@@ -8,6 +8,7 @@ import {
   communityMention,
   communityMessage,
   communityMessageAttachment,
+  communityMessageSeq,
 } from "../../src/db/community-schema";
 import { communityPage } from "../../src/db/page-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
@@ -876,7 +877,15 @@ describe("work threads on migrated SQLite", () => {
     expect(afterRollback?.status).toBe("failed");
     expect(afterRollback?.activeTurnId).toBeNull();
 
-    // P2-1: reconcileUnsyncedLocalWorkTurn validates & hydrates attachments via getOwnedAttachmentById & deduplicates IDs
+    // P2-1 & P1-3: reconcileUnsyncedLocalWorkTurn validates & hydrates owner attachments, deduplicates IDs,
+    // excludes remote_clone uploads, and rejects attachments already attached to another channel (e.g. private DM).
+    const localSyncThread = await createOwnerThread(db);
+    await db.insert(communityChannel).values({
+      id: "dm_private_owner",
+      type: "dm",
+      name: "",
+      createdAt: "2026-12-22T00:00:00.000Z",
+    }).run();
     await db.insert(communityAttachment).values([
       {
         id: "att-owned-1",
@@ -885,6 +894,35 @@ describe("work threads on migrated SQLite", () => {
         filename: "real-name.png",
         contentType: "image/png",
         size: 4096,
+        uploadScope: "human",
+      },
+      {
+        id: "att-same-thread",
+        uploaderId: "owner",
+        r2Key: "community/att-same-thread.png",
+        filename: "same-thread.png",
+        contentType: "image/png",
+        size: 512,
+        uploadScope: "human",
+      },
+      {
+        id: "att-dm-private",
+        uploaderId: "owner",
+        r2Key: "community/att-dm-private.pdf",
+        filename: "private-dm.pdf",
+        contentType: "application/pdf",
+        size: 2048,
+        uploadScope: "human",
+      },
+      {
+        id: "att-remote-clone",
+        uploaderId: "owner",
+        r2Key: "community/att-remote-clone.log",
+        filename: "remote.log",
+        contentType: "text/plain",
+        size: 128,
+        uploadScope: "remote_clone",
+        remoteMachineId: "mach-remote",
       },
       {
         id: "att-stranger-1",
@@ -893,9 +931,35 @@ describe("work threads on migrated SQLite", () => {
         filename: "secret.png",
         contentType: "image/png",
         size: 999,
+        uploadScope: "human",
       },
     ]).run();
-    const localSyncThread = await createOwnerThread(db);
+    await db.insert(communityMessage).values([
+      {
+        id: "msg_dm_private_1",
+        channelId: "dm_private_owner",
+        seq: 1,
+        authorId: "owner",
+        content: "private dm doc",
+        createdAt: "2026-12-22T00:00:00.000Z",
+      },
+      {
+        id: "msg_wt_same_1",
+        channelId: localSyncThread.channelId,
+        seq: 1,
+        authorId: "owner",
+        content: "prior thread file",
+        createdAt: "2026-12-22T00:00:00.000Z",
+      },
+    ]).run();
+    await db.insert(communityMessageSeq).values([
+      { channelId: "dm_private_owner", nextSeq: 1 },
+      { channelId: localSyncThread.channelId, nextSeq: 1 },
+    ]).run();
+    await db.insert(communityMessageAttachment).values([
+      { messageId: "msg_dm_private_1", attachmentId: "att-dm-private", position: 0 },
+      { messageId: "msg_wt_same_1", attachmentId: "att-same-thread", position: 0 },
+    ]).run();
     const synced = await reconcileLocalTurn(
       db,
       localSyncThread.channelId,
@@ -905,6 +969,9 @@ describe("work threads on migrated SQLite", () => {
         attachments: [
           { id: "att-owned-1", filename: "spoofed.txt", contentType: "text/plain", size: 1 },
           { id: "att-owned-1", filename: "dup.txt", contentType: "text/plain", size: 2 },
+          { id: "att-same-thread", filename: "same.png", contentType: "image/png", size: 512 },
+          { id: "att-dm-private", filename: "private-dm.pdf", contentType: "application/pdf", size: 2048 },
+          { id: "att-remote-clone", filename: "remote.log", contentType: "text/plain", size: 128 },
           { id: "att-stranger-1", filename: "stolen.png", contentType: "image/png", size: 999 },
         ],
       },
@@ -914,12 +981,13 @@ describe("work threads on migrated SQLite", () => {
     if (synced && !synced.alreadyPersisted) {
       expect(synced.userAttachments).toEqual([
         { id: "att-owned-1", filename: "real-name.png", contentType: "image/png", size: 4096 },
+        { id: "att-same-thread", filename: "same-thread.png", contentType: "image/png", size: 512 },
       ]);
       const linked = await db
         .select()
         .from(communityMessageAttachment)
         .where(eq(communityMessageAttachment.messageId, synced.userMessage!.id));
-      expect(linked.map((r) => r.attachmentId)).toEqual(["att-owned-1"]);
+      expect(linked.map((r) => r.attachmentId)).toEqual(["att-owned-1", "att-same-thread"]);
     }
 
     // P1-5: deleteMachineForUser also fails waiting_input work threads
