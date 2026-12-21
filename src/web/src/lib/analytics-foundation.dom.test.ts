@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  cancelAnalyticsTimer,
+  clearAnalyticsAccountState,
+  finishAnalyticsTimer,
   flushAnalyticsEvents,
   measureAnalyticsOperation,
   resetAnalyticsFoundationForTests,
+  startAnalyticsTimer,
   trackAnalyticsEvent,
   trackDailyActivePing,
 } from "./analytics-foundation"
@@ -359,5 +363,115 @@ describe("analytics-foundation client SDK", () => {
     hook?.()
     vi.advanceTimersByTime(10_000)
     expect(sendBeaconMock).not.toHaveBeenCalled()
+  })
+
+  it("tracks slow-path timers through rAF, supports cancel/preserve/overwrite/eviction/TTL, and fails open", async () => {
+    const rafQueue: Array<() => void> = []
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: () => void) => { rafQueue.push(cb); return rafQueue.length }))
+
+    startAnalyticsTimer("nav", "channel.switch", { surface: "channel" })
+    vi.advanceTimersByTime(42)
+    expect(finishAnalyticsTimer("nav", { afterPaint: true })).toBe(true)
+    expect(finishAnalyticsTimer("nav")).toBe(false)
+    vi.advanceTimersByTime(16)
+    rafQueue.shift()?.()
+
+    startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create" })
+    vi.advanceTimersByTime(25)
+    expect(finishAnalyticsTimer("nav")).toBe(true)
+
+    startAnalyticsTimer("cancelled", "inbox.jump", { surface: "inbox" })
+    cancelAnalyticsTimer("cancelled")
+    expect(finishAnalyticsTimer("cancelled")).toBe(false)
+
+    startAnalyticsTimer("expired", "page.open", { surface: "docs" })
+    vi.advanceTimersByTime(61_000)
+    expect(finishAnalyticsTimer("expired")).toBe(false)
+
+    for (let i = 0; i < 20; i += 1) startAnalyticsTimer(`k_${i}`, "channel.switch", { surface: "dm" })
+    expect(finishAnalyticsTimer("k_0")).toBe(false)
+    expect(finishAnalyticsTimer("k_19")).toBe(true)
+
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => { throw new Error("raf blocked") }))
+    startAnalyticsTimer("fail_open", "page.open", { surface: "page" })
+    expect(() => finishAnalyticsTimer("fail_open", { afterPaint: true })).not.toThrow()
+
+    flushAnalyticsEvents()
+    const batches = await Promise.all(sendBeaconMock.mock.calls.map((c) => readBeaconPayload(c[1])))
+    const events = batches.flatMap((b) => b.events)
+    expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+      ["operation", "channel.switch", "channel", "ok"],
+      ["operation", "thread.open", "create", "ok"],
+      ["operation", "channel.switch", "dm", "ok"],
+    ])
+    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(58)
+    expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(25)
+  })
+
+  it("catches up cross-midnight dau.ping on visibilitychange visible and clears remembered account on account reset", async () => {
+    vi.setSystemTime(new Date("2026-12-20T15:59:50.000Z"))
+    trackDailyActivePing("usr_long_tab")
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+
+    vi.setSystemTime(new Date("2026-12-20T16:00:05.000Z"))
+    document.dispatchEvent(new Event("visibilitychange"))
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(2)
+    const day2Payload = await readBeaconPayload(sendBeaconMock.mock.calls[1]?.[1])
+    expect(day2Payload.events).toEqual([expect.objectContaining({ kind: "activity", name: "dau.ping" })])
+
+    clearAnalyticsAccountState()
+    vi.setSystemTime(new Date("2026-12-21T16:00:05.000Z"))
+    document.dispatchEvent(new Event("visibilitychange"))
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("drops afterPaint rAF past 60s TTL, cancels queued rAF on cancel/account-reset, and guards token-scoped cancel", async () => {
+    const rafCallbacks = new Map<number, () => void>()
+    let nextRafId = 1
+    const cancelRafMock = vi.fn((id: number) => { rafCallbacks.delete(id) })
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: () => void) => { const id = nextRafId++; rafCallbacks.set(id, cb); return id }))
+    vi.stubGlobal("cancelAnimationFrame", cancelRafMock)
+
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    vi.advanceTimersByTime(50)
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    vi.advanceTimersByTime(61_000)
+    for (const cb of [...rafCallbacks.values()]) cb()
+    rafCallbacks.clear()
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    cancelAnalyticsTimer("page.open")
+    expect(cancelRafMock).toHaveBeenCalledTimes(1)
+    for (const cb of [...rafCallbacks.values()]) cb()
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    clearAnalyticsAccountState()
+    expect(cancelRafMock).toHaveBeenCalledTimes(2)
+    for (const cb of [...rafCallbacks.values()]) cb()
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    const staleToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    startAnalyticsTimer("nav", "channel.switch", { surface: "channel" })
+    cancelAnalyticsTimer("nav", staleToken)
+    expect(finishAnalyticsTimer("nav")).toBe(true)
+    flushAnalyticsEvents()
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toEqual([expect.objectContaining({ name: "channel.switch", surface: "channel", outcome: "ok" })])
   })
 })

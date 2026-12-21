@@ -9,6 +9,7 @@ import {
 import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import {
   pushBatchResetToMachine,
   pushMachineRefresh,
@@ -72,6 +73,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
       return c.json({ tokenId: token.tokenId, expiresAt: token.expiresAt }, 200)
     } catch (err) {
       if (err instanceof queries.productPlan.MachineLimitReachedError) {
+        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: err.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })
         return c.json({ error: "MACHINE_LIMIT_REACHED", machineCapacity: err.capacity }, 409)
       }
       if (err instanceof queries.productPlan.ProductEntitlementUnavailableError) {

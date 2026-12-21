@@ -1,6 +1,6 @@
 "use client"
 
-import { captureProductAnalytics, clearUnboundFirstHumanMessageActivation } from "@/lib/product-analytics"
+import { captureProductAnalytics, clearUnboundFirstHumanMessageActivation, markAuthSignInStart } from "@/lib/product-analytics"
 import { authFailureParams, oauthCallbackErrorMessage } from "@/lib/auth-failure"
 import { resolveSignInEntrySource, takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
@@ -406,6 +406,7 @@ function SignInForm({
     setStageError("")
     setRetryAfter(null)
     setLoading(true)
+    markAuthSignInStart()
     let parsedRetryAfter: number | null = null
     let succeeded = false
     try {
@@ -475,6 +476,7 @@ function SignInForm({
 
   async function verifyCode(value: string) {
     resetResendChallenge()
+    markAuthSignInStart()
     setLoading(true)
     try {
       const { error } = await authClient.signIn.emailOtp({
@@ -502,6 +504,7 @@ function SignInForm({
 
   async function runEmailSignIn(run: () => Promise<string | null>) {
     setEmailError("")
+    markAuthSignInStart()
     setLoading(true)
     const errorMessage = await run()
     if (errorMessage) {

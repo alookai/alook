@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { dmHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
@@ -100,8 +101,10 @@ function MeDmSidebar({
   const friendsActive = pathname === "/c/me/friends"
 
   const enterDm = useCallback((id: string) => {
-    communityRuntime.ui.get().uiHandlers.navigatePath?.(dmHref(id))
-  }, [communityRuntime.ui])
+    const href = dmHref(id)
+    if (pathname !== href) startAnalyticsTimer("nav", "channel.switch", { surface: "dm" })
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
+  }, [communityRuntime.ui, pathname])
 
   const onShowFriends = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)

@@ -8,7 +8,7 @@ import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFun
 const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
-import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, hydratePendingFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
+import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, hydratePendingFirstHumanMessageActivation, markAuthSignInStart, type ProductAnalyticsInput } from "./product-analytics"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "./analytics-foundation"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackPricingView, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
@@ -756,6 +756,29 @@ describe("Desktop product analytics", () => {
 
     const secondBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
     expect(secondBatch.events.map((e) => [e.kind, e.name, e.outcome])).toEqual([["operation", "auth.sign_in", "error"]])
+    resetAnalyticsFoundationForTests()
+  })
+
+  it("attaches elapsed durationMs to auth.sign_in success and failure events", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValueOnce(1_000_000).mockReturnValueOnce(1_000_420)
+    markAuthSignInStart()
+    await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: "web_direct" })
+    window.sessionStorage.setItem("alook:wae-auth-start", "999000")
+    await captureProductAnalytics({ event: "sign_in_failed", method: "email_otp", failureStage: "send_code", error: { status: 429 }, durationMs: 180 })
+    await vi.dynamicImportSettled()
+    flushAnalyticsEvents()
+    nowSpy.mockRestore()
+
+    const batch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(batch.events.map((e) => [e.name, e.outcome, e.durationMs])).toEqual([
+      ["auth.sign_in", "ok", 420],
+      ["auth.sign_in", "error", 180],
+    ])
+    expect(window.sessionStorage.getItem("alook:wae-auth-start")).toBeNull()
     resetAnalyticsFoundationForTests()
   })
 })

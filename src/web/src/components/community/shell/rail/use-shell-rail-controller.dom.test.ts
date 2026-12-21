@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
+import { finishAnalyticsTimer, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useShellRailController } from "./use-shell-rail-controller"
 
@@ -542,6 +543,34 @@ describe("useShellRailController", () => {
     } finally {
       mocks.servers = prevServers
       mocks.serversQueryOverride = null
+    }
+  })
+
+  it("skips arming nav timer when clicking the already-active server or channel, and arms on real switches", async () => {
+    resetAnalyticsFoundationForTests()
+    try {
+      const hook = await renderController()
+      hook.navigation.publishedHref = "/c/channels/s1"
+      await hook.rerender()
+
+      await act(async () => {
+        hook.current.railProps.onServerNavigate("s1")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
+
+      hook.navigation.publishedHref = "/c/channels/s1/c1"
+      await hook.rerender()
+      await act(async () => {
+        hook.current.navigate("s1", "c1")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
+
+      await act(async () => {
+        hook.current.navigate("s1", "c2")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(true)
+    } finally {
+      resetAnalyticsFoundationForTests()
     }
   })
 })

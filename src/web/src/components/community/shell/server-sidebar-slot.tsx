@@ -14,6 +14,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -385,16 +386,22 @@ function ServerSidebar({
     // The visible-row observer is the only optimistic/read writer. Navigation
     // itself must leave account unread state untouched.
     markSwitch("channel", id)
+    const href = channelHref(serverId, id)
+    const ui = getCommunityRuntime(queryClient).ui.get()
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: communityDb?.collections.channels.get(id)?.type === "forum" ? "forum" : "channel" })
+    }
     cancelPendingNavigation()
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(channelHref(serverId, id))
-  }, [cancelPendingNavigation, queryClient, serverId])
+    ui.uiHandlers.navigatePath?.(href)
+  }, [cancelPendingNavigation, communityDb, queryClient, serverId])
 
   const setActiveForumThread = useCallback((_parentId: string, id: string) => {
     markSwitch("channel", id)
+    const href = channelHref(serverId, id)
+    const ui = getCommunityRuntime(queryClient).ui.get()
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open" })
     cancelPendingNavigation()
-    getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
-      channelHref(serverId, id),
-    )
+    ui.uiHandlers.navigatePath?.(href)
   }, [cancelPendingNavigation, queryClient, serverId])
 
   const onSidebarOpenSettings = useCallback((section?: SettingsSection) => {

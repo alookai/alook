@@ -22,8 +22,8 @@ export type ProductAnalyticsInput =
   | { event: "web_desktop_prompt_action"; action: WebDesktopPromptAction; variant: WebDesktopPromptVariant; platform?: DesktopDownloadPlatform }
   | { event: "blog_newsletter_subscribed"; placement: BlogNewsletterPlacement; sourcePath?: string }
   | { event: "login_page_view"; entrySource?: AuthEntrySource }
-  | { event: "sign_up" | "sign_in_success"; method: string; entrySource?: AuthEntrySource }
-  | { event: "sign_in_failed"; method: string; failureStage: "send_code" | "verify_code" | "social_start" | "provider_callback"; error: unknown; entrySource?: AuthEntrySource }
+  | { event: "sign_up" | "sign_in_success"; method: string; entrySource?: AuthEntrySource; durationMs?: number }
+  | { event: "sign_in_failed"; method: string; failureStage: "send_code" | "verify_code" | "social_start" | "provider_callback"; error: unknown; entrySource?: AuthEntrySource; durationMs?: number }
   | ({ event: "onboarding_enter_clicked"; serverId: string } & OnboardingAnalyticsContext)
   | ({ event: "onboarding_first_message" } & OnboardingAnalyticsContext)
   | { event: "first_human_message"; conversationType: FirstHumanMessageConversationType; entrySource?: AuthEntrySource }
@@ -44,6 +44,15 @@ type EventFrameWindow = Window & {
 }
 const firstHumanMessageKey = "alook:first-human-message-pending"
 const firstHumanMessageTtlMs = 30 * 24 * 60 * 60 * 1000
+const authSignInStartKey = "alook:wae-auth-start"
+export function markAuthSignInStart(): void { try { window.sessionStorage.setItem(authSignInStartKey, String(Date.now())) } catch {} }
+function consumeAuthSignInDurationMs(explicit?: number): number | undefined {
+  let raw: string | null = null
+  try { raw = window.sessionStorage.getItem(authSignInStartKey); if (raw) window.sessionStorage.removeItem(authSignInStartKey) } catch {}
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) return explicit
+  const elapsed = raw ? Date.now() - Number(raw) : -1
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 600_000 ? elapsed : undefined
+}
 
 function isAllowed<T extends string>(list: readonly T[], value: unknown): value is T {
   return typeof value === "string" && (list as readonly string[]).includes(value)
@@ -133,9 +142,9 @@ function mirrorProductEventToWae(input: ProductAnalyticsInput): void {
       emitWae({ kind: "interaction", name: "invite.visit", surface: "invite" }); return
     case "sign_up":
     case "sign_in_success":
-      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.event, outcome: "ok", entrySource: input.entrySource }); return
+      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.event, outcome: "ok", entrySource: input.entrySource, durationMs: consumeAuthSignInDurationMs(input.durationMs) }); return
     case "sign_in_failed":
-      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.failureStage, outcome: "error", errorCode: authFailureParams(input.error).error_code.toLowerCase(), entrySource: input.entrySource }); return
+      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.failureStage, outcome: "error", errorCode: authFailureParams(input.error).error_code.toLowerCase(), entrySource: input.entrySource, durationMs: consumeAuthSignInDurationMs(input.durationMs) }); return
   }
 }
 

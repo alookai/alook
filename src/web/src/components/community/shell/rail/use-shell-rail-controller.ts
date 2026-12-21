@@ -8,6 +8,7 @@ import { toastApiError } from "@/lib/api/client"
 import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityServerId } from "@/lib/community/navigation/community-route"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import {
   consumeVoluntaryLeave,
@@ -116,8 +117,11 @@ export function useShellRailController({
   }, [breakpoint, communityDb])
   const onServerNavigate = useCallback((id: string) => {
     markSwitch("server", id)
-    viewOwner.get().navigation.push(serverDestination(id))
-  }, [serverDestination, viewOwner])
+    const nav = viewOwner.get().navigation, dest = serverDestination(id)
+    const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
+    if (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId) startAnalyticsTimer("nav", "channel.switch", { surface: "server" })
+    nav.push(dest)
+  }, [projectedActiveServerId, serverDestination, viewOwner])
   const homeDestination = useCallback(
     () => resolveCommunityLandingHref({ serverId: null, last: getLastMeLeaf(), breakpoint }),
     [breakpoint],
@@ -227,14 +231,11 @@ export function useShellRailController({
   }, [activeServerId, onOpenActiveServerNotifications, viewOwner])
   const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
-    const currentNavigation = viewOwner.get().navigation
-    if (channelId) {
-      const seq = options?.seq
-      const seqQuery = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1 ? `?seq=${seq}` : ""
-      currentNavigation.push(`/c/channels/${serverId}/${channelId}${seqQuery}`)
-      return
-    }
-    currentNavigation.push(serverDestination(serverId))
+    const nav = viewOwner.get().navigation, seq = options?.seq
+    const dest = channelId ? `/c/channels/${serverId}/${channelId}${typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1 ? `?seq=${seq}` : ""}` : serverDestination(serverId)
+    const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
+    if (!active || active !== dest) startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server" })
+    nav.push(dest)
   }, [serverDestination, viewOwner])
 
   const { refetch: refetchServers } = serversQuery

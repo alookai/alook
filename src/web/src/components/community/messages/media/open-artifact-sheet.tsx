@@ -45,6 +45,8 @@ import {
   fetchPageViewerToken,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
+import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { usePageFrameReveal } from "@/hooks/community/use-page-frame-reveal"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import { useConsumePrefetchedPageViewer, useTrackPagePreview } from "@/hooks/community/use-page-viewer-prefetch"
@@ -472,9 +474,13 @@ function OpenArtifactSheetSurface({
     ? classifyPageViewerError(tokenQuery.error)
     : null
   const frameResetKey = verifiedEmbed?.ok ? `${verifiedEmbed.url}#${retryNonce}` : null
+  useFinishAnalyticsTimerOnPaint("page.open", open && (Boolean(errorInfo) || Boolean(verifiedEmbed && !verifiedEmbed.ok)), `${page?.id ?? ""}:${retryNonce}`, { outcome: "error", errorCode: "token_load_failed" })
   const { visible: contentVisible, markLoaded: handleFrameLoad, reset: resetFrameReveal } = usePageFrameReveal(
     open,
     frameResetKey,
+    useCallback((outcome: "ok" | "timeout") => {
+      finishAnalyticsTimer("page.open", { outcome, errorCode: outcome === "timeout" ? "frame_reveal_timeout" : undefined, afterPaint: outcome === "ok" })
+    }, []),
   )
 
   const handleRetry = useCallback(() => {
