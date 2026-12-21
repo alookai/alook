@@ -117,9 +117,38 @@ describe("HTTP cache configuration", () => {
     ])
   })
 
-  it.each(["/index.md", "/pricing.md", "/agents/claude-code.md", "/compare/alook-vs-slack.md"])("keeps markdown alternates on a single 3600s cache policy for %s", (pathname) => {
+  it.each([
+    "/index.md",
+    "/pricing.md",
+    "/multiplayer-ai.md",
+    "/claude-group-chat.md",
+    "/chatgpt-group-chat.md",
+    "/discord-alternative.md",
+    "/agents/claude-code.md",
+    "/compare/alook-vs-slack.md",
+  ])("keeps markdown alternates on a single 3600s cache policy for %s", (pathname) => {
     expect(matchingPolicies("public/_headers", pathname)).toEqual(["public, max-age=3600"])
     expect(matchingHeaders("public/_headers", pathname, "X-Content-Type-Options")).toEqual(["nosniff"])
+  })
+
+  it.each([
+    "/multiplayer-ai",
+    "/claude-group-chat",
+    "/chatgpt-group-chat",
+    "/discord-alternative",
+  ])("declares canonical and alternate markdown Link headers for %s", (pathname) => {
+    expect(matchingHeaders("public/_headers", pathname, "Link")).toEqual([
+      `<https://alook.ai${pathname}.md>; rel="alternate"; type="text/markdown"`,
+    ])
+    expect(matchingHeaders("public/_headers", `${pathname}.md`, "Link")).toEqual([
+      `<https://alook.ai${pathname}>; rel="canonical"`,
+    ])
+    expect(matchingHeaders("public/_headers", `${pathname}.md`, "Content-Type")).toEqual([
+      "text/markdown; charset=utf-8",
+    ])
+    expect(matchingHeaders("public/_headers", `${pathname}.md`, "X-Robots-Tag")).toEqual([
+      "noindex",
+    ])
   })
 
   it("applies baseline security headers on /* while keeping /tools/* embeddable and /c/invite-shell no-referrer without duplicates", () => {
