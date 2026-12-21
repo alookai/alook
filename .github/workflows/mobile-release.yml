@@ -256,10 +256,7 @@ jobs:
         if: github.event_name == 'push' || inputs.upload == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          node scripts/ci/runners/verify-release-upgrade-gate.mjs
-          --repo "$GITHUB_REPOSITORY"
-          --sha "$GITHUB_SHA"
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
       - name: Prepare App Store Connect API key
         if: github.event_name == 'push' || inputs.upload == true
@@ -551,10 +548,7 @@ jobs:
         if: github.event_name == 'push' || inputs.publish_release == true || inputs.play_upload == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          node scripts/ci/runners/verify-release-upgrade-gate.mjs
-          --repo "$GITHUB_REPOSITORY"
-          --sha "$GITHUB_SHA"
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
       - name: Resolve GitHub release
         if: github.event_name == 'push' || inputs.publish_release == true

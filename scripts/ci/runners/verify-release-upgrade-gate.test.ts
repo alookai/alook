@@ -19,10 +19,16 @@ type CheckRunFixture = {
   name: string
   status: string
   conclusion: string | null
+  head_sha?: string
+  app?: { slug?: string | null } | null
+}
+
+function ghRun(run: CheckRunFixture): CheckRunFixture {
+  return { app: { slug: "github-actions" }, head_sha: SHA, ...run }
 }
 
 function makeAllPassingRuns(baseId = 100): CheckRunFixture[] {
-  return REQUIRED_RELEASE_UPGRADE_CHECKS.map((name, index) => ({
+  return REQUIRED_RELEASE_UPGRADE_CHECKS.map((name, index) => ghRun({
     id: baseId + index,
     name,
     status: "completed",
@@ -112,7 +118,7 @@ describe("verify-release-upgrade-gate", () => {
   it("fails fast immediately when Change Scope completes with failure", async () => {
     const harness = createClockHarness()
     const runs = [
-      { id: 1, name: "Change Scope", status: "completed", conclusion: "failure" },
+      ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "failure" }),
     ]
     await expect(verifyReleaseUpgradeGate({
       repo: REPO,
@@ -127,9 +133,9 @@ describe("verify-release-upgrade-gate", () => {
   it("fails closed after grace period when required checks are missing and no CI check is active", async () => {
     const harness = createClockHarness()
     const runs: CheckRunFixture[] = [
-      { id: 10, name: "Tag & Release", status: "in_progress", conclusion: null },
-      { id: 11, name: "Verify release upgrade gate", status: "in_progress", conclusion: null },
-      { id: 12, name: "build-windows", status: "in_progress", conclusion: null },
+      ghRun({ id: 10, name: "Tag & Release", status: "in_progress", conclusion: null }),
+      ghRun({ id: 11, name: "Verify release upgrade gate", status: "in_progress", conclusion: null }),
+      ghRun({ id: 12, name: "build-windows", status: "in_progress", conclusion: null }),
     ]
     await expect(verifyReleaseUpgradeGate({
       repo: REPO,
@@ -148,19 +154,19 @@ describe("verify-release-upgrade-gate", () => {
   it("polls while required or upstream CI checks are running and passes once all turn success", async () => {
     const harness = createClockHarness()
     const snapshots: CheckRunFixture[][] = [
-      [{ id: 1, name: "Change Scope", status: "in_progress", conclusion: null }],
+      [ghRun({ id: 1, name: "Change Scope", status: "in_progress", conclusion: null })],
       [
-        { id: 1, name: "Change Scope", status: "completed", conclusion: "success" },
-        { id: 2, name: "Desktop Web Upgrade Bundles", status: "in_progress", conclusion: null },
-        { id: 3, name: "Update N to N+1 dual-build gate", status: "queued", conclusion: null },
+        ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "success" }),
+        ghRun({ id: 2, name: "Desktop Web Upgrade Bundles", status: "in_progress", conclusion: null }),
+        ghRun({ id: 3, name: "Update N to N+1 dual-build gate", status: "queued", conclusion: null }),
       ],
       [
-        { id: 1, name: "Change Scope", status: "completed", conclusion: "success" },
-        { id: 2, name: "Desktop Web Upgrade Bundles", status: "completed", conclusion: "success" },
+        ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "success" }),
+        ghRun({ id: 2, name: "Desktop Web Upgrade Bundles", status: "completed", conclusion: "success" }),
         ...makeAllPassingRuns(10).filter((run) => run.name !== "UI E2E Gate"),
       ],
       [
-        { id: 1, name: "Change Scope", status: "completed", conclusion: "success" },
+        ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "success" }),
         ...makeAllPassingRuns(10),
       ],
     ]
@@ -200,7 +206,7 @@ describe("verify-release-upgrade-gate", () => {
         if (poll <= 5) {
           return jsonResponse({
             total_count: 1,
-            check_runs: [{ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null }],
+            check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null })],
           })
         }
         if (poll === 6) {
@@ -221,16 +227,16 @@ describe("verify-release-upgrade-gate", () => {
   it("respects the latest check run attempt by highest numeric id in both directions", () => {
     const olderFailureNewerSuccess = [
       ...makeAllPassingRuns(200),
-      { id: 50, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "failure" },
+      ghRun({ id: 50, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "failure" }),
     ]
-    expect(evaluateCheckRuns(olderFailureNewerSuccess).outcome).toBe("pass")
-    expect(selectLatestCheckRuns(olderFailureNewerSuccess).get("Update N to N+1 dual-build gate")?.id).toBe(200)
+    expect(evaluateCheckRuns(olderFailureNewerSuccess, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA).outcome).toBe("pass")
+    expect(selectLatestCheckRuns(olderFailureNewerSuccess, SHA).get("Update N to N+1 dual-build gate")?.id).toBe(200)
 
     const olderSuccessNewerFailure = [
       ...makeAllPassingRuns(200),
-      { id: 999, name: "Desktop Rust (windows-latest)", status: "completed", conclusion: "failure" },
+      ghRun({ id: 999, name: "Desktop Rust (windows-latest)", status: "completed", conclusion: "failure" }),
     ]
-    const failedEval = evaluateCheckRuns(olderSuccessNewerFailure)
+    const failedEval = evaluateCheckRuns(olderSuccessNewerFailure, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
     expect(failedEval.outcome).toBe("fail")
     expect(failedEval.failed).toEqual([
       expect.objectContaining({ name: "Desktop Rust (windows-latest)", id: 999, conclusion: "failure" }),
@@ -238,14 +244,62 @@ describe("verify-release-upgrade-gate", () => {
 
     const olderSuccessNewerInProgress = [
       ...makeAllPassingRuns(200),
-      { id: 999, name: "UI Mobile WebKit Stability", status: "in_progress", conclusion: null },
+      ghRun({ id: 999, name: "UI Mobile WebKit Stability", status: "in_progress", conclusion: null }),
     ]
-    expect(evaluateCheckRuns(olderSuccessNewerInProgress).outcome).toBe("wait")
+    expect(evaluateCheckRuns(olderSuccessNewerInProgress, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA).outcome).toBe("wait")
+  })
+
+  it("ignores non-github-actions third-party check runs and mismatched head_sha (anti-spoofing)", async () => {
+    const spoofedPassing = REQUIRED_RELEASE_UPGRADE_CHECKS.map((name, index) => ({
+      id: 9000 + index,
+      name,
+      status: "completed",
+      conclusion: "success",
+      head_sha: SHA,
+      app: { slug: index % 2 === 0 ? "third-party-app" : null },
+    }))
+    const spoofedActive = {
+      id: 9500,
+      name: "Change Scope",
+      status: "in_progress",
+      conclusion: null,
+      head_sha: SHA,
+      app: { slug: "third-party-app" },
+    }
+    const wrongShaRuns = makeAllPassingRuns(8000).map((run) => ({ ...run, head_sha: "0".repeat(40) }))
+    const combined = [...spoofedPassing, spoofedActive, ...wrongShaRuns]
+
+    const evaluation = evaluateCheckRuns(combined, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(evaluation.outcome).toBe("missing")
+    expect(evaluation.activeCiChecks).toEqual([])
+    expect(evaluation.missing).toHaveLength(REQUIRED_RELEASE_UPGRADE_CHECKS.length)
+
+    // Higher-id spoofed success must NOT override a real github-actions failure
+    const realFailureWithSpoofedSuccess = [
+      ...makeAllPassingRuns(100).map((run) =>
+        run.name === "Update N to N+1 dual-build gate" ? { ...run, conclusion: "failure" } : run,
+      ),
+      { id: 9999, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "success", head_sha: SHA, app: { slug: "evil-app" } },
+    ]
+    const overrideEval = evaluateCheckRuns(realFailureWithSpoofedSuccess, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(overrideEval.outcome).toBe("fail")
+    expect(overrideEval.failed[0].id).toBe(100)
+
+    const harness = createClockHarness()
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      graceSeconds: 20,
+      pollIntervalSeconds: 20,
+      fetchImpl: async () => jsonResponse({ total_count: combined.length, check_runs: combined }),
+      ...harness,
+    })).rejects.toThrow("missing required checks after 20s")
   })
 
   it("paginates across >100 check runs to find required checks on page 2", async () => {
     const harness = createClockHarness()
-    const fillerPage1: CheckRunFixture[] = Array.from({ length: 100 }, (_, index) => ({
+    const fillerPage1: CheckRunFixture[] = Array.from({ length: 100 }, (_, index) => ghRun({
       id: 1000 + index,
       name: `UI Playwright E2E (${index + 1}/100)`,
       status: "completed",
@@ -305,6 +359,50 @@ describe("verify-release-upgrade-gate", () => {
     })).rejects.toThrow("GitHub Checks API HTTP 401")
     expect(authErrorHarness.sleeps).toEqual([])
 
+    const perm403Harness = createClockHarness()
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      fetchImpl: async () => jsonResponse({ message: "Resource not accessible by integration" }, 403),
+      ...perm403Harness,
+    })).rejects.toThrow("GitHub Checks API HTTP 403")
+    expect(perm403Harness.sleeps).toEqual([])
+
+    const rate403Harness = createClockHarness()
+    let rate403Calls = 0
+    const rate403Recovered = await verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      retryBaseDelayMs: 300,
+      fetchImpl: async () => {
+        rate403Calls += 1
+        if (rate403Calls === 1) return jsonResponse({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0" })
+        return jsonResponse({ total_count: REQUIRED_RELEASE_UPGRADE_CHECKS.length, check_runs: makeAllPassingRuns() })
+      },
+      ...rate403Harness,
+    })
+    expect(rate403Recovered.ok).toBe(true)
+    expect(rate403Harness.sleeps).toEqual([300])
+
+    const exhausted503Harness = createClockHarness()
+    let calls503 = 0
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      maxHttpRetries: 2,
+      retryBaseDelayMs: 100,
+      fetchImpl: async () => {
+        calls503 += 1
+        return jsonResponse({ message: "Service unavailable" }, 503)
+      },
+      ...exhausted503Harness,
+    })).rejects.toThrow("GitHub Checks API HTTP 503")
+    expect(calls503).toBe(3)
+    expect(exhausted503Harness.sleeps).toEqual([100, 200])
+
     const timeoutHarness = createClockHarness()
     await expect(verifyReleaseUpgradeGate({
       repo: REPO,
@@ -314,7 +412,7 @@ describe("verify-release-upgrade-gate", () => {
       pollIntervalSeconds: 20,
       fetchImpl: async () => jsonResponse({
         total_count: 1,
-        check_runs: [{ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null }],
+        check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null })],
       }),
       ...timeoutHarness,
     })).rejects.toThrow("TIMED OUT after 40s")

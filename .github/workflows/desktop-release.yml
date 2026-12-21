@@ -324,10 +324,7 @@ jobs:
       - name: Verify release upgrade gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          node scripts/ci/runners/verify-release-upgrade-gate.mjs
-          --repo "$GITHUB_REPOSITORY"
-          --sha "$GITHUB_SHA"
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
   publish:
     needs: [verify-upgrade-gate, build-unix, build-windows]

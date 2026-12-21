@@ -10,8 +10,8 @@ export const REQUIRED_RELEASE_UPGRADE_CHECKS = [
   "UI E2E Gate",
 ]
 
-const CI_CHECK_PREFIXES = [
-  "Change Scope", "Desktop Web Upgrade Bundles", "Web static export and Blog OpenNext artifacts",
+export const CI_CHECK_PREFIXES = [
+  "PR Hygiene", "Change Scope", "Desktop Web Upgrade Bundles", "Web static export and Blog OpenNext artifacts",
   "Static checks", "Tests & Coverage", "DB Query Check", "Windows Tests", "App Packed Artifact",
   "E2E Tests", "Desktop Android", "Blog build", "Auth Worker build", "Storybook Browser Audit",
   "UI Playwright E2E", "UI Performance Budget", ...REQUIRED_RELEASE_UPGRADE_CHECKS,
@@ -24,18 +24,20 @@ const MAX_PAGES = 25
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const isCiCheck = (name) => CI_CHECK_PREFIXES.some((prefix) => name === prefix || name.startsWith(`${prefix} `))
 
-export function selectLatestCheckRuns(checkRuns) {
+export function selectLatestCheckRuns(checkRuns, expectedSha) {
   const latest = new Map()
   for (const run of checkRuns) {
     if (!run || typeof run.name !== "string" || !Number.isFinite(run.id)) continue
+    if (run.app?.slug !== "github-actions") continue
+    if (expectedSha && run.head_sha && run.head_sha !== expectedSha) continue
     const prev = latest.get(run.name)
     if (!prev || run.id > prev.id) latest.set(run.name, run)
   }
   return latest
 }
 
-export function evaluateCheckRuns(checkRuns, requiredChecks = REQUIRED_RELEASE_UPGRADE_CHECKS) {
-  const latest = selectLatestCheckRuns(checkRuns)
+export function evaluateCheckRuns(checkRuns, requiredChecks = REQUIRED_RELEASE_UPGRADE_CHECKS, expectedSha) {
+  const latest = selectLatestCheckRuns(checkRuns, expectedSha)
   const checks = requiredChecks.map((name) => {
     const run = latest.get(name)
     if (!run) return { name, state: "missing", status: "missing", conclusion: null, id: null }
@@ -109,7 +111,6 @@ async function fetchJsonPage(url, { token, fetchImpl, sleep, maxHttpRetries, ret
       : Math.min(retryBaseDelayMs * (attempt + 1), 15_000)
     await sleep(delay)
   }
-  throw new Error(`Exhausted retries for ${url}`)
 }
 
 export async function fetchAllCheckRuns(opts) {
@@ -147,7 +148,7 @@ export async function verifyReleaseUpgradeGate({
   while (true) {
     attempts += 1
     const checkRuns = await fetchAllCheckRuns({ repo, sha, token, apiBase, fetchImpl, sleep, maxHttpRetries, retryBaseDelayMs })
-    const evaluation = evaluateCheckRuns(checkRuns, requiredChecks)
+    const evaluation = evaluateCheckRuns(checkRuns, requiredChecks, sha)
     const currentNow = now()
     if (evaluation.outcome === "pass") {
       log(`Release upgrade gate PASSED for ${repo}@${sha}:\n${formatDiagnostics(evaluation)}`)

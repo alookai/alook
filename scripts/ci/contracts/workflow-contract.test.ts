@@ -12,7 +12,7 @@ import {
   buildCanonicalSubsetMap,
 } from "../runners/select-codeql-languages.mjs"
 import { parseBumpArgs } from "../../bump-version-lib.mjs"
-import { REQUIRED_RELEASE_UPGRADE_CHECKS } from "../runners/verify-release-upgrade-gate.mjs"
+import { CI_CHECK_PREFIXES, REQUIRED_RELEASE_UPGRADE_CHECKS } from "../runners/verify-release-upgrade-gate.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -2711,6 +2711,24 @@ describe("Release upgrade gate contract", () => {
     }
     for (const requiredCheck of REQUIRED_RELEASE_UPGRADE_CHECKS) {
       expect(expandedNames.has(requiredCheck), `missing in ci.yml: ${requiredCheck}`).toBe(true)
+    }
+    const ciJobNames = Object.values(ci.jobs)
+      .map((job) => job.name)
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => name.replace(/\s*\(\$\{\{.*?\}\}\)\s*$/, "").trim())
+    const allKnownCiNames = [...expandedNames, ...ciJobNames]
+    for (const prefix of CI_CHECK_PREFIXES) {
+      expect(
+        allKnownCiNames.some((jobName) => jobName === prefix || jobName.startsWith(prefix)),
+        `stale CI_CHECK_PREFIXES entry not in ci.yml: ${prefix}`,
+      ).toBe(true)
+    }
+    for (const expandedName of expandedNames) {
+      const normalized = expandedName.replace(/\s*\(\$\{\{.*?\}\}\)\s*$/, "").trim()
+      expect(
+        CI_CHECK_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix} `) || normalized.startsWith(`${prefix}(`)),
+        `ci.yml job not covered by CI_CHECK_PREFIXES: ${expandedName}`,
+      ).toBe(true)
     }
   })
 

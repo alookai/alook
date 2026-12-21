@@ -73,10 +73,7 @@ jobs:
         if: steps.check.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          node scripts/ci/runners/verify-release-upgrade-gate.mjs
-          --repo "$GITHUB_REPOSITORY"
-          --sha "$GITHUB_SHA"
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'

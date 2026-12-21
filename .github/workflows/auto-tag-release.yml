@@ -52,10 +52,7 @@ jobs:
         if: steps.check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          node scripts/ci/runners/verify-release-upgrade-gate.mjs
-          --repo "$GITHUB_REPOSITORY"
-          --sha "$GITHUB_SHA"
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
       - name: Create and push tag
         if: steps.check.outputs.exists == 'false'
