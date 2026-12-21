@@ -2,17 +2,21 @@ import { readBoundedJsonRequest } from "@alook/shared"
 import {
   ANALYTICS_MAX_BATCH_BYTES,
   ANALYTICS_MAX_BATCH_EVENTS,
+  ANALYTICS_PUBLIC_CLIENT_TYPES,
+  ANALYTICS_PUBLIC_MAX_VALUE,
   isPrivacyOptOutExempt,
   isValidAnonymousActorId,
   parseAnalyticsEvent,
 } from "@alook/shared/analytics"
 import { Hono } from "hono"
-import { recordAnalyticsEvent } from "../services/analytics"
+import { writeNormalizedAnalyticsEvent } from "../services/analytics"
 import { readAnalyticsConsent } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import { isCookieHumanSameOrigin, resolveCachedHumanSessionUserId } from "../services/session-auth"
 import type { AppEnv } from "../types"
+
+const PUBLIC_CLIENT_TYPE_SET = new Set<string>(ANALYTICS_PUBLIC_CLIENT_TYPES)
 
 function emptyResponse(status: number, extraHeaders?: Record<string, string>): Response {
   return new Response(null, {
@@ -22,8 +26,10 @@ function emptyResponse(status: number, extraHeaders?: Record<string, string>): R
 }
 
 export const analyticsEventsRoutes = new Hono<AppEnv>().post("/events", async (c) => {
-  const origin = c.req.raw.headers.get("Origin")
-  if ((origin && !isCookieHumanSameOrigin(c.req.raw)) || c.req.raw.headers.get("Sec-Fetch-Site") === "cross-site") {
+  if (
+    !isCookieHumanSameOrigin(c.req.raw)
+    || c.req.raw.headers.get("Sec-Fetch-Site") === "cross-site"
+  ) {
     return emptyResponse(403)
   }
 
@@ -38,8 +44,10 @@ export const analyticsEventsRoutes = new Hono<AppEnv>().post("/events", async (c
   const raw = await readBoundedJsonRequest(c.req.raw, ANALYTICS_MAX_BATCH_BYTES)
   if (!raw.ok) return emptyResponse(raw.reason === "oversized" ? 413 : 400)
   const events =
-    raw.value && typeof raw.value === "object" && !Array.isArray(raw.value)
-      && Array.isArray((raw.value as { events?: unknown }).events)
+    raw.value
+    && typeof raw.value === "object"
+    && !Array.isArray(raw.value)
+    && Array.isArray((raw.value as { events?: unknown }).events)
       ? (raw.value as { events: unknown[] }).events
       : null
   if (!events) return emptyResponse(400)
@@ -57,10 +65,19 @@ export const analyticsEventsRoutes = new Hono<AppEnv>().post("/events", async (c
     const rawItem = item as Record<string, unknown>
     const safeActorId =
       authUserId
-      ?? (typeof rawItem.actorId === "string" && isValidAnonymousActorId(rawItem.actorId) ? rawItem.actorId : "")
+      ?? (typeof rawItem.actorId === "string" && isValidAnonymousActorId(rawItem.actorId)
+        ? rawItem.actorId
+        : "")
     const normalized = parseAnalyticsEvent({ ...rawItem, actorId: safeActorId })
-    if (!normalized || (consentDenied && !isPrivacyOptOutExempt(normalized.kind))) continue
-    recordAnalyticsEvent(c.env, normalized)
+    if (!normalized) continue
+    if (!PUBLIC_CLIENT_TYPE_SET.has(normalized.clientType) || normalized.platform === "server") {
+      continue
+    }
+    if (!Number.isInteger(normalized.value) || normalized.value > ANALYTICS_PUBLIC_MAX_VALUE) {
+      continue
+    }
+    if (consentDenied && !isPrivacyOptOutExempt(normalized.kind)) continue
+    writeNormalizedAnalyticsEvent(c.env, normalized)
   }
 
   return emptyResponse(204)

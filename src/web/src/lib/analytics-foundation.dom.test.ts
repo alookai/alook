@@ -52,6 +52,10 @@ describe("analytics-foundation client SDK", () => {
   afterEach(() => {
     resetAnalyticsFoundationForTests()
     clearCookies()
+    Reflect.deleteProperty(window, "__TAURI__")
+    Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
+    Reflect.deleteProperty(window, "requestIdleCallback")
+    Reflect.deleteProperty(window, "cancelIdleCallback")
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -88,6 +92,32 @@ describe("analytics-foundation client SDK", () => {
     trackAnalyticsEvent({ kind: "activity", name: "session.active" })
     window.dispatchEvent(new Event("pagehide"))
     expect(sendBeaconMock).toHaveBeenCalledTimes(3)
+  })
+
+  it("uses requestIdleCallback when available and cancels pending idle handles on immediate flush or reset", () => {
+    let idleCb: (() => void) | null = null
+    const requestIdleMock = vi.fn((cb: () => void) => {
+      idleCb = cb
+      return 77
+    })
+    const cancelIdleMock = vi.fn()
+    Object.defineProperty(window, "requestIdleCallback", { configurable: true, value: requestIdleMock })
+    Object.defineProperty(window, "cancelIdleCallback", { configurable: true, value: cancelIdleMock })
+
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    vi.advanceTimersByTime(5_000)
+    expect(requestIdleMock).toHaveBeenCalledTimes(1)
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    flushAnalyticsEvents()
+    expect(cancelIdleMock).toHaveBeenCalledWith(77)
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    vi.advanceTimersByTime(5_000)
+    expect(idleCb).not.toBeNull()
+    idleCb!()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(2)
   })
 
   it("falls back to keepalive fetch when sendBeacon is unavailable or returns false", async () => {
@@ -153,7 +183,7 @@ describe("analytics-foundation client SDK", () => {
     }).not.toThrow()
   })
 
-  it("measureAnalyticsOperation preserves sync/async return values and rethrows original errors unchanged", async () => {
+  it("measureAnalyticsOperation preserves return values/errors, maps Abort/Timeout outcomes, and sanitizes invalid custom errorCode", async () => {
     const syncVal = measureAnalyticsOperation("op.parse", () => ({ ok: 1 }), { surface: "channel" })
     expect(syncVal).toEqual({ ok: 1 })
 
@@ -178,6 +208,31 @@ describe("analytics-foundation client SDK", () => {
       ),
     ).rejects.toBe(asyncErr)
 
+    const abortErr = new DOMException("aborted", "AbortError")
+    expect(() =>
+      measureAnalyticsOperation("op.aborted", () => {
+        throw abortErr
+      }),
+    ).toThrow(abortErr)
+
+    const timeoutErr = new DOMException("timed out", "TimeoutError")
+    await expect(
+      measureAnalyticsOperation("op.timed_out", async () => {
+        throw timeoutErr
+      }),
+    ).rejects.toBe(timeoutErr)
+
+    const badSlugErr = new Error("boom")
+    expect(() =>
+      measureAnalyticsOperation(
+        "op.bad_slug",
+        () => {
+          throw badSlugErr
+        },
+        { errorCode: () => "contains spaces and alice@example.com" },
+      ),
+    ).toThrow(badSlugErr)
+
     flushAnalyticsEvents()
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events.map((e) => [e.name, e.outcome, e.errorCode])).toEqual([
@@ -185,6 +240,9 @@ describe("analytics-foundation client SDK", () => {
       ["op.load", "ok", ""],
       ["op.sync_fail", "error", "unknown_error"],
       ["op.async_fail", "error", "network_failed"],
+      ["op.aborted", "cancelled", "aborted"],
+      ["op.timed_out", "timeout", "timeout"],
+      ["op.bad_slug", "error", "unknown_error"],
     ])
     for (const event of payload.events) {
       expect(typeof event.durationMs).toBe("number")
@@ -192,13 +250,63 @@ describe("analytics-foundation client SDK", () => {
     }
   })
 
-  it("respects Privacy opt-out for activity/interaction/feature while keeping operation and lifecycle enabled", async () => {
+  it("enriches Tauri Desktop/Mobile and iPadOS touch contexts accurately", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = {
+      formFactor: "desktop",
+      platform: "macos",
+    }
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    flushAnalyticsEvents()
+    const desktopPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(desktopPayload.events[0]).toMatchObject({
+      clientType: "desktop",
+      platform: "macos",
+      entrySource: "desktop",
+    })
+
+    resetAnalyticsFoundationForTests()
+    ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = {
+      formFactor: "mobile",
+      platform: "ios",
+    }
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    flushAnalyticsEvents()
+    const mobilePayload = await readBeaconPayload(sendBeaconMock.mock.calls[1]?.[1])
+    expect(mobilePayload.events[0]).toMatchObject({
+      clientType: "mobile",
+      platform: "ios",
+      entrySource: "mobile",
+    })
+
+    resetAnalyticsFoundationForTests()
+    Reflect.deleteProperty(window, "__TAURI__")
+    Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)")
+    const prevTouchPoints = Object.getOwnPropertyDescriptor(navigator, "maxTouchPoints")
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    try {
+      trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+      flushAnalyticsEvents()
+    } finally {
+      if (prevTouchPoints) Object.defineProperty(navigator, "maxTouchPoints", prevTouchPoints)
+      else Reflect.deleteProperty(navigator, "maxTouchPoints")
+    }
+    const ipadPayload = await readBeaconPayload(sendBeaconMock.mock.calls[2]?.[1])
+    expect(ipadPayload.events[0]).toMatchObject({
+      clientType: "web",
+      platform: "ios",
+    })
+  })
+
+  it("respects Privacy opt-out both at enqueue and retroactively at flush time", async () => {
+    trackAnalyticsEvent({ kind: "interaction", name: "ui.click", target: "queued_before_optout" })
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok", durationMs: 20 })
+
     document.cookie = "alook_analytics_consent=v1.denied; Path=/"
 
     trackAnalyticsEvent({ kind: "activity", name: "session.active" })
-    trackAnalyticsEvent({ kind: "interaction", name: "ui.click", target: "btn" })
     trackAnalyticsEvent({ kind: "feature", name: "feature.use", target: "search" })
-    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok", durationMs: 20 })
     trackAnalyticsEvent({ kind: "lifecycle", name: "app.error", outcome: "error", errorCode: "chunk_load" })
 
     flushAnalyticsEvents()

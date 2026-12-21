@@ -1,6 +1,7 @@
 import { DEV_WS_DO_URL } from "@alook/shared"
 import { Hono } from "hono"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
+import { maybeBuildAnalyticsUidSetCookie } from "../services/session-auth"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -58,5 +59,24 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
   for (const cookie of authResponse.headers.getSetCookie()) {
     response.headers.append("Set-Cookie", cookie)
   }
+  try {
+    const expiresAtRaw = (session.session as { expiresAt?: unknown }).expiresAt
+    const expiresAtMs =
+      typeof expiresAtRaw === "number"
+        ? expiresAtRaw
+        : typeof expiresAtRaw === "string"
+          ? Date.parse(expiresAtRaw)
+          : expiresAtRaw instanceof Date
+            ? expiresAtRaw.getTime()
+            : undefined
+    const analyticsCookie = await maybeBuildAnalyticsUidSetCookie(c.req.raw, {
+      userId: session.user.id,
+      secret: c.env.BETTER_AUTH_SECRET,
+      expiresAtMs,
+    })
+    if (analyticsCookie) {
+      response.headers.append("Set-Cookie", analyticsCookie)
+    }
+  } catch {}
   return response
 })

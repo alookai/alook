@@ -1,12 +1,36 @@
-export const ANALYTICS_EVENT_KINDS = ["activity", "interaction", "operation", "lifecycle", "feature"] as const
-export const ANALYTICS_EVENT_OUTCOMES = ["ok", "error", "timeout", "cancelled"] as const
+export const ANALYTICS_EVENT_KINDS = [
+  "activity",
+  "interaction",
+  "operation",
+  "lifecycle",
+  "feature",
+] as const
+
+export const ANALYTICS_EVENT_OUTCOMES = [
+  "ok",
+  "error",
+  "timeout",
+  "cancelled",
+] as const
+
+export const ANALYTICS_PUBLIC_CLIENT_TYPES = ["web", "desktop", "mobile"] as const
 export const ANALYTICS_CLIENT_TYPES = ["web", "desktop", "mobile", "api", "daemon"] as const
-export const ANALYTICS_PLATFORMS = ["macos", "windows", "linux", "ios", "android", "web", "server"] as const
+export const ANALYTICS_PLATFORMS = [
+  "macos",
+  "windows",
+  "linux",
+  "ios",
+  "android",
+  "web",
+  "server",
+] as const
 
 export const ANALYTICS_MAX_BATCH_EVENTS = 25
 export const ANALYTICS_MAX_BATCH_BYTES = 16 * 1024
 export const ANALYTICS_MAX_INDEX_BYTES = 96
 export const ANALYTICS_MAX_DURATION_MS = 86_400_000
+export const ANALYTICS_MAX_VALUE = 1_000_000
+export const ANALYTICS_PUBLIC_MAX_VALUE = 1_000
 export const ANALYTICS_ANON_PREFIX = "anon_"
 
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
@@ -51,12 +75,27 @@ export interface NormalizedAnalyticsEvent {
 
 export interface AnalyticsEngineDataPointShape {
   indexes: [string]
-  blobs: [string, string, string, string, string, string, string, string, string, string, string]
+  blobs: [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ]
   doubles: [number, number]
 }
 
+const ANALYTICS_OPTIONAL_OUTCOMES = [...ANALYTICS_EVENT_OUTCOMES, ""] as const
 const EVENT_NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/
 const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/
+const PURE_NUMERIC_RE = /^\d+$/
+const IPV4_LIKE_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/
 const ENTRY_SOURCE_RE = /^[a-z][a-z0-9_-]{0,31}$/
 const APP_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,23}$/
 const ACTOR_ID_RE = /^[A-Za-z0-9_-]{1,48}$/
@@ -70,6 +109,15 @@ function parseOneOf<T extends string>(list: readonly T[], value: unknown, fallba
 function parseOptionalMatch(value: unknown, pattern: RegExp, fallback = ""): string | null {
   if (value === undefined || value === "") return fallback && pattern.test(fallback) ? fallback : ""
   return typeof value === "string" && pattern.test(value) ? value : null
+}
+
+export function isValidAnalyticsSlug(value: string): boolean {
+  return SLUG_RE.test(value) && !PURE_NUMERIC_RE.test(value) && !IPV4_LIKE_RE.test(value)
+}
+
+function parseOptionalSlug(value: unknown): string | null {
+  if (value === undefined || value === "") return ""
+  return typeof value === "string" && isValidAnalyticsSlug(value) ? value : null
 }
 
 export function isPrivacyOptOutExempt(kind: AnalyticsEventKind): boolean {
@@ -89,28 +137,47 @@ export function parseAnalyticsEvent(
   if (typeof r.kind !== "string" || !(ANALYTICS_EVENT_KINDS as readonly string[]).includes(r.kind)) return null
   if (typeof r.name !== "string" || r.name.length > 48 || !EVENT_NAME_RE.test(r.name)) return null
 
-  const outcome = parseOneOf([...ANALYTICS_EVENT_OUTCOMES, ""] as const, r.outcome, "")
+  const outcome = parseOneOf(ANALYTICS_OPTIONAL_OUTCOMES, r.outcome, "")
   const clientType = parseOneOf(ANALYTICS_CLIENT_TYPES, r.clientType, defaults?.clientType ?? "web")
   const platform = parseOneOf(ANALYTICS_PLATFORMS, r.platform, defaults?.platform ?? "web")
-  const surface = parseOptionalMatch(r.surface, SLUG_RE)
-  const target = parseOptionalMatch(r.target, SLUG_RE)
-  const errorCode = parseOptionalMatch(r.errorCode, SLUG_RE)
+  const surface = parseOptionalSlug(r.surface)
+  const target = parseOptionalSlug(r.target)
+  const errorCode = parseOptionalSlug(r.errorCode)
   const appVersion = parseOptionalMatch(r.appVersion, APP_VERSION_RE, defaults?.appVersion)
   const actorId = parseOptionalMatch(r.actorId, ACTOR_ID_RE, defaults?.actorId)
   const entrySource = parseOptionalMatch(r.entrySource, ENTRY_SOURCE_RE, defaults?.entrySource)
   if (
-    outcome === null || clientType === null || platform === null
-    || surface === null || target === null || errorCode === null
-    || appVersion === null || actorId === null || entrySource === null
+    outcome === null
+    || clientType === null
+    || platform === null
+    || surface === null
+    || target === null
+    || errorCode === null
+    || appVersion === null
+    || actorId === null
+    || entrySource === null
   ) {
     return null
+  }
+
+  let value = 1
+  if (r.value !== undefined) {
+    if (
+      typeof r.value !== "number"
+      || !Number.isFinite(r.value)
+      || r.value < 0
+      || r.value > ANALYTICS_MAX_VALUE
+    ) {
+      return null
+    }
+    value = r.value
   }
 
   const durationMs =
     typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs > 0
       ? Math.min(r.durationMs, ANALYTICS_MAX_DURATION_MS)
       : 0
-  const value = typeof r.value === "number" && Number.isFinite(r.value) ? r.value : 1
+
   return {
     kind: r.kind as AnalyticsEventKind,
     name: r.name,
@@ -132,8 +199,17 @@ export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): Analyti
   return {
     indexes: [`${e.kind}:${e.name}:${e.clientType}`.slice(0, ANALYTICS_MAX_INDEX_BYTES)],
     blobs: [
-      e.kind, e.name, e.actorId, e.clientType, e.platform, e.appVersion,
-      e.surface, e.target, e.outcome, e.errorCode, e.entrySource,
+      e.kind,
+      e.name,
+      e.actorId,
+      e.clientType,
+      e.platform,
+      e.appVersion,
+      e.surface,
+      e.target,
+      e.outcome,
+      e.errorCode,
+      e.entrySource,
     ],
     doubles: [e.durationMs, e.value],
   }

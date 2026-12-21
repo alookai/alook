@@ -38,6 +38,7 @@ import {
   resolveRateLimitIpKey,
   resolveTrustedClientIp,
 } from "../services/request-security"
+import { buildClearAnalyticsUidCookies } from "../services/session-auth"
 import type { ApiEnv, AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -572,7 +573,16 @@ export const authRoutes = new Hono<AppEnv>()
     if (isServerOnlyAuthRequest(c.req.raw, isProductionMode(c.env))) return serverOnlyNotFound()
     const gated = await gateAuthPostRequest(c.req.raw, c.env)
     if (gated) return gated
-    return await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
+    const res = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
       getAuth(c.env).handler(c.req.raw),
     )
+    if (normalizeAuthPathname(c.req.raw) === "/api/auth/sign-out") {
+      const next = new Response(res.body, res)
+      const isHttps = new URL(c.req.raw.url).protocol === "https:"
+      for (const cookie of buildClearAnalyticsUidCookies(isHttps)) {
+        next.headers.append("Set-Cookie", cookie)
+      }
+      return next
+    }
+    return res
   })

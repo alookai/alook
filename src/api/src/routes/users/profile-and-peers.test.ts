@@ -245,6 +245,9 @@ describe("community/users profile, avatar, peers, search, rail & directory route
 
     const getRes = await req.human("GET", "/api/community/users/me/profile", { env })
     expect(getRes.status).toBe(200)
+    expect(
+      getRes.headers.getSetCookie().some((c) => c.startsWith("__Secure-alook_analytics_uid=v1.u_alice.")),
+    ).toBe(true)
     await expect(getRes.json()).resolves.toMatchObject({ id: "u_alice", name: "Alice" })
 
     expect(

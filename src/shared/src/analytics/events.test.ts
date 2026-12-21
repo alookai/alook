@@ -5,7 +5,11 @@ import {
   ANALYTICS_MAX_BATCH_EVENTS,
   ANALYTICS_MAX_DURATION_MS,
   ANALYTICS_MAX_INDEX_BYTES,
+  ANALYTICS_MAX_VALUE,
+  ANALYTICS_PUBLIC_CLIENT_TYPES,
+  ANALYTICS_PUBLIC_MAX_VALUE,
   isPrivacyOptOutExempt,
+  isValidAnalyticsSlug,
   isValidAnonymousActorId,
   parseAnalyticsEvent,
   toAnalyticsEngineDataPoint,
@@ -68,20 +72,29 @@ describe("unified analytics contract", () => {
     expect(point.doubles).toEqual([42.5, 2])
   })
 
-  it("clamps negative, NaN, Infinity, and oversized durations and defaults non-finite values to 1", () => {
-    const neg = parseAnalyticsEvent({ kind: "operation", name: "op.boot", durationMs: -10, value: Number.NaN })
+  it("clamps negative, NaN, Infinity, and oversized durations while strictly bounding value", () => {
+    const neg = parseAnalyticsEvent({ kind: "operation", name: "op.boot", durationMs: -10 })
     expect(neg?.durationMs).toBe(0)
     expect(neg?.value).toBe(1)
 
-    const nan = parseAnalyticsEvent({ kind: "operation", name: "op.boot", durationMs: Number.NaN, value: Number.POSITIVE_INFINITY })
+    const nan = parseAnalyticsEvent({ kind: "operation", name: "op.boot", durationMs: Number.NaN })
     expect(nan?.durationMs).toBe(0)
-    expect(nan?.value).toBe(1)
 
     const huge = parseAnalyticsEvent({ kind: "operation", name: "op.boot", durationMs: ANALYTICS_MAX_DURATION_MS * 10 })
     expect(huge?.durationMs).toBe(ANALYTICS_MAX_DURATION_MS)
+
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: 0 })?.value).toBe(0)
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: ANALYTICS_MAX_VALUE })?.value).toBe(ANALYTICS_MAX_VALUE)
+
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: -1 })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: 1e308 })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: ANALYTICS_MAX_VALUE + 1 })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: Number.NaN })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: Number.POSITIVE_INFINITY })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", value: Number.NEGATIVE_INFINITY })).toBeNull()
   })
 
-  it("rejects PII, spaces, stack traces, oversized fields, and invalid slugs", () => {
+  it("rejects PII, spaces, stack traces, pure-numeric IDs, IPv4s, oversized fields, and invalid slugs", () => {
     expect(parseAnalyticsEvent(null)).toBeNull()
     expect(parseAnalyticsEvent({ kind: "unknown", name: "op.boot" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "interaction", name: "UI Click" })).toBeNull()
@@ -90,6 +103,9 @@ describe("unified analytics contract", () => {
     expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", errorCode: "TypeError: cannot read x at line 1" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", errorCode: "alice@example.com" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "https://alook.ai/secret" })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "1234567890" })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "interaction", name: "ui.click", target: "192.168.1.1" })).toBeNull()
+    expect(parseAnalyticsEvent({ kind: "operation", name: "op.boot", errorCode: "404" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "interaction", name: "ui.click", target: "t".repeat(49) })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "activity", name: "session.active", actorId: "alice@example.com" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "activity", name: "session.active", actorId: "u".repeat(49) })).toBeNull()
@@ -99,6 +115,10 @@ describe("unified analytics contract", () => {
     expect(parseAnalyticsEvent({ kind: "activity", name: "session.active", outcome: "failed" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "activity", name: "session.active", clientType: "cli" })).toBeNull()
     expect(parseAnalyticsEvent({ kind: "activity", name: "session.active", platform: "freebsd" })).toBeNull()
+
+    expect(isValidAnalyticsSlug("http_503")).toBe(true)
+    expect(isValidAnalyticsSlug("13800138000")).toBe(false)
+    expect(isValidAnalyticsSlug("10.0.0.1")).toBe(false)
   })
 
   it("enforces privacy opt-out exemption matrix across all 5 event kinds", () => {
@@ -112,7 +132,7 @@ describe("unified analytics contract", () => {
     })
   })
 
-  it("validates anonymous actor IDs and exposes bounded batch limits", () => {
+  it("validates anonymous actor IDs and exposes bounded batch and public limits", () => {
     expect(isValidAnonymousActorId("anon_abc12345")).toBe(true)
     expect(isValidAnonymousActorId("usr_real_123")).toBe(false)
     expect(isValidAnonymousActorId("anon_")).toBe(false)
@@ -120,5 +140,7 @@ describe("unified analytics contract", () => {
     expect(isValidAnonymousActorId(`anon_${"a".repeat(44)}`)).toBe(false)
     expect(ANALYTICS_MAX_BATCH_EVENTS).toBe(25)
     expect(ANALYTICS_MAX_BATCH_BYTES).toBe(16 * 1024)
+    expect(ANALYTICS_PUBLIC_MAX_VALUE).toBe(1_000)
+    expect(ANALYTICS_PUBLIC_CLIENT_TYPES).toEqual(["web", "desktop", "mobile"])
   })
 })

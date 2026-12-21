@@ -1,8 +1,16 @@
 "use client"
 
 import {
-  ANALYTICS_ANON_PREFIX, ANALYTICS_MAX_BATCH_EVENTS, isPrivacyOptOutExempt, isValidAnonymousActorId,
-  parseAnalyticsEvent, type AnalyticsEventInput, type AnalyticsPlatform, type NormalizedAnalyticsEvent,
+  ANALYTICS_ANON_PREFIX,
+  ANALYTICS_MAX_BATCH_EVENTS,
+  isPrivacyOptOutExempt,
+  isValidAnalyticsSlug,
+  isValidAnonymousActorId,
+  parseAnalyticsEvent,
+  type AnalyticsEventInput,
+  type AnalyticsEventOutcome,
+  type AnalyticsPlatform,
+  type NormalizedAnalyticsEvent,
 } from "@alook/shared/analytics"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"
@@ -13,31 +21,54 @@ const MAX_BUFFER_EVENTS = 64
 const FLUSH_INTERVAL_MS = 5_000
 const NATIVE_PLATFORMS = new Set<string>(["macos", "windows", "linux", "ios", "android"])
 const UA_PLATFORMS: ReadonlyArray<[RegExp, AnalyticsPlatform]> = [
-  [/(iphone|ipad|ipod)/i, "ios"], [/android/i, "android"], [/(macintosh|macintel|mac os)/i, "macos"],
-  [/win/i, "windows"], [/linux/i, "linux"],
+  [/(iphone|ipad|ipod)/i, "ios"],
+  [/android/i, "android"],
+  [/(macintosh|macintel|mac os)/i, "macos"],
+  [/win/i, "windows"],
+  [/linux/i, "linux"],
 ]
 
-export type MeasureAnalyticsOperationMeta = {
-  surface?: string; target?: string; value?: number; entrySource?: string
+export interface MeasureAnalyticsOperationMeta {
+  surface?: string
+  target?: string
+  value?: number
+  entrySource?: string
   errorCode?: (error: unknown) => string | undefined
 }
 
 const buffer: NormalizedAnalyticsEvent[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let idleHandle: number | null = null
 let cachedAnonId: string | null = null
+let cachedPlatform: AnalyticsPlatform | null = null
 let lifecycleBound = false
 
-const nowMs = () =>
-  typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now()
+}
 
 function detectPlatform(): AnalyticsPlatform {
+  if (cachedPlatform) return cachedPlatform
   const nativePlatform = typeof window !== "undefined"
     ? (window as Window & { __ALOOK_NATIVE_RUNTIME__?: { platform?: unknown } }).__ALOOK_NATIVE_RUNTIME__?.platform
     : undefined
-  if (typeof nativePlatform === "string" && NATIVE_PLATFORMS.has(nativePlatform)) return nativePlatform as AnalyticsPlatform
-  const ua = typeof navigator !== "undefined" ? `${navigator.userAgent ?? ""} ${navigator.platform ?? ""}` : ""
-  return UA_PLATFORMS.find(([re]) => re.test(ua))?.[1] ?? "web"
+  if (typeof nativePlatform === "string" && NATIVE_PLATFORMS.has(nativePlatform)) {
+    cachedPlatform = nativePlatform as AnalyticsPlatform
+    return cachedPlatform
+  }
+  const ua = typeof navigator !== "undefined"
+    ? `${navigator.userAgent ?? ""} ${navigator.platform ?? ""}`
+    : ""
+  if (/(macintosh|macintel)/i.test(ua) && typeof navigator !== "undefined" && Number(navigator.maxTouchPoints ?? 0) > 1) {
+    cachedPlatform = "ios"
+    return cachedPlatform
+  }
+  cachedPlatform = UA_PLATFORMS.find(([re]) => re.test(ua))?.[1] ?? "web"
+  return cachedPlatform
 }
+
 function detectEntrySource(): string {
   if (isTauri()) return isMobile() ? "mobile" : "desktop"
   const pathname = typeof window !== "undefined" ? window.location?.pathname ?? "" : ""
@@ -45,6 +76,7 @@ function detectEntrySource(): string {
   if (pathname === "/c/invite" || pathname.startsWith("/c/invite/")) return "invite"
   return pathname ? "web_direct" : ""
 }
+
 function getAnonActorId(): string {
   if (cachedAnonId) return cachedAnonId
   const makeId = () =>
@@ -61,11 +93,20 @@ function getAnonActorId(): string {
   }
   return cachedAnonId
 }
+
 function clearFlushTimer(): void {
-  if (flushTimer === null) return
-  clearTimeout(flushTimer)
-  flushTimer = null
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (idleHandle !== null && typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
+    try {
+      window.cancelIdleCallback(idleHandle)
+    } catch {}
+    idleHandle = null
+  }
 }
+
 function handleVisibilityChange(): void {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") flushAnalyticsEvents()
 }
@@ -78,14 +119,19 @@ function ensureLifecycleAndSchedule(): void {
       window.addEventListener("pagehide", flushAnalyticsEvents)
     } catch {}
   }
-  if (flushTimer !== null || typeof setTimeout !== "function") return
+  if (flushTimer !== null || idleHandle !== null || typeof setTimeout !== "function") return
   flushTimer = setTimeout(() => {
     flushTimer = null
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
       try {
-        window.requestIdleCallback(() => flushAnalyticsEvents(), { timeout: 2_000 })
+        idleHandle = window.requestIdleCallback(() => {
+          idleHandle = null
+          flushAnalyticsEvents()
+        }, { timeout: 2_000 })
         return
-      } catch {}
+      } catch {
+        idleHandle = null
+      }
     }
     flushAnalyticsEvents()
   }, FLUSH_INTERVAL_MS)
@@ -94,24 +140,40 @@ function ensureLifecycleAndSchedule(): void {
 function sendBatch(events: NormalizedAnalyticsEvent[]): void {
   const body = JSON.stringify({ events })
   try {
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function"
-      && navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }))) return
+    if (
+      typeof navigator !== "undefined"
+      && typeof navigator.sendBeacon === "function"
+      && navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }))
+    ) {
+      return
+    }
   } catch {}
   try {
     if (typeof fetch === "function") {
       void fetch(ENDPOINT, {
-        method: "POST", credentials: "same-origin", keepalive: true,
-        headers: { "Content-Type": "application/json" }, body,
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body,
       }).catch(() => {})
     }
   } catch {}
 }
+
 export function flushAnalyticsEvents(): void {
   try {
     clearFlushTimer()
-    while (buffer.length > 0) sendBatch(buffer.splice(0, ANALYTICS_MAX_BATCH_EVENTS))
+    const denied = readAnalyticsConsent() === "denied"
+    const pending = denied
+      ? buffer.splice(0, buffer.length).filter((event) => isPrivacyOptOutExempt(event.kind))
+      : buffer.splice(0, buffer.length)
+    for (let i = 0; i < pending.length; i += ANALYTICS_MAX_BATCH_EVENTS) {
+      sendBatch(pending.slice(i, i + ANALYTICS_MAX_BATCH_EVENTS))
+    }
   } catch {}
 }
+
 export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
   try {
     if (typeof window === "undefined") return
@@ -129,41 +191,81 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
     ensureLifecycleAndSchedule()
   } catch {}
 }
-function resolveErrorCode(error: unknown, resolver?: (error: unknown) => string | undefined): string {
+
+function classifyOperationError(
+  error: unknown,
+  resolver?: (error: unknown) => string | undefined,
+): { outcome: Exclude<AnalyticsEventOutcome, "ok">; errorCode: string } {
+  const errName = error && typeof error === "object" && "name" in error
+    ? (error as { name?: unknown }).name
+    : undefined
+  const outcome: Exclude<AnalyticsEventOutcome, "ok"> =
+    errName === "AbortError"
+      ? "cancelled"
+      : errName === "TimeoutError"
+        ? "timeout"
+        : "error"
   try {
     const custom = resolver?.(error)
-    if (custom) return custom
+    if (typeof custom === "string" && isValidAnalyticsSlug(custom)) {
+      return { outcome, errorCode: custom }
+    }
   } catch {}
-  if (error instanceof Error && error.name === "AbortError") return "aborted"
-  if (error instanceof Error && error.name === "TimeoutError") return "timeout"
-  return "unknown_error"
+  if (outcome === "cancelled") return { outcome, errorCode: "aborted" }
+  if (outcome === "timeout") return { outcome, errorCode: "timeout" }
+  return { outcome, errorCode: "unknown_error" }
 }
 
-export function measureAnalyticsOperation<T>(name: string, fn: () => T, meta?: MeasureAnalyticsOperationMeta): T {
+export function measureAnalyticsOperation<T>(
+  name: string,
+  fn: () => T,
+  meta?: MeasureAnalyticsOperationMeta,
+): T {
   const start = nowMs()
-  const record = (outcome: "ok" | "error", error?: unknown) => trackAnalyticsEvent({
-    kind: "operation", name, outcome, durationMs: Math.max(0, nowMs() - start),
-    surface: meta?.surface, target: meta?.target, value: meta?.value, entrySource: meta?.entrySource,
-    errorCode: outcome === "error" ? resolveErrorCode(error, meta?.errorCode) : undefined,
-  })
+  const recordOk = () => {
+    trackAnalyticsEvent({
+      kind: "operation",
+      name,
+      outcome: "ok",
+      durationMs: Math.max(0, nowMs() - start),
+      surface: meta?.surface,
+      target: meta?.target,
+      value: meta?.value,
+      entrySource: meta?.entrySource,
+    })
+  }
+  const recordError = (error: unknown) => {
+    const classified = classifyOperationError(error, meta?.errorCode)
+    trackAnalyticsEvent({
+      kind: "operation",
+      name,
+      outcome: classified.outcome,
+      errorCode: classified.errorCode,
+      durationMs: Math.max(0, nowMs() - start),
+      surface: meta?.surface,
+      target: meta?.target,
+      value: meta?.value,
+      entrySource: meta?.entrySource,
+    })
+  }
   try {
     const result = fn()
     if (result && typeof (result as unknown as PromiseLike<unknown>).then === "function") {
       return (result as unknown as Promise<unknown>).then(
         (value) => {
-          record("ok")
+          recordOk()
           return value
         },
         (error: unknown) => {
-          record("error", error)
+          recordError(error)
           throw error
         },
       ) as unknown as T
     }
-    record("ok")
+    recordOk()
     return result
   } catch (error) {
-    record("error", error)
+    recordError(error)
     throw error
   }
 }
@@ -172,6 +274,7 @@ export function resetAnalyticsFoundationForTests(): void {
   clearFlushTimer()
   buffer.length = 0
   cachedAnonId = null
+  cachedPlatform = null
   if (lifecycleBound && typeof window !== "undefined" && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", handleVisibilityChange)
     window.removeEventListener("pagehide", flushAnalyticsEvents)
