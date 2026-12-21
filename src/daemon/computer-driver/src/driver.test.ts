@@ -565,5 +565,12 @@ describe("ComputerDriver conformance", () => {
     await expect(driver.captureDisplay({ format: "gif" as "png" })).rejects.toMatchObject({ code: "invalid_argument" });
     const disp = await driver.execute({ op: "captureDisplay", params: { displayIndex: 0, format: "png", maxEdge: 1280 } });
     expect(disp).toMatchObject({ ok: true, displayIndex: 0, screenshot: { format: "png" } });
+
+    // Every op schema exposes a concise non-empty returns contract for zero-context agents.
+    const schemaDoc = describeComputerSchema();
+    expect(schemaDoc.operations.length).toBe(20);
+    for (const opSchema of schemaDoc.operations) {
+      expect(opSchema.returns.trim().length).toBeGreaterThan(0);
+    }
   });
 });

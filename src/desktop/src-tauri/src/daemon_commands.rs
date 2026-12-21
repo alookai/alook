@@ -554,14 +554,19 @@ fn verify_no_symlink_segments(
     }
     let euid = unsafe { geteuid() };
     let base_meta = std::fs::symlink_metadata(base).ok()?;
-    if base_meta.file_type().is_symlink() || !base_meta.file_type().is_dir() {
+    let base_uid = base_meta.uid();
+    if base_meta.file_type().is_symlink()
+        || !base_meta.file_type().is_dir()
+        || (base_uid != 0 && base_uid != euid)
+    {
         return None;
     }
     let mut cur = base.to_path_buf();
     for (idx, seg) in segments.iter().enumerate() {
         cur.push(seg);
         let meta = std::fs::symlink_metadata(&cur).ok()?;
-        if meta.file_type().is_symlink() {
+        let uid = meta.uid();
+        if meta.file_type().is_symlink() || (uid != 0 && uid != euid) {
             return None;
         }
         if idx + 1 < segments.len() {
@@ -569,8 +574,7 @@ fn verify_no_symlink_segments(
                 return None;
             }
         } else {
-            let uid = meta.uid();
-            if !meta.file_type().is_file() || (uid != 0 && uid != euid) {
+            if !meta.file_type().is_file() {
                 return None;
             }
             if require_exec && (meta.permissions().mode() & 0o111) == 0 {

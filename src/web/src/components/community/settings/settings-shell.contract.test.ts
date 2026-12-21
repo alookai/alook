@@ -37,7 +37,9 @@ describe("shared settings shell", () => {
       const source = readSettings(file)
       expect(source).toContain("<SettingsShell")
       expect(source).toContain("<SettingsShellPanel")
-      expect(source).not.toContain("<Tabs ")
+      // Nested horizontal content <Tabs> inside a SettingsShellPanel (e.g. Advanced sub-tabs,
+      // Server Overview/Members) are allowed; root vertical/responsive settings nav belongs to SettingsShell.
+      expect(source).not.toMatch(/<Tabs\b[^>]*\borientation=/u)
       expect(source).not.toContain("SETTINGS_NAV_CLASS")
       expect(source).not.toContain("SETTINGS_TABS_LIST_CLASS")
     }

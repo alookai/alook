@@ -288,9 +288,15 @@ private func captureWindowScreenshot(
   cgWindowId: CGWindowID?, captureId: String, params: [String: Any], boxes: [AnnotatedBox] = [], windowBounds: CGRect? = nil
 ) -> [String: Any] {
   let format = ((params["screenshotFormat"] as? String)?.lowercased() == "jpeg") ? "jpeg" : "png"
-  let shotError: (String) -> [String: Any] = { ["path": "", "format": format, "error": $0] }
-  guard CGPreflightScreenCaptureAccess() else { return shotError("Screen Recording permission not granted.") }
-  guard let wid = cgWindowId else { return shotError("Window does not have a capturable CoreGraphics window ID.") }
+  let shotError: (String, String?) -> [String: Any] = { msg, hint in
+    var obj: [String: Any] = ["format": format, "error": msg]
+    if let hint { obj["hint"] = hint }
+    return obj
+  }
+  guard CGPreflightScreenCaptureAccess() else {
+    return shotError("Screen Recording permission not granted.", "Grant Screen Recording permission in System Settings -> Privacy & Security -> Screen & System Audio Recording.")
+  }
+  guard let wid = cgWindowId else { return shotError("Window does not have a capturable CoreGraphics window ID.", nil) }
 
   let lock = NSLock()
   var scWindow: SCWindow?
@@ -300,11 +306,11 @@ private func captureWindowScreenshot(
     lock.lock(); contentErr = err; scWindow = content?.windows.first { $0.windowID == wid }; lock.unlock()
     contentSema.signal()
   }
-  if contentSema.wait(timeout: .now() + 6.0) == .timedOut { return shotError("Timed out enumerating ScreenCaptureKit windows.") }
+  if contentSema.wait(timeout: .now() + 6.0) == .timedOut { return shotError("Timed out enumerating ScreenCaptureKit windows.", nil) }
   lock.lock(); let resolvedWin = scWindow; let resolvedContentErr = contentErr; lock.unlock()
-  if let err = resolvedContentErr { return shotError(err.localizedDescription) }
+  if let err = resolvedContentErr { return shotError(err.localizedDescription, nil) }
   guard let targetWin = resolvedWin, targetWin.frame.width > 1, targetWin.frame.height > 1 else {
-    return shotError("Target window is minimized or unavailable to ScreenCaptureKit.")
+    return shotError("Target window is minimized or unavailable to ScreenCaptureKit.", nil)
   }
 
   let requestedScale = max(0.25, min(2.0, (params["screenshotScale"] as? NSNumber)?.doubleValue ?? 1.0))
@@ -320,8 +326,8 @@ private func captureWindowScreenshot(
   config.showsCursor = false; config.scalesToFit = true; config.width = outW; config.height = outH
   if #available(macOS 14.0, *) { config.ignoreShadowsSingleWindow = true }
   let (captured, capErr) = captureWithScreenCaptureKit(filter: filter, config: config)
-  if let capErr { return shotError(capErr) }
-  guard var cgImage = captured else { return shotError("Failed to capture window image.") }
+  if let capErr { return shotError(capErr, nil) }
+  guard var cgImage = captured else { return shotError("Failed to capture window image.", nil) }
 
   let wantsAnnotate = (params["annotate"] as? Bool) == true
   var didAnnotate: Bool? = nil

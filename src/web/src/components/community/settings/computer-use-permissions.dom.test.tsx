@@ -146,21 +146,89 @@ describe("ComputerUsePermissions", () => {
     })
     expect(screen.getAllByRole("button", { name: /Open System Settings/i })).toHaveLength(1)
 
-    // Both granted -> all 3 steps done, Ready to use copy shown.
+    // Both granted -> manual Refresh status transitions all 3 steps to done and shows Ready to use.
     mock.setNext({
       supported: true,
       accessibility: "granted",
       screenRecording: "granted",
       helperBundled: true,
     })
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-    })
+    await user.click(screen.getByRole("button", { name: /Refresh status/i }))
     await waitFor(() => {
       expect(stepStates()).toEqual(["done", "done", "done"])
     })
     expect(screen.getByText("Ready to use")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /Open System Settings/i })).toBeNull()
+  })
+
+  it("does not deadlock the reset ConfirmDialog when window focus fires mid-reset", async () => {
+    const user = setupUser()
+    let resolveReset!: (value: ComputerPermissionsStatus) => void
+    const getStatus = vi.fn(async () => ({
+      supported: true,
+      accessibility: "granted" as const,
+      screenRecording: "granted" as const,
+      helperBundled: true,
+    }))
+    const resetPermissions = vi.fn(
+      () => new Promise<ComputerPermissionsStatus>((resolve) => { resolveReset = resolve }),
+    )
+
+    renderWithQuery(
+      <ComputerUsePermissions
+        controller={{
+          getStatus,
+          openSystemSettings: vi.fn(async () => undefined),
+          resetPermissions,
+        }}
+        initialStatus={{ supported: true, accessibility: "granted", screenRecording: "granted", helperBundled: true }}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: /Reset permissions/i }))
+    const dialog = await screen.findByRole("alertdialog")
+    await user.click(within(dialog).getByRole("button", { name: "Reset permissions" }))
+
+    // Fire focus mid-reset: refresh must be skipped and reset completion must still close & unlock dialog.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(getStatus).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveReset({ supported: true, accessibility: "denied", screenRecording: "denied", helperBundled: true })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull()
+    })
+    expect(screen.getByRole("button", { name: /Reset permissions/i })).not.toBeDisabled()
+  })
+
+  it("deduplicates paired visibilitychange and focus events into a single status check", async () => {
+    const mock = makeController({
+      supported: true,
+      accessibility: "denied",
+      screenRecording: "denied",
+      helperBundled: false,
+    })
+
+    renderWithQuery(
+      <ComputerUsePermissions
+        controller={mock.controller}
+        initialStatus={{ supported: true, accessibility: "denied", screenRecording: "denied", helperBundled: false }}
+      />,
+    )
+
+    // Unbundled dev copy honestly references "Alook" instead of "Alook Computer Use".
+    expect(screen.getByText((_, node) => node?.textContent === "Turn on Alook in System Settings, then switch back here — status updates automatically.")).toBeInTheDocument()
+
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+      window.dispatchEvent(new Event("focus"))
+    })
+    await waitFor(() => {
+      expect(mock.getStatus).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("requires AlertDialog confirmation before resetting permissions", async () => {
@@ -289,5 +357,39 @@ describe("UserSettings Advanced switch-tab integration", () => {
     const subTabList = screen.getByRole("tablist", { name: "Advanced sections" })
     expect(within(subTabList).getByRole("tab", { name: "Storage" })).toHaveAttribute("aria-selected", "true")
     expect(within(subTabList).queryByRole("tab", { name: "Computer Use" })).toBeNull()
+  })
+
+  it("unmounts ComputerUsePermissions when switching away to another settings tab so focus does not probe in background", async () => {
+    const user = setupUser()
+    const mock = makeController({
+      supported: true,
+      accessibility: "granted",
+      screenRecording: "denied",
+      helperBundled: true,
+    })
+
+    renderWithQuery(
+      <UserSettings
+        {...baseProps}
+        initialTab="computer_use"
+        computerUseEnabled
+        computerPermissionsController={mock.controller}
+        computerPermissionsInitialStatus={{
+          supported: true,
+          accessibility: "granted",
+          screenRecording: "denied",
+          helperBundled: true,
+        }}
+      />,
+    )
+
+    expect(screen.getByText("Allow Accessibility")).toBeInTheDocument()
+
+    await user.click(screen.getByTestId(tid.settingsTab("profile")))
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    expect(mock.getStatus).not.toHaveBeenCalled()
   })
 })

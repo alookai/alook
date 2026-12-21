@@ -356,7 +356,9 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
     }
   case "close":
     guard (params["allowClose"] as? Bool) == true else { throw HelperError("permission_denied", "Closing a window requires explicit \"allowClose\": true.") }
-    guard pressAxButton(win.axWindow, kAXCloseButtonAttribute) else { throw HelperError("action_not_supported", "Window does not expose a pressable AXCloseButton.") }
+    guard pressAxButton(win.axWindow, kAXCloseButtonAttribute) else {
+      throw HelperError("action_not_supported", "Window does not expose a pressable AXCloseButton.", hint: lockedHint)
+    }
     let closedSnap: [String: Any] = ["id": state.nextSnapshotId(), "app": appInfoDict(app), "window": win.info, "treeText": "", "elementCount": 0]
     return ["action": "windowAction", "effect": "confirmed", "delivery": "background", "route": "accessibility", "evidence": "ax:close", "verified": true, "snapshot": closedSnap]
   default:

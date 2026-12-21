@@ -73,18 +73,15 @@ const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
 const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const
 
 function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSION }: { webVersion?: string }) {
+  if (!webVersion) return null
   return (
-    <>
-      {webVersion ? (
-        <footer
-          data-testid={tid.settingsWebVersion}
-          className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
-        >
-          Web v{webVersion}
-          <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>Build {WEB_BUILD_ID}</span>
-        </footer>
-      ) : null}
-    </>
+    <footer
+      data-testid={tid.settingsWebVersion}
+      className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
+    >
+      Web v{webVersion}
+      <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>Build {WEB_BUILD_ID}</span>
+    </footer>
   )
 }
 
@@ -169,7 +166,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
   )
 }
 
-export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, computerUseEnabled: computerUseEnabledProp, computerPermissionsController, computerPermissionsInitialStatus, computerPermissionsResetDialogOpen, webVersion, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
+export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, computerUseEnabled: computerUseEnabledProp, computerPermissionsController, computerPermissionsInitialStatus, computerPermissionsResetDialogOpen, webVersion = process.env.NEXT_PUBLIC_APP_VERSION, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
   titleId?: string
   initialTab?: UserSettingsInitialTab
   billingReturn?: BillingReturn
@@ -399,15 +396,19 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 </TabsContent>
                 {computerUseEnabled ? (
                   <TabsContent value="computer_use" className="flex min-h-0 flex-1 flex-col">
-                    <ComputerUsePermissions
-                      controller={computerPermissionsController}
-                      initialStatus={computerPermissionsInitialStatus}
-                      initialResetDialogOpen={computerPermissionsResetDialogOpen}
-                    />
+                    {activeTab === "advanced" && activeAdvancedSubTab === "computer_use" ? (
+                      <ComputerUsePermissions
+                        controller={computerPermissionsController}
+                        initialStatus={computerPermissionsInitialStatus}
+                        initialResetDialogOpen={computerPermissionsResetDialogOpen}
+                      />
+                    ) : null}
                   </TabsContent>
                 ) : null}
               </Tabs>
-              <AdvancedVersionFooter webVersion={webVersion} />
+              {webVersion ? (
+                <AdvancedVersionFooter webVersion={webVersion} />
+              ) : null}
             </div>
           </SettingsShellPanel>
           <SettingsShellPanel value="privacy">

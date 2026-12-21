@@ -97,7 +97,7 @@ export interface ComputerWindowInfo {
 }
 export interface ComputerScreenshotInfo {
   captureId?: string;
-  path: string;
+  path?: string;
   format: "png" | "jpeg";
   scale?: number;
   width?: number;
@@ -105,6 +105,7 @@ export interface ComputerScreenshotInfo {
   annotated?: boolean;
   annotationNote?: string;
   error?: string;
+  hint?: string;
 }
 export interface ComputerSnapshot {
   id: string;
@@ -242,7 +243,7 @@ export interface ComputerDisplayCaptureResult {
   ok: true;
   displays: ComputerDisplayInfo[];
   displayIndex: number;
-  screenshot: ComputerScreenshotInfo;
+  screenshot: ComputerScreenshotInfo & { path: string };
 }
 
 export interface WindowActionParams extends ActionCommonParams {

@@ -9,6 +9,8 @@ import {
   type ComputerPermissionsStatus,
 } from "@/lib/computer-permissions"
 
+const SILENT_POLL_COOLDOWN_MS = 500
+
 export function useComputerPermissions({
   controller = defaultComputerPermissionsController,
   initialStatus,
@@ -28,6 +30,9 @@ export function useComputerPermissions({
   const [notice, setNotice] = useAtom(useCreateAtom<string | null>(null))
   const mountedRef = useRef(true)
   const requestSeqRef = useRef(0)
+  const inFlightRef = useRef(false)
+  const resettingRef = useRef(false)
+  const lastSilentPollAtRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -36,7 +41,14 @@ export function useComputerPermissions({
     }
   }, [])
 
-  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
+  const refresh = useCallback(async (opts?: { silent?: boolean; bypassCooldown?: boolean }) => {
+    if (resettingRef.current || inFlightRef.current) return
+    if (opts?.silent && !opts?.bypassCooldown) {
+      const now = Date.now()
+      if (now - lastSilentPollAtRef.current < SILENT_POLL_COOLDOWN_MS) return
+      lastSilentPollAtRef.current = now
+    }
+    inFlightRef.current = true
     const seq = ++requestSeqRef.current
     if (!opts?.silent) setRefreshing(true)
     setError(null)
@@ -48,6 +60,7 @@ export function useComputerPermissions({
       if (!mountedRef.current || requestSeqRef.current !== seq) return
       setError(err instanceof Error ? err.message : "Could not check macOS permissions right now.")
     } finally {
+      inFlightRef.current = false
       if (mountedRef.current && requestSeqRef.current === seq) {
         setLoading(false)
         setRefreshing(false)
@@ -57,7 +70,7 @@ export function useComputerPermissions({
 
   useEffect(() => {
     if (!initialStatus) {
-      void refresh({ silent: true })
+      void refresh({ silent: true, bypassCooldown: true })
     }
   }, [initialStatus, refresh])
 
@@ -90,22 +103,25 @@ export function useComputerPermissions({
   }, [controller, setError, setNotice, setOpeningKey])
 
   const confirmReset = useCallback(async () => {
-    const seq = ++requestSeqRef.current
+    if (resettingRef.current) return
+    resettingRef.current = true
+    requestSeqRef.current += 1
     setError(null)
     setNotice(null)
     setResetting(true)
     try {
       const next = await controller.resetPermissions()
-      if (!mountedRef.current || requestSeqRef.current !== seq) return
+      if (!mountedRef.current) return
       setStatus(next)
       setResetOpen(false)
       setNotice("Permissions were reset. Open System Settings above to grant them again.")
     } catch (err) {
-      if (!mountedRef.current || requestSeqRef.current !== seq) return
+      if (!mountedRef.current) return
       setError(err instanceof Error ? err.message : "Could not reset macOS permissions.")
       setResetOpen(false)
     } finally {
-      if (mountedRef.current && requestSeqRef.current === seq) setResetting(false)
+      resettingRef.current = false
+      if (mountedRef.current) setResetting(false)
     }
   }, [controller, setError, setNotice, setResetOpen, setResetting, setStatus])
 

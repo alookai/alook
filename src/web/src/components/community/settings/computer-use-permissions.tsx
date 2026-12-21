@@ -102,6 +102,7 @@ export function ComputerUsePermissions({
   const axGranted = status?.accessibility === "granted"
   const scGranted = status?.screenRecording === "granted"
   const allGranted = axGranted && scGranted
+  const targetAppName = status?.helperBundled === false ? "Alook" : "Alook Computer Use"
 
   const step1State: StepNumberState = axGranted ? "done" : "active"
   const step2State: StepNumberState = scGranted ? "done" : axGranted ? "active" : "pending"
@@ -114,7 +115,7 @@ export function ComputerUsePermissions({
         open={resetOpen}
         onOpenChange={(open) => { if (!open && !resetting) setResetOpen(false) }}
         title="Reset Computer Use permissions?"
-        description="Clears saved macOS permissions for Alook Computer Use so you can grant them fresh in System Settings. Helpful if macOS stopped recognizing permissions after an app update."
+        description={`Clears saved macOS permissions for ${targetAppName} so you can grant them fresh in System Settings. Helpful if macOS stopped recognizing permissions after an app update.`}
         cancelLabel="Cancel"
         confirmLabel="Reset permissions"
         loadingLabel="Resetting…"
@@ -176,7 +177,7 @@ export function ComputerUsePermissions({
                     ? "Both macOS permissions are active. Your assistant can interact with desktop apps when you ask."
                     : (
                       <>
-                        Turn on <span className="font-medium text-foreground">Alook Computer Use</span> in System Settings, then switch back here — status updates automatically.
+                        Turn on <span className="font-medium text-foreground">{targetAppName}</span> in System Settings, then switch back here — status updates automatically.
                       </>
                     )}
                 </p>

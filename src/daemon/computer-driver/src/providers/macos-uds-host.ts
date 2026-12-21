@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +14,47 @@ import {
 const execFileAsync = promisify(execFile);
 const CONNECT_TIMEOUT_MS = 12_000;
 const CONNECT_RETRY_MS = 50;
+const STALE_UDS_DIR_AGE_MS = 10 * 60 * 1000;
+
+function probeUnixSocketAlive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createConnection(socketPath);
+    const timer = setTimeout(() => { s.destroy(); resolve(true); }, 100).unref();
+    s.once("connect", () => { clearTimeout(timer); s.destroy(); resolve(true); });
+    s.once("error", () => { clearTimeout(timer); s.destroy(); resolve(false); });
+  });
+}
+
+export async function sweepStaleMacosUdsDirs(
+  uid: string,
+  baseDir = "/tmp",
+  maxAgeMs = STALE_UDS_DIR_AGE_MS,
+): Promise<number> {
+  let removed = 0;
+  const prefix = `cd-${uid}-`;
+  const expectedUid = typeof process.getuid === "function" ? process.getuid() : null;
+  let entries: string[];
+  try { entries = readdirSync(baseDir); } catch { return 0; }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.startsWith(prefix)) continue;
+    const dir = join(baseDir, name);
+    try {
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) continue;
+      if (expectedUid !== null && st.uid !== expectedUid) continue;
+      if (now - st.mtimeMs < maxAgeMs) continue;
+      const sockPath = join(dir, "s");
+      if (existsSync(sockPath)) {
+        const sockSt = lstatSync(sockPath);
+        if (sockSt.isSocket() && (await probeUnixSocketAlive(sockPath))) continue;
+      }
+      rmSync(dir, { recursive: true, force: true });
+      removed += 1;
+    } catch { /* best-effort */ }
+  }
+  return removed;
+}
 
 interface MacosUdsHostOptions {
   bundlePath: string;
@@ -130,6 +171,7 @@ export class MacosUdsProcessHost {
     this.cleanupConnection();
 
     const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+    await sweepStaleMacosUdsDirs(uid);
     let runDir: string | null = null;
     let sock: Socket | null = null;
     let launchedPid: number | undefined;

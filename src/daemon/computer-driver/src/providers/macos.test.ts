@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ComputerError } from "../contract.js";
 import { createNdjsonProcessHost, resolveNativeAssetPath, type NdjsonProcessHost } from "../host-process.js";
+import { sweepStaleMacosUdsDirs } from "./macos-uds-host.js";
 import {
   createMacosComputerProvider,
   findInstalledSwiftc,
@@ -338,6 +339,48 @@ describe("macOS provider helper resolution & protocol", () => {
     rmSync(join(appDir, "Contents", "Info.plist"));
     symlinkSync(decoyPlist, join(appDir, "Contents", "Info.plist"));
     expect(resolveMacosAppBundle(appDir)).toBeNull();
+  });
+
+  it("sweeps stale dead cd-<uid>-* UDS directories while preserving fresh, symlink, and live socket dirs", async () => {
+    const base = makeTempDir("macos-uds-sweep-");
+    const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+    const oldTime = new Date(Date.now() - 20 * 60 * 1000);
+
+    const staleDir = join(base, `cd-${uid}-stale1`);
+    mkdirSync(staleDir, { mode: 0o700 });
+    utimesSync(staleDir, oldTime, oldTime);
+
+    const freshDir = join(base, `cd-${uid}-fresh1`);
+    mkdirSync(freshDir, { mode: 0o700 });
+
+    const realTarget = join(base, "victim-dir");
+    mkdirSync(realTarget, { mode: 0o700 });
+    const symDir = join(base, `cd-${uid}-sym1`);
+    symlinkSync(realTarget, symDir, process.platform === "win32" ? "junction" : "dir");
+
+    let server: ReturnType<typeof createServer> | null = null;
+    let liveDir: string | null = null;
+    if (process.platform !== "win32") {
+      liveDir = join(base, `cd-${uid}-live1`);
+      mkdirSync(liveDir, { mode: 0o700 });
+      const liveSock = join(liveDir, "s");
+      server = createServer();
+      await new Promise<void>((resolveListen) => server!.listen(liveSock, resolveListen));
+      utimesSync(liveDir, oldTime, oldTime);
+    }
+
+    try {
+      const removed = await sweepStaleMacosUdsDirs(uid, base, 10 * 60 * 1000);
+      expect(removed).toBe(1);
+      expect(existsSync(staleDir)).toBe(false);
+      expect(existsSync(freshDir)).toBe(true);
+      expect(existsSync(realTarget)).toBe(true);
+      if (liveDir) expect(existsSync(liveDir)).toBe(true);
+    } finally {
+      if (server) {
+        await new Promise<void>((resolveClose) => server!.close(() => resolveClose()));
+      }
+    }
   });
 });
 

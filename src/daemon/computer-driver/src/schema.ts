@@ -14,6 +14,7 @@ export interface ComputerOperationSchema {
   op: ComputerOp;
   kind: ComputerOpKind;
   summary: string;
+  returns: string;
   params: Readonly<Record<string, string>>;
   example?: Readonly<Record<string, unknown>>;
 }
@@ -50,36 +51,45 @@ const COORD_TARGET_PARAMS: Readonly<Record<string, string>> = {
   captureId: "string?",
 };
 
+const ACTION_RESULT_RETURN =
+  "{ action, effect, delivery, route?, evidence?, committed?, verified?, snapshot: { id, app, window, treeText?, treeDiff?, elementCount, screenshot? } }";
+
 const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperationSchema, "op">>> = {
   capabilities: {
     kind: "read",
     summary: "Return static platform action, observation, and background capabilities.",
+    returns: "{ platform, actions, observation, background }",
     params: {},
   },
   permissions: {
     kind: "read",
     summary: "Probe OS accessibility and screenshot permissions.",
+    returns: "Array<{ id, granted, status, hint? }>",
     params: {},
   },
   status: {
     kind: "read",
     summary: "Return platform availability, permissions, capabilities, and helper path.",
+    returns: "{ platform, available, permissions, capabilities, helperPath?, hint? }",
     params: {},
   },
   listApps: {
     kind: "read",
     summary: "List running desktop applications (id, name, pid, active).",
+    returns: "Array<{ id, name, pid, bundleId?, active?, accessory? }>",
     params: {},
   },
   listWindows: {
     kind: "read",
     summary: "List windows belonging to a target application.",
+    returns: "Array<{ id, index, title, appPid, bounds?, minimized?, focused? }>",
     params: { app: APP_SELECTOR_PARAMS.app! },
     example: { app: "Notes" },
   },
   launchApp: {
     kind: "mutation",
     summary: "Launch a desktop application by name, executable, or bundleId.",
+    returns: "{ id, name, pid, bundleId?, active?, accessory? }",
     params: {
       app: "string (required) — app name, executable, or bundleId",
       activate: "boolean? (default true)",
@@ -89,6 +99,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   observe: {
     kind: "read",
     summary: "Observe an application window's accessibility tree (with incremental diff) and optional screenshot.",
+    returns: "{ id, app, window, treeText?, treeDiff?, elementCount, truncated?, screenshot?: { captureId?, path?, format, width?, height?, scale?, annotated?, error?, hint? } }",
     params: {
       ...APP_SELECTOR_PARAMS,
       fullTree: ACTION_COMMON_PARAMS.fullTree!,
@@ -108,6 +119,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   wait: {
     kind: "read",
     summary: "Poll until windowTitle, text, or enabled element condition holds for stableSamples.",
+    returns: "{ matched: true, elapsedMs, snapshot: { id, app, window, treeText?, treeDiff?, elementCount } }",
     params: {
       ...APP_SELECTOR_PARAMS,
       text: "string? — substring in accessibility tree",
@@ -122,6 +134,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   click: {
     kind: "mutation",
     summary: "Click an accessibility element (background when possible) or screen coordinates.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
@@ -134,6 +147,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   setValue: {
     kind: "mutation",
     summary: "Set an accessibility element's value directly with readback verification.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
@@ -144,6 +158,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   typeText: {
     kind: "mutation",
     summary: "Type text into a target element or the focused window.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
@@ -154,6 +169,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   pressKey: {
     kind: "mutation",
     summary: "Press a single key or key chord in the target application.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       key: "string (required, e.g. Enter, Tab, cmd+s)",
@@ -164,6 +180,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   hotkey: {
     kind: "mutation",
     summary: "Send a keyboard shortcut chord to the target application.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       key: "string (required, e.g. cmd+s, ctrl+shift+p)",
@@ -174,6 +191,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   scroll: {
     kind: "mutation",
     summary: "Scroll a window or element directionally.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
@@ -186,6 +204,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   hover: {
     kind: "mutation",
     summary: "Move cursor over an element or coordinates, wait for tooltip/menu render, snapshot, and restore cursor/window.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
@@ -200,6 +219,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   drag: {
     kind: "mutation",
     summary: "Drag from a start element/coordinate to an end element/coordinate with smooth interpolation.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...ACTION_COMMON_PARAMS,
       fromElementToken: 'string? — "<snapshotId>:<index>" start element',
@@ -224,6 +244,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   readClipboard: {
     kind: "read",
     summary: "Read system clipboard text (refuses concealed/password-manager clipboard data).",
+    returns: "{ ok: true, text, length, truncated, empty }",
     params: {
       maxChars: "int 1..65536? (default 16384)",
     },
@@ -232,6 +253,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   writeClipboard: {
     kind: "mutation",
     summary: "Write text to the system clipboard without echoing its content back.",
+    returns: "{ ok: true, length }",
     params: {
       text: "string (required, max 196608 chars, no NUL bytes)",
     },
@@ -240,6 +262,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   windowAction: {
     kind: "mutation",
     summary: "Move, resize, minimize, maximize, restore, or close a target application window.",
+    returns: ACTION_RESULT_RETURN,
     params: {
       ...APP_SELECTOR_PARAMS,
       action: '"move" | "resize" | "minimize" | "maximize" | "restore" | "close" (required)',
@@ -257,6 +280,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   captureDisplay: {
     kind: "read",
     summary: "Capture a full-screen screenshot of a display (desktop-level read snapshot; refuses if a blocked password manager or OS security prompt is visible).",
+    returns: "{ ok: true, displays: Array<{ index, id, width, height, scale, isPrimary }>, displayIndex, screenshot: { captureId?, path, format, width?, height?, scale? } }",
     params: {
       displayIndex: "int >= 0? (default 0, primary display)",
       format: '"png" | "jpeg"? (default "png")',
