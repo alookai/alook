@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import { communityResponseMiddleware } from "./middleware/community-contract"
 import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler"
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
+import { analyticsEventsRoutes } from "./routes/analytics-events"
 import { attachmentsRoutes } from "./routes/attachments"
 import { attachmentPreviewRoutes } from "./routes/attachment-preview"
 import { authRoutes } from "./routes/auth"
@@ -49,6 +50,7 @@ const apiApp = new Hono<AppEnv>()
   .use("/community/*", privateMediaCacheMiddleware)
   .use("/community/*", communityResponseMiddleware)
   .route("/health", healthRoutes)
+  .route("/analytics", analyticsEventsRoutes)
   .route("/auth", authRoutes)
   .route("/ws", wsTokenRoutes)
   .route("/community/channels", attachmentsRoutes)

@@ -318,6 +318,75 @@ function candidateCookieValues(
   return values
 }
 
+async function resolveVerifiedCookieCache(
+  cookies: Map<string, string>,
+  verifiedToken: string,
+  secret: string,
+  isHttps: boolean,
+  expectedAccount: string | null,
+  nowMs: number,
+): Promise<ApiSessionResolution | null> {
+  const dataCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_DATA_COOKIE,
+    SESSION_DATA_COOKIE,
+    isHttps,
+    true,
+  )
+  for (const candidate of dataCandidates) {
+    const cached = await verifyCompactSessionDataCookie(candidate, secret, nowMs)
+    if (!cached || cached.sessionToken !== verifiedToken) continue
+    if (cached.status === "flagged") return null
+    if (expectedAccount !== null && expectedAccount !== cached.user.id) {
+      return { kind: "account-mismatch", expectedAccount, actualAccount: cached.user.id }
+    }
+    return { kind: "ok", user: cached.user }
+  }
+  return null
+}
+
+async function resolveVerifiedSessionToken(
+  cookies: Map<string, string>,
+  secret: string,
+  isHttps: boolean,
+): Promise<string | null> {
+  const tokenCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_TOKEN_COOKIE,
+    SESSION_TOKEN_COOKIE,
+    isHttps,
+    false,
+  )
+  for (const candidate of tokenCandidates) {
+    const token = await verifySignedCookieToken(candidate, secret)
+    if (token) return token
+  }
+  return null
+}
+
+export async function resolveCachedHumanSessionUserId(
+  request: Pick<Request, "headers" | "url">,
+  secret: string | undefined,
+  nowMs = Date.now(),
+): Promise<string | null> {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return null
+  const cookies = parseCookieHeader(request.headers.get("cookie"))
+  const isHttps = new URL(request.url).protocol === "https:"
+  const verifiedToken = await resolveVerifiedSessionToken(cookies, trimmedSecret, isHttps)
+  if (!verifiedToken) return null
+  const expectedAccount = request.headers.get(API_SESSION_ACCOUNT_HEADER)
+  const cached = await resolveVerifiedCookieCache(
+    cookies,
+    verifiedToken,
+    trimmedSecret,
+    isHttps,
+    expectedAccount,
+    nowMs,
+  )
+  return cached?.kind === "ok" ? cached.user.id : null
+}
+
 export async function resolveHumanSession(
   request: Pick<Request, "headers" | "url">,
   deps: {
@@ -347,14 +416,7 @@ export async function resolveHumanSession(
     return { kind: "error" }
   }
 
-  let verifiedToken: string | null = null
-  for (const candidate of tokenCandidates) {
-    const token = await verifySignedCookieToken(candidate, secret)
-    if (token) {
-      verifiedToken = token
-      break
-    }
-  }
+  const verifiedToken = await resolveVerifiedSessionToken(cookies, secret, isHttps)
   if (!verifiedToken) {
     return { kind: "none" }
   }
@@ -363,32 +425,15 @@ export async function resolveHumanSession(
   const expectedAccount = request.headers.get(API_SESSION_ACCOUNT_HEADER)
 
   if (!deps.disableCookieCache) {
-    const dataCandidates = candidateCookieValues(
+    const cached = await resolveVerifiedCookieCache(
       cookies,
-      SECURE_SESSION_DATA_COOKIE,
-      SESSION_DATA_COOKIE,
+      verifiedToken,
+      secret,
       isHttps,
-      true,
+      expectedAccount,
+      nowMs,
     )
-    for (const candidate of dataCandidates) {
-      const cached = await verifyCompactSessionDataCookie(candidate, secret, nowMs)
-      if (!cached || cached.sessionToken !== verifiedToken) {
-        continue
-      }
-      if (cached.status === "ok") {
-        if (expectedAccount !== null && expectedAccount !== cached.user.id) {
-          return {
-            kind: "account-mismatch",
-            expectedAccount,
-            actualAccount: cached.user.id,
-          }
-        }
-        return { kind: "ok", user: cached.user }
-      }
-      if (cached.status === "flagged") {
-        break
-      }
-    }
+    if (cached) return cached
   }
 
   let row: Awaited<ReturnType<typeof queries.session.getSessionWithUserByToken>> = null
