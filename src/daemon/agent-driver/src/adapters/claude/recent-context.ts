@@ -4,10 +4,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../../contract.js";
 import {
-  collectJsonlFileCandidates,
+  discoverJsonlRecentContext,
   isMissingPathError,
   type JsonlScanOptions,
-  RecentContextCollector,
 } from "../../internal/recent-context.js";
 
 interface ClaudeRecentContextDependencies {
@@ -46,28 +45,15 @@ export async function discoverClaudeRecentContext(
   request: RecentContextDiscoveryRequest,
   dependencies: ClaudeRecentContextDependencies = {},
 ): Promise<RecentContextDiscoveryData> {
-  const collector = new RecentContextCollector(request, "supported");
-  if (collector.satisfied) return collector.result();
-  const projectsRoot = path.resolve(dependencies.projectsRoot
-    ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects"));
-  const readProjectPath = dependencies.readProjectPath ?? readClaudeProjectPath;
-  const candidates = await collectJsonlFileCandidates(projectsRoot, {
-    includeRootFiles: false,
-    maxDepth: 1,
-    readDirectory: dependencies.readDirectory,
-    statPath: dependencies.statPath,
+  return discoverJsonlRecentContext(request, {
+    root: path.resolve(dependencies.projectsRoot
+      ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects")),
+    scanOptions: {
+      includeRootFiles: false,
+      maxDepth: 1,
+      readDirectory: dependencies.readDirectory,
+      statPath: dependencies.statPath,
+    },
+    resolveProjectPath: dependencies.readProjectPath ?? readClaudeProjectPath,
   });
-
-  candidates.sort((left, right) => right.modifiedAt.getTime() - left.modifiedAt.getTime());
-  for (const candidate of candidates) {
-    const projectPath = await readProjectPath(candidate.filePath);
-    if (!projectPath) continue;
-    collector.add({
-      sessionFilePath: candidate.filePath,
-      projectPath,
-      modifiedAt: candidate.modifiedAt,
-    });
-    if (collector.satisfied) break;
-  }
-  return collector.result();
 }

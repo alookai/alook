@@ -5,12 +5,12 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { makeHumanSession, makeSignedSessionCookie, mockSharedDbQueries } from "../route-test-helpers"
 import {
   API_SESSION_ACCOUNT_HEADER,
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
 } from "../../services/session-auth"
 import type { ApiEnv } from "../../types"
-import { makeHumanSession, makeSignedSessionCookie } from "../route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -52,57 +52,37 @@ vi.mock("../../services/db", () => ({
   withD1Retry: (op: () => unknown) => op(),
 }))
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: mocks.getSessionWithUserByToken,
-        deleteSessionById: mocks.deleteSessionById,
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        getMachineByIdForUser: mocks.getMachineByIdForUser,
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getOwnedAttachmentById: mocks.getOwnedAttachmentById,
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        listWorkProjectsForOwner: mocks.listWorkProjectsForOwner,
-        getWorkProjectForOwner: mocks.getWorkProjectForOwner,
-        upsertWorkProject: mocks.upsertWorkProject,
-        updateWorkProject: mocks.updateWorkProject,
-        deleteWorkProject: mocks.deleteWorkProject,
-        listWorkThreadsForOwner: mocks.listWorkThreadsForOwner,
-        getWorkThreadForOwner: mocks.getWorkThreadForOwner,
-        createWorkThread: mocks.createWorkThread,
-        updateWorkThreadMeta: mocks.updateWorkThreadMeta,
-        startWorkTurn: mocks.startWorkTurn,
-        failWorkTurn: mocks.failWorkTurn,
-        setWorkThreadWaitingInput: mocks.setWorkThreadWaitingInput,
-        enqueueWorkPrompt: mocks.enqueueWorkPrompt,
-        dequeueWorkPrompt: mocks.dequeueWorkPrompt,
-        getWorkThreadDailyUsage: mocks.getWorkThreadDailyUsage,
-        getWorkThreadMessageForRetry: mocks.getWorkThreadMessageForRetry,
-        listFailedWorkTurnMessagesAfterSeq: mocks.listFailedWorkTurnMessagesAfterSeq,
-      },
-      communityMessageDelete: {
-        ...actual.queries.communityMessageDelete,
-        softDeleteMessage: mocks.softDeleteMessage,
-      },
-      communityDeleteMedia: {
-        ...actual.queries.communityDeleteMedia,
-        deleteChannelWithMedia: mocks.deleteChannelWithMedia,
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: {
+      getSessionWithUserByToken: mocks.getSessionWithUserByToken,
+      deleteSessionById: mocks.deleteSessionById,
     },
-  }
-})
+    communityMachine: { getMachineByIdForUser: mocks.getMachineByIdForUser },
+    communityAttachment: { getOwnedAttachmentById: mocks.getOwnedAttachmentById },
+    communityWorkThread: {
+      listWorkProjectsForOwner: mocks.listWorkProjectsForOwner,
+      getWorkProjectForOwner: mocks.getWorkProjectForOwner,
+      upsertWorkProject: mocks.upsertWorkProject,
+      updateWorkProject: mocks.updateWorkProject,
+      deleteWorkProject: mocks.deleteWorkProject,
+      listWorkThreadsForOwner: mocks.listWorkThreadsForOwner,
+      getWorkThreadForOwner: mocks.getWorkThreadForOwner,
+      createWorkThread: mocks.createWorkThread,
+      updateWorkThreadMeta: mocks.updateWorkThreadMeta,
+      startWorkTurn: mocks.startWorkTurn,
+      failWorkTurn: mocks.failWorkTurn,
+      setWorkThreadWaitingInput: mocks.setWorkThreadWaitingInput,
+      enqueueWorkPrompt: mocks.enqueueWorkPrompt,
+      dequeueWorkPrompt: mocks.dequeueWorkPrompt,
+      getWorkThreadDailyUsage: mocks.getWorkThreadDailyUsage,
+      getWorkThreadMessageForRetry: mocks.getWorkThreadMessageForRetry,
+      listFailedWorkTurnMessagesAfterSeq: mocks.listFailedWorkTurnMessagesAfterSeq,
+    },
+    communityMessageDelete: { softDeleteMessage: mocks.softDeleteMessage },
+    communityDeleteMedia: { deleteChannelWithMedia: mocks.deleteChannelWithMedia },
+  }),
+)
 
 vi.mock("../../services/message-create", () => ({
   createCommunityMessage: mocks.createCommunityMessage,

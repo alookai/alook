@@ -1,99 +1,60 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createRouteRequester, makeHumanSession, makeRunnerKeyAuth } from "../route-test-helpers"
+import {
+  createRouteRequester,
+  makeHumanSession,
+  makeMockDbServices,
+  makeRunnerKeyAuth,
+  mockSharedDbQueries,
+} from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetMember = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockListServerCategoryRows = vi.fn()
-const mockCreateCategory = vi.fn()
-const mockGetCategory = vi.fn()
-const mockUpdateCategory = vi.fn()
-const mockHasChannels = vi.fn()
-const mockDeleteCategory = vi.fn()
-const mockGetCategoriesByIds = vi.fn()
-const mockReorderCategories = vi.fn()
-const mockListCategoriesByServer = vi.fn()
-const mockListServerChannelsForViewer = vi.fn()
-const mockListServerChannelDirectoryForAdmin = vi.fn()
-const mockGetServerRootChannelsByIds = vi.fn()
-const mockReorderChannels = vi.fn()
-const mockListFollowingBotsForServer = vi.fn()
-const mockCountUnarchivedForumPosts = vi.fn()
-const mockListGroupDMs = vi.fn()
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+  },
+  communityCategory: {
+    listServerCategoryRows: vi.fn(),
+    createCategory: vi.fn(),
+    getCategory: vi.fn(),
+    updateCategory: vi.fn(),
+    hasChannels: vi.fn(),
+    deleteCategory: vi.fn(),
+    getCategoriesByIds: vi.fn(),
+    reorderCategories: vi.fn(),
+    listCategoriesByServer: vi.fn(),
+  },
+  communityChannel: {
+    listServerChannelsForViewer: vi.fn(),
+    listServerChannelDirectoryForAdmin: vi.fn(),
+    getServerRootChannelsByIds: vi.fn(),
+    reorderChannels: vi.fn(),
+  },
+  communityBotFollow: {
+    listFollowingBotsForServer: vi.fn(),
+  },
+  communityThread: {
+    countUnarchivedForumPosts: vi.fn(),
+  },
+  communityGroupDm: {
+    listGroupDMs: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
-      communityCategory: {
-        ...actual.queries.communityCategory,
-        listServerCategoryRows: (...args: unknown[]) => mockListServerCategoryRows(...args),
-        createCategory: (...args: unknown[]) => mockCreateCategory(...args),
-        getCategory: (...args: unknown[]) => mockGetCategory(...args),
-        updateCategory: (...args: unknown[]) => mockUpdateCategory(...args),
-        hasChannels: (...args: unknown[]) => mockHasChannels(...args),
-        deleteCategory: (...args: unknown[]) => mockDeleteCategory(...args),
-        getCategoriesByIds: (...args: unknown[]) => mockGetCategoriesByIds(...args),
-        reorderCategories: (...args: unknown[]) => mockReorderCategories(...args),
-        listCategoriesByServer: (...args: unknown[]) => mockListCategoriesByServer(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listServerChannelsForViewer: (...args: unknown[]) =>
-          mockListServerChannelsForViewer(...args),
-        listServerChannelDirectoryForAdmin: (...args: unknown[]) =>
-          mockListServerChannelDirectoryForAdmin(...args),
-        getServerRootChannelsByIds: (...args: unknown[]) => mockGetServerRootChannelsByIds(...args),
-        reorderChannels: (...args: unknown[]) => mockReorderChannels(...args),
-      },
-      communityBotFollow: {
-        ...actual.queries.communityBotFollow,
-        listFollowingBotsForServer: (...args: unknown[]) => mockListFollowingBotsForServer(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        countUnarchivedForumPosts: (...args: unknown[]) => mockCountUnarchivedForumPosts(...args),
-      },
-      communityGroupDm: {
-        ...actual.queries.communityGroupDm,
-        listGroupDMs: (...args: unknown[]) => mockListGroupDMs(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -103,16 +64,16 @@ const req = createRouteRequester(app, SECRET, { token: "tok_cc" })
 describe("community/servers categories and channels routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockGetMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
-    mockListMemberUserIds.mockResolvedValue(["human_1"])
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.communityMember.getMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
   })
 
   it("handles category list, create, static reorder precedence, update, and non-empty delete guard", async () => {
-    mockListServerCategoryRows.mockResolvedValueOnce([
+    q.communityCategory.listServerCategoryRows.mockResolvedValueOnce([
       { id: "cat_1", serverId: "srv_1", name: "General", position: 0, private: 0, creatorId: null },
     ])
     const listRes = await req.human("GET", "/api/community/servers/srv_1/categories")
@@ -123,7 +84,7 @@ describe("community/servers categories and channels routes", () => {
       ],
     })
 
-    mockCreateCategory.mockResolvedValueOnce({
+    q.communityCategory.createCategory.mockResolvedValueOnce({
       id: "cat_2",
       serverId: "srv_1",
       name: "Ops",
@@ -133,11 +94,11 @@ describe("community/servers categories and channels routes", () => {
     })
     expect((await req.human("POST", "/api/community/servers/srv_1/categories", { body: { name: "Ops", private: true } })).status).toBe(201)
 
-    mockGetCategoriesByIds.mockResolvedValueOnce([
+    q.communityCategory.getCategoriesByIds.mockResolvedValueOnce([
       { id: "cat_2", serverId: "srv_1" },
       { id: "cat_1", serverId: "srv_1" },
     ])
-    mockReorderCategories.mockResolvedValueOnce([
+    q.communityCategory.reorderCategories.mockResolvedValueOnce([
       { id: "cat_2", position: 0 },
       { id: "cat_1", position: 1 },
     ])
@@ -145,24 +106,24 @@ describe("community/servers categories and channels routes", () => {
       (await req.human("PATCH", "/api/community/servers/srv_1/categories/reorder", { body: { categoryIds: ["cat_2", "cat_1"] } })).status,
     ).toBe(200)
 
-    mockGetCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
-    mockUpdateCategory.mockResolvedValueOnce({ id: "cat_2", name: "Operations" })
+    q.communityCategory.getCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
+    q.communityCategory.updateCategory.mockResolvedValueOnce({ id: "cat_2", name: "Operations" })
     expect(
       (await req.human("PATCH", "/api/community/servers/srv_1/categories/cat_2", { body: { name: "Operations" } })).status,
     ).toBe(200)
 
-    mockGetCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
-    mockHasChannels.mockResolvedValueOnce(true)
+    q.communityCategory.getCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
+    q.communityCategory.hasChannels.mockResolvedValueOnce(true)
     expect((await req.human("DELETE", "/api/community/servers/srv_1/categories/cat_2")).status).toBe(409)
 
-    mockGetCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
-    mockHasChannels.mockResolvedValueOnce(false)
-    mockDeleteCategory.mockResolvedValueOnce({ id: "cat_2" })
+    q.communityCategory.getCategory.mockResolvedValueOnce({ id: "cat_2", serverId: "srv_1" })
+    q.communityCategory.hasChannels.mockResolvedValueOnce(false)
+    q.communityCategory.deleteCategory.mockResolvedValueOnce({ id: "cat_2" })
     expect((await req.human("DELETE", "/api/community/servers/srv_1/categories/cat_2")).status).toBe(204)
   })
 
   it("serves channels, admin directory, channel reorder boundary check, following-bots, and forum-counts", async () => {
-    mockListServerChannelsForViewer.mockResolvedValue([
+    q.communityChannel.listServerChannelsForViewer.mockResolvedValue([
       {
         id: "ch_1",
         serverId: "srv_1",
@@ -185,15 +146,15 @@ describe("community/servers categories and channels routes", () => {
     ])
     expect((await req.human("GET", "/api/community/servers/srv_1/channels")).status).toBe(200)
 
-    mockListGroupDMs.mockResolvedValueOnce([])
+    q.communityGroupDm.listGroupDMs.mockResolvedValueOnce([])
     expect((await req.bot("GET", "/api/community/servers/resolve/channels?server=.group")).status).toBe(200)
     expect((await req.bot("GET", "/api/community/servers/srv_1/channels/admin")).status).toBe(403)
 
-    mockListServerChannelDirectoryForAdmin.mockResolvedValueOnce([{ id: "ch_1" }])
+    q.communityChannel.listServerChannelDirectoryForAdmin.mockResolvedValueOnce([{ id: "ch_1" }])
     expect((await req.human("GET", "/api/community/servers/srv_1/channels/admin")).status).toBe(200)
 
-    mockGetServerRootChannelsByIds.mockResolvedValueOnce([{ id: "ch_1", categoryId: "cat_pub" }])
-    mockListCategoriesByServer.mockResolvedValueOnce([
+    q.communityChannel.getServerRootChannelsByIds.mockResolvedValueOnce([{ id: "ch_1", categoryId: "cat_pub" }])
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
       { id: "cat_pub", private: 0 },
       { id: "cat_priv", private: 1 },
     ])
@@ -202,7 +163,7 @@ describe("community/servers categories and channels routes", () => {
     })
     expect(crossBoundary.status).toBe(400)
 
-    mockListFollowingBotsForServer.mockResolvedValueOnce([
+    q.communityBotFollow.listFollowingBotsForServer.mockResolvedValueOnce([
       {
         channelId: "ch_1",
         id: "bot_1",
@@ -215,7 +176,7 @@ describe("community/servers categories and channels routes", () => {
     ])
     const botsRes = await req.human("GET", "/api/community/servers/srv_1/following-bots")
     expect(botsRes.status).toBe(200)
-    expect(mockListFollowingBotsForServer).toHaveBeenCalledWith({ kind: "read-db" }, "srv_1", "human_1")
+    expect(q.communityBotFollow.listFollowingBotsForServer).toHaveBeenCalledWith({ kind: "read-db" }, "srv_1", "human_1")
     await expect(botsRes.json()).resolves.toEqual({
       channels: {
         ch_1: [
@@ -230,7 +191,7 @@ describe("community/servers categories and channels routes", () => {
       },
     })
 
-    mockCountUnarchivedForumPosts.mockResolvedValueOnce({ ch_1: 3 })
+    q.communityThread.countUnarchivedForumPosts.mockResolvedValueOnce({ ch_1: 3 })
     const countsRes = await req.human("GET", "/api/community/servers/srv_1/forum-counts")
     expect(countsRes.status).toBe(200)
     await expect(countsRes.json()).resolves.toEqual({ serverId: "srv_1", counts: { ch_1: 3 } })

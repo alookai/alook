@@ -37,27 +37,6 @@ import {
 const READ_VISIBILITY_THRESHOLD = 0.2
 const READ_OBSERVER_THRESHOLDS = [0, 0.01, 0.02, 0.05, 0.1, READ_VISIBILITY_THRESHOLD]
 
-export function isReadRectVisible({
-  targetWidth,
-  targetHeight,
-  visibleWidth,
-  visibleHeight,
-  viewportHeight,
-}: {
-  targetWidth: number
-  targetHeight: number
-  visibleWidth: number
-  visibleHeight: number
-  viewportHeight: number
-}): boolean {
-  if (targetWidth <= 0 || targetHeight <= 0 || visibleWidth <= 0 || visibleHeight <= 0) return false
-  if ((visibleWidth * visibleHeight) / (targetWidth * targetHeight) >= READ_VISIBILITY_THRESHOLD) return true
-  if (viewportHeight <= 0) return false
-  if (visibleWidth < targetWidth * READ_VISIBILITY_THRESHOLD) return false
-  const referenceHeight = Math.min(targetHeight, viewportHeight)
-  return referenceHeight > 0 && visibleHeight >= referenceHeight * READ_VISIBILITY_THRESHOLD
-}
-
 function isIntersectionEntryReadVisible(
   entry: IntersectionObserverEntry,
 ): boolean {

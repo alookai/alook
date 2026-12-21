@@ -274,7 +274,7 @@ describe("MessageList loading-to-loaded mount identity", () => {
 describe("peer arrival after upward takeover", () => {
   beforeEach(installMessageScrollFixture)
   afterEach(restoreMessageScrollFixture)
-  it.each([false, true])("retains the actual body through long idle and controller publication, late New=%s", async lateNew => {
+  it("retains the actual body through long idle and controller publication", async () => {
     scrollFixture.height = 1161
     scrollFixture.width = 883
     scrollFixture.bodyHeights.set("m165", 2872)
@@ -283,7 +283,6 @@ describe("peer arrival after upward takeover", () => {
       authorId: "peer", authorName: "Bob", content: "Message", createdAt: new Date(index * 1000).toISOString() }))
     const reading = vi.fn()
     const newBoundary = { afterSeq: 166, target: null }
-    const readNew = vi.fn(async () => ({ boundary: { afterSeq: 166, target: { id: "peer167", seq: 167 } }, latestSeq: 167 }))
     function Scene({ messages, messageWindow }: { messages: typeof rows; messageWindow: object }) {
       const [, retain] = React.useState(false)
       const [read, setRead] = React.useState<string | null>(null)
@@ -292,7 +291,7 @@ describe("peer arrival after upward takeover", () => {
         positionDataState: "ready", hasMore: false, hasMoreNewer: false,
         onOpenThread: () => {}, onUserTakeover: () => retain(true), onReadingMessage: onReading,
         messageNeighborhood: { page, older: false, newer: false },
-        newBoundary, latestSeq: messages.at(-1)!.seq, onReadNewBoundary: lateNew ? readNew : undefined,
+        newBoundary,
         hero: React.createElement("span", null, read),
       })
     }

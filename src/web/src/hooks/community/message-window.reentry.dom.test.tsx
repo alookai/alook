@@ -417,41 +417,6 @@ describe("maxPages eviction recovery, tail normalization, and opposite-end chain
     }
   })
 
-  it("recovers an evicted cached anchor window in loadNewTarget without refetching oldPageParams[0]", async () => {
-    const h = await wireEvictableDm(550)
-    try {
-      const anchorKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m300" })
-      // Seed an evicted cached anchor window whose pageParams[0] is { mode: "older" } and does NOT contain m300.
-      h.client.setQueryData<MessageWindowData>(anchorKey, {
-        pages: [{
-          messages: [{ id: "m100", seq: 100 }],
-          hasMoreOlder: true,
-          olderCursor: h.cursorOf(100),
-          hasMoreNewer: false,
-          newestCursor: h.cursorOf(100),
-          latestSeq: 550,
-        }],
-        pageParams: [{ mode: "older", cursor: h.cursorOf(101) }],
-      })
-
-      h.requests.length = 0
-      const req = h.latest.loadNewTarget("m300")
-      expect(req.accepted).toBe(true)
-      if (!req.accepted) throw new Error("expected accepted")
-      await act(async () => {
-        const res = await req.completed
-        expect(res.status).toBe("success")
-      })
-      expect(h.requests).toEqual(["?anchor=m300&includeRefs=1"])
-      const restored = h.client.getQueryData<MessageWindowData>(anchorKey)!
-      expect(restored.pageParams).toEqual([{ mode: "anchor", anchor: "m300" }])
-      expect(restored.pages[0]?.messages.some((m) => m.id === "m300")).toBe(true)
-    } finally {
-      h.view.unmount()
-      h.client.clear()
-    }
-  })
-
   it("keeps a scrolled-up sent message visible at tail when POST settles before jumpToPresent commits an older tail snapshot", async () => {
     const h = await wireEvictableDm(600)
     try {

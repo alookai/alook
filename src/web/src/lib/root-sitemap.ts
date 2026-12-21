@@ -7,6 +7,7 @@ import { stepGuides } from "./step-guides";
 import { useCases } from "./usecases";
 
 const SITE_URL = "https://alook.ai";
+const PILLAR_PAGE_LASTMOD = "2026-12-21";
 
 export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): MetadataRoute.Sitemap {
 	const compareEntries: MetadataRoute.Sitemap = COMPARE_PAGES.map((page) => ({
@@ -34,10 +35,10 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 
 	return [
 		{ url: SITE_URL, changeFrequency: "weekly", priority: 1 },
-		{ url: `${SITE_URL}/discord-alternative`, changeFrequency: "weekly", priority: 0.9 },
-		{ url: `${SITE_URL}/multiplayer-ai`, changeFrequency: "weekly", priority: 0.9 },
-		{ url: `${SITE_URL}/chatgpt-group-chat`, changeFrequency: "weekly", priority: 0.9 },
-		{ url: `${SITE_URL}/claude-group-chat`, changeFrequency: "weekly", priority: 0.9 },
+		{ url: `${SITE_URL}/discord-alternative`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{ url: `${SITE_URL}/multiplayer-ai`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{ url: `${SITE_URL}/chatgpt-group-chat`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{ url: `${SITE_URL}/claude-group-chat`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
 		{ url: `${SITE_URL}/download`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/pricing`, changeFrequency: "monthly", priority: 0.8 },
 		{ url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.7 },

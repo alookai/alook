@@ -4,104 +4,62 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockGetUsersByIds = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotWakeContext = vi.fn()
-const mockGetBotPresenceStates = vi.fn()
-const mockGetMember = vi.fn()
-const mockListOwnedBotIdsInServer = vi.fn()
-const mockSetAllowBotInPrivateWithoutOwner = vi.fn()
-const mockGetServer = vi.fn()
-const mockListServerChannels = vi.fn()
-const mockListCategoriesByServer = vi.fn()
-const mockSubmitServerSetupRequest = vi.fn()
-const mockDecideServerSetupRequest = vi.fn()
-const mockProjectServerSetupRequest = vi.fn()
-const mockListMemberUserIds = vi.fn()
-
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../../services/db", () => makeMockDbServices())
 
 vi.mock("../../services/message-dispatcher", () => ({
   dispatchCommittedMessage: vi.fn(async () => undefined),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-        getBotPresenceStates: (...args: unknown[]) => mockGetBotPresenceStates(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-        getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args),
-        getUsersByIds: (...args: unknown[]) => mockGetUsersByIds(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        getBotWakeContext: (...args: unknown[]) => mockGetBotWakeContext(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-        listOwnedBotIdsInServer: (...args: unknown[]) => mockListOwnedBotIdsInServer(...args),
-        setAllowBotInPrivateWithoutOwner: (...args: unknown[]) =>
-          mockSetAllowBotInPrivateWithoutOwner(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listServerChannels: (...args: unknown[]) => mockListServerChannels(...args),
-      },
-      communityCategory: {
-        ...actual.queries.communityCategory,
-        listCategoriesByServer: (...args: unknown[]) => mockListCategoriesByServer(...args),
-      },
-      communityServerSetup: {
-        ...actual.queries.communityServerSetup,
-        submitServerSetupRequest: (...args: unknown[]) => mockSubmitServerSetupRequest(...args),
-        decideServerSetupRequest: (...args: unknown[]) => mockDecideServerSetupRequest(...args),
-        projectServerSetupRequest: (...args: unknown[]) => mockProjectServerSetupRequest(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    findActiveCredentialByBearer: vi.fn(),
+    getBotPresenceStates: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+    getUserPublic: vi.fn(),
+    getUsersByIds: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    getBotWakeContext: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+    listOwnedBotIdsInServer: vi.fn(),
+    setAllowBotInPrivateWithoutOwner: vi.fn(),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+  },
+  communityChannel: {
+    listServerChannels: vi.fn(),
+  },
+  communityCategory: {
+    listCategoriesByServer: vi.fn(),
+  },
+  communityServerSetup: {
+    submitServerSetupRequest: vi.fn(),
+    decideServerSetupRequest: vi.fn(),
+    projectServerSetupRequest: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -111,21 +69,21 @@ const req = createRouteRequester(app, SECRET, { token: "tok_ps" })
 describe("community/servers preferences, onboard, and setup-requests routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockGetMember.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.communityMember.getMember.mockResolvedValue({
       id: "mem_1",
       userId: "human_1",
       role: "owner",
       allowBotInPrivateWithoutOwner: 0,
     })
-    mockListMemberUserIds.mockResolvedValue(["human_1"])
+    q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
   })
 
   it("reads and updates server my-preferences", async () => {
-    mockListOwnedBotIdsInServer.mockResolvedValueOnce(["bot_1"])
+    q.communityMember.listOwnedBotIdsInServer.mockResolvedValueOnce(["bot_1"])
 
     const getRes = await req.human("GET", "/api/community/servers/srv_1/my-preferences")
     expect(getRes.status).toBe(200)
@@ -137,7 +95,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       memberOwnedBotIds: ["bot_1"],
     })
 
-    mockSetAllowBotInPrivateWithoutOwner.mockResolvedValueOnce({
+    q.communityMember.setAllowBotInPrivateWithoutOwner.mockResolvedValueOnce({
       allowBotInPrivateWithoutOwner: true,
       joinedChannels: [],
     })
@@ -154,9 +112,9 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   })
 
   it("wakes an onboarding bot and reports 409 when its machine is offline", async () => {
-    mockGetServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
-    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Helper", discriminator: "0001", image: null, avatarVersion: 0 })
-    mockGetBotWakeContext.mockResolvedValue({
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Helper", discriminator: "0001", image: null, avatarVersion: 0 })
+    q.communityBot.getBotWakeContext.mockResolvedValue({
       state: "ready",
       machineId: "m_1",
       runtime: "claude",
@@ -166,11 +124,11 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       name: "Helper",
       discriminator: "0001",
     })
-    mockListServerChannels.mockResolvedValue([
+    q.communityChannel.listServerChannels.mockResolvedValue([
       { id: "ch_all", name: "all", type: "text", categoryId: null },
       { id: "ch_tasks", name: "tasks", type: "forum", categoryId: null },
     ])
-    mockGetBotPresenceStates.mockResolvedValue({ onlineBotUserIds: new Set(["bot_1"]) })
+    q.communityMachine.getBotPresenceStates.mockResolvedValue({ onlineBotUserIds: new Set(["bot_1"]) })
 
     const payload = {
       leadBotId: "bot_1",
@@ -194,7 +152,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   it("handles bot server setup-requests submission and human owner approval decision", async () => {
     expect((await req.human("POST", "/api/community/servers/setup-requests", { body: {} })).status).toBe(403)
 
-    mockSubmitServerSetupRequest.mockResolvedValueOnce({
+    q.communityServerSetup.submitServerSetupRequest.mockResolvedValueOnce({
       isNew: true,
       row: {
         id: "req_1",
@@ -207,7 +165,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
         },
       },
     })
-    mockGetUserPublic.mockResolvedValueOnce({ id: "human_1", name: "Alice", discriminator: "0001" })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "human_1", name: "Alice", discriminator: "0001" })
 
     const submitRes = await req.bot("POST", "/api/community/servers/setup-requests", {
       body: {
@@ -235,7 +193,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       await expect(denied.json()).resolves.toEqual({ error: "Only the human owner can decide" })
     }
 
-    mockDecideServerSetupRequest.mockResolvedValueOnce({
+    q.communityServerSetup.decideServerSetupRequest.mockResolvedValueOnce({
       changed: true,
       row: {
         id: "req_1",
@@ -251,8 +209,8 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       },
       joinedMembers: [],
     })
-    mockProjectServerSetupRequest.mockReturnValueOnce({ id: "req_1", status: "approved" })
-    mockGetBotWakeContext.mockResolvedValueOnce({ state: "offline" })
+    q.communityServerSetup.projectServerSetupRequest.mockReturnValueOnce({ id: "req_1", status: "approved" })
+    q.communityBot.getBotWakeContext.mockResolvedValueOnce({ state: "offline" })
 
     const approveRes = await req.human("PATCH", "/api/community/servers/setup-requests/req_1", {
       body: { decision: "approve" },
@@ -262,9 +220,9 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   })
 
   it("allows work-thread machine actors on POST /setup-requests and fails closed on GET /servers", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_srv_1", ownerUserId: "human_1", machineId: "mach_1" })
-    mockSubmitServerSetupRequest.mockResolvedValueOnce({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_srv_1", ownerUserId: "human_1", machineId: "mach_1" })
+    q.communityServerSetup.submitServerSetupRequest.mockResolvedValueOnce({
       isNew: true,
       row: {
         id: "req_wt_1",
@@ -289,14 +247,14 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       },
     })
     expect(setupRes.status).toBe(201)
-    expect(mockSubmitServerSetupRequest).toHaveBeenCalledWith(
+    expect(q.communityServerSetup.submitServerSetupRequest).toHaveBeenCalledWith(
       expect.anything(),
       "human_1",
       "human_1",
       expect.objectContaining({ name: "Ops Space" }),
       { targetChannelId: "wt_srv_1" },
     )
-    expect(mockGetUserPublic).not.toHaveBeenCalled()
+    expect(q.user.getUserPublic).not.toHaveBeenCalled()
     await expect(setupRes.json()).resolves.toEqual({
       kind: "server_setup_request",
       requestId: "req_wt_1",
@@ -314,6 +272,6 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       body: { name: "Unauthorized" },
     })
     expect(serversWriteBlocked.status).toBe(403)
-    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
+    expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
   })
 })

@@ -1,30 +1,16 @@
-import type { ComponentProps } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  expectEmbedModeHiddenChrome,
+  expectResponsiveComparisonRows,
+  expectSingleRowTablists,
+  expectToolJsonLd,
+  resetToolDomTestState,
+} from "@/test/tool-dom-test-helpers"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { SESSION_VIEWER_FAQS } from "@/lib/tools/session-viewer-guide"
 import ClaudeCodeSessionViewerPage, { metadata } from "./page"
 
-vi.mock("@/components/home/public-site-header", () => ({
-  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
-    <header data-testid="mock-public-header" data-path={currentPath} />
-  ),
-}))
-vi.mock("@/components/home/landing-footer", () => ({
-  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
-}))
-vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
-    <a href={typeof href === "string" ? href : String(href)} {...props}>
-      {children}
-    </a>
-  ),
-}))
-
-afterEach(() => {
-  window.history.replaceState({}, "", "/")
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-})
+afterEach(resetToolDomTestState)
 
 describe("ClaudeCodeSessionViewerPage", () => {
   it("exports canonical SEO metadata for /tools/claude-code-session-viewer", () => {
@@ -76,19 +62,11 @@ describe("ClaudeCodeSessionViewerPage", () => {
     expect(inspectBridge.querySelector('a[href="/download"]')).toHaveTextContent("Connect your local agents free on Alook")
     expect(screen.getByTestId("session-quick-export-btn")).toHaveTextContent("Export PR / Handoff")
 
-    for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-      expect(tablist).not.toHaveClass("flex-wrap")
-    }
-    const comparisonTable = container.querySelector("table")
-    expect(comparisonTable).toHaveClass("sm:table-fixed")
-    const comparisonRows = container.querySelectorAll("table tbody tr")
-    expect(comparisonRows.length).toBeGreaterThanOrEqual(3)
-    for (const row of comparisonRows) {
-      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
-      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
-      expect(row.querySelectorAll("td")[1]).toHaveClass("sm:wrap-break-word")
-    }
+    expectSingleRowTablists()
+    expectResponsiveComparisonRows(container, 3, {
+      checkTableFixed: true,
+      checkSecondColBreak: true,
+    })
 
     // Viewport-neutral footnote + Alook local privacy hard-block wording (while preserving export redaction copy)
     const visibleText = container.textContent ?? ""
@@ -102,11 +80,7 @@ describe("ClaudeCodeSessionViewerPage", () => {
       expect(screen.getByText(faq.question)).toBeInTheDocument()
     }
 
-    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
-      "@graph": Array<Record<string, unknown>>
-    }
-    expect(parsed["@graph"].map((node) => node["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
-    expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3)
+    expectToolJsonLd(container, { breadcrumbLength: 3 })
   })
 
   it("toggles redaction rules, applies custom terms, filters turns, and switches samples via dropdown", async () => {
@@ -202,10 +176,7 @@ describe("ClaudeCodeSessionViewerPage", () => {
     render(<ClaudeCodeSessionViewerPage />)
 
     fireEvent.click(screen.getByTestId("session-quick-export-btn"))
-    for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-      expect(tablist).not.toHaveClass("flex-wrap")
-    }
+    expectSingleRowTablists()
     expect(screen.getByTestId("export-redacted-badge").textContent).toContain("8 items scrubbed")
     expect(screen.getByTestId("session-export-preview").textContent).toContain("# AI Coding Session Transcript (Redacted)")
     expect(screen.getByTestId("session-export-preview").textContent).not.toContain("sk-ant-api03")
@@ -240,14 +211,11 @@ describe("ClaudeCodeSessionViewerPage", () => {
     window.history.replaceState({}, "", "/tools/claude-code-session-viewer?embed=1")
     const { container } = render(<ClaudeCodeSessionViewerPage />)
 
-    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
-    expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toBeNull()
+    expectEmbedModeHiddenChrome(container, {
+      hideStamp: true,
+      attributionName: /Powered by Alook Session Viewer/i,
+      attributionHref: "https://alook.ai/tools/claude-code-session-viewer",
+    })
     expect(screen.queryByTestId("session-inspect-bridge")).toBeNull()
-    expect(screen.queryByTestId("mock-public-header")).toBeNull()
-    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
-    expect(screen.getByRole("link", { name: /Powered by Alook Session Viewer/i })).toHaveAttribute(
-      "href",
-      "https://alook.ai/tools/claude-code-session-viewer",
-    )
   })
 })

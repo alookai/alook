@@ -8,13 +8,12 @@ import { CancelledError, hashKey, useInfiniteQuery, useQuery, useQueryClient, ty
 import { captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import { useConversationEntry } from "./use-conversation-entry"
 import { useConversationTimeline } from "./use-conversation-timeline"
-import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useMessageWindowProjection } from "@/lib/community-db/projections"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { mergeTimelinePages } from "@/lib/community/navigation/conversation-timeline"
-import { fetchFreshMessageWindowPage, freshMessageWindowQueryKey, MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowOptions, normalizeLeadingNewestTailParam, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/messages/message-window"
-import { contiguousWindowLatestSeq, conversationEntryOptions, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, knownConversationLatestSeq, type ConversationEntryResource, type findConversationEntryWindow } from "@/lib/community/navigation/conversation-entry"
+import { fetchFreshMessageWindowPage, MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowOptions, normalizeLeadingNewestTailParam, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { contiguousWindowLatestSeq, knownConversationLatestSeq, type findConversationEntryWindow } from "@/lib/community/navigation/conversation-entry"
 import type { Msg } from "@/lib/community/models/message"
 import type { MessageNeighborhood, MessagePositionState, MessageRequest, MessageRequestResult } from "@/lib/community/messages/message-position"
 import { ConversationReadTimeoutError, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
@@ -123,7 +122,6 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const committed = useRef<typeof owner | null>(null)
   const committedWindowReady = useRef(false)
   const committedUnderfillReady = useRef(false)
-  const committedNewReady = useRef(false)
   useLayoutEffect(() => {
     committed.current = owner
     return () => { if (committed.current === owner) committed.current = null }
@@ -392,83 +390,6 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     present.setState(state => ({ ...state, request }))
     return request
   }, [channelId, client, owner, present, tag])
-  const loadNewTarget = useCallback((id: string): MessageRequest => {
-    const original = committed.current
-    if (!channelId || !original?.enabled || original !== owner || !committedNewReady.current || present.get().pending) return { accepted: false }
-    if ((references.some(message => message.id === id) || messages.some(message => message.id === id)) && query.data) {
-      return { accepted: true, completed: Promise.resolve({ status: "success", window: query.data }) }
-    }
-    if (entry.scope) {
-      const cachedMatch = findCachedMessageWindowContaining(client, { channelId, serverId, tag }, entry.scope, id)
-      if (cachedMatch) {
-        present.setState(state => ({ ...state, attempt: state.attempt + 1, pending: false, error: null, window: cachedMatch.window }))
-        return { accepted: true, completed: Promise.resolve({ status: "success", window: cachedMatch.data }) }
-      }
-    }
-    const token = captureChannelMetadataToken(client, channelId)
-    const initial = { mode: "anchor" as const, anchor: id }
-    const anchored = messageWindowOptions(client, channelId, initial, tag)
-    const freshKey = freshMessageWindowQueryKey(anchored.queryKey)
-    const captured = client.getQueryCache().build<unknown, Error, unknown>(client, { queryKey: anchored.queryKey })
-    present.setState(state => ({ ...state, attempt: state.attempt + 1, pending: true, error: null }))
-    const attempt = present.get().attempt
-    let cancelled = false
-    const isCurrent = () => !cancelled && present.get().attempt === attempt && committed.current === original && isChannelMetadataTokenCurrent(token)
-      && client.getQueryCache().get(captured.queryHash) === captured
-    const completed = (async (): Promise<MessageRequestResult> => {
-      await client.cancelQueries({ queryKey: anchored.queryKey, exact: true }, { revert: true, silent: true })
-      if (!isCurrent()) return { status: "retired" }
-      const page = await fetchFreshMessageWindowPage(client, channelId, initial, tag)
-      if (!isCurrent()) return { status: "retired" }
-      if (!page.messages.some(message => message.id === id)) {
-        present.setState(state => ({ ...state, pending: false }))
-        return { status: "missing" }
-      }
-      await client.cancelQueries({ queryKey: anchored.queryKey, exact: true }, { revert: true, silent: true })
-      if (!isCurrent()) return { status: "retired" }
-      const data: MessageWindowData = { pages: [page], pageParams: [initial] }
-      client.setQueryData<MessageWindowData>(anchored.queryKey, data)
-      present.setState(state => ({ ...state, pending: false, window: { key: anchored.queryKey, initial, tag } }))
-      return { status: "success", window: data }
-    })().catch((error: unknown): MessageRequestResult => {
-      if (!isCurrent()) return { status: "retired" }
-      present.setState(state => ({ ...state, pending: false }))
-      return { status: typeof error === "object" && error !== null && "status" in error && (error.status === 403 || error.status === 404) ? "missing" : "error" }
-    })
-    return { accepted: true, completed, cancel: () => {
-      cancelled = true
-      void client.cancelQueries({ queryKey: freshKey, exact: true })
-      if (committed.current === original && present.get().attempt === attempt) present.setState(state => ({ ...state, pending: false }))
-    } }
-  }, [channelId, client, entry.scope, messages, owner, present, query.data, references, serverId, tag])
-  const readNewBoundary = useCallback(async (afterSeq: number) => {
-    const original = committed.current
-    if (!channelId || !original?.enabled || original !== owner || !committedNewReady.current) return
-    const token = captureChannelMetadataToken(client, channelId)
-    const registry = getCommunityDbRegistry(client)
-    const wsConnected = registry?.runtime.ws.get().connectionStatus === "connected"
-    if (wsConnected && entry.scope && original.query && !entry.isFetching && !query.isFetching && !repair.isFetching) {
-      const local = deriveLocalConversationNewBoundary(client, { channelId, serverId, tag }, entry.scope, original.query.queryKey, afterSeq)
-      if (local?.tailComplete) {
-        return { boundary: local.boundary, latestSeq: local.latestSeq }
-      }
-    }
-    const entryOpts = conversationEntryOptions(client, { channelId, serverId, tag, preferTail: true, newAfterSeq: afterSeq })
-    const initial = typeof entryOpts.initialData === "function" ? entryOpts.initialData() : entryOpts.initialData
-    const existing = client.getQueryData<ConversationEntryResource>(entryOpts.queryKey) ?? initial
-    const liveMaxSeq = maxSeqOf(
-      overlay.liveIds,
-      (id) => registry?.collections.messages.get(id)?.seq ?? 0,
-      Math.max(latestSeq, coveredLatestSeq),
-    )
-    const staleNullBoundary = !!existing
-      && isChannelMetadataTokenCurrent(existing.proof)
-      && existing.newBoundaryAtEntry.target === null
-      && liveMaxSeq > existing.latestSeqAtEntry
-    const resource = await client.query(staleNullBoundary ? { ...entryOpts, staleTime: 0 } : entryOpts)
-    if (committed.current !== original || !isChannelMetadataTokenCurrent(token)) return
-    return { boundary: resource.newBoundaryAtEntry, latestSeq: resource.latestSeqAtEntry }
-  }, [channelId, client, coveredLatestSeq, entry.isFetching, entry.scope, latestSeq, overlay.liveIds, owner, query.isFetching, repair.isFetching, serverId, tag])
   const loading = !!channelId && (windowAvailable ? projection.canonicalMessages === undefined : !initialLoadError && !entry.denied && !entry.anchorMissing)
   const entryWindow = entry.window, retryEntry = entry.retry, refetchWindow = query.refetch
   const retryInitialLoad = useCallback(() => {
@@ -495,9 +416,6 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     && (!targetLoadError || !hasExplicitAnchor && !entry.targetCovered && !entry.retainedWindow && !selection.window) ? "error"
     : !windowAvailable || !entry.snapshot || loading || readSnapshotFetching || retrySelection.pending ? "pending"
       : messages.length ? "ready" : "empty"
-  useLayoutEffect(() => { committedNewReady.current = entry.canRead && windowAvailable && !loading && !missingCanonical
-    && !initialLoadError && !targetLoadError && positionDataState === "ready" },
-  [entry.canRead, windowAvailable, loading, missingCanonical, initialLoadError, targetLoadError, positionDataState])
   return {
     ...query,
     messages, canonicalMessages: canonicalBase, canonicalById,
@@ -509,7 +427,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     presentPending: selection.pending, presentError: selection.error,
     isFetchingOlder: query.isFetchingNextPage,
     isFetchingNewer: query.isFetchingPreviousPage || selection.pending,
-    fetchOlder, fillHistory: underfillReady ? fillHistory : undefined, fetchNewer, messageNeighborhood, onReadingMessage, onReadingRange, jumpToPresent, loadNewTarget, readNewBoundary, newBoundary: entry.newBoundary, retiredNewTargetId: entry.retiredNewTargetId, presentVersion: selection.version, presentRequest: selection.request,
+    fetchOlder, fillHistory: underfillReady ? fillHistory : undefined, fetchNewer, messageNeighborhood, onReadingMessage, onReadingRange, jumpToPresent, newBoundary: entry.newBoundary, retiredNewTargetId: entry.retiredNewTargetId, presentVersion: selection.version, presentRequest: selection.request,
     anchorReconciled: entry.targetCovered || !!selection.window,
     navigationBlocked: !selectedWindowReady,
     readSnapshot: entry.snapshot, readSnapshotFetching, entryBoundaryPending: entry.entryBoundaryPending,

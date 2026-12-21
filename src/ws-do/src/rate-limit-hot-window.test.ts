@@ -129,23 +129,55 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   }
 }
 
-async function postCheck(doObj: RateLimitDurableObject, body: Record<string, unknown>) {
-  const res = await doObj.fetch(new Request("http://internal/check", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }))
-  return { status: res.status, json: (await res.json()) as { allowed: boolean; retryAfterSec?: number } }
+function createLimiter(initial?: Parameters<typeof createMockDoState>[0]) {
+  const mock = createMockDoState(initial)
+  const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+  return { mock, limiter }
 }
 
-async function postAutomation(doObj: RateLimitDurableObject, body: Record<string, unknown>) {
-  const res = await doObj.fetch(new Request("http://internal/check-automation", {
+function createGate() {
+  let release!: () => void
+  let notifyEntered!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const entered = new Promise<void>((r) => { notifyEntered = r })
+  return { gate, entered, release, notifyEntered }
+}
+
+async function pauseExpiredAlarmAtDeleteAlarm() {
+  const { mock, limiter } = createLimiter()
+  expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+  await mock.flushWaitUntil()
+  vi.advanceTimersByTime(10_000)
+
+  const deleteGate = createGate()
+  mock.setDeleteAlarmGate(deleteGate.gate, deleteGate.notifyEntered)
+  const alarmPromise = limiter.alarm()
+  await deleteGate.entered
+
+  const releaseDeleteAlarm = () => {
+    deleteGate.release()
+    mock.setDeleteAlarmGate(null)
+  }
+  return { mock, limiter, alarmPromise, releaseDeleteAlarm }
+}
+
+async function postJson(doObj: RateLimitDurableObject, path: string, body: Record<string, unknown>) {
+  const res = await doObj.fetch(new Request(`http://internal${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   }))
-  return { status: res.status, json: (await res.json()) as { allowed: boolean; retryAfterSec?: number } }
+  const json = res.headers.get("content-type")?.includes("application/json")
+    ? ((await res.json()) as { allowed: boolean; retryAfterSec?: number })
+    : (undefined as unknown as { allowed: boolean; retryAfterSec?: number })
+  return { status: res.status, json }
 }
+
+const postCheck = (doObj: RateLimitDurableObject, body: Record<string, unknown>) =>
+  postJson(doObj, "/check", body)
+
+const postAutomation = (doObj: RateLimitDurableObject, body: Record<string, unknown>) =>
+  postJson(doObj, "/check-automation", body)
 
 describe("RateLimitDurableObject", () => {
   beforeEach(() => {
@@ -159,14 +191,12 @@ describe("RateLimitDurableObject", () => {
 
   it("hydrates once on cold start, enforces exact cap under concurrent bursts, and flushes asynchronously via waitUntil", async () => {
     const now = Date.now()
-    const mock = createMockDoState({
+    const { mock, limiter } = createLimiter({
       state: { count: 1, windowStart: now - 5_000, windowEnd: now + 55_000 },
       alarm: now + 55_000,
     })
-    let releasePut!: () => void
-    mock.setPutGate(new Promise<void>((r) => { releasePut = r }))
-
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const putGate = createGate()
+    mock.setPutGate(putGate.gate)
 
     // 10 concurrent checks against remaining cap of 2 (max=3, hydrated count=1)
     // must resolve BEFORE storage.put completes and allow exact 2 / deny 8.
@@ -182,7 +212,7 @@ describe("RateLimitDurableObject", () => {
     // Storage still holds the old count until put gate releases (proves non-blocking hot path).
     expect(mock.kv.get("state")).toEqual({ count: 1, windowStart: now - 5_000, windowEnd: now + 55_000 })
 
-    releasePut()
+    putGate.release()
     mock.setPutGate(null)
     await mock.flushWaitUntil()
 
@@ -190,8 +220,7 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("rolls over expired fixed windows and cleans up idle DO storage on alarm()", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter } = createLimiter()
 
     expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(true)
     expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(false)
@@ -210,8 +239,7 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("persists rolling 24h automation quotas durably before returning and survives DO restart", async () => {
-    const mock = createMockDoState()
-    const limiter1 = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter: limiter1 } = createLimiter()
 
     expect((await postAutomation(limiter1, { period: "day", max: 2 })).json.allowed).toBe(true)
     expect((await postAutomation(limiter1, { period: "day", max: 2 })).json.allowed).toBe(true)
@@ -226,27 +254,12 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("aborts alarm() deleteAll() and restores alarm if /check arrives during await deleteAlarm()", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
-
-    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await mock.flushWaitUntil()
-
-    vi.advanceTimersByTime(10_000)
-
-    let releaseDeleteAlarm!: () => void
-    let enteredDeleteAlarm!: () => void
-    const enteredPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
-    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
-
-    const alarmPromise = limiter.alarm()
-    await enteredPromise
+    const { mock, limiter, alarmPromise, releaseDeleteAlarm } = await pauseExpiredAlarmAtDeleteAlarm()
 
     // A fresh /check arrives while alarm() is suspended inside await deleteAlarm().
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
 
     releaseDeleteAlarm()
-    mock.setDeleteAlarmGate(null)
     await alarmPromise
     await mock.flushWaitUntil()
 
@@ -257,27 +270,12 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("aborts alarm() deleteAll() and restores alarm if /check-automation commits during await deleteAlarm()", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
-
-    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await mock.flushWaitUntil()
-
-    vi.advanceTimersByTime(10_000)
-
-    let releaseDeleteAlarm!: () => void
-    let enteredDeleteAlarm!: () => void
-    const enteredPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
-    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
-
-    const alarmPromise = limiter.alarm()
-    await enteredPromise
+    const { mock, limiter, alarmPromise, releaseDeleteAlarm } = await pauseExpiredAlarmAtDeleteAlarm()
 
     // A rolling 24h automation quota commits while alarm() is suspended in deleteAlarm().
     expect((await postAutomation(limiter, { period: "day", max: 1 })).json.allowed).toBe(true)
 
     releaseDeleteAlarm()
-    mock.setDeleteAlarmGate(null)
     await alarmPromise
 
     // deleteAll() must be aborted and the 24h automation quota + cleanup alarm must survive!
@@ -287,41 +285,24 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("aborts alarm() deleteAll() when /check-automation is suspended inside transaction.get before deleteAlarm resolves", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
-
-    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await mock.flushWaitUntil()
-
-    vi.advanceTimersByTime(10_000)
-
-    let releaseDeleteAlarm!: () => void
-    let enteredDeleteAlarm!: () => void
-    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
-    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
-
-    const alarmPromise = limiter.alarm()
-    await enteredDeleteAlarmPromise
+    const { mock, limiter, alarmPromise, releaseDeleteAlarm } = await pauseExpiredAlarmAtDeleteAlarm()
 
     // Gate transaction.get so /check-automation is STILL in-flight (before transaction.put)
     // when alarm() resumes from await deleteAlarm().
-    let releaseGet!: () => void
-    let enteredAutomationGet!: () => void
-    const enteredGetPromise = new Promise<void>((r) => { enteredAutomationGet = r })
-    mock.setGetGate(new Promise<void>((r) => { releaseGet = r }), (key) => {
-      if (key === "automation") enteredAutomationGet()
+    const getGate = createGate()
+    mock.setGetGate(getGate.gate, (key) => {
+      if (key === "automation") getGate.notifyEntered()
     })
 
     const autoPromise = postAutomation(limiter, { period: "day", max: 1 })
-    await enteredGetPromise
+    await getGate.entered
 
     // Resume alarm() FIRST while /check-automation is still suspended in transaction.get!
     releaseDeleteAlarm()
-    mock.setDeleteAlarmGate(null)
     await alarmPromise
 
     // Now let /check-automation finish committing.
-    releaseGet()
+    getGate.release()
     mock.setGetGate(null)
     expect((await autoPromise).json.allowed).toBe(true)
 
@@ -331,11 +312,10 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("drains chained flushes in alarm() without wiping a newly arrived fixed-window state", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter } = createLimiter()
 
-    let releasePut1!: () => void
-    mock.setPutGate(new Promise<void>((r) => { releasePut1 = r }))
+    const putGate = createGate()
+    mock.setPutGate(putGate.gate)
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
 
     // Advance past window 1 while flush 1 is still pending, then start alarm().
@@ -345,7 +325,7 @@ describe("RateLimitDurableObject", () => {
     // While alarm() is awaiting flush 1, a fresh /check arrives (starting window 2).
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
 
-    releasePut1()
+    putGate.release()
     mock.setPutGate(null)
     await alarmPromise
     await mock.flushWaitUntil()
@@ -357,22 +337,19 @@ describe("RateLimitDurableObject", () => {
 
   it("serializes cold ensureStateLoaded() vs alarm() so concurrent checks never clobber cachedState", async () => {
     const now = Date.now()
-    const mock = createMockDoState({
+    const { mock, limiter } = createLimiter({
       state: { count: 1, windowStart: now - 10_000, windowEnd: now },
       alarm: now,
     })
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
 
-    let releaseGet!: () => void
-    let enteredStateGet!: () => void
-    const enteredPromise = new Promise<void>((r) => { enteredStateGet = r })
-    mock.setGetGate(new Promise<void>((r) => { releaseGet = r }), (key) => {
-      if (key === "state") enteredStateGet()
+    const getGate = createGate()
+    mock.setGetGate(getGate.gate, (key) => {
+      if (key === "state") getGate.notifyEntered()
     })
 
     // Cold /check #1 suspends inside ensureStateLoaded()
     const check1 = postCheck(limiter, { windowMs: 10_000, max: 2 })
-    await enteredPromise
+    await getGate.entered
 
     // alarm() fires concurrently while cold hydration is still in flight;
     // alarm() must await hydratePromise instead of flipping stateLoaded=true early.
@@ -380,7 +357,7 @@ describe("RateLimitDurableObject", () => {
     const check2 = postCheck(limiter, { windowMs: 10_000, max: 2 })
     const check3 = postCheck(limiter, { windowMs: 10_000, max: 2 })
 
-    releaseGet()
+    getGate.release()
     mock.setGetGate(null)
     const [r1, r2, r3] = await Promise.all([check1, check2, check3])
     await alarmPromise
@@ -392,37 +369,20 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("restores cleanup alarm when deleteAlarm() races with scheduleFlush() suspended at setAlarm()", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
-
-    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await mock.flushWaitUntil()
-
-    vi.advanceTimersByTime(10_000)
-
-    let releaseDeleteAlarm!: () => void
-    let enteredDeleteAlarm!: () => void
-    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
-    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
-
-    const alarmPromise = limiter.alarm()
-    await enteredDeleteAlarmPromise
+    const { mock, limiter, alarmPromise, releaseDeleteAlarm } = await pauseExpiredAlarmAtDeleteAlarm()
 
     // Gate setAlarm() so scheduleFlush() suspends right before setting T2.
-    let releaseSetAlarm!: () => void
-    let enteredSetAlarm!: () => void
-    const enteredSetAlarmPromise = new Promise<void>((r) => { enteredSetAlarm = r })
-    mock.setSetAlarmGate(new Promise<void>((r) => { releaseSetAlarm = r }), enteredSetAlarm)
+    const setAlarmGate = createGate()
+    mock.setSetAlarmGate(setAlarmGate.gate, setAlarmGate.notifyEntered)
 
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await enteredSetAlarmPromise
+    await setAlarmGate.entered
 
     // Let setAlarm(T2) execute, then let deleteAlarm() wipe storage alarm to null!
-    releaseSetAlarm()
+    setAlarmGate.release()
     mock.setSetAlarmGate(null)
     await Promise.resolve()
     releaseDeleteAlarm()
-    mock.setDeleteAlarmGate(null)
 
     await alarmPromise
     await mock.flushWaitUntil()
@@ -433,8 +393,7 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("clears expired dirty state on alarm() after a transient storage.put failure and retries on cap-denied check", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter } = createLimiter()
 
     // Transient put failure on the cap-reaching check leaves dirtyState = true and no storage row.
     mock.failNextPut()
@@ -460,8 +419,7 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("preserves dirtyState and scheduledAlarmMs if a storage.transaction() rolls back", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter } = createLimiter()
 
     // 1. Rolled-back automation transaction must not poison scheduledAlarmMs for future /check calls.
     mock.failNextTransactionCommit()
@@ -494,73 +452,53 @@ describe("RateLimitDurableObject", () => {
 
   it("completes cold ensureStateLoaded() cleanly even if /check-automation runs concurrently", async () => {
     const now = Date.now()
-    const mock = createMockDoState({
+    const { mock, limiter } = createLimiter({
       state: { count: 3, windowStart: now - 1_000, windowEnd: now + 59_000 },
       alarm: now + 59_000,
     })
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
 
-    let releaseStateGet!: () => void
-    let enteredStateGet!: () => void
-    const enteredPromise = new Promise<void>((r) => { enteredStateGet = r })
+    const stateGetGate = createGate()
     let gatedOnce = false
-    const origGetGate = new Promise<void>((r) => { releaseStateGet = r })
     mock.setGetGate(null)
     // Suspend only the cold STATE_KEY hydration get, allowing /check-automation to proceed concurrently.
     const origGet = mock.ctx.storage.get.bind(mock.ctx.storage)
     mock.ctx.storage.get = async <T>(key: string): Promise<T | undefined> => {
       if (key === "state" && !gatedOnce) {
         gatedOnce = true
-        enteredStateGet()
-        await origGetGate
+        stateGetGate.notifyEntered()
+        await stateGetGate.gate
       }
       return origGet<T>(key)
     }
 
     const checkPromise = postCheck(limiter, { windowMs: 60_000, max: 3 })
-    await enteredPromise
+    await stateGetGate.entered
 
     // Concurrent /check-automation bumps mutationEpoch while ensureStateLoaded() is awaiting STATE_KEY.
     expect((await postAutomation(limiter, { period: "day", max: 2 })).json.allowed).toBe(true)
 
-    releaseStateGet()
+    stateGetGate.release()
     // Persisted cap of 3 must still be enforced (NOT bypassed!)
     expect((await checkPromise).json.allowed).toBe(false)
     expect((await postCheck(limiter, { windowMs: 60_000, max: 3 })).json.allowed).toBe(false)
   })
 
   it("restores 24h cleanup alarm when alarm() deleteAlarm() finishes after checkAutomation() transaction.setAlarm()", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
-
-    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
-    await mock.flushWaitUntil()
-    vi.advanceTimersByTime(10_000)
-
-    let releaseDeleteAlarm!: () => void
-    let enteredDeleteAlarm!: () => void
-    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
-    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
-
-    const alarmPromise = limiter.alarm()
-    await enteredDeleteAlarmPromise
+    const { mock, limiter, alarmPromise, releaseDeleteAlarm } = await pauseExpiredAlarmAtDeleteAlarm()
 
     // Gate setAlarm() inside checkAutomation()'s transaction so deleteAlarm() wipes the alarm
     // before checkAutomation() exits its transaction.
-    let releaseSetAlarm!: () => void
-    let enteredSetAlarm!: () => void
-    const enteredSetAlarmPromise = new Promise<void>((r) => { enteredSetAlarm = r })
-    mock.setSetAlarmGate(new Promise<void>((r) => { releaseSetAlarm = r }), enteredSetAlarm)
+    const setAlarmGate = createGate()
+    mock.setSetAlarmGate(setAlarmGate.gate, setAlarmGate.notifyEntered)
 
     const autoPromise = postAutomation(limiter, { period: "day", max: 1 })
-    await enteredSetAlarmPromise
+    await setAlarmGate.entered
 
-    releaseSetAlarm()
+    setAlarmGate.release()
     mock.setSetAlarmGate(null)
     await Promise.resolve()
 
     releaseDeleteAlarm()
-    mock.setDeleteAlarmGate(null)
     await alarmPromise
     expect((await autoPromise).json.allowed).toBe(true)
 
@@ -571,32 +509,22 @@ describe("RateLimitDurableObject", () => {
   })
 
   it("accepts webhook:coalesce up to 1h on /check-sharded with zero DO storage writes and rejects >1h or non-coalesce >60s", async () => {
-    const mock = createMockDoState()
-    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const { mock, limiter } = createLimiter()
 
-    const postSharded = (body: Record<string, unknown>) =>
-      limiter.fetch(
-        new Request("http://internal/check-sharded", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-      )
-
-    const first = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
+    const first = await postJson(limiter, "/check-sharded", { scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
     expect(first.status).toBe(200)
-    expect(await first.json()).toEqual({ allowed: true })
+    expect(first.json).toEqual({ allowed: true })
 
-    const second = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
+    const second = await postJson(limiter, "/check-sharded", { scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_000, max: 1 })
     expect(second.status).toBe(200)
-    expect(await second.json()).toEqual({ allowed: false, retryAfterSec: 3600 })
+    expect(second.json).toEqual({ allowed: false, retryAfterSec: 3600 })
     expect(mock.counts.put).toBe(0)
     expect(mock.counts.setAlarm).toBe(0)
 
-    const tooLong = await postSharded({ scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_001, max: 1 })
+    const tooLong = await postJson(limiter, "/check-sharded", { scope: "webhook:coalesce", key: "wh_1:k1", windowMs: 3_600_001, max: 1 })
     expect(tooLong.status).toBe(400)
 
-    const otherLong = await postSharded({ scope: "webhook:ingest", key: "tok_1", windowMs: 120_000, max: 60 })
+    const otherLong = await postJson(limiter, "/check-sharded", { scope: "webhook:ingest", key: "tok_1", windowMs: 120_000, max: 60 })
     expect(otherLong.status).toBe(400)
   })
 })

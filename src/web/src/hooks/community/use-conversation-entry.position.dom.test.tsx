@@ -74,8 +74,7 @@ function Conversation({ channelId, kind, anchorMessageId, fullFooter, onReading 
   })
   const props = { channel: "Conversation", messages: feed.messages,
     loading: feed.isLoading, initialLoadError: feed.initialLoadError,
-    newBoundary: feed.newBoundary, latestSeq: feed.latestSeq, retiredNewTargetId: feed.retiredNewTargetId,
-    onLoadNewTarget: feed.loadNewTarget, onReadNewBoundary: feed.readNewBoundary,
+    newBoundary: feed.newBoundary, retiredNewTargetId: feed.retiredNewTargetId,
     newDividerBefore: feed.newDividerBefore, initialPositionMessageId: feed.initialPositionMessageId,
     initialScrollReady: feed.initialDisplayReady,
     preserveInitialPresentation: feed.preserveInitialPresentation,

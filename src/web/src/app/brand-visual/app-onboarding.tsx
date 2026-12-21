@@ -55,7 +55,7 @@ const ONLINE_MAC = {
 } as unknown as MachineSummary
 
 const FREE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "free", displayName: "Free" }, limit: 1, ownedCount: 0, onlineCount: 0 }
-const HOUSE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "house", displayName: "House" }, limit: 3, ownedCount: 2, onlineCount: 2 }
+const HOUSE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "house", displayName: "House" }, limit: 10, ownedCount: 2, onlineCount: 2 }
 
 function seedMachines(client: QueryClient, machines: MachineSummary[], capacity?: MachineCapacitySummary) {
   client.setQueryData(communityKeys.machines(), { machines, complete: true, observed: true, source: "network" }, FRESH)
@@ -67,8 +67,8 @@ function seedMachines(client: QueryClient, machines: MachineSummary[], capacity?
 const BOARD_USER = { id: "demo-gus", email: "gus@example.com", name: DEMO_PROFILES.get("demo-gus")?.name ?? "Gus", avatar: DEMO_PROFILES.get("demo-gus")?.avatar ?? "" }
 
 const OFFERS: BillingSummary["offers"] = [
-  { priceId: "price_house", botLimit: 5, machineLimit: 2, plan: { id: "house", displayName: "House" }, unitAmount: 1200, currency: "usd", interval: "month", intervalCount: 1 },
-  { priceId: "price_studio", botLimit: 15, machineLimit: 5, plan: { id: "studio", displayName: "Studio" }, unitAmount: 3900, currency: "usd", interval: "month", intervalCount: 1 },
+  { priceId: "price_studio", botLimit: 10, machineLimit: 5, plan: { id: "studio", displayName: "Studio" }, unitAmount: 2000, currency: "usd", interval: "month", intervalCount: 1 },
+  { priceId: "price_house", botLimit: 40, machineLimit: 10, plan: { id: "house", displayName: "House" }, unitAmount: 4000, currency: "usd", interval: "month", intervalCount: 1 },
 ]
 const FOUNDER: BillingSummary = { plan: { id: "studio", displayName: "Studio" }, isFounder: true, offers: OFFERS, subscription: null }
 const SUBSCRIBED: BillingSummary = {
@@ -181,7 +181,7 @@ function MachineDialogsSpecimen() {
         </div>
       </Pad>
       {pair ? <PairMachineSheet open={pairOpen} onOpenChange={setPairOpen} mode={pair} pendingTokenId={pendingTokenId} setPendingTokenId={setPendingTokenId} connectedHostname={null} /> : null}
-      <MachineLimitDialog open={limit !== null} onOpenChange={(next) => { if (!next) setLimit(null) }} onViewPlan={noop} limit={limit === "reconnect" ? 3 : 1} reconnect={limit === "reconnect"} />
+      <MachineLimitDialog open={limit !== null} onOpenChange={(next) => { if (!next) setLimit(null) }} onViewPlan={noop} limit={limit === "reconnect" ? 5 : 1} planId={limit === "reconnect" ? "studio" : "free"} planName={limit === "reconnect" ? "Studio" : "Free"} offers={OFFERS} reconnect={limit === "reconnect"} />
       <MachineUpdateDialog machine={update} onOpenChange={(next) => { if (!next) setUpdate(null) }} onConfirm={() => setUpdate(null)} />
     </Specimen>
   )
@@ -264,7 +264,7 @@ function BillingSpecimens() {
           </div>
         </Pad>
       </Specimen>
-      {sheetMounted ? <BillingSheet open={sheetOpen} onOpenChange={setSheetOpen} limit={5} onViewPlan={noop} /> : null}
+      {sheetMounted ? <BillingSheet open={sheetOpen} onOpenChange={setSheetOpen} limit={3} planId="free" planName="Free" offers={OFFERS} onViewPlan={noop} /> : null}
       <FounderPlanChangeDialog offer={founderOffer} busy={false} onCancel={() => setFounderOffer(null)} onConfirm={() => setFounderOffer(null)} />
     </div>
   )

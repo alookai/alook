@@ -6,23 +6,9 @@ import {
   makeChannelSurfaceContext,
   makeHumanSession,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetMembersByUserIds = vi.fn()
-const mockGetChannel = vi.fn()
-const mockResolveChannelAccessContext = vi.fn()
-const mockGetMessageSurfaceAccessContext = vi.fn()
-const mockSetChannelPermissionOverride = vi.fn()
-const mockClearChannelPermissionOverride = vi.fn()
-const mockDeleteChannelMember = vi.fn()
-const mockCreateAttachment = vi.fn()
 const mockCheckRateLimit = vi.fn()
 const mockResolveTargetForMember = vi.fn()
 
@@ -45,65 +31,44 @@ vi.mock("../../services/resolve-ref", async () => {
   }
 })
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        getMembersByUserIds: (...args: unknown[]) => mockGetMembersByUserIds(...args),
-        listMemberUserIds: vi.fn(async () => ["human_1"]),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        resolveChannelAccessContext: (...args: unknown[]) =>
-          mockResolveChannelAccessContext(...args),
-        getMessageSurfaceAccessContext: (...args: unknown[]) =>
-          mockGetMessageSurfaceAccessContext(...args),
-        getChannelPermission: vi.fn(async () => null),
-        isChannelMember: vi.fn(async () => true),
-        setChannelPermissionOverride: (...args: unknown[]) =>
-          mockSetChannelPermissionOverride(...args),
-        clearChannelPermissionOverride: (...args: unknown[]) =>
-          mockClearChannelPermissionOverride(...args),
-        deleteChannelMemberAndChildParticipants: (...args: unknown[]) =>
-          mockDeleteChannelMember(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        createAttachment: (...args: unknown[]) => mockCreateAttachment(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    findActiveCredentialByBearer: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    getMembersByUserIds: vi.fn(),
+    listMemberUserIds: vi.fn(async () => ["human_1"]),
+  },
+  communityChannel: {
+    getChannel: vi.fn(),
+    resolveChannelAccessContext: vi.fn(),
+    getMessageSurfaceAccessContext: vi.fn(),
+    getChannelPermission: vi.fn(async () => null),
+    isChannelMember: vi.fn(async () => true),
+    setChannelPermissionOverride: vi.fn(),
+    clearChannelPermissionOverride: vi.fn(),
+    deleteChannelMemberAndChildParticipants: vi.fn(),
+  },
+  communityAttachment: {
+    createAttachment: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 import {
@@ -162,10 +127,10 @@ function makeFileForm(content: string, name: string, type: string): FormData {
 describe("community/channels members, access, pins, posters, and attachment uploads", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     mockCheckRateLimit.mockResolvedValue({ allowed: true, retryAfterSec: 0 })
   })
 
@@ -178,7 +143,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
   })
 
   it("enforces channel access before pinnable surface guard on POST /api/community/channels/:id/pins", async () => {
-    mockGetChannel.mockResolvedValue({
+    q.communityChannel.getChannel.mockResolvedValue({
       id: "dm_1",
       serverId: null,
       name: null,
@@ -203,8 +168,8 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       parentChannelId: null,
       parentMessageId: null,
     }
-    mockGetChannel.mockResolvedValue({ id: "dm_1", serverId: null, name: null, type: "dm", isPrivate: true })
-    mockResolveChannelAccessContext.mockResolvedValue({
+    q.communityChannel.getChannel.mockResolvedValue({ id: "dm_1", serverId: null, name: null, type: "dm", isPrivate: true })
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValue({
       channel: dmChannel,
       anchor: dmChannel,
       role: "admin",
@@ -221,12 +186,12 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     const dmLeaveRes = await req.human("DELETE", "/api/community/channels/dm_1/members/human_1")
     expect(dmLeaveRes.status).toBe(400)
     expect(await dmLeaveRes.json()).toMatchObject({ error: { message: "direct messages cannot be left" } })
-    expect(mockDeleteChannelMember).not.toHaveBeenCalled()
+    expect(q.communityChannel.deleteChannelMemberAndChildParticipants).not.toHaveBeenCalled()
   })
 
   it("sets and deletes channel permissions and notifies evicted user when permission is none", async () => {
     const channel = makeChannelSurfaceContext().channel
-    mockResolveChannelAccessContext.mockResolvedValue({
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValue({
       channel,
       anchor: channel,
       role: "owner",
@@ -234,10 +199,10 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       isPrivate: false,
       isChannelMember: true,
     })
-    mockGetMember.mockResolvedValue({ userId: "human_1", role: "owner", serverId: "srv_1" })
-    mockGetMembersByUserIds.mockResolvedValue([{ userId: "bot_2", role: "member", userIsBot: true }])
-    mockSetChannelPermissionOverride.mockResolvedValue({ previousPermission: "write", removedFollows: [] })
-    mockClearChannelPermissionOverride.mockResolvedValue({
+    q.communityMember.getMember.mockResolvedValue({ userId: "human_1", role: "owner", serverId: "srv_1" })
+    q.communityMember.getMembersByUserIds.mockResolvedValue([{ userId: "bot_2", role: "member", userIsBot: true }])
+    q.communityChannel.setChannelPermissionOverride.mockResolvedValue({ previousPermission: "write", removedFollows: [] })
+    q.communityChannel.clearChannelPermissionOverride.mockResolvedValue({
       removed: true,
       previousPermission: "none",
       removedFollows: [],
@@ -249,11 +214,11 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       env,
     })
     expect(putRes.status).toBe(200)
-    expect(mockSetChannelPermissionOverride).toHaveBeenCalledOnce()
+    expect(q.communityChannel.setChannelPermissionOverride).toHaveBeenCalledOnce()
 
     const delRes = await req.human("DELETE", "/api/community/channels/ch_1/permissions/bot_2", { env })
     expect(delRes.status).toBe(200)
-    expect(mockClearChannelPermissionOverride).toHaveBeenCalledOnce()
+    expect(q.communityChannel.clearChannelPermissionOverride).toHaveBeenCalledOnce()
   })
 
   it("returns 429 with Retry-After when POST /api/community/channels/:id/attachments is rate-limited", async () => {
@@ -267,8 +232,8 @@ describe("community/channels members, access, pins, posters, and attachment uplo
   })
 
   it("uploads attachment with 200 status for both human and bot callers and writes R2 object", async () => {
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockCreateAttachment.mockResolvedValue({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityAttachment.createAttachment.mockResolvedValue({
       id: "att_101",
       uploaderId: "human_1",
       r2Key: "community/attachments/ch_1/att_101/report.txt",
@@ -294,7 +259,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(r2Put).toHaveBeenCalledOnce()
 
     mockResolveTargetForMember.mockResolvedValue({ kind: "channel", channelId: "ch_1", serverId: "srv_1" })
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(
       makeChannelSurfaceContext({ serverMemberId: "bot_1", serverMemberRole: "member", isBot: true }),
     )
 
@@ -306,9 +271,9 @@ describe("community/channels members, access, pins, posters, and attachment uplo
   })
 
   it("uploads attachments for work_thread_machine actors with owner uploaderId and rejects pins on work_thread", async () => {
-    mockFindActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "human_1", machineId: "mach_1" })
-    mockCreateAttachment.mockResolvedValueOnce({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "human_1", machineId: "mach_1" })
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
       id: "att_wt_1",
       uploaderId: "human_1",
       r2Key: "attachments/att_wt_1/demo.html",
@@ -335,19 +300,19 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       size: 14,
       hasThumbnail: false,
     })
-    expect(mockCreateAttachment).toHaveBeenCalledWith(
+    expect(q.communityAttachment.createAttachment).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ uploaderId: "human_1", filename: "demo.html" }),
     )
 
-    mockGetChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "other_user", serverId: null })
+    q.communityChannel.getChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "other_user", serverId: null })
     const pinNonOwner = await req.human("POST", "/api/community/channels/wt_1/pins", {
       body: { messageId: "msg_1" },
       env,
     })
     expect(pinNonOwner.status).toBe(404)
 
-    mockGetChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "human_1", serverId: null })
+    q.communityChannel.getChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "human_1", serverId: null })
     const pinOwner = await req.human("POST", "/api/community/channels/wt_1/pins", {
       body: { messageId: "msg_1" },
       env,
@@ -359,8 +324,8 @@ describe("community/channels members, access, pins, posters, and attachment uplo
   })
 
   it("attaches a built-in meme via JSON { builtinMemeSlug } preferring .webp with .gif fallback, zero R2 put, and never deletes builtin-memes/* R2 keys", async () => {
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockCreateAttachment.mockResolvedValueOnce({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
       id: "att_builtin_1",
       uploaderId: "human_1",
       r2Key: "builtin-memes/alook-cooking.webp",
@@ -397,7 +362,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(r2Head).toHaveBeenCalledWith("builtin-memes/alook-cooking.webp")
     expect(r2Put).not.toHaveBeenCalled()
-    expect(mockCreateAttachment).toHaveBeenCalledWith(
+    expect(q.communityAttachment.createAttachment).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         uploaderId: "human_1",
@@ -413,7 +378,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     )
 
     // Graceful fallback to legacy .gif when .webp has not yet been uploaded to R2.
-    mockCreateAttachment.mockResolvedValueOnce({
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
       id: "att_builtin_gif",
       uploaderId: "human_1",
       r2Key: "builtin-memes/alook-cooking.gif",
@@ -464,14 +429,14 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(missingStorageRes.status).toBe(502)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
     const missingChannelRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
       body: { builtinMemeSlug: "alook-cooking" },
       env,
     })
     expect(missingChannelRes.status).toBe(404)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
       makeChannelSurfaceContext({ serverMemberId: null }),
     )
     const forbiddenRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {

@@ -1230,53 +1230,58 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
   it("persists immutable override across restart, stale-resume reset, and 72h soft-delete recovery", () => {
     const dir = makeStateDir();
-    const store1 = new LocalClonesStore(dir);
-    const c = store1.createClone("bot-ov", "Elwira#8700", "Cross-agent audit", {
-      backendId: "codex-cli",
-      model: "gpt-5.4",
-    });
-    expect(c.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
-    store1.setCloneExternalSessionId("bot-ov", c.handle, "sess_codex_1", "codex-cli");
-    // Stale-resume reset clears externalSessionId + backendId but MUST preserve override
-    store1.setCloneExternalSessionId("bot-ov", c.handle, null);
-    expect(store1.getClone("bot-ov", c.handle)).toMatchObject({
-      handle: c.handle,
-      override: { backendId: "codex-cli", model: "gpt-5.4" },
-    });
-    expect(store1.getClone("bot-ov", c.handle)?.externalSessionId).toBeUndefined();
-    expect(store1.getClone("bot-ov", c.handle)?.backendId).toBeUndefined();
-
     const now = Date.parse("2026-12-18T12:00:00.000Z");
-    store1.softDeleteClone("bot-ov", c.handle, now);
-    expect(store1.listDeletedClones("bot-ov", now)).toEqual([
-      expect.objectContaining({ handle: c.handle, backend: "codex-cli", model: "gpt-5.4" }),
-    ]);
-    store1.closeAll();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const store1 = new LocalClonesStore(dir);
+      const c = store1.createClone("bot-ov", "Elwira#8700", "Cross-agent audit", {
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+      });
+      expect(c.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
+      store1.setCloneExternalSessionId("bot-ov", c.handle, "sess_codex_1", "codex-cli");
+      // Stale-resume reset clears externalSessionId + backendId but MUST preserve override
+      store1.setCloneExternalSessionId("bot-ov", c.handle, null);
+      expect(store1.getClone("bot-ov", c.handle)).toMatchObject({
+        handle: c.handle,
+        override: { backendId: "codex-cli", model: "gpt-5.4" },
+      });
+      expect(store1.getClone("bot-ov", c.handle)?.externalSessionId).toBeUndefined();
+      expect(store1.getClone("bot-ov", c.handle)?.backendId).toBeUndefined();
 
-    const store2 = new LocalClonesStore(dir);
-    expect(store2.getDeletedClone("bot-ov", c.handle)?.override).toEqual({
-      backendId: "codex-cli",
-      model: "gpt-5.4",
-    });
-    const restored = store2.recoverClone("bot-ov", c.handle, now + 1_000);
-    expect(restored.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
-    store2.closeAll();
+      store1.softDeleteClone("bot-ov", c.handle, now);
+      expect(store1.listDeletedClones("bot-ov", now)).toEqual([
+        expect.objectContaining({ handle: c.handle, backend: "codex-cli", model: "gpt-5.4" }),
+      ]);
+      store1.closeAll();
 
-    const store3 = new LocalClonesStore(dir);
-    expect(store3.getClone("bot-ov", c.handle)?.override).toEqual({
-      backendId: "codex-cli",
-      model: "gpt-5.4",
-    });
-    // Also persist backend-only override (no model) and verify corrupt empty override on disk is ignored
-    const cBackendOnly = store3.createClone("bot-ov", "Elwira#8700", "Default model override", { backendId: "agy" });
-    store3.closeAll();
-    const clonesPath = path.join(dir, "bot-ov.clones.json");
-    const rawList = JSON.parse(fs.readFileSync(clonesPath, "utf8")) as Array<Record<string, unknown>>;
-    rawList.push({ handle: "Elwira#8700#9999", purpose: "Corrupt override", createdAt: new Date(now).toISOString(), override: { backendId: "   " } });
-    fs.writeFileSync(clonesPath, JSON.stringify(rawList));
-    const store4 = new LocalClonesStore(dir);
-    expect(store4.getClone("bot-ov", cBackendOnly.handle)?.override).toEqual({ backendId: "agy" });
-    expect(store4.getClone("bot-ov", "Elwira#8700#9999")?.override).toBeUndefined();
-    store4.closeAll();
+      const store2 = new LocalClonesStore(dir);
+      expect(store2.getDeletedClone("bot-ov", c.handle, now)?.override).toEqual({
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+      });
+      const restored = store2.recoverClone("bot-ov", c.handle, now + 1_000);
+      expect(restored.override).toEqual({ backendId: "codex-cli", model: "gpt-5.4" });
+      store2.closeAll();
+
+      const store3 = new LocalClonesStore(dir);
+      expect(store3.getClone("bot-ov", c.handle)?.override).toEqual({
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+      });
+      // Also persist backend-only override (no model) and verify corrupt empty override on disk is ignored
+      const cBackendOnly = store3.createClone("bot-ov", "Elwira#8700", "Default model override", { backendId: "agy" });
+      store3.closeAll();
+      const clonesPath = path.join(dir, "bot-ov.clones.json");
+      const rawList = JSON.parse(fs.readFileSync(clonesPath, "utf8")) as Array<Record<string, unknown>>;
+      rawList.push({ handle: "Elwira#8700#9999", purpose: "Corrupt override", createdAt: new Date(now).toISOString(), override: { backendId: "   " } });
+      fs.writeFileSync(clonesPath, JSON.stringify(rawList));
+      const store4 = new LocalClonesStore(dir);
+      expect(store4.getClone("bot-ov", cBackendOnly.handle)?.override).toEqual({ backendId: "agy" });
+      expect(store4.getClone("bot-ov", "Elwira#8700#9999")?.override).toBeUndefined();
+      store4.closeAll();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

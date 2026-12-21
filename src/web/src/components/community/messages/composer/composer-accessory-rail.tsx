@@ -4,7 +4,7 @@ import { memo, useMemo, type ReactNode } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { Forward } from "lucide-react"
 import { MAX_FORWARDED_MESSAGES } from "@alook/shared"
-import { ArrowDown, ArrowUp, Copy, LoaderCircle, ImageIcon, X } from "@/components/icons/lucide";
+import { ArrowDown, ArrowUp, Copy, ImageIcon, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -28,10 +28,8 @@ type ComposerAccessoryRailProps = {
   scrollMode: "scroll" | "jump"
   onScroll: () => void
   scrollError?: boolean
-  newEligible?: boolean
-  newVisible?: boolean
-  newPending?: boolean
-  onNew?: () => void
+  myLastMessageDirection?: "above" | "below" | null
+  onJumpToMyLastMessage?: () => void
   trailingAccessory?: ReactNode
 }
 
@@ -63,18 +61,23 @@ function ComposerAccessoryRailInner(props: ComposerAccessoryRailProps) {
 function ScrollSubscribedComposerAccessoryRail(
   props: ComposerAccessoryRailProps & { scrollIndicatorStore: ScrollIndicatorStore },
 ) {
-  const { scrollIndicatorStore, newEligible = false, scrollMode, scrollCount, newPending = false, ...rest } = props
+  const { scrollIndicatorStore, scrollMode, scrollCount, onJumpToMyLastMessage, ...rest } = props
   const belowCount = useSelector(scrollIndicatorStore, (state) => (scrollMode === "scroll" ? state.belowCount : 0))
-  const dividerAbove = useSelector(scrollIndicatorStore, (state) => (newEligible ? state.newDividerVisibility === "above" : false))
+  const myLastMessageDirection = useSelector(scrollIndicatorStore, (state) => {
+    if (!onJumpToMyLastMessage) return null
+    if (state.trackedMessageVisibility === "above" || state.trackedMessageVisibility === "below") {
+      return state.trackedMessageVisibility
+    }
+    return null
+  })
   const resolvedScrollCount = scrollMode === "jump" ? scrollCount : belowCount
-  const resolvedNewVisible = newPending || (newEligible && dividerAbove)
   return (
     <ComposerAccessoryRailInner
       {...rest}
       scrollMode={scrollMode}
       scrollCount={resolvedScrollCount}
-      newVisible={resolvedNewVisible}
-      newPending={newPending}
+      myLastMessageDirection={myLastMessageDirection}
+      onJumpToMyLastMessage={onJumpToMyLastMessage}
     />
   )
 }
@@ -92,19 +95,18 @@ function ComposerAccessoryRailView({
   scrollMode,
   onScroll,
   scrollError = false,
-  newVisible = false,
-  newPending = false,
-  onNew,
+  myLastMessageDirection = null,
+  onJumpToMyLastMessage,
   trailingAccessory,
 }: ComposerAccessoryRailProps & { resolvedTypingNames: string[] }) {
   const hasTyping = resolvedTypingNames.length > 0
   const hasScroll = scrollError || scrollMode === "jump" || (scrollCount ?? 0) > 0
-  const hasNew = newVisible && !!onNew
+  const hasMyLastMessage = Boolean(myLastMessageDirection && onJumpToMyLastMessage)
   const hasTrailing = Boolean(trailingAccessory)
   const layout = allocateComposerAccessoryRail({
     left: hasTyping,
     center: hasScroll,
-    right: hasNew || hasTrailing,
+    right: hasMyLastMessage || hasTrailing,
   })
 
   if (layout === "empty") return null
@@ -134,7 +136,7 @@ function ComposerAccessoryRailView({
             <ScrollControl count={scrollCount} mode={scrollMode} onClick={onScroll} error={scrollError} />
           </div>
         )}
-        {(hasNew || hasTrailing) && (
+        {(hasMyLastMessage || hasTrailing) && (
           <div
             className={cn(
               "flex h-full min-w-0 max-w-full items-center gap-1.5 justify-self-end",
@@ -146,22 +148,29 @@ function ComposerAccessoryRailView({
                 {trailingAccessory}
               </div>
             )}
-            {hasNew && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid={tid.scrollToNew}
-                aria-label="Jump to New"
-                aria-busy={newPending}
-                disabled={newPending}
-                onClick={onNew}
-                className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive"
-              >
-                {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-                  : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
-                <span>New</span>
-              </Button>
+            {hasMyLastMessage && myLastMessageDirection && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid={tid.scrollToMyLastMessage}
+                      data-direction={myLastMessageDirection}
+                      aria-label="Jump to my last message"
+                      onClick={onJumpToMyLastMessage}
+                      className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full bg-popover px-2.5 text-xs font-medium text-foreground shadow-(--e2) hover:bg-muted"
+                    />
+                  }
+                >
+                  {myLastMessageDirection === "above"
+                    ? <ArrowUp aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+                    : <ArrowDown aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />}
+                  <span className="truncate">My last</span>
+                </TooltipTrigger>
+                <TooltipContent>Jump to my last message</TooltipContent>
+              </Tooltip>
             )}
           </div>
         )}

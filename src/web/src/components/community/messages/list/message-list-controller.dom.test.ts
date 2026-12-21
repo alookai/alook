@@ -11,11 +11,6 @@ import { ConversationFooterShell, ConversationFooterSlotProvider, useConversatio
 import { renderMessageListView } from "./message-list-view"
 import { tid } from "@/lib/community/testids"
 
-type ScrollInput = Parameters<typeof import("@/hooks/community/use-conversation-scroll").useConversationScroll>[0]
-function notifyReached(input: ScrollInput, id: string) {
-  input.onNewBoundaryReached?.({ id, entry: input.positionEntry, owner: input.newBoundaryOwner, epoch: 1 })
-}
-
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 const contractSources: Record<string, string> = {
   "src/components/community/messages/list/message-list-controller.ts": contractText0,
@@ -30,8 +25,7 @@ const mocks = vi.hoisted(() => ({
   paginationEnabled: false,
   followingTail: false,
   readingTail: false,
-  requestNewPosition: vi.fn(),
-  newDividerVisibility: "above" as "above" | "below" | "visible" | "pending",
+  trackedMessageVisibility: "none" as "none" | "above" | "below" | "visible",
   scrollInputs: [] as unknown[],
   paginationInputs: [] as unknown[],
   scrollRef: { current: null as HTMLDivElement | null },
@@ -75,8 +69,7 @@ vi.mock("@/hooks/community/use-conversation-scroll", () => ({
       followingTail: mocks.followingTail,
       readingTail: mocks.readingTail,
       jumpToPresentVisible: !!input.hasMoreNewer,
-      requestNewPosition: mocks.requestNewPosition,
-      newDividerVisibility: mocks.newDividerVisibility,
+      trackedMessageVisibility: mocks.trackedMessageVisibility,
       captureOlderPageAnchor: mocks.captureOlderPageAnchor,
       captureNewerPageAnchor: mocks.captureNewerPageAnchor,
     }
@@ -243,8 +236,7 @@ describe("useMessageListController", () => {
     mocks.paginationEnabled = false
     mocks.followingTail = false
     mocks.readingTail = false
-    mocks.newDividerVisibility = "above"
-    mocks.requestNewPosition.mockReset().mockReturnValue({ accepted: false })
+    mocks.trackedMessageVisibility = "none"
     mocks.captureOlderPageAnchor.mockClear()
     mocks.captureNewerPageAnchor.mockClear()
     mocks.scrollInputs.length = 0
@@ -293,259 +285,72 @@ describe("useMessageListController", () => {
   const boundary = (seq: number | null, afterSeq = 0) => ({ afterSeq,
     target: seq === null ? null : { id: `m${seq}`, seq, channelId: "c1", authorId: "peer" } })
   const peer = (seq: number) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "peer" })
+  const mine = (seq: number, extra: Partial<typeof baseMessage> = {}) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "viewer", ...extra })
 
-  it("keeps one New target across ACK and consumes only a completed successful position", async () => {
-    let finish!: (value: "success" | "error") => void
-    mocks.requestNewPosition.mockImplementation(() => ({ accepted: true, completed: new Promise(resolve => { finish = resolve }) }))
+  it("preserves the inline New unread divider and retires it when retiredNewTargetId matches", () => {
     const value = props({ messages: [peer(1), peer(2)], newBoundary: boundary(1), viewerUserId: "viewer" })
     const view = rtlRender(React.createElement(Probe, { value }))
-    expect(latest.newJumpVisible).toBe(true)
-    view.rerender(React.createElement(Probe, { value: { ...value, newBoundary: boundary(null, 2) } }))
     expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(true)
-    expect(mocks.scrollInputs.at(-1)).toMatchObject({ newDividerBefore: "m1", newDividerSeq: 1 })
-    act(() => latest.jumpToNew())
-    expect(mocks.requestNewPosition).toHaveBeenCalledWith("m1", undefined)
-    expect(latest.newJumpPending).toBe(true)
-    act(() => latest.jumpToNew())
-    expect(mocks.requestNewPosition).toHaveBeenCalledOnce()
-    mocks.newDividerVisibility = "pending"
-    view.rerender(React.createElement(Probe, { value: { ...value, presentPending: true } }))
-    expect(latest.newJumpVisible).toBe(true)
-    expect(latest.newJumpPending).toBe(true)
-    mocks.newDividerVisibility = "above"
-    view.rerender(React.createElement(Probe, { value }))
-    await act(async () => finish("error"))
-    expect(latest.newLoadError).toBeInstanceOf(Error)
-    expect(latest.newJumpVisible).toBe(true)
-    act(() => latest.retryNew())
-    await act(async () => finish("success"))
-    expect(latest.newJumpVisible).toBe(false)
-    view.rerender(React.createElement(Probe, { value: { ...value, latestSeq: 2 } }))
-    expect(latest.newJumpVisible).toBe(false)
-    view.unmount()
-  })
 
-  it("keeps cancellation retryable and ignores completion after a new entry", async () => {
-    let finish!: (value: "success" | "cancelled") => void
-    mocks.requestNewPosition.mockImplementation(() => ({ accepted: true, completed: new Promise(resolve => { finish = resolve }) }))
-    const value = props({ messages: [peer(1)], newBoundary: boundary(1), positionEntry: {} })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    act(() => latest.jumpToNew())
-    await act(async () => finish("cancelled"))
-    expect(latest.newJumpVisible).toBe(true)
-    act(() => latest.jumpToNew())
-    view.rerender(React.createElement(Probe, { value: { ...value, newBoundary: boundary(2), positionEntry: {} } }))
-    await act(async () => finish("success"))
-    expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(false)
-    expect(latest.newJumpPending).toBe(false)
-    view.unmount()
-  })
-
-  it.each(["above", "visible", "below", "pending"] as const)("offers New only above the viewport: %s", visibility => {
-    mocks.newDividerVisibility = visibility
-    const value = props({ messages: [peer(1)], newBoundary: boundary(1) })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    expect(latest.newJumpVisible).toBe(visibility === "above")
-    view.unmount()
-  })
-
-  it("consumes only the reached New capsule and retains its divider and later batch discovery", async () => {
-    mocks.readPositionReady = true
-    visibleMessageIds = []
-    const read = vi.fn().mockResolvedValue({ boundary: boundary(4, 3), latestSeq: 4 })
-    const load = vi.fn()
-    const value = props({ messages: [peer(1), peer(2), peer(3)], newBoundary: boundary(1), positionEntry: {}, viewerUserId: "viewer",
-      onReadNewBoundary: read, onLoadNewTarget: load })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    try {
-      expect(latest.newJumpVisible).toBe(true)
-      mocks.newDividerVisibility = "visible"
-      view.rerender(React.createElement(Probe, { value: { ...value } }))
-      act(() => notifyReached(mocks.scrollInputs.at(-1) as ScrollInput, "m1"))
-      mocks.newDividerVisibility = "above"
-      view.rerender(React.createElement(Probe, { value: { ...value } }))
-      expect(latest.newJumpVisible).toBe(false)
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(true)
-      expect(load).not.toHaveBeenCalled()
-      expect(mocks.requestNewPosition).not.toHaveBeenCalled()
-      expect(read).not.toHaveBeenCalled()
-      view.rerender(React.createElement(Probe, { value: { ...value, messages: [...value.messages, peer(4)] } }))
-      await act(async () => {})
-      expect(read).toHaveBeenCalledExactlyOnceWith(3)
-      expect(latest.newJumpVisible).toBe(true)
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m4" && item.newDivider)).toBe(true)
-    } finally { view.unmount() }
-  })
-
-  it("rejects a stale entry recipient and an arrival for another target", () => {
-    mocks.readPositionReady = true
-    const value = props({ messages: [peer(1), peer(2)], newBoundary: boundary(1), positionEntry: {} })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    try {
-      const old = mocks.scrollInputs.at(-1) as ScrollInput
-      view.rerender(React.createElement(Probe, { value: { ...value, newBoundary: boundary(2), positionEntry: {} } }))
-      const current = mocks.scrollInputs.at(-1) as ScrollInput
-      act(() => { notifyReached(old, "m1"); notifyReached(current, "m1") })
-      expect(latest.newJumpVisible).toBe(true)
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m2" && item.newDivider)).toBe(true)
-    } finally { view.unmount() }
-  })
-
-  it.each(["inactive", "position pending"] as const)("does not consume a reached capsule while %s", state => {
-    mocks.readPositionReady = state !== "position pending"
-    const value = props({ messages: [peer(1)], newBoundary: boundary(1), active: state !== "inactive" })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    try {
-      act(() => notifyReached(mocks.scrollInputs.at(-1) as ScrollInput, "m1"))
-      expect(latest.newJumpVisible).toBe(true)
-    } finally { view.unmount() }
-  })
-
-  it("keeps a manual arrival consumed when the interrupted click later reports cancellation", async () => {
-    mocks.readPositionReady = true
-    let finish!: (result: "cancelled") => void
-    mocks.requestNewPosition.mockReturnValue({ accepted: true, completed: new Promise(resolve => { finish = resolve }) })
-    const value = props({ messages: [peer(1)], newBoundary: boundary(1), positionEntry: {} })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    try {
-      act(() => latest.jumpToNew())
-      expect(latest.newJumpPending).toBe(true)
-      mocks.newDividerVisibility = "visible"
-      view.rerender(React.createElement(Probe, { value: { ...value } }))
-      act(() => notifyReached(mocks.scrollInputs.at(-1) as ScrollInput, "m1"))
-      await act(async () => finish("cancelled"))
-      mocks.newDividerVisibility = "above"
-      view.rerender(React.createElement(Probe, { value: { ...value } }))
-      expect(latest.newJumpPending).toBe(false)
-      expect(latest.newJumpVisible).toBe(false)
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(true)
-    } finally { view.unmount() }
-  })
-
-  it("retires an exact deleted target and hides any partly visible divider", () => {
-    const value = props({ messages: [peer(1)], newBoundary: boundary(1) })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    expect(latest.newJumpVisible).toBe(true)
-    mocks.newDividerVisibility = "visible"
-    view.rerender(React.createElement(Probe, { value: { ...value } }))
-    expect(latest.newJumpVisible).toBe(false)
-    mocks.newDividerVisibility = "above"
     view.rerender(React.createElement(Probe, { value: { ...value, retiredNewTargetId: "m1" } }))
-    expect(latest.newJumpVisible).toBe(false)
     expect(latest.items.some(item => item.kind === "divider" && item.newDivider)).toBe(false)
     view.unmount()
   })
 
-  it("does not read or rearm a batch for own or normally visible arrivals", () => {
-    mocks.readPositionReady = true
-    const read = vi.fn()
-    const value = props({ messages: [peer(1)], newBoundary: boundary(null, 1), viewerUserId: "viewer", onReadNewBoundary: read })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    visibleMessageIds = ["m2"]
-    view.rerender(React.createElement(Probe, { value: { ...value, messages: [peer(1), { ...peer(2), authorId: "viewer" }] } }))
-    expect(read).not.toHaveBeenCalled()
-    view.rerender(React.createElement(Probe, { value: { ...value, messages: [peer(1), peer(2)] } }))
-    expect(read).not.toHaveBeenCalled()
-    expect(latest.newJumpVisible).toBe(false)
-    mocks.followingTail = true
-    mocks.readingTail = true
-    visibleMessageIds = []
-    view.rerender(React.createElement(Probe, { value: { ...value, messages: [peer(1), peer(2), peer(3)] } }))
-    expect(read).not.toHaveBeenCalled()
-    view.unmount()
-  })
+  it("tracks the viewer's latest sent message while ignoring deleted, system, failed, bot-error, and work-turn rows", () => {
+    const messages = [
+      mine(1),
+      peer(2),
+      mine(3),
+      mine(4, { deletedAt: "2026-01-01T00:04:00.000Z" }),
+      mine(5, { type: "system" }),
+      mine(6, { failed: true }),
+      mine(7, {
+        botError: {
+          kind: "bot_error",
+          version: 1,
+          botId: "b1",
+          eventId: "e1",
+          scope: "runtime",
+          code: "err",
+          message: "err",
+          occurredAt: "2026-01-01T00:07:00.000Z",
+        },
+      }),
+      mine(8, {
+        workTurn: {
+          turnId: "t1",
+          status: "completed",
+          runtime: "claude",
+          blocks: [],
+        },
+      }),
+      peer(9),
+    ]
+    mocks.trackedMessageVisibility = "above"
+    const view = rtlRender(React.createElement(Probe, { value: props({ messages, viewerUserId: "viewer" }) }))
+    expect(mocks.scrollInputs.at(-1)).toMatchObject({ trackedMessageId: "m3" })
+    expect(latest.hasLastViewerMessage).toBe(true)
+    expect(latest.myLastMessageDirection).toBe("above")
 
-  it.each(["before", "during"])("does not consume an unseen New boundary when loose follow resumes %s its read", async timing => {
-    mocks.readPositionReady = true
-    mocks.followingTail = timing === "before"
-    mocks.readingTail = false
-    visibleMessageIds = []
-    let finish!: (value: { boundary: ReturnType<typeof boundary>; latestSeq: number }) => void
-    const read = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    const value = props({ messages: [peer(1)], newBoundary: boundary(null, 1), viewerUserId: "viewer", onReadNewBoundary: read })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    const arrived = { ...value, messages: [peer(1), peer(2), peer(3)] }
-    view.rerender(React.createElement(Probe, { value: arrived }))
-    expect(read).toHaveBeenCalledExactlyOnceWith(1)
-    mocks.followingTail = true
-    view.rerender(React.createElement(Probe, { value: arrived }))
-    await act(async () => finish({ boundary: boundary(2, 1), latestSeq: 3 }))
-    expect(latest.newJumpVisible).toBe(true)
-    expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m2" && item.newDivider)).toBe(true)
-    expect(read).toHaveBeenCalledExactlyOnceWith(1)
-    view.unmount()
-  })
+    act(() => latest.jumpToLastViewerMessage())
+    expect(mocks.jumpToIndex).toHaveBeenCalledWith("m3", expect.any(String))
+    expect(latest.jumped).toBe("m3")
 
-  it("does not skip an unseen peer when the first peer becomes visible during the boundary read", async () => {
-    mocks.readPositionReady = true
-    visibleMessageIds = []
-    let finish!: (value: { boundary: ReturnType<typeof boundary>; latestSeq: number }) => void
-    const read = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-      .mockResolvedValueOnce({ boundary: boundary(3, 2), latestSeq: 3 })
-    const value = props({ messages: [peer(1)], newBoundary: boundary(null, 1), viewerUserId: "viewer", onReadNewBoundary: read })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    const arrived = { ...value, messages: [peer(1), peer(2), peer(3)] }
-    view.rerender(React.createElement(Probe, { value: arrived }))
-    expect(read).toHaveBeenCalledExactlyOnceWith(1)
-    visibleMessageIds = ["m2"]
-    await act(async () => finish({ boundary: boundary(2, 1), latestSeq: 3 }))
-    expect(read.mock.calls).toEqual([[1], [2]])
-    expect(latest.newJumpVisible).toBe(true)
-    expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m3" && item.newDivider)).toBe(true)
-    view.unmount()
-  })
+    mocks.trackedMessageVisibility = "below"
+    view.rerender(React.createElement(Probe, { value: props({ messages, viewerUserId: "viewer" }) }))
+    expect(latest.myLastMessageDirection).toBe("below")
 
-  it.each(["before the read", "during the read"] as const)("keeps a consumed visible New divider when the next batch arrives %s", async timing => {
-    mocks.readPositionReady = true
-    visibleMessageIds = []
-    mocks.requestNewPosition.mockReturnValue({ accepted: true, completed: Promise.resolve("success") })
-    const next = { boundary: boundary(3, 2), latestSeq: 3 }
-    let finish!: (value: typeof next) => void
-    const read = timing === "during the read"
-      ? vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue(next)
-      : vi.fn().mockResolvedValue(next)
-    const value = props({ messages: [peer(1), peer(2)], newBoundary: boundary(1), viewerUserId: "viewer", onReadNewBoundary: read })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    try {
-      await act(async () => latest.jumpToNew())
-      if (timing === "before the read") mocks.newDividerVisibility = "visible"
-      const arrived = { ...value, messages: [peer(1), peer(2), peer(3)] }
-      view.rerender(React.createElement(Probe, { value: arrived }))
-      if (timing === "during the read") {
-        expect(read).toHaveBeenCalledExactlyOnceWith(2)
-        mocks.newDividerVisibility = "visible"
-        view.rerender(React.createElement(Probe, { value: arrived }))
-        await act(async () => finish(next))
-      } else {
-        await act(async () => {})
-        expect(read).not.toHaveBeenCalled()
-      }
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(true)
-      expect(latest.newJumpVisible).toBe(false)
-      mocks.newDividerVisibility = "above"
-      view.rerender(React.createElement(Probe, { value: arrived }))
-      await act(async () => {})
-      expect(read).toHaveBeenCalledTimes(timing === "during the read" ? 2 : 1)
-      expect(latest.items.some(item => item.kind === "divider" && item.messageId === "m3" && item.newDivider)).toBe(true)
-      expect(latest.newJumpVisible).toBe(true)
-    } finally { view.unmount() }
-  })
+    mocks.trackedMessageVisibility = "visible"
+    view.rerender(React.createElement(Probe, { value: props({ messages, viewerUserId: "viewer" }) }))
+    expect(latest.myLastMessageDirection).toBeNull()
 
-  it("retries a failed later metadata read and creates a new batch after the prior successful use", async () => {
-    mocks.readPositionReady = true
-    visibleMessageIds = []
-    mocks.requestNewPosition.mockReturnValue({ accepted: true, completed: Promise.resolve("success") })
-    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ boundary: boundary(3, 2), latestSeq: 3 })
-    const value = props({ messages: [peer(1), peer(2)], newBoundary: boundary(1), viewerUserId: "viewer", onReadNewBoundary: read })
-    const view = rtlRender(React.createElement(Probe, { value }))
-    await act(async () => latest.jumpToNew())
-    view.rerender(React.createElement(Probe, { value: { ...value, messages: [peer(1), peer(2), peer(3)] } }))
-    await act(async () => {})
-    expect(latest.newLoadError?.message).toBe("offline")
-    expect(read).toHaveBeenCalledExactlyOnceWith(2)
-    await act(async () => latest.retryNew())
-    expect(read.mock.calls).toEqual([[2], [2]])
-    expect(latest.newJumpVisible).toBe(true)
+    // No viewer messages in loaded window -> trackedMessageId is null and pill is hidden.
+    mocks.trackedMessageVisibility = "above"
+    view.rerender(React.createElement(Probe, { value: props({ messages: [peer(1), peer(2)], viewerUserId: "viewer" }) }))
+    expect(mocks.scrollInputs.at(-1)).toMatchObject({ trackedMessageId: null })
+    expect(latest.hasLastViewerMessage).toBe(false)
+    expect(latest.myLastMessageDirection).toBeNull()
     view.unmount()
   })
 
@@ -830,7 +635,6 @@ describe("useMessageListController", () => {
     act(() => { vi.advanceTimersByTime(150) })
     expect(mocks.scrollInputs.at(-1)).toMatchObject({
       items: expect.any(Array),
-      newDividerBefore: "m1",
       initialScrollReady: false,
       hasMoreNewer: true,
       isFetchingOlder: true,
@@ -840,6 +644,7 @@ describe("useMessageListController", () => {
       tailPaddingEnd: 0,
       onScrollTargetPositioned: expect.any(Function),
     })
+    expect(latest.items.some((item) => item.kind === "divider" && item.messageId === "m1" && item.newDivider)).toBe(true)
     expect(mocks.paginationInputs.slice(-2)).toEqual([
       expect.objectContaining({
         scrollRef: mocks.scrollRef,
@@ -1190,73 +995,6 @@ describe("useMessageListController", () => {
     act(() => renderer!.unmount())
     expect(cancelFrame).toHaveBeenCalledWith(pendingFrame)
     expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it("treats tall peer messages covering at least 20% of viewport height as visible and rejects thin slivers", () => {
-    mocks.readPositionReady = true
-    mocks.readingTail = false
-    const tallPeer = (seq: number) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "peer" })
-    const makeBoundary = (seq: number | null, afterSeq = 1) => ({
-      afterSeq,
-      target: seq === null ? null : { id: `m${seq}`, seq },
-    })
-
-    // Viewport is 400px tall (top=0, bottom=400). Message m2 is 3000px tall.
-    // 1) Only 40px visible (top=360..3360) -> < 80px (20% of 400px) -> NOT visible -> triggers onReadNewBoundary.
-    let tallRect = { top: 360, bottom: 3360, left: 0, right: 300, width: 300, height: 3000 }
-    currentScrollNode = {
-      scrollTop: 0,
-      scrollHeight: 4000,
-      clientHeight: 400,
-      isConnected: true,
-      querySelectorAll: () => [{
-        dataset: { msgId: "m2" },
-        getBoundingClientRect: () => tallRect,
-      }],
-      getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, right: 300, width: 300, height: 400 }),
-    } as unknown as HTMLDivElement
-
-    const readSliver = vi.fn().mockResolvedValue({ boundary: makeBoundary(2, 1), latestSeq: 2 })
-    const sliverView = rtlRender(React.createElement(Probe, {
-      value: props({
-        messages: [tallPeer(1)],
-        newBoundary: makeBoundary(null, 1),
-        viewerUserId: "viewer",
-        onReadNewBoundary: readSliver,
-      }),
-    }))
-    sliverView.rerender(React.createElement(Probe, {
-      value: props({
-        messages: [tallPeer(1), tallPeer(2)],
-        newBoundary: makeBoundary(null, 1),
-        viewerUserId: "viewer",
-        onReadNewBoundary: readSliver,
-      }),
-    }))
-    expect(readSliver).toHaveBeenCalledExactlyOnceWith(1)
-    sliverView.unmount()
-
-    // 2) 100px visible (top=300..3300) -> >= 80px (20% of 400px) despite ratio 100/3000 = 0.033 -> visible -> skips onReadNewBoundary.
-    tallRect = { top: 300, bottom: 3300, left: 0, right: 300, width: 300, height: 3000 }
-    const readTallVisible = vi.fn()
-    const visibleView = rtlRender(React.createElement(Probe, {
-      value: props({
-        messages: [tallPeer(1)],
-        newBoundary: makeBoundary(null, 1),
-        viewerUserId: "viewer",
-        onReadNewBoundary: readTallVisible,
-      }),
-    }))
-    visibleView.rerender(React.createElement(Probe, {
-      value: props({
-        messages: [tallPeer(1), tallPeer(2)],
-        newBoundary: makeBoundary(null, 1),
-        viewerUserId: "viewer",
-        onReadNewBoundary: readTallVisible,
-      }),
-    }))
-    expect(readTallVisible).not.toHaveBeenCalled()
-    visibleView.unmount()
   })
 
   it("folds consecutive bot errors, toggles expand/collapse with scope memory, and auto-expands on jumpTo", () => {

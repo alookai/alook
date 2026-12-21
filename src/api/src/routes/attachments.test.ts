@@ -1,7 +1,13 @@
 import { WORK_THREAD_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
-import { makeHumanSession, makeRunnerKeyAuth, makeSignedSessionCookie } from "./route-test-helpers"
+import {
+  makeHumanSession,
+  makeMockDbServices,
+  makeRunnerKeyAuth,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const m = vi.hoisted(() => ({
   r2Get: vi.fn(),
@@ -15,31 +21,20 @@ const m = vi.hoisted(() => ({
   getBotBinding: vi.fn(),
 }))
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
-      communityAttachment: { ...actual.queries.communityAttachment, getReadableAttachmentById: m.getReadableAttachmentById },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
-        findActiveCredentialByBearer: m.findActiveCredentialByBearer,
-      },
-      communityWorkThread: { ...actual.queries.communityWorkThread, getWorkThreadByChannelId: m.getWorkThreadByChannelId },
-      user: { ...actual.queries.user, getUserInternal: m.getUserInternal },
-      communityBot: { ...actual.queries.communityBot, getBotBinding: m.getBotBinding },
+vi.mock("../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
+    communityAttachment: { getReadableAttachmentById: m.getReadableAttachmentById },
+    communityMachine: {
+      findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
+      findActiveCredentialByBearer: m.findActiveCredentialByBearer,
     },
-  }
-})
+    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+    user: { getUserInternal: m.getUserInternal },
+    communityBot: { getBotBinding: m.getBotBinding },
+  }),
+)
 
 import { app } from "../app"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../services/attachment-media"

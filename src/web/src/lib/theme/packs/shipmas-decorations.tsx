@@ -109,6 +109,170 @@ function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSPropertie
   return { animationDelay: `${offsets[index % offsets.length]}ms` }
 }
 
+const BULB_PALETTE = [
+  { key: "amber", colorVar: "var(--shipmas-bulb-amber)" },
+  { key: "red", colorVar: "var(--shipmas-bulb-red)" },
+  { key: "teal", colorVar: "var(--shipmas-bulb-teal)" },
+  { key: "warm", colorVar: "var(--shipmas-bulb-warm)" },
+  { key: "pine", colorVar: "var(--shipmas-bulb-pine)" },
+] as const
+
+type BulbGlowSpec = {
+  readonly offsetMid: string
+  readonly opacities: Readonly<Record<(typeof BULB_PALETTE)[number]["key"], readonly [number, number]>>
+}
+
+function FairyBulbGlowDefs({ prefix, spec }: { prefix: string; spec: BulbGlowSpec }) {
+  return (
+    <>
+      {BULB_PALETTE.map(({ key, colorVar }) => {
+        const [op0, opMid] = spec.opacities[key]
+        return (
+          <radialGradient key={key} id={`${prefix}-${key}`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={colorVar} stopOpacity={op0} />
+            <stop offset={spec.offsetMid} stopColor={colorVar} stopOpacity={opMid} />
+            <stop offset="100%" stopColor={colorVar} stopOpacity="0" />
+          </radialGradient>
+        )
+      })}
+    </>
+  )
+}
+
+function buildSunburstRays(
+  cx: number,
+  cy: number,
+  radius: number,
+  count: number,
+  halfWidthDeg: number,
+  angleForIndex: (index: number) => number,
+): string[] {
+  return Array.from({ length: count }, (_, index) => {
+    const midDeg = angleForIndex(index)
+    const a1 = ((midDeg - halfWidthDeg) * Math.PI) / 180
+    const a2 = ((midDeg + halfWidthDeg) * Math.PI) / 180
+    const x1 = (cx + Math.cos(a1) * radius).toFixed(1)
+    const y1 = (cy + Math.sin(a1) * radius).toFixed(1)
+    const x2 = (cx + Math.cos(a2) * radius).toFixed(1)
+    const y2 = (cy + Math.sin(a2) * radius).toFixed(1)
+    return `${cx},${cy} ${x1},${y1} ${x2},${y2}`
+  })
+}
+
+interface BulbGeometry {
+  readonly glowCy: number
+  readonly glowR: number
+  readonly capX: number
+  readonly capY: number
+  readonly capW: number
+  readonly capH: number
+  readonly capRx: number
+  readonly capStrokeOpacity: number
+  readonly capStrokeWidth: number
+  readonly bodyPath: string
+  readonly sheenCx: number
+  readonly sheenCy: number
+  readonly sheenRx: number
+  readonly sheenRy: number
+  readonly sheenOpacity: number
+}
+
+function FairyBulbStrand({
+  bulbs,
+  mode,
+  geometry,
+}: {
+  bulbs: readonly FairyBulb[]
+  mode: ShipmasLightMode
+  geometry: BulbGeometry
+}) {
+  return (
+    <>
+      {bulbs.map((bulb, idx) => (
+        <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
+          <g className={bulbAnimationClass(mode)} style={bulbAnimationStyle(mode, idx)}>
+            <circle cx="0" cy={geometry.glowCy} r={geometry.glowR} fill={`url(#${bulb.glowId})`} />
+            <rect
+              x={geometry.capX}
+              y={geometry.capY}
+              width={geometry.capW}
+              height={geometry.capH}
+              rx={geometry.capRx}
+              fill="var(--shipmas-cord)"
+              stroke="var(--shipmas-cream)"
+              strokeOpacity={geometry.capStrokeOpacity}
+              strokeWidth={geometry.capStrokeWidth}
+            />
+            <path d={geometry.bodyPath} fill={bulb.colorVar} />
+            <ellipse
+              cx={geometry.sheenCx}
+              cy={geometry.sheenCy}
+              rx={geometry.sheenRx}
+              ry={geometry.sheenRy}
+              fill="var(--shipmas-cream)"
+              opacity={geometry.sheenOpacity}
+            />
+          </g>
+        </g>
+      ))}
+    </>
+  )
+}
+
+const SIDEBAR_GLOW_SPEC: BulbGlowSpec = {
+  offsetMid: "48%",
+  opacities: {
+    amber: [0.64, 0.2],
+    red: [0.64, 0.2],
+    teal: [0.6, 0.18],
+    warm: [0.6, 0.18],
+    pine: [0.56, 0.16],
+  },
+}
+
+const MAIN_GLOW_SPEC: BulbGlowSpec = {
+  offsetMid: "50%",
+  opacities: {
+    amber: [0.46, 0.12],
+    red: [0.46, 0.12],
+    teal: [0.42, 0.1],
+    warm: [0.44, 0.11],
+    pine: [0.42, 0.1],
+  },
+}
+
+const INVITE_GLOW_SPEC: BulbGlowSpec = {
+  offsetMid: "48%",
+  opacities: {
+    amber: [0.62, 0.18],
+    red: [0.62, 0.18],
+    teal: [0.58, 0.16],
+    warm: [0.58, 0.16],
+    pine: [0.54, 0.15],
+  },
+}
+
+const SIDEBAR_BULB_GEOMETRY: BulbGeometry = {
+  glowCy: 8, glowR: 24,
+  capX: -2.5, capY: -1, capW: 5, capH: 4, capRx: 1, capStrokeOpacity: 0.22, capStrokeWidth: 0.6,
+  bodyPath: "M0 3 C3.6 3 4.8 7.5 3.6 11.2 C2.6 13.8 -2.6 13.8 -3.6 11.2 C-4.8 7.5 -3.6 3 0 3 Z",
+  sheenCx: -1.1, sheenCy: 7.2, sheenRx: 1, sheenRy: 2.2, sheenOpacity: 0.6,
+}
+
+const MAIN_BULB_GEOMETRY: BulbGeometry = {
+  glowCy: 5.5, glowR: 14,
+  capX: -1.8, capY: -0.5, capW: 3.6, capH: 2.6, capRx: 0.7, capStrokeOpacity: 0.22, capStrokeWidth: 0.45,
+  bodyPath: "M0 2 C2.4 2 3.3 5 2.4 7.8 C1.7 9.6 -1.7 9.6 -2.4 7.8 C-3.3 5 -2.4 2 0 2 Z",
+  sheenCx: -0.7, sheenCy: 4.8, sheenRx: 0.65, sheenRy: 1.4, sheenOpacity: 0.52,
+}
+
+const INVITE_BULB_GEOMETRY: BulbGeometry = {
+  glowCy: 10, glowR: 34,
+  capX: -3.5, capY: -1, capW: 7, capH: 5, capRx: 1.2, capStrokeOpacity: 0.24, capStrokeWidth: 0.7,
+  bodyPath: "M0 4 C5 4 6.6 10.5 5 15.6 C3.6 19.2 -3.6 19.2 -5 15.6 C-6.6 10.5 -5 4 0 4 Z",
+  sheenCx: -1.5, sheenCy: 9.8, sheenRx: 1.3, sheenRy: 3, sheenOpacity: 0.55,
+}
+
 /**
  * Shipmas channel-panel SVG stage backdrop (strictly non-interactive):
  * - Warm glowing vintage Christmas fairy light bulbs draped on a catenary wire
@@ -117,23 +281,7 @@ function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSPropertie
  */
 export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
   const { lightMode } = useShipmasInteractiveState()
-  const cx = 144
-  const cy = 635
-  const rayRadius = 720
-  const rayCount = 13
-  const startDeg = -164
-  const endDeg = -16
-  const rays = Array.from({ length: rayCount }, (_, index) => {
-    const midDeg = startDeg + ((endDeg - startDeg) * index) / (rayCount - 1)
-    const halfWidthDeg = 2.6
-    const a1 = ((midDeg - halfWidthDeg) * Math.PI) / 180
-    const a2 = ((midDeg + halfWidthDeg) * Math.PI) / 180
-    const x1 = (cx + Math.cos(a1) * rayRadius).toFixed(1)
-    const y1 = (cy + Math.sin(a1) * rayRadius).toFixed(1)
-    const x2 = (cx + Math.cos(a2) * rayRadius).toFixed(1)
-    const y2 = (cy + Math.sin(a2) * rayRadius).toFixed(1)
-    return `${cx},${cy} ${x1},${y1} ${x2},${y2}`
-  })
+  const rays = buildSunburstRays(144, 635, 720, 13, 2.6, (index) => -164 + (148 * index) / 12)
 
   return (
     <div
@@ -157,32 +305,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
             <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.016" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
-
-          <radialGradient id="shipmas-glow-amber" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.64" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-glow-red" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.64" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-glow-teal" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.6" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-glow-warm" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.6" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-glow-pine" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.56" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0" />
-          </radialGradient>
+          <FairyBulbGlowDefs prefix="shipmas-glow" spec={SIDEBAR_GLOW_SPEC} />
         </defs>
 
         {/* Warm stage sunburst rays */}
@@ -229,42 +352,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
 
         {/* Vintage glowing Christmas fairy lights (decorative, pointer-events-none) */}
         <g aria-hidden="true">
-          {FAIRY_BULBS.map((bulb, idx) => (
-            <g
-              key={idx}
-              transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}
-            >
-              <g
-                className={bulbAnimationClass(lightMode)}
-                style={bulbAnimationStyle(lightMode, idx)}
-              >
-                <circle cx="0" cy="8" r="24" fill={`url(#${bulb.glowId})`} />
-                <rect
-                  x="-2.5"
-                  y="-1"
-                  width="5"
-                  height="4"
-                  rx="1"
-                  fill="var(--shipmas-cord)"
-                  stroke="var(--shipmas-cream)"
-                  strokeOpacity="0.22"
-                  strokeWidth="0.6"
-                />
-                <path
-                  d="M0 3 C3.6 3 4.8 7.5 3.6 11.2 C2.6 13.8 -2.6 13.8 -3.6 11.2 C-4.8 7.5 -3.6 3 0 3 Z"
-                  fill={bulb.colorVar}
-                />
-                <ellipse
-                  cx="-1.1"
-                  cy="7.2"
-                  rx="1"
-                  ry="2.2"
-                  fill="var(--shipmas-cream)"
-                  opacity={0.6}
-                />
-              </g>
-            </g>
-          ))}
+          <FairyBulbStrand bulbs={FAIRY_BULBS} mode={lightMode} geometry={SIDEBAR_BULB_GEOMETRY} />
         </g>
       </svg>
 
@@ -352,31 +440,7 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="shipmas-main-amber" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.46" />
-            <stop offset="50%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-main-red" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.46" />
-            <stop offset="50%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-main-teal" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.42" />
-            <stop offset="50%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-main-warm" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.44" />
-            <stop offset="50%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.11" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-main-pine" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.42" />
-            <stop offset="50%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0" />
-          </radialGradient>
+          <FairyBulbGlowDefs prefix="shipmas-main" spec={MAIN_GLOW_SPEC} />
         </defs>
 
         <path
@@ -386,39 +450,7 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
           opacity="0.76"
         />
 
-        {MAIN_FAIRY_BULBS.map((bulb, idx) => (
-          <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
-            <g
-              className={bulbAnimationClass(lightMode)}
-              style={bulbAnimationStyle(lightMode, idx)}
-            >
-              <circle cx="0" cy="5.5" r="14" fill={`url(#${bulb.glowId})`} />
-              <rect
-                x="-1.8"
-                y="-0.5"
-                width="3.6"
-                height="2.6"
-                rx="0.7"
-                fill="var(--shipmas-cord)"
-                stroke="var(--shipmas-cream)"
-                strokeOpacity="0.22"
-                strokeWidth="0.45"
-              />
-              <path
-                d="M0 2 C2.4 2 3.3 5 2.4 7.8 C1.7 9.6 -1.7 9.6 -2.4 7.8 C-3.3 5 -2.4 2 0 2 Z"
-                fill={bulb.colorVar}
-              />
-              <ellipse
-                cx="-0.7"
-                cy="4.8"
-                rx="0.65"
-                ry="1.4"
-                fill="var(--shipmas-cream)"
-                opacity="0.52"
-              />
-            </g>
-          </g>
-        ))}
+        <FairyBulbStrand bulbs={MAIN_FAIRY_BULBS} mode={lightMode} geometry={MAIN_BULB_GEOMETRY} />
 
         {/* Subtle corner 4-point studio diamond stars (✦) */}
         <path
@@ -482,21 +514,7 @@ const INVITE_FAIRY_BULBS: readonly FairyBulb[] = [
  * - Subtle snowfall specks, 4-point studio diamond stars (✦), and marquee pin-lights
  */
 export function ShipmasInviteBackdrop() {
-  const cx = 720
-  const cy = 440
-  const rayRadius = 960
-  const rayCount = 18
-  const rays = Array.from({ length: rayCount }, (_, index) => {
-    const midDeg = (360 * index) / rayCount
-    const halfWidthDeg = 3.2
-    const a1 = ((midDeg - halfWidthDeg) * Math.PI) / 180
-    const a2 = ((midDeg + halfWidthDeg) * Math.PI) / 180
-    const x1 = (cx + Math.cos(a1) * rayRadius).toFixed(1)
-    const y1 = (cy + Math.sin(a1) * rayRadius).toFixed(1)
-    const x2 = (cx + Math.cos(a2) * rayRadius).toFixed(1)
-    const y2 = (cy + Math.sin(a2) * rayRadius).toFixed(1)
-    return `${cx},${cy} ${x1},${y1} ${x2},${y2}`
-  })
+  const rays = buildSunburstRays(720, 440, 960, 18, 3.2, (index) => (360 * index) / 18)
 
   return (
     <div
@@ -521,31 +539,7 @@ export function ShipmasInviteBackdrop() {
             <stop offset="55%" stopColor="var(--shipmas-gold)" stopOpacity="0.03" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="shipmas-inv-amber" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.62" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-amber)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-inv-red" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.62" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-red)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-inv-teal" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.58" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-teal)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-inv-warm" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.58" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-warm)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-inv-pine" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.54" />
-            <stop offset="48%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0.15" />
-            <stop offset="100%" stopColor="var(--shipmas-bulb-pine)" stopOpacity="0" />
-          </radialGradient>
+          <FairyBulbGlowDefs prefix="shipmas-inv" spec={INVITE_GLOW_SPEC} />
         </defs>
 
         <rect x="0" y="0" width="1440" height="900" fill="url(#shipmas-inv-stage-glow)" />
@@ -562,39 +556,7 @@ export function ShipmasInviteBackdrop() {
           strokeWidth="2.2"
           opacity="0.9"
         />
-        {INVITE_FAIRY_BULBS.map((bulb, idx) => (
-          <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
-            <g
-              className={shipmas.bulbTwinkle}
-              style={bulbAnimationStyle("twinkle", idx)}
-            >
-              <circle cx="0" cy="10" r="34" fill={`url(#${bulb.glowId})`} />
-              <rect
-                x="-3.5"
-                y="-1"
-                width="7"
-                height="5"
-                rx="1.2"
-                fill="var(--shipmas-cord)"
-                stroke="var(--shipmas-cream)"
-                strokeOpacity="0.24"
-                strokeWidth="0.7"
-              />
-              <path
-                d="M0 4 C5 4 6.6 10.5 5 15.6 C3.6 19.2 -3.6 19.2 -5 15.6 C-6.6 10.5 -5 4 0 4 Z"
-                fill={bulb.colorVar}
-              />
-              <ellipse
-                cx="-1.5"
-                cy="9.8"
-                rx="1.3"
-                ry="3"
-                fill="var(--shipmas-cream)"
-                opacity="0.55"
-              />
-            </g>
-          </g>
-        ))}
+        <FairyBulbStrand bulbs={INVITE_FAIRY_BULBS} mode="twinkle" geometry={INVITE_BULB_GEOMETRY} />
 
         {/* Studio 4-point diamond stars (✦) */}
         <path

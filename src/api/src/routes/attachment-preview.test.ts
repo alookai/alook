@@ -1,7 +1,11 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
-import { makeExecutionCtx } from "./route-test-helpers"
+import {
+  makeExecutionCtx,
+  makeMockDbServices,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   r2Get: vi.fn(),
@@ -10,31 +14,20 @@ const mocks = vi.hoisted(() => ({
   resolveBotActor: vi.fn(),
 }))
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/session-auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../services/session-auth")>()),
   resolveHumanSession: mocks.resolveHumanSession,
 }))
-
 vi.mock("../services/bot-auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../services/bot-auth")>()),
   resolveBotActor: mocks.resolveBotActor,
 }))
-
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityAttachment: { ...actual.queries.communityAttachment, getReadableAttachmentById: mocks.getReadableAttachmentById },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    communityAttachment: { getReadableAttachmentById: mocks.getReadableAttachmentById },
+  }),
+)
 
 import worker from "../index"
 import { app } from "../app"

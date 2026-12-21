@@ -43,12 +43,12 @@ Keep transport, daemon proxy, and CLI flag parsing out of the core contract.
   secrets in accessibility snapshots.
 - Never replay non-replayable mutation requests after a helper crash, timeout,
   or broken pipe.
-- Enforce stale-snapshot (`snapshotId` / `elementToken` `s<id>:<index>`) and
-  stale-capture (`captureId`) guards before invoking providers, attach recovery
-  `details` (`latestSnapshotId` / `latestCaptureId`), emit truthful `effect` +
-  `delivery` + optional `committed` receipts, strip reserved `_`-prefixed keys
-  in `execute()`, and support host-injected policy checks via
-  `ComputerAuthorizationHost`.
+- Enforce stale-snapshot (`snapshotId` / `elementToken` `<snapshotId>:<index>`,
+  with legacy `s<id>:<index>` compatibility) and stale-capture (`captureId`) guards
+  before invoking providers, attach recovery `details` (`latestSnapshotId` /
+  `latestCaptureId`), emit truthful `effect` + `delivery` + optional `committed`
+  receipts, strip reserved `_`-prefixed keys in `execute()`, and support
+  host-injected policy checks via `ComputerAuthorizationHost`.
 
 ## Provider SPI and native helper resolution
 

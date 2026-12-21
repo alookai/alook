@@ -4,7 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, installMatchMediaMock, render, setupUser, waitFor } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
   mentionProps: vi.fn(),
@@ -790,21 +790,12 @@ describe("ComposerView", () => {
   })
 
   it("opens a fixed 192px square object-contain hover preview popover on desktop hoverCapable only", async () => {
-    const matchMediaDescriptor = Object.getOwnPropertyDescriptor(window, "matchMedia")
+    let restoreMatchMedia: (() => void) | undefined
     const stubHover = (hoverCapable: boolean) => {
-      Object.defineProperty(window, "matchMedia", {
-        configurable: true,
-        value: vi.fn((query: string) => ({
-          matches: query.includes("hover: hover") ? hoverCapable : false,
-          media: query,
-          onchange: null,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        })),
-      })
+      restoreMatchMedia?.()
+      restoreMatchMedia = installMatchMediaMock((query) =>
+        query.includes("hover: hover") ? hoverCapable : false,
+      )
     }
 
     const image = new File(["img"], "poster.webp", { type: "image/webp" })
@@ -856,8 +847,7 @@ describe("ComposerView", () => {
       expect(document.querySelector('[data-slot="composer-image-preview-popover"]')).toBeNull()
       touchView.unmount()
     } finally {
-      if (matchMediaDescriptor) Object.defineProperty(window, "matchMedia", matchMediaDescriptor)
-      else Reflect.deleteProperty(window, "matchMedia")
+      restoreMatchMedia?.()
     }
   })
 
@@ -1298,14 +1288,7 @@ describe("ComposerView", () => {
     const observers = new Map<ResizeObserverCallback, Set<Element>>()
     const OriginalResizeObserver = globalThis.ResizeObserver
     const originalAnimate = HTMLElement.prototype.animate
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    } as unknown as MediaQueryList))
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(createMatchMediaMock(false))
     const animate = vi.fn(() => ({
       cancel: vi.fn(),
       addEventListener: vi.fn(),

@@ -11,73 +11,44 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetMachineByIdForUser = vi.fn()
-const mockListBotWebhooks = vi.fn()
-const mockCreateBotWebhook = vi.fn()
-const mockGetBotWebhookById = vi.fn()
-const mockUpdateBotWebhook = vi.fn()
-const mockDeleteBotWebhook = vi.fn()
-const mockGetLatestDeliveryForWebhook = vi.fn()
-const mockAllowBotImTriggerSender = vi.fn()
-const mockListBotWebhookDeliveries = vi.fn()
-const mockCreateBotWebhookDelivery = vi.fn()
 const mockDispatchBotPrivateInboxEvent = vi.fn()
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+vi.mock("../../services/db", () => makeMockDbServices())
+
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    getMachineByIdForUser: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+  },
+  communityBotWebhook: {
+    listBotWebhooks: vi.fn(),
+    createBotWebhook: vi.fn(),
+    getBotWebhookById: vi.fn(),
+    updateBotWebhook: vi.fn(),
+    deleteBotWebhook: vi.fn(),
+    getLatestDeliveryForWebhook: vi.fn(),
+    allowBotImTriggerSender: vi.fn(),
+    listBotWebhookDeliveries: vi.fn(),
+    createBotWebhookDelivery: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-      communityBotWebhook: {
-        ...actual.queries.communityBotWebhook,
-        listBotWebhooks: (...args: unknown[]) => mockListBotWebhooks(...args),
-        createBotWebhook: (...args: unknown[]) => mockCreateBotWebhook(...args),
-        getBotWebhookById: (...args: unknown[]) => mockGetBotWebhookById(...args),
-        updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
-        deleteBotWebhook: (...args: unknown[]) => mockDeleteBotWebhook(...args),
-        getLatestDeliveryForWebhook: (...args: unknown[]) =>
-          mockGetLatestDeliveryForWebhook(...args),
-        allowBotImTriggerSender: (...args: unknown[]) => mockAllowBotImTriggerSender(...args),
-        listBotWebhookDeliveries: (...args: unknown[]) => mockListBotWebhookDeliveries(...args),
-        createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
   return {
@@ -150,35 +121,35 @@ function makeWebhookRow(overrides: Partial<StoredBotWebhook> = {}): StoredBotWeb
 describe("community bots webhook and IM trigger routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
       makeRunnerKeyAuth({ agentId: "bot-1", userId: "owner-1", machineId: "mach-1" }),
     )
-    mockGetUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
-    mockGetBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
-    mockGetMachineByIdForUser.mockResolvedValue({
+    q.user.getUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
       id: "mach-1",
       displayName: "Work Mac",
       hostname: "work.local",
       status: "online",
     })
-    mockGetLatestDeliveryForWebhook.mockResolvedValue(null)
+    q.communityBotWebhook.getLatestDeliveryForWebhook.mockResolvedValue(null)
   })
 
   it("enforces bot :id === 'me' on GET /:id/webhooks and owner 404 before body parse on POST", async () => {
     const wrongBot = await req.bot("GET", "/api/community/bots/bot-other/webhooks", { bearer: "crk_runner" })
     expect(wrongBot.status).toBe(403)
 
-    mockListBotWebhooks.mockResolvedValueOnce({ webhooks: [makeWebhookRow()], lastDeliveryByWebhookId: {} })
+    q.communityBotWebhook.listBotWebhooks.mockResolvedValueOnce({ webhooks: [makeWebhookRow()], lastDeliveryByWebhookId: {} })
     const ownBot = await req.bot("GET", "/api/community/bots/me/webhooks", { bearer: "crk_runner" })
     expect(ownBot.status).toBe(200)
     const ownBody = (await ownBot.json()) as { webhooks: Array<{ id: string }> }
     expect(ownBody.webhooks[0]?.id).toBe("wh-1")
 
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     const unownedPost = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
       headers: { "Content-Type": "application/json" },
       rawBody: "{bad-json",
@@ -187,7 +158,7 @@ describe("community bots webhook and IM trigger routes", () => {
   })
 
   it("creates, updates, allows sender, lists deliveries, runs test delivery, and deletes webhooks", async () => {
-    mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
+    q.communityBotWebhook.createBotWebhook.mockImplementationOnce(async (_db, input) => ({
       ok: true,
       webhook: makeWebhookRow({ name: input.name, signingSecretEnc: input.signingSecretEnc }),
     }))
@@ -204,14 +175,14 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(createdJson.webhookUrl).toMatch(/^https:\/\/alook\.ai\/api\/webhooks\/bot\/bwh_/)
     expect(createdJson.signingSecret).toMatch(/^whsec_/)
 
-    mockGetBotWebhookById.mockResolvedValue(makeWebhookRow())
-    mockUpdateBotWebhook.mockResolvedValueOnce(makeWebhookRow({ enabled: false }))
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(makeWebhookRow())
+    q.communityBotWebhook.updateBotWebhook.mockResolvedValueOnce(makeWebhookRow({ enabled: false }))
     const updated = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-1", {
       body: { enabled: false },
     })
     expect(updated.status).toBe(200)
 
-    mockAllowBotImTriggerSender.mockResolvedValueOnce({
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
       ok: true,
       added: true,
       webhook: makeWebhookRow({
@@ -227,12 +198,12 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(allowed.json()).resolves.toMatchObject({ added: true })
 
     const deliveryRow = makeDeliveryRow()
-    mockListBotWebhookDeliveries.mockResolvedValueOnce([deliveryRow])
+    q.communityBotWebhook.listBotWebhookDeliveries.mockResolvedValueOnce([deliveryRow])
     const deliveries = await req.bot("GET", "/api/community/bots/me/webhooks/wh-1/deliveries?limit=999", {
       bearer: "crk_runner",
     })
     expect(deliveries.status).toBe(200)
-    expect(mockListBotWebhookDeliveries).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh-1", 50)
+    expect(q.communityBotWebhook.listBotWebhookDeliveries).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh-1", 50)
 
     const botTestRes = await req.bot("POST", "/api/community/bots/me/webhooks/wh-1/test", {
       bearer: "crk_runner",
@@ -245,12 +216,12 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(botWithContractTestRes.status).toBe(401)
 
-    mockCreateBotWebhookDelivery.mockResolvedValueOnce({ delivery: deliveryRow })
+    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ delivery: deliveryRow })
     mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({ outcome: "dispatched", event: deliveryRow })
     const testRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/test")
     expect(testRes.status).toBe(200)
 
-    mockDeleteBotWebhook.mockResolvedValueOnce(true)
+    q.communityBotWebhook.deleteBotWebhook.mockResolvedValueOnce(true)
     const deleted = await req.human("DELETE", "/api/community/bots/bot-1/webhooks/wh-1")
     expect(deleted.status).toBe(200)
     await expect(deleted.json()).resolves.toEqual({ deleted: true })
@@ -264,7 +235,7 @@ describe("community bots webhook and IM trigger routes", () => {
       transport: "daemon_poll",
       config: { ...DEFAULT_BOT_IM_CONFIG, daemonStatus: "scan_required" },
     })
-    mockGetBotWebhookById.mockResolvedValue(wechatRow)
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(wechatRow)
 
     const wsFetch = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
@@ -310,7 +281,7 @@ describe("community bots webhook and IM trigger routes", () => {
         pairingExpiresAtMs: Date.now() + 60_000,
       },
     })
-    mockListBotWebhooks.mockResolvedValue({ webhooks: [tgRow], lastDeliveryByWebhookId: {} })
+    q.communityBotWebhook.listBotWebhooks.mockResolvedValue({ webhooks: [tgRow], lastDeliveryByWebhookId: {} })
     const botListRes = await req.bot("GET", "/api/community/bots/me/webhooks", { bearer: "crk_runner", env })
     expect(botListRes.status).toBe(200)
     await expect(botListRes.json()).resolves.toMatchObject({
@@ -331,7 +302,7 @@ describe("community bots webhook and IM trigger routes", () => {
     const coalesce = { windowSec: 90, keyPath: "workflow_run.name" }
 
     // 1. Create webhook with payloadFilter + coalesce
-    mockCreateBotWebhook.mockImplementationOnce(async (_db, input) => ({
+    q.communityBotWebhook.createBotWebhook.mockImplementationOnce(async (_db, input) => ({
       ok: true,
       webhook: makeWebhookRow({
         name: input.name,
@@ -346,8 +317,8 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(createRes.json()).resolves.toMatchObject({ webhook: { payloadFilter, coalesce } })
 
     // 2. PATCH updating ONLY payloadFilter (clearing with null) preserves coalesce
-    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
-    mockUpdateBotWebhook.mockImplementationOnce(async (_db, _owner, _bot, _id, patch) =>
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
+    q.communityBotWebhook.updateBotWebhook.mockImplementationOnce(async (_db, _owner, _bot, _id, patch) =>
       makeWebhookRow({
         payloadFilter: patch.runtimeConfig?.payloadFilter ?? null,
         coalesce: patch.runtimeConfig?.coalesce ?? null,
@@ -365,7 +336,7 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(imCreateRes.status).toBe(400)
 
-    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ id: "wh-im", provider: "slack", category: "im" }))
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ id: "wh-im", provider: "slack", category: "im" }))
     const imPatchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-im", {
       body: { coalesce },
     })
@@ -377,14 +348,14 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(whImCreateRes.status).toBe(400)
 
-    mockGetBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(makeWebhookRow({ payloadFilter, coalesce }))
     const whImPatchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh-1", {
       body: { accessPolicy: "anyone", payloadFilter },
     })
     expect(whImPatchRes.status).toBe(400)
-    expect(mockUpdateBotWebhook).toHaveBeenCalledTimes(1)
+    expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledTimes(1)
 
-    mockAllowBotImTriggerSender.mockResolvedValueOnce({ ok: false, code: "not_im" })
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({ ok: false, code: "not_im" })
     const whAllowSenderRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-1/allow-sender", {
       body: { senderId: "U999" },
     })
@@ -394,13 +365,13 @@ describe("community bots webhook and IM trigger routes", () => {
     })
 
     // 4. POST /:id/webhooks/:webhookId/test bypasses payloadFilter and coalesce
-    mockGetBotWebhookById.mockResolvedValueOnce(
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
       makeWebhookRow({
         payloadFilter: { match: "all", rules: [{ path: "impossible.field", op: "eq", value: "never" }] },
         coalesce: { windowSec: 3600, keyPath: "id" },
       }),
     )
-    mockCreateBotWebhookDelivery.mockResolvedValueOnce({
+    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({
       inserted: true,
       delivery: makeDeliveryRow({ id: "whd_test_1", status: "pending", dispatchedAtMs: null }),
     })
@@ -425,7 +396,7 @@ describe("community bots webhook and IM trigger routes", () => {
       id: "wh_fs_1", name: "Feishu", provider: "feishu", category: "im", signingSecretEnc: null, outboundCredsEnc,
       config: { ...DEFAULT_BOT_IM_CONFIG, feishuAppId: "cli_123", feishuVerifiedAtMs: 1_700_000_000_000 }, instruction: "",
     })
-    mockUpdateBotWebhook.mockImplementation(async (_db, _owner, _bot, _id, patch: { config?: unknown }) => ({
+    q.communityBotWebhook.updateBotWebhook.mockImplementation(async (_db, _owner, _bot, _id, patch: { config?: unknown }) => ({
       ...verifiedWebhook, config: (patch.config as StoredBotWebhook["config"]) ?? verifiedWebhook.config,
     }))
 
@@ -436,8 +407,8 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(createMissingVt).toMatchObject({ ok: false, status: 400 })
 
     const updateFeishu = (feishuEncryptKey: string) => {
-      mockUpdateBotWebhook.mockClear()
-      mockGetBotWebhookById.mockResolvedValueOnce(verifiedWebhook)
+      q.communityBotWebhook.updateBotWebhook.mockClear()
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(verifiedWebhook)
       return executeUpdateBotWebhook(
         feishuEnv, {} as never, { url: "https://alook.ai/api/community/bots/bot-1/webhooks/wh_fs_1" },
         "owner-1", { id: "bot-1", machineId: null }, "wh_fs_1", { feishuEncryptKey },
@@ -445,10 +416,10 @@ describe("community bots webhook and IM trigger routes", () => {
     }
 
     expect((await updateFeishu(encryptKey)).ok).toBe(true)
-    expect(mockUpdateBotWebhook).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh_fs_1", expect.objectContaining({ hasConfig: false }))
+    expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledWith(expect.anything(), "owner-1", "bot-1", "wh_fs_1", expect.objectContaining({ hasConfig: false }))
 
     expect((await updateFeishu("new-encrypt-key")).ok).toBe(true)
-    expect(mockUpdateBotWebhook).toHaveBeenCalledWith(
+    expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledWith(
       expect.anything(), "owner-1", "bot-1", "wh_fs_1",
       expect.objectContaining({ hasConfig: true, config: expect.objectContaining({ feishuVerifiedAtMs: null }) }),
     )

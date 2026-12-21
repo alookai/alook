@@ -2,6 +2,7 @@ import { createCipheriv, createHash, createHmac } from "node:crypto"
 import { DEFAULT_BOT_IM_CONFIG } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mockCheckRateLimit = vi.fn()
 const mockGetBotWebhookByTokenHash = vi.fn()
@@ -10,15 +11,10 @@ const mockUpdateBotWebhook = vi.fn()
 const mockUpsertBotImReplyRef = vi.fn()
 const mockDispatchBotPrivateInboxEvent = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
-
 vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
   return {
@@ -26,22 +22,16 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
     dispatchBotPrivateInboxEvent: (...args: unknown[]) => mockDispatchBotPrivateInboxEvent(...args),
   }
 })
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityBotWebhook: {
-        ...actual.queries.communityBotWebhook,
-        getBotWebhookByTokenHash: (...args: unknown[]) => mockGetBotWebhookByTokenHash(...args),
-        createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
-        updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
-        upsertBotImReplyRef: (...args: unknown[]) => mockUpsertBotImReplyRef(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    communityBotWebhook: {
+      getBotWebhookByTokenHash: (...args: unknown[]) => mockGetBotWebhookByTokenHash(...args),
+      createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
+      updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
+      upsertBotImReplyRef: (...args: unknown[]) => mockUpsertBotImReplyRef(...args),
     },
-  }
-})
+  }),
+)
 
 import { app } from "../app"
 import { encryptOutboundImCreds } from "../services/bot-im-control"

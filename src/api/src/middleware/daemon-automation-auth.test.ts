@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_ACTOR_HEADER,
@@ -6,6 +5,11 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "../routes/route-test-helpers"
 import { hashAutomationSecret, newAutomationSecret } from "../services/automation-crypto"
 import type { ApiEnv, AppEnv } from "../types"
 
@@ -13,34 +17,14 @@ const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveCredentialByBearer = vi.fn()
 const mockAuthenticateAccessCode = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-      },
-      automation: {
-        ...actual.queries.automation,
-        authenticateAccessCode: (...args: unknown[]) => mockAuthenticateAccessCode(...args),
-      },
-    },
-  }
-})
+vi.mock("../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
+    communityMachine: { findActiveCredentialByBearer: (...args: unknown[]) => mockFindActiveCredentialByBearer(...args) },
+    automation: { authenticateAccessCode: (...args: unknown[]) => mockAuthenticateAccessCode(...args) },
+  }),
+)
 
 import {
   requireAutomationAuth,
@@ -54,11 +38,7 @@ import { communityResponseMiddleware } from "./community-contract"
 
 const SECRET = "daemon-automation-auth-secret"
 const ACCESS_CODE = "aac_" + "a".repeat(64)
-
-function cookieFor(token = "tok_human"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
+const cookieFor = (token = "tok_human") => makeSignedSessionCookie(SECRET, token)
 
 function makeEnv(wsFetch = vi.fn(async () => Response.json({ allowed: true }))): ApiEnv {
   return {

@@ -1,7 +1,11 @@
-import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import {
+  makeHumanHeaders,
+  makeHumanSession,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({ kind: "primary-db" }))
 const mockGetSessionWithUserByToken = vi.fn()
@@ -11,53 +15,25 @@ vi.mock("../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        getAccountReadStateSnapshot: (...args: unknown[]) =>
-          mockGetAccountReadStateSnapshot(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
+    communityReadState: { getAccountReadStateSnapshot: (...args: unknown[]) => mockGetAccountReadStateSnapshot(...args) },
+  }),
+)
 
 import { app } from "../app"
 
 const SECRET = "read-state-test-secret"
 const testEnv = { DB: {} as D1Database, BETTER_AUTH_SECRET: SECRET } as ApiEnv
-
-function humanCookie(token = "tok_rs"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-const HEADERS = {
-  [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-  Cookie: humanCookie(),
-}
+const HEADERS = makeHumanHeaders(SECRET, "tok_rs")
 
 describe("GET /api/community/users/me/read-state", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "u1",
-      email: "u@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "u1", email: "u@example.test" }),
+    )
   })
 
   it("returns durable revision and complete read-state rows using primary DB", async () => {
@@ -117,7 +93,7 @@ describe("GET /api/community/users/me/read-state", () => {
   it("rejects unauthenticated and missing-contract requests", async () => {
     const noContract = await app.request(
       "https://alook.ai/api/community/users/me/read-state",
-      { headers: { Cookie: humanCookie() } },
+      { headers: { Cookie: HEADERS.Cookie } },
       testEnv,
     )
     expect(noContract.status).toBe(400)

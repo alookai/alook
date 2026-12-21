@@ -6,8 +6,15 @@ import { AGENT_RUNTIME_PAGES } from "@/lib/agents";
 import { COMPARE_PAGES } from "@/lib/compare";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import { SECURITY_FAQS } from "@/app/security/security-content";
+import { CAMPAIGN_LANDING_PAGES } from "@/components/home/campaign-landing-content";
+import { CAMPAIGN_PILLAR_CONTENT } from "@/components/home/campaign-pillar-content";
+import { DISCORD_ALTERNATIVE_FAQS } from "@/components/home/discord-alternative-content";
 import { GET as getAgentsMd } from "@/app/agents.md/route";
+import { GET as getChatgptGroupChatMd } from "@/app/chatgpt-group-chat.md/route";
+import { GET as getClaudeGroupChatMd } from "@/app/claude-group-chat.md/route";
+import { GET as getDiscordAlternativeMd } from "@/app/discord-alternative.md/route";
 import { GET as getIndexMd } from "@/app/index.md/route";
+import { GET as getMultiplayerAiMd } from "@/app/multiplayer-ai.md/route";
 import { GET as getPricingMd } from "@/app/pricing.md/route";
 import { GET as getSecurityMd } from "@/app/security.md/route";
 import { GET as getChatgptDotsCompareMd } from "@/app/compare/alook-vs-chatgpt-dots.md/route";
@@ -109,5 +116,43 @@ describe("markdown mirror builders and static-export routes", () => {
     expect(claudeRes.status).toBe(200);
     expect(await claudeRes.text()).toContain("# Claude Code in Alook");
     expect(createAgentRuntimeMarkdownResponse("unknown").status).toBe(404);
+  });
+
+  it("renders all 4 root pillar .md mirror routes with canonical headers and full FAQ parity", async () => {
+    const campaignRoutes = [
+      ["multiplayer-ai", getMultiplayerAiMd],
+      ["claude-group-chat", getClaudeGroupChatMd],
+      ["chatgpt-group-chat", getChatgptGroupChatMd],
+    ] as const;
+
+    for (const [variant, handler] of campaignRoutes) {
+      const page = CAMPAIGN_LANDING_PAGES[variant];
+      const pillar = CAMPAIGN_PILLAR_CONTENT[variant];
+      const res = handler();
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("Link")).toBe(`<https://alook.ai${page.path}>; rel="canonical"`);
+      const body = await res.text();
+      expect(body).toContain(`# ${page.meta.title}`);
+      expect(body).toContain(pillar.opener.directAnswer);
+      expect(body).toContain(`## ${pillar.comparison.heading}`);
+      expect(body).not.toContain("—");
+      for (const faq of pillar.faq.items) {
+        expect(body).toContain(`### ${faq.question}`);
+        expect(body).toContain(faq.answer);
+      }
+    }
+
+    const discordRes = getDiscordAlternativeMd();
+    expect(discordRes.status).toBe(200);
+    expect(discordRes.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(discordRes.headers.get("Link")).toBe('<https://alook.ai/discord-alternative>; rel="canonical"');
+    const discordBody = await discordRes.text();
+    expect(discordBody).toContain("# Discord Alternative for Teams, Friends & AI Agents | Alook");
+    expect(discordBody).toContain("Last updated: 2026-12-21");
+    for (const faq of DISCORD_ALTERNATIVE_FAQS) {
+      expect(discordBody).toContain(`### ${faq.question}`);
+      expect(discordBody).toContain(faq.answer);
+    }
   });
 });

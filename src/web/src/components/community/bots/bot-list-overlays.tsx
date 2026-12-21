@@ -26,7 +26,7 @@ export function renderBotListOverlaySlots(
   controller: BotListController,
 ): BotListOverlaySlots {
   return {
-    billing: <BillingSheet open={controller.billingOpen && controller.canShowLimit} onOpenChange={controller.setBillingOpen} limit={controller.planSummary?.limit ?? 0} onViewPlan={controller.viewPlan} />,
+    billing: <BillingSheet open={controller.billingOpen && controller.canShowLimit} onOpenChange={controller.setBillingOpen} summary={controller.planSummary} offers={controller.billingOffers} onViewPlan={controller.viewPlan} />,
     create: (
       <CreateBotSheet loadControl={overlayLoad(() => controller.setCreateOpen(false), controller.createOpen)}
         open={controller.createOpen}

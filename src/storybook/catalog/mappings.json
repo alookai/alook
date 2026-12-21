@@ -848,6 +848,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/billing/plan-upgrade-prompts.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "Billing dialogs and Machine dialogs; tier preview and shared capacity-limit frame"
+      }
+    ],
+    "reason": "The authored story mounts the shared capacity-limit dialog frame and upgrade tier list inside BillingSheet and MachineLimitDialog. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/billing/founder-plan-change-dialog.tsx": {
     "kind": "composition",
     "examples": [
@@ -2528,8 +2538,8 @@
         "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
       },
       {
-        "story": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
-        "region": "Deterministic ComposerAccessoryRail with Jump to New semantic pill and scroll control"
+        "story": "web-business-composer-accessory-rail--my-last-message-and-scroll-controls",
+        "region": "Deterministic ComposerAccessoryRail with Jump to my last message pill and scroll control"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2818,6 +2828,24 @@
       {
         "story": "web-business-conversation-surfaces--text-channel",
         "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/list/message-timeline-rail.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-timeline-navigation--desktop-channel",
+        "region": "Desktop channel timeline navigation rail with hover preview card and participant stack"
+      },
+      {
+        "story": "web-business-timeline-navigation--desktop-channel-dark",
+        "region": "Desktop dark channel timeline navigation rail and Technostalgia hover preview card"
+      },
+      {
+        "story": "web-business-timeline-navigation--split-and-narrow",
+        "region": "Split-pane width threshold check (620px active vs 460px auto-hidden)"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -3474,22 +3502,32 @@
     ],
     "reason": "The authored story mounts the original visual components reused by campaign landing variants. Use the indicated region; route-specific copy and session state require separate runtime evidence."
   },
+  "src/web/src/components/home/campaign-pillar-route.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server Component route wrapper composing WebPage/BreadcrumbList JSON-LD, CampaignLandingPage, RSC CampaignPillarSections pillarSlot, and LandingFaqSection faqSlot"
+      }
+    ],
+    "reason": "The authored story mounts the original visual primitives reused by this Server Component wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/components/home/campaign-pillar-sections.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Data-driven pillar guide sections rendered inside CampaignLandingPage using shared Card, DocumentNavigationLink, and landing CSS tokens with no independent painted primitives"
+      }
+    ],
+    "reason": "The authored story mounts the original visual primitives reused by these pillar guide sections. Use the indicated region; route-specific copy requires separate runtime evidence."
+  },
   "src/web/src/components/home/discord-alternative-page.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-pages-public-pages--home",
         "region": "Reuses the existing LandingPage visual sections with Discord-alternative copy and no independent painted primitives"
-      }
-    ],
-    "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
-  },
-  "src/web/src/components/home/multiplayer-ai-page.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-pages-public-pages--home",
-        "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
       }
     ],
     "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
@@ -4312,7 +4350,7 @@
     "examples": [
       {
         "story": "web-pages-public-pages--home",
-        "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
+        "region": "Server route wrapper for CampaignPillarRoute (multiplayer-ai) reusing the LandingPage visual sections"
       }
     ],
     "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."

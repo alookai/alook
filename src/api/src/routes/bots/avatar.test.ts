@@ -4,64 +4,46 @@ import {
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
-import { makeFakeR2Bucket, makeSignedSessionCookie } from "../route-test-helpers"
+import {
+  makeFakeR2Bucket,
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockGetLiveBotAvatar = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockPublishOwnedBotAvatar = vi.fn()
 const mockGetListBotVisible = vi.fn()
-const mockGetCoMemberUserIds = vi.fn()
-const mockGetFriendUserIds = vi.fn()
-const mockListDmPeerUserIds = vi.fn()
-const mockListGroupDmPeerUserIds = vi.fn()
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+vi.mock("../../services/db", () => makeMockDbServices())
+
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityBot: {
+    getLiveBotAvatar: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    publishOwnedBotAvatar: vi.fn(),
+  },
+  communityUserProfile: {
+    resolveHiddenBotIds: async (_db: unknown, _scope: unknown, bots: Array<{ id: string }>) => {
+      const isHidden = await mockGetListBotVisible()
+      return isHidden ? new Set(bots.map((b) => b.id)) : new Set<string>()
+    },
+  },
+  communityMember: {
+    getCoMemberUserIds: vi.fn(),
+    listMemberServerIds: async () => [],
+  },
+  communityFriendship: {
+    getFriendUserIds: vi.fn(),
+  },
+  communityDm: {
+    listDmPeerUserIds: vi.fn(),
+    listGroupDmPeerUserIds: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getLiveBotAvatar: (...args: unknown[]) => mockGetLiveBotAvatar(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        publishOwnedBotAvatar: (...args: unknown[]) => mockPublishOwnedBotAvatar(...args),
-      },
-      communityUserProfile: {
-        ...actual.queries.communityUserProfile,
-        resolveHiddenBotIds: async (_db: unknown, _scope: unknown, bots: Array<{ id: string }>) => {
-          const isHidden = await mockGetListBotVisible()
-          return isHidden ? new Set(bots.map((b) => b.id)) : new Set<string>()
-        },
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
-        listMemberServerIds: async () => [],
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
-        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -73,7 +55,7 @@ const makeBucket = () => makeFakeR2Bucket()
 describe("community bots avatar routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess-1",
       userId: "owner-1",
       email: "owner@example.com",
@@ -81,10 +63,10 @@ describe("community bots avatar routes", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockGetCoMemberUserIds.mockResolvedValue([])
-    mockGetFriendUserIds.mockResolvedValue([])
-    mockListDmPeerUserIds.mockResolvedValue([])
-    mockListGroupDmPeerUserIds.mockResolvedValue([])
+    q.communityMember.getCoMemberUserIds.mockResolvedValue([])
+    q.communityFriendship.getFriendUserIds.mockResolvedValue([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValue([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
   })
 
   it("serves GET /:id/avatar with 307 canonical redirect, 200 immutable, 304 conditional, and private media Vary", async () => {
@@ -95,7 +77,7 @@ describe("community bots avatar routes", () => {
       contentType: "image/png",
       etag: '"etag-v3"',
     })
-    mockGetLiveBotAvatar.mockResolvedValue({
+    q.communityBot.getLiveBotAvatar.mockResolvedValue({
       image: "/api/community/users/bot-1/avatar",
       avatarVersion: 3,
       avatarObjectKey: objectKey,
@@ -141,7 +123,7 @@ describe("community bots avatar routes", () => {
       BETTER_AUTH_SECRET: SECRET,
     } as ApiEnv
 
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     const unowned = await app.request(
       "https://alook.ai/api/community/bots/bot-1/avatar",
       {
@@ -156,9 +138,9 @@ describe("community bots avatar routes", () => {
     )
     expect(unowned.status).toBe(404)
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", ownerUserId: "owner-1" })
-    mockPublishOwnedBotAvatar.mockImplementationOnce(async (_db, _botId, _ownerId, input: { objectKey: string }) => {
-      mockGetLiveBotAvatar.mockResolvedValue({
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", ownerUserId: "owner-1" })
+    q.communityBot.publishOwnedBotAvatar.mockImplementationOnce(async (_db, _botId, _ownerId, input: { objectKey: string }) => {
+      q.communityBot.getLiveBotAvatar.mockResolvedValue({
         image: "/api/community/bots/bot-1/avatar",
         avatarVersion: 1,
         avatarObjectKey: input.objectKey,

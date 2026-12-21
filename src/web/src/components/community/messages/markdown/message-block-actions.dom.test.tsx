@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { DiagramPlugin } from "streamdown"
-import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -96,16 +96,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
   })
 
   it("renders a sticky zero-height hover/focus-within/touch pill with composable button slots", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("hover: hover"),
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
+    vi.stubGlobal("matchMedia", createMatchMediaMock((query) => query.includes("hover: hover")))
     const onClick = vi.fn()
     const view = renderCommunity(
       <TooltipProvider delay={0}>

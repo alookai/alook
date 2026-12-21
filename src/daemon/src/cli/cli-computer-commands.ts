@@ -140,6 +140,10 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "  alook computer exec status",
     '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
     '  printf \'[{"op":"listApps"},{"op":"observe","params":{"app":"Notes","noScreenshot":true}}]\' | alook computer exec --stdin',
+    "",
+    "Notes:",
+    "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps snapshot caches warm for 2m.",
+    "  Bare elementIndex targets in a multi-step batch are only safe when earlier steps do not shift UI layout.",
   ].join("\n"));
 
   silentCommand(computer, "schema [op]", "show static operation schemas without starting any native helper")

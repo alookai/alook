@@ -12,7 +12,9 @@ import {
   makeApiEnv,
   makeExecutionCtx,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
 const m = vi.hoisted(() => ({
@@ -42,54 +44,42 @@ const m = vi.hoisted(() => ({
   resolveChannelContentRecipientUserIds: vi.fn(),
 }))
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
-      user: { ...actual.queries.user, getUserInternal: m.getUserInternal },
-      productPlan: { ...actual.queries.productPlan, resolveMachinesMaxForUser: m.resolveMachinesMaxForUser },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
-        findActiveCredentialByBearer: m.findActiveCredentialByBearer,
-        listMachinesForUser: m.listMachinesForUser,
-        listMachineBackendQuotasForUser: m.listMachineBackendQuotasForUser,
-        createPairingToken: m.createPairingToken,
-        createReconnectPairingToken: m.createReconnectPairingToken,
-        getMachineByIdForUser: m.getMachineByIdForUser,
-        revokeCredentialsForMachine: m.revokeCredentialsForMachine,
-        revokeRunnerKeysForMachine: m.revokeRunnerKeysForMachine,
-        deleteMachineForUser: m.deleteMachineForUser,
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: m.getBotBinding,
-        getMachineForOwner: m.getMachineForOwner,
-        listBotsBoundToMachine: m.listBotsBoundToMachine,
-        getBotOwnedBy: m.getBotOwnedBy,
-        listBotServerMemberships: m.listBotServerMemberships,
-        listBotChannelFollowTargets: m.listBotChannelFollowTargets,
-        softDeleteBot: m.softDeleteBot,
-        listBotsForMachine: m.listBotsForMachine,
-      },
-      communityMember: { ...actual.queries.communityMember, listMemberUserIds: m.listMemberUserIds },
-      communityMembersResolver: {
-        ...actual.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: m.resolveChannelContentRecipientUserIds,
-      },
-      communityWorkThread: { ...actual.queries.communityWorkThread, getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
+    user: { getUserInternal: m.getUserInternal },
+    productPlan: { resolveMachinesMaxForUser: m.resolveMachinesMaxForUser },
+    communityMachine: {
+      findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
+      findActiveCredentialByBearer: m.findActiveCredentialByBearer,
+      listMachinesForUser: m.listMachinesForUser,
+      listMachineBackendQuotasForUser: m.listMachineBackendQuotasForUser,
+      createPairingToken: m.createPairingToken,
+      createReconnectPairingToken: m.createReconnectPairingToken,
+      getMachineByIdForUser: m.getMachineByIdForUser,
+      revokeCredentialsForMachine: m.revokeCredentialsForMachine,
+      revokeRunnerKeysForMachine: m.revokeRunnerKeysForMachine,
+      deleteMachineForUser: m.deleteMachineForUser,
     },
-  }
-})
+    communityBot: {
+      getBotBinding: m.getBotBinding,
+      getMachineForOwner: m.getMachineForOwner,
+      listBotsBoundToMachine: m.listBotsBoundToMachine,
+      getBotOwnedBy: m.getBotOwnedBy,
+      listBotServerMemberships: m.listBotServerMemberships,
+      listBotChannelFollowTargets: m.listBotChannelFollowTargets,
+      softDeleteBot: m.softDeleteBot,
+      listBotsForMachine: m.listBotsForMachine,
+    },
+    communityMember: { listMemberUserIds: m.listMemberUserIds },
+    communityMembersResolver: {
+      resolveChannelContentRecipientUserIds: m.resolveChannelContentRecipientUserIds,
+    },
+    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+  }),
+)
 
 import { app } from "../../app"
 

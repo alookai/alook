@@ -7,61 +7,37 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { makeMockDbServices, mockSharedDbQueries } from "../routes/route-test-helpers"
 import {
   API_SESSION_ACCOUNT_HEADER,
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
 } from "../services/session-auth"
 import type { ApiEnv, AppEnv } from "../types"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockDeleteSessionById = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
+vi.mock("../services/db", () => makeMockDbServices())
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+    deleteSessionById: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    findActiveCredentialByBearer: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-        deleteSessionById: (...args: unknown[]) => mockDeleteSessionById(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import {
   optionalHumanAuth,
@@ -112,7 +88,7 @@ const VALID_CONTRACT = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VER
 describe("Hono community auth middleware", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
       userId: "user_1",
       email: "alice@example.test",
@@ -120,24 +96,24 @@ describe("Hono community auth middleware", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "owner_1",
       machineId: "machine_1",
       agentId: "bot_1",
       botUser: { isBot: true, deletedAt: null },
       binding: { machineId: "machine_1", isActive: true },
     })
-    mockFindActiveCredentialByBearer.mockResolvedValue({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
       userId: "owner_1",
       machineId: "machine_1",
     })
-    mockGetWorkThreadByChannelId.mockResolvedValue({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({
       channelId: "wt_1",
       ownerUserId: "owner_1",
       machineId: "machine_1",
     })
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: true })
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: true })
   })
 
   it("enforces human-only auth, contract header, Bearer al_ rejection, bot-actor rejection, and account mismatch", async () => {
@@ -149,7 +125,7 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(botHeader.status).toBe(403)
-    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
+    expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
 
     const bearerAl = await app.request(
       "https://alook.ai/api/community/human-only",
@@ -200,7 +176,7 @@ describe("Hono community auth middleware", () => {
 
   it("clears cookies when an invalid bot or deleted session reaches human auth", async () => {
     const app = buildApp()
-    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce({
       sessionId: "sess_del",
       userId: "user_del",
       email: "del@example.test",
@@ -216,7 +192,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(res.status).toBe(401)
     expect(res.headers.getSetCookie().join(";")).toContain("better-auth.session_token=")
-    expect(mockDeleteSessionById).toHaveBeenCalledOnce()
+    expect(q.session.deleteSessionById).toHaveBeenCalledOnce()
   })
 
   it("admits Bearer crk_ bot actors without contract header, rejects wrong contract version and bot delegation, and preserves D1 503", async () => {
@@ -260,7 +236,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(crkWithBotHeader.status).toBe(403)
 
-    mockFindActiveAgentRunnerKeyByBearer.mockRejectedValueOnce(new Error("d1 blip"))
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockRejectedValueOnce(new Error("d1 blip"))
     const transient503 = await app.request(
       "https://alook.ai/api/community/dual",
       { headers: { Authorization: "Bearer crk_valid" } },
@@ -286,11 +262,11 @@ describe("Hono community auth middleware", () => {
       machineId: "machine_1",
       isActive: true,
     })
-    expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledTimes(1)
-    expect(mockGetUserInternal).not.toHaveBeenCalled()
-    expect(mockGetBotBinding).not.toHaveBeenCalled()
+    expect(q.communityMachine.findActiveAgentRunnerKeyByBearer).toHaveBeenCalledTimes(1)
+    expect(q.user.getUserInternal).not.toHaveBeenCalled()
+    expect(q.communityBot.getBotBinding).not.toHaveBeenCalled()
 
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(null)
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(null)
     const revoked = await app.request(
       "https://alook.ai/api/community/dual",
       { headers: { Authorization: "Bearer crk_revoked" } },
@@ -300,7 +276,7 @@ describe("Hono community auth middleware", () => {
     await expect(revoked.json()).resolves.toEqual({ error: "runner key revoked or unrecognized" })
 
     for (const botUser of [null, { isBot: false, deletedAt: null }, { isBot: true, deletedAt: "2026-12-01T00:00:00.000Z" }]) {
-      mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
         userId: "owner_1",
         machineId: "machine_1",
         agentId: "bot_1",
@@ -317,7 +293,7 @@ describe("Hono community auth middleware", () => {
     }
 
     for (const binding of [null, { machineId: "machine_other", isActive: true }]) {
-      mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
         userId: "owner_1",
         machineId: "machine_1",
         agentId: "bot_1",
@@ -333,7 +309,7 @@ describe("Hono community auth middleware", () => {
       await expect(res.json()).resolves.toEqual({ error: "bot binding mismatch" })
     }
 
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
       userId: "owner_1",
       machineId: "machine_1",
       agentId: "bot_1",
@@ -348,13 +324,13 @@ describe("Hono community auth middleware", () => {
     expect(inactiveRejected.status).toBe(401)
     await expect(inactiveRejected.json()).resolves.toEqual({ error: "bot binding mismatch" })
 
-    expect(mockGetUserInternal).not.toHaveBeenCalled()
-    expect(mockGetBotBinding).not.toHaveBeenCalled()
+    expect(q.user.getUserInternal).not.toHaveBeenCalled()
+    expect(q.communityBot.getBotBinding).not.toHaveBeenCalled()
   })
 
   it("supports inactive bot opt-in and human X-Alook-Bot-Actor delegation", async () => {
     const app = buildApp()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "owner_1",
       machineId: "machine_1",
       agentId: "bot_1",
@@ -381,7 +357,7 @@ describe("Hono community auth middleware", () => {
       isActive: false,
     })
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
       id: "bot_owned",
       machineId: "machine_1",
       isActive: false,
@@ -424,8 +400,8 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(invalidWriteProbeWithCookie.status).toBe(403)
-    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
-    expect(mockFindActiveCredentialByBearer).not.toHaveBeenCalled()
+    expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
+    expect(q.communityMachine.findActiveCredentialByBearer).not.toHaveBeenCalled()
 
     const humanOnlyWithCmkAndCookie = await app.request(
       "https://alook.ai/api/community/human-only",
@@ -439,7 +415,7 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(humanOnlyWithCmkAndCookie.status).toBe(403)
-    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
+    expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
 
     const validCmkOnDefaultWrite = await app.request(
       "https://alook.ai/api/community/dual",
@@ -465,7 +441,7 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(validCmkOnDefaultGet.status).toBe(403)
-    expect(mockFindActiveCredentialByBearer).not.toHaveBeenCalled()
+    expect(q.communityMachine.findActiveCredentialByBearer).not.toHaveBeenCalled()
   })
 
   it("admits valid Bearer cmk_ on allowWorkThreadMachine routes and enforces scope, headers, contract, and D1 503", async () => {
@@ -491,7 +467,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(missingThread.status).toBe(400)
 
-    mockFindActiveCredentialByBearer.mockResolvedValueOnce(null)
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValueOnce(null)
     const invalidKey = await app.request(
       "https://alook.ai/api/community/work-thread-allowed",
       {
@@ -504,7 +480,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(invalidKey.status).toBe(401)
 
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
       channelId: "wt_1",
       ownerUserId: "owner_1",
       machineId: "machine_other",
@@ -534,7 +510,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(badContract.status).toBe(400)
 
-    mockFindActiveCredentialByBearer.mockRejectedValueOnce(new Error("d1 blip"))
+    q.communityMachine.findActiveCredentialByBearer.mockRejectedValueOnce(new Error("d1 blip"))
     const transient503 = await app.request(
       "https://alook.ai/api/community/work-thread-allowed",
       {
@@ -610,7 +586,7 @@ describe("Hono community auth middleware", () => {
     )
     expect(okRes.status).toBe(200)
 
-    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce({
       sessionId: "sess_del",
       userId: "user_1",
       email: "alice@example.test",
@@ -653,7 +629,7 @@ describe("Hono community auth middleware", () => {
     expect(signedIn.status).toBe(200)
     await expect(signedIn.json()).resolves.toEqual({ userId: "user_1" })
 
-    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce({
       sessionId: "sess_bot",
       userId: "bot_1",
       email: "bot@bots.local",

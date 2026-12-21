@@ -2,73 +2,50 @@ import { BUILTIN_MEMES, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } fro
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { groupAttachments } from "../services/member-dto"
 import type { ApiEnv } from "../types"
-import { makeExecutionCtx, makeSignedSessionCookie } from "./route-test-helpers"
+import {
+  makeExecutionCtx,
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
 const mockCheckRateLimit = vi.fn()
-const mockGetReadableAttachmentById = vi.fn()
-const mockListUserMemes = vi.fn()
-const mockGetUserMemeByOwnerAndHash = vi.fn()
-const mockCountUserMemes = vi.fn()
-const mockCreateUserMemeWithAttachment = vi.fn()
-const mockDeleteUserMeme = vi.fn()
-const mockTouchUserMemesLastUsed = vi.fn()
-const mockFindReferencedAttachmentMediaKeys = vi.fn()
-const mockEnqueuePendingMediaCleanupKeys = vi.fn()
-const mockListByMessageIds = vi.fn()
-const mockCreateMessage = vi.fn()
 const mockR2Get = vi.fn()
 const mockR2Put = vi.fn()
 const mockR2Delete = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../services/db", () => makeMockDbServices())
 
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args),
-        listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        createMessage: (...args: unknown[]) => mockCreateMessage(...args),
-      },
-      communityMeme: {
-        ...actual.queries.communityMeme,
-        listUserMemes: (...args: unknown[]) => mockListUserMemes(...args),
-        getUserMemeByOwnerAndHash: (...args: unknown[]) => mockGetUserMemeByOwnerAndHash(...args),
-        countUserMemes: (...args: unknown[]) => mockCountUserMemes(...args),
-        createUserMemeWithAttachment: (...args: unknown[]) => mockCreateUserMemeWithAttachment(...args),
-        deleteUserMeme: (...args: unknown[]) => mockDeleteUserMeme(...args),
-        touchUserMemesLastUsed: (...args: unknown[]) => mockTouchUserMemesLastUsed(...args),
-      },
-      reliability: {
-        ...actual.queries.reliability,
-        findReferencedAttachmentMediaKeys: (...args: unknown[]) =>
-          mockFindReferencedAttachmentMediaKeys(...args),
-        enqueuePendingMediaCleanupKeys: (...args: unknown[]) =>
-          mockEnqueuePendingMediaCleanupKeys(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityAttachment: {
+    getReadableAttachmentById: vi.fn(),
+    listByMessageIds: vi.fn(),
+  },
+  communityMessage: {
+    createMessage: vi.fn(),
+  },
+  communityMeme: {
+    listUserMemes: vi.fn(),
+    getUserMemeByOwnerAndHash: vi.fn(),
+    countUserMemes: vi.fn(),
+    createUserMemeWithAttachment: vi.fn(),
+    deleteUserMeme: vi.fn(),
+    touchUserMemesLastUsed: vi.fn(),
+  },
+  reliability: {
+    findReferencedAttachmentMediaKeys: vi.fn(),
+    enqueuePendingMediaCleanupKeys: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { Hono } from "hono"
 import { privateMediaResponseCacheMiddleware } from "../middleware/private-media-cache"
@@ -153,7 +130,7 @@ function baseHeaders(extra: Record<string, string> = {}) {
 describe("community/memes routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
       userId: "u1",
       email: "u1@test.local",
@@ -169,12 +146,12 @@ describe("community/memes routes", () => {
       }),
     )
     mockR2Delete.mockResolvedValue(undefined)
-    mockFindReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
-    mockEnqueuePendingMediaCleanupKeys.mockResolvedValue(1)
+    q.reliability.findReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
+    q.reliability.enqueuePendingMediaCleanupKeys.mockResolvedValue(1)
   })
 
   it("lists memes for the authenticated user via GET /api/community/memes", async () => {
-    mockListUserMemes.mockResolvedValueOnce([
+    q.communityMeme.listUserMemes.mockResolvedValueOnce([
       {
         id: "m1",
         ownerUserId: "u1",
@@ -224,7 +201,7 @@ describe("community/memes routes", () => {
   it("collects a readable animated WebP attachment with same-bucket R2 copy and dedupes idempotently", async () => {
     const webp = makeAnimatedWebp(160, 120)
     const pngThumb = makePng(64, 64)
-    mockGetReadableAttachmentById.mockResolvedValueOnce({
+    q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
       id: "src_att_1",
       uploaderId: "other_user",
       r2Key: "attachments/sha256/src",
@@ -247,9 +224,9 @@ describe("community/memes routes", () => {
         body: new Response(pngThumb).body,
         arrayBuffer: async () => pngThumb.slice().buffer,
       })
-    mockGetUserMemeByOwnerAndHash.mockResolvedValue(null)
-    mockCountUserMemes.mockResolvedValueOnce(5)
-    mockCreateUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValue(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(5)
+    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
       kind: "created",
       row: {
         id: "meme_new",
@@ -288,12 +265,12 @@ describe("community/memes routes", () => {
 
     // Opted-out user must not emit feature.use WAE event
     const deniedWrite = vi.fn()
-    mockGetReadableAttachmentById.mockResolvedValueOnce({
+    q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
       id: "src_att_1", uploaderId: "other_user", r2Key: "attachments/source/src_att_1.webp", thumbnailR2Key: null,
       filename: "wave.webp", contentType: "image/webp", size: webp.byteLength, width: 160, height: 120, displayMode: null,
     })
     mockR2Get.mockResolvedValueOnce({ size: webp.byteLength, body: new Response(webp).body })
-    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce({
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce({
       id: "meme_new", ownerUserId: "u1", attachmentId: "att_copy_1", contentHash: "h1", lastUsedAt: null, createdAt: 5_000,
       r2Key: "attachments/sha256/h1", thumbnailR2Key: null, filename: "wave.webp", contentType: "image/webp",
       size: webp.byteLength, width: 160, height: 120, displayMode: "sticker",
@@ -332,7 +309,7 @@ describe("community/memes routes", () => {
     const jpegThumb = makeJpeg(64, 64)
     const pngThumb = makePng(64, 64, 6)
     const runCollect = async (id: string, bytes: Uint8Array, filename: string, contentType: string, thumbBytes = jpegThumb) => {
-      mockGetReadableAttachmentById.mockResolvedValueOnce({
+      q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
         id,
         uploaderId: "other_user",
         r2Key: `attachments/sha256/${id}`,
@@ -347,9 +324,9 @@ describe("community/memes routes", () => {
       mockR2Get
         .mockResolvedValueOnce({ size: bytes.byteLength, body: new Response(bytes).body })
         .mockResolvedValueOnce({ size: thumbBytes.byteLength, body: new Response(thumbBytes).body })
-      mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
-      mockCountUserMemes.mockResolvedValueOnce(1)
-      mockCreateUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
+      q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+      q.communityMeme.countUserMemes.mockResolvedValueOnce(1)
+      q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
         kind: "created",
         row: {
           id: `meme_${id}`,
@@ -423,9 +400,9 @@ describe("community/memes routes", () => {
     validForm.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
     validForm.append("thumbnail", new File([new Uint8Array(thumb)], "thumb.png", { type: "image/png" }))
 
-    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
-    mockCountUserMemes.mockResolvedValueOnce(0)
-    mockCreateUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
+    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
       kind: "created",
       row: {
         id: "meme_up",
@@ -469,7 +446,7 @@ describe("community/memes routes", () => {
 
   it("deletes meme and schedules R2 cleanup via DELETE", async () => {
     const { ctx, flush } = makeCtx()
-    mockDeleteUserMeme.mockResolvedValueOnce({
+    q.communityMeme.deleteUserMeme.mockResolvedValueOnce({
       deleted: true,
       attachmentId: "att_m1",
       orphanedR2Keys: ["memes/u1/k1", "meme-thumbnails/u1/k1"],
@@ -493,9 +470,9 @@ describe("community/memes routes", () => {
     const png = makePng(64, 64)
 
     // Case 1: D1 throws ambiguously AFTER commit -> content-addressed key is NEVER deleted out from under a committed or concurrent write
-    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
-    mockCountUserMemes.mockResolvedValueOnce(0)
-    mockCreateUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
+    q.communityMeme.createUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
 
     const form1 = new FormData()
     form1.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
@@ -519,8 +496,8 @@ describe("community/memes routes", () => {
     )
 
     // Case 2: Pre-write partial R2 failure (main put succeeds, thumb put fails) -> returns 500 without deleting shared content-addressed main key
-    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
-    mockCountUserMemes.mockResolvedValueOnce(0)
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
     mockR2Put
       .mockImplementationOnce(async (_k: string, value: Uint8Array, opts?: { sha256?: string }) => ({
         size: value.byteLength,
@@ -561,7 +538,7 @@ describe("community/memes routes", () => {
     )
     expect(oversized.status).toBe(413)
 
-    mockDeleteUserMeme.mockResolvedValueOnce({
+    q.communityMeme.deleteUserMeme.mockResolvedValueOnce({
       deleted: true,
       attachmentId: "att_m2",
       orphanedR2Keys: ["memes/u1/k2"],
@@ -593,7 +570,7 @@ describe("community/memes routes", () => {
         avatarVersion: 0,
       },
     }
-    mockCreateMessage.mockResolvedValue({
+    q.communityMessage.createMessage.mockResolvedValue({
       id: "msg_sticker_1",
       authorId: "bot_1",
       content: "",
@@ -609,7 +586,7 @@ describe("community/memes routes", () => {
       clientNonce: null,
       authorProfile,
     })
-    mockListByMessageIds.mockResolvedValue([
+    q.communityAttachment.listByMessageIds.mockResolvedValue([
       {
         id: "att_st_1",
         targetId: "ch_1",
@@ -623,7 +600,7 @@ describe("community/memes routes", () => {
         displayMode: "sticker",
       },
     ])
-    mockTouchUserMemesLastUsed.mockResolvedValue(1)
+    q.communityMeme.touchUserMemesLastUsed.mockResolvedValue(1)
 
     const botCtx = makeCtx()
     const botRes = await createCommunityMessage(
@@ -639,7 +616,7 @@ describe("community/memes routes", () => {
     )
     expect(botRes.ok).toBe(true)
     await botCtx.flush()
-    expect(mockTouchUserMemesLastUsed).not.toHaveBeenCalled()
+    expect(q.communityMeme.touchUserMemesLastUsed).not.toHaveBeenCalled()
 
     const humanCtx = makeCtx()
     const humanRes = await createCommunityMessage(
@@ -655,7 +632,7 @@ describe("community/memes routes", () => {
     )
     expect(humanRes.ok).toBe(true)
     await humanCtx.flush()
-    expect(mockTouchUserMemesLastUsed).toHaveBeenCalledWith(
+    expect(q.communityMeme.touchUserMemesLastUsed).toHaveBeenCalledWith(
       expect.anything(),
       "u1",
       ["att_st_1"],
@@ -764,7 +741,7 @@ describe("community/memes routes", () => {
     const spy = vi.spyOn(shared, "findBuiltinMemeByHash").mockReturnValue(builtin)
     try {
       // 1. JSON collect from a sent built-in sticker attachment returns idempotent builtin dedupe with 0 DB/R2 writes
-      mockGetReadableAttachmentById.mockResolvedValueOnce({
+      q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
         id: "att_sent_builtin",
         r2Key: `attachments/sha256/${builtin.sourceHash}`,
         thumbnailR2Key: null,
@@ -796,7 +773,7 @@ describe("community/memes routes", () => {
         builtin: true,
         builtinSlug: builtin.slug,
       })
-      expect(mockCreateUserMemeWithAttachment).not.toHaveBeenCalled()
+      expect(q.communityMeme.createUserMemeWithAttachment).not.toHaveBeenCalled()
       expect(mockR2Put).not.toHaveBeenCalled()
 
       // 2. Multipart upload of a built-in GIF file also returns idempotent builtin dedupe with 0 DB/R2 writes
@@ -818,7 +795,7 @@ describe("community/memes routes", () => {
         builtin: true,
         builtinSlug: builtin.slug,
       })
-      expect(mockCreateUserMemeWithAttachment).not.toHaveBeenCalled()
+      expect(q.communityMeme.createUserMemeWithAttachment).not.toHaveBeenCalled()
       expect(mockR2Put).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()

@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import {
   bodyTop,
   installMessageScrollFixture,
@@ -12,11 +12,10 @@ import {
   runFrames,
   scrollFixture,
 } from "@/test/message-scroll-fixture"
-import type { MessageRequestResult, NewPositionRequest } from "@/lib/community/messages/message-position"
+import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 import type { useConversationScroll } from "./use-conversation-scroll"
 import { NativeKeyboardSync } from "@/hooks/use-native-keyboard"
 
-type BoundaryReached = NonNullable<Parameters<typeof useConversationScroll>[0]["onNewBoundaryReached"]>
 type MountArgs = Parameters<typeof rawMount>
 type PageAnchorReceive = (req: { accepted: true; completed: Promise<MessageRequestResult> }) => void
 
@@ -76,19 +75,13 @@ function makeSizedMessages(count: number, prefix: string, height = 184, startInd
 
 function mockNoReducedMotion(preserveOtherQueries = false) {
   const original = window.matchMedia.bind(window)
+  const fallback = createMatchMediaMock(false)
   return vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
     if (preserveOtherQueries) {
       const result = original(query)
       return query === "(prefers-reduced-motion: reduce)" ? { ...result, matches: false } : result
     }
-    return {
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    } as unknown as MediaQueryList
+    return fallback(query)
   })
 }
 
@@ -345,36 +338,25 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(false)
   })
 
-  it("qualifies New boundary consumption only from manual scroll or explicit present jump", async () => {
-    const reached = vi.fn<BoundaryReached>()
-    const entry = {}
-    const owner = {}
-    const rows = Array.from({ length: 40 }, (_, i) => ({ ...message(`m${i}`), newDivider: i === 39 }))
+  it("tracks viewer last message visibility across visible, below, and above states and hides on jumpTo", async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => message(`m${i}`))
 
-    const h1 = mount({ items: rows, newDividerBefore: "m39", positionEntry: entry, newBoundaryOwner: owner, onNewBoundaryReached: reached })
-    expect(scrollFixture.latest.newDividerVisibility).toBe("visible")
-    expect(reached).not.toHaveBeenCalled()
-    h1.update({ items: [...rows, message("passive-append")] })
-    expect(reached).not.toHaveBeenCalled()
+    const h1 = mount({ items: rows, trackedMessageId: "m39" })
+    expect(scrollFixture.latest.trackedMessageVisibility).toBe("visible")
     unmountHandle(h1)
 
-    const h2 = mount({ items: rows, newDividerBefore: "m39", initialPositionMessageId: "m0", positionEntry: entry, newBoundaryOwner: owner, onNewBoundaryReached: reached })
-    expect(scrollFixture.latest.newDividerVisibility).toBe("below")
-    act(() => scrollFixture.latest.scrollToBottom())
+    const h2 = mount({ items: rows, trackedMessageId: "m39", initialPositionMessageId: "m0" })
+    expect(scrollFixture.latest.trackedMessageVisibility).toBe("below")
+    act(() => scrollFixture.latest.jumpTo("m39", "auto"))
     resize()
-    expect(scrollFixture.latest.newDividerVisibility).toBe("visible")
-    expect(reached).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "m39", entry, owner }))
+    expect(scrollFixture.latest.trackedMessageVisibility).toBe("visible")
     unmountHandle(h2)
 
-    const aboveRows = Array.from({ length: 40 }, (_, i) => ({ ...message(`m${i}`), newDivider: i === 5 }))
-    mount({ items: aboveRows, newDividerBefore: "m5" })
-    expect(scrollFixture.latest.newDividerVisibility).toBe("above")
-    let request!: NewPositionRequest
-    act(() => { request = scrollFixture.latest.requestNewPosition("m5") })
-    expect(request.accepted).toBe(true)
+    mount({ items: rows, trackedMessageId: "m5" })
+    expect(scrollFixture.latest.trackedMessageVisibility).toBe("above")
+    act(() => scrollFixture.latest.jumpTo("m5", "auto"))
     resize()
-    if (request.accepted) await expect(request.completed).resolves.toBe("success")
-    expect(scrollFixture.latest.newDividerVisibility).toBe("visible")
+    expect(scrollFixture.latest.trackedMessageVisibility).toBe("visible")
   })
 
   it("supports scrollToMessageId, user cancellation, and foreground resume from hidden", async () => {
@@ -529,31 +511,6 @@ describe("useConversationScroll", () => {
 
     h.update({ items: [...h.input.items, message("passive-beyond-tail")] })
     expect(Math.abs(h.root.scrollTop - expectedClampedTop)).toBeLessThanOrEqual(1)
-  })
-
-  it("clamps cleanly to tail when viewport expands after scrollToNew and preserves New reading near tail until local submit", async () => {
-    scrollFixture.height = 300
-    const rows = Array.from({ length: 23 }, (_, i) => ({ ...message(`m${i}`), newDivider: i === 18 }))
-    const h = mount({ items: rows, newDividerBefore: "m18" })
-    expect(scrollFixture.latest.newDividerVisibility).toBe("above")
-
-    let req!: NewPositionRequest
-    act(() => { req = scrollFixture.latest.requestNewPosition("m18") })
-    resize()
-    if (req.accepted) await expect(req.completed).resolves.toBe("success")
-
-    scrollFixture.height = 800
-    resize()
-    expectAtBottom(h.root)
-
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 20)
-    runFrames()
-    const beforePeerTop = h.root.scrollTop
-    h.update({ items: [...rows, message("peer-near-new")] })
-    expect(h.root.scrollTop).toBe(beforePeerTop)
-
-    h.update({ items: [...rows, message("peer-near-new"), message("local-submit")], localSubmitVersion: 1 })
-    expectAtBottom(h.root)
   })
 
   it("clears retired older viewport-fill suppression after user scroll reports a new reading message", async () => {
@@ -972,30 +929,28 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(true)
   })
 
-  it("updates scrollIndicatorStore without re-rendering the scroll owner across belowCount and newDividerVisibility changes", () => {
-    const items = Array.from({ length: 30 }, (_, index) => (
-      index === 10 ? { ...message(`m${index}`), newDivider: true } : message(`m${index}`)
-    ))
+  it("updates scrollIndicatorStore without re-rendering the scroll owner across belowCount and trackedMessageVisibility changes", () => {
+    const items = Array.from({ length: 30 }, (_, index) => message(`m${index}`))
     let renders = 0
-    const h = mount({ items, newDividerBefore: "m10" }, false, () => { renders += 1 })
+    const h = mount({ items, trackedMessageId: "m10" }, false, () => { renders += 1 })
     h.move(1200)
     expect(scrollFixture.latest.followingTail).toBe(false)
     const store = scrollFixture.latest.scrollIndicatorStore
     const initialBelow = store.get().belowCount
-    const initialDivider = store.get().newDividerVisibility
+    const initialVisibility = store.get().trackedMessageVisibility
     const rendersAfterEnterHistory = renders
 
     setScrollAndDispatch(h.root, 200)
     runFrames(4)
 
     expect(store.get().belowCount).toBeGreaterThan(initialBelow)
-    expect(store.get().newDividerVisibility).not.toBe(initialDivider)
+    expect(store.get().trackedMessageVisibility).not.toBe(initialVisibility)
     expect(renders).toBe(rendersAfterEnterHistory)
 
     setScrollAndDispatch(h.root, 1800)
     runFrames(4)
 
-    expect(store.get().newDividerVisibility).toBe("above")
+    expect(store.get().trackedMessageVisibility).toBe("above")
     expect(renders).toBe(rendersAfterEnterHistory)
   })
 
@@ -1362,35 +1317,6 @@ describe("useConversationScroll", () => {
     resize()
     const expectedSecondTop = Math.min(beforeSecondShrinkTop, Math.max(0, maxScrollOf(h.root)))
     expect(Math.abs(h.root.scrollTop - expectedSecondTop)).toBeLessThanOrEqual(1)
-  })
-
-  it("keeps requestNewPosition detached on upward scroll near tail and re-attaches on explicit downward scroll to physical bottom", async () => {
-    scrollFixture.height = 300
-    const rows = Array.from({ length: 23 }, (_, i) => ({ ...message(`m${i}`), newDivider: i === 18 }))
-    const h = mount({ items: rows, newDividerBefore: "m18" })
-    let req!: NewPositionRequest
-    act(() => { req = scrollFixture.latest.requestNewPosition("m18") })
-    resize()
-    if (req.accepted) await expect(req.completed).resolves.toBe("success")
-
-    // Passive viewport growth clamps near bottom but stays detached in new-boundary.
-    scrollFixture.height = 800
-    resize()
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 20)
-    runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    const detachedTop = h.root.scrollTop
-    h.update({ items: [...rows, message("peer-while-new")] })
-    expect(h.root.scrollTop).toBe(detachedTop)
-
-    // Explicit downward scroll to physical bottom (dist <= 2) clears new-boundary and re-attaches.
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 1)
-    runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-
-    h.update({ items: [...h.input.items, message("peer-after-reattach")] })
-    expectAtBottom(h.root)
   })
 
   it("snaps tall live appends synchronously with zero belowCount flicker and tolerates HiDPI fractional scrollTop", () => {

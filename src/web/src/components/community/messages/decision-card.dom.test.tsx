@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, installMatchMediaMock, render } from "@/test/react-dom-harness"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { DecisionCardInputSchema, buildDecisionCardEmbed, type DecisionCardEmbed } from "@alook/shared"
@@ -10,21 +10,7 @@ import { DecisionCard } from "./decision-card"
 import { Message } from "./message"
 
 beforeAll(() => {
-  if (typeof window.matchMedia !== "function") {
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    })
-  }
+  installMatchMediaMock(false)
 })
 
 function sampleCard(overrides?: Partial<DecisionCardEmbed>): DecisionCardEmbed {

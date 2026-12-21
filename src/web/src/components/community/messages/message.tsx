@@ -457,7 +457,7 @@ function useMessageRowView({
         selected
           ? "bg-primary/14 ring-1 ring-inset ring-primary/35 dark:bg-primary/24 dark:ring-primary/55"
           : highlighted
-            ? "bg-primary/10 dark:bg-primary/18"
+            ? "bg-primary/10 ring-1 ring-inset ring-primary/25 dark:bg-primary/18 dark:ring-primary/40"
             : selectable
               ? "hover:bg-accent/50 dark:hover:bg-white/6"
               : "hover:bg-accent/40",

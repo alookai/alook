@@ -2,6 +2,17 @@ import { createLogger, isProtectedBuiltinMemeR2Key } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 
+export {
+  buildBotAvatarKey,
+  buildBotAvatarObjectKey,
+  buildServerIconKey,
+  buildUserAvatarKey,
+  buildUserAvatarObjectKey,
+  isOwnedBotAvatarObjectKey,
+  isOwnedServerIconKey,
+  isOwnedUserAvatarObjectKey,
+} from "@alook/shared"
+
 const log = createLogger({ service: "api-community-media-cleanup" })
 
 const API_COMMUNITY_MEDIA_DELETE_BATCH_SIZE = 1000
@@ -11,45 +22,6 @@ export type ApiMediaCleanupErrorCategory = "Error" | "TypeError" | "NonError"
 export interface ApiMediaCleanupWarning {
   event: string
   fields: Record<string, string | number>
-}
-
-export function buildServerIconKey(serverId: string, fileId: string): string {
-  return `server-icon/${serverId}/${fileId}`
-}
-
-export function isOwnedServerIconKey(key: string, serverId: string): boolean {
-  const prefix = `server-icon/${serverId}/`
-  if (!key.startsWith(prefix)) return false
-  const suffix = key.slice(prefix.length)
-  return suffix.length > 0 && !suffix.includes("/")
-}
-
-export function buildUserAvatarKey(userId: string): string {
-  return `user-avatar/${userId}`
-}
-
-export function buildUserAvatarObjectKey(userId: string, fileId: string): string {
-  return `${buildUserAvatarKey(userId)}/objects/${fileId}`
-}
-
-export function isOwnedUserAvatarObjectKey(key: string, userId: string): boolean {
-  const prefix = `${buildUserAvatarKey(userId)}/objects/`
-  const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : ""
-  return suffix.length > 0 && !suffix.includes("/")
-}
-
-export function buildBotAvatarKey(botId: string): string {
-  return `bot-avatar/${botId}`
-}
-
-export function buildBotAvatarObjectKey(botId: string, fileId: string): string {
-  return `${buildBotAvatarKey(botId)}/objects/${fileId}`
-}
-
-export function isOwnedBotAvatarObjectKey(key: string, botId: string): boolean {
-  const prefix = `${buildBotAvatarKey(botId)}/objects/`
-  const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : ""
-  return suffix.length > 0 && !suffix.includes("/")
 }
 
 export function communityMediaCleanupErrorCategory(error: unknown): ApiMediaCleanupErrorCategory {

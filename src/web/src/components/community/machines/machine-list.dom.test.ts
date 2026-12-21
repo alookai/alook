@@ -9,7 +9,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import MeMachinesPage from "@/components/community/machines/me-machines-route"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import {
   isLocalAutoRestartSuppressed,
@@ -174,6 +174,7 @@ vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await 
   }),
 }))
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
+vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({ data: undefined, isPending: true, refresh: vi.fn() }) }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
   useUiHandlers: () => ({ goBackMobile: mocks.goBackMobile }),
 }))
@@ -296,7 +297,7 @@ describe("machine daemon update UI", () => {
     act(() => navigation.pushImmediate("/c/me/machines?keep=1"))
     const oldIntent = navigation.captureIntent()
     fireEvent.click(view.getByRole("button", {name: "Connect a machine"}))
-    fireEvent.click(view.getByRole("button", {name: "View plan"}))
+    fireEvent.click(within(view.getByTestId("machine-limit-modal")).getByRole("button", {name: "Upgrade plan"}))
     expect(navigation.pendingHref).toBe("/c/me/machines?keep=1&settings=billing")
     expect(oldIntent()).toBe(false)
   })
@@ -420,11 +421,11 @@ describe("machine daemon update UI", () => {
     mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 1, onlineCount: 0 }
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
-    expect(await view.findByText("Machine limit reached")).toBeInTheDocument()
+    expect(await view.findByText("Need more than 1 machine?")).toBeInTheDocument()
     expect(view.queryByTestId("test-pair-sheet")).not.toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     window.history.replaceState(null, "", "/c/me/machines?keep=1")
-    fireEvent.click(view.getByRole("button", { name: "View plan" }))
+    fireEvent.click(within(view.getByTestId("machine-limit-modal")).getByRole("button", { name: "Upgrade plan" }))
     expect(window.location.search).toBe("?keep=1&settings=billing")
   })
 
@@ -451,7 +452,7 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     expect(view.getByTestId("test-pair-sheet")).toBeInTheDocument()
-    expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
+    expect(view.queryByTestId("machine-limit-modal")).not.toBeInTheDocument()
   })
 
   it("refreshes the allowance before showing a server rejection", async () => {
@@ -464,7 +465,8 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
-    expect(await view.findByText(/Your plan allows 5 machines/)).toBeInTheDocument()
+    expect(await view.findByText("Need more than 5 machines?")).toBeInTheDocument()
+    expect(view.getByText(/all 5 machine slots on the Studio plan/)).toBeInTheDocument()
     expect(mocks.query).toHaveBeenCalledOnce()
     expect(view.queryByTestId("test-pair-sheet")).not.toBeInTheDocument()
   })
@@ -477,7 +479,7 @@ describe("machine daemon update UI", () => {
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn’t refresh your machine allowance. Refresh and try again."))
-    expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
+    expect(view.queryByTestId("machine-limit-modal")).not.toBeInTheDocument()
   })
 
   it("renders the minimal empty state on Web with Connect a machine and Download Desktop app when no machines exist", () => {
@@ -1022,5 +1024,24 @@ describe("machine daemon update UI", () => {
       clearMachineUpdates(owner.client)
       owner.client.clear()
     }
+  })
+
+  it("shows the compact inline upgrade strip on Free at capacity and hides it under capacity or on House", () => {
+    mocks.machines.current = [machine()]
+    mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 1, onlineCount: 1 }
+    const view = render(React.createElement(MeMachinesPage))
+    const banner = view.getByTestId(tid.machinesCapacityBanner)
+    expect(banner).toHaveTextContent("1/1 machine slot full. Upgrade for up to 10 machines.")
+    expect(within(banner).getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument()
+    expect(view.getByTestId(tid.machinePairOpen)).toHaveAttribute("title", "Machine limit reached — click to upgrade or free a slot")
+
+    mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 }
+    view.rerender(React.createElement(MeMachinesPage))
+    expect(view.queryByTestId(tid.machinesCapacityBanner)).toBeNull()
+
+    mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 10, ownedCount: 10, onlineCount: 10 }
+    view.rerender(React.createElement(MeMachinesPage))
+    expect(view.queryByTestId(tid.machinesCapacityBanner)).toBeNull()
+    expect(view.getByTestId(tid.machinePairOpen)).toHaveAttribute("title", "Machine limit reached — remove a machine to free a slot")
   })
 })

@@ -536,17 +536,35 @@ describe("useBotListController", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith("b1 is now Inactive")
   })
 
-  it("keeps the prior state and gives an actionable capacity recovery on toggle failure", async () => {
+  it("keeps the prior state and gives an actionable Upgrade plan toast on Free/Studio activation limit, suppressed on House/Founder", async () => {
     mocks.target = null
+    mocks.isFounder = false
+    mocks.planSummary = { plan: { id: "free", displayName: "Free" }, limit: 3, ownedCount: 3, activeCount: 3 }
     mocks.setActive.mockRejectedValue({ status: 409, message: "BOT_ACTIVE_LIMIT_REACHED" })
     render()
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
     expect(latest.bots[0]?.isActive).toBe(true)
     expect(latest.pendingActiveBotIds).toEqual(new Set())
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Plan limit reached — make another bot inactive or change plan.",
+      "Active bot limit reached — pause another bot or upgrade your plan.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Upgrade plan", onClick: expect.any(Function) }),
+      }),
     )
+    const toastOptions = mocks.toastError.mock.calls[0]?.[1] as { action: { onClick: () => void } }
+    act(() => { toastOptions.action.onClick() })
+    expect(latest.billingOpen).toBe(true)
     expect(mocks.toastApiError).not.toHaveBeenCalled()
+
+    mocks.toastError.mockReset()
+    mocks.isFounder = true
+    mocks.planSummary = { plan: { id: "house", displayName: "House" }, limit: 40, ownedCount: 40, activeCount: 40 }
+    render()
+    await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Active bot limit reached — pause another bot to activate this one.",
+      undefined,
+    )
   })
 
   it("reports a generic activation failure through the shared API error path", async () => {

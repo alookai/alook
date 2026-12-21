@@ -1,6 +1,6 @@
 import React from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { createMatchMediaMock, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 
@@ -41,16 +41,7 @@ describe("bot membership owner restrictions", () => {
   })
 
   it("disables server and public exit while preserving private channel exit", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("hover: hover"),
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
+    vi.stubGlobal("matchMedia", createMatchMediaMock((query) => query.includes("hover: hover")))
     const result = render(
       <TooltipProvider delay={0}>
         <BotMembershipsSheet bot={{ id: "bot", name: "Bot", image: "/bot.png" }} open onOpenChange={() => {}} />

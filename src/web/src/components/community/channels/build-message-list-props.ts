@@ -12,10 +12,7 @@ type SurfaceMessageFeed = {
   retryInitialLoad?: SurfaceMessageListProps["onRetryInitialLoad"]
   newDividerBefore?: SurfaceMessageListProps["newDividerBefore"]
   newBoundary?: SurfaceMessageListProps["newBoundary"]
-  latestSeq?: SurfaceMessageListProps["latestSeq"]
   retiredNewTargetId?: SurfaceMessageListProps["retiredNewTargetId"]
-  loadNewTarget?: SurfaceMessageListProps["onLoadNewTarget"]
-  readNewBoundary?: SurfaceMessageListProps["onReadNewBoundary"]
   setScrollRootEl?: SurfaceMessageListProps["onScrollRoot"]
   initialDisplayReady?: boolean
   preserveInitialPresentation?: boolean
@@ -58,10 +55,7 @@ type SharedFeedMessageListProps = Pick<
   | "onRetryInitialLoad"
   | "newDividerBefore"
   | "newBoundary"
-  | "latestSeq"
   | "retiredNewTargetId"
-  | "onLoadNewTarget"
-  | "onReadNewBoundary"
   | "onScrollRoot"
   | "initialScrollReady"
   | "preserveInitialPresentation"
@@ -104,10 +98,7 @@ export function buildMessageListProps(feed: SurfaceMessageFeed): SharedFeedMessa
     onRetryInitialLoad: feed.retryInitialLoad,
     newDividerBefore: feed.newDividerBefore,
     newBoundary: feed.newBoundary,
-    latestSeq: feed.latestSeq,
     retiredNewTargetId: feed.retiredNewTargetId,
-    onLoadNewTarget: feed.loadNewTarget,
-    onReadNewBoundary: feed.readNewBoundary,
     onScrollRoot: feed.setScrollRootEl,
     initialScrollReady: feed.initialDisplayReady,
     preserveInitialPresentation: feed.preserveInitialPresentation,

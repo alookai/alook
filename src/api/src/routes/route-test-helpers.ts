@@ -119,12 +119,17 @@ export function makeFakeR2Bucket(
   }
 }
 
-export function makeSignedSessionCookie(secret: string, token = "tok_test"): string {
+export function makeSignedSessionCookie(
+  secret: string,
+  token = "tok_test",
+  secure = true,
+): string {
   const sig = createHmac("sha256", secret).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+  const name = secure ? "__Secure-better-auth.session_token" : "better-auth.session_token"
+  return `${name}=${encodeURIComponent(`${token}.${sig}`)}`
 }
 
-function makeHumanHeaders(
+export function makeHumanHeaders(
   secret: string,
   token = "tok_test",
   extra: Record<string, string> = {},
@@ -257,6 +262,7 @@ export function makeMockDbServices(extra: Record<string, unknown> = {}) {
 
 export async function mockSharedDbQueries(
   overrides: Record<string, Record<string, unknown>>,
+  opts: { preserveD1Retry?: boolean } = {},
 ) {
   const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   const queries = { ...actual.queries } as Record<string, Record<string, unknown>>
@@ -265,7 +271,7 @@ export async function mockSharedDbQueries(
   }
   return {
     ...actual,
-    withD1Retry: (op: () => unknown) => op(),
+    ...(opts.preserveD1Retry ? {} : { withD1Retry: (op: () => unknown) => op() }),
     queries,
   }
 }

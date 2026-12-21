@@ -46,37 +46,77 @@ function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Approve ro
   return JSON.stringify([embed]);
 }
 
+const BASE_TS = "2026-01-01T00:00:00.000Z";
+
+async function withMigratedDb<T>(
+  run: (ctx: ReturnType<typeof createMigratedDb>) => Promise<T>,
+): Promise<T> {
+  const ctx = createMigratedDb();
+  try {
+    return await run(ctx);
+  } finally {
+    ctx.sqlite.close();
+  }
+}
+
+async function seedWorkspace(
+  db: ReturnType<typeof createMigratedDb>["db"],
+  opts: {
+    serverId?: string;
+    serverName?: string;
+    users?: Array<typeof user.$inferInsert>;
+    members?: Array<{ id: string; userId: string; role?: string }>;
+  } = {},
+) {
+  const serverId = opts.serverId ?? "srv_1";
+  const users = opts.users ?? [
+    { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+    { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+  ];
+  const members = opts.members ?? [
+    { id: "sm_viewer", userId: "viewer", role: "member" },
+    { id: "sm_author", userId: "author", role: "member" },
+  ];
+  await db.insert(user).values(users).run();
+  await db.insert(communityServer).values({
+    id: serverId,
+    name: opts.serverName ?? "Workspace",
+    discriminator: "0001",
+    ownerId: "viewer",
+    createdAt: BASE_TS,
+  }).run();
+  await db.insert(communityServerMember).values(
+    members.map((m) => ({
+      id: m.id,
+      serverId,
+      userId: m.userId,
+      role: m.role ?? "member",
+      joinedAt: BASE_TS,
+    })),
+  ).run();
+}
+
 describe("HTTP account attention muted mention suppression", () => {
   it("suppresses level='nothing' mentions across public text, private text, thread, forum, and group_dm while keeping unmuted scopes", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
-        { id: "peer", name: "Peer", email: "peer@example.test", discriminator: "0003" },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Workspace",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db }) => {
+      await seedWorkspace(db, {
+        users: [
+          { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+          { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+          { id: "peer", name: "Peer", email: "peer@example.test", discriminator: "0003" },
+        ],
+      });
       await db.insert(communityCategory).values([
         { id: "cat_pub", serverId: "srv_1", name: "Public", position: 0, private: 0 },
         { id: "cat_priv", serverId: "srv_1", name: "Private", position: 1, private: 1 },
       ]).run();
       await db.insert(communityChannel).values([
-        { id: "ch_pub_muted", serverId: "srv_1", categoryId: "cat_pub", name: "general", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_pub_live", serverId: "srv_1", categoryId: "cat_pub", name: "alerts", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_priv_muted", serverId: "srv_1", categoryId: "cat_priv", name: "secret", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_forum_muted", serverId: "srv_1", categoryId: "cat_pub", name: "ideas", type: "forum", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_thread_parent", serverId: "srv_1", categoryId: "cat_pub", name: "discussion", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "grp_muted", serverId: null, categoryId: null, name: "Muted Crew", type: "group_dm", creatorId: "author", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_pub_muted", serverId: "srv_1", categoryId: "cat_pub", name: "general", type: "text", createdAt: BASE_TS },
+        { id: "ch_pub_live", serverId: "srv_1", categoryId: "cat_pub", name: "alerts", type: "text", createdAt: BASE_TS },
+        { id: "ch_priv_muted", serverId: "srv_1", categoryId: "cat_priv", name: "secret", type: "text", createdAt: BASE_TS },
+        { id: "ch_forum_muted", serverId: "srv_1", categoryId: "cat_pub", name: "ideas", type: "forum", createdAt: BASE_TS },
+        { id: "ch_thread_parent", serverId: "srv_1", categoryId: "cat_pub", name: "discussion", type: "text", createdAt: BASE_TS },
+        { id: "grp_muted", serverId: null, categoryId: null, name: "Muted Crew", type: "group_dm", creatorId: "author", createdAt: BASE_TS },
       ]).run();
       await db.insert(communityMessage).values([
         { id: "m_thread_opener", channelId: "ch_thread_parent", authorId: "author", content: "Thread starter", seq: 1, createdAt: "2026-01-02T00:00:00.000Z" },
@@ -87,11 +127,11 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "ch_forum_post", serverId: "srv_1", categoryId: "cat_pub", name: "Forum post", type: "thread", parentChannelId: "ch_forum_muted", parentMessageId: "m_forum_opener", createdAt: "2026-01-02T00:01:00.000Z" },
       ]).run();
       await db.insert(communityChannelMember).values([
-        { id: "cm_priv_viewer", channelId: "ch_priv_muted", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_priv_viewer", channelId: "ch_priv_muted", userId: "viewer", relation: "access", source: "added", addedAt: BASE_TS },
         { id: "cm_thread_notify", channelId: "ch_thread_muted", userId: "viewer", relation: "notify", source: "added", addedAt: "2026-01-02T00:00:00.000Z" },
-        { id: "cm_grp_viewer", channelId: "grp_muted", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "cm_grp_author", channelId: "grp_muted", userId: "author", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "cm_grp_peer", channelId: "grp_muted", userId: "peer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_grp_viewer", channelId: "grp_muted", userId: "viewer", relation: "access", source: "added", addedAt: BASE_TS },
+        { id: "cm_grp_author", channelId: "grp_muted", userId: "author", relation: "access", source: "added", addedAt: BASE_TS },
+        { id: "cm_grp_peer", channelId: "grp_muted", userId: "peer", relation: "access", source: "added", addedAt: BASE_TS },
       ]).run();
       await db.insert(communityReadState).values([
         { id: "rs_parent", userId: "viewer", channelId: "ch_thread_parent", lastReadAt: "2026-01-02T00:00:30.000Z", lastReadMessageId: "m_thread_opener", lastReadSeq: 1 },
@@ -153,32 +193,15 @@ describe("HTTP account attention muted mention suppression", () => {
       expect(legacyMentions.map((row) => row.mention.id)).toEqual(["men_pub_live"]);
       const legacyScopes = await listUnreadMentionScopes(db, "viewer", allChannelIds, { settings });
       expect(legacyScopes.map((row) => row.channelId)).toEqual(["ch_pub_live"]);
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("enforces thread > parent > server precedence and accurate truncation when muted mentions outnumber the limit", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_muted",
-        name: "Muted Server",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_muted", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_muted", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db }) => {
+      await seedWorkspace(db, { serverId: "srv_muted", serverName: "Muted Server" });
       await db.insert(communityChannel).values([
-        { id: "ch_inherit_muted", serverId: "srv_muted", name: "inherit", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_parent_mentions", serverId: "srv_muted", name: "parent-mentions", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_inherit_muted", serverId: "srv_muted", name: "inherit", type: "text", createdAt: BASE_TS },
+        { id: "ch_parent_mentions", serverId: "srv_muted", name: "parent-mentions", type: "text", createdAt: BASE_TS },
       ]).run();
       await db.insert(communityMessage).values([
         { id: "m_open_1", channelId: "ch_inherit_muted", authorId: "author", content: "Opener 1", seq: 1, createdAt: "2026-01-02T00:00:00.000Z" },
@@ -247,35 +270,28 @@ describe("HTTP account attention muted mention suppression", () => {
       expect(truncated.scopes.filter((s) => s.ordinaryUnread || s.attentionCount > 0).map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
       expect(truncated.items.map((item) => item.id)).toEqual(["mention:men_ok_2"]);
       expect(truncated.truncated).toBe(true);
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("suppresses regular mentions in a Nothing-muted channel while keeping an assigned question card pending and hydrated for Inbox", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "bot", name: "Helper", email: "helper@example.test", discriminator: "0002", isBot: true },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Ops",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "owner", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_bot", serverId: "srv_1", userId: "bot", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db }) => {
+      await seedWorkspace(db, {
+        serverName: "Ops",
+        users: [
+          { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+          { id: "bot", name: "Helper", email: "helper@example.test", discriminator: "0002", isBot: true },
+        ],
+        members: [
+          { id: "sm_viewer", userId: "viewer", role: "owner" },
+          { id: "sm_bot", userId: "bot", role: "member" },
+        ],
+      });
       await db.insert(communityChannel).values({
         id: "ch_nothing",
         serverId: "srv_1",
         name: "quiet-channel",
         type: "text",
-        createdAt: "2026-01-01T00:00:00.000Z",
+        createdAt: BASE_TS,
       }).run();
       await db.insert(communityNotificationSetting).values({
         id: "ns_nothing",
@@ -341,49 +357,37 @@ describe("HTTP account attention muted mention suppression", () => {
         expect.objectContaining({ id: "m_question_card", channelId: "ch_nothing", type: "question" }),
       ]);
       expect(snapshot.truncated).toBe(false);
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("emits passiveUnread for mentions-only unmentioned scopes, preserves mixed mentions lastUnreadSeq, excludes blocked 1:1 DMs, and clears on read", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
-        { id: "blocked_peer", name: "Blocked", email: "blocked@example.test", discriminator: "0003" },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Workspace",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db, sqlite }) => {
+      await seedWorkspace(db, {
+        users: [
+          { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+          { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+          { id: "blocked_peer", name: "Blocked", email: "blocked@example.test", discriminator: "0003" },
+        ],
+      });
       await db.insert(communityFriendship).values({
         id: "fr_block",
         requesterId: "viewer",
         addresseeId: "blocked_peer",
         status: "blocked",
-        createdAt: "2026-01-01T00:00:00.000Z",
+        createdAt: BASE_TS,
       }).run();
       await db.insert(communityChannel).values([
-        { id: "ch_mentions_plain", serverId: "srv_1", name: "mentions-plain", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_mentions_mixed", serverId: "srv_1", name: "mentions-mixed", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-mentions", type: "forum", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "dm_muted", serverId: null, name: null, type: "dm", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "dm_blocked", serverId: null, name: null, type: "dm", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_mentions_plain", serverId: "srv_1", name: "mentions-plain", type: "text", createdAt: BASE_TS },
+        { id: "ch_mentions_mixed", serverId: "srv_1", name: "mentions-mixed", type: "text", createdAt: BASE_TS },
+        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-mentions", type: "forum", createdAt: BASE_TS },
+        { id: "dm_muted", serverId: null, name: null, type: "dm", createdAt: BASE_TS },
+        { id: "dm_blocked", serverId: null, name: null, type: "dm", createdAt: BASE_TS },
       ]).run();
       await db.insert(communityChannelMember).values([
-        { id: "cm_dm_v", channelId: "dm_muted", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "cm_dm_a", channelId: "dm_muted", userId: "author", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "cm_blk_v", channelId: "dm_blocked", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "cm_blk_b", channelId: "dm_blocked", userId: "blocked_peer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_dm_v", channelId: "dm_muted", userId: "viewer", relation: "access", source: "added", addedAt: BASE_TS },
+        { id: "cm_dm_a", channelId: "dm_muted", userId: "author", relation: "access", source: "added", addedAt: BASE_TS },
+        { id: "cm_blk_v", channelId: "dm_blocked", userId: "viewer", relation: "access", source: "added", addedAt: BASE_TS },
+        { id: "cm_blk_b", channelId: "dm_blocked", userId: "blocked_peer", relation: "access", source: "added", addedAt: BASE_TS },
       ]).run();
       await db.insert(communityNotificationSetting).values([
         { id: "ns_1", userId: "viewer", channelId: "ch_mentions_plain", level: "mentions" },
@@ -485,35 +489,18 @@ describe("HTTP account attention muted mention suppression", () => {
       sqlite.prepare("UPDATE community_read_state SET last_read_seq = 4, last_read_message_id = 'm_mix_4', last_read_at = '2026-01-02T00:04:00.000Z' WHERE id = 'rs_mix_2'").run();
       const afterFullRead = await getAccountAttentionProjection(db, "viewer", 50);
       expect(afterFullRead.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toBeUndefined();
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("omits passiveUnread on mentionScopeRows-only non-participating threads so dismissing the mention clears the dot", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Workspace",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db }) => {
+      await seedWorkspace(db);
       await db.insert(communityChannel).values({
         id: "ch_parent",
         serverId: "srv_1",
         name: "general",
         type: "text",
-        createdAt: "2026-01-01T00:00:00.000Z",
+        createdAt: BASE_TS,
       }).run();
       await db.insert(communityMessage).values({
         id: "m_opener",
@@ -570,33 +557,16 @@ describe("HTTP account attention muted mention suppression", () => {
         attentionCount: 1,
       });
       expect(threadScope?.passiveUnread).toBeUndefined();
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("probes muted and mentions-only backlogs in O(1) per channel via LIMIT 1 without COUNT(*) or mention EXISTS", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Workspace",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db, sqlite }) => {
+      await seedWorkspace(db);
       await db.insert(communityChannel).values([
-        { id: "ch_muted_rs", serverId: "srv_1", name: "muted-with-rs", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_muted_no_rs", serverId: "srv_1", name: "muted-no-rs", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_mentions_backlog", serverId: "srv_1", name: "mentions-backlog", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_muted_rs", serverId: "srv_1", name: "muted-with-rs", type: "text", createdAt: BASE_TS },
+        { id: "ch_muted_no_rs", serverId: "srv_1", name: "muted-no-rs", type: "text", createdAt: BASE_TS },
+        { id: "ch_mentions_backlog", serverId: "srv_1", name: "mentions-backlog", type: "text", createdAt: BASE_TS },
       ]).run();
       await db.insert(communityNotificationSetting).values([
         { id: "ns_m1", userId: "viewer", channelId: "ch_muted_rs", level: "nothing" },
@@ -671,32 +641,20 @@ describe("HTTP account attention muted mention suppression", () => {
       } finally {
         sqlite.prepare = origPrepare;
       }
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 
   it("keeps mentions-only channels strict (ordinaryUnread: false, exact mention count), supports mentions-only forum openers, and advances watermarks cleanly across mark-read, human replies, and stale read=0 mentions", async () => {
-    const { db, sqlite } = createMigratedDb();
-    try {
-      await db.insert(user).values([
-        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
-        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002", isBot: false },
-      ]).run();
-      await db.insert(communityServer).values({
-        id: "srv_1",
-        name: "Workspace",
-        discriminator: "0001",
-        ownerId: "viewer",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      }).run();
-      await db.insert(communityServerMember).values([
-        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
-      ]).run();
+    await withMigratedDb(async ({ db, sqlite }) => {
+      await seedWorkspace(db, {
+        users: [
+          { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
+          { id: "author", name: "Author", email: "author@example.test", discriminator: "0002", isBot: false },
+        ],
+      });
       await db.insert(communityChannel).values([
-        { id: "ch_mentions", serverId: "srv_1", name: "alerts", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-alerts", type: "forum", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_mentions", serverId: "srv_1", name: "alerts", type: "text", createdAt: BASE_TS },
+        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-alerts", type: "forum", createdAt: BASE_TS },
       ]).run();
       await db.insert(communityNotificationSetting).values([
         { id: "ns_1", userId: "viewer", channelId: "ch_mentions", level: "mentions" },
@@ -803,8 +761,6 @@ describe("HTTP account attention muted mention suppression", () => {
       const snapAfterReply = await getAccountAttentionProjection(db, "viewer", 50);
       expect(snapAfterReply.scopes.find((s) => s.scopeId === "ch_mentions")).toBeUndefined();
       expect(snapAfterReply.items.filter((i) => i.scopeId === "ch_mentions")).toEqual([]);
-    } finally {
-      sqlite.close();
-    }
+    });
   });
 });

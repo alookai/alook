@@ -17,6 +17,8 @@ import type { MessageSelectionQuoteHost, ResolvedMessageSelectionQuote } from "@
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
+import type { MessageTimelineState } from "@/hooks/community/use-message-timeline"
+import { MessageTimelineRail } from "./message-timeline-rail"
 
 const loadShellOverlaysBundle = () => import("../../shell/shell-overlays-bundle")
 
@@ -42,6 +44,7 @@ export function renderMessageListView(
   capsuleHeight = 0,
   selectionQuoteState?: SelectionQuoteViewState,
   suppressSkeleton = false,
+  timeline?: MessageTimelineState,
 ) {
   const showError = props.messages.length === 0 && !!props.initialLoadError
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
@@ -92,9 +95,7 @@ export function renderMessageListView(
             scrollMode={controller.pillMode}
             onScroll={controller.pillOnClick}
             scrollError={controller.pillError}
-            newEligible={controller.newJumpEligible}
-            newPending={controller.newJumpPending}
-            onNew={controller.jumpToNew}
+            onJumpToMyLastMessage={controller.hasLastViewerMessage ? controller.jumpToLastViewerMessage : undefined}
             trailingAccessory={props.composerAccessoryEnd}
           />
         ) : (
@@ -106,9 +107,8 @@ export function renderMessageListView(
             scrollMode={controller.pillMode}
             onScroll={controller.pillOnClick}
             scrollError={controller.pillError}
-            newVisible={controller.newJumpVisible}
-            newPending={controller.newJumpPending}
-            onNew={controller.jumpToNew}
+            myLastMessageDirection={controller.myLastMessageDirection}
+            onJumpToMyLastMessage={controller.hasLastViewerMessage ? controller.jumpToLastViewerMessage : undefined}
             trailingAccessory={props.composerAccessoryEnd}
           />
         ),
@@ -148,77 +148,95 @@ export function renderMessageListView(
           onConfirm={controller.confirmDeleteMessage}
         />
       )}
-      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
-        <div
-          data-slot="message-list-fade-layer"
-          data-fade-static={capsuleHeight >= CONVERSATION_TAIL_SPACE_PX ? "" : undefined}
-          className="relative z-10 size-full min-h-0 min-w-0 alook-rounded-inherit"
-        >
-          <ScrollAreaViewport
-            ref={controller.scrollRef}
-            data-testid={suppressSkeleton ? undefined : tid.messageScroller}
-            data-composer-occlusion={capsuleHeight}
-            data-pagination-enabled={controller.paginationEnabled ? "true" : "false"}
-            aria-busy={showSkeleton}
-            tabIndex={showSkeleton ? 0 : undefined}
-            className="h-full overflow-x-clip overflow-y-auto overscroll-contain [overflow-anchor:none]"
+      <div
+        ref={timeline?.containerRef}
+        data-slot="message-stream-row"
+        className="relative flex min-h-0 min-w-0 flex-1"
+      >
+        <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
+          <div
+            data-slot="message-list-fade-layer"
+            data-fade-static={capsuleHeight >= CONVERSATION_TAIL_SPACE_PX ? "" : undefined}
+            className="relative z-10 size-full min-h-0 min-w-0 alook-rounded-inherit"
           >
-            <ScrollAreaContent
-              data-message-list-content
-              data-initial-position-phase={controller.initialPosition.phase}
-              data-read-position-ready={controller.readPositionReady ? "true" : "false"}
-              aria-hidden="false"
-              className={
-                showError
-                  ? "flex min-h-full flex-col"
-                  : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
-              }
+            <ScrollAreaViewport
+              ref={controller.scrollRef}
+              data-testid={suppressSkeleton ? undefined : tid.messageScroller}
+              data-composer-occlusion={capsuleHeight}
+              data-pagination-enabled={controller.paginationEnabled ? "true" : "false"}
+              aria-busy={showSkeleton}
+              tabIndex={showSkeleton ? 0 : undefined}
+              className="h-full overflow-x-clip overflow-y-auto overscroll-contain [overflow-anchor:none]"
             >
-            {showError ? (
-              <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
-                onRetry={props.onRetryInitialLoad ?? (() => {})} />
-            ) : controller.initialPosition.phase === "skeleton" ? (
-              suppressSkeleton ? null : (
-                props.kind === "thread" && props.hero ? (
-                  <>
-                    <div className="mb-6 pt-8">{renderMessageListHero(props)}</div>
-                    <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
-                  </>
-                ) : (
-                  <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
-                )
-              )
-            ) : (
-              <>
-                {isEmpty
-                  ? <>
-                      <div className="mt-auto flex flex-col">
-                        {!props.historyStartKnown && props.isFetchingOlder ? (
-                          <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
-                            <span role="status">Loading older messages…</span>
-                          </div>
-                        ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
-                      </div>
-                      {trailingContent ? (
-                        <div data-message-trailing-content="">{trailingContent}</div>
-                      ) : null}
-                      <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
+              <ScrollAreaContent
+                data-message-list-content
+                data-initial-position-phase={controller.initialPosition.phase}
+                data-read-position-ready={controller.readPositionReady ? "true" : "false"}
+                aria-hidden="false"
+                className={
+                  showError
+                    ? "flex min-h-full flex-col"
+                    : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
+                }
+              >
+              {showError ? (
+                <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
+                  onRetry={props.onRetryInitialLoad ?? (() => {})} />
+              ) : controller.initialPosition.phase === "skeleton" ? (
+                suppressSkeleton ? null : (
+                  props.kind === "thread" && props.hero ? (
+                    <>
+                      <div className="mb-6 pt-8">{renderMessageListHero(props)}</div>
+                      <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
                     </>
-                  : <>
-                      {renderRows()}
-                      {trailingContent ? (
-                        <div data-message-trailing-content="" style={capsuleHeight > 0 ? { marginTop: -capsuleHeight, paddingBottom: capsuleHeight } : undefined}>
-                          {trailingContent}
+                  ) : (
+                    <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
+                  )
+                )
+              ) : (
+                <>
+                  {isEmpty
+                    ? <>
+                        <div className="mt-auto flex flex-col">
+                          {!props.historyStartKnown && props.isFetchingOlder ? (
+                            <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
+                              <span role="status">Loading older messages…</span>
+                            </div>
+                          ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
                         </div>
-                      ) : null}
-                    </>}
-              </>
+                        {trailingContent ? (
+                          <div data-message-trailing-content="">{trailingContent}</div>
+                        ) : null}
+                        <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
+                      </>
+                    : <>
+                        {renderRows()}
+                        {trailingContent ? (
+                          <div data-message-trailing-content="" style={capsuleHeight > 0 ? { marginTop: -capsuleHeight, paddingBottom: capsuleHeight } : undefined}>
+                            {trailingContent}
+                          </div>
+                        ) : null}
+                      </>}
+                </>
+              )}
+              </ScrollAreaContent>
+            </ScrollAreaViewport>
+          </div>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+        {(timeline?.reserveSlot || timeline?.visible) && (
+          <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 sm:flex">
+            {timeline.visible && (
+              <MessageTimelineRail
+                timeline={timeline}
+                capsuleHeight={capsuleHeight}
+                viewerUserId={props.viewerUserId}
+                resolveUserName={props.resolveUserName}
+              />
             )}
-            </ScrollAreaContent>
-          </ScrollAreaViewport>
-        </div>
-        <ScrollBar orientation="vertical" />
-      </ScrollAreaRoot>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

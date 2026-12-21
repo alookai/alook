@@ -18,28 +18,73 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeTelemetry(options: {
-  providerQuotaReader: ((backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>) & {
-    clearAuthBackoff?: (backend?: BuiltinBackendId) => void;
-  };
-  runtimeIds?: BuiltinBackendId[];
-}) {
-  const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-"));
+const UNAUTH_QUOTA: ProviderQuotaObservation = {
+  status: "error",
+  sourceEpoch: "U".repeat(22),
+  code: "unauthorized",
+  retryable: false,
+};
+
+const AVAILABLE_QUOTA: ProviderQuotaObservation = {
+  status: "available",
+  sourceEpoch: "A".repeat(22),
+  freshForSeconds: 300,
+  limits: [],
+};
+
+function makeTempDir(prefix = "alook-daemon-telemetry-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
+  return dir;
+}
+
+function makeTelemetry(options: {
+  providerQuotaReader?: (((backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>) & {
+    clearAuthBackoff?: (backend?: BuiltinBackendId) => void;
+  });
+  runtimeIds?: BuiltinBackendId[];
+  workingDirectoryBase?: string;
+  telemetryDir?: string;
+  legacyTelemetryDir?: string;
+  header?: string;
+  getManager?: () => unknown;
+  getLocalClones?: () => unknown;
+  getChannel?: () => unknown;
+  getRouter?: () => unknown;
+} = {}) {
+  const dir = options.workingDirectoryBase ?? makeTempDir();
   const sendReady = vi.fn();
   const telemetry = createDaemonTelemetry({
     opts: {
-      providerQuotaReader: options.providerQuotaReader,
-      runtimeReport: (options.runtimeIds ?? ["agy", "claude"]).map((id) => ({ id, status: "healthy" as const })),
+      providerQuotaReader: options.providerQuotaReader ?? (async () => null),
+      runtimeReport: (options.runtimeIds ?? []).map((id) => ({ id, status: "healthy" as const })),
     },
     workingDirectoryBase: dir,
-    log: createLogger({ header: "test-telemetry" }),
+    ...(options.telemetryDir ? { telemetryDir: options.telemetryDir } : {}),
+    ...(options.legacyTelemetryDir ? { legacyTelemetryDir: options.legacyTelemetryDir } : {}),
+    log: createLogger({ header: options.header ?? "test-telemetry" }),
     isStopping: () => false,
-    getManager: () => null,
-    getChannel: () => ({ sendReady } as never),
-    getRouter: () => ({ buildReady: () => ({ type: "ready" }) } as never),
+    getManager: () => (options.getManager ? options.getManager() : null) as never,
+    ...(options.getLocalClones ? { getLocalClones: () => options.getLocalClones!() as never } : {}),
+    getChannel: () => (options.getChannel ? options.getChannel() : { sendReady }) as never,
+    getRouter: () => (options.getRouter ? options.getRouter() : null) as never,
   });
-  return { telemetry, sendReady };
+  return { telemetry, sendReady, dir };
+}
+
+function makeClaudeManager(overrides: Partial<{
+  agentActivity: (agentId: string) => HostAgentActivity["state"] | null;
+  agentBackendId: (agentId: string) => BuiltinBackendId | null;
+  agentCurrentModel: (agentId: string) => string | null;
+  liveAgentActivities: () => Array<{ agentId: string; state: HostAgentActivity["state"] }>;
+}> = {}) {
+  return {
+    agentActivity: overrides.agentActivity ?? (() => "idle" as const),
+    agentBackendId: overrides.agentBackendId ?? (() => "claude" as const),
+    agentCurrentModel: overrides.agentCurrentModel ?? (() => "claude-opus-4-6"),
+    modelReportFor: () => undefined,
+    liveAgentActivities: overrides.liveAgentActivities ?? (() => []),
+  };
 }
 
 describe("daemon-telemetry quota auth-failure backoff", () => {
@@ -47,27 +92,18 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
 
-    const unauth: ProviderQuotaObservation = {
-      status: "error",
-      sourceEpoch: "U".repeat(22),
-      code: "unauthorized",
-      retryable: false,
-    };
-    const available: ProviderQuotaObservation = {
-      status: "available",
-      sourceEpoch: "A".repeat(22),
-      freshForSeconds: 300,
-      limits: [],
-    };
-
     const clearAuthBackoff = vi.fn();
-    let agyState: ProviderQuotaObservation = unauth;
+    let agyState: ProviderQuotaObservation = UNAUTH_QUOTA;
     const reader = Object.assign(
-      vi.fn(async (backend: BuiltinBackendId) => (backend === "agy" ? agyState : available)),
+      vi.fn(async (backend: BuiltinBackendId) => (backend === "agy" ? agyState : AVAILABLE_QUOTA)),
       { clearAuthBackoff },
     );
 
-    const { telemetry } = makeTelemetry({ providerQuotaReader: reader, runtimeIds: ["agy", "claude"] });
+    const { telemetry } = makeTelemetry({
+      providerQuotaReader: reader,
+      runtimeIds: ["agy", "claude"],
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }),
+    });
     telemetry.startQuotaRefreshTimer();
 
     try {
@@ -100,7 +136,7 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
       expect(reader.mock.calls.filter(([b]) => b === "agy")).toHaveLength(2);
 
       // A successful turn clears the auth pause and reader backoff immediately.
-      agyState = available;
+      agyState = AVAILABLE_QUOTA;
       telemetry.observeSuccessfulTurn("agy");
       expect(clearAuthBackoff).toHaveBeenCalledWith("agy");
 
@@ -128,23 +164,15 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
 
-    const unauth: ProviderQuotaObservation = {
-      status: "error",
-      sourceEpoch: "U".repeat(22),
-      code: "unauthorized",
-      retryable: false,
-    };
-    const available: ProviderQuotaObservation = {
-      status: "available",
-      sourceEpoch: "A".repeat(22),
-      freshForSeconds: 300,
-      limits: [],
-    };
     const clearAuthBackoff = vi.fn();
-    const reader = Object.assign(vi.fn(async () => available), { clearAuthBackoff });
-    const { telemetry } = makeTelemetry({ providerQuotaReader: reader, runtimeIds: ["agy"] });
+    const reader = Object.assign(vi.fn(async () => AVAILABLE_QUOTA), { clearAuthBackoff });
+    const { telemetry } = makeTelemetry({
+      providerQuotaReader: reader,
+      runtimeIds: ["agy"],
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }),
+    });
 
-    telemetry.handleProviderQuota({ agentId: "bot_1", backendId: "agy", quota: unauth });
+    telemetry.handleProviderQuota({ agentId: "bot_1", backendId: "agy", quota: UNAUTH_QUOTA });
     telemetry.refreshMachineQuota("agy");
     await vi.advanceTimersByTimeAsync(0);
     expect(reader).not.toHaveBeenCalled();
@@ -156,7 +184,7 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     expect(reader).not.toHaveBeenCalled();
 
     // A healthy live-session observation clears the pause and reader backoff.
-    telemetry.handleProviderQuota({ agentId: "bot_1", backendId: "agy", quota: available });
+    telemetry.handleProviderQuota({ agentId: "bot_1", backendId: "agy", quota: AVAILABLE_QUOTA });
     expect(clearAuthBackoff).toHaveBeenCalledWith("agy");
     telemetry.refreshMachineQuota("agy");
     await vi.advanceTimersByTimeAsync(0);
@@ -168,26 +196,18 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
 
     let resolveInFlight!: (value: ProviderQuotaObservation | null) => void;
-    const unauth: ProviderQuotaObservation = {
-      status: "error",
-      sourceEpoch: "U".repeat(22),
-      code: "unauthorized",
-      retryable: false,
-    };
-    const available: ProviderQuotaObservation = {
-      status: "available",
-      sourceEpoch: "A".repeat(22),
-      freshForSeconds: 300,
-      limits: [],
-    };
     const reader = vi.fn()
       .mockReturnValueOnce(new Promise<ProviderQuotaObservation | null>((resolve) => { resolveInFlight = resolve; }))
-      .mockResolvedValueOnce(available);
-    const { telemetry } = makeTelemetry({ providerQuotaReader: reader, runtimeIds: ["agy"] });
+      .mockResolvedValueOnce(AVAILABLE_QUOTA);
+    const { telemetry } = makeTelemetry({
+      providerQuotaReader: reader,
+      runtimeIds: ["agy"],
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }),
+    });
 
     telemetry.refreshMachineQuota("agy");
     telemetry.observeSuccessfulTurn("agy");
-    resolveInFlight(unauth);
+    resolveInFlight(UNAUTH_QUOTA);
     await vi.advanceTimersByTimeAsync(0);
 
     // Must not stay paused because the successful turn happened after the probe started.
@@ -199,30 +219,14 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
 
 describe("daemon-telemetry Work Threads daily usage", () => {
   it("keeps Work Threads usage separate from Bots, skips unchanged/idle frames, piggybacks onto agent_activity, and resyncs on reconnect", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-wt-telemetry-"));
-    dirs.push(dir);
     const reportMachineTelemetry = vi.fn(() => true);
     const reportAgentActivity = vi.fn(async () => {});
-    const telemetry = createDaemonTelemetry({
-      opts: {
-        providerQuotaReader: async () => null,
-        runtimeReport: [{ id: "claude", status: "healthy" as const }],
-      },
-      workingDirectoryBase: dir,
-      log: createLogger({ header: "test-wt-telemetry" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentBackendId: () => "claude",
-        agentCurrentModel: () => "claude-opus-4-6",
-        modelReportFor: () => undefined,
-        agentActivity: () => "idle",
-      } as never),
-      getChannel: () => ({
-        status: "open",
-        reportMachineTelemetry,
-        reportAgentActivity,
-      } as never),
-      getRouter: () => ({ buildReady: () => ({ type: "ready" }) } as never),
+    const { telemetry } = makeTelemetry({
+      runtimeIds: ["claude"],
+      header: "test-wt-telemetry",
+      getManager: () => makeClaudeManager(),
+      getChannel: () => ({ status: "open", reportMachineTelemetry, reportAgentActivity }),
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }),
     });
 
     // Empty usage -> reportWorkThreadUsage is a no-op (zero frames when idle)
@@ -288,8 +292,6 @@ describe("daemon-telemetry Work Threads daily usage", () => {
   });
 
   it("P2-3: workThreadUsageSyncGen prevents an in-flight flush from swallowing a concurrent reconnect or newly recorded usage", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-wt-race-"));
-    dirs.push(dir);
     let releaseActivitySend!: () => void;
     let notifyActivityStarted!: () => void;
     const waitForActivityStart = new Promise<void>((resolve) => { notifyActivityStarted = resolve; });
@@ -299,26 +301,12 @@ describe("daemon-telemetry Work Threads daily usage", () => {
       await new Promise<void>((resolve) => { releaseActivitySend = resolve; });
     });
 
-    const telemetry = createDaemonTelemetry({
-      opts: {
-        providerQuotaReader: async () => null,
-        runtimeReport: [{ id: "claude", status: "healthy" as const }],
-      },
-      workingDirectoryBase: dir,
-      log: createLogger({ header: "test-wt-race" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentBackendId: () => "claude",
-        agentCurrentModel: () => "claude-opus-4-6",
-        modelReportFor: () => undefined,
-        agentActivity: () => "idle",
-      } as never),
-      getChannel: () => ({
-        status: "open",
-        reportMachineTelemetry,
-        reportAgentActivity,
-      } as never),
-      getRouter: () => ({ buildReady: () => ({ type: "ready" }) } as never),
+    const { telemetry } = makeTelemetry({
+      runtimeIds: ["claude"],
+      header: "test-wt-race",
+      getManager: () => makeClaudeManager(),
+      getChannel: () => ({ status: "open", reportMachineTelemetry, reportAgentActivity }),
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }),
     });
 
     // Seed initial Work Thread usage while active, then start an idle bot activity piggyback that hangs in-flight
@@ -390,38 +378,29 @@ function makeUsageSyncHarness(options?: {
   hasWorkingClones?: boolean;
   reportAgentActivityImpl?: (payload: HostAgentActivity) => Promise<void>;
 }) {
-  const root = options?.root ?? (() => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-sync-"));
-    dirs.push(dir);
-    return dir;
-  })();
+  const root = options?.root ?? makeTempDir("alook-daemon-telemetry-sync-");
   let parentState: HostAgentActivity["state"] | null = options?.initialParentState === undefined
     ? "idle"
     : options.initialParentState;
   const hasWorkingClones = options?.hasWorkingClones ?? false;
   const sent: HostAgentActivity[] = [];
 
-  const telemetry = createDaemonTelemetry({
-    opts: {
-      runtimeReport: [],
-      providerQuotaReader: async () => null,
-    },
+  const { telemetry } = makeTelemetry({
     workingDirectoryBase: root,
-    log: createLogger({ header: "test-telemetry-sync" }),
-    isStopping: () => false,
+    header: "test-telemetry-sync",
     getManager: () => ({
       agentActivity: (agentId: string) => (agentId === "bot-1" ? parentState : null),
       agentBackendId: (agentId: string) => (agentId === "bot-1" ? "codex-cli" : null),
       agentCurrentModel: (agentId: string) => (agentId === "bot-1" ? "gpt-5.4" : null),
       modelReportFor: () => undefined,
       liveAgentActivities: () => (parentState ? [{ agentId: "bot-1", state: parentState }] : []),
-    } as never),
+    }),
     getLocalClones: () => ({
       hasWorkingClones: (agentId: string) => agentId === "bot-1" && hasWorkingClones,
       workingCloneAgentIds: () => (hasWorkingClones ? ["bot-1"] : []),
       activeBackendId: () => null,
       activeModel: () => null,
-    } as never),
+    }),
     getChannel: () => ({
       reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
         if (options?.reportAgentActivityImpl) {
@@ -429,8 +408,7 @@ function makeUsageSyncHarness(options?: {
         }
         sent.push(payload);
       }),
-    } as never),
-    getRouter: () => null,
+    }),
   });
 
   return {
@@ -568,8 +546,6 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
   });
 
   it("includes sorted clone snapshots on activity reports, resyncs, and clears with empty array when last clone is removed", async () => {
-    const root = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-clones-"));
-    dirs.push(root);
     let snapshots: NonNullable<HostAgentActivity["clones"]> = [
       {
         handle: "Bot#0001#2001",
@@ -589,18 +565,16 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       },
     ];
     const sent: HostAgentActivity[] = [];
-    const telemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
-      workingDirectoryBase: root,
-      log: createLogger({ header: "test-telemetry-clones" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentActivity: () => "idle",
-        agentBackendId: () => "codex-cli",
-        agentCurrentModel: () => "gpt-5.4",
-        modelReportFor: () => undefined,
-        liveAgentActivities: () => [],
-      } as never),
+    const codexManager = {
+      agentActivity: () => "idle",
+      agentBackendId: () => "codex-cli",
+      agentCurrentModel: () => "gpt-5.4",
+      modelReportFor: () => undefined,
+      liveAgentActivities: () => [],
+    };
+    const { telemetry } = makeTelemetry({
+      header: "test-telemetry-clones",
+      getManager: () => codexManager,
       getLocalClones: () => ({
         hasWorkingClones: (id: string) => id === "bot-1" && snapshots.some((c) => c.status === "working"),
         workingCloneAgentIds: () => (snapshots.some((c) => c.status === "working") ? ["bot-1"] : []),
@@ -608,13 +582,12 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
-      } as never),
+      }),
       getChannel: () => ({
         reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
           sent.push(payload);
         }),
-      } as never),
-      getRouter: () => null,
+      }),
     });
 
     telemetry.reportClonesSnapshot("bot-1");
@@ -648,20 +621,9 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     expect(sent.at(-1)?.clones).toBeUndefined();
 
     // Freshly restarted daemon with 0 clones MUST emit explicit `clones: []` on resyncActivities()
-    const restartedRoot = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-restart-"));
-    dirs.push(restartedRoot);
-    const restartedTelemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
-      workingDirectoryBase: restartedRoot,
-      log: createLogger({ header: "test-telemetry-restart" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentActivity: () => "idle",
-        agentBackendId: () => "codex-cli",
-        agentCurrentModel: () => "gpt-5.4",
-        modelReportFor: () => undefined,
-        liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
-      } as never),
+    const { telemetry: restartedTelemetry } = makeTelemetry({
+      header: "test-telemetry-restart",
+      getManager: () => ({ ...codexManager, liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }] }),
       getLocalClones: () => ({
         hasWorkingClones: () => false,
         workingCloneAgentIds: () => [],
@@ -669,9 +631,8 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         listCloneSnapshots: () => [],
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
-      } as never),
+      }),
       getChannel: () => null,
-      getRouter: () => null,
     });
     const restartedResync = await restartedTelemetry.resyncActivities();
     expect(restartedResync).toContainEqual(expect.objectContaining({
@@ -682,26 +643,16 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
   });
 
   it("never contaminates cross-backend token usage with parent model and preserves supported cross-backend totals when parent backend token usage is unavailable", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-xbackend-"));
-    dirs.push(dir);
     const sent: HostAgentActivity[] = [];
-    const telemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
-      workingDirectoryBase: dir,
-      log: createLogger({ header: "test-telemetry-xbackend" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentActivity: () => "idle",
-        agentBackendId: () => "claude",
-        agentCurrentModel: () => "claude-opus-4-6",
-        modelReportFor: () => undefined,
+    const { telemetry } = makeTelemetry({
+      header: "test-telemetry-xbackend",
+      getManager: () => makeClaudeManager({
         liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
-      } as never),
+      }),
       getChannel: () => ({
         status: "open",
         reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
-      } as never),
-      getRouter: () => null,
+      }),
     });
 
     // Cross-backend clone usage with omitted model MUST NOT fall back to parent's claude-opus-4-6
@@ -761,22 +712,14 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
   });
 
   it("still redacts unavailable host backend when host is hibernated and only a cross-backend clone is active (P1-1)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-hib-unavail-"));
-    dirs.push(dir);
     let hostBackend: BuiltinBackendId | null = "claude";
     const sent: HostAgentActivity[] = [];
-    const telemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
-      workingDirectoryBase: dir,
-      log: createLogger({ header: "test-telemetry-hib-unavail" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentActivity: () => "idle",
+    const { telemetry } = makeTelemetry({
+      header: "test-telemetry-hib-unavail",
+      getManager: () => makeClaudeManager({
         agentBackendId: () => hostBackend,
         agentCurrentModel: () => (hostBackend ? "claude-opus-4-6" : null),
-        modelReportFor: () => undefined,
-        liveAgentActivities: () => [],
-      } as never),
+      }),
       getLocalClones: () => ({
         hasWorkingClones: () => false,
         workingCloneAgentIds: () => [],
@@ -784,12 +727,11 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         listCloneSnapshots: () => [],
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
-      } as never),
+      }),
       getChannel: () => ({
         status: "open",
         reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
-      } as never),
-      getRouter: () => null,
+      }),
     });
 
     telemetry.recordTokenUsage({
@@ -828,21 +770,10 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
   });
 
   it("prevents host default-model contamination from clone activeModel and respects explicit null model on same-backend default clone (P1-2)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-model-iso-"));
-    dirs.push(dir);
     let hostModel: string | null = null;
-    const telemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
-      workingDirectoryBase: dir,
-      log: createLogger({ header: "test-telemetry-model-iso" }),
-      isStopping: () => false,
-      getManager: () => ({
-        agentActivity: () => "idle",
-        agentBackendId: () => "claude",
-        agentCurrentModel: () => hostModel,
-        modelReportFor: () => undefined,
-        liveAgentActivities: () => [],
-      } as never),
+    const { telemetry } = makeTelemetry({
+      header: "test-telemetry-model-iso",
+      getManager: () => makeClaudeManager({ agentCurrentModel: () => hostModel }),
       getLocalClones: () => ({
         hasWorkingClones: () => false,
         workingCloneAgentIds: () => [],
@@ -850,9 +781,8 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         listCloneSnapshots: () => [],
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
-      } as never),
+      }),
       getChannel: () => null,
-      getRouter: () => null,
     });
 
     // Problem A: host on default model (agentCurrentModel === null) with live codex-cli(gpt-5.4) clone
@@ -944,26 +874,17 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const legacyWtBefore = readFileSync(legacyWtFile, "utf8");
 
     const build = (telemetryDir: string, reportMachineTelemetry = vi.fn(() => true)) => {
-      const telemetry = createDaemonTelemetry({
-        opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      const { telemetry } = makeTelemetry({
         workingDirectoryBase: base,
         telemetryDir,
         legacyTelemetryDir: base,
-        log: createLogger({ header: "test-telemetry-migration" }),
-        isStopping: () => false,
-        getManager: () => ({
-          agentActivity: () => "idle",
-          agentBackendId: () => "claude",
-          agentCurrentModel: () => "claude-opus-4-6",
-          modelReportFor: () => undefined,
-          liveAgentActivities: () => [],
-        } as never),
+        header: "test-telemetry-migration",
+        getManager: () => makeClaudeManager(),
         getChannel: () => ({
           status: "open",
           reportMachineTelemetry,
           reportAgentActivity: vi.fn(async () => {}),
-        } as never),
-        getRouter: () => null,
+        }),
       });
       return { telemetry, reportMachineTelemetry };
     };
@@ -1019,8 +940,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
   });
 
   it("activeAgentIds returns only starting/running agents and working clones, omitting idle/stopping resident bots", () => {
-    const dir = mkdtempSync(join(tmpdir(), "daemon-telemetry-active-ids-"));
-    dirs.push(dir);
+    const dir = makeTempDir("daemon-telemetry-active-ids-");
     let manager: { liveAgentActivities: () => Array<{ agentId: string; state: "starting" | "running" | "stopping" | "idle" }> } | null = {
       liveAgentActivities: () => [
         { agentId: "bot-idle-resident", state: "idle" },
@@ -1029,17 +949,12 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
         { agentId: "bot-running", state: "running" },
       ],
     };
-    const telemetry = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+    const { telemetry } = makeTelemetry({
       workingDirectoryBase: dir,
-      log: createLogger({ header: "test-active-ids" }),
-      isStopping: () => false,
-      getManager: () => manager as never,
-      getLocalClones: () => ({
-        workingCloneAgentIds: () => ["bot-running", "bot-clone-only"],
-      } as never),
+      header: "test-active-ids",
+      getManager: () => manager,
+      getLocalClones: () => ({ workingCloneAgentIds: () => ["bot-running", "bot-clone-only"] }),
       getChannel: () => null,
-      getRouter: () => null,
     });
 
     expect(telemetry.activeAgentIds()).toEqual(["bot-starting", "bot-running", "bot-clone-only"]);
@@ -1047,14 +962,10 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     manager = null;
     expect(telemetry.activeAgentIds()).toEqual(["bot-running", "bot-clone-only"]);
 
-    const noClones = createDaemonTelemetry({
-      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+    const { telemetry: noClones } = makeTelemetry({
       workingDirectoryBase: dir,
-      log: createLogger({ header: "test-active-ids-no-clones" }),
-      isStopping: () => false,
-      getManager: () => null,
+      header: "test-active-ids-no-clones",
       getChannel: () => null,
-      getRouter: () => null,
     });
     expect(noClones.activeAgentIds()).toEqual([]);
   });

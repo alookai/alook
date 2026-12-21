@@ -11,8 +11,7 @@ import { ConversationReadTimeoutError } from "@/lib/community/navigation/convers
 import { useDmMessages, useMessages } from "@/hooks/community/use-messages"
 import { installMessageScrollFixture, resize, restoreMessageScrollFixture, scrollFixture, runFrames, bodyTop } from "@/test/message-scroll-fixture"
 import { MessageList } from "./message-list"
-import { captureCommunityLiveSnapshotToken, ingestMessages, publishAccountAttentionSnapshot } from "@/lib/community-db/sync"
-import { resourceBundleFixture } from "@/test/community-resource-fixtures"
+import { ingestMessages } from "@/lib/community-db/sync"
 import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 
 const load = vi.hoisted(() => vi.fn())
@@ -120,7 +119,7 @@ describe("canonical peer arrival while reading a tall final body", () => {
         hasMore: feed.hasMore, historyStartKnown: feed.historyStartKnown, hasMoreNewer: feed.hasMoreNewer,
         isFetching: feed.isFetching, isFetchingOlder: feed.isFetchingOlder, isFetchingNewer: feed.isFetchingNewer,
         onLoadOlder: feed.fetchOlder, onLoadNewer: feed.fetchNewer,
-        newBoundary: feed.newBoundary, latestSeq: feed.latestSeq, onReadNewBoundary: feed.readNewBoundary,
+        newBoundary: feed.newBoundary,
         presentVersion: feed.presentVersion, presentPending: feed.presentPending, presentRequest: feed.presentRequest,
         onJumpToPresent: feed.jumpToPresent, onOpenThread: () => {},
       })
@@ -173,7 +172,7 @@ describe("consecutive live peers preserve the reading body", () => {
     ),
   )
   const cases = [...unchangedCases, ...(["channel", "dm"] as const).flatMap(kind =>
-    (["remove", "add", "replace", "api-read"] as const).map(nonceTransition => ({
+    (["remove", "add", "replace"] as const).map(nonceTransition => ({
       kind, publication: "ws-turn" as const, historyCount: 150, realRows: true, cold: false, nonceTransition,
     })),
   )]
@@ -212,7 +211,7 @@ describe("consecutive live peers preserve the reading body", () => {
         hasMore: feed.hasMore, historyStartKnown: feed.historyStartKnown, hasMoreNewer: feed.hasMoreNewer,
         isFetching: feed.isFetching, isFetchingOlder: feed.isFetchingOlder, isFetchingNewer: feed.isFetchingNewer,
         onLoadOlder: feed.fetchOlder, onLoadNewer: feed.fetchNewer,
-        newBoundary: feed.newBoundary, latestSeq: feed.latestSeq, onReadNewBoundary: feed.readNewBoundary,
+        newBoundary: feed.newBoundary,
         presentVersion: feed.presentVersion, presentPending: feed.presentPending, presentRequest: feed.presentRequest,
         onJumpToPresent: feed.jumpToPresent, onOpenThread: () => {},
       })
@@ -270,35 +269,13 @@ describe("consecutive live peers preserve the reading body", () => {
       expect(root.querySelector('[data-msg-id="live168"]')).toBe(originalBody)
       const peer = { ...tall, id: "peer169", seq: 169,
         clientNonce: "00000000-0000-4000-8000-000000000169", createdAt: "2026-10-01T01:03:53.013Z" }
-      if (nonceTransition === "api-read") {
-        await act(async () => publishAccountAttentionSnapshot(owner.client, {
-          snapshot: {
-            resources: resourceBundleFixture(),
-            scopes: [{ scopeId: "c1", channelId: "c1", serverId: kind === "channel" ? "s1" : null, ordinaryUnread: true,
-              lastUnreadSeq: 170, lastAttentionSeq: null, attentionCount: 0 }],
-            items: [], limit: 100, truncated: false,
-            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-          },
-          proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
-        }))
-        load.mockResolvedValue({ ...packet,
-          messages: [...packet.messages.slice(-48), { ...tall, clientNonce: null }, { ...peer, clientNonce: null }],
-          page: { ...packet.page, latestSeq: 169, hasMoreOlder: true, olderCursor: `${packet.messages.at(-48)!.createdAt}|${packet.messages.at(-48)!.id}` },
-          newBoundary: { afterSeq: 168, target: { id: "peer169", channelId: "c1", authorId: peer.authorId, seq: 169 } },
-          readState: { ...packet.readState, lastReadMessageId: "live168", lastReadSeq: 168, lastReadAt: tall.createdAt }, readStateRevision: 5,
-        })
-      } else if (nonceTransition !== "unchanged") act(() => {
+      if (nonceTransition !== "unchanged") act(() => {
         ingestMessages(owner.registry, "c1", [{ ...tall,
           clientNonce: nonceTransition === "remove" ? null : "00000000-0000-4000-8000-000000000268" }])
       })
       await publish(peer)
       await flushPeerUpdates()
       expect(latest.messages.at(-1)?.id).toBe("peer169")
-      if (nonceTransition === "api-read") {
-        expect(load.mock.calls.some(([url]) => String(url).includes("newAfterSeq=168"))).toBe(true)
-        expect(owner.client.getQueryCache().getAll().flatMap(query => query.state.error ? [String(query.state.error)] : [])).toEqual([])
-        expect(owner.registry.collections.messages.get("live168")?.clientNonce).toBeNull()
-      }
       expect(latest.positionEntry).toBe(entry)
       expect(view.getByTestId("community-message-scroller")).toBe(root)
       expect.soft(root.querySelector('[data-msg-id="live168"]')).toBe(originalBody)

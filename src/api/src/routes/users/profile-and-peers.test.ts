@@ -4,133 +4,82 @@ import type { ApiEnv } from "../../types"
 import {
   createRouteRequester,
   makeApiEnv,
+  makeFakeR2Bucket,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
   makeSignedSessionCookie,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockGetUserSelf = vi.fn()
-const mockUpdateUser = vi.fn()
-const mockSearchUsersByName = vi.fn()
-const mockGetLiveHumanAvatarState = vi.fn()
-const mockPublishHumanAvatar = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotBindingWithOwner = vi.fn()
-const mockGetLiveBotAvatar = vi.fn()
-const mockPublishOwnedBotAvatar = vi.fn()
-const mockGetProfile = vi.fn()
-const mockGetPublicProfileForViewer = vi.fn()
-const mockUpdateProfile = vi.fn()
-const mockUpdateBotProfileAboutMe = vi.fn()
-const mockListMemberServerIds = vi.fn()
-const mockBlock = vi.fn()
-const mockUnblock = vi.fn()
-const mockListChannelRefDirectoryForUser = vi.fn()
-const mockListFolders = vi.fn()
-const mockReadServerRailSnapshot = vi.fn()
-const mockApplyServerRailProjection = vi.fn()
-const mockGetCoMemberUserIds = vi.fn()
-const mockGetFriendUserIds = vi.fn()
-const mockListDmPeerUserIds = vi.fn()
-const mockListGroupDmPeerUserIds = vi.fn()
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+    getUserPublic: vi.fn(),
+    getUserSelf: vi.fn(),
+    updateUser: vi.fn(),
+    searchUsersByName: vi.fn(),
+    getLiveHumanAvatarState: vi.fn(),
+    getLiveUserAvatarState: (...args: unknown[]) => q.user.getLiveHumanAvatarState(...args),
+    publishHumanAvatar: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+    getBotBindingWithOwner: vi.fn(),
+    getLiveBotAvatar: vi.fn(),
+    publishOwnedBotAvatar: vi.fn(),
+  },
+  communityUserProfile: {
+    getProfile: vi.fn(),
+    getPublicProfileForViewer: vi.fn(),
+    updateProfile: vi.fn(),
+    updateBotProfileAboutMe: vi.fn(),
+    getResourceProfiles: vi.fn(async () => []),
+  },
+  communityMember: {
+    listMemberServerIds: vi.fn(),
+    getCoMemberUserIds: vi.fn(),
+  },
+  communityFriendship: {
+    block: vi.fn(),
+    unblock: vi.fn(),
+    getFriendUserIds: vi.fn(),
+  },
+  communityDm: {
+    listDmPeerUserIds: vi.fn(),
+    listGroupDmPeerUserIds: vi.fn(),
+  },
+  communityChannel: {
+    listChannelRefDirectoryForUser: vi.fn(),
+    listReadableMessageChannelsForUser: vi.fn(async () => []),
+    listChannelMembershipsForUserInChannels: vi.fn(async () => []),
+  },
+  communityServer: {
+    listUserServerSummariesByIds: vi.fn(async () => []),
+    listUserServers: vi.fn(async () => []),
+  },
+  communityMessage: {
+    getMessagesByIdsInChannels: vi.fn(async () => []),
+  },
+  communityServerFolder: {
+    listFolders: vi.fn(),
+  },
+  communityServerRail: {
+    readServerRailSnapshot: vi.fn(),
+    applyServerRailProjection: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-        getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args),
-        getUserSelf: (...args: unknown[]) => mockGetUserSelf(...args),
-        updateUser: (...args: unknown[]) => mockUpdateUser(...args),
-        searchUsersByName: (...args: unknown[]) => mockSearchUsersByName(...args),
-        getLiveHumanAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
-        getLiveUserAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
-        publishHumanAvatar: (...args: unknown[]) => mockPublishHumanAvatar(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        getBotBindingWithOwner: (...args: unknown[]) => mockGetBotBindingWithOwner(...args),
-        getLiveBotAvatar: (...args: unknown[]) => mockGetLiveBotAvatar(...args),
-        publishOwnedBotAvatar: (...args: unknown[]) => mockPublishOwnedBotAvatar(...args),
-      },
-      communityUserProfile: {
-        ...actual.queries.communityUserProfile,
-        getProfile: (...args: unknown[]) => mockGetProfile(...args),
-        getPublicProfileForViewer: (...args: unknown[]) => mockGetPublicProfileForViewer(...args),
-        updateProfile: (...args: unknown[]) => mockUpdateProfile(...args),
-        updateBotProfileAboutMe: (...args: unknown[]) => mockUpdateBotProfileAboutMe(...args),
-        getResourceProfiles: vi.fn(async () => []),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        listMemberServerIds: (...args: unknown[]) => mockListMemberServerIds(...args),
-        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        block: (...args: unknown[]) => mockBlock(...args),
-        unblock: (...args: unknown[]) => mockUnblock(...args),
-        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
-        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listChannelRefDirectoryForUser: (...args: unknown[]) =>
-          mockListChannelRefDirectoryForUser(...args),
-        listReadableMessageChannelsForUser: vi.fn(async () => []),
-        listChannelMembershipsForUserInChannels: vi.fn(async () => []),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        listUserServerSummariesByIds: vi.fn(async () => []),
-        listUserServers: vi.fn(async () => []),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessagesByIdsInChannels: vi.fn(async () => []),
-      },
-      communityServerFolder: {
-        ...actual.queries.communityServerFolder,
-        listFolders: (...args: unknown[]) => mockListFolders(...args),
-      },
-      communityServerRail: {
-        ...actual.queries.communityServerRail,
-        readServerRailSnapshot: (...args: unknown[]) => mockReadServerRailSnapshot(...args),
-        applyServerRailProjection: (...args: unknown[]) => mockApplyServerRailProjection(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
@@ -140,50 +89,10 @@ const SECRET = "users-profile-test-secret"
 const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 function makeEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
-  const r2Store = new Map<string, { body: Uint8Array; contentType: string; etag: string }>()
   return makeApiEnv(SECRET, {
     overrides: {
       EMAIL_BUCKET: {} as R2Bucket,
-      COMMUNITY_MEDIA: {
-        put: vi.fn(async (key: string, value: File | ArrayBuffer | Uint8Array, opts?: R2PutOptions) => {
-          const buf =
-            value instanceof Uint8Array
-              ? value
-              : value instanceof ArrayBuffer
-                ? new Uint8Array(value)
-                : new Uint8Array(await value.arrayBuffer())
-          const contentType =
-            opts?.httpMetadata && !(opts.httpMetadata instanceof Headers)
-              ? (opts.httpMetadata.contentType ?? "application/octet-stream")
-              : "application/octet-stream"
-          r2Store.set(key, { body: buf, contentType, etag: '"etag-1"' })
-          return { key, httpEtag: '"etag-1"', size: buf.byteLength } as R2Object
-        }),
-        head: vi.fn(async (key: string) => {
-          const entry = r2Store.get(key)
-          return entry ? ({ key, httpEtag: entry.etag, size: entry.body.byteLength } as R2Object) : null
-        }),
-        get: vi.fn(async (key: string) => {
-          const entry = r2Store.get(key)
-          if (!entry) return null
-          return {
-            key,
-            httpEtag: entry.etag,
-            size: entry.body.byteLength,
-            httpMetadata: { contentType: entry.contentType },
-            body: new ReadableStream({
-              start(controller) {
-                controller.enqueue(entry.body)
-                controller.close()
-              },
-            }),
-            arrayBuffer: async () => entry.body.slice().buffer,
-          } as unknown as R2ObjectBody
-        }),
-        delete: vi.fn(async (key: string | string[]) => {
-          for (const k of Array.isArray(key) ? key : [key]) r2Store.delete(k)
-        }),
-      } as unknown as R2Bucket,
+      COMMUNITY_MEDIA: makeFakeR2Bucket().bucket,
       BUG_REPORTS: {} as R2Bucket,
       TASK_QUEUE: { send: vi.fn() } as unknown as Queue,
       CACHE_KV: {} as KVNamespace,
@@ -203,23 +112,23 @@ function makePngForm(filename: string): FormData {
 describe("community/users profile, avatar, peers, search, rail & directory routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ userId: "u_alice", email: "alice@example.test" }),
     )
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
       makeRunnerKeyAuth({ userId: "u_owner", agentId: "b_1" }),
     )
-    mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockGetCoMemberUserIds.mockResolvedValue([])
-    mockGetFriendUserIds.mockResolvedValue([])
-    mockListDmPeerUserIds.mockResolvedValue([])
-    mockListGroupDmPeerUserIds.mockResolvedValue([])
+    q.user.getUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.communityMember.getCoMemberUserIds.mockResolvedValue([])
+    q.communityFriendship.getFriendUserIds.mockResolvedValue([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValue([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
   })
 
   it("handles GET /users/search for tagged and prefix queries plus length validation", async () => {
     const env = makeEnv()
-    mockSearchUsersByName.mockResolvedValue([
+    q.user.searchUsersByName.mockResolvedValue([
       { id: "u_bob", name: "Bob", image: null, avatarVersion: 2, discriminator: "0042" },
     ])
 
@@ -227,7 +136,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
 
     const taggedRes = await req.human("GET", "/api/community/users/search?q=Bob%230042", { env })
     expect(taggedRes.status).toBe(200)
-    expect(mockSearchUsersByName).toHaveBeenCalledWith(expect.anything(), "Bob", {
+    expect(q.user.searchUsersByName).toHaveBeenCalledWith(expect.anything(), "Bob", {
       excludeUserId: "u_alice",
       discriminator: "0042",
       limit: 20,
@@ -240,8 +149,8 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
     const env = makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher })
 
-    mockGetProfile.mockResolvedValue({ aboutMe: "Hello", bannerColor: "#112233", statusEmoji: null, statusText: null })
-    mockGetUserSelf.mockResolvedValue({ id: "u_alice", name: "Alice", image: null, avatarVersion: 0, discriminator: "1234" })
+    q.communityUserProfile.getProfile.mockResolvedValue({ aboutMe: "Hello", bannerColor: "#112233", statusEmoji: null, statusText: null })
+    q.user.getUserSelf.mockResolvedValue({ id: "u_alice", name: "Alice", image: null, avatarVersion: 0, discriminator: "1234" })
 
     const getRes = await req.human("GET", "/api/community/users/me/profile", { env })
     expect(getRes.status).toBe(200)
@@ -254,7 +163,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       (await req.bot("PATCH", "/api/community/users/me/profile", { bearer: "crk_valid", body: { name: "RenamedBot" }, env })).status,
     ).toBe(403)
 
-    mockGetPublicProfileForViewer.mockResolvedValue({
+    q.communityUserProfile.getPublicProfileForViewer.mockResolvedValue({
       id: "u_alice",
       name: "Alice New",
       discriminator: "1234",
@@ -272,14 +181,14 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       env,
     })
     expect(renameRes.status).toBe(200)
-    expect(mockUpdateUser).toHaveBeenCalledWith(expect.anything(), "u_alice", { name: "Alice New" })
+    expect(q.user.updateUser).toHaveBeenCalledWith(expect.anything(), "u_alice", { name: "Alice New" })
     const setCookies = renameRes.headers.getSetCookie()
     expect(setCookies.some((c) => c.startsWith("__Secure-better-auth.session_data=; Max-Age=0"))).toBe(true)
     expect(setCookies.some((c) => c.startsWith("__Secure-better-auth.session_data.0=; Max-Age=0"))).toBe(true)
 
-    mockGetBotBindingWithOwner.mockResolvedValue({ isActive: true, machineId: "m_1", ownerUserId: "u_owner" })
-    mockGetUserPublic.mockResolvedValue({ id: "u_owner", name: "Owner", discriminator: "0001" })
-    mockGetPublicProfileForViewer.mockResolvedValue({
+    q.communityBot.getBotBindingWithOwner.mockResolvedValue({ isActive: true, machineId: "m_1", ownerUserId: "u_owner" })
+    q.user.getUserPublic.mockResolvedValue({ id: "u_owner", name: "Owner", discriminator: "0001" })
+    q.communityUserProfile.getPublicProfileForViewer.mockResolvedValue({
       id: "b_1",
       name: "Helper",
       discriminator: "9999",
@@ -297,20 +206,20 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       env,
     })
     expect(botPatch.status).toBe(200)
-    expect(mockUpdateBotProfileAboutMe).toHaveBeenCalledWith(expect.anything(), "b_1", "Bot bio")
+    expect(q.communityUserProfile.updateBotProfileAboutMe).toHaveBeenCalledWith(expect.anything(), "b_1", "Bot bio")
     expect(wsFetch).toHaveBeenCalledWith(expect.stringContaining("/community-machine/by-id/m_1/push"), expect.anything())
   })
 
   it("handles POST /users/me/avatar for human and bot plus GET /users/:userId/avatar 307 redirect", async () => {
     const env = makeEnv()
-    mockPublishHumanAvatar.mockImplementation(async (_db, _uid, input: { objectKey: string }) => {
+    q.user.publishHumanAvatar.mockImplementation(async (_db, _uid, input: { objectKey: string }) => {
       const current = {
         id: "u_alice",
         image: "/api/community/users/u_alice/avatar",
         avatarVersion: 3,
         avatarObjectKey: input.objectKey,
       }
-      mockGetLiveHumanAvatarState.mockResolvedValue(current)
+      q.user.getLiveHumanAvatarState.mockResolvedValue(current)
       return {
         previous: { id: "u_alice", image: null, avatarVersion: 2, avatarObjectKey: null },
         current,
@@ -331,9 +240,9 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     expect(staleRedirect.status).toBe(307)
     expect(staleRedirect.headers.get("Location")).toBe("/api/community/users/u_alice/avatar?v=3")
 
-    mockGetBotOwnedBy.mockResolvedValue({ id: "b_1" })
-    mockPublishOwnedBotAvatar.mockImplementation(async (_db, _bid, _oid, input: { objectKey: string }) => {
-      mockGetLiveBotAvatar.mockResolvedValue({
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "b_1" })
+    q.communityBot.publishOwnedBotAvatar.mockImplementation(async (_db, _bid, _oid, input: { objectKey: string }) => {
+      q.communityBot.getLiveBotAvatar.mockResolvedValue({
         id: "b_1",
         image: "/api/community/bots/b_1/avatar",
         avatarVersion: 2,
@@ -357,7 +266,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const wsFetch = vi.fn(async () => Response.json({ ok: true }))
     const env = makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher })
 
-    mockGetPublicProfileForViewer.mockResolvedValue({
+    q.communityUserProfile.getPublicProfileForViewer.mockResolvedValue({
       id: "u_bob",
       name: "Bob",
       discriminator: "0002",
@@ -374,7 +283,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
         runtime: { model: "claude-sonnet" },
       },
     })
-    mockListMemberServerIds.mockResolvedValueOnce(["s1", "s2"]).mockResolvedValueOnce(["s2", "s3"])
+    q.communityMember.listMemberServerIds.mockResolvedValueOnce(["s1", "s2"]).mockResolvedValueOnce(["s2", "s3"])
     const cardRes = await req.human("GET", "/api/community/users/u_bob/profile", { env })
     expect(cardRes.status).toBe(200)
     const cardJson = (await cardRes.json()) as { mutualServers: number; runtime?: unknown }
@@ -383,20 +292,20 @@ describe("community/users profile, avatar, peers, search, rail & directory route
 
     expect((await req.human("POST", "/api/community/users/u_alice/block", { env })).status).toBe(400)
 
-    mockGetUserPublic.mockResolvedValue({ id: "u_bob", name: "Bob", discriminator: "0002" })
-    mockBlock.mockResolvedValue({ row: { id: "f1", status: "blocked" }, removedFriendshipId: "f_old", broadcasts: [] })
+    q.user.getUserPublic.mockResolvedValue({ id: "u_bob", name: "Bob", discriminator: "0002" })
+    q.communityFriendship.block.mockResolvedValue({ row: { id: "f1", status: "blocked" }, removedFriendshipId: "f_old", broadcasts: [] })
     expect((await req.human("POST", "/api/community/users/u_bob/block", { env })).status).toBe(200)
     expect(wsFetch).toHaveBeenCalled()
 
-    mockUnblock.mockResolvedValue({ id: "f1" })
+    q.communityFriendship.unblock.mockResolvedValue({ id: "f1" })
     const unblockRes = await req.human("POST", "/api/community/users/u_bob/unblock", { env })
     expect(unblockRes.status).toBe(200)
     await expect(unblockRes.json()).resolves.toEqual({ ok: true, removed: { id: "f1" } })
 
-    mockListChannelRefDirectoryForUser.mockResolvedValue([])
+    q.communityChannel.listChannelRefDirectoryForUser.mockResolvedValue([])
     expect((await req.human("GET", "/api/community/users/me/channel-directory", { env })).status).toBe(200)
 
-    mockListFolders.mockResolvedValue([])
+    q.communityServerFolder.listFolders.mockResolvedValue([])
     expect((await req.human("GET", "/api/community/users/me/server-folders", { env })).status).toBe(200)
 
     const oversizedRail = await req.human("PATCH", "/api/community/users/me/server-rail", {
@@ -406,19 +315,19 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     })
     expect(oversizedRail.status).toBe(413)
 
-    mockReadServerRailSnapshot.mockResolvedValue({
+    q.communityServerRail.readServerRailSnapshot.mockResolvedValue({
       topOrder: [{ kind: "server", id: "s1" }, { kind: "server", id: "s2" }],
       serverIds: ["s1", "s2"],
       folderIds: [],
       folders: {},
     })
-    mockApplyServerRailProjection.mockResolvedValue(undefined)
+    q.communityServerRail.applyServerRailProjection.mockResolvedValue(undefined)
     const railRes = await req.human("PATCH", "/api/community/users/me/server-rail", {
       body: { commands: [{ kind: "reorder-top-level", entries: [{ kind: "server", id: "s2" }, { kind: "server", id: "s1" }] }] },
       env,
     })
     expect(railRes.status).toBe(200)
-    expect(mockApplyServerRailProjection).toHaveBeenCalledOnce()
+    expect(q.communityServerRail.applyServerRailProjection).toHaveBeenCalledOnce()
     expect(wsFetch).toHaveBeenCalledWith(
       expect.stringContaining("/broadcast"),
       expect.objectContaining({ body: expect.stringContaining(WS_EVENTS.SERVER_RAIL_CHANGED) }),

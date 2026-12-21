@@ -31,64 +31,24 @@ describe("interrupted turn recovery", () => {
   });
 });
 
-interface LegacyCaps {
-  lifecycleKind: "persistent" | "per_turn";
-  supportsStdinNotification: boolean;
-  busyDeliveryMode: "gated" | "direct" | "none";
-}
-const PERSISTENT_GATED: LegacyCaps = {
-  lifecycleKind: "persistent",
-  supportsStdinNotification: true,
-  busyDeliveryMode: "gated",
-};
-/** Matches Pi — NOT Codex, which this plan moves to "gated". */
-const PERSISTENT_DIRECT: LegacyCaps = {
-  lifecycleKind: "persistent",
-  supportsStdinNotification: true,
-  busyDeliveryMode: "direct",
-};
-const PER_TURN: LegacyCaps = {
-  lifecycleKind: "per_turn",
-  supportsStdinNotification: false,
-  busyDeliveryMode: "none",
-};
-
-function register(state: ManagerState, agentId: string, _caps: LegacyCaps): ManagerState {
+function register(state: ManagerState, agentId: string): ManagerState {
   return reduceManager(state, { type: "register", agentId }).state;
 }
 
 const SESSION_INSTANCE = "session-instance-a";
 
-function spawnRoot(state: ManagerState, nowMs: number, turnId = "turn-a"): ManagerState {
-  let next = reduceManager(state, {
-    type: "attach_session",
-    agentId: "a",
-    sessionInstanceId: SESSION_INSTANCE,
-    nowMs,
-  }).state;
-  next = reduceManager(next, {
-    type: "turn_started",
-    agentId: "a",
-    sessionInstanceId: SESSION_INSTANCE,
-    turnId,
-    commandIds: [],
-    nowMs,
-  }).state;
-  return reduceManager(next, { type: "spawned", agentId: "a", nowMs }).state;
-}
-
-function spawnRootWithSilence(
+function spawnRoot(
   state: ManagerState,
   nowMs: number,
-  turnSilence: TurnSilencePolicy,
   turnId = "turn-a",
+  turnSilence?: TurnSilencePolicy,
 ): ManagerState {
   let next = reduceManager(state, {
     type: "attach_session",
     agentId: "a",
     sessionInstanceId: SESSION_INSTANCE,
     nowMs,
-    turnSilence,
+    ...(turnSilence ? { turnSilence } : {}),
   }).state;
   next = reduceManager(next, {
     type: "turn_started",
@@ -99,6 +59,40 @@ function spawnRootWithSilence(
     nowMs,
   }).state;
   return reduceManager(next, { type: "spawned", agentId: "a", nowMs }).state;
+}
+
+function bootRunningAgent(opts: {
+  state?: ManagerState;
+  wakeAt?: number;
+  spawnAt?: number;
+  turnId?: string;
+  message?: { id?: string; text: string };
+  sessionId?: string;
+  turnSilence?: TurnSilencePolicy;
+  completeAt?: number;
+} = {}): ManagerState {
+  const wakeAt = opts.wakeAt ?? 0;
+  const spawnAt = opts.spawnAt ?? wakeAt;
+  const turnId = opts.turnId ?? "turn-a";
+  let next = register(opts.state ?? createInitialManagerState(), "a");
+  next = reduceManager(next, {
+    type: "wake",
+    agentId: "a",
+    message: opts.message ?? { text: "m1" },
+    nowMs: wakeAt,
+  }).state;
+  next = spawnRoot(next, spawnAt, turnId, opts.turnSilence);
+  if (opts.sessionId) {
+    next = reduceManager(next, {
+      type: "backend_session",
+      agentId: "a",
+      sessionId: opts.sessionId,
+    }).state;
+  }
+  if (opts.completeAt !== undefined) {
+    next = completeRoot(next, turnId, opts.completeAt).state;
+  }
+  return next;
 }
 
 function completeRoot(state: ManagerState, turnId: string, nowMs: number) {
@@ -151,7 +145,7 @@ describe("reduceManager — single-flight spawn", () => {
   });
 
   it("ignores a stale session close", () => {
-    let state = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    let state = register(createInitialManagerState(), "a");
     state = spawnRoot(state, 1);
     const result = reduceManager(state, {
       type: "session_closed",
@@ -163,8 +157,7 @@ describe("reduceManager — single-flight spawn", () => {
   });
 
   it("first wake from idle spawns; second wake while starting does NOT spawn again", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
+    const s = register(createInitialManagerState(), "a");
 
     const r1 = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 });
     expect(r1.effects).toEqual([{ type: "spawn", agentId: "a", messages: [{ text: "m1" }], resumeSessionId: null }]);
@@ -186,10 +179,7 @@ describe("reduceManager — single-flight spawn", () => {
 
 describe("reduceManager — steering a running persistent agent", () => {
   it("direct (Pi profile): wake while running+turnActive still steers as busy immediately — regression guard, gating must not affect non-gated drivers", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2); // running, turnActive
+    const s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 }); // running, turnActive
 
     const r = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m2" }, nowMs: 3 });
     expect(r.effects).toEqual([{ type: "send", agentId: "a", message: { text: "m2" }, mode: "busy" }]);
@@ -198,22 +188,14 @@ describe("reduceManager — steering a running persistent agent", () => {
   });
 
   it("gated: wake while running but turnActive=false steers as idle immediately — unchanged from today", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
-    s = completeRoot(s, "turn-a", 3).state; // running, turnActive=false, idle
+    const s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, completeAt: 3 }); // running, turnActive=false, idle
 
     const r = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m2" }, nowMs: 4 });
     expect(r.effects).toEqual([{ type: "send", agentId: "a", message: { text: "m2" }, mode: "idle" }]);
   });
 
   it("re-waking a hibernating-but-alive persistent agent (running, turnActive=false) sets turnActive=true on commit — mirrors onTurnEnd's redeliver branch", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
-    s = completeRoot(s, "turn-a", 3).state; // running, turnActive=false, idle
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, completeAt: 3 }); // running, turnActive=false, idle
 
     expect(s.agents.a.turnActive).toBe(false);
     const r = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m2" }, nowMs: 4 });
@@ -223,11 +205,7 @@ describe("reduceManager — steering a running persistent agent", () => {
   });
 
   it("restores an idle delivery to the inbox when the session rejects admission", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "one", text: "first" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
-    s = completeRoot(s, "turn-a", 3).state;
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, completeAt: 3, message: { id: "one", text: "first" } });
     s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "two", text: "retry me" }, nowMs: 4 }).state;
     s = startAdmission(s, "two", 4);
     expect(s.agents.a).toMatchObject({ turnActive: true, inbox: [] });
@@ -262,9 +240,7 @@ describe("reduceManager — steering a running persistent agent", () => {
 
 describe("reduceManager — turn_end behavior", () => {
   it("retains a failed admission through a stopping terminal and the replacement spawn", () => {
-    let s = register(createInitialManagerState(50), "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "first", text: "first" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    let s = bootRunningAgent({ state: createInitialManagerState(50), message: { id: "first", text: "first" } });
     const message = {
       id: "retry", seq: 2, text: "retry",
       preparedInput: { id: "retry", kind: "user" as const, text: "[original time] retry\n\nfooter", sequence: 2 },
@@ -295,9 +271,7 @@ describe("reduceManager — turn_end behavior", () => {
 
   it("does not drain a matching terminal during reset or initial startup", () => {
     for (const status of ["starting", "running"] as const) {
-      let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
-      s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "first", text: "first" }, nowMs: 0 }).state;
-      s = spawnRoot(s, 0);
+      let s = bootRunningAgent({ message: { id: "first", text: "first" } });
       const message = { id: "next", text: "next" };
       s = { ...s, agents: { ...s.agents, a: { ...s.agents.a, status, resetting: status === "running", inbox: [message] } } };
       const ended = completeRoot(s, "turn-a", 1);
@@ -308,7 +282,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("lets a current reset replacement start and drain the common FIFO once", () => {
-    let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    let s = register(createInitialManagerState(), "a");
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 0 }).state;
     s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "first", text: "reset" }, nowMs: 1 }).state;
     const messages = [{ id: "second", text: "second" }, { id: "third", text: "third" }];
@@ -331,9 +305,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("does not revive a stopping owner from a late start receipt", () => {
-    let s = register(createInitialManagerState(50), "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "first", text: "first" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    let s = bootRunningAgent({ state: createInitialManagerState(50), message: { id: "first", text: "first" } });
     s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
     s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "next", text: "next" }, nowMs: 101 }).state;
     const late = reduceManager(s, { type: "spawned", agentId: "a", nowMs: 102 });
@@ -343,7 +315,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("preserves a deferred batch's FIFO and deduplicates existing IDs", () => {
-    let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    let s = register(createInitialManagerState(), "a");
     const later = { id: "later", text: "later" };
     s = reduceManager(s, { type: "queue_delivery", agentId: "a", messages: [later] }).state;
     const older = [{ id: "one", text: "one" }, { id: "two", text: "two" }];
@@ -353,7 +325,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("restores a failed batch in order while retaining the already requeued prepared input", () => {
-    let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    let s = register(createInitialManagerState(), "a");
     const raw = { id: "failed", seq: 2, text: "raw" };
     const prepared = { ...raw, preparedInput: { id: "failed", kind: "user" as const, text: "original decorated input", sequence: 2 } };
     const tail = { id: "tail", text: "tail" };
@@ -366,10 +338,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("persistent with queued messages delivers them as a fresh idle turn", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
     // queue while running but pretend not steered: directly push via wake after turn?
     // Simulate a message arriving then the turn ending with it still queued:
     s = { ...s, agents: { ...s.agents, a: { ...s.agents.a, inbox: [{ text: "queued" }] } } };
@@ -380,10 +349,7 @@ describe("reduceManager — turn_end behavior", () => {
   });
 
   it("persistent with empty inbox goes idle and starts the idle clock", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    const s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
 
     const r = completeRoot(s, "turn-a", 5);
     expect(r.effects).toEqual([]);
@@ -394,11 +360,12 @@ describe("reduceManager — turn_end behavior", () => {
 
 describe("reduceManager — tick: stall + idle hibernation", () => {
   it("allows one same-session stall recovery, then forgets that backend session on a repeat stall", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "m1", text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "turn-1");
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-poison" }).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100),
+      message: { id: "m1", text: "m1" },
+      turnId: "turn-1",
+      sessionId: "sess-poison",
+    });
 
     const firstStall = reduceManager(s, { type: "tick", nowMs: 100 });
     expect(firstStall.effects).toEqual([{
@@ -471,11 +438,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("resets the stall breaker after a clean completion or a different backend session", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "turn-1");
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
+    let s = bootRunningAgent({ state: createInitialManagerState(100), turnId: "turn-1", sessionId: "sess-1" });
     s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
     expect(s.agents.a.stalledSessionId).toBe("sess-1");
 
@@ -501,11 +464,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("rolls back attempt/fence transitions and keeps a failed clear fail-closed", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "turn-1");
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-poison" }).state;
+    let s = bootRunningAgent({ state: createInitialManagerState(100), turnId: "turn-1", sessionId: "sess-poison" });
 
     const first = reduceManager(s, { type: "tick", nowMs: 100 }).state;
     s = reduceManager(first, {
@@ -549,10 +508,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("terminates a stalled per-turn agent past the stale threshold", () => {
-    let s = createInitialManagerState(100); // staleThresholdMs = 100
-    s = register(s, "a", PER_TURN);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0); // lastProgressAt=0, turnActive
+    const s = bootRunningAgent({ state: createInitialManagerState(100) }); // staleThresholdMs = 100, lastProgressAt=0, turnActive
 
     const r = reduceManager(s, { type: "tick", nowMs: 200 });
     expect(r.effects).toEqual([{ type: "terminate_stalled", agentId: "a" }]);
@@ -560,10 +516,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("does NOT stall before the threshold", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PER_TURN);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    const s = bootRunningAgent({ state: createInitialManagerState(100) });
     expect(reduceManager(s, { type: "tick", nowMs: 50 }).effects).toEqual([]);
   });
 
@@ -575,10 +528,12 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
       maxRecoveryExtensions: 1,
       normalBudgetMs: 360_000,
     };
-    let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "reason" }, nowMs: 0 }).state;
-    s = spawnRootWithSilence(s, 0, silence, "reasoning-turn");
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-reasoning" }).state;
+    let s = bootRunningAgent({
+      message: { text: "reason" },
+      turnId: "reasoning-turn",
+      turnSilence: silence,
+      sessionId: "sess-reasoning",
+    });
 
     expect(reduceManager(s, { type: "tick", nowMs: 112_000 }).effects).toEqual([]);
     s = reduceManager(s, {
@@ -619,9 +574,11 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
       maxRecoveryExtensions: 1,
       normalBudgetMs: 120,
     };
-    let s = register(createInitialManagerState(), "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "retry" }, nowMs: 0 }).state;
-    s = spawnRootWithSilence(s, 0, silence, "retry-turn");
+    let s = bootRunningAgent({
+      message: { text: "retry" },
+      turnId: "retry-turn",
+      turnSilence: silence,
+    });
 
     const recovery = (state: ManagerState, nowMs: number): ManagerState => reduceManager(state, {
       type: "runtime_signal",
@@ -653,10 +610,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("fences tool blockers to the current root, clears them on reset, and restores a full stale window", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "root" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "root-turn");
+    let s = bootRunningAgent({ state: createInitialManagerState(100), message: { text: "root" }, turnId: "root-turn" });
     s = reduceManager(s, {
       type: "turn_tool_started",
       agentId: "a",
@@ -707,15 +661,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
     }).state;
     expect(s).toBe(resetting);
 
-    let finished = createInitialManagerState(100);
-    finished = register(finished, "a", PERSISTENT_GATED);
-    finished = reduceManager(finished, {
-      type: "wake",
-      agentId: "a",
-      message: { text: "root" },
-      nowMs: 0,
-    }).state;
-    finished = spawnRoot(finished, 0, "root-turn");
+    let finished = bootRunningAgent({ state: createInitialManagerState(100), message: { text: "root" }, turnId: "root-turn" });
     finished = reduceManager(finished, {
       type: "turn_tool_started",
       agentId: "a",
@@ -744,10 +690,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("settles identified tool blockers exactly once across duplicate and late lifecycle events", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "root" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "root-turn");
+    let s = bootRunningAgent({ state: createInitialManagerState(100), message: { text: "root" }, turnId: "root-turn" });
     const lifecycle = (
       state: ManagerState,
       type: "turn_tool_started" | "turn_tool_finished",
@@ -802,11 +745,12 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("reopens a completed root for a late identified tool start", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "root" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "root-turn");
-    s = completeRoot(s, "root-turn", 10).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100),
+      message: { text: "root" },
+      turnId: "root-turn",
+      completeAt: 10,
+    });
 
     s = reduceManager(s, {
       type: "turn_tool_started",
@@ -830,12 +774,11 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("stops a persistent agent that sat idle past the idle timeout (sessionId preserved)", () => {
-    let s = createInitialManagerState(100_000, 100); // idleTimeoutMs = 100
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
-    s = completeRoot(s, "turn-a", 0).state; // idleSince=0
+    const s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 100),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
 
     const r = reduceManager(s, { type: "tick", nowMs: 200 });
     expect(r.effects).toEqual([{ type: "stop", agentId: "a", reason: "idle_timeout" }]);
@@ -843,12 +786,11 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("keeps the idle clock across hibernation and requests memory maintenance without resetting", () => {
-    let s = createInitialManagerState(100_000, 100, 100_000, 100_000, 1_000);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
-    s = completeRoot(s, "turn-a", 0).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 100, 100_000, 100_000, 1_000),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
 
     const hibernating = reduceManager(s, { type: "tick", nowMs: 100 });
     expect(hibernating.effects).toEqual([{ type: "stop", agentId: "a", reason: "idle_timeout" }]);
@@ -873,12 +815,11 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("cancels the idle reset clock when a new message wakes a hibernated agent", () => {
-    let s = createInitialManagerState(100_000, 100, 100_000, 100_000, 1_000);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
-    s = completeRoot(s, "turn-a", 0).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 100, 100_000, 100_000, 1_000),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
     s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
     s = reduceManager(s, {
       type: "session_closed",
@@ -904,12 +845,11 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("requests maintenance for a quiescent session and suppresses adjacent ticks", () => {
-    let s = createInitialManagerState(100_000, 0, 100_000, 100_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
-    s = completeRoot(s, "turn-a", 0).state;
+    const s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 0, 100_000, 100_000, 100),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
     const due = reduceManager(s, { type: "tick", nowMs: 100 });
     expect(due.effects).toEqual([{ type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" }]);
     expect(due.state.agents.a).toMatchObject({ status: "running", sessionId: "sess-1", resetting: false });
@@ -917,10 +857,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("root progress after a stale turn_end restores active work and cancels idle hibernation", () => {
-    let s = createInitialManagerState(10_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    let s = bootRunningAgent({ state: createInitialManagerState(10_000, 100) });
 
     // Models the pre-fix ownership corruption: a child completion was mistaken
     // for the root terminal, but the parent keeps emitting real tool/content
@@ -940,10 +877,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("rejects stale/child turn terminals and activity outside the canonical execution lease", () => {
-    let s = createInitialManagerState(10_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "root-turn");
+    let s = bootRunningAgent({ state: createInitialManagerState(10_000, 100), turnId: "root-turn" });
 
     const beforeChildTerminal = s;
     s = completeRoot(s, "child-turn", 10).state;
@@ -959,11 +893,12 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("does not let a duplicate previous terminal end a newly delivered turn before its identity is established", () => {
-    let s = createInitialManagerState(10_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "first" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0, "turn-1");
-    s = completeRoot(s, "turn-1", 2).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(10_000, 100),
+      message: { text: "first" },
+      turnId: "turn-1",
+      completeAt: 2,
+    });
     s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "second" }, nowMs: 3 }).state;
     s = startAdmission(s, "second", 3);
     expect(s.agents.a).toMatchObject({ turnActive: true, turnId: "turn-1", lastDeliverAt: 3 });
@@ -983,11 +918,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
   });
 
   it("idle timeout of 0 disables hibernation", () => {
-    let s = createInitialManagerState(100_000, 0);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = completeRoot(s, "turn-a", 0).state;
+    const s = bootRunningAgent({ state: createInitialManagerState(100_000, 0), completeAt: 0 });
     expect(reduceManager(s, { type: "tick", nowMs: 10_000 }).effects).toEqual([]);
   });
 });
@@ -1001,13 +932,11 @@ describe("reduceManager — admission timeout", () => {
   // Build the exact orphan tuple: running, turnActive (from the drain-send),
   // inbox empty (drained), lastDeliverAt > lastProgressAt, past the threshold.
   function toDeafOrphan(staleMs = 100) {
-    let s = createInitialManagerState(staleMs);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
-    // Turn ends → turnActive false, idleSince armed, lastProgressAt=10.
-    s = completeRoot(s, "turn-a", 10).state;
+    let s = bootRunningAgent({
+      state: createInitialManagerState(staleMs),
+      sessionId: "sess-1",
+      completeAt: 10,
+    });
     // A later wake on the now-idle turn drain-sends into the (about-to-go-deaf)
     // process: stamps lastDeliverAt=20, re-arms turnActive, drains the inbox.
     s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "m2", text: "m2" }, nowMs: 20 }).state;
@@ -1053,10 +982,7 @@ describe("reduceManager — admission timeout", () => {
   });
 
   it("does NOT flag a fresh agent that never had a delivery (lastDeliverAt null)", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    let s = bootRunningAgent({ state: createInitialManagerState(100) });
     expect(s.agents.a.lastDeliverAt).toBeNull();
     s = completeRoot(s, "turn-a", 1).state;
     expect(reduceManager(s, { type: "tick", nowMs: 200 }).effects).toEqual([]);
@@ -1083,10 +1009,7 @@ describe("reduceManager — tick: reset-stuck reconcile (batch D)", () => {
   // per batch C) → no `spawned` ever arrives. resettingSince is the begin_reset
   // stamp; the respawn is still inside the same never-closed window.
   function toResetStuckOrphan(resetStuckMs = 100) {
-    let s = createInitialManagerState(100_000, 100_000, resetStuckMs);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0); // running
+    let s = bootRunningAgent({ state: createInitialManagerState(100_000, 100_000, resetStuckMs) }); // running
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 10 }).state; // resetting, resettingSince=10
     s = reduceManager(s, { type: "rewake_after_reset", agentId: "a", message: { text: "rewake" } }).state;
     s = reduceManager(s, { type: "exit", agentId: "a" }).state; // onExit → respawn, status=starting, resetting stays
@@ -1149,10 +1072,7 @@ describe("reduceManager — tick: reset-stuck reconcile (batch D)", () => {
   });
 
   it("does NOT escalate a normal (converged) agent with resetting false", () => {
-    let s = createInitialManagerState(100_000, 100_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0); // running, resetting=false
+    const s = bootRunningAgent({ state: createInitialManagerState(100_000, 100_000, 100) }); // running, resetting=false
     expect(reduceManager(s, { type: "tick", nowMs: 10_000 }).effects).toEqual([]);
   });
 });
@@ -1168,22 +1088,19 @@ describe("reduceManager — tick: stopping-stuck escalation (batch L3)", () => {
   // exactly the wedge. staleThreshold huge so nothing else fires; idleTimeout
   // small to enter stopping; stoppingStuck = the arg under test (4th).
   function toStoppingStuck(stoppingStuckMs = 100) {
-    let s = createInitialManagerState(1_000_000, 50, 1_000_000, stoppingStuckMs);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = completeRoot(s, "turn-a", 0).state; // idleSince=0
+    const s = bootRunningAgent({
+      state: createInitialManagerState(1_000_000, 50, 1_000_000, stoppingStuckMs),
+      completeAt: 0,
+    });
     // Idle-timeout tick (past idleTimeout=50) → status=stopping, stoppingSince stamped.
-    s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
-    return s;
+    return reduceManager(s, { type: "tick", nowMs: 100 }).state;
   }
 
   it("stamps stoppingSince and issues stop when entering stopping", () => {
-    let s = createInitialManagerState(1_000_000, 50, 1_000_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = completeRoot(s, "turn-a", 0).state;
+    const s = bootRunningAgent({
+      state: createInitialManagerState(1_000_000, 50, 1_000_000, 100),
+      completeAt: 0,
+    });
     const r = reduceManager(s, { type: "tick", nowMs: 100 });
     expect(r.effects).toEqual([{ type: "stop", agentId: "a", reason: "idle_timeout" }]);
     expect(r.state.agents.a.status).toBe("stopping");
@@ -1240,10 +1157,7 @@ describe("reduceManager — tick: stopping-stuck escalation (batch L3)", () => {
   });
 
   it("does NOT force_exit a healthy running agent (stoppingSince null)", () => {
-    let s = createInitialManagerState(1_000_000, 1_000_000, 1_000_000, 100);
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
+    const s = bootRunningAgent({ state: createInitialManagerState(1_000_000, 1_000_000, 1_000_000, 100) });
     expect(s.agents.a.stoppingSince).toBeNull();
     expect(reduceManager(s, { type: "tick", nowMs: 10_000 }).effects).toEqual([]);
   });
@@ -1251,11 +1165,7 @@ describe("reduceManager — tick: stopping-stuck escalation (batch L3)", () => {
 
 describe("reduceManager — reset_session", () => {
   it("nulls sessionId on a known agent without changing status/turnActive", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 0);
-    s = reduceManager(s, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
+    const s = bootRunningAgent({ sessionId: "sess-1" });
     expect(s.agents.a.sessionId).toBe("sess-1");
     const prevStatus = s.agents.a.status;
     const prevTurnActive = s.agents.a.turnActive;
@@ -1277,8 +1187,7 @@ describe("reduceManager — reset_session", () => {
 
 describe("reduceManager — begin_reset / rewake_after_reset", () => {
   it("begin_reset sets resetting=true, stamps resettingSince, and emits no effects", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
+    const s = register(createInitialManagerState(), "a");
     const r = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 42 });
     expect(r.effects).toEqual([]);
     expect(r.state.agents.a.resetting).toBe(true);
@@ -1287,8 +1196,7 @@ describe("reduceManager — begin_reset / rewake_after_reset", () => {
   });
 
   it("rewake_after_reset appends to inbox and emits no effects", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
+    const s = register(createInitialManagerState(), "a");
     const r = reduceManager(s, { type: "rewake_after_reset", agentId: "a", message: { text: "rewake" } });
     expect(r.effects).toEqual([]);
     expect(r.state.agents.a.inbox.map((m) => m.text)).toEqual(["rewake"]);
@@ -1305,10 +1213,7 @@ describe("reduceManager — begin_reset / rewake_after_reset", () => {
 
 describe("reduceManager — onWake `resetting` gate", () => {
   it("persistent+direct + running + resetting=true: wake queues to inbox only, NO send/gated_hold effect", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
     // Set resetting via the FSM event (bypassing onSpawned's auto-clear
     // which fires before this event).
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
@@ -1321,10 +1226,7 @@ describe("reduceManager — onWake `resetting` gate", () => {
   });
 
   it("gated + running + turnActive + resetting=true: wake queues only, NO gated_hold effect", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
 
     const r = reduceManager(s, { type: "wake", agentId: "a", message: { text: "unread" }, nowMs: 3 });
@@ -1333,8 +1235,7 @@ describe("reduceManager — onWake `resetting` gate", () => {
   });
 
   it("starting + resetting=true: wake queues (does NOT spawn a second process)", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
+    let s = register(createInitialManagerState(), "a");
     s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
     // status=starting now
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
@@ -1345,8 +1246,7 @@ describe("reduceManager — onWake `resetting` gate", () => {
   });
 
   it("idle + resetting=true: wake IS EXEMPTED — still spawns (idle branch of reset orchestrator relies on this)", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
+    let s = register(createInitialManagerState(), "a");
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
     expect(s.agents.a.resetting).toBe(true);
     expect(s.agents.a.status).toBe("idle");
@@ -1359,11 +1259,7 @@ describe("reduceManager — onWake `resetting` gate", () => {
 
 describe("reduceManager — onExit / onSpawned clear resetting", () => {
   it("onExit clears resetting and drains inbox (rewake + queued unread) into ONE spawn", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
-    // Simulate live agent
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
     // Begin reset: mark + enqueue rewake
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
     s = reduceManager(s, { type: "rewake_after_reset", agentId: "a", message: { text: "REWAKE" } }).state;
@@ -1393,10 +1289,7 @@ describe("reduceManager — onExit / onSpawned clear resetting", () => {
   });
 
   it("respawn that itself wedges keeps resetting true + resettingSince aging → batch D's reconcile can catch the stuck-in-starting orphan", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m1" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2 });
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 3 }).state;
     s = reduceManager(s, { type: "rewake_after_reset", agentId: "a", message: { text: "REWAKE" } }).state;
     // Kill → exit → respawn emitted, status goes to the transient `starting`.
@@ -1413,8 +1306,7 @@ describe("reduceManager — onExit / onSpawned clear resetting", () => {
   });
 
   it("onSpawned clears resetting (idle-branch reset spawn)", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
+    let s = register(createInitialManagerState(), "a");
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
     // Idle-branch deliver emits spawn (idle exempt).
     s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "REWAKE" }, nowMs: 1 }).state;
@@ -1424,8 +1316,7 @@ describe("reduceManager — onExit / onSpawned clear resetting", () => {
   });
 
   it("spawn-failure path (exit fires with empty inbox) still clears resetting → no permanent reset-lock", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_DIRECT);
+    let s = register(createInitialManagerState(), "a");
     s = reduceManager(s, { type: "begin_reset", agentId: "a", nowMs: 1 }).state;
     // Simulate driver.start() rejecting: `doSpawn` dispatches an immediate
     // exit; by then drainInboxToPrompt already emptied the inbox into the
@@ -1489,8 +1380,7 @@ describe("isActivelyWorking — single source of truth for the profile pill", ()
 
 describe("root execution lease — session epoch fences", () => {
   it("rotates the admission ledger atomically and makes late old-session settlement/timeout inert", () => {
-    let s = createInitialManagerState(100);
-    s = register(s, "a", PERSISTENT_GATED);
+    let s = register(createInitialManagerState(100), "a");
     s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "old", text: "old exact text" }, nowMs: 0 }).state;
     s = reduceManager(s, {
       type: "attach_session",
@@ -1548,11 +1438,12 @@ describe("root execution lease — session epoch fences", () => {
   });
 
   it("ignores old-session admission, work, and terminal callbacks even when local turn ids are reused", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "first", text: "first" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 1, "reused-turn");
-    s = completeRoot(s, "reused-turn", 2).state;
+    let s = bootRunningAgent({
+      spawnAt: 1,
+      message: { id: "first", text: "first" },
+      turnId: "reused-turn",
+      completeAt: 2,
+    });
     s = startAdmission(s, "old-pending", 3);
 
     const replacementSession = "session-instance-b";
@@ -1586,10 +1477,7 @@ describe("root execution lease — session epoch fences", () => {
   });
 
   it("does not overwrite an active lease with a different turn identity", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { text: "first" }, nowMs: 0 }).state;
-    s = spawnRoot(s, 1, "root-turn");
+    let s = bootRunningAgent({ spawnAt: 1, message: { text: "first" }, turnId: "root-turn" });
     const before = s;
     s = reduceManager(s, {
       type: "turn_started",
@@ -1610,10 +1498,11 @@ describe("root execution lease — session epoch fences", () => {
 
 describe("native session activity without a root lease", () => {
   it("cancels an existing idle deadline, survives unknown and starts a fresh idle clock after recovery", () => {
-    let state = register(createInitialManagerState(10_000, 100, 150), "a", PERSISTENT_GATED);
-    state = reduceManager(state, { type: "wake", agentId: "a", message: { text: "start" }, nowMs: 0 }).state;
-    state = spawnRoot(state, 0);
-    state = completeRoot(state, "turn-a", 10).state;
+    let state = bootRunningAgent({
+      state: createInitialManagerState(10_000, 100, 150),
+      message: { text: "start" },
+      completeAt: 10,
+    });
     const observe = (status: "running" | "idle" | "unknown", nowMs: number, epoch = SESSION_INSTANCE) => {
       state = reduceManager(state, { type: "session_activity", agentId: "a", sessionInstanceId: epoch, observation: { status, source: "native" }, nowMs }).state;
     };
@@ -1640,7 +1529,7 @@ describe("native session activity without a root lease", () => {
 
 describe("drainInbox unread wake collapsing", () => {
   it("collapses multiple queued unread wakes into one while preserving FIFO order of external IM and webhook messages", () => {
-    let state = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    let state = register(createInitialManagerState(), "a");
     state = reduceManager(state, { type: "wake", agentId: "a", message: { text: "boot" }, nowMs: 0 }).state;
     // Queue a mixed batch while status === "starting":
     state = reduceManager(state, {
@@ -1689,9 +1578,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
   it("ignores timestamps outside [05:00, 08:00), empty sessions, and freshly created sessions under min age", () => {
     const tBefore = localMs(2026, 12, 10, 4, 59, 59);
     const tAfter = localMs(2026, 12, 10, 8, 0, 0);
-    let s = createInitialManagerState();
-    s = register(s, "empty", PERSISTENT_GATED);
-    s = register(s, "fresh", PERSISTENT_GATED);
+    let s = register(register(createInitialManagerState(), "empty"), "fresh");
     s = reduceManager(s, { type: "backend_session", agentId: "fresh", sessionId: "sess-fresh", nowMs: localMs(2026, 12, 10, 7, 59, 30) }).state;
 
     expect(reduceManager(s, { type: "tick", nowMs: tBefore }).effects).toEqual([]);
@@ -1701,7 +1588,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
     // Once session age >= 60s inside window (and past slot), daily reset fires.
     const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "fresh")!;
     const sOld = reduceManager(
-      register(createInitialManagerState(), "fresh", PERSISTENT_GATED),
+      register(createInitialManagerState(), "fresh"),
       { type: "backend_session", agentId: "fresh", sessionId: "sess-fresh", nowMs: slot.slotMs - DAILY_RESET_MIN_SESSION_AGE_MS },
     ).state;
     expect(reduceManager(sOld, { type: "tick", nowMs: slot.slotMs }).effects).toEqual([
@@ -1719,7 +1606,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
 
     let s = createInitialManagerState();
     for (const { id } of slots) {
-      s = register(s, id, PERSISTENT_GATED);
+      s = register(s, id);
       s = reduceManager(s, { type: "wake", agentId: id, message: { text: "busy" }, nowMs: prevNight }).state;
       s = reduceManager(s, { type: "backend_session", agentId: id, sessionId: `sess-${id}`, nowMs: prevNight }).state;
     }
@@ -1779,7 +1666,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
 
     let s = createInitialManagerState();
     for (const id of [first!.id, second!.id]) {
-      s = register(s, id, PERSISTENT_GATED);
+      s = register(s, id);
       s = reduceManager(s, { type: "wake", agentId: id, message: { text: "busy" }, nowMs: prevNight }).state;
       s = reduceManager(s, { type: "backend_session", agentId: id, sessionId: `sess-${id}`, nowMs: prevNight }).state;
     }
@@ -1823,10 +1710,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
   });
 
   it("coalescing unread wakes in drainInbox preserves the newest unreadLaunchId", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "root", text: "root" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
     // Stopping while two unread wakes queue in inbox -> exit drains and coalesces them.
     s = { ...s, agents: { ...s.agents, a: { ...s.agents.a, status: "stopping" } } };
     s = reduceManager(s, {
@@ -1855,11 +1739,7 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
   });
 
   it("admission_settled('rejected') restores idleSince when clearing the last pending admission on a non-working running agent", () => {
-    let s = createInitialManagerState();
-    s = register(s, "a", PERSISTENT_GATED);
-    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "root", text: "root" }, nowMs: 1 }).state;
-    s = spawnRoot(s, 2);
-    s = completeRoot(s, "turn-a", 3).state;
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" }, completeAt: 3 });
     s = reduceManager(s, {
       type: "admission_started",
       agentId: "a",

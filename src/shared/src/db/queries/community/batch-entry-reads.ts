@@ -6,7 +6,6 @@ import {
   communityMessage,
   communityMessageAttachment,
   communityMessageTag,
-  communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -36,7 +35,7 @@ import {
   type ReactionSampleRow,
   type SummarizedReaction,
 } from "./reaction";
-import { accountReadStateRevisionBuilder, type AccountReadState } from "./read-state";
+import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
 import { type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
@@ -123,23 +122,7 @@ export async function batchReadEntryCore(
   statements.push(accountReadStateRevisionBuilder(db, input.viewerId));
 
   const readStateIdx = statements.length;
-  statements.push(
-    db
-      .select({
-        channelId: communityReadState.channelId,
-        lastReadMessageId: communityReadState.lastReadMessageId,
-        lastReadAt: communityReadState.lastReadAt,
-        lastReadSeq: communityReadState.lastReadSeq,
-      })
-      .from(communityReadState)
-      .where(
-        and(
-          eq(communityReadState.userId, input.viewerId),
-          eq(communityReadState.channelId, input.channelId),
-        ),
-      )
-      .limit(1),
-  );
+  statements.push(channelReadStateBuilder(db, input.viewerId, input.channelId));
 
   let tailIdx = -1;
   let anchorIdx = -1;

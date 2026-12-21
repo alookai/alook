@@ -7,7 +7,8 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { FounderPlanChangeDialog } from "./founder-plan-change-dialog"
 import { ExternalLink, RefreshCw } from "@/components/icons/lucide";
 import type { BillingSummary } from "@alook/shared"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { buildCapacityLimitCopy, CapacityLimitFooterActions, PlanUpgradeTierList, type CapacityLimitDialogProps } from "./plan-upgrade-prompts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -126,17 +127,20 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   </div>
 }
 
-export function BillingSheet({ open, onOpenChange, limit, onViewPlan }: { open: boolean; onOpenChange: (open: boolean) => void; limit: number; onViewPlan: () => void }) {
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="sm:max-w-md" data-testid="upgrade-plan-modal">
-      <DialogHeader>
-        <DialogTitle>Plan limit reached</DialogTitle>
-        <DialogDescription>Your owned bots have reached your plan’s limit of {limit}. You can’t create another bot. Delete bots until you own fewer than {limit} to make room.</DialogDescription>
-      </DialogHeader>
-      <DialogFooter>
-        <Button variant="outline" onClick={() => onOpenChange(false)}>Got it</Button>
-        <Button onClick={() => { onOpenChange(false); onViewPlan() }}>View plan</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+export function BillingSheet({ open, onOpenChange, onViewPlan, ...copyProps }: CapacityLimitDialogProps) {
+  const { tiers, upgradeable, title, description } = buildCapacityLimitCopy({ ...copyProps, kind: "bot" })
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md" data-testid="upgrade-plan-modal">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <PlanUpgradeTierList kind="bot" tiers={tiers} />
+        <DialogFooter>
+          <CapacityLimitFooterActions upgradeable={upgradeable} onClose={() => onOpenChange(false)} onViewPlan={onViewPlan} />
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }

@@ -21,8 +21,40 @@ import {
   SELF_HOST_COMMANDS,
   SHARED_ITEMS,
 } from "@/app/security/security-content";
+import {
+  CAMPAIGN_LANDING_PAGES,
+  type CampaignLandingVariant,
+} from "@/components/home/campaign-landing-content";
+import { CAMPAIGN_PILLAR_CONTENT } from "@/components/home/campaign-pillar-content";
+import type { LandingValue } from "@/components/home/landing-content";
+import {
+  DISCORD_ALTERNATIVE_FAQS,
+  DISCORD_ALTERNATIVE_HERO,
+  DISCORD_ALTERNATIVE_META_DESCRIPTION,
+  DISCORD_ALTERNATIVE_META_TITLE,
+  DISCORD_ALTERNATIVE_VALUES,
+} from "@/components/home/discord-alternative-content";
 
 const MARKDOWN_SITE_URL = "https://alook.ai";
+
+function renderFaqsMd(faqs: ReadonlyArray<{ question: string; answer: string }>): string[] {
+  return [
+    "## Frequently Asked Questions",
+    "",
+    ...faqs.flatMap((faq) => [`### ${faq.question}`, "", faq.answer, ""]),
+  ];
+}
+
+function renderValueSectionsMd(values: readonly LandingValue[]): string[] {
+  return values.flatMap((value) => [
+    `### ${value.title}`,
+    "",
+    value.description,
+    "",
+    ...value.bullets.map((bullet) => `- ${bullet}`),
+    "",
+  ]);
+}
 
 function escapeTableCell(value: string): string {
   return value.replaceAll("|", "\\|").replace(/\s+/g, " ").trim();
@@ -164,6 +196,10 @@ export function buildIndexMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "",
     "## Core links",
     "",
+    `- [Multiplayer AI](${siteUrl}/multiplayer-ai) ([Markdown](${siteUrl}/multiplayer-ai.md))`,
+    `- [Claude Group Chat](${siteUrl}/claude-group-chat) ([Markdown](${siteUrl}/claude-group-chat.md))`,
+    `- [ChatGPT Group Chat](${siteUrl}/chatgpt-group-chat) ([Markdown](${siteUrl}/chatgpt-group-chat.md))`,
+    `- [Discord Alternative](${siteUrl}/discord-alternative) ([Markdown](${siteUrl}/discord-alternative.md))`,
     `- [Pricing](${siteUrl}/pricing) ([Markdown](${siteUrl}/pricing.md))`,
     `- [Security & Self-Hosting](${siteUrl}/security) ([Markdown](${siteUrl}/security.md))`,
     `- [Download](${siteUrl}/download)`,
@@ -197,9 +233,7 @@ export function buildPricingMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "- Plans: Free ($0) 3 agents / 1 machine; Studio ($20/mo) 10 / 5; House ($40/mo) 40 / 10.",
     "- Apache 2.0 open source and self-hostable via `npx @alook/app onboard`.",
     "",
-    "## Frequently Asked Questions",
-    "",
-    ...PRICING_FAQS.flatMap((faq) => [`### ${faq.question}`, "", faq.answer, ""]),
+    ...renderFaqsMd(PRICING_FAQS),
     "## Related pages",
     "",
     `- [Security & Self-Hosting](${siteUrl}/security) ([Markdown](${siteUrl}/security.md))`,
@@ -242,9 +276,7 @@ export function buildSecurityMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "",
     ...SELF_HOST_COMMANDS.map((item) => `- \`${item.command}\`: ${item.detail}`),
     "",
-    "## Frequently Asked Questions",
-    "",
-    ...SECURITY_FAQS.flatMap((faq) => [`### ${faq.question}`, "", faq.answer, ""]),
+    ...renderFaqsMd(SECURITY_FAQS),
     "## Related pages",
     "",
     `- [Pricing](${siteUrl}/pricing) ([Markdown](${siteUrl}/pricing.md))`,
@@ -290,9 +322,7 @@ export function buildCompareMd(
     "| --- | --- | --- |",
     ...tableRows,
     "",
-    "## Frequently Asked Questions",
-    "",
-    ...page.faqs.flatMap((faq) => [`### ${faq.question}`, "", faq.answer, ""]),
+    ...renderFaqsMd(page.faqs),
     ...(page.sources.length > 0
       ? [
           "## Sources",
@@ -341,9 +371,7 @@ export function buildAgentRuntimeMd(
       (step) => `${step.step}. **${step.title}**: ${step.description}`,
     ),
     "",
-    "## Frequently Asked Questions",
-    "",
-    ...getAgentDetailFaqs(agent).flatMap((faq) => [`### ${faq.question}`, "", faq.answer, ""]),
+    ...renderFaqsMd(getAgentDetailFaqs(agent)),
     "## Related links",
     "",
     `- [All Supported Agents](${siteUrl}/agents)`,
@@ -351,6 +379,126 @@ export function buildAgentRuntimeMd(
     `- [Security & Self-Hosting](${siteUrl}/security.md)`,
     "",
   ].join("\n");
+}
+
+function buildCampaignLandingMd(
+  variant: CampaignLandingVariant,
+  siteUrl: string = MARKDOWN_SITE_URL,
+): string {
+  const page = CAMPAIGN_LANDING_PAGES[variant];
+  const pillar = CAMPAIGN_PILLAR_CONTENT[variant];
+  const headerCells = pillar.comparison.columns.map(escapeTableCell);
+  const tableRows = pillar.comparison.rows.map(
+    (row) =>
+      `| ${escapeTableCell(row.factor)} | ${row.cells.map(escapeTableCell).join(" | ")} |`,
+  );
+
+  return [
+    `# ${page.meta.title}`,
+    "",
+    `> ${page.meta.description}`,
+    "",
+    `Canonical: ${siteUrl}${page.path}`,
+    `Last updated: ${pillar.lastModified}`,
+    `Full LLM index: ${siteUrl}/llms.txt`,
+    "",
+    `## ${pillar.opener.heading}`,
+    "",
+    pillar.opener.directAnswer,
+    "",
+    ...pillar.opener.paragraphs.flatMap((paragraph) => [paragraph, ""]),
+    "## Highlights",
+    "",
+    ...renderValueSectionsMd(page.values),
+    `## ${pillar.comparison.heading}`,
+    "",
+    pillar.comparison.lead,
+    "",
+    `| ${headerCells.join(" | ")} |`,
+    `| ${headerCells.map(() => "---").join(" | ")} |`,
+    ...tableRows,
+    "",
+    pillar.comparison.boundaryNote,
+    "",
+    `## ${pillar.workflows.heading}`,
+    "",
+    pillar.workflows.lead,
+    "",
+    ...pillar.workflows.items.flatMap((item) => [
+      `### ${item.index}. ${item.title}`,
+      "",
+      item.summary,
+      "",
+      item.detail,
+      "",
+    ]),
+    ...(pillar.setupSteps
+      ? [
+          `## ${pillar.setupSteps.heading}`,
+          "",
+          pillar.setupSteps.lead,
+          "",
+          ...pillar.setupSteps.steps.map(
+            (step) => `- **${step.step} (${step.title})**: ${step.detail}`,
+          ),
+          "",
+          ...pillar.setupSteps.notes.map((note) => `- ${note}`),
+          "",
+        ]
+      : []),
+    `## ${pillar.decisionSplit.heading}`,
+    "",
+    pillar.decisionSplit.lead,
+    "",
+    ...[pillar.decisionSplit.left, pillar.decisionSplit.right].flatMap((column) => [
+      `### ${column.tag}: ${column.heading}`,
+      "",
+      column.summary,
+      "",
+      ...column.points.map((point) => `- ${point}`),
+      "",
+    ]),
+    ...renderFaqsMd(pillar.faq.items),
+    `## ${pillar.relatedGuides.heading}`,
+    "",
+    ...pillar.relatedGuides.items.map(
+      (guide) => `- [${guide.title}](${siteUrl}${guide.href}): ${guide.summary}`,
+    ),
+    "",
+  ].join("\n");
+}
+
+export function buildDiscordAlternativeMd(siteUrl: string = MARKDOWN_SITE_URL): string {
+  return [
+    `# ${DISCORD_ALTERNATIVE_META_TITLE}`,
+    "",
+    `> ${DISCORD_ALTERNATIVE_META_DESCRIPTION}`,
+    "",
+    `Canonical: ${siteUrl}/discord-alternative`,
+    "Last updated: 2026-12-21",
+    `Full LLM index: ${siteUrl}/llms.txt`,
+    "",
+    DISCORD_ALTERNATIVE_HERO.subline,
+    "",
+    "## Why teams switch from Discord to Alook",
+    "",
+    ...renderValueSectionsMd(DISCORD_ALTERNATIVE_VALUES),
+    ...renderFaqsMd(DISCORD_ALTERNATIVE_FAQS),
+    "## Related pages",
+    "",
+    `- [Multiplayer AI](${siteUrl}/multiplayer-ai) ([Markdown](${siteUrl}/multiplayer-ai.md))`,
+    `- [Pricing](${siteUrl}/pricing) ([Markdown](${siteUrl}/pricing.md))`,
+    `- [Security & Self-Hosting](${siteUrl}/security) ([Markdown](${siteUrl}/security.md))`,
+    "",
+  ].join("\n");
+}
+
+export function createCampaignMarkdownResponse(variant: CampaignLandingVariant): Response {
+  const page = CAMPAIGN_LANDING_PAGES[variant];
+  return createMarkdownResponse(
+    buildCampaignLandingMd(variant),
+    `${MARKDOWN_SITE_URL}${page.path}`,
+  );
 }
 
 export function createCompareMarkdownResponse(slug: string): Response {

@@ -148,8 +148,6 @@ describe("renderMessageListView", () => {
   it.each([
     { kind: "entry", ready: false },
     { kind: "target", ready: false },
-    { kind: "New", ready: false },
-    { kind: "New", ready: true },
   ])("keeps cached $kind failure out of flow with read/page readiness $ready", ({ kind, ready }) => {
     const input = props({ loading: false })
     const state = controller({ readPositionReady: ready, paginationEnabled: ready })
@@ -164,7 +162,7 @@ describe("renderMessageListView", () => {
     const failure = new Error("Transient loading failure")
     renderer.rerender(renderMessageListView(
       { ...input, initialLoadError: kind === "entry" ? failure : null, targetLoadError: kind === "target" ? failure : null },
-      { ...state, newLoadError: kind === "New" ? failure : null },
+      state,
       renderRows,
     ))
     expect(renderer.queryByRole("alert")).toBeNull()

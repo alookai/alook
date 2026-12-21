@@ -428,7 +428,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   return { ...msg, readStateRevision: revision, ...extra };
 }
 
-const messageProjection = {
+export const messageProjection = {
   id: communityMessage.id,
   authorId: communityMessage.authorId,
   content: communityMessage.content,

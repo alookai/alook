@@ -1,6 +1,6 @@
 import { createElement, useRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { createMatchMediaMock, render } from "@/test/react-dom-harness"
 import { useLightboxFlight } from "@/hooks/use-lightbox-flight"
 import {
   FLIGHT_EASE,
@@ -13,12 +13,7 @@ import {
 } from "./lightbox-flight"
 
 function mockMatchMedia(queries: Record<string, boolean>) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: Boolean(queries[query]),
-    media: query,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }))
+  vi.stubGlobal("matchMedia", createMatchMediaMock((query) => Boolean(queries[query])))
 }
 
 afterEach(() => {

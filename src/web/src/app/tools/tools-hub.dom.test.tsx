@@ -1,24 +1,8 @@
-import type { ComponentProps } from "react"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import { expectToolJsonLd } from "@/test/tool-dom-test-helpers"
 import { render, screen } from "@/test/react-dom-harness"
 import { LIVE_TOOLS } from "@/lib/tools/tools-catalog"
 import ToolsHubPage, { metadata } from "./page"
-
-vi.mock("@/components/home/public-site-header", () => ({
-  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
-    <header data-testid="mock-public-header" data-path={currentPath} />
-  ),
-}))
-vi.mock("@/components/home/landing-footer", () => ({
-  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
-}))
-vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: ComponentProps<"a">) => (
-    <a href={typeof href === "string" ? href : String(href)} {...props}>
-      {children}
-    </a>
-  ),
-}))
 
 describe("ToolsHubPage", () => {
   it("exports canonical SEO metadata for /tools", () => {
@@ -56,9 +40,6 @@ describe("ToolsHubPage", () => {
       expect(link).toHaveTextContent(tool.hubSummary)
     }
 
-    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
-      "@graph": Array<Record<string, unknown>>
-    }
-    expect(parsed["@graph"].map((node) => node["@type"])).toEqual(["CollectionPage", "BreadcrumbList"])
+    expectToolJsonLd(container, { types: ["CollectionPage", "BreadcrumbList"] })
   })
 })

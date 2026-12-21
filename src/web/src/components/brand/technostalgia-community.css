@@ -39,7 +39,6 @@ body[data-tn-page-mode="dark"] {
 
 /* Community tokens: die-cut sticker shells, forum tags, machine shell, composer send */
 .alook-tn {
-  --tn-grain-strong: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .28  0 0 0 0 .2  0 0 0 .5 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
   --tn-halftone: radial-gradient(circle, rgb(31 26 21 / 22%) 1.1px, transparent 1.4px);
   --tn-sticker-rim: #fffdf8;
   --tn-sticker-face: #f6efe2;
@@ -53,11 +52,8 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-text-c: 0.13;
   --forum-tag-bg-l: 0.95;
   --forum-tag-bg-c: 0.035;
-  --tn-led-on: #5f8bcf;
-  --tn-led-glow: rgb(95 139 207 / 55%);
   --tn-led-ok: #6f9a72;
   --tn-tape: #2f4f86;
-  --tn-tape-ink: #f5f1e6;
   --tn-tape-muted: #d6c9b0;
   --tn-tape-muted-ink: #4a4033;
   --tn-cut: 10px 14px 11px 13px / 12px 10px 13px 11px;
@@ -83,11 +79,8 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-bg-c: 0.045;
   --forum-tag-text-l: 0.84;
   --forum-tag-text-c: 0.11;
-  --tn-led-on: #7d97ff;
-  --tn-led-glow: rgb(110 135 255 / 75%);
   --tn-led-ok: #5fe0a0;
   --tn-tape: #121a3d;
-  --tn-tape-ink: #c4cfff;
   --tn-tape-muted: #18181b;
   --tn-tape-muted-ink: #a9adb8;
   --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px rgb(255 255 255 / 6%), 0 4px 10px -4px rgb(91 124 255 / 35%);
@@ -1041,8 +1034,6 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn [data-slot="community-app-surface"],
 .alook-tn[data-slot="community-app-surface"] {
-  --tn-shell-edge-width: var(--shell-edge-width);
-  --tn-shell-edge-color: var(--shell-edge-color);
   --tw-ring-color: transparent !important;
   border-width: 0 !important;
   border-color: transparent !important;
@@ -1054,7 +1045,6 @@ body[data-tn-page-mode="dark"] {
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="community-app-surface"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])[data-slot="community-app-surface"] {
   --shell-edge-color: rgb(255 255 255 / 12%);
-  --tn-shell-edge-color: var(--shell-edge-color);
 }
 
 .alook-tn [data-slot="community-app-surface"] [data-slot="resizable-handle"][aria-orientation="vertical"]::before,
@@ -2656,4 +2646,21 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
   .alook-tn button[class~="community-composer-send"][data-variant][data-slot="button"] > [data-slot="composer-send-fill"]::before {
     transition: none !important;
   }
+}
+
+/* Timeline Navigation: Technostalgia press suppression and raised preview card */
+.alook-tn button[data-slot="timeline-tick"] { transition: none; }
+.alook-tn button[data-slot="timeline-tick"]:active { transform: none; }
+
+.alook-tn [data-slot="timeline-preview-card"] {
+  border: var(--tn-stroke) solid var(--tn-line);
+  border-radius: 14px;
+  background-color: var(--tn-surface);
+  color: var(--tn-text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 75%), 0 12px 28px -10px rgb(60 45 20 / 26%), 0 2px 8px -2px rgb(60 45 20 / 12%);
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="timeline-preview-card"] {
+  border-color: rgb(255 255 255 / 12%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 0 0 1px rgb(91 124 255 / 16%), 0 16px 34px -10px rgb(0 0 0 / 82%);
 }

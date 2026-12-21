@@ -102,18 +102,40 @@ describe("ComposerAccessoryRail", () => {
     expect(source).not.toMatch(/max-w-\[calc\([^\]]*vw/)
   })
 
-  it("renders floating scroll and Jump to New pills on opaque surfaces without dark:* border/background clobbering", () => {
+  it("renders floating scroll and Jump to my last message pills on opaque surfaces without destructive or dark:* clobbering", () => {
+    const onJump = vi.fn()
     const renderer = render(React.createElement(ComposerAccessoryRail, {
       ...baseProps,
-      newVisible: true,
-      onNew: vi.fn(),
+      myLastMessageDirection: "above",
+      onJumpToMyLastMessage: onJump,
     }))
-    for (const testId of [tid.scrollToPresent, tid.scrollToNew]) {
+    for (const testId of [tid.scrollToPresent, tid.scrollToMyLastMessage]) {
       const pill = renderer.getByTestId(testId)
       expect(pill).toHaveClass("bg-popover", "shadow-(--e2)", "hover:bg-muted")
       expect(pill.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
     }
-    expect(renderer.getByTestId(tid.scrollToNew)).toHaveClass("border-destructive", "text-destructive")
+    const myLast = renderer.getByTestId(tid.scrollToMyLastMessage)
+    expect(myLast).toHaveAttribute("data-direction", "above")
+    expect(myLast).toHaveAttribute("aria-label", "Jump to my last message")
+    expect(myLast).toHaveTextContent("My last")
+    expect(myLast).not.toHaveClass("border-destructive", "text-destructive")
+    fireEvent.click(myLast)
+    expect(onJump).toHaveBeenCalledOnce()
+
+    renderer.rerender(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      myLastMessageDirection: "below",
+      onJumpToMyLastMessage: onJump,
+    }))
+    expect(renderer.getByTestId(tid.scrollToMyLastMessage)).toHaveAttribute("data-direction", "below")
+
+    renderer.rerender(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      myLastMessageDirection: null,
+      onJumpToMyLastMessage: onJump,
+    }))
+    expect(renderer.queryByTestId(tid.scrollToMyLastMessage)).toBeNull()
+
     const darkTokenBlock = technostalgiaCssSource.match(
       /\.alook-tn\[data-tn-mode="dark"\],\s*\[data-tn-mode="dark"\] \.alook-tn:not\(\[data-tn-mode="light"\]\)\s*\{[^}]*\}/,
     )?.[0]
@@ -121,7 +143,7 @@ describe("ComposerAccessoryRail", () => {
     expect(darkTokenBlock).toContain("--control-outline-bg: var(--card)")
   })
 
-  it("places a trailing accessory on the same horizontal row as typing (edges) and alongside Jump to New (centered)", () => {
+  it("places a trailing accessory on the same horizontal row as typing (edges) and alongside Jump to my last message (centered)", () => {
     const onManage = vi.fn()
     const trailing = React.createElement(
       "button",
@@ -153,15 +175,15 @@ describe("ComposerAccessoryRail", () => {
       typingNames: ["Alice"],
       scrollCount: 3,
       scrollMode: "scroll",
-      newVisible: true,
-      onNew: vi.fn(),
+      myLastMessageDirection: "above",
+      onJumpToMyLastMessage: vi.fn(),
       trailingAccessory: trailing,
     }))
     expect(centered.getByTestId(tid.composerAccessoryRail)).toHaveAttribute("data-layout", "centered")
     expect(slotClassName(centered, tid.typingIndicator)).toContain("col-start-1")
     expect(slotClassName(centered, tid.scrollToPresent)).toContain("col-start-2")
     expect(slotClassName(centered, tid.channelReadOnlyManagePosters)).toContain("col-start-3")
-    expect(slotClassName(centered, tid.scrollToNew)).toContain("col-start-3")
+    expect(slotClassName(centered, tid.scrollToMyLastMessage)).toContain("col-start-3")
     centered.unmount()
   })
 })

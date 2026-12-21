@@ -21,6 +21,7 @@ export interface ComputerOperationSchema {
 export interface ComputerSchemaDocument {
   version: 1;
   batch: { maxSteps: number; stopOnError: true };
+  notes: readonly string[];
   operations: readonly ComputerOperationSchema[];
 }
 
@@ -38,7 +39,7 @@ const ACTION_COMMON_PARAMS: Readonly<Record<string, string>> = {
 };
 
 const ELEMENT_TARGET_PARAMS: Readonly<Record<string, string>> = {
-  elementToken: 'string? — "s<snapshotId>:<index>"',
+  elementToken: 'string? — "<snapshotId>:<index>" (legacy "s<snapshotId>:<index>" also accepted)',
   elementIndex: "int >= 0?",
   snapshotId: "string?",
 };
@@ -127,7 +128,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       button: '"left" | "right" | "middle"?',
       clicks: "int >= 1?",
     },
-    example: { app: "Notes", elementToken: "s1:4" },
+    example: { app: "Notes", elementToken: "mac-1:4" },
   },
   setValue: {
     kind: "mutation",
@@ -137,7 +138,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       ...ELEMENT_TARGET_PARAMS,
       value: "string (required)",
     },
-    example: { app: "Notes", elementToken: "s1:2", value: "hello" },
+    example: { app: "Notes", elementToken: "mac-1:2", value: "hello" },
   },
   typeText: {
     kind: "mutation",
@@ -147,7 +148,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       ...ELEMENT_TARGET_PARAMS,
       text: "string (required)",
     },
-    example: { app: "Notes", elementToken: "s1:2", text: "hello" },
+    example: { app: "Notes", elementToken: "mac-1:2", text: "hello" },
   },
   pressKey: {
     kind: "mutation",
@@ -204,6 +205,10 @@ export function describeComputerSchema(op?: string): ComputerSchemaDocument | Co
     return {
       version: 1,
       batch: { maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true },
+      notes: [
+        "Standalone CLI exits after each call (use a JSON batch array for multi-step flows); daemon-hosted proxy keeps helpers and snapshot/treeDiff caches warm for 2 minutes across calls.",
+        "In a multi-step batch, bare elementIndex targets are only safe when earlier steps do not shift UI layout.",
+      ],
       operations: COMPUTER_OPERATION_SCHEMAS,
     };
   }

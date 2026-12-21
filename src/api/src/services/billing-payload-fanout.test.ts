@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Database } from "@alook/shared/db"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 
 const {
   mockGetBilling,
@@ -15,35 +16,15 @@ const {
   mockListMemberUserIds: vi.fn(),
 }))
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      billing: {
-        ...actual.queries.billing,
-        getBilling: mockGetBilling,
-      },
-      communityBatchReads: {
-        ...actual.queries.communityBatchReads,
-        batchLoadMessageContext: mockBatchLoadMessageContext,
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        listByMessageIds: mockListAttachmentsByMessageIds,
-      },
-      communityReaction: {
-        ...actual.queries.communityReaction,
-        listReactionsByMessageIds: mockListReactionsByMessageIds,
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        listMemberUserIds: mockListMemberUserIds,
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    billing: { getBilling: mockGetBilling },
+    communityBatchReads: { batchLoadMessageContext: mockBatchLoadMessageContext },
+    communityAttachment: { listByMessageIds: mockListAttachmentsByMessageIds },
+    communityReaction: { listReactionsByMessageIds: mockListReactionsByMessageIds },
+    communityMember: { listMemberUserIds: mockListMemberUserIds },
+  }),
+)
 
 import { closeAccountBilling } from "./account-deletion-billing"
 import { publishServerMemberLeaves } from "./fanout"

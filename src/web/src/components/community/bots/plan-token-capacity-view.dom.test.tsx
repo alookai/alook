@@ -3,7 +3,7 @@ import type { DailyQuotaHistoryEntry, QuotaLimit } from "@alook/shared"
 import type { BotSummary, BotUsageDay } from "@/hooks/community/use-bots"
 import type { MachineBackendQuota, MachineSummary } from "@/hooks/community/use-machines"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, within } from "@/test/react-dom-harness"
+import { createMatchMediaMock, fireEvent, render, within } from "@/test/react-dom-harness"
 import type { BotMachineGroup } from "./bot-list-types"
 import { BotTokenUsagePanel } from "./bot-token-usage-chart"
 import type { PlanTokenCapacityEstimate } from "./plan-token-capacity-model"
@@ -184,16 +184,9 @@ describe("PlanTokenCapacityCard", () => {
   })
 
   it("compares active agents on shared hover/focus/click day with cycle units, skips null gaps, and restores summary", () => {
-    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-      matches: query === "(hover: hover) and (pointer: fine)",
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(() => true),
-    }) as unknown as MediaQueryList)
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      createMatchMediaMock((query) => query === "(hover: hover) and (pointer: fine)"),
+    )
 
     const { getByTestId, queryByTestId } = render(
       <PlanTokenCapacityCard estimates={SAMPLE_MULTI_ESTIMATES} />,

@@ -10,6 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
+import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
+import { CapacityUpgradeStrip } from "../billing/plan-upgrade-prompts"
 import { BotActiveSummary } from "./bot-active-summary"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
@@ -105,6 +107,8 @@ export function renderBotListView(
     )
   }
 
+  const canUpgradeBots = canUpgradePlan("bot", controller.planSummary, controller.billingOffers)
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {backBar}
@@ -130,11 +134,19 @@ export function renderBotListView(
                   onClick={controller.openCreate}
                   disabled={controller.isCreateDisabled && !controller.canShowLimit}
                   data-testid={tid.createBot}
-                  title={controller.isCreateDisabled ? "Bot limit reached. Delete a bot or change plan to create another." : undefined}
+                  title={
+                    controller.isCreateDisabled
+                      ? canUpgradeBots
+                        ? "Bot limit reached — click to upgrade or free a slot"
+                        : "Bot limit reached — delete a bot to free a slot"
+                      : undefined
+                  }
                 >{controller.createLabel}</Button>
               </div>
             </div>
           </header>
+
+          <CapacityUpgradeStrip kind="bot" summary={controller.planSummary} offers={controller.billingOffers} onUpgrade={controller.viewPlan} testId={tid.myBotsCapacityBanner} />
 
           <Tabs
             value={controller.activeTab ?? "manage"}

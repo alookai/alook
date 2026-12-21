@@ -92,7 +92,7 @@ export async function readFirstLine(filePath: string, maxBytes = 65_536): Promis
   }
 }
 
-export async function collectJsonlFileCandidates(
+async function collectJsonlFileCandidates(
   root: string,
   options: JsonlScanOptions = {},
 ): Promise<JsonlFileCandidate[]> {
@@ -126,6 +126,31 @@ export async function collectJsonlFileCandidates(
 
   await visit(root, options.maxDepth ?? Number.POSITIVE_INFINITY, options.includeRootFiles ?? true);
   return candidates;
+}
+
+export async function discoverJsonlRecentContext(
+  request: RecentContextDiscoveryRequest,
+  options: {
+    readonly root: string;
+    readonly scanOptions?: JsonlScanOptions;
+    readonly resolveProjectPath: (filePath: string) => Promise<unknown>;
+  },
+): Promise<RecentContextDiscoveryData> {
+  const collector = new RecentContextCollector(request, "supported");
+  if (collector.satisfied) return collector.result();
+  const candidates = await collectJsonlFileCandidates(options.root, options.scanOptions);
+  candidates.sort((left, right) => right.modifiedAt.getTime() - left.modifiedAt.getTime());
+  for (const candidate of candidates) {
+    const projectPath = await options.resolveProjectPath(candidate.filePath);
+    if (!projectPath) continue;
+    collector.add({
+      sessionFilePath: candidate.filePath,
+      projectPath,
+      modifiedAt: candidate.modifiedAt,
+    });
+    if (collector.satisfied) break;
+  }
+  return collector.result();
 }
 
 function retainNewest<K, V extends { readonly modifiedAt: string }>(

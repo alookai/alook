@@ -347,10 +347,6 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await attentionUpdated
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
-  const oldLookup = await holdNextRequest(actors, page, `**/api/community/channels/${dmId}/messages**`, url => url.searchParams.has("newAfterSeq"))
-  expect(proxy.releaseHeld(frame => communityFrameEvents(frame).some(event =>
-    event.type === "community:message.create" && event.message?.id === retiredPeer))).toBe(1)
-  await oldLookup.matched
   await frame.evaluate((element) => {
     const source = (element as HTMLIFrameElement).contentWindow
     if (!source) throw new Error("The retiring iframe must have its real WindowProxy")
@@ -394,17 +390,8 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
     return { state: entry.readState, revision: entry.readStateRevision }
   }
   const readBefore = await readState()
-  const lateResponse = page.waitForResponse(response => {
-    const url = new URL(response.url())
-    return url.pathname === `/api/community/channels/${dmId}/messages` && url.searchParams.has("newAfterSeq")
-  })
-  oldLookup.release()
-  const deliveredNew = await lateResponse
-  expect(deliveredNew.status()).toBe(200)
-  const retiredEntry = CommunityConversationEntryReadSchema.parse(await deliveredNew.json())
-  expect(retiredEntry.channel.id).toBe(dmId)
-  expect(retiredEntry.newBoundary.afterSeq).toBe(Number(new URL(deliveredNew.url()).searchParams.get("newAfterSeq")))
-  await oldLookup.dispose()
+  expect(proxy.releaseHeld(frame => communityFrameEvents(frame).some(event =>
+    event.type === "community:message.create" && event.message?.id === retiredPeer))).toBe(1)
   const replay = await page.evaluate(() => {
     const state = (window as typeof window & { __historyReading326?: {
       event: MessageEvent | null; source: Window; capture: (event: MessageEvent) => void; originalTrusted: boolean;
@@ -431,8 +418,8 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   expect(await readState()).toEqual(readBefore)
   await expect(page.getByTestId(tid.htmlPreviewFrame(html.attachmentId))).toHaveCount(0)
   await expect(page.getByTestId(tid.message(retiredPeer))).toHaveCount(0)
-  await info.attach("retired-callback-receipts.json", { body: JSON.stringify({ replay, oldNewStatus: deliveredNew.status(),
-    oldNewCutoff: retiredEntry.newBoundary.afterSeq, newBefore, newAfter: await waitForCommittedGeometry(root), readBefore }, null, 2), contentType: "application/json" })
+  await info.attach("retired-callback-receipts.json", { body: JSON.stringify({ replay,
+    newBefore, newAfter: await waitForCommittedGeometry(root), readBefore }, null, 2), contentType: "application/json" })
 })
 
 test("resizing viewport width preserves mounted message image previews without skeleton flash or reload", async ({ caseActors }) => {
