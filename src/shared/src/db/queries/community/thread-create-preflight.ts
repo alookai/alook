@@ -5,7 +5,7 @@ import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
-import type { ChannelPermissionOverrideRelation } from "../../../lib/community-capabilities";
+import { buildMessageSurfaceAccessContext, type ChannelPermissionOverrideRelation } from "../../../lib/community-capabilities";
 import { CHANNEL_COLUMNS, type CommunityChannelRow, type MessageSurfaceAccessContext } from "./channel";
 
 export interface ThreadCreatePreflightResult {
@@ -17,7 +17,6 @@ export interface ThreadCreatePreflightResult {
 }
 
 const isTrue = (v: number | boolean | null | undefined): boolean => v === true || v === 1;
-const isFalse = (v: number | boolean | null | undefined): boolean => v === false || v === 0;
 
 function makeSubjectAliases(prefix: string) {
   return {
@@ -64,23 +63,14 @@ function projectPreflightSurfaceContext(
 ): MessageSurfaceAccessContext {
   const permissionOverride: ChannelPermissionOverrideRelation | null =
     s.permNoneId !== null ? "perm_none" : s.permReadId !== null ? "perm_read" : s.posterId !== null ? "poster" : null;
-  const selfIsBot = isTrue(s.isBot);
-  const parentExists = (meta.parentId ?? null) !== null;
-  const anchorCreatorId = parentExists ? (meta.parentCreatorId ?? null) : channel.creatorId;
-  const unattended =
-    selfIsBot && Boolean(channel.serverId) && meta.anchorCategoryPrivate && Boolean(s.ownerUserId)
-    && !isTrue(s.botOwnerAllowInPrivate) && anchorCreatorId !== s.ownerUserId && s.botOwnerAccessId === null;
-  return {
-    channel, parentChannel: null,
+  return buildMessageSurfaceAccessContext({
+    channel, ...meta,
     serverMemberId: s.serverMemberId, serverMemberRole: s.serverMemberRole,
-    parentExists, parentServerId: meta.parentServerId ?? null, parentCreatorId: meta.parentCreatorId ?? null,
-    parentPostingPolicy: meta.parentPostingPolicy ?? null, parentBotDefaultPermission: meta.parentBotDefaultPermission ?? null,
-    anchorCategoryPrivate: meta.anchorCategoryPrivate,
-    hasAnchorAccess: s.accessId !== null && !unattended,
-    isAllowedPoster: permissionOverride === "poster", permissionOverride,
-    isBot: selfIsBot && (!channel.serverId || isFalse(s.botOwnerHideMyBots)),
-    dmOtherUserId: meta.dmOtherUserId ?? null, dmBlocked: meta.dmBlocked ?? false, dmAreFriends: false,
-  };
+    selfAccessId: s.accessId, permissionOverride,
+    selfIsBot: s.isBot, selfOwnerUserId: s.ownerUserId,
+    botOwnerHideMyBots: s.botOwnerHideMyBots, botOwnerAllowInPrivate: s.botOwnerAllowInPrivate,
+    botOwnerAccessId: s.botOwnerAccessId,
+  });
 }
 
 /**

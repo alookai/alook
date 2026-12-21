@@ -26,6 +26,7 @@ import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
 import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember } from "../../../lib/community-roles"
 import {
+  buildMessageSurfaceAccessContext,
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
   normalizeChannelBotDefaultPermission,
@@ -36,6 +37,7 @@ import {
   type ChannelBotDefaultPermission,
   type ChannelPermission,
   type ChannelPermissionOverrideRelation,
+  type SurfaceAccessRowInput,
 } from "../../../lib/community-capabilities"
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
@@ -586,34 +588,13 @@ export async function getMessageSurfaceAccessContext(
     dmBlocked: dmBlockedExpr,
   };
 
-  type SurfaceRow = {
-    channel: MessageSurfaceAccessContext["channel"] | null;
-    parentChannel: MessageSurfaceAccessContext["channel"] | null;
-    serverMemberId: string | null; serverMemberRole: string | null;
-    parentId: string | null; parentServerId: string | null; parentCreatorId: string | null;
-    parentPostingPolicy: string | null; parentBotDefaultPermission: string | null;
-    anchorCategoryPrivate: number | null; selfAccessId: string | null; selfPermRelation: string | null;
-    selfIsBot: boolean | null; selfOwnerUserId: string | null;
-    botOwnerHideMyBots: boolean | null; botOwnerAllowInPrivate: boolean | null; botOwnerAccessId: string | null;
-    dmOtherUserId: string | null; dmBlocked: number;
-  };
-  const projectSurfaceRow = (row: SurfaceRow | undefined, dmAreFriends: boolean): MessageSurfaceAccessContext | null => {
+  const projectSurfaceRow = (
+    row: (Omit<SurfaceAccessRowInput<MessageSurfaceAccessContext["channel"]>, "channel" | "permissionOverride"> & { channel: MessageSurfaceAccessContext["channel"] | null; selfPermRelation: string | null }) | undefined,
+    dmAreFriends: boolean,
+  ): MessageSurfaceAccessContext | null => {
     if (!row || !row.channel) return null;
     const permissionOverride = isChannelPermissionOverrideRelation(row.selfPermRelation) ? row.selfPermRelation : null;
-    const anchorCreatorId = row.parentId !== null ? row.parentCreatorId : row.channel.creatorId;
-    const isUnattendedPrivateBot = Boolean(row.selfIsBot) && Boolean(row.channel.serverId) && Boolean(row.anchorCategoryPrivate)
-      && Boolean(row.selfOwnerUserId) && row.botOwnerAllowInPrivate !== true && anchorCreatorId !== row.selfOwnerUserId && row.botOwnerAccessId === null;
-    const effectiveIsBot = Boolean(row.selfIsBot) && (!row.channel.serverId || row.botOwnerHideMyBots === false);
-    return {
-      channel: row.channel, parentChannel: row.parentId !== null ? row.parentChannel : null,
-      serverMemberId: row.serverMemberId, serverMemberRole: row.serverMemberRole,
-      parentExists: row.parentId !== null, parentServerId: row.parentServerId, parentCreatorId: row.parentCreatorId,
-      parentPostingPolicy: row.parentPostingPolicy, parentBotDefaultPermission: row.parentBotDefaultPermission,
-      anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
-      hasAnchorAccess: row.selfAccessId !== null && !isUnattendedPrivateBot,
-      isAllowedPoster: permissionOverride === "poster", permissionOverride, isBot: effectiveIsBot,
-      dmOtherUserId: row.dmOtherUserId, dmBlocked: Boolean(row.dmBlocked), dmAreFriends,
-    };
+    return buildMessageSurfaceAccessContext({ ...row, channel: row.channel, permissionOverride, dmAreFriends });
   };
 
   if (!opts?.includeCommunicationChecks) {

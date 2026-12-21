@@ -1,5 +1,5 @@
 import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
-import { queries } from "@alook/shared/db"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
 import { fanOutToChannel, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
@@ -286,7 +286,10 @@ export async function createThreadForUser(
     && typeof queries.communityThreadCreate?.batchReadThreadCreatePreflight === "function"
 
   const preflight = canPreflightBatch
-    ? await queries.communityThreadCreate.batchReadThreadCreatePreflight(db, messageId, actorUserId)
+    ? await withD1Retry(
+        () => queries.communityThreadCreate.batchReadThreadCreatePreflight(db, messageId, actorUserId),
+        { route: "createThreadForUser.preflight" },
+      )
     : null
 
   const message = preflight ? preflight.message : await queries.communityMessage.getMessage(db, messageId)
