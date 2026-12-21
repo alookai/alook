@@ -32,7 +32,8 @@ type Options = {
 }
 
 type ProjectionStore = {
-  value: Store<{ lease: ProjectionLease | null; nextEpoch: number }>
+  value: Store<{ lease: ProjectionLease | null }>
+  nextEpoch: number
 }
 
 const projectionStores = new WeakMap<QueryClient, ProjectionStore>()
@@ -40,19 +41,19 @@ const projectionStores = new WeakMap<QueryClient, ProjectionStore>()
 function projectionStoreFor(queryClient: QueryClient) {
   let store = projectionStores.get(queryClient)
   if (!store) {
-    store = { value: createStore<{ lease: ProjectionLease | null; nextEpoch: number }>({ lease: null, nextEpoch: 0 }) }
+    store = { value: createStore<{ lease: ProjectionLease | null }>({ lease: null }), nextEpoch: 0 }
     projectionStores.set(queryClient, store)
   }
   return store
 }
 
 function publishProjection(store: ProjectionStore, lease: ProjectionLease | null) {
-  store.value.setState((state) => ({ ...state, lease }))
+  store.value.setState((state) => (state.lease === lease ? state : { lease }))
 }
 
 function allocateProjectionEpoch(store: ProjectionStore) {
-  store.value.setState((state) => ({ ...state, nextEpoch: state.nextEpoch + 1 }))
-  return store.value.get().nextEpoch
+  store.nextEpoch += 1
+  return store.nextEpoch
 }
 
 function destinationMatches(observed: string | null, expected: string) {

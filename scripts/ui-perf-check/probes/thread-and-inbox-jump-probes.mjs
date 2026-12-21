@@ -84,7 +84,6 @@ export async function runThreadFirstOpenAndCreateProbe({
         await page.locator(`${panelSel} [data-msg-id]`).first().waitFor({ state: 'visible', timeout: 10000 })
         await settleFrames(page, 2)
         await sampleDomNodes()
-        await ensureClosed()
       } finally {
         page.off('request', onRequest)
         page.off('response', onResponse)
@@ -99,6 +98,7 @@ export async function runThreadFirstOpenAndCreateProbe({
     },
     { beforeRetry: ensureClosed },
   )
+  await ensureClosed()
   if (threadFloor) {
     analysis.threadOpenFloor = threadFloor
     analysis.hazards.push(...threadFloor.hazards)
