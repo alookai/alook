@@ -371,7 +371,7 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     writeFileSync(join(realHelpers, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"), "#!/bin/sh\n", "utf8");
     chmodSync(join(realHelpers, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"), 0o755);
     rmSync(helpersDir, { recursive: true, force: true });
-    symlinkSync(realHelpers, helpersDir);
+    symlinkSync(realHelpers, helpersDir, process.platform === "win32" ? "junction" : "dir");
     expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
   });
 });

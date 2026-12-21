@@ -32,7 +32,7 @@ function walkTrustedSegments(root: string, segments: readonly string[], requireE
       } else {
         if (!st.isFile()) return null;
         if (uid !== undefined && st.uid !== uid && st.uid !== 0) return null;
-        if (requireExec) {
+        if (requireExec && process.platform !== "win32") {
           if ((st.mode & 0o111) === 0) return null;
           accessSync(cur, constants.X_OK);
         }
