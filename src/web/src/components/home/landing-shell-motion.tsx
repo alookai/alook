@@ -54,7 +54,8 @@ import {
   SCENE_MAX_BEAT,
   galleryCameraTransform,
   sceneSnapshot,
-  type LandingScene, type LandingRoom, type SceneSnapshot,
+  type LandingScene, type LandingRoom,
+  type SceneSnapshot,
 } from "./landing-shell-motion-timeline"
 import styles from "./landing-shell-motion.module.css"
 import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
