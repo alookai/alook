@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import {
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const mockGetAuth = vi.fn()
 const mockCheckRateLimit = vi.fn()
@@ -11,48 +16,31 @@ const mockFinishExchange = vi.fn()
 const mockGetAttemptStatus = vi.fn()
 const mockEnrichUserAttribution = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/better-auth", async () => {
   const actual = await vi.importActual<typeof import("../services/better-auth")>("../services/better-auth")
-  return {
-    ...actual,
-    getAuth: (...args: unknown[]) => mockGetAuth(...args),
-  }
+  return { ...actual, getAuth: (...args: unknown[]) => mockGetAuth(...args) }
 })
-
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      nativeOauth: {
-        ...actual.queries.nativeOauth,
-        registerAttempt: (...args: unknown[]) => mockRegisterAttempt(...args),
-        cancelAttempt: (...args: unknown[]) => mockCancelAttempt(...args),
-        claimExchange: (...args: unknown[]) => mockClaimExchange(...args),
-        failExchange: (...args: unknown[]) => mockFailExchange(...args),
-        finishExchange: (...args: unknown[]) => mockFinishExchange(...args),
-        getAttemptStatus: (...args: unknown[]) => mockGetAttemptStatus(...args),
-      },
-      productAnalytics: {
-        ...actual.queries.productAnalytics,
-        enrichUserAttribution: (...args: unknown[]) => mockEnrichUserAttribution(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    nativeOauth: {
+      registerAttempt: (...args: unknown[]) => mockRegisterAttempt(...args),
+      cancelAttempt: (...args: unknown[]) => mockCancelAttempt(...args),
+      claimExchange: (...args: unknown[]) => mockClaimExchange(...args),
+      failExchange: (...args: unknown[]) => mockFailExchange(...args),
+      finishExchange: (...args: unknown[]) => mockFinishExchange(...args),
+      getAttemptStatus: (...args: unknown[]) => mockGetAttemptStatus(...args),
     },
-  }
-})
+    productAnalytics: {
+      enrichUserAttribution: (...args: unknown[]) => mockEnrichUserAttribution(...args),
+    },
+  }),
+)
 
 import { app } from "../app"
-import { makeSignedSessionCookie } from "./route-test-helpers"
 
 const testEnv = {
   DB: {} as D1Database,

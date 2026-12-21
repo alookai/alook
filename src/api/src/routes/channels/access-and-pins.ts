@@ -6,7 +6,6 @@ import { getActorEgress } from "../../services/actor-egress"
 import {
   readCommunityResourceBundle,
   type ApiPrefetchedBundleChannel,
-  type ApiPrefetchedBundleMessage,
 } from "../../services/attention-resources"
 import { requirePinnableSurface } from "../../services/channel-write-guard"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -21,16 +20,7 @@ import {
   requireChannelMember,
 } from "../../services/permissions"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseJsonBody } from "../route-helpers"
-
-function parsePinEmbeds(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw ?? undefined
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-}
+import { buildPrefetchedBundleMessages, makeFanoutDeps, parseJsonBody } from "../route-helpers"
 
 async function requireTopLevelPolicyManager(
   c: Context<AppEnv>,
@@ -139,6 +129,83 @@ async function validateTargetMemberForGrant(
     }
   }
   return { ok: true as const, targetIsBot }
+}
+
+async function handleDeletePermissionOrPoster(
+  c: Context<AppEnv>,
+  mode: "permissions" | "posters",
+) {
+  const channelId = c.req.param("id")
+  const targetUserId = c.req.param("userId")
+  if (!channelId) return c.json({ error: "missing channel id" }, 400)
+  if (!targetUserId) return c.json({ error: "missing user id" }, 400)
+  const userId = c.get("humanAuth")!.userId
+
+  const db = getPrimaryDb(c.env.DB)
+  const fanoutDeps = makeFanoutDeps(c, db)
+  const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, mode)
+  if (!guard.ok) return guard.response
+  const { access, channel } = guard
+
+  const { hideImplicitDefault, effectiveIsBot, resultingPermission } =
+    await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
+
+  const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
+    channelId: channel.id,
+    userId: targetUserId,
+    targetIsBot: effectiveIsBot,
+    resultingPermission,
+    ...(mode === "posters" ? { onlyRelation: "poster" as const } : {}),
+  })
+  if (!cleared.removed) {
+    return c.json(
+      { error: mode === "posters" ? "poster grant not found" : "permission override not found" },
+      404,
+    )
+  }
+
+  const permEvent = CommunityResourceWsEventSchema.parse({
+    type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+    serverId: channel.serverId,
+    channelId: channel.id,
+    userId: targetUserId,
+    permission:
+      mode === "permissions" && !hideImplicitDefault && resultingPermission === "none"
+        ? "none"
+        : null,
+  })
+  const posterEvent = CommunityResourceWsEventSchema.parse({
+    type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+    serverId: channel.serverId,
+    channelId: channel.id,
+    userId: targetUserId,
+    present: false,
+  })
+  const extraTargetUserId = resultingPermission === "none" ? targetUserId : undefined
+  const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> =
+    mode === "posters"
+      ? [{ event: posterEvent }, { event: permEvent, extraTargetUserId }]
+      : [
+          { event: permEvent, extraTargetUserId },
+          ...(cleared.previousPermission === "write" ? [{ event: posterEvent }] : []),
+        ]
+
+  await fanOutScopedChannelEvents(
+    fanoutDeps,
+    { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
+    events,
+  )
+
+  if (cleared.removedFollows.length > 0) {
+    void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
+  }
+
+  return c.json({
+    ok: true,
+    channelId: channel.id,
+    userId: targetUserId,
+    ...(mode === "permissions" ? { permission: null, resultingPermission } : {}),
+  })
 }
 
 export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
@@ -252,69 +319,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       permission: body.permission,
     })
   })
-  .delete("/:id/permissions/:userId", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    const targetUserId = c.req.param("userId")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    if (!targetUserId) return c.json({ error: "missing user id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
-    const fanoutDeps = makeFanoutDeps(c, db)
-    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "permissions")
-    if (!guard.ok) return guard.response
-    const { access, channel } = guard
-
-    const { hideImplicitDefault, effectiveIsBot, resultingPermission } =
-      await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
-
-    const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
-      channelId: channel.id,
-      userId: targetUserId,
-      targetIsBot: effectiveIsBot,
-      resultingPermission,
-    })
-    if (!cleared.removed) return c.json({ error: "permission override not found" }, 404)
-
-    const permEvent = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
-      serverId: channel.serverId,
-      channelId: channel.id,
-      userId: targetUserId,
-      permission: !hideImplicitDefault && resultingPermission === "none" ? "none" : null,
-    })
-    const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> = [
-      { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
-    ]
-    if (cleared.previousPermission === "write") {
-      events.push({
-        event: CommunityResourceWsEventSchema.parse({
-          type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-          serverId: channel.serverId,
-          channelId: channel.id,
-          userId: targetUserId,
-          present: false,
-        }),
-      })
-    }
-    await fanOutScopedChannelEvents(
-      fanoutDeps,
-      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
-      events,
-    )
-
-    if (cleared.removedFollows.length > 0) {
-      void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
-    }
-
-    return c.json({
-      ok: true,
-      channelId: channel.id,
-      userId: targetUserId,
-      permission: null,
-      resultingPermission,
-    })
-  })
+  .delete("/:id/permissions/:userId", requireHumanAuth(), (c) =>
+    handleDeletePermissionOrPoster(c, "permissions"),
+  )
   .get("/:id/pins", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
     if (!channelId) return c.json({ error: "missing channel id" }, 400)
@@ -337,39 +344,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const prefetchedChannels: ApiPrefetchedBundleChannel[] | undefined = canPrefetchSurface
       ? [channelRow]
       : undefined
-    const canPrefetchMessages =
-      canPrefetchSurface
-      && rows.length > 0
-      && rows.every(
-        (row) =>
-          row.message
-          && row.author
-          && typeof row.message.channelId === "string"
-          && typeof row.message.authorId === "string"
-          && typeof row.message.seq === "number"
-          && typeof row.author.name === "string",
-      )
-    const prefetchedMessages: ApiPrefetchedBundleMessage[] | undefined = canPrefetchMessages
-      ? rows.map((row) => ({
-          id: row.message.id,
-          channelId: row.message.channelId,
-          authorId: row.message.authorId,
-          authorName: row.author.name,
-          authorImage: row.author.image,
-          authorAvatarVersion: row.author.avatarVersion,
-          authorOwnerUserId: row.author.ownerUserId,
-          content: row.message.content,
-          type: row.message.type,
-          mentionType: row.message.mentionType,
-          replyToId: row.message.replyToId,
-          embeds: parsePinEmbeds(row.message.embeds),
-          seq: row.message.seq,
-          createdAt: row.message.createdAt,
-          clientNonce: row.message.clientNonce,
-          friendshipId: row.message.friendshipId,
-          deletedAt: row.message.deletedAt,
-        }))
-      : undefined
+    const prefetchedMessages = canPrefetchSurface ? buildPrefetchedBundleMessages(rows) : undefined
     const resources = await readCommunityResourceBundle(db, userId, {
       channelIds: [channelId],
       ...(channelRow?.serverId ? { serverIds: [channelRow.serverId] } : {}),
@@ -518,57 +493,6 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     return c.json({ ok: true, channelId: channel.id, userId: targetUserId }, 201)
   })
-  .delete("/:id/posters/:userId", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    const targetUserId = c.req.param("userId")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    if (!targetUserId) return c.json({ error: "missing user id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
-    const fanoutDeps = makeFanoutDeps(c, db)
-    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "posters")
-    if (!guard.ok) return guard.response
-    const { access, channel } = guard
-
-    const { effectiveIsBot, resultingPermission } =
-      await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
-
-    const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
-      channelId: channel.id,
-      userId: targetUserId,
-      targetIsBot: effectiveIsBot,
-      resultingPermission,
-      onlyRelation: "poster",
-    })
-    if (!cleared.removed) return c.json({ error: "poster grant not found" }, 404)
-
-    const event = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
-      serverId: channel.serverId,
-      channelId: channel.id,
-      userId: targetUserId,
-      present: false,
-    })
-    const permEvent = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
-      serverId: channel.serverId,
-      channelId: channel.id,
-      userId: targetUserId,
-      permission: null,
-    })
-    await fanOutScopedChannelEvents(
-      fanoutDeps,
-      { isPrivate: access.isPrivate, channelId: channel.id, serverId: channel.serverId },
-      [
-        { event },
-        { event: permEvent, extraTargetUserId: resultingPermission === "none" ? targetUserId : undefined },
-      ],
-    )
-
-    if (cleared.removedFollows.length > 0) {
-      void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
-    }
-
-    return c.json({ ok: true, channelId: channel.id, userId: targetUserId })
-  })
+  .delete("/:id/posters/:userId", requireHumanAuth(), (c) =>
+    handleDeletePermissionOrPoster(c, "posters"),
+  )

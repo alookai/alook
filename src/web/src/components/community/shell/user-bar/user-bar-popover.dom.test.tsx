@@ -1,6 +1,6 @@
 import { createElement, forwardRef, type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 
 const positionerPropsSpy = vi.fn()
@@ -172,14 +172,7 @@ describe("UserBarPopover", () => {
   it("aligns desktop Inbox open morph origin and uniform GPU lift without scaling the backdrop", () => {
     const animateSpy = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const originalAnimate = HTMLElement.prototype.animate
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    } as unknown as MediaQueryList))
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(createMatchMediaMock(false))
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       left: 8, top: 364, width: 399, height: 524, right: 407, bottom: 888, x: 8, y: 364, toJSON: () => ({}),
     } as DOMRect)

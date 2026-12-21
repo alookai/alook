@@ -4,7 +4,9 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
 const m = vi.hoisted(() => ({
@@ -53,130 +55,101 @@ const m = vi.hoisted(() => ({
   listByMessageIds: vi.fn(),
 }))
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: m.getUserInternal,
-        getUsersByIdsInternal: m.getUsersByIdsInternal,
-      },
-      communityBot: { ...actual.queries.communityBot, getBotBinding: m.getBotBinding },
-      communityBotFollow: { ...actual.queries.communityBotFollow, listFollowingBotsForUserDms: m.listFollowingBotsForUserDms },
-      communityDm: { ...actual.queries.communityDm, listDMs: m.listDMs },
-      communityGroupDm: {
-        ...actual.queries.communityGroupDm,
-        listGroupDMs: m.listGroupDMs,
-        createGroupDM: m.createGroupDM,
-        listGroupDmMembersWithMeta: m.listGroupDmMembersWithMeta,
-      },
-      communityDmPin: {
-        ...actual.queries.communityDmPin,
-        listPinnedDmChannels: m.listPinnedDmChannels,
-        pinDmConversation: m.pinDmConversation,
-        unpinDmConversation: m.unpinDmConversation,
-      },
-      communityThreadPin: {
-        ...actual.queries.communityThreadPin,
-        pinThreadConversation: m.pinThreadConversation,
-        unpinThreadConversation: m.unpinThreadConversation,
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        isBlocked: m.isBlocked,
-        areFriends: m.areFriends,
-        checkFriendshipRelationsBatch: async (db: unknown, actorId: string, targetIds: readonly string[]) => {
-          const users = (await m.getUsersByIdsInternal(db, targetIds)) as Array<{
-            id: string; isBot?: boolean; ownerUserId?: string | null; deletedAt?: string | null
-          }>
-          const usersById = new Map(users.map((u) => [u.id, u]))
-          const blockedTargetIds = new Set<string>()
-          const acceptedTargetIds = new Set<string>()
-          for (const targetId of targetIds) {
-            const target = usersById.get(targetId)
-            if (await m.isBlocked(db, actorId, targetId)) blockedTargetIds.add(targetId)
-            else if ((target?.isBot && target.ownerUserId === actorId) || (await m.areFriends(db, actorId, targetId))) {
-              acceptedTargetIds.add(targetId)
-            }
-          }
-          return { usersById, blockedTargetIds, acceptedTargetIds }
-        },
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        resolveChannelAccessContext: m.resolveChannelAccessContext,
-        listReadableMessageChannelsForUser: m.listReadableMessageChannelsForUser,
-        listVisibleChannelIdsForUser: m.listVisibleChannelIdsForUser,
-        listChannelMembershipsForUserInChannels: vi.fn(async () => []),
-        getChannel: m.getChannel,
-        getChannelForMember: m.getChannelForMember,
-        getChannelsByIds: vi.fn(async () => []),
-      },
-      communityAttention: {
-        ...actual.queries.communityAttention,
-        getAccountAttentionProjectionWithChannels: m.getAccountAttentionProjectionWithChannels,
-      },
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        listAccessVisibleAnchorScopeForUser: m.listAccessVisibleAnchorScopeForUser,
-        getInboxSnapshotForAgent: m.getInboxSnapshotForAgent,
-        toInboxRows: m.toInboxRows,
-        listUnreadMessagesForAgent: m.listUnreadMessagesForAgent,
-        toAgentMessages: m.toAgentMessages,
-      },
-      communityMessageMark: {
-        ...actual.queries.communityMessageMark,
-        listMarksForUser: m.listMarksForUser,
-        countMarksForUser: m.countMarksForUser,
-        listOtherBotMarks: vi.fn(async () => new Map()),
-      },
-      communityNotificationEligibility: {
-        ...actual.queries.communityNotificationEligibility,
-        loadUserNotificationSettingLookup: m.loadUserNotificationSettingLookup,
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        bumpReadCursor: m.bumpReadCursor,
-        bumpReadCursorsBatch: m.bumpReadCursorsBatch,
-        markAllDmsRead: m.markAllDmsRead,
-        markAllServerChannelsRead: m.markAllServerChannelsRead,
-      },
-      communityMention: {
-        ...actual.queries.communityMention,
-        markAllMentionsReadWithRevision: m.markAllMentionsReadWithRevision,
-        dismissMentionWithRevision: m.dismissMentionWithRevision,
-      },
-      communityInbox: {
-        ...actual.queries.communityInbox,
-        listEligibleUnreadDms: m.listEligibleUnreadDms,
-        listEligibleUnreadGroupDms: m.listEligibleUnreadGroupDms,
-        dismissQuestionTodoWithRevision: m.dismissQuestionTodoWithRevision,
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessage: m.getMessage,
-        getMessagesByIdsInChannels: vi.fn(async () => []),
-        createMessage: m.createMessage,
-      },
-      communityAttachment: { ...actual.queries.communityAttachment, listByMessageIds: m.listByMessageIds },
-      communityUserProfile: { ...actual.queries.communityUserProfile, getResourceProfiles: vi.fn(async () => []) },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
+    communityMachine: { findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer },
+    user: { getUserInternal: m.getUserInternal, getUsersByIdsInternal: m.getUsersByIdsInternal },
+    communityBot: { getBotBinding: m.getBotBinding },
+    communityBotFollow: { listFollowingBotsForUserDms: m.listFollowingBotsForUserDms },
+    communityDm: { listDMs: m.listDMs },
+    communityGroupDm: {
+      listGroupDMs: m.listGroupDMs,
+      createGroupDM: m.createGroupDM,
+      listGroupDmMembersWithMeta: m.listGroupDmMembersWithMeta,
     },
-  }
-})
+    communityDmPin: {
+      listPinnedDmChannels: m.listPinnedDmChannels,
+      pinDmConversation: m.pinDmConversation,
+      unpinDmConversation: m.unpinDmConversation,
+    },
+    communityThreadPin: {
+      pinThreadConversation: m.pinThreadConversation,
+      unpinThreadConversation: m.unpinThreadConversation,
+    },
+    communityFriendship: {
+      isBlocked: m.isBlocked,
+      areFriends: m.areFriends,
+      checkFriendshipRelationsBatch: async (db: unknown, actorId: string, targetIds: readonly string[]) => {
+        const users = (await m.getUsersByIdsInternal(db, targetIds)) as Array<{
+          id: string; isBot?: boolean; ownerUserId?: string | null; deletedAt?: string | null
+        }>
+        const usersById = new Map(users.map((u) => [u.id, u]))
+        const blockedTargetIds = new Set<string>()
+        const acceptedTargetIds = new Set<string>()
+        for (const targetId of targetIds) {
+          const target = usersById.get(targetId)
+          if (await m.isBlocked(db, actorId, targetId)) blockedTargetIds.add(targetId)
+          else if ((target?.isBot && target.ownerUserId === actorId) || (await m.areFriends(db, actorId, targetId))) {
+            acceptedTargetIds.add(targetId)
+          }
+        }
+        return { usersById, blockedTargetIds, acceptedTargetIds }
+      },
+    },
+    communityChannel: {
+      resolveChannelAccessContext: m.resolveChannelAccessContext,
+      listReadableMessageChannelsForUser: m.listReadableMessageChannelsForUser,
+      listVisibleChannelIdsForUser: m.listVisibleChannelIdsForUser,
+      listChannelMembershipsForUserInChannels: vi.fn(async () => []),
+      getChannel: m.getChannel,
+      getChannelForMember: m.getChannelForMember,
+      getChannelsByIds: vi.fn(async () => []),
+    },
+    communityAttention: {
+      getAccountAttentionProjectionWithChannels: m.getAccountAttentionProjectionWithChannels,
+    },
+    communityAgentInbox: {
+      listAccessVisibleAnchorScopeForUser: m.listAccessVisibleAnchorScopeForUser,
+      getInboxSnapshotForAgent: m.getInboxSnapshotForAgent,
+      toInboxRows: m.toInboxRows,
+      listUnreadMessagesForAgent: m.listUnreadMessagesForAgent,
+      toAgentMessages: m.toAgentMessages,
+    },
+    communityMessageMark: {
+      listMarksForUser: m.listMarksForUser,
+      countMarksForUser: m.countMarksForUser,
+      listOtherBotMarks: vi.fn(async () => new Map()),
+    },
+    communityNotificationEligibility: {
+      loadUserNotificationSettingLookup: m.loadUserNotificationSettingLookup,
+    },
+    communityReadState: {
+      bumpReadCursor: m.bumpReadCursor,
+      bumpReadCursorsBatch: m.bumpReadCursorsBatch,
+      markAllDmsRead: m.markAllDmsRead,
+      markAllServerChannelsRead: m.markAllServerChannelsRead,
+    },
+    communityMention: {
+      markAllMentionsReadWithRevision: m.markAllMentionsReadWithRevision,
+      dismissMentionWithRevision: m.dismissMentionWithRevision,
+    },
+    communityInbox: {
+      listEligibleUnreadDms: m.listEligibleUnreadDms,
+      listEligibleUnreadGroupDms: m.listEligibleUnreadGroupDms,
+      dismissQuestionTodoWithRevision: m.dismissQuestionTodoWithRevision,
+    },
+    communityMessage: {
+      getMessage: m.getMessage,
+      getMessagesByIdsInChannels: vi.fn(async () => []),
+      createMessage: m.createMessage,
+    },
+    communityAttachment: { listByMessageIds: m.listByMessageIds },
+    communityUserProfile: { getResourceProfiles: vi.fn(async () => []) },
+  }),
+)
 
 import { app } from "../../app"
 

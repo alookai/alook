@@ -3,90 +3,52 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetMemberById = vi.fn()
-const mockUpdateRole = vi.fn()
-const mockListMembersPaginated = vi.fn()
-const mockCountMembers = vi.fn()
-const mockSearchMembers = vi.fn()
-const mockAddMember = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockListOwnerBotsInServer = vi.fn()
-const mockRemoveMemberAndOwnerBots = vi.fn()
-const mockResolveServerByNameForMember = vi.fn()
-const mockIsBotOnline = vi.fn()
-const mockFindBannedUserIdInServer = vi.fn()
-const mockListServerBans = vi.fn()
-const mockBanUserFromServer = vi.fn()
-const mockUnbanUserFromServer = vi.fn()
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+    isBotOnline: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    getMemberById: vi.fn(),
+    updateRole: vi.fn(),
+    listMembersPaginated: vi.fn(),
+    countMembers: vi.fn(),
+    searchMembers: vi.fn(),
+    addMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+    listOwnerBotsInServer: vi.fn(),
+    removeMemberAndOwnerBots: vi.fn(),
+  },
+  communityServer: {
+    resolveServerByNameForMember: vi.fn(),
+  },
+  communityBan: {
+    findBannedUserIdInServer: vi.fn(),
+    listServerBans: vi.fn(),
+    banUserFromServer: vi.fn(),
+    unbanUserFromServer: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-        isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        getMemberById: (...args: unknown[]) => mockGetMemberById(...args),
-        updateRole: (...args: unknown[]) => mockUpdateRole(...args),
-        listMembersPaginated: (...args: unknown[]) => mockListMembersPaginated(...args),
-        countMembers: (...args: unknown[]) => mockCountMembers(...args),
-        searchMembers: (...args: unknown[]) => mockSearchMembers(...args),
-        addMember: (...args: unknown[]) => mockAddMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-        listOwnerBotsInServer: (...args: unknown[]) => mockListOwnerBotsInServer(...args),
-        removeMemberAndOwnerBots: (...args: unknown[]) => mockRemoveMemberAndOwnerBots(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        resolveServerByNameForMember: (...args: unknown[]) =>
-          mockResolveServerByNameForMember(...args),
-      },
-      communityBan: {
-        ...actual.queries.communityBan,
-        findBannedUserIdInServer: (...args: unknown[]) => mockFindBannedUserIdInServer(...args),
-        listServerBans: (...args: unknown[]) => mockListServerBans(...args),
-        banUserFromServer: (...args: unknown[]) => mockBanUserFromServer(...args),
-        unbanUserFromServer: (...args: unknown[]) => mockUnbanUserFromServer(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -107,9 +69,9 @@ const req = createRouteRequester(app, SECRET, {
 describe("community/servers members and bans routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
-    mockGetUserInternal.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
+    q.user.getUserInternal.mockResolvedValue({
       id: "u_2",
       name: "Bob",
       discriminator: "0002",
@@ -118,14 +80,14 @@ describe("community/servers members and bans routes", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockGetMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
-    mockListMemberUserIds.mockResolvedValue(["human_1"])
-    mockListOwnerBotsInServer.mockResolvedValue([])
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.communityMember.getMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
+    q.communityMember.listOwnerBotsInServer.mockResolvedValue([])
   })
 
   it("serves human member pagination with owner-scoped bot gating, search, bot list, and add-bot", async () => {
-    mockListMembersPaginated.mockResolvedValueOnce({
+    q.communityMember.listMembersPaginated.mockResolvedValueOnce({
       members: [
         {
           id: "mem_b1",
@@ -160,7 +122,7 @@ describe("community/servers members and bans routes", () => {
       ],
       hasMore: false,
     })
-    mockCountMembers.mockResolvedValueOnce(2)
+    q.communityMember.countMembers.mockResolvedValueOnce(2)
 
     const listRes = await req.human("GET", "/api/community/servers/srv_1/members")
     expect(listRes.status).toBe(200)
@@ -168,7 +130,7 @@ describe("community/servers members and bans routes", () => {
     expect(listBody.members[0]?.isBot).toBe(true)
     expect(listBody.members[1]?.isBot).toBeUndefined()
 
-    mockSearchMembers.mockResolvedValueOnce({
+    q.communityMember.searchMembers.mockResolvedValueOnce({
       members: [
         { id: "mem_2", userId: "u_2", role: "member", userName: "Bob", userImage: null, userAvatarVersion: 0, discriminator: "0002", statusEmoji: null, statusText: null },
       ],
@@ -176,9 +138,9 @@ describe("community/servers members and bans routes", () => {
     })
     expect((await req.human("GET", "/api/community/servers/srv_1/members/search?q=bo")).status).toBe(200)
 
-    mockGetUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
-    mockResolveServerByNameForMember.mockResolvedValueOnce([{ id: "srv_1" }])
-    mockListMembersPaginated.mockResolvedValueOnce({
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([{ id: "srv_1" }])
+    q.communityMember.listMembersPaginated.mockResolvedValueOnce({
       members: [{ id: "mem_1", userId: "u_1", role: "owner", userName: "Alice", discriminator: "0001", statusEmoji: null, statusText: null }],
       hasMore: false,
     })
@@ -188,23 +150,23 @@ describe("community/servers members and bans routes", () => {
       members: [{ handle: "Alice#0001", role: "owner", online: true }],
     })
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_own", name: "MyBot", discriminator: "0001", image: null, avatarVersion: 0 })
-    mockFindBannedUserIdInServer.mockResolvedValueOnce(null)
-    mockAddMember.mockResolvedValueOnce({ id: "mem_new", userId: "bot_own", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" })
-    mockIsBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_own", name: "MyBot", discriminator: "0001", image: null, avatarVersion: 0 })
+    q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce(null)
+    q.communityMember.addMember.mockResolvedValueOnce({ id: "mem_new", userId: "bot_own", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" })
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
     expect((await req.human("POST", "/api/community/servers/srv_1/members", { body: { userId: "bot_own" } })).status).toBe(201)
   })
 
   it("handles member role update, member kick, and server ban lifecycle", async () => {
-    mockGetMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
-    mockUpdateRole.mockResolvedValueOnce({ id: "mem_2", role: "admin" })
+    q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
+    q.communityMember.updateRole.mockResolvedValueOnce({ id: "mem_2", role: "admin" })
     expect((await req.human("PATCH", "/api/community/servers/srv_1/members/mem_2", { body: { role: "admin" } })).status).toBe(200)
 
-    mockGetMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
-    mockRemoveMemberAndOwnerBots.mockResolvedValueOnce({ removedBotFollows: [] })
+    q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
+    q.communityMember.removeMemberAndOwnerBots.mockResolvedValueOnce({ removedBotFollows: [] })
     expect((await req.human("DELETE", "/api/community/servers/srv_1/members/mem_2")).status).toBe(204)
 
-    mockListServerBans.mockResolvedValueOnce([
+    q.communityBan.listServerBans.mockResolvedValueOnce([
       {
         userId: "u_2",
         userName: "Bob",
@@ -220,17 +182,17 @@ describe("community/servers members and bans routes", () => {
     ])
     expect((await req.human("GET", "/api/community/servers/srv_1/bans")).status).toBe(200)
 
-    mockGetMember
+    q.communityMember.getMember
       .mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
       .mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
-    mockBanUserFromServer.mockResolvedValueOnce({
+    q.communityBan.banUserFromServer.mockResolvedValueOnce({
       wasMember: true,
       removedBotFollows: [],
       ban: { userId: "u_2", reason: "spam", bannedBy: "human_1", createdAt: "2026-01-01T00:00:00.000Z" },
     })
     expect((await req.human("POST", "/api/community/servers/srv_1/bans", { body: { userId: "u_2", reason: "spam" } })).status).toBe(201)
 
-    mockUnbanUserFromServer.mockResolvedValueOnce({ userId: "u_2" })
+    q.communityBan.unbanUserFromServer.mockResolvedValueOnce({ userId: "u_2" })
     expect((await req.human("DELETE", "/api/community/servers/srv_1/bans/u_2")).status).toBe(204)
   })
 })

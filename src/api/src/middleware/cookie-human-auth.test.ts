@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_ACTOR_HEADER,
@@ -6,6 +5,11 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "../routes/route-test-helpers"
 import { requireCookieHumanAuth } from "./auth"
 import { communityResponseMiddleware } from "./community-contract"
 import { isCookieHumanSameOrigin } from "../services/session-auth"
@@ -14,34 +18,19 @@ import type { AppEnv } from "../types"
 const mockGetSessionWithUserByToken = vi.fn()
 const mockDeleteSessionById = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-        deleteSessionById: (...args: unknown[]) => mockDeleteSessionById(...args),
-      },
+vi.mock("../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: {
+      getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
+      deleteSessionById: (...args: unknown[]) => mockDeleteSessionById(...args),
     },
-  }
-})
+  }),
+)
 
 const SECRET = "cookie-human-auth-test-secret"
-
-function makeCookie(token = "tok_cookie_1", secure = true): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  const name = secure ? "__Secure-better-auth.session_token" : "better-auth.session_token"
-  return `${name}=${encodeURIComponent(`${token}.${sig}`)}`
-}
+const makeCookie = (token = "tok_cookie_1", secure = true) =>
+  makeSignedSessionCookie(SECRET, token, secure)
 
 function makeTestApp() {
   return new Hono<AppEnv>()

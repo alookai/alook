@@ -1,31 +1,18 @@
-import type { ComponentProps } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  expectClosedAdvancedDetails,
+  expectEmbedModeHiddenChrome,
+  expectResponsiveComparisonRows,
+  expectSingleRowTablists,
+  expectToolJsonLd,
+  resetToolDomTestState,
+} from "@/test/tool-dom-test-helpers"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { encodeCostConfigToHash } from "@/lib/tools/ai-agent-cost-calculator"
 import { COST_CALCULATOR_FAQS } from "@/lib/tools/ai-agent-cost-guide"
 import AiAgentCostCalculatorPage, { metadata } from "./page"
 
-vi.mock("@/components/home/public-site-header", () => ({
-  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
-    <header data-testid="mock-public-header" data-path={currentPath} />
-  ),
-}))
-vi.mock("@/components/home/landing-footer", () => ({
-  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
-}))
-vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
-    <a href={typeof href === "string" ? href : String(href)} {...props}>
-      {children}
-    </a>
-  ),
-}))
-
-afterEach(() => {
-  window.history.replaceState({}, "", "/")
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-})
+afterEach(resetToolDomTestState)
 
 describe("AiAgentCostCalculatorPage", () => {
   it("exports canonical SEO metadata within strict Title (50-60c) and Meta Description (145-160c) bounds", () => {
@@ -57,19 +44,9 @@ describe("AiAgentCostCalculatorPage", () => {
     expect(visibleText).not.toMatch(/\bPaul Graham\b/i)
 
     // 390px mobile zero-clipping contracts
-    for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-      expect(tablist).not.toHaveClass("flex-wrap")
-    }
-    const advancedDetails = container.querySelector("details")
-    expect(advancedDetails).not.toBeNull()
-    expect(advancedDetails?.hasAttribute("open")).toBe(false)
-    const comparisonRows = container.querySelectorAll("table tbody tr")
-    expect(comparisonRows.length).toBeGreaterThanOrEqual(5)
-    for (const row of comparisonRows) {
-      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
-      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
-    }
+    expectSingleRowTablists()
+    expectClosedAdvancedDetails(container)
+    expectResponsiveComparisonRows(container, 5)
 
     // Default 5-dev startup preset numbers (Annual default -> toggle to Monthly)
     expect(screen.getByRole("button", { name: "5-dev startup" })).toHaveAttribute("aria-pressed", "true")
@@ -110,11 +87,7 @@ describe("AiAgentCostCalculatorPage", () => {
 
     for (const faq of COST_CALCULATOR_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
 
-    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
-      "@graph": Array<Record<string, unknown>>
-    }
-    expect(parsed["@graph"].map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
-    expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3)
+    expectToolJsonLd(container, { breadcrumbLength: 3 })
   })
 
   it("hydrates shared config from URL hash and hides site chrome & bridge CTA in ?embed=1 mode", () => {
@@ -130,9 +103,7 @@ describe("AiAgentCostCalculatorPage", () => {
     })
     window.history.replaceState({}, "", `/tools/ai-agent-cost-calculator?embed=1${hash}`)
     const { container } = render(<AiAgentCostCalculatorPage />)
-    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
-    expect(screen.queryByTestId("mock-public-header")).toBeNull()
-    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
+    expectEmbedModeHiddenChrome(container)
     expect(screen.queryByTestId("cost-share-btn")).toBeNull()
     expect(screen.queryByTestId("usage-tracking-cta")).toBeNull()
     expect(container.querySelector('a[href="/pricing"]')).toBeNull()

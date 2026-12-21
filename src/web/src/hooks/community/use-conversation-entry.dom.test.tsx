@@ -62,6 +62,117 @@ async function setup() {
   return { ...owner, wrapper, publish }
 }
 
+async function persistAndColdRestoreOwner(
+  account: string,
+  source: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
+  writer: ReturnType<typeof createIdbPersister>,
+  reader: ReturnType<typeof createIdbPersister>,
+) {
+  await writer.persistClient({
+    timestamp: Date.now(),
+    buster: PERSIST_BUSTER,
+    clientState: dehydrate(source.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery }),
+  })
+  writer.stopPersisting()
+  await source.registry.cleanup()
+  source.client.clear()
+
+  const next = await createCommunityQueryOwner(account)
+  const restore = createCommunityRestorePersister(reader, account)
+  await persistQueryClientRestore({
+    queryClient: next.client,
+    persister: restore.persister,
+    buster: PERSIST_BUSTER,
+    maxAge: PERSIST_MAX_AGE_MS,
+  })
+  const input = restore.takeCollections()
+  await restoreCommunityCollections(next.registry, input)
+  next.registry.captureRestoredCollections(input)
+  next.registry.runtime.ws.actions.activateProfileAccount(account)
+  discardCommunityRestoreReplacements(next.registry)
+  restoreConversationDisplayWindows(next.registry, input)
+  return next
+}
+
+function makeOwnerWrapper(owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>) {
+  return function OwnerWrapper({ children }: PropsWithChildren) {
+    return (
+      <QueryClientProvider client={owner.client}>
+        <CommunityDbProvider registry={owner.registry}>{children}</CommunityDbProvider>
+      </QueryClientProvider>
+    )
+  }
+}
+
+function makeTwoMessageDmEntry(readStateRevision?: number) {
+  const entry = dmConversationEntryFixture()
+  entry.messages = [
+    { ...entry.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
+    { ...entry.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
+  ]
+  entry.profiles = [...entry.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
+  entry.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: entry.messages[0].createdAt }
+  if (readStateRevision !== undefined) entry.readStateRevision = readStateRevision
+  entry.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
+  entry.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+  return entry
+}
+
+function mountWarmDmReentryRoute(owner: Awaited<ReturnType<typeof setup>>) {
+  let showBody = true
+  let body: ReturnType<typeof useDmMessages> | undefined
+  const navigation = { entryIntent: { href: "/c/me/c1" } }
+  function Body() {
+    body = useDmMessages("c1", { viewerUserId: "viewer" })
+    return null
+  }
+  function Route() {
+    useChannelMetadata(null, "c1")
+    return showBody ? createElement(Body) : null
+  }
+  const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
+  const view = render(tree(), { wrapper: owner.wrapper })
+  return {
+    view,
+    get body() { return body },
+    leave() {
+      showBody = false
+      navigation.entryIntent = { href: "/c/me" }
+      view.rerender(tree())
+    },
+    reenter() {
+      showBody = true
+      navigation.entryIntent = { href: "/c/me/c1" }
+      view.rerender(tree())
+    },
+  }
+}
+
+async function publishUnreadAttentionScope(
+  owner: Awaited<ReturnType<typeof setup>>,
+  lastUnreadSeq: number,
+) {
+  await publishAccountAttentionSnapshot(owner.client, {
+    snapshot: {
+      resources: resourceBundleFixture(),
+      scopes: [{
+        scopeId: "c1",
+        channelId: "c1",
+        serverId: "s1",
+        ordinaryUnread: true,
+        lastUnreadSeq,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      }],
+      items: [],
+      limit: 100,
+      truncated: false,
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+    },
+    proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
+  })
+}
+
 describe("conversation entry selection", () => {
   it.each(["row", "clock only"] as const)("keeps a restored display stable with a %s read snapshot while entry is held", async pointer => {
     const { client, registry, wrapper, publish } = await setup()
@@ -1518,19 +1629,7 @@ describe("first body frame after actual disk save and a fresh owner", () => {
     let view: ReturnType<typeof render> | undefined
     let installed = false
     try {
-      await writer.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(source.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery }) })
-      writer.stopPersisting()
-      await source.registry.cleanup()
-      source.client.clear()
-      const next = await createCommunityQueryOwner(account)
-      const restore = createCommunityRestorePersister(reader, account)
-      await persistQueryClientRestore({ queryClient: next.client, persister: restore.persister, buster: PERSIST_BUSTER, maxAge: PERSIST_MAX_AGE_MS })
-      const input = restore.takeCollections()
-      await restoreCommunityCollections(next.registry, input)
-      next.registry.captureRestoredCollections(input)
-      next.registry.runtime.ws.actions.activateProfileAccount(account)
-      discardCommunityRestoreReplacements(next.registry)
-      restoreConversationDisplayWindows(next.registry, input)
+      const next = await persistAndColdRestoreOwner(account, source, writer, reader)
       expect(next.registry.collections.messages.get("preview-body")?.content).toBe("Saved preview body")
       expect(next.client.getQueryData(forumKey)).toBeDefined()
       expect(next.registry).not.toBe(source.registry)
@@ -1808,29 +1907,13 @@ describe("cache-first New boundary and jump", () => {
 
   it("derives provisional newBoundary on warm re-entry when input.newAfterSeq is null and retires it on cross-device read advance", async () => {
     const owner = await setup()
-    const old = dmConversationEntryFixture()
-    old.messages = [
-      { ...old.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-      { ...old.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
-    ]
-    old.profiles = [...old.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    old.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: old.messages[0].createdAt }
-    old.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    const old = makeTwoMessageDmEntry()
     load.mockResolvedValue(old)
 
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
+    const route = mountWarmDmReentryRoute(owner)
     try {
-      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
+      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
+      route.leave()
 
       const fresh = {
         ...old,
@@ -1845,22 +1928,20 @@ describe("cache-first New boundary and jump", () => {
       await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
       expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
 
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      expect(body?.messages.map(message => message.id)).toEqual(["m1", "m2"])
-      expect(body?.newBoundary).toEqual({
+      route.reenter()
+      expect(route.body?.messages.map(message => message.id)).toEqual(["m1", "m2"])
+      expect(route.body?.newBoundary).toEqual({
         afterSeq: 1,
         target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" },
       })
-      expect(body?.retiredNewTargetId).toBeUndefined()
+      expect(route.body?.retiredNewTargetId).toBeUndefined()
 
       await act(async () => { held.resolve(fresh); await refresh })
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.newBoundary).toEqual({ afterSeq: 2, target: null })
-      expect(body?.retiredNewTargetId).toBe("m2")
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.newBoundary).toEqual({ afterSeq: 2, target: null })
+      expect(route.body?.retiredNewTargetId).toBe("m2")
     } finally {
-      view.unmount()
+      route.view.unmount()
       owner.client.clear()
     }
   })
@@ -1893,16 +1974,7 @@ describe("cache-first New boundary and jump", () => {
       for (const message of liveBatch) {
         owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message })
       }
-      await publishAccountAttentionSnapshot(owner.client, {
-        snapshot: {
-          resources: resourceBundleFixture(),
-          scopes: [{ scopeId: "c1", channelId: "c1", serverId: "s1", ordinaryUnread: true,
-            lastUnreadSeq: 28, lastAttentionSeq: null, attentionCount: 0 }],
-          items: [], limit: 100, truncated: false,
-          included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-        },
-        proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
-      })
+      await publishUnreadAttentionScope(owner, 28)
     })
     owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
 
@@ -1922,16 +1994,7 @@ describe("cache-first New boundary and jump", () => {
       })
 
       await act(async () => {
-        await publishAccountAttentionSnapshot(owner.client, {
-          snapshot: {
-            resources: resourceBundleFixture(),
-            scopes: [{ scopeId: "c1", channelId: "c1", serverId: "s1", ordinaryUnread: true,
-              lastUnreadSeq: 30, lastAttentionSeq: null, attentionCount: 0 }],
-            items: [], limit: 100, truncated: false,
-            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-          },
-          proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
-        })
+        await publishUnreadAttentionScope(owner, 30)
       })
       hook.rerender()
       expect(hook.result.current.latestSeq).toBe(28)
@@ -1939,16 +2002,7 @@ describe("cache-first New boundary and jump", () => {
       expect(hook.result.current.positionDataState).toBe("pending")
 
       await act(async () => {
-        await publishAccountAttentionSnapshot(owner.client, {
-          snapshot: {
-            resources: resourceBundleFixture(),
-            scopes: [{ scopeId: "c1", channelId: "c1", serverId: "s1", ordinaryUnread: true,
-              lastUnreadSeq: 28, lastAttentionSeq: null, attentionCount: 0 }],
-            items: [], limit: 100, truncated: false,
-            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-          },
-          proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
-        })
+        await publishUnreadAttentionScope(owner, 28)
       })
       hook.rerender()
       expect(hook.result.current.readSnapshotFetching).toBe(false)
@@ -1989,15 +2043,9 @@ describe("cache-first New boundary and jump", () => {
     base.newBoundary = { afterSeq: 16, target: null }
     load.mockResolvedValue(base)
 
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
+    const route = mountWarmDmReentryRoute(owner)
     try {
-      await waitFor(() => expect(body?.messages).toHaveLength(16))
+      await waitFor(() => expect(route.body?.messages).toHaveLength(16))
       const livePeer = [
         { ...base.messages[0], id: "m17", seq: 17, authorId: "peer", createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, 17)).toISOString() },
         { ...base.messages[0], id: "m18", seq: 18, authorId: "peer", createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, 18)).toISOString() },
@@ -2012,9 +2060,7 @@ describe("cache-first New boundary and jump", () => {
           readStates: [{ channelId: "c1", lastReadMessageId: "m17", lastReadSeq: 17, lastReadAt: livePeer[0].createdAt }],
         })
       })
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
+      route.leave()
 
       const confirmed = {
         ...base,
@@ -2031,54 +2077,35 @@ describe("cache-first New boundary and jump", () => {
       await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
       expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
 
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      expect(body?.isFetching).toBe(true)
-      expect(body?.latestSeq).toBe(18)
-      expect(body?.readSnapshotFetching).toBe(false)
-      expect(body?.positionDataState).toBe("ready")
-      expect(body?.newBoundary).toEqual({
+      route.reenter()
+      expect(route.body?.isFetching).toBe(true)
+      expect(route.body?.latestSeq).toBe(18)
+      expect(route.body?.readSnapshotFetching).toBe(false)
+      expect(route.body?.positionDataState).toBe("ready")
+      expect(route.body?.newBoundary).toEqual({
         afterSeq: 17,
         target: { id: "m18", channelId: "c1", seq: 18, authorId: "peer" },
       })
 
       await act(async () => { held.resolve(confirmed); await refresh })
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.newBoundary?.target?.id).toBe("m18")
-      expect(body?.retiredNewTargetId).toBeUndefined()
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.newBoundary?.target?.id).toBe("m18")
+      expect(route.body?.retiredNewTargetId).toBeUndefined()
     } finally {
-      view.unmount()
+      route.view.unmount()
       owner.client.clear()
     }
   })
 
   it("preserves confirmed New across later read-advanced refetches on unpinned entry=1", async () => {
     const owner = await setup()
-    const old = dmConversationEntryFixture()
-    old.messages = [
-      { ...old.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-      { ...old.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
-    ]
-    old.profiles = [...old.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    old.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: old.messages[0].createdAt }
-    old.readStateRevision = 4
-    old.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    const old = makeTwoMessageDmEntry(4)
     load.mockResolvedValue(old)
 
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
+    const route = mountWarmDmReentryRoute(owner)
     try {
-      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
+      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
+      route.leave()
 
       const held = deferred<typeof old>()
       load.mockReturnValue(held.promise)
@@ -2087,17 +2114,15 @@ describe("cache-first New boundary and jump", () => {
       await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
       expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
 
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      expect(body?.readSnapshotFetching).toBe(false)
-      expect(body?.positionDataState).toBe("ready")
-      expect(body?.newBoundary?.target?.id).toBe("m2")
+      route.reenter()
+      expect(route.body?.readSnapshotFetching).toBe(false)
+      expect(route.body?.positionDataState).toBe("ready")
+      expect(route.body?.newBoundary?.target?.id).toBe("m2")
 
       await act(async () => { held.resolve(old); await refresh })
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.newBoundary?.target?.id).toBe("m2")
-      expect(body?.retiredNewTargetId).toBeUndefined()
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.newBoundary?.target?.id).toBe("m2")
+      expect(route.body?.retiredNewTargetId).toBeUndefined()
 
       await act(async () => {
         ingestReadStateSnapshot(owner.registry, {
@@ -2114,41 +2139,24 @@ describe("cache-first New boundary and jump", () => {
       load.mockResolvedValueOnce(postReadRefetch)
       await act(async () => { await owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
       await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.newBoundary?.target?.id).toBe("m2")
-      expect(body?.retiredNewTargetId).toBeUndefined()
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.newBoundary?.target?.id).toBe("m2")
+      expect(route.body?.retiredNewTargetId).toBeUndefined()
     } finally {
-      view.unmount()
+      route.view.unmount()
       owner.client.clear()
     }
   })
 
   it("reports entryBoundaryPending only while an unpinned entry=1 is fetching and clears it on error", async () => {
     const owner = await setup()
-    const old = dmConversationEntryFixture()
-    old.messages = [
-      { ...old.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-      { ...old.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
-    ]
-    old.profiles = [...old.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    old.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: old.messages[0].createdAt }
-    old.readStateRevision = 4
-    old.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    const old = makeTwoMessageDmEntry(4)
     load.mockResolvedValue(old)
 
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
+    const route = mountWarmDmReentryRoute(owner)
     try {
-      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
+      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
+      route.leave()
 
       const held = deferred<typeof old>()
       load.mockReturnValue(held.promise)
@@ -2156,16 +2164,14 @@ describe("cache-first New boundary and jump", () => {
       act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
       await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
 
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      expect(body?.entryBoundaryPending).toBe(true)
+      route.reenter()
+      expect(route.body?.entryBoundaryPending).toBe(true)
 
       await act(async () => { held.reject(new Error("offline")); await refresh.catch(() => undefined) })
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.entryBoundaryPending).toBe(false)
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.entryBoundaryPending).toBe(false)
     } finally {
-      view.unmount()
+      route.view.unmount()
       owner.client.clear()
     }
   })
@@ -2206,14 +2212,9 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         createdAt: "2026-10-01T00:00:03.000Z",
       }
       load.mockResolvedValueOnce({ message: sent, profiles: base.profiles, relatedMessages: [] })
-      const sourceWrapper = ({ children }: PropsWithChildren) => (
-        <QueryClientProvider client={source.client}>
-          <CommunityDbProvider registry={source.registry}>{children}</CommunityDbProvider>
-        </QueryClientProvider>
-      )
       const sender = renderHook(
         () => (kind === "dm" ? useSendDmMessage() : useSendMessage()),
-        { wrapper: sourceWrapper },
+        { wrapper: makeOwnerWrapper(source) },
       )
       await act(async () => {
         if (kind === "dm") {
@@ -2234,29 +2235,7 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       })
       sender.unmount()
 
-      await writer.persistClient({
-        timestamp: Date.now(),
-        buster: PERSIST_BUSTER,
-        clientState: dehydrate(source.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery }),
-      })
-      writer.stopPersisting()
-      await source.registry.cleanup()
-      source.client.clear()
-
-      const next = await createCommunityQueryOwner(account)
-      const restore = createCommunityRestorePersister(reader, account)
-      await persistQueryClientRestore({
-        queryClient: next.client,
-        persister: restore.persister,
-        buster: PERSIST_BUSTER,
-        maxAge: PERSIST_MAX_AGE_MS,
-      })
-      const input = restore.takeCollections()
-      await restoreCommunityCollections(next.registry, input)
-      next.registry.captureRestoredCollections(input)
-      next.registry.runtime.ws.actions.activateProfileAccount(account)
-      discardCommunityRestoreReplacements(next.registry)
-      restoreConversationDisplayWindows(next.registry, input)
+      const next = await persistAndColdRestoreOwner(account, source, writer, reader)
 
       const refreshed = {
         ...base,
@@ -2265,14 +2244,9 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       }
       const held = deferred<typeof refreshed>()
       load.mockReturnValue(held.promise)
-      const nextWrapper = ({ children }: PropsWithChildren) => (
-        <QueryClientProvider client={next.client}>
-          <CommunityDbProvider registry={next.registry}>{children}</CommunityDbProvider>
-        </QueryClientProvider>
-      )
       const restoredHook = renderHook(
         () => (kind === "dm" ? useDmMessages("c1", { viewerUserId: account }) : useMessages("c1", { serverId: "s1", viewerUserId: account })),
-        { wrapper: nextWrapper },
+        { wrapper: makeOwnerWrapper(next) },
       )
       try {
         await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
@@ -2366,40 +2340,13 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         wsContext,
       )
 
-      await writer.persistClient({
-        timestamp: Date.now(),
-        buster: PERSIST_BUSTER,
-        clientState: dehydrate(source.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery }),
-      })
-      writer.stopPersisting()
-      await source.registry.cleanup()
-      source.client.clear()
-
-      const next = await createCommunityQueryOwner(account)
-      const restore = createCommunityRestorePersister(reader, account)
-      await persistQueryClientRestore({
-        queryClient: next.client,
-        persister: restore.persister,
-        buster: PERSIST_BUSTER,
-        maxAge: PERSIST_MAX_AGE_MS,
-      })
-      const input = restore.takeCollections()
-      await restoreCommunityCollections(next.registry, input)
-      next.registry.captureRestoredCollections(input)
-      next.registry.runtime.ws.actions.activateProfileAccount(account)
-      discardCommunityRestoreReplacements(next.registry)
-      restoreConversationDisplayWindows(next.registry, input)
+      const next = await persistAndColdRestoreOwner(account, source, writer, reader)
 
       const held = deferred<typeof base>()
       load.mockReturnValue(held.promise)
-      const nextWrapper = ({ children }: PropsWithChildren) => (
-        <QueryClientProvider client={next.client}>
-          <CommunityDbProvider registry={next.registry}>{children}</CommunityDbProvider>
-        </QueryClientProvider>
-      )
       const restoredHook = renderHook(
         () => useMessages("c1", { serverId: "s1", viewerUserId: account }),
-        { wrapper: nextWrapper },
+        { wrapper: makeOwnerWrapper(next) },
       )
       try {
         await waitFor(() => expect(load).toHaveBeenCalledOnce())

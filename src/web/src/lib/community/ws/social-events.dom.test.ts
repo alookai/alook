@@ -156,7 +156,6 @@ describe("useCommunityWs — account unread projection", () => {
     vi.useFakeTimers()
     try {
       await mountHook({ viewerUserId: "u_me" })
-      const { useCommunityStore } = await import("@/stores/community")
       getCapturedRuntime().ui.actions.setCurrentServerId("srv_open")
       getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
       resetHookMemoization()

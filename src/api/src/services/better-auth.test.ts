@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 import type { ApiBetterAuthEnv } from "./better-auth"
 
 const mockProbeAvailableDiscriminator = vi.fn()
@@ -6,29 +7,21 @@ const mockGetUserByEmailInternal = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockRecordSignupBaseline = vi.fn()
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries(
+    {
       user: {
-        ...actual.queries.user,
-        probeAvailableDiscriminator: (...args: unknown[]) =>
-          mockProbeAvailableDiscriminator(...args),
-        getUserByEmailInternal: (...args: unknown[]) =>
-          mockGetUserByEmailInternal(...args),
-        getUserInternal: (...args: unknown[]) =>
-          mockGetUserInternal(...args),
+        probeAvailableDiscriminator: (...args: unknown[]) => mockProbeAvailableDiscriminator(...args),
+        getUserByEmailInternal: (...args: unknown[]) => mockGetUserByEmailInternal(...args),
+        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
       },
       productAnalytics: {
-        ...actual.queries.productAnalytics,
-        recordSignupBaseline: (...args: unknown[]) =>
-          mockRecordSignupBaseline(...args),
+        recordSignupBaseline: (...args: unknown[]) => mockRecordSignupBaseline(...args),
       },
     },
-  }
-})
+    { preserveD1Retry: true },
+  ),
+)
 
 import { createAuth } from "./better-auth"
 

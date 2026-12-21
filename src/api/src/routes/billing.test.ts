@@ -1,32 +1,15 @@
 import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 import type { ApiEnv } from "../types"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockRecordAnalyticsConsent = vi.fn()
 const mockGetBillingSummary = vi.fn()
 const mockCreateCheckout = vi.fn()
 const mockCreatePortal = vi.fn()
 const mockCancelScheduledChange = vi.fn()
-const mockRecordWebhookEvent = vi.fn()
-const mockGetCoMemberUserIds = vi.fn()
-const mockGetVisibleBotCoMemberUserIds = vi.fn()
-const mockGetFriendUserIds = vi.fn()
-const mockListDmPeerUserIds = vi.fn()
-const mockListGroupDmPeerUserIds = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBilling = vi.fn()
-const mockGetEffectivePlan = vi.fn()
-const mockGetDefaultPlan = vi.fn()
-const mockApplyBillingPlan = vi.fn()
-const mockListPrices = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../services/db", () => makeMockDbServices())
 
 vi.mock("../services/billing/service", () => ({
   getBillingSummary: (...args: unknown[]) => mockGetBillingSummary(...args),
@@ -35,52 +18,39 @@ vi.mock("../services/billing/service", () => ({
   cancelScheduledChange: (...args: unknown[]) => mockCancelScheduledChange(...args),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      billing: {
-        ...actual.queries.billing,
-        recordAnalyticsConsent: (...args: unknown[]) => mockRecordAnalyticsConsent(...args),
-        recordWebhookEvent: (...args: unknown[]) => mockRecordWebhookEvent(...args),
-        getBilling: (...args: unknown[]) => mockGetBilling(...args),
-        getEffectivePlan: (...args: unknown[]) => mockGetEffectivePlan(...args),
-        getDefaultPlan: (...args: unknown[]) => mockGetDefaultPlan(...args),
-        applyBillingPlan: (...args: unknown[]) => mockApplyBillingPlan(...args),
-        listPrices: (...args: unknown[]) => mockListPrices(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getCoMemberUserIds: (...args: unknown[]) => mockGetCoMemberUserIds(...args),
-        getVisibleBotCoMemberUserIds: (...args: unknown[]) => mockGetVisibleBotCoMemberUserIds(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        getFriendUserIds: (...args: unknown[]) => mockGetFriendUserIds(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        listDmPeerUserIds: (...args: unknown[]) => mockListDmPeerUserIds(...args),
-        listGroupDmPeerUserIds: (...args: unknown[]) => mockListGroupDmPeerUserIds(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  billing: {
+    recordAnalyticsConsent: vi.fn(),
+    recordWebhookEvent: vi.fn(),
+    getBilling: vi.fn(),
+    getEffectivePlan: vi.fn(),
+    getDefaultPlan: vi.fn(),
+    applyBillingPlan: vi.fn(),
+    listPrices: vi.fn(),
+  },
+  communityMember: {
+    getCoMemberUserIds: vi.fn(),
+    getVisibleBotCoMemberUserIds: vi.fn(),
+  },
+  communityFriendship: {
+    getFriendUserIds: vi.fn(),
+  },
+  communityDm: {
+    listDmPeerUserIds: vi.fn(),
+    listGroupDmPeerUserIds: vi.fn(),
+  },
+  communityBot: {
+    getBotOwnedBy: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 import { reconcileBilling } from "../services/billing/reconcile"
@@ -120,7 +90,7 @@ const validSummary = {
 describe("billing and stripe/webhook routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
       userId: "u1",
       email: "u1@example.test",
@@ -128,7 +98,7 @@ describe("billing and stripe/webhook routes", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockGetUserInternal.mockResolvedValue({
+    q.user.getUserInternal.mockResolvedValue({
       id: "u1",
       isBot: false,
       deletedAt: null,
@@ -189,7 +159,7 @@ describe("billing and stripe/webhook routes", () => {
     })
 
     const proof = await createAnalyticsConsentProof("granted", SECRET)
-    mockRecordAnalyticsConsent.mockResolvedValue({ decision: "granted", revision: 3 })
+    q.billing.recordAnalyticsConsent.mockResolvedValue({ decision: "granted", revision: 3 })
     mockCreateCheckout.mockResolvedValue({ url: "https://checkout.stripe.com/c/pay/cs_test" })
 
     const checkoutRes = await app.request(
@@ -276,7 +246,7 @@ describe("billing and stripe/webhook routes", () => {
     expect(badSigRes.status).toBe(400)
     await expect(badSigRes.json()).resolves.toEqual({ error: "BILLING_SIGNATURE_INVALID" })
 
-    mockRecordWebhookEvent.mockResolvedValue(true)
+    q.billing.recordWebhookEvent.mockResolvedValue(true)
     const goodSigRes = await app.request(
       "https://alook.ai/api/stripe/webhook",
       {
@@ -292,21 +262,21 @@ describe("billing and stripe/webhook routes", () => {
 
   it("uses getVisibleBotCoMemberUserIds (never getCoMemberUserIds) when billing downgrade deactivates a bot", async () => {
     const reconcileEnv = { ...env, WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true })) } as unknown as Fetcher } as ApiEnv
-    mockGetBilling.mockResolvedValueOnce({ userId: "u_owner", customerId: null, subscriptionId: null, subscription: null, checkoutAttempt: null })
-    mockGetEffectivePlan.mockResolvedValueOnce({ plan: { id: "pro", displayName: "Pro" }, isFounder: false })
-    mockGetUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
-    mockListPrices.mockResolvedValueOnce([])
-    mockGetDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
-    mockApplyBillingPlan.mockResolvedValueOnce({ applied: true, deactivatedBotIds: ["bot_hidden"], disconnectedMachines: [] })
-    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_hidden", isActive: false, machineId: null })
-    mockGetVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_allowed_member"])
-    mockGetFriendUserIds.mockResolvedValueOnce([])
-    mockListDmPeerUserIds.mockResolvedValueOnce([])
-    mockListGroupDmPeerUserIds.mockResolvedValueOnce([])
+    q.billing.getBilling.mockResolvedValueOnce({ userId: "u_owner", customerId: null, subscriptionId: null, subscription: null, checkoutAttempt: null })
+    q.billing.getEffectivePlan.mockResolvedValueOnce({ plan: { id: "pro", displayName: "Pro" }, isFounder: false })
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+    q.billing.listPrices.mockResolvedValueOnce([])
+    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+    q.billing.applyBillingPlan.mockResolvedValueOnce({ applied: true, deactivatedBotIds: ["bot_hidden"], disconnectedMachines: [] })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot_hidden", isActive: false, machineId: null })
+    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_allowed_member"])
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
 
     expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
-    expect(mockGetVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
-    expect(mockGetCoMemberUserIds).not.toHaveBeenCalled()
+    expect(q.communityMember.getVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
+    expect(q.communityMember.getCoMemberUserIds).not.toHaveBeenCalled()
   })
 
   it("emits checkout.start WAE operation event on success and sanitized failure", async () => {

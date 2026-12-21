@@ -3,7 +3,6 @@ import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityMessage,
   communityMessageTag,
-  communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -18,8 +17,8 @@ import {
   type BatchedMessageRow,
   type RawBatchedMessageRow,
 } from "./batch-reads";
-import { parseEmbeds } from "./message";
-import { accountReadStateRevisionBuilder, type AccountReadState } from "./read-state";
+import { messageProjection, parseEmbeds } from "./message";
+import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
 import {
   buildRankedThreadParticipantsQuery,
   listForumThreadsByCreatedAt,
@@ -101,23 +100,7 @@ export async function batchReadForumEntryCore(
     statements.push(accountReadStateRevisionBuilder(db, input.viewerId));
 
     readStateIdx = statements.length;
-    statements.push(
-      db
-        .select({
-          channelId: communityReadState.channelId,
-          lastReadMessageId: communityReadState.lastReadMessageId,
-          lastReadAt: communityReadState.lastReadAt,
-          lastReadSeq: communityReadState.lastReadSeq,
-        })
-        .from(communityReadState)
-        .where(
-          and(
-            eq(communityReadState.userId, input.viewerId),
-            eq(communityReadState.channelId, input.parentChannelId),
-          ),
-        )
-        .limit(1),
-    );
+    statements.push(channelReadStateBuilder(db, input.viewerId, input.parentChannelId));
   }
 
   const shouldReadPins = Boolean(input.viewerId && input.tag !== FORUM_ARCHIVE_TAG);
@@ -212,20 +195,7 @@ export async function batchReadForumThreadIncludes(
     statements.push(
       db
         .select({
-          id: communityMessage.id,
-          authorId: communityMessage.authorId,
-          content: communityMessage.content,
-          type: communityMessage.type,
-          mentionType: communityMessage.mentionType,
-          replyToId: communityMessage.replyToId,
-          embeds: communityMessage.embeds,
-          createdAt: communityMessage.createdAt,
-          deletedAt: communityMessage.deletedAt,
-          channelId: communityMessage.channelId,
-          authorName: user.name,
-          authorImage: user.image,
-          authorAvatarVersion: user.avatarVersion,
-          authorOwnerUserId: user.ownerUserId,
+          ...messageProjection,
           seq: communityMessage.seq,
           clientNonce: communityMessage.clientNonce,
         })

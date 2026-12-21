@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react"
+import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { Hash } from "@/components/icons/lucide"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { Kbd } from "@/components/ui/kbd"
@@ -7,21 +8,7 @@ import { EmptyState } from "./empty-state"
 import { ScheduleEmptyCatalog } from "./schedule/schedule-empty-catalog"
 
 beforeAll(() => {
-  if (!window.matchMedia) {
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: () => ({
-        matches: false,
-        media: "",
-        onchange: null,
-        addListener: () => {},
-        removeListener: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        dispatchEvent: () => false,
-      }),
-    })
-  }
+  installMatchMediaMock(false)
 })
 
 describe("EmptyState", () => {

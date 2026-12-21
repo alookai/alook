@@ -4,34 +4,24 @@ import {
 } from "@alook/shared/public-share-constants"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   byToken: vi.fn(),
   rate: vi.fn(),
 }))
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mocks.rate(...args),
 }))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityPage: {
-        ...actual.queries.communityPage,
-        getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    communityPage: {
+      getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args),
     },
-  }
-})
+  }),
+)
 
 import { app } from "../app"
 import {

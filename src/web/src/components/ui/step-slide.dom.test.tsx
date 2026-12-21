@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, render, screen } from "@/test/react-dom-harness"
 import { StepSlide } from "./step-slide"
 
 let reducedMotion = false
 
 beforeEach(() => {
   reducedMotion = false
-  vi.stubGlobal("matchMedia", vi.fn((media: string) => ({
-    media,
-    matches: media.includes("prefers-reduced-motion") ? reducedMotion : false,
-    addEventListener() {},
-    removeEventListener() {},
-  })))
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(createMatchMediaMock((media) => (media.includes("prefers-reduced-motion") ? reducedMotion : false))),
+  )
 })
 
 afterEach(() => {

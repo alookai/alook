@@ -5,39 +5,11 @@ import {
   makeChannelSurfaceContext,
   makeHumanSession,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetServer = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockListMemberUserIdsPage = vi.fn()
-const mockGetServerPresenceRoster = vi.fn()
-const mockResolveChannelAccessContext = vi.fn()
-const mockGetDMPeer = vi.fn()
-const mockIsBlocked = vi.fn()
-const mockResolveChannelContentRecipientUserIds = vi.fn()
-const mockCreateChannel = vi.fn()
-const mockUpdateChannel = vi.fn()
-const mockGetChannel = vi.fn()
-const mockIsChannelPrivate = vi.fn()
 const mockResolveTargetForMember = vi.fn()
-const mockGetMessageSurfaceAccessContext = vi.fn()
-const mockGetDirectChildThreadsByIds = vi.fn()
-const mockGetMessage = vi.fn()
-const mockUpsertReadState = vi.fn()
-const mockGetReadStateRevision = vi.fn()
-const mockListParticipantsForChannels = vi.fn()
-const mockClaimIdempotencyKey = vi.fn()
-const mockCompleteIdempotencyKey = vi.fn()
-const mockCountServerChannels = vi.fn()
 const mockCheckRateLimit = vi.fn()
-const mockAdvanceChannelDefaultNotif = vi.fn()
-const mockGetThreadChannelByParentMessage = vi.fn()
-const mockListFollowingBotsForParentMessage = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db", select: vi.fn() })),
@@ -58,110 +30,79 @@ vi.mock("../../services/resolve-ref", async () => {
   }
 })
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        isActiveOwnerBot: vi.fn().mockResolvedValue(false),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-        listMemberUserIdsPage: (...args: unknown[]) => mockListMemberUserIdsPage(...args),
-      },
-      communityMembersResolver: {
-        ...actual.queries.communityMembersResolver,
-        getServerPresenceRoster: (...args: unknown[]) => mockGetServerPresenceRoster(...args),
-        resolveChannelContentRecipientUserIds: (...args: unknown[]) =>
-          mockResolveChannelContentRecipientUserIds(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        getDMPeer: (...args: unknown[]) => mockGetDMPeer(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        isBlocked: (...args: unknown[]) => mockIsBlocked(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        createChannel: (...args: unknown[]) => mockCreateChannel(...args),
-        updateChannel: (...args: unknown[]) => mockUpdateChannel(...args),
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        isChannelPrivate: (...args: unknown[]) => mockIsChannelPrivate(...args),
-        resolveChannelAccessContext: (...args: unknown[]) =>
-          mockResolveChannelAccessContext(...args),
-        countServerChannels: (...args: unknown[]) => mockCountServerChannels(...args),
-        getMessageSurfaceAccessContext: (...args: unknown[]) =>
-          mockGetMessageSurfaceAccessContext(...args),
-        getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args),
-        getThreadChannelByParentMessage: (...args: unknown[]) =>
-          mockGetThreadChannelByParentMessage(...args),
-        canUserWriteChannel: vi.fn(async () => true),
-        listChannelMemberIds: vi.fn(async () => []),
-        filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
-      },
-      communityBotFollow: {
-        ...actual.queries.communityBotFollow,
-        listFollowingBotsForParentMessage: (...args: unknown[]) =>
-          mockListFollowingBotsForParentMessage(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessage: (...args: unknown[]) => mockGetMessage(...args),
-        getIssuedSeq: vi.fn(async () => 0),
-        getMessageByAuthorAndNonce: vi.fn(async () => null),
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        upsertReadState: (...args: unknown[]) => mockUpsertReadState(...args),
-        getReadStateRevision: (...args: unknown[]) => mockGetReadStateRevision(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        listParticipantsForChannels: (...args: unknown[]) =>
-          mockListParticipantsForChannels(...args),
-      },
-      communityNotificationSetting: {
-        ...actual.queries.communityNotificationSetting,
-        advanceReadStateRevisionsForChannelDefaultNotificationChange: (...args: unknown[]) =>
-          mockAdvanceChannelDefaultNotif(...args),
-      },
-      reliability: {
-        ...actual.queries.reliability,
-        claimIdempotencyKey: (...args: unknown[]) => mockClaimIdempotencyKey(...args),
-        completeIdempotencyKey: (...args: unknown[]) => mockCompleteIdempotencyKey(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+  },
+  communityWorkThread: {
+    isActiveOwnerBot: vi.fn().mockResolvedValue(false),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+    listMemberUserIdsPage: vi.fn(),
+  },
+  communityMembersResolver: {
+    getServerPresenceRoster: vi.fn(),
+    resolveChannelContentRecipientUserIds: vi.fn(),
+  },
+  communityDm: {
+    getDMPeer: vi.fn(),
+  },
+  communityFriendship: {
+    isBlocked: vi.fn(),
+  },
+  communityChannel: {
+    createChannel: vi.fn(),
+    updateChannel: vi.fn(),
+    getChannel: vi.fn(),
+    isChannelPrivate: vi.fn(),
+    resolveChannelAccessContext: vi.fn(),
+    countServerChannels: vi.fn(),
+    getMessageSurfaceAccessContext: vi.fn(),
+    getDirectChildThreadsByIds: vi.fn(),
+    getThreadChannelByParentMessage: vi.fn(),
+    canUserWriteChannel: vi.fn(async () => true),
+    listChannelMemberIds: vi.fn(async () => []),
+    filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
+  },
+  communityBotFollow: {
+    listFollowingBotsForParentMessage: vi.fn(),
+  },
+  communityMessage: {
+    getMessage: vi.fn(),
+    getIssuedSeq: vi.fn(async () => 0),
+    getMessageByAuthorAndNonce: vi.fn(async () => null),
+  },
+  communityReadState: {
+    upsertReadState: vi.fn(),
+    getReadStateRevision: vi.fn(),
+  },
+  communityThread: {
+    listParticipantsForChannels: vi.fn(),
+  },
+  communityNotificationSetting: {
+    advanceReadStateRevisionsForChannelDefaultNotificationChange: vi.fn(),
+  },
+  reliability: {
+    claimIdempotencyKey: vi.fn(),
+    completeIdempotencyKey: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -209,15 +150,15 @@ function makeAccessCtx(
 describe("community/channels core & presence routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockClaimIdempotencyKey.mockResolvedValue({ state: "claimed" })
-    mockCompleteIdempotencyKey.mockResolvedValue(undefined)
-    mockCountServerChannels.mockResolvedValue(1)
-    mockIsChannelPrivate.mockResolvedValue(false)
-    mockAdvanceChannelDefaultNotif.mockResolvedValue([])
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.reliability.claimIdempotencyKey.mockResolvedValue({ state: "claimed" })
+    q.reliability.completeIdempotencyKey.mockResolvedValue(undefined)
+    q.communityChannel.countServerChannels.mockResolvedValue(1)
+    q.communityChannel.isChannelPrivate.mockResolvedValue(false)
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockResolvedValue([])
   })
 
   it("rejects bot on POST /api/community/channels with 403 before JSON parsing", async () => {
@@ -229,15 +170,15 @@ describe("community/channels core & presence routes", () => {
   })
 
   it("creates a server channel on POST /api/community/channels with 201", async () => {
-    mockGetServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
-    mockGetMember.mockResolvedValue({ userId: "human_1", role: "owner", serverId: "srv_1" })
-    mockCreateChannel.mockResolvedValue({
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
+    q.communityMember.getMember.mockResolvedValue({ userId: "human_1", role: "owner", serverId: "srv_1" })
+    q.communityChannel.createChannel.mockResolvedValue({
       ...makeChannelSurfaceContext().channel,
       id: "ch_new",
       name: "announcements",
       position: 1,
     })
-    mockListMemberUserIds.mockResolvedValue(["human_1"])
+    q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
 
     const res = await req.human("POST", "/api/community/channels", {
       body: { type: "text", serverId: "srv_1", name: "Announcements" },
@@ -255,16 +196,16 @@ describe("community/channels core & presence routes", () => {
       }
       return Response.json({ ok: true, sent: 1 })
     })
-    mockGetMessage.mockResolvedValueOnce({
+    q.communityMessage.getMessage.mockResolvedValueOnce({
       id: "msg_root",
       channelId: "ch_1",
       authorId: "human_1",
       content: "Track this",
       deletedAt: null,
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
-    mockGetThreadChannelByParentMessage.mockResolvedValueOnce(null)
-    mockCreateChannel.mockResolvedValueOnce({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce(null)
+    q.communityChannel.createChannel.mockResolvedValueOnce({
       ...makeChannelSurfaceContext().channel,
       id: "thr_new",
       name: "Track this",
@@ -274,8 +215,8 @@ describe("community/channels core & presence routes", () => {
       creatorId: "human_1",
       archived: 0,
     })
-    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
-    mockListFollowingBotsForParentMessage.mockResolvedValueOnce([
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityBotFollow.listFollowingBotsForParentMessage.mockResolvedValueOnce([
       {
         id: "bot_1",
         ownerUserId: "human_1",
@@ -291,7 +232,7 @@ describe("community/channels core & presence routes", () => {
       body: { type: "thread", messageId: "msg_root", name: "Track this" },
     })
     expect(res.status).toBe(201)
-    expect(mockListFollowingBotsForParentMessage).toHaveBeenCalledWith(expect.anything(), {
+    expect(q.communityBotFollow.listFollowingBotsForParentMessage).toHaveBeenCalledWith(expect.anything(), {
       messageId: "msg_root",
       threadChannelId: "thr_new",
     })
@@ -321,18 +262,18 @@ describe("community/channels core & presence routes", () => {
       if (init?.body) emptyWsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
       return Response.json({ ok: true, sent: 1 })
     })
-    mockGetMessage.mockResolvedValueOnce({
+    q.communityMessage.getMessage.mockResolvedValueOnce({
       id: "msg_priv",
       channelId: "ch_priv",
       authorId: "human_1",
       content: "Private root",
       deletedAt: null,
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext({
       channel: { ...makeChannelSurfaceContext().channel, id: "ch_priv", type: "text" },
     }))
-    mockGetThreadChannelByParentMessage.mockResolvedValueOnce(null)
-    mockCreateChannel.mockResolvedValueOnce({
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce(null)
+    q.communityChannel.createChannel.mockResolvedValueOnce({
       ...makeChannelSurfaceContext().channel,
       id: "thr_priv",
       name: "Private root",
@@ -342,8 +283,8 @@ describe("community/channels core & presence routes", () => {
       creatorId: "human_1",
       archived: 0,
     })
-    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
-    mockListFollowingBotsForParentMessage.mockResolvedValueOnce([])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityBotFollow.listFollowingBotsForParentMessage.mockResolvedValueOnce([])
     const privRes = await req.human("POST", "/api/community/channels", {
       env: makeEnv(emptyWsFetch),
       body: { type: "thread", messageId: "msg_priv", name: "Private root" },
@@ -361,34 +302,34 @@ describe("community/channels core & presence routes", () => {
   })
 
   it("enforces 404 before 400 invalid body on PUT /api/community/channels/:id/read", async () => {
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(null)
-    mockGetMessage.mockResolvedValue(null)
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(null)
+    q.communityMessage.getMessage.mockResolvedValue(null)
 
     const notFoundRes = await req.human("PUT", "/api/community/channels/ch_missing/read", {
       body: { wrongField: 123 },
     })
     expect(notFoundRes.status).toBe(404)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     const invalidBodyRes = await req.human("PUT", "/api/community/channels/ch_1/read", { body: { extra: true } })
     expect(invalidBodyRes.status).toBe(400)
 
-    mockGetMessage.mockResolvedValue(null)
+    q.communityMessage.getMessage.mockResolvedValue(null)
     const missingMsgRes = await req.human("PUT", "/api/community/channels/ch_1/read", {
       body: { lastReadMessageId: "msg_missing" },
     })
     expect(missingMsgRes.status).toBe(404)
 
     // work_thread non-owner gets opaque 404 before body validation
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("other_owner"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("other_owner"))
     const nonOwnerWorkRead = await req.human("PUT", "/api/community/channels/wt_1/read", {
       body: { lastReadMessageId: "msg_wt_1" },
     })
     expect(nonOwnerWorkRead.status).toBe(404)
 
     // work_thread owner passes access check (reaches message lookup / 404 when message missing, not blocked by owner check)
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
-    mockGetMessage.mockResolvedValueOnce(null)
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
     const ownerWorkReadMissingMsg = await req.human("PUT", "/api/community/channels/wt_1/read", {
       body: { lastReadMessageId: "msg_missing_wt" },
     })
@@ -406,7 +347,7 @@ describe("community/channels core & presence routes", () => {
       expect(JSON.parse(rawBody)).toEqual({ serverId: "srv_1" })
       return Response.json({ onlineUserIds: ["human_1"] })
     })
-    mockGetServerPresenceRoster.mockResolvedValue({
+    q.communityMembersResolver.getServerPresenceRoster.mockResolvedValue({
       humanUserIds: ["human_1", "human_2"],
       onlineBotUserIds: ["bot_online"],
       offlineBotUserIds: ["bot_offline"],
@@ -421,34 +362,34 @@ describe("community/channels core & presence routes", () => {
       truncated: false,
     })
 
-    mockGetServerPresenceRoster.mockRejectedValueOnce(new Error("D1_OVERLOADED"))
+    q.communityMembersResolver.getServerPresenceRoster.mockRejectedValueOnce(new Error("D1_OVERLOADED"))
     const errRes = await req.human("GET", "/api/community/servers/srv_1/presence", { env: makeEnv(wsFetch) })
     expect(errRes.status).toBe(503)
     expect(errRes.headers.get("Retry-After")).toBe("1")
   })
 
   it("serves GET /api/community/channels/:id/presence and blocks DM presence when blocked", async () => {
-    mockResolveChannelAccessContext.mockResolvedValue(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValue(
       makeAccessCtx(
         { id: "dm_1", serverId: null, name: null, type: "dm" },
         undefined,
         { isPrivate: true, isChannelMember: true },
       ),
     )
-    mockGetDMPeer.mockResolvedValue({ otherUserId: "human_2" })
-    mockIsBlocked.mockResolvedValue(true)
+    q.communityDm.getDMPeer.mockResolvedValue({ otherUserId: "human_2" })
+    q.communityFriendship.isBlocked.mockResolvedValue(true)
 
     const blockedRes = await req.human("GET", "/api/community/channels/dm_1/presence")
     expect(blockedRes.status).toBe(403)
 
-    mockResolveChannelAccessContext.mockResolvedValue(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValue(
       makeAccessCtx(
         { id: "ch_1", serverId: "srv_1", name: "general", type: "text" },
         undefined,
         { isChannelMember: true },
       ),
     )
-    mockResolveChannelContentRecipientUserIds.mockResolvedValue(["human_1", "human_2"])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValue(["human_1", "human_2"])
 
     const okRes = await req.human("GET", "/api/community/channels/ch_1/presence")
     expect(okRes.status).toBe(200)
@@ -461,8 +402,8 @@ describe("community/channels core & presence routes", () => {
     })
     expect(badRes.status).toBe(400)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockGetDirectChildThreadsByIds.mockResolvedValue([{ id: "thr_1", parentChannelId: "ch_1" }])
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityChannel.getDirectChildThreadsByIds.mockResolvedValue([{ id: "thr_1", parentChannelId: "ch_1" }])
     const participant = {
       channelId: "thr_1",
       userId: "human_1",
@@ -472,7 +413,7 @@ describe("community/channels core & presence routes", () => {
       discriminator: "0001",
       addedAt: "2026-01-01T00:00:00.000Z",
     }
-    mockListParticipantsForChannels.mockResolvedValue([participant])
+    q.communityThread.listParticipantsForChannels.mockResolvedValue([participant])
 
     const okRes = await req.human("POST", "/api/community/channels/participants/batch", {
       body: { parentChannelId: "ch_1", channelIds: ["thr_1"] },
@@ -483,7 +424,7 @@ describe("community/channels core & presence routes", () => {
 
   it("blocks direct message send, forward, and generic PATCH on work_thread channels and enforces owner-only access", async () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
       makeWorkThreadSurface("other_user", { hasAnchorAccess: false }),
     )
     const nonOwnerSend = await req.human("POST", "/api/community/channels/wt_1/messages", {
@@ -491,7 +432,7 @@ describe("community/channels core & presence routes", () => {
     })
     expect(nonOwnerSend.status).toBe(404)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
     const directSend = await req.human("POST", "/api/community/channels/wt_1/messages", {
       body: { content: "hello" },
     })
@@ -500,7 +441,7 @@ describe("community/channels core & presence routes", () => {
       error: { message: "use /api/work/threads/[id]/send for work threads" },
     })
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
     const reservedNonce = await req.human("POST", "/api/community/channels/ch_1/messages", {
       body: { content: "hello", nonce: "srv:fake" },
     })
@@ -509,7 +450,7 @@ describe("community/channels core & presence routes", () => {
       error: { message: "invalid clientNonce" },
     })
 
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "wt_1", serverId: null, name: "My thread", type: "work_thread", creatorId: "human_1", parentChannelId: null },
         { id: "wt_1", serverId: null, name: "My thread", type: "work_thread", creatorId: "human_1", categoryId: null },
@@ -522,7 +463,7 @@ describe("community/channels core & presence routes", () => {
       error: { message: "use /api/work/threads/[id] to update a work thread" },
     })
 
-    mockGetMessageSurfaceAccessContext
+    q.communityChannel.getMessageSurfaceAccessContext
       .mockResolvedValueOnce(makeChannelSurfaceContext())
       .mockResolvedValueOnce(makeWorkThreadSurface("human_1"))
     const forwardToWork = await req.human("POST", "/api/community/messages/forward", {
@@ -540,20 +481,20 @@ describe("community/channels core & presence routes", () => {
   it("allows bots to rename text and group_dm side threads with natural titles and broadcasts CHILD_CHANNEL_UPDATE", async () => {
     const wsFetch = vi.fn(async () => Response.json({ ok: true, sent: 1 }))
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "thr_1", serverId: "srv_1", name: "Initial excerpt", type: "thread", parentChannelId: "ch_text", parentMessageId: "msg_10", creatorId: "bot_1", archived: 0 },
         { id: "ch_text", serverId: "srv_1", name: "general", type: "text", categoryId: null, creatorId: "human_1", archived: 0 },
       ),
     )
-    mockUpdateChannel.mockResolvedValueOnce({
+    q.communityChannel.updateChannel.mockResolvedValueOnce({
       id: "thr_1",
       serverId: "srv_1",
       name: "Auth timeout investigation",
       type: "thread",
       parentChannelId: "ch_text",
     })
-    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
 
     const res = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310", {
       body: { name: "  Auth timeout investigation  " },
@@ -561,26 +502,26 @@ describe("community/channels core & presence routes", () => {
     })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toMatchObject({ id: "thr_1", name: "Auth timeout investigation" })
-    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "thr_1", { name: "Auth timeout investigation" })
+    expect(q.communityChannel.updateChannel).toHaveBeenCalledWith(expect.anything(), "thr_1", { name: "Auth timeout investigation" })
     expect(wsFetch).toHaveBeenCalledTimes(1)
 
     // Group DM side thread
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_grp" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "thr_grp", serverId: null, name: "Old group thread", type: "thread", parentChannelId: "grp_12345678", parentMessageId: "msg_5", creatorId: "human_1", archived: 0 },
         { id: "grp_12345678", serverId: null, name: "Team chat", type: "group_dm", categoryId: null, creatorId: "human_1", archived: 0 },
         { isPrivate: true, isChannelMember: true },
       ),
     )
-    mockUpdateChannel.mockResolvedValueOnce({
+    q.communityChannel.updateChannel.mockResolvedValueOnce({
       id: "thr_grp",
       serverId: null,
       name: "Release checklist",
       type: "thread",
       parentChannelId: "grp_12345678",
     })
-    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1", "bot_1"])
 
     const grpRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2F.group%2F12345678%2F%235", {
       body: { name: "Release checklist" },
@@ -614,7 +555,7 @@ describe("community/channels core & presence routes", () => {
 
     // Forum post rejected for bot
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "post_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor))
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor))
     const forumBotRes = await req.bot("PATCH", "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fideas%2F%231", {
       body: { name: "New title" },
     })
@@ -622,13 +563,13 @@ describe("community/channels core & presence routes", () => {
     await expect(forumBotRes.json()).resolves.toMatchObject({ error: "forum posts cannot be renamed" })
 
     // Forum post rename also rejected for human admin
-    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor, { role: "admin" }))
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(forumChannel, forumAnchor, { role: "admin" }))
     const forumHumanRes = await req.human("PATCH", "/api/community/channels/post_1", { body: { name: "New title" } })
     expect(forumHumanRes.status).toBe(400)
 
     // Read-only bot rejected with 403
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_ro" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "thr_ro", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
         textAnchor,
@@ -642,7 +583,7 @@ describe("community/channels core & presence routes", () => {
 
     // Archived thread rejected with 403
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_arch" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "thr_arch", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 1 },
         textAnchor,
@@ -655,7 +596,7 @@ describe("community/channels core & presence routes", () => {
 
     // Extra body fields rejected for bots
     mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       makeAccessCtx(
         { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
         textAnchor,
@@ -668,14 +609,14 @@ describe("community/channels core & presence routes", () => {
 
     // Top-level server channel rename by human admin still slugifies
     const topLevel = { ...textAnchor, parentChannelId: null }
-    mockResolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(topLevel, topLevel, { role: "admin" }))
-    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "Release-Notes", type: "text" })
-    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(topLevel, topLevel, { role: "admin" }))
+    q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "Release-Notes", type: "text" })
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1"])
     const topLevelHumanRes = await req.human("PATCH", "/api/community/channels/ch_text", {
       body: { name: "Release Notes" },
     })
     expect(topLevelHumanRes.status).toBe(200)
-    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { name: "Release-Notes" })
+    expect(q.communityChannel.updateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { name: "Release-Notes" })
   })
 
   it("PATCH /api/community/channels/:id validates, persists, advances read-state revisions, and broadcasts defaultNotificationLevel", async () => {
@@ -710,59 +651,59 @@ describe("community/channels core & presence routes", () => {
       )
 
     // 1. Admin sets defaultNotificationLevel -> 200, updates channel, advances revisions, broadcasts READ_STATE_ADVANCED + CHANNEL_UPDATE
-    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
-    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "mentions" })
-    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "human_2", revision: 9 }])
-    mockListMemberUserIds.mockResolvedValueOnce(["human_1", "human_2"])
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "mentions" })
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockResolvedValueOnce([{ userId: "human_2", revision: 9 }])
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1", "human_2"])
 
     const setRes = await patchChannel("ch_text", { defaultNotificationLevel: "mentions" })
     expect(setRes.status).toBe(200)
-    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: "mentions" })
-    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+    expect(q.communityChannel.updateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: "mentions" })
+    expect(q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
       isPrivate: false,
       creatorId: null,
     })
     expect(wsFetch).toHaveBeenCalled()
 
     // 1b. Private channel passes isPrivate + creatorId so read-state advance stays scoped to private audience
-    mockAdvanceChannelDefaultNotif.mockClear()
-    mockResolveChannelAccessContext.mockResolvedValueOnce(
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockClear()
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
       topLevelCtx("admin", null, { isPrivate: true, creatorId: "creator_1", isChannelMember: true }),
     )
-    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "nothing" })
-    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "creator_1", revision: 10 }])
+    q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: "nothing" })
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockResolvedValueOnce([{ userId: "creator_1", revision: 10 }])
     const privRes = await patchChannel("ch_text", { defaultNotificationLevel: "nothing" })
     expect(privRes.status).toBe(200)
-    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+    expect(q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
       isPrivate: true,
       creatorId: "creator_1",
     })
 
     // 2. Admin clears back to null (inherit server default) -> 200
-    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", "mentions"))
-    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
-    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([])
-    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", "mentions"))
+    q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockResolvedValueOnce([])
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1"])
 
     const clearRes = await patchChannel("ch_text", { defaultNotificationLevel: null })
     expect(clearRes.status).toBe(200)
-    expect(mockUpdateChannel).toHaveBeenLastCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: null })
+    expect(q.communityChannel.updateChannel).toHaveBeenLastCalledWith(expect.anything(), "ch_text", { defaultNotificationLevel: null })
 
     // 3. No-op update (null -> null) does NOT advance read-state revisions
-    mockAdvanceChannelDefaultNotif.mockClear()
-    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
-    mockUpdateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
-    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockClear()
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "general", type: "text", defaultNotificationLevel: null })
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1"])
     const noopRes = await patchChannel("ch_text", { defaultNotificationLevel: null })
     expect(noopRes.status).toBe(200)
-    expect(mockAdvanceChannelDefaultNotif).not.toHaveBeenCalled()
+    expect(q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange).not.toHaveBeenCalled()
 
     // 4. Non-admin member -> 403
-    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("member", null))
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("member", null))
     expect((await patchChannel("ch_text", { defaultNotificationLevel: "nothing" })).status).toBe(403)
 
     // 5. Invalid level -> 400
-    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
     expect((await patchChannel("ch_text", { defaultNotificationLevel: "default" })).status).toBe(400)
 
     // 6. Thread / group_dm / dm / work_thread -> 400
@@ -772,7 +713,7 @@ describe("community/channels core & presence routes", () => {
       { id: "dm_1", serverId: null, name: null, type: "dm", parentChannelId: null, archived: 0 },
       { id: "wt_1", serverId: null, name: "Work", type: "work_thread", parentChannelId: null, archived: 0 },
     ]) {
-      mockResolveChannelAccessContext.mockResolvedValueOnce(
+      q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
         makeAccessCtx(unsupported, unsupported, { role: "admin", isCreator: true, isChannelMember: true }),
       )
       expect((await patchChannel(unsupported.id, { defaultNotificationLevel: "mentions" })).status).toBe(400)
@@ -780,24 +721,24 @@ describe("community/channels core & presence routes", () => {
   })
 
   it("POST /api/community/channels accepts optional defaultNotificationLevel for admins and rejects invalid/non-admin values", async () => {
-    mockGetServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "Lab", ownerId: "human_1", policy: {} })
 
     // Admin creating with defaultNotificationLevel: "mentions" -> 201
-    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
-    mockCreateChannel.mockResolvedValueOnce({
+    q.communityMember.getMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
+    q.communityChannel.createChannel.mockResolvedValueOnce({
       ...makeChannelSurfaceContext().channel,
       id: "ch_alerts",
       name: "alerts",
       position: 1,
       defaultNotificationLevel: "mentions",
     })
-    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1"])
 
     const okRes = await req.human("POST", "/api/community/channels", {
       body: { type: "text", serverId: "srv_1", name: "alerts", defaultNotificationLevel: "mentions" },
     })
     expect(okRes.status).toBe(201)
-    expect(mockCreateChannel).toHaveBeenCalledWith(
+    expect(q.communityChannel.createChannel).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ defaultNotificationLevel: "mentions" }),
     )
@@ -805,14 +746,14 @@ describe("community/channels core & presence routes", () => {
     expect(okBody.channel.defaultNotificationLevel).toBe("mentions")
 
     // Non-admin member setting non-null defaultNotificationLevel -> 403
-    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "member", serverId: "srv_1" })
+    q.communityMember.getMember.mockResolvedValueOnce({ userId: "human_1", role: "member", serverId: "srv_1" })
     const memberRes = await req.human("POST", "/api/community/channels", {
       body: { type: "text", serverId: "srv_1", name: "alerts-2", defaultNotificationLevel: "nothing" },
     })
     expect(memberRes.status).toBe(403)
 
     // Invalid defaultNotificationLevel -> 400
-    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
+    q.communityMember.getMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
     const invalidRes = await req.human("POST", "/api/community/channels", {
       body: { type: "text", serverId: "srv_1", name: "alerts-3", defaultNotificationLevel: "bogus" },
     })

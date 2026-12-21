@@ -23,6 +23,7 @@ import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { CHANNEL_COLUMNS, type listChildChannelsByParentMessageIds } from "./channel";
+import { listedMessageProjection } from "./message";
 import {
   buildSummarizeReactionQueries,
   foldSummarizedReactions,
@@ -92,25 +93,8 @@ export function buildMessagesByIdsInChannelsQuery(
 ) {
   return db
     .select({
-      id: communityMessage.id,
-      authorId: communityMessage.authorId,
-      content: communityMessage.content,
-      type: communityMessage.type,
-      mentionType: communityMessage.mentionType,
-      replyToId: communityMessage.replyToId,
-      embeds: communityMessage.embeds,
-      createdAt: communityMessage.createdAt,
-      deletedAt: communityMessage.deletedAt,
-      channelId: communityMessage.channelId,
-      authorName: user.name,
-      authorImage: user.image,
-      authorAvatarVersion: user.avatarVersion,
-      authorOwnerUserId: user.ownerUserId,
-      seq: communityMessage.seq,
-      clientNonce: communityMessage.clientNonce,
-      friendshipId: communityMessage.friendshipId,
+      ...listedMessageProjection,
       discriminator: user.discriminator,
-      authorEmail: user.email,
     })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))

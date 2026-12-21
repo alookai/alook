@@ -5,78 +5,55 @@ import {
   COMMUNITY_CONTRACT_HEADER,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mockSharedDbQueries } from "./route-test-helpers"
 import type { ApiEnv } from "../types"
 
 const mockGetDb = vi.fn((..._args: unknown[]) => ({ kind: "read-db" }))
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockListUserServers = vi.fn()
-const mockListChannelsForMember = vi.fn()
-const mockListCategoriesByServer = vi.fn()
-const mockListGroupDMs = vi.fn()
 
 vi.mock("../services/db", () => ({
   getDb: (...args: unknown[]) => mockGetDb(...args),
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        listUserServers: (...args: unknown[]) => mockListUserServers(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listChannelsForMember: (...args: unknown[]) => mockListChannelsForMember(...args),
-        listServerChannelsForViewerBatch: async (db: unknown, serverIds: readonly string[], userId: string) => {
-          const out = new Map<string, unknown[]>()
-          for (const srvId of serverIds) out.set(srvId, await mockListChannelsForMember(db, srvId, userId))
-          return out
-        },
-      },
-      communityCategory: {
-        ...actual.queries.communityCategory,
-        listCategoriesByServer: (...args: unknown[]) => mockListCategoriesByServer(...args),
-        listCategoriesByServers: async (db: unknown, serverIds: readonly string[]) => {
-          const out = new Map<string, unknown[]>()
-          for (const srvId of serverIds) out.set(srvId, await mockListCategoriesByServer(db, srvId))
-          return out
-        },
-      },
-      communityGroupDm: {
-        ...actual.queries.communityGroupDm,
-        listGroupDMs: (...args: unknown[]) => mockListGroupDMs(...args),
-      },
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
+  },
+  communityServer: {
+    listUserServers: vi.fn(),
+  },
+  communityChannel: {
+    listChannelsForMember: vi.fn(),
+    listServerChannelsForViewerBatch: async (db: unknown, serverIds: readonly string[], userId: string) => {
+      const out = new Map<string, unknown[]>()
+      for (const srvId of serverIds) out.set(srvId, await q.communityChannel.listChannelsForMember(db, srvId, userId))
+      return out
     },
-  }
-})
+  },
+  communityCategory: {
+    listCategoriesByServer: vi.fn(),
+    listCategoriesByServers: async (db: unknown, serverIds: readonly string[]) => {
+      const out = new Map<string, unknown[]>()
+      for (const srvId of serverIds) out.set(srvId, await q.communityCategory.listCategoriesByServer(db, srvId))
+      return out
+    },
+  },
+  communityGroupDm: {
+    listGroupDMs: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 
@@ -91,16 +68,16 @@ function humanCookie(token = "tok_sc"): string {
 describe("GET /api/community/servers/channels", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "owner_1",
       machineId: "m_1",
       agentId: "bot_1",
       botUser: { isBot: true, deletedAt: null },
       binding: { machineId: "m_1", isActive: true },
     })
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
       userId: "human_1",
       email: "human@example.test",
@@ -108,8 +85,8 @@ describe("GET /api/community/servers/channels", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockListCategoriesByServer.mockResolvedValue([])
-    mockListGroupDMs.mockResolvedValue([])
+    q.communityCategory.listCategoriesByServer.mockResolvedValue([])
+    q.communityGroupDm.listGroupDMs.mockResolvedValue([])
   })
 
   it("returns 401 when unauthenticated and 404 for human callers without bot delegation", async () => {
@@ -131,22 +108,22 @@ describe("GET /api/community/servers/channels", () => {
       testEnv,
     )
     expect(humanRes.status).toBe(404)
-    expect(mockListUserServers).not.toHaveBeenCalled()
+    expect(q.communityServer.listUserServers).not.toHaveBeenCalled()
   })
 
   it("aggregates server channels, group DMs, and server metadata for Bearer crk_ bots without requiring contract header", async () => {
-    mockListUserServers.mockResolvedValue([
+    q.communityServer.listUserServers.mockResolvedValue([
       { id: "srv_1", name: "studio", discriminator: "0042", role: "member", icon: "v1" },
       { id: "srv_2", name: "lounge", discriminator: "0042", role: "owner", icon: null },
     ])
-    mockListChannelsForMember.mockImplementation((_db: unknown, serverId: string) =>
+    q.communityChannel.listChannelsForMember.mockImplementation((_db: unknown, serverId: string) =>
       Promise.resolve(
         serverId === "srv_1"
           ? [{ id: "ch_1", serverId: "srv_1", name: "general", type: "text", categoryId: null }]
           : [],
       ),
     )
-    mockListGroupDMs.mockResolvedValue([
+    q.communityGroupDm.listGroupDMs.mockResolvedValue([
       {
         id: "ab12cd34",
         channel: { id: "ab12cd34", name: "Launch Crew", type: "group_dm" },
@@ -208,14 +185,14 @@ describe("GET /api/community/servers/channels", () => {
   })
 
   it("allows inactive bots via runner key and via human X-Alook-Bot-Actor delegation", async () => {
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "owner_1",
       machineId: "m_1",
       agentId: "bot_1",
       botUser: { isBot: true, deletedAt: null },
       binding: { machineId: "m_1", isActive: false },
     })
-    mockListUserServers.mockResolvedValue([])
+    q.communityServer.listUserServers.mockResolvedValue([])
 
     const runnerRes = await app.request(
       "https://alook.ai/api/community/servers/channels",
@@ -225,7 +202,7 @@ describe("GET /api/community/servers/channels", () => {
     expect(runnerRes.status).toBe(200)
     await expect(runnerRes.json()).resolves.toEqual({ groups: [], servers: [] })
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_2", machineId: "m_1", isActive: false })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_2", machineId: "m_1", isActive: false })
     const delegatedRes = await app.request(
       "https://alook.ai/api/community/servers/channels",
       {

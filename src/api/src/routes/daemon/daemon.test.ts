@@ -1,45 +1,14 @@
 import { createHash } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
-import { queries } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { makeMockDbServices, mockSharedDbQueries } from "../route-test-helpers"
+import { queries } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 
-const mockFindActiveCredentialByBearer = vi.fn()
-const mockTransitionMachineSessionEpoch = vi.fn()
-const mockGetMachineByIdForUser = vi.fn()
-const mockListBotsForMachine = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockMintAgentRunnerKey = vi.fn()
-const mockListBotChannelFollowsForMachine = vi.fn()
-const mockClearBotChannelFollowsForMachine = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotWebhookById = vi.fn()
-const mockCreateBotWebhookDelivery = vi.fn()
-const mockInsertBotAuditWakeTrigger = vi.fn()
-const mockListDaemonPollImTriggersForBots = vi.fn()
-const mockTimeoutPendingReports = vi.fn()
-const mockListPendingReports = vi.fn()
-const mockGetPendingReport = vi.fn()
-const mockGetReport = vi.fn()
-const mockFinalizeReport = vi.fn()
-const mockFailReport = vi.fn()
-const mockTimeoutReport = vi.fn()
-const mockListAccessVisibleAnchorScopeForUser = vi.fn()
-const mockGetLatestUnreadMessageForAgent = vi.fn()
-const mockCountMarksForUser = vi.fn()
 const mockDispatchOneUnreadWake = vi.fn()
 const mockResyncBotPrivateInboxForBots = vi.fn()
-const mockResolveChannelContentRecipientUserIds = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+const q = vi.hoisted(() => {
   class MockRotationError extends Error {
     constructor(
       public readonly kind: "unknown" | "expired" | "revoked" | "already_active",
@@ -51,106 +20,68 @@ vi.mock("@alook/shared/db", async () => {
     }
   }
   return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveCredentialByBearer: (...args: unknown[]) =>
-          mockFindActiveCredentialByBearer(...args),
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-        mintAgentRunnerKey: (...args: unknown[]) => mockMintAgentRunnerKey(...args),
-        toSummary: (row: { id: string; hostname?: string; displayName?: string }) => ({
-          id: row.id,
-          hostname: row.hostname ?? "host",
-          displayName: row.displayName ?? "host",
-          platform: "darwin",
-          arch: "arm64",
-          osRelease: "",
-          daemonVersion: "0.1.94",
-          lastSeenAt: null,
-          status: "offline" as const,
-          availableRuntimes: [],
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-01T00:00:00.000Z",
-        }),
-      },
-      communityMachineSession: {
-        ...actual.queries.communityMachineSession,
-        transitionMachineSessionEpoch: (...args: unknown[]) =>
-          mockTransitionMachineSessionEpoch(...args),
-        MachineSessionRotationError: MockRotationError,
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        listBotsForMachine: (...args: unknown[]) => mockListBotsForMachine(...args),
-        listAllowedRemoteBotIdsForMachine: vi.fn(async () => ["bot_remote_1"]),
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBotFollow: {
-        ...actual.queries.communityBotFollow,
-        listBotChannelFollowsForMachine: (...args: unknown[]) =>
-          mockListBotChannelFollowsForMachine(...args),
-        clearBotChannelFollowsForMachine: (...args: unknown[]) =>
-          mockClearBotChannelFollowsForMachine(...args),
-      },
-      communityBotWebhook: {
-        ...actual.queries.communityBotWebhook,
-        getBotWebhookById: (...args: unknown[]) => mockGetBotWebhookById(...args),
-        createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
-        listDaemonPollImTriggersForBots: (...args: unknown[]) =>
-          mockListDaemonPollImTriggersForBots(...args),
-      },
-      communityBotAuditLog: {
-        ...actual.queries.communityBotAuditLog,
-        insertBotAuditWakeTrigger: (...args: unknown[]) => mockInsertBotAuditWakeTrigger(...args),
-      },
-      communityDiagnosticReport: {
-        ...actual.queries.communityDiagnosticReport,
-        timeoutPendingDiagnosticReportsForMachine: (...args: unknown[]) =>
-          mockTimeoutPendingReports(...args),
-        listPendingDiagnosticReportsForMachine: (...args: unknown[]) =>
-          mockListPendingReports(...args),
-        getPendingDiagnosticReportForMachine: (...args: unknown[]) => mockGetPendingReport(...args),
-        getDiagnosticReportForMachine: (...args: unknown[]) => mockGetReport(...args),
-        finalizeDiagnosticReportUpload: (...args: unknown[]) => mockFinalizeReport(...args),
-        failPendingDiagnosticReport: (...args: unknown[]) => mockFailReport(...args),
-        timeoutPendingDiagnosticReport: (...args: unknown[]) => mockTimeoutReport(...args),
-      },
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        listAccessVisibleAnchorScopeForUser: (...args: unknown[]) =>
-          mockListAccessVisibleAnchorScopeForUser(...args),
-        getLatestUnreadMessageForAgent: (...args: unknown[]) =>
-          mockGetLatestUnreadMessageForAgent(...args),
-      },
-      communityMessageMark: {
-        ...actual.queries.communityMessageMark,
-        countMarksForUser: (...args: unknown[]) => mockCountMarksForUser(...args),
-        listUserIdsWithAnyMarks: undefined,
-      },
-      communityNotificationEligibility: {
-        ...actual.queries.communityNotificationEligibility,
-        loadNotificationSettingLookupsForUsers: undefined,
-      },
-      communityMembersResolver: {
-        ...actual.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: (...args: unknown[]) =>
-          mockResolveChannelContentRecipientUserIds(...args),
-      },
+    communityMachine: {
+      findActiveCredentialByBearer: vi.fn(),
+      getMachineByIdForUser: vi.fn(),
+      mintAgentRunnerKey: vi.fn(),
+      toSummary: (row: { id: string; hostname?: string; displayName?: string }) => ({
+        id: row.id,
+        hostname: row.hostname ?? "host",
+        displayName: row.displayName ?? "host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "",
+        daemonVersion: "0.1.94",
+        lastSeenAt: null,
+        status: "offline" as const,
+        availableRuntimes: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
     },
+    communityMachineSession: {
+      transitionMachineSessionEpoch: vi.fn(),
+      MachineSessionRotationError: MockRotationError,
+    },
+    communityBot: {
+      listBotsForMachine: vi.fn(),
+      listAllowedRemoteBotIdsForMachine: vi.fn(async () => ["bot_remote_1"]),
+      getBotBinding: vi.fn(),
+      getBotOwnedBy: vi.fn(),
+    },
+    communityWorkThread: { getWorkThreadByChannelId: vi.fn() },
+    user: { getUserInternal: vi.fn() },
+    communityBotFollow: {
+      listBotChannelFollowsForMachine: vi.fn(),
+      clearBotChannelFollowsForMachine: vi.fn(),
+    },
+    communityBotWebhook: {
+      getBotWebhookById: vi.fn(),
+      createBotWebhookDelivery: vi.fn(),
+      listDaemonPollImTriggersForBots: vi.fn(),
+    },
+    communityBotAuditLog: { insertBotAuditWakeTrigger: vi.fn() },
+    communityDiagnosticReport: {
+      timeoutPendingDiagnosticReportsForMachine: vi.fn(),
+      listPendingDiagnosticReportsForMachine: vi.fn(),
+      getPendingDiagnosticReportForMachine: vi.fn(),
+      getDiagnosticReportForMachine: vi.fn(),
+      finalizeDiagnosticReportUpload: vi.fn(),
+      failPendingDiagnosticReport: vi.fn(),
+      timeoutPendingDiagnosticReport: vi.fn(),
+    },
+    communityAgentInbox: {
+      listAccessVisibleAnchorScopeForUser: vi.fn(),
+      getLatestUnreadMessageForAgent: vi.fn(),
+    },
+    communityMessageMark: { countMarksForUser: vi.fn(), listUserIdsWithAnyMarks: undefined },
+    communityNotificationEligibility: { loadNotificationSettingLookupsForUsers: undefined },
+    communityMembersResolver: { resolveChannelContentRecipientUserIds: vi.fn() },
   }
 })
+
+vi.mock("../../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 vi.mock("@alook/shared/wake-dispatch", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
   return {
@@ -197,12 +128,12 @@ function makeEnv(overrides: {
 describe("community/daemon routes (11 routes, 12 handlers)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveCredentialByBearer.mockResolvedValue({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
       userId: "u_owner",
       machineId: "m_1",
       credentialId: "cred_1",
     })
-    mockResolveChannelContentRecipientUserIds.mockResolvedValue(["u_owner"])
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValue(["u_owner"])
   })
 
   it("handles POST /activate with 401 before body parse, flattened errors, domain errors, and non-blocking waitUntil", async () => {
@@ -252,13 +183,13 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       details: { formErrors: [], fieldErrors: expect.any(Object) },
     })
 
-    mockTransitionMachineSessionEpoch.mockResolvedValueOnce({
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
       credential: "cmk_new",
       machineId: "m_new",
       userId: "u_owner",
       revokedDoNames: ["old-do"],
     })
-    mockGetMachineByIdForUser.mockResolvedValueOnce({ id: "m_new", hostname: "box" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_new", hostname: "box" })
 
     const writeDataPoint = vi.fn()
     const ok = await app.fetch(
@@ -292,7 +223,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       message: string,
       outcome: "not_committed" | "unknown",
     ) => Error
-    mockTransitionMachineSessionEpoch.mockRejectedValueOnce(
+    q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(
       new RotErr("expired", "expired", "not_committed"),
     )
     const expired = await app.fetch(
@@ -323,7 +254,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(idRes.status).toBe(200)
     await expect(idRes.json()).resolves.toEqual({ machineId: "m_1", ownerUserId: "u_owner" })
 
-    mockListBotsForMachine.mockResolvedValue([{ id: "bot_1", name: "Helper" }])
+    q.communityBot.listBotsForMachine.mockResolvedValue([{ id: "bot_1", name: "Helper" }])
     const normalBots = await app.request(
       "https://alook.ai/api/community/daemon/bots",
       { headers: authHeaders },
@@ -331,7 +262,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(normalBots.status).toBe(200)
     await expect(normalBots.json()).resolves.toMatchObject({ allowedRemoteBotIds: ["bot_remote_1"] })
-    expect(mockListBotsForMachine).toHaveBeenLastCalledWith(
+    expect(q.communityBot.listBotsForMachine).toHaveBeenLastCalledWith(
       { kind: "read-db" },
       "m_1",
       { includeInactive: false },
@@ -343,20 +274,20 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       env,
     )
     expect(inactiveBots.status).toBe(200)
-    expect(mockListBotsForMachine).toHaveBeenLastCalledWith(
+    expect(q.communityBot.listBotsForMachine).toHaveBeenLastCalledWith(
       { kind: "primary-db" },
       "m_1",
       { includeInactive: true },
     )
 
-    mockGetUserInternal.mockResolvedValueOnce({
+    q.user.getUserInternal.mockResolvedValueOnce({
       id: "bot_1",
       isBot: true,
       ownerUserId: "u_owner",
       deletedAt: null,
     })
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_1", isActive: true })
-    mockMintAgentRunnerKey.mockResolvedValueOnce({ runnerKey: "crk_minted" })
+    q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m_1", isActive: true })
+    q.communityMachine.mintAgentRunnerKey.mockResolvedValueOnce({ runnerKey: "crk_minted" })
     const enrollOk = await app.request(
       "https://alook.ai/api/community/daemon/enroll-agent",
       {
@@ -369,13 +300,13 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(enrollOk.status).toBe(200)
     await expect(enrollOk.json()).resolves.toEqual({ runnerKey: "crk_minted", expiresAt: null })
 
-    mockGetUserInternal.mockResolvedValueOnce({
+    q.user.getUserInternal.mockResolvedValueOnce({
       id: "bot_other",
       isBot: true,
       ownerUserId: "u_owner",
       deletedAt: null,
     })
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_other", isActive: true })
+    q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m_other", isActive: true })
     const enrollForeign = await app.request(
       "https://alook.ai/api/community/daemon/enroll-agent",
       {
@@ -387,14 +318,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(enrollForeign.status).toBe(404)
 
-    mockListBotChannelFollowsForMachine.mockResolvedValueOnce({ bot_1: [] })
+    q.communityBotFollow.listBotChannelFollowsForMachine.mockResolvedValueOnce({ bot_1: [] })
     const getFollow = await app.request(
       "https://alook.ai/api/community/daemon/follow?botId=bot_1",
       { headers: authHeaders },
       env,
     )
     expect(getFollow.status).toBe(200)
-    expect(mockListBotChannelFollowsForMachine).toHaveBeenCalledWith(
+    expect(q.communityBotFollow.listBotChannelFollowsForMachine).toHaveBeenCalledWith(
       { kind: "primary-db" },
       "m_1",
       { botId: "bot_1" },
@@ -407,7 +338,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(badFollowQuery.status).toBe(400)
 
-    mockClearBotChannelFollowsForMachine.mockResolvedValueOnce({
+    q.communityBotFollow.clearBotChannelFollowsForMachine.mockResolvedValueOnce({
       authorized: true,
       clearedChannelIds: ["ch_1", "thr_retained"],
       serverIdByChannelId: new Map([
@@ -446,7 +377,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       ])
     })
 
-    mockClearBotChannelFollowsForMachine.mockResolvedValueOnce({
+    q.communityBotFollow.clearBotChannelFollowsForMachine.mockResolvedValueOnce({
       authorized: false,
       clearedChannelIds: [],
       serverIdByChannelId: new Map(),
@@ -472,7 +403,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     const env = makeEnv({ wsFetch })
     const authHeaders = { Authorization: "Bearer cmk_live" }
 
-    mockFailReport.mockResolvedValueOnce({
+    q.communityDiagnosticReport.failPendingDiagnosticReport.mockResolvedValueOnce({
       id: REPORT_ID,
       ownerUserId: "u_owner",
       machineId: "m_1",
@@ -497,7 +428,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
     const payloadBytes = new TextEncoder().encode("gzip-bytes")
     const sha256 = createHash("sha256").update(payloadBytes).digest("hex")
-    mockGetPendingReport.mockResolvedValueOnce({
+    q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce({
       id: REPORT_ID,
       ownerUserId: "u_owner",
       machineId: "m_1",
@@ -508,7 +439,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       sha256: null,
       sizeBytes: null,
     })
-    mockFinalizeReport.mockResolvedValueOnce({
+    q.communityDiagnosticReport.finalizeDiagnosticReportUpload.mockResolvedValueOnce({
       id: REPORT_ID,
       ownerUserId: "u_owner",
       machineId: "m_1",
@@ -537,7 +468,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(putBundle.status).toBe(200)
     await expect(putBundle.json()).resolves.toEqual({ kind: "terminal", status: "uploaded" })
 
-    mockListPendingReports.mockResolvedValueOnce([
+    q.communityDiagnosticReport.listPendingDiagnosticReportsForMachine.mockResolvedValueOnce([
       { id: REPORT_ID, agentId: "bot_1", fromMs: 1000, deadlineAt: 2000 },
     ])
     const resyncDiag = await app.request(
@@ -548,8 +479,8 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(resyncDiag.status).toBe(200)
     await expect(resyncDiag.json()).resolves.toEqual({ pending: 1, attempted: 1, ambiguous: 0 })
 
-    mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
-    mockListDaemonPollImTriggersForBots.mockResolvedValueOnce([
+    q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
+    q.communityBotWebhook.listDaemonPollImTriggersForBots.mockResolvedValueOnce([
       {
         id: "trg_1",
         botUserId: "bot_1",
@@ -590,19 +521,19 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       ],
     })
 
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", machineId: "m_1" })
-    mockGetBotWebhookById.mockResolvedValueOnce({
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", machineId: "m_1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
       id: "trg_1",
       transport: "daemon_poll",
       provider: "wechat",
       name: "WeChat",
       config: {},
     })
-    mockCreateBotWebhookDelivery.mockResolvedValueOnce({
+    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({
       inserted: true,
       delivery: { id: "del_1" },
     })
-    mockInsertBotAuditWakeTrigger.mockResolvedValueOnce({
+    q.communityBotAuditLog.insertBotAuditWakeTrigger.mockResolvedValueOnce({
       id: "aud_1",
       createdAt: "2026-01-01T00:00:00.000Z",
     })
@@ -633,21 +564,21 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       wsFetch.mock.calls.some(([url]) => String(url).includes("/internal/broadcast-bot-audit-event")),
     ).toBe(true)
 
-    mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }])
+    q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }])
     mockResyncBotPrivateInboxForBots.mockResolvedValueOnce({
       attempted: 0,
       dispatched: 0,
       blocked: 0,
       dispatchedBotIds: [],
     })
-    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
+    q.communityAgentInbox.listAccessVisibleAnchorScopeForUser.mockResolvedValue({
       anchorChannelIds: ["ch_1"],
     })
-    mockGetLatestUnreadMessageForAgent
+    q.communityAgentInbox.getLatestUnreadMessageForAgent
       .mockResolvedValueOnce({ messageId: "msg_1" })
       .mockResolvedValueOnce(null)
     mockDispatchOneUnreadWake.mockResolvedValueOnce({ outcome: "attempted" })
-    mockCountMarksForUser.mockResolvedValueOnce(2)
+    q.communityMessageMark.countMarksForUser.mockResolvedValueOnce(2)
 
     const wakesRes = await app.request(
       "https://alook.ai/api/community/daemon/resync-wakes",
@@ -704,7 +635,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       details: expect.objectContaining({ fieldErrors: expect.any(Object) }),
     })
 
-    mockTransitionMachineSessionEpoch.mockRejectedValueOnce(
+    q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(
       new queries.productPlan.MachineLimitReachedError({
         isFounder: false,
         plan: { id: "free", displayName: "Free" },
@@ -756,8 +687,8 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       details: expect.objectContaining({ fieldErrors: expect.any(Object) }),
     })
 
-    mockGetPendingReport.mockResolvedValueOnce(null)
-    mockGetReport.mockResolvedValueOnce({ id: REPORT_ID, status: "uploaded" })
+    q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce(null)
+    q.communityDiagnosticReport.getDiagnosticReportForMachine.mockResolvedValueOnce({ id: REPORT_ID, status: "uploaded" })
     const failConflict = await app.request(
       `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}`,
       {
@@ -776,8 +707,8 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
     const gzBytes = new Uint8Array([0x1f, 0x8b, 0x08])
     const gzHash = createHash("sha256").update(gzBytes).digest("hex")
-    mockGetPendingReport.mockResolvedValueOnce(null)
-    mockGetReport.mockResolvedValueOnce(null)
+    q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce(null)
+    q.communityDiagnosticReport.getDiagnosticReportForMachine.mockResolvedValueOnce(null)
     const uploadMissing = await app.request(
       `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}/bundle`,
       {
@@ -829,7 +760,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     const execCtx = { waitUntil } as unknown as ExecutionContext
     const env = makeEnv({ wsFetch })
     const channels = ["ch_1", "ch_2", "ch_3", "ch_4", "ch_5", "ch_6"]
-    mockClearBotChannelFollowsForMachine.mockResolvedValueOnce({
+    q.communityBotFollow.clearBotChannelFollowsForMachine.mockResolvedValueOnce({
       authorized: true,
       clearedChannelIds: channels,
       serverIdByChannelId: new Map(channels.map((id) => [id, "s_1"])),
@@ -853,17 +784,17 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     let activeWakes = 0
     let maxActiveWakes = 0
     const sixBots = Array.from({ length: 6 }, (_, i) => ({ id: `bot_${i + 1}` }))
-    mockListBotsForMachine.mockResolvedValueOnce(sixBots)
+    q.communityBot.listBotsForMachine.mockResolvedValueOnce(sixBots)
     mockResyncBotPrivateInboxForBots.mockResolvedValueOnce({
       attempted: 0,
       dispatched: 0,
       blocked: 0,
       dispatchedBotIds: [],
     })
-    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
+    q.communityAgentInbox.listAccessVisibleAnchorScopeForUser.mockResolvedValue({
       anchorChannelIds: ["ch_1"],
     })
-    mockGetLatestUnreadMessageForAgent.mockResolvedValue({ messageId: "msg_1" })
+    q.communityAgentInbox.getLatestUnreadMessageForAgent.mockResolvedValue({ messageId: "msg_1" })
     mockDispatchOneUnreadWake.mockImplementation(async () => {
       activeWakes++
       maxActiveWakes = Math.max(maxActiveWakes, activeWakes)
@@ -884,12 +815,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
   it("verifies machine-bound work threads on GET /api/community/daemon/work-threads/:channelId and fails closed on foreign or fabricated ids", async () => {
     const env = makeEnv()
-    mockFindActiveCredentialByBearer.mockResolvedValue({
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
       machineId: "m_1",
       userId: "u_1",
     })
 
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
       channelId: "wt_owned_1",
       ownerUserId: "u_1",
       machineId: "m_1",
@@ -908,7 +839,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     })
 
     // Fabricated channelId -> 404
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce(null)
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce(null)
     const missingRes = await app.request(
       "https://alook.ai/api/community/daemon/work-threads/wt_fabricated_999",
       { headers: { Authorization: "Bearer cmk_valid" } },
@@ -917,7 +848,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(missingRes.status).toBe(404)
 
     // Bound to a different machine -> 404
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
       channelId: "wt_other_machine",
       ownerUserId: "u_1",
       machineId: "m_2",
@@ -931,7 +862,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(otherMachineRes.status).toBe(404)
 
     // Owned by a different user -> 404
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
       channelId: "wt_other_owner",
       ownerUserId: "u_2",
       machineId: "m_1",
@@ -954,7 +885,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
   })
 
   it("hides internal error details on POST /api/community/daemon/activate", async () => {
-    mockTransitionMachineSessionEpoch.mockRejectedValueOnce(new Error("SQLITE_CONSTRAINT: secret table internal_tokens"))
+    q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(new Error("SQLITE_CONSTRAINT: secret table internal_tokens"))
     const res = await app.request(
       "https://alook.ai/api/community/daemon/activate",
       {

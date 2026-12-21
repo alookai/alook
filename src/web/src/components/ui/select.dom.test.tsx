@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import {
   Select,
   SelectContent,
@@ -11,14 +11,9 @@ import {
 } from "./select"
 
 function mockHoverMedia(hoverCapable: boolean) {
-  return vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-    matches: query.includes("hover: hover") ? hoverCapable : false,
-    media: query,
-    onchange: null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  }) as unknown as MediaQueryList)
+  return vi.spyOn(window, "matchMedia").mockImplementation(
+    createMatchMediaMock((query) => (query.includes("hover: hover") ? hoverCapable : false)),
+  )
 }
 
 afterEach(() => {

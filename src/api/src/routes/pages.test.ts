@@ -3,27 +3,19 @@ import { OPEN_ARTIFACT_FRAME_ALLOW } from "@alook/shared/public-share-constants"
 import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
-import { makeFakeR2Bucket, makeHumanSession, makeSignedSessionCookie } from "./route-test-helpers"
+import {
+  makeFakeR2Bucket,
+  makeHumanSession,
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
 const mockResolveBotActor = vi.fn()
 const mockResolveWorkThreadMachineActor = vi.fn()
-const mockListOwnedPages = vi.fn()
-const mockGetOwnedPage = vi.fn()
-const mockGetReadablePage = vi.fn()
-const mockGetReadableResource = vi.fn()
-const mockListReadablePageChannels = vi.fn()
-const mockDeleteOwnedPage = vi.fn()
-const mockUpdateOwnedStaticPage = vi.fn()
-const mockGetOwnedAttachmentById = vi.fn()
-const mockGetPageByPublicShareToken = vi.fn()
-const mockSetPagePublicShareToken = vi.fn()
 const mockCheckRateLimit = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../services/db", () => makeMockDbServices())
 
 vi.mock("../services/bot-auth", () => ({
   resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
@@ -34,36 +26,27 @@ vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityPage: {
-        ...actual.queries.communityPage,
-        listOwnedPages: (...args: unknown[]) => mockListOwnedPages(...args),
-        getOwnedPage: (...args: unknown[]) => mockGetOwnedPage(...args),
-        getReadablePage: (...args: unknown[]) => mockGetReadablePage(...args),
-        getReadableResource: (...args: unknown[]) => mockGetReadableResource(...args),
-        listReadablePageChannels: (...args: unknown[]) => mockListReadablePageChannels(...args),
-        deleteOwnedPage: (...args: unknown[]) => mockDeleteOwnedPage(...args),
-        updateOwnedStaticPage: (...args: unknown[]) => mockUpdateOwnedStaticPage(...args),
-        getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
-        setPagePublicShareToken: (...args: unknown[]) => mockSetPagePublicShareToken(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getOwnedAttachmentById: (...args: unknown[]) => mockGetOwnedAttachmentById(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityPage: {
+    listOwnedPages: vi.fn(),
+    getOwnedPage: vi.fn(),
+    getReadablePage: vi.fn(),
+    getReadableResource: vi.fn(),
+    listReadablePageChannels: vi.fn(),
+    deleteOwnedPage: vi.fn(),
+    updateOwnedStaticPage: vi.fn(),
+    getPageByPublicShareToken: vi.fn(),
+    setPagePublicShareToken: vi.fn(),
+  },
+  communityAttachment: {
+    getOwnedAttachmentById: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 import { pagesRoutes } from "./pages"
@@ -81,7 +64,7 @@ describe("pages & public-pages routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ userId: "owner_1", email: "owner@example.test" }),
     )
     env = {
@@ -132,7 +115,7 @@ describe("pages & public-pages routes", () => {
   })
 
   it("lists pages, reads doc with 304, rejects ETag conflict and bad cover MIME, and deletes doc", async () => {
-    mockListOwnedPages.mockResolvedValue({ pages: [], nextCursor: null })
+    q.communityPage.listOwnedPages.mockResolvedValue({ pages: [], nextCursor: null })
     const listRes = await app.request(
       "https://alook.ai/api/community/pages",
       {
@@ -161,9 +144,9 @@ describe("pages & public-pages routes", () => {
     await env.COMMUNITY_MEDIA.put(`docs/${pageId}/content.md`, "# Launch Notes\n\nHello world.", {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     })
-    mockGetOwnedPage.mockResolvedValue(storedPage)
-    mockGetReadablePage.mockResolvedValue(storedPage)
-    mockGetReadableResource.mockResolvedValue(storedPage)
+    q.communityPage.getOwnedPage.mockResolvedValue(storedPage)
+    q.communityPage.getReadablePage.mockResolvedValue(storedPage)
+    q.communityPage.getReadableResource.mockResolvedValue(storedPage)
 
     const docRes = await app.request(
       `https://alook.ai/api/community/pages/${pageId}/doc`,
@@ -226,7 +209,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(humanCoverForbidden.status).toBe(403)
 
-    mockGetOwnedPage.mockResolvedValueOnce({ ...storedPage, type: "page" })
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({ ...storedPage, type: "page" })
     mockResolveBotActor.mockResolvedValueOnce({
       kind: "bot",
       actor: {
@@ -251,7 +234,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(coverRejectRes.status).toBe(415)
 
-    mockDeleteOwnedPage.mockResolvedValue(true)
+    q.communityPage.deleteOwnedPage.mockResolvedValue(true)
     const delRes = await app.request(
       `https://alook.ai/api/community/pages/${pageId}`,
       {
@@ -285,7 +268,7 @@ describe("pages & public-pages routes", () => {
     await expect(unauthorized.json()).resolves.toEqual({ error: "Unauthorized" })
 
     const shareToken = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
-    mockGetPageByPublicShareToken.mockResolvedValue({
+    q.communityPage.getPageByPublicShareToken.mockResolvedValue({
       id: "page_pub_1",
       artifactId: "art_pub_1",
       archiveAttachmentId: "att_pub_1",
@@ -424,10 +407,10 @@ describe("pages & public-pages routes", () => {
       title: "Launch Deck",
       createdAt: "2026-12-16T05:00:00.000Z",
     }
-    mockGetReadablePage.mockResolvedValue(slidesPage)
-    mockGetReadableResource.mockResolvedValue(slidesPage)
-    mockGetOwnedPage.mockResolvedValue(slidesPage)
-    mockDeleteOwnedPage.mockResolvedValue({ id: slidesPage.id })
+    q.communityPage.getReadablePage.mockResolvedValue(slidesPage)
+    q.communityPage.getReadableResource.mockResolvedValue(slidesPage)
+    q.communityPage.getOwnedPage.mockResolvedValue(slidesPage)
+    q.communityPage.deleteOwnedPage.mockResolvedValue({ id: slidesPage.id })
 
     await env.COMMUNITY_MEDIA.put("docs/page_slides_1/content.md", "<!-- theme: noir -->\n\n# Launch Deck")
     await env.COMMUNITY_MEDIA.put("pages/page_slides_1/theme.css", ":root { --slide-accent: #C84B31; }")
@@ -599,14 +582,14 @@ describe("pages & public-pages routes", () => {
     expect(((await afterClearGet.json()) as { themeCss?: string }).themeCss).toBeUndefined()
 
     // B2: Reject asset upload/read on type:"docs" pages to prevent R2 orphans
-    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    q.communityPage.getReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
     const docAssetUpload = await app.request(
       "https://alook.ai/api/community/pages/page_doc_only/assets",
       { method: "POST", headers: { Cookie: humanCookie(), "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
       env,
     )
     expect(docAssetUpload.status).toBe(400)
-    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    q.communityPage.getReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
     const docAssetGet = await app.request(
       `https://alook.ai/api/community/pages/page_doc_only/assets/${assetJson.name}`,
       { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
@@ -615,8 +598,8 @@ describe("pages & public-pages routes", () => {
     expect(docAssetGet.status).toBe(404)
 
     // Reject readonly asset upload (403)
-    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, ownerUserId: "other_owner" })
-    mockListReadablePageChannels.mockResolvedValueOnce([])
+    q.communityPage.getReadableResource.mockResolvedValueOnce({ ...slidesPage, ownerUserId: "other_owner" })
+    q.communityPage.listReadablePageChannels.mockResolvedValueOnce([])
     const roAssetUpload = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1/assets",
       { method: "POST", headers: { Cookie: humanCookie(), "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
@@ -656,7 +639,7 @@ describe("pages & public-pages routes", () => {
     expect(new Uint8Array(await slidesCoverGet.arrayBuffer())).toEqual(new Uint8Array(png1x1))
 
     // Non-member cannot read Slides cover (404)
-    mockGetReadablePage.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    q.communityPage.getReadablePage.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     const nonMemberSlidesCover = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1/cover?sourceMessageId=msg_slides_1",
       { method: "GET", headers: { Cookie: humanCookie() } },
@@ -669,7 +652,7 @@ describe("pages & public-pages routes", () => {
       kind: "bot",
       actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
     })
-    mockGetOwnedPage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
     const coverOnDocs = await app.request(
       "https://alook.ai/api/community/pages/page_doc_only/cover",
       { method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
@@ -677,7 +660,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(coverOnDocs.status).toBe(400)
     await env.COMMUNITY_MEDIA.put("page-covers/page_doc_only", png1x1)
-    mockGetReadablePage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    q.communityPage.getReadablePage.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
     const docsCoverGet = await app.request(
       "https://alook.ai/api/community/pages/page_doc_only/cover?sourceMessageId=msg_doc_1",
       { method: "GET", headers: { Cookie: humanCookie() } },
@@ -736,7 +719,7 @@ describe("pages & public-pages routes", () => {
     expect(badBody.status).toBe(400)
 
     // 3. Missing / cross-owner page -> 404.
-    mockGetOwnedPage.mockResolvedValueOnce(null)
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(null)
     const missing = await app.request(
       "https://alook.ai/api/community/pages/page_other",
       {
@@ -753,7 +736,7 @@ describe("pages & public-pages routes", () => {
     expect(missing.status).toBe(404)
 
     // 4. Non-static page (docs) -> 400.
-    mockGetOwnedPage.mockResolvedValueOnce({
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({
       id: "page_doc_1",
       artifactId: "doc_1",
       archiveAttachmentId: "att_doc_1",
@@ -791,8 +774,8 @@ describe("pages & public-pages routes", () => {
       title: "Old Title",
       createdAt: "2026-08-24T00:00:00.000Z",
     }
-    mockGetOwnedPage.mockResolvedValueOnce(htmlPage)
-    mockGetOwnedAttachmentById.mockResolvedValueOnce({
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(htmlPage)
+    q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
       id: "att_v2",
       r2Key: "att/v2.zip",
       filename: "page.zip",
@@ -800,7 +783,7 @@ describe("pages & public-pages routes", () => {
       size: 64,
     })
     await env.COMMUNITY_MEDIA.put("att/v2.zip", new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
-    mockUpdateOwnedStaticPage.mockResolvedValueOnce({
+    q.communityPage.updateOwnedStaticPage.mockResolvedValueOnce({
       ...htmlPage,
       archiveAttachmentId: "att_v2",
       title: "Refreshed Title",
@@ -859,8 +842,8 @@ describe("pages & public-pages routes", () => {
       }),
     } as unknown as ApiEnv["ALOOK_PAGE_HOST"]
     const prevToken = "existing_secret_token_0123456789abcdef"
-    mockGetOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_html12345678", type: "page", publicShareToken: prevToken })
-    mockSetPagePublicShareToken.mockImplementation(async (_db, _pageId, _owner, token: string | null) => {
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_html12345678", type: "page", publicShareToken: prevToken })
+    q.communityPage.setPagePublicShareToken.mockImplementation(async (_db, _pageId, _owner, token: string | null) => {
       callOrder.push(`d1:${token === null ? "clear" : "restore"}`)
       return { id: "page_1", artifactId: "art_html12345678", publicShareToken: token }
     })
@@ -878,7 +861,7 @@ describe("pages & public-pages routes", () => {
     expect(res.status).toBe(503)
     expect(callOrder).toEqual(["d1:clear", "invalidate", "d1:restore"])
     expect(capturedBodies[0]?.tokenHash).toMatch(/^[0-9a-f]{24}$/)
-    expect(mockSetPagePublicShareToken).toHaveBeenLastCalledWith(expect.anything(), "page_1", "owner_1", prevToken)
+    expect(q.communityPage.setPagePublicShareToken).toHaveBeenLastCalledWith(expect.anything(), "page_1", "owner_1", prevToken)
   })
 
   it("emits anonymous aggregate feature.use (empty actorId) on bot POST /api/community/pages", async () => {
@@ -887,7 +870,7 @@ describe("pages & public-pages routes", () => {
       kind: "bot",
       actor: { botUserId: "bot_1", ownerUserId: "owner_opted_out", machineId: "m1", isActive: true },
     })
-    mockGetReadableResource.mockResolvedValueOnce({
+    q.communityPage.getReadableResource.mockResolvedValueOnce({
       id: "page_existing",
       type: "page",
       title: "Demo",

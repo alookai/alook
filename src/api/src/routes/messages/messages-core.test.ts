@@ -7,30 +7,9 @@ import {
   makeExecutionCtx,
   makeHumanSession,
   makeRunnerKeyAuth,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
-const mockGetUserInternal = vi.fn()
-const mockGetBotBinding = vi.fn()
-const mockGetMessage = vi.fn()
-const mockGetMessageSurfaceAccessContext = vi.fn()
-const mockGetMessagesByIdsInScope = vi.fn()
-const mockListTagsForMessages = vi.fn()
-const mockListDistinctTagsForChannel = vi.fn()
-const mockGetChannel = vi.fn()
-const mockGetMember = vi.fn()
-const mockResolveChannelAccessContext = vi.fn()
-const mockSoftDeleteMessageResult = vi.fn()
-const mockSoftDeleteMessage = vi.fn()
-const mockCreateMessage = vi.fn()
-const mockGetMessageByAuthorAndNonce = vi.fn()
-const mockListAttachmentsByMessageIds = vi.fn()
-const mockDeleteMessageAttachmentsAndReturnKeys = vi.fn()
-const mockListPagesByMessageIds = vi.fn()
-const mockPageBindingStatement = vi.fn()
-const mockIsChannelPrivate = vi.fn()
-const mockGetServer = vi.fn()
 const mockHandleHumanSend = vi.fn()
 const mockHandleBotSend = vi.fn()
 
@@ -50,92 +29,68 @@ vi.mock("../../services/message-send", async () => {
   }
 })
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
-          mockFindActiveAgentRunnerKeyByBearer(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        listMemberUserIds: vi.fn(async () => ["human_1"]),
-      },
-      communityMembersResolver: {
-        ...actual.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: vi.fn(async () => ["human_1"]),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        resolveChannelAccessContext: (...args: unknown[]) =>
-          mockResolveChannelAccessContext(...args),
-        getChannelPermission: vi.fn(async () => null),
-        getMessageSurfaceAccessContext: (...args: unknown[]) =>
-          mockGetMessageSurfaceAccessContext(...args),
-        getDirectChildThreadsByIds: vi.fn(async () => []),
-        isChannelPrivate: (...args: unknown[]) => mockIsChannelPrivate(...args),
-        listChannelMemberIds: vi.fn(async () => ["human_1"]),
-        filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-      },
-      communityMessageDelete: {
-        ...actual.queries.communityMessageDelete,
-        softDeleteMessage: (...args: unknown[]) => mockSoftDeleteMessageResult(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        createMessage: (...args: unknown[]) => mockCreateMessage(...args),
-        getMessage: (...args: unknown[]) => mockGetMessage(...args),
-        getMessageByAuthorAndNonce: (...args: unknown[]) => mockGetMessageByAuthorAndNonce(...args),
-        getMessagesByIdsInScope: (...args: unknown[]) => mockGetMessagesByIdsInScope(...args),
-        getFirstMessageResourcesByChannelIds: vi.fn(async () => []),
-        softDeleteMessage: (...args: unknown[]) => mockSoftDeleteMessage(...args),
-      },
-      communityMessageTag: {
-        ...actual.queries.communityMessageTag,
-        listDistinctTagsForChannel: (...args: unknown[]) => mockListDistinctTagsForChannel(...args),
-        listTagsForMessages: (...args: unknown[]) => mockListTagsForMessages(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        listByMessageIds: (...args: unknown[]) => mockListAttachmentsByMessageIds(...args),
-        deleteMessageAttachmentsAndReturnKeys: (...args: unknown[]) =>
-          mockDeleteMessageAttachmentsAndReturnKeys(...args),
-      },
-      communityPage: {
-        ...actual.queries.communityPage,
-        listByMessageIds: (...args: unknown[]) => mockListPagesByMessageIds(...args),
-        pageBindingStatement: (...args: unknown[]) => mockPageBindingStatement(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        getThreadByParentMessageId: vi.fn(async () => null),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
+  },
+  user: {
+    getUserInternal: vi.fn(),
+  },
+  communityBot: {
+    getBotBinding: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    listMemberUserIds: vi.fn(async () => ["human_1"]),
+  },
+  communityMembersResolver: {
+    resolveChannelContentRecipientUserIds: vi.fn(async () => ["human_1"]),
+  },
+  communityChannel: {
+    getChannel: vi.fn(),
+    resolveChannelAccessContext: vi.fn(),
+    getChannelPermission: vi.fn(async () => null),
+    getMessageSurfaceAccessContext: vi.fn(),
+    getDirectChildThreadsByIds: vi.fn(async () => []),
+    isChannelPrivate: vi.fn(),
+    listChannelMemberIds: vi.fn(async () => ["human_1"]),
+    filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+  },
+  communityMessageDelete: {
+    softDeleteMessage: vi.fn(),
+  },
+  communityMessage: {
+    createMessage: vi.fn(),
+    getMessage: vi.fn(),
+    getMessageByAuthorAndNonce: vi.fn(),
+    getMessagesByIdsInScope: vi.fn(),
+    getFirstMessageResourcesByChannelIds: vi.fn(async () => []),
+    softDeleteMessage: vi.fn(),
+  },
+  communityMessageTag: {
+    listDistinctTagsForChannel: vi.fn(),
+    listTagsForMessages: vi.fn(),
+  },
+  communityAttachment: {
+    listByMessageIds: vi.fn(),
+    deleteMessageAttachmentsAndReturnKeys: vi.fn(),
+  },
+  communityPage: {
+    listByMessageIds: vi.fn(),
+    pageBindingStatement: vi.fn(),
+  },
+  communityThread: {
+    getThreadByParentMessageId: vi.fn(async () => null),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -160,10 +115,10 @@ const req = createRouteRequester(app, SECRET, { token: "tok_msg", makeEnv: () =>
 describe("community/messages core, channel messages, batch, and forward routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
-    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
+    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
   it("rejects bot on DELETE /api/community/messages/:id with 401 human session required", async () => {
@@ -173,7 +128,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
   })
 
   it("soft-deletes human-authored message and schedules R2 media cleanup", async () => {
-    mockGetMessage.mockResolvedValue({
+    q.communityMessage.getMessage.mockResolvedValue({
       id: "msg_1",
       channelId: "ch_1",
       authorId: "human_1",
@@ -183,8 +138,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
       deletedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockSoftDeleteMessageResult.mockResolvedValue({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityMessageDelete.softDeleteMessage.mockResolvedValue({
       deleted: true,
       orphanedR2Keys: ["att/msg_1/file.png"],
       readStateRevisions: [],
@@ -199,12 +154,12 @@ describe("community/messages core, channel messages, batch, and forward routes",
     })
     await exec.flush()
     expect(res.status).toBe(204)
-    expect(mockSoftDeleteMessageResult).toHaveBeenCalledOnce()
+    expect(q.communityMessageDelete.softDeleteMessage).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
   })
 
   it("returns 204 without waiting on pending side-thread cascade broadcast while registering it in waitUntil", async () => {
-    mockGetMessage.mockResolvedValue({
+    q.communityMessage.getMessage.mockResolvedValue({
       id: "msg_root",
       channelId: "ch_1",
       authorId: "human_1",
@@ -214,8 +169,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
       deletedAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockSoftDeleteMessageResult.mockResolvedValue({
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityMessageDelete.softDeleteMessage.mockResolvedValue({
       deleted: true,
       deletedAt: "2026-01-01T00:05:00.000Z",
       lastMessageAt: "2026-01-01T00:00:00.000Z",
@@ -294,7 +249,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
 
   it("serves GET /api/community/channels/:id/messages/tags for forum channels", async () => {
     const forum = { ...makeChannelSurfaceContext().channel, id: "forum_1", name: "ideas", type: "forum" }
-    mockResolveChannelAccessContext.mockResolvedValue({
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValue({
       channel: forum,
       anchor: forum,
       role: "member",
@@ -302,7 +257,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
       isPrivate: false,
       isChannelMember: true,
     })
-    mockListDistinctTagsForChannel.mockResolvedValue(["bug"])
+    q.communityMessageTag.listDistinctTagsForChannel.mockResolvedValue(["bug"])
 
     const res = await req.human("GET", "/api/community/channels/forum_1/messages/tags")
     expect(res.status).toBe(200)
@@ -324,9 +279,9 @@ describe("community/messages core, channel messages, batch, and forward routes",
     const badBatch = await req.human("POST", "/api/community/messages/batch", { body: { ids: ["m1"] } })
     expect(badBatch.status).toBe(400)
 
-    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
-    mockGetMessagesByIdsInScope.mockResolvedValue([{ id: "m1" }])
-    mockListTagsForMessages.mockResolvedValue({ m1: ["bug"] })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityMessage.getMessagesByIdsInScope.mockResolvedValue([{ id: "m1" }])
+    q.communityMessageTag.listTagsForMessages.mockResolvedValue({ m1: ["bug"] })
 
     const okTags = await req.human("POST", "/api/community/messages/tags/batch", {
       body: { channelId: "ch_1", messageIds: ["m1"] },
@@ -339,13 +294,13 @@ describe("community/messages core, channel messages, batch, and forward routes",
     const targetSurface = makeChannelSurfaceContext({
       channel: { ...makeChannelSurfaceContext().channel, id: "ch_2", name: "digest" },
     })
-    mockGetMessageSurfaceAccessContext
+    q.communityChannel.getMessageSurfaceAccessContext
       .mockResolvedValueOnce(makeChannelSurfaceContext())
       .mockResolvedValueOnce(targetSurface)
-    mockIsChannelPrivate.mockResolvedValue(false)
-    mockGetServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
-    mockGetMessageByAuthorAndNonce.mockResolvedValue(null)
-    mockGetMessagesByIdsInScope.mockResolvedValue([
+    q.communityChannel.isChannelPrivate.mockResolvedValue(false)
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValue(null)
+    q.communityMessage.getMessagesByIdsInScope.mockResolvedValue([
       {
         id: "m_doc",
         channelId: "ch_1",
@@ -391,17 +346,17 @@ describe("community/messages core, channel messages, batch, and forward routes",
         ],
       },
     ])
-    mockListAttachmentsByMessageIds.mockResolvedValue([
+    q.communityAttachment.listByMessageIds.mockResolvedValue([
       { id: "att_1", messageId: "m_doc", filename: "report.pdf", contentType: "application/pdf", size: 2048, piiFilters: null },
     ])
-    mockListPagesByMessageIds.mockResolvedValue([
+    q.communityPage.listByMessageIds.mockResolvedValue([
       { id: "pg_doc", messageId: "m_doc", type: "docs", title: "Spec" },
       { id: "pg_slides", messageId: "m_refwd", type: "slides", title: "Q4 Deck" },
     ])
-    mockPageBindingStatement.mockImplementation((_db: unknown, data: { id: string; messageId: string; authorId: string }) => ({
+    q.communityPage.pageBindingStatement.mockImplementation((_db: unknown, data: { id: string; messageId: string; authorId: string }) => ({
       bound: data,
     }))
-    mockCreateMessage.mockImplementation(async (_db: unknown, data: Record<string, unknown>) => {
+    q.communityMessage.createMessage.mockImplementation(async (_db: unknown, data: Record<string, unknown>) => {
       const extraFactory = data.extraStatementsForMessage as ((id: string) => unknown[]) | undefined
       return {
         id: "msg_fwd_1",
@@ -435,8 +390,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
       body: { sourceChannelId: "ch_1", targetChannelId: "ch_2", messageIds: ["m_doc", "m_refwd"], nonce: "nonce_fwd_1" },
     })
     expect(okRes.status).toBe(201)
-    expect(mockCreateMessage).toHaveBeenCalledTimes(1)
-    const createCall = mockCreateMessage.mock.calls[0]?.[1] as { attachmentIds?: string[]; embeds?: string }
+    expect(q.communityMessage.createMessage).toHaveBeenCalledTimes(1)
+    const createCall = q.communityMessage.createMessage.mock.calls[0]?.[1] as { attachmentIds?: string[]; embeds?: string }
     expect(createCall.attachmentIds).toEqual(["att_1"])
     const parsedEmbeds = JSON.parse(createCall.embeds ?? "[]") as Array<{
       items: Array<{ pages?: Array<{ id: string; excerpt?: string }> }>
@@ -448,17 +403,17 @@ describe("community/messages core, channel messages, batch, and forward routes",
       { kind: "alook_page", id: "pg_slides", type: "slides", title: "Q4 Deck", excerpt: "Nested excerpt" },
     ])
     for (const id of ["pg_doc", "pg_slides"]) {
-      expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
+      expect(q.communityPage.pageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
         id,
         messageId: expect.any(String),
         authorId: "human_1",
       })
     }
 
-    mockGetMessageSurfaceAccessContext
+    q.communityChannel.getMessageSurfaceAccessContext
       .mockResolvedValueOnce(makeChannelSurfaceContext())
       .mockResolvedValueOnce(targetSurface)
-    mockCreateMessage.mockRejectedValueOnce(
+    q.communityMessage.createMessage.mockRejectedValueOnce(
       new Error("D1_ERROR: NOT NULL constraint failed: community_message_page.page_id"),
     )
     const conflictRes = await req.human("POST", "/api/community/messages/forward", {

@@ -14,13 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
 import type {
   CommunityCategoryCreate,
-  CommunityCategoryDelete,
-  CommunityCategoryReorder,
-  CommunityCategoryUpdate,
   CommunityChannelCreate,
   CommunityChannelDelete,
-  CommunityChannelReorder,
-  CommunityChannelUpdate,
   CommunityChildChannelCreate,
   CommunityChildChannelUpdate,
   CommunityServerDelete,
@@ -117,6 +112,34 @@ async function seedForumFeed(rows: Parameters<typeof forumFeedFixture>[0]) {
   seedCanonicalServer({ id: "s1", categories: [{ id: "cat1", name: "Forum", channels: [{ id: "forum_1", name: "Forum", type: "forum", active: false, unread: false }] }] })
   const page = forumFeedTransportFixture(rows).pages[0]!
   await act(async () => { await publishCommunityForumFeed(capturedQueryClient, "forum_1", normalizeThreadResources("forum_1", page), { token: captureCommunityLiveSnapshotToken(capturedQueryClient), signal: undefined }) })
+}
+
+function emitEvent<T extends Parameters<typeof currentCommunityEventFixture>[0]>(event: T) {
+  capturedOnMessage!(currentCommunityEventFixture(event))
+}
+
+async function emitEventInAct<T extends Parameters<typeof currentCommunityEventFixture>[0]>(event: T) {
+  await act(async () => {
+    emitEvent(event)
+  })
+}
+
+function makeChildUpdateEvent(
+  channelId: string,
+  changes: CommunityChildChannelUpdate["changes"],
+  parentChannelId = "forum_1",
+): CommunityChildChannelUpdate {
+  return { type: "community:channel.child_update", parentChannelId, channelId, changes }
+}
+
+function makeEmptyAttentionFixture() {
+  return attentionSnapshotScenarioFixture({
+    scopes: [],
+    items: [],
+    limit: 100,
+    truncated: false,
+    included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+  }, "u_me")
 }
 
 beforeEach(resetCommunityWsHarness)
@@ -238,15 +261,14 @@ describe("useCommunityWs — invite.create", () => {
 describe("useCommunityWs — channel.delete evicts channel-scoped caches", () => {
   it("clears ephemeral channel state after scope eviction", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     await act(() => { getCapturedRuntime().ui.setState((state) => ({ ...state, ...{
       typingByScope: new Map([["ch:ch_old", new Map([["u_typing", "Typer"]])]]),
     } })) })
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "ch_old",
-    } satisfies CommunityChannelDelete))
+    } satisfies CommunityChannelDelete)
 
     expect(getCapturedRuntime().ui.get().typingByScope.has("ch:ch_old")).toBe(false)
   })
@@ -256,11 +278,11 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
 
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "ch_dead", serverId: "srv_1", seq: 1 })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "ch_dead",
-    } satisfies CommunityChannelDelete))
+    } satisfies CommunityChannelDelete)
 
     expect(Boolean(getCommunityDbRegistry(capturedQueryClient)!.collections.attentionScopes.get("ch_dead")?.ordinaryUnread)).toBe(false)
   })
@@ -274,15 +296,13 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
     }) })
     await act(async () => { capturedQueryClient.setQueryData(communityKeys.pins("ch_dead"), { pins: [{ id: "p" }] }) })
     await act(async () => { capturedQueryClient.setQueryData(communityKeys.threads("ch_dead"), { threads: [{ id: "t" }] }) })
-    const sidebarKey = communityKeys.forumSidebarThreads("srv_1")
     await act(async () => { await seedCanonicalForumSidebar("srv_1", ["ch_dead"]) })
 
-    const event: CommunityChannelDelete = {
+    await emitEventInAct({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "ch_dead",
-    }
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture(event)) })
+    } satisfies CommunityChannelDelete)
 
     expect(capturedQueryClient.getQueryData(communityKeys.channelMessages("ch_dead"))).toBeUndefined()
     expect(capturedQueryClient.getQueryData(communityKeys.pins("ch_dead"))).toBeUndefined()
@@ -329,11 +349,11 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
     const unsubscribe = observer.subscribe(() => {})
 
     try {
-      capturedOnMessage!(currentCommunityEventFixture({
+      emitEvent({
         type: "community:channel.delete",
         serverId: "srv_1",
         channelId: "ch_dead",
-      } satisfies CommunityChannelDelete))
+      } satisfies CommunityChannelDelete)
 
       expect(fetchServer).toHaveBeenCalledTimes(1)
       expect(canonicalRegistry!.collections.channels.has("ch_dead")).toBe(false)
@@ -346,16 +366,17 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
 
   it("projects a canonical forum-post delete as one unit and ejects the active child", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     const replacePath = vi.fn()
-    await act(async () => { getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath }) })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("srv_1") })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("post_1") })
-    await act(async () => { await seedCanonicalFocusedChannel({
-      name: "Post",
-      parentChannelId: "forum_1",
-      parentMessageId: "opener-post_1",
-    }) })
+    await act(async () => {
+      getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath })
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_1")
+      getCapturedRuntime().ui.actions.setCurrentChannelId("post_1")
+      await seedCanonicalFocusedChannel({
+        name: "Post",
+        parentChannelId: "forum_1",
+        parentMessageId: "opener-post_1",
+      })
+    })
     const feed = {
       pages: [{
         messages: [
@@ -366,40 +387,42 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
       }],
       pageParams: [null],
     }
-    await act(async () => { capturedQueryClient.setQueryData(communityKeys.channelMessages("forum_1"), feed) })
     const forumFeed = {
       pages: [{ serverId: "srv_1", parentType: "forum", hasMore: false,
         threads: [{ id: "post_1", openerMessageId: "opener-post_1", participantIds: [] }, { id: "post_keep", openerMessageId: "opener-post_keep", participantIds: [] }],
       }], pageParams: [null],
     }
-    await act(async () => { capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "bug"), forumFeed) })
-    await act(async () => { capturedQueryClient.setQueryData(communityKeys.forumTags("forum_1"), { tags: ["bug"] }) })
-    await act(async () => { await seedCanonicalForumSidebar("srv_1", ["post_1", "post_keep"]) })
-    await act(async () => { seedCanonicalStream({
-      kind: "channel",
-      id: "forum_1",
-      serverId: "srv_1",
-    }, {
-      type: "wsMessage",
-      message: {
-        id: "opener-post_1",
-        seq: 1,
-        type: "chat",
-        authorId: "u1",
-        authorName: "Alice",
-        content: "Post",
-        createdAt: "2026-08-23T00:00:00.000Z",
-        thread: { id: "post_1", name: "Post", messageCount: 1 },
-      },
-    }) })
+    await act(async () => {
+      capturedQueryClient.setQueryData(communityKeys.channelMessages("forum_1"), feed)
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "bug"), forumFeed)
+      capturedQueryClient.setQueryData(communityKeys.forumTags("forum_1"), { tags: ["bug"] })
+      await seedCanonicalForumSidebar("srv_1", ["post_1", "post_keep"])
+      seedCanonicalStream({
+        kind: "channel",
+        id: "forum_1",
+        serverId: "srv_1",
+      }, {
+        type: "wsMessage",
+        message: {
+          id: "opener-post_1",
+          seq: 1,
+          type: "chat",
+          authorId: "u1",
+          authorName: "Alice",
+          content: "Post",
+          createdAt: "2026-08-23T00:00:00.000Z",
+          thread: { id: "post_1", name: "Post", messageCount: 1 },
+        },
+      })
+    })
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+    await emitEventInAct({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "post_1",
       parentChannelId: "forum_1",
       parentMessageId: "opener-post_1",
-    } satisfies CommunityChannelDelete)) })
+    } satisfies CommunityChannelDelete)
 
     expect(capturedQueryClient.getQueryData<typeof feed>(communityKeys.channelMessages("forum_1"))
       ?.pages[0].messages.map((message) => message.id)).toEqual(["opener-post_keep"])
@@ -417,9 +440,11 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
   it("drops a deleted text-channel side thread from sidebar, clears parent message thread badge, and navigates active viewer to parent channel", async () => {
     await mountHook()
     const replacePath = vi.fn()
-    await act(async () => { getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath }) })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("srv_1") })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("th_side") })
+    await act(async () => {
+      getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath })
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_1")
+      getCapturedRuntime().ui.actions.setCurrentChannelId("th_side")
+    })
     seedCanonicalServer({
       id: "srv_1",
       categories: [{ id: "cat_1", name: "General", channels: [{ id: "text_1", name: "general", type: "text", active: false, unread: false }] }],
@@ -441,12 +466,12 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
       thread: { id: "th_side", name: "Side thread", messageCount: 2 },
     } as never)
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+    await emitEventInAct({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "th_side",
       parentChannelId: "text_1",
-    } satisfies CommunityChannelDelete)) })
+    } satisfies CommunityChannelDelete)
 
     expect(canonicalForumSidebar("srv_1").threads.map((thread) => thread.id)).toEqual(["th_keep"])
     expect(registry.collections.channels.has("th_side")).toBe(false)
@@ -458,15 +483,17 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
   it("navigates active group-DM side-thread viewer back to parent group DM on community:channel.delete", async () => {
     await mountHook()
     const replacePath = vi.fn()
-    await act(async () => { getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath }) })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("th_gdm") })
+    await act(async () => {
+      getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath })
+      getCapturedRuntime().ui.actions.setCurrentChannelId("th_gdm")
+    })
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+    await emitEventInAct({
       type: "community:channel.delete",
       serverId: null,
       channelId: "th_gdm",
       parentChannelId: "gdm_1",
-    } satisfies CommunityChannelDelete)) })
+    } satisfies CommunityChannelDelete)
 
     expect(getCapturedRuntime().ui.get().currentChannelId).toBe("gdm_1")
     expect(replacePath).toHaveBeenCalledWith("/c/me/gdm_1")
@@ -477,7 +504,6 @@ describe("useCommunityWs — child_create patches parent thread badge with count
   it("message.create then child_create patches the opener into a forum card", async () => {
     await mountHook()
     seedCanonicalServer({ id: "s1", categories: [{ id: "cat1", name: "General", channels: [{ id: "ch_parent", name: "Parent", type: "text", active: false, unread: false }] }] })
-    const { useCommunityStore } = await import("@/stores/community")
     await act(() => { getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_parent" }) })
     resetHookMemoization()
     await mountHook()
@@ -485,20 +511,19 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       pages: [{ messages: [], hasMore: false }],
       pageParams: [null],
     }) })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_parent", "m_parent")))
+    emitEvent(messageCreate("ch_parent", "m_parent"))
 
-    const event: CommunityChildChannelCreate = {
+    emitEvent({
       type: "community:channel.child_create",
       parentChannelId: "ch_parent",
       parentMessageId: "m_parent",
-      channel: channelResourceFixture({ serverId: canonicalRegistry?.collections.channels.get("ch_parent")?.serverId ?? "s1", parentChannelId: "ch_parent", parentMessageId: "m_parent", ...{
+      channel: channelResourceFixture({ serverId: canonicalRegistry?.collections.channels.get("ch_parent")?.serverId ?? "s1", parentChannelId: "ch_parent", parentMessageId: "m_parent",
         id: "ch_thread",
         name: "New thread",
         type: "thread",
         createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+      }),
+    } satisfies CommunityChildChannelCreate)
 
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { id: string; thread?: { id: string; name: string; messageCount: number } }[] }[]
@@ -515,7 +540,6 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("child_create then message.create invalidates and preserves the enriched forum card", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     await act(() => { getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_parent" }) })
     resetHookMemoization()
     await mountHook()
@@ -525,19 +549,17 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       pageParams: [null],
     }) })
     const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-    const event: CommunityChildChannelCreate = {
+    emitEvent({
       type: "community:channel.child_create",
       parentChannelId: "ch_parent",
       parentMessageId: "m_parent",
-      channel: channelResourceFixture({ serverId: canonicalRegistry?.collections.channels.get("ch_parent")?.serverId ?? "s1", parentChannelId: "ch_parent", parentMessageId: "m_parent", ...{
+      channel: channelResourceFixture({ serverId: canonicalRegistry?.collections.channels.get("ch_parent")?.serverId ?? "s1", parentChannelId: "ch_parent", parentMessageId: "m_parent",
         id: "ch_thread",
         name: "New thread",
         type: "thread",
         createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
-    }
-
-    capturedOnMessage!(currentCommunityEventFixture(event))
+      }),
+    } satisfies CommunityChildChannelCreate)
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: parentMessagesKey })
 
     await act(() => { capturedQueryClient.setQueryData(parentMessagesKey, {
@@ -551,7 +573,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       }],
       pageParams: [null],
     }) })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_parent", "m_parent")))
+    emitEvent(messageCreate("ch_parent", "m_parent"))
 
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { id: string; thread?: { id: string } }[] }[]
@@ -565,28 +587,14 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     await seedKnownThread("s1", "ch_parent", "text", "ch_thread", "m_parent")
     seedCanonicalMessages("ch_parent", [{ id: "m_parent", content: "hello", thread: { id: "ch_thread", name: "old", messageCount: 0 } }])
     await act(() => { capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_parent"), {
-      pages: [
-        {
-          messages: [
-            {
-              id: "m_parent",
-              content: "hello",
-              thread: { id: "ch_thread", name: "old", messageCount: 0 },
-            },
-          ],
-          hasMore: false,
-        },
-      ],
+      pages: [{
+        messages: [{ id: "m_parent", content: "hello", thread: { id: "ch_thread", name: "old", messageCount: 0 } }],
+        hasMore: false,
+      }],
       pageParams: [null],
     }) })
 
-    const event: CommunityChildChannelUpdate = {
-      type: "community:channel.child_update",
-      parentChannelId: "ch_parent",
-      channelId: "ch_thread",
-      changes: { messageCount: 5 },
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(makeChildUpdateEvent("ch_thread", { messageCount: 5 }, "ch_parent"))
 
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { thread?: { messageCount: number } }[] }[]
@@ -605,12 +613,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       await act(() => { capturedQueryClient.setQueryData(key, { value: "stale" }) })
     }
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags: ["archived"] },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("post_1", { tags: ["archived"] }))
 
     await vi.waitFor(() => {
       for (const key of [allFeed, archivedFeed, tags, messages]) {
@@ -632,12 +635,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     const unsubscribe = observer.subscribe(() => {})
     try {
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
-      await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: [...tags] },
-      } satisfies CommunityChildChannelUpdate)) })
+      await emitEventInAct(makeChildUpdateEvent("post_1", { tags: [...tags] }))
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
       await act(async () => { release({ tags: [...staleTags] }); await oldRead })
       await vi.waitFor(() => expect(capturedQueryClient.getQueryData(key)).toEqual({ tags: [...tags] }))
@@ -646,26 +644,15 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("projects remote Archive out of warm All and ordinary feeds synchronously", async () => {
     await mountHook()
-    await seedForumFeed([{ id: "post_1", opener: "opener_1", tags: ["bug"] }])
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", null),
-      forumFeedFixture([{ id: "post_1", opener: "opener_1", tags: ["bug"] }]),
-    ) })
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", "bug"),
-      forumFeedFixture([{ id: "post_1", opener: "opener_1", tags: ["bug"] }]),
-    ) })
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", "archived"),
-      forumFeedFixture([]),
-    ) })
+    const rows = [{ id: "post_1", opener: "opener_1", tags: ["bug"] }]
+    await seedForumFeed(rows)
+    await act(() => {
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", null), forumFeedFixture(rows))
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "bug"), forumFeedFixture(rows))
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "archived"), forumFeedFixture([]))
+    })
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags: ["bug", "archived"] },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("post_1", { tags: ["bug", "archived"] }))
 
     expect(forumFeedIds(null)).toEqual([])
     expect(forumFeedIds("bug")).toEqual([])
@@ -674,26 +661,14 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("projects remote Unarchive out of Archived without inventing an All rank", async () => {
     await mountHook()
-    await seedForumFeed([{ id: "post_1", opener: "opener_1", tags: ["bug", "archived"] }])
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", "archived"),
-      forumFeedFixture([{
-        id: "post_1",
-        opener: "opener_1",
-        tags: ["bug", "archived"],
-      }]),
-    ) })
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", null),
-      forumFeedFixture([]),
-    ) })
+    const rows = [{ id: "post_1", opener: "opener_1", tags: ["bug", "archived"] }]
+    await seedForumFeed(rows)
+    await act(() => {
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "archived"), forumFeedFixture(rows))
+      capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", null), forumFeedFixture([]))
+    })
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags: ["bug"] },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("post_1", { tags: ["bug"] }))
 
     expect(forumFeedIds("archived")).toEqual([])
     expect(forumFeedIds(null)).toEqual([])
@@ -702,21 +677,18 @@ describe("useCommunityWs — child_create patches parent thread badge with count
   it("leaves warm feeds untouched when parent and child resolve conflicting openers", async () => {
     await mountHook()
     await seedForumFeed([{ id: "post_1", opener: "opener_one", tags: ["bug"] }])
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", null),
-      forumFeedFixture([{ id: "post_1", opener: "opener_one", tags: ["bug"] }]),
-    ) })
-    await act(() => { capturedQueryClient.setQueryData(
-      communityKeys.forumFeed("forum_1", "bug"),
-      forumFeedFixture([{ id: "post_1", opener: "opener_two", tags: ["bug"] }]),
-    ) })
+    await act(() => {
+      capturedQueryClient.setQueryData(
+        communityKeys.forumFeed("forum_1", null),
+        forumFeedFixture([{ id: "post_1", opener: "opener_one", tags: ["bug"] }]),
+      )
+      capturedQueryClient.setQueryData(
+        communityKeys.forumFeed("forum_1", "bug"),
+        forumFeedFixture([{ id: "post_1", opener: "opener_two", tags: ["bug"] }]),
+      )
+    })
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags: ["bug", "archived"] },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("post_1", { tags: ["bug", "archived"] }))
 
     expect(forumFeedIds(null)).toEqual([])
     expect(forumFeedIds("bug")).toEqual([])
@@ -727,22 +699,17 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("archive-tag updates hide the sidebar projection via canonical archived while preserving notify and the active route", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const baseKey = communityKeys.forumSidebarThreads("s1")
-    await act(async () => { await seedCanonicalForumSidebar("s1", ["post_1", "post_2"]) })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("post_1") })
-    await act(async () => { await seedCanonicalFocusedChannel({
-      name: "Post one",
-      parentChannelId: "forum_1",
-      parentMessageId: "opener-post_1",
-    }) })
+    await act(async () => {
+      await seedCanonicalForumSidebar("s1", ["post_1", "post_2"])
+      getCapturedRuntime().ui.actions.setCurrentChannelId("post_1")
+      await seedCanonicalFocusedChannel({
+        name: "Post one",
+        parentChannelId: "forum_1",
+        parentMessageId: "opener-post_1",
+      })
+    })
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags: ["bug", "archived"] },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["bug", "archived"] }))
 
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_2"])
     expect(getCanonicalCommunityChannels(capturedQueryClient)
@@ -757,8 +724,8 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("does not fabricate notify on active-post tag edits or unarchive for a non-participant", async () => {
     await mountHook()
-    await act(async () => { await seedCanonicalForumSidebar("s1", ["post_keep"]) })
     await act(async () => {
+      await seedCanonicalForumSidebar("s1", ["post_keep"])
       await publishCommunityChannelMetadata(capturedQueryClient, {
         metadata: channelResourceFixture({
           id: "post_unsubscribed",
@@ -773,28 +740,13 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     })
     expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_unsubscribed",
-      changes: { tags: ["bug"], archived: false },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("post_unsubscribed", { tags: ["bug"], archived: false }))
 
     expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_keep"])
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_unsubscribed",
-      changes: { tags: ["bug", "archived"], archived: true },
-    } satisfies CommunityChildChannelUpdate)) })
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_unsubscribed",
-      changes: { tags: ["bug"], archived: false },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("post_unsubscribed", { tags: ["bug", "archived"], archived: true }))
+    await emitEventInAct(makeChildUpdateEvent("post_unsubscribed", { tags: ["bug"], archived: false }))
 
     expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_keep"])
@@ -805,23 +757,19 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     ["null tags", null],
   ] as const)("%s keeps the warm projection until the exact-base response", async (_label, tags) => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     const baseKey = communityKeys.forumSidebarThreads("s1")
     await act(async () => { await seedCanonicalForumSidebar("s1", ["post_1", "post_2"]) })
     const before = canonicalForumSidebar("s1").threads
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("post_1") })
-    await act(async () => { await seedCanonicalFocusedChannel({
-      name: "Post one",
-      parentChannelId: "forum_1",
-      parentMessageId: "opener-post_1",
-    }) })
+    await act(async () => {
+      getCapturedRuntime().ui.actions.setCurrentChannelId("post_1")
+      await seedCanonicalFocusedChannel({
+        name: "Post one",
+        parentChannelId: "forum_1",
+        parentMessageId: "opener-post_1",
+      })
+    })
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "post_1",
-      changes: { tags },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("post_1", { tags }))
 
     expect(canonicalForumSidebar("s1").threads).toEqual(before)
     expect(getCapturedRuntime().ui.get().currentChannelId).toBe("post_1")
@@ -831,21 +779,17 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("child_update rename patches focused child metadata and its cached channel meta", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentServerId("s1") })
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentChannelId("ch_thread") })
+    await act(() => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("s1")
+      getCapturedRuntime().ui.actions.setCurrentChannelId("ch_thread")
+    })
     await seedCanonicalFocusedChannel({
       name: "old",
       parentChannelId: "ch_parent",
       parentMessageId: "m_parent",
     })
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "ch_parent",
-      channelId: "ch_thread",
-      changes: { name: "new" },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("ch_thread", { name: "new" }, "ch_parent"))
 
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)?.name).toBe("new")
   })
@@ -862,14 +806,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       expect.objectContaining({ id: "ch_thread", title: "Channel" }),
     ])
 
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "ch_text",
-        channelId: "ch_thread",
-        changes: { name: "renamed-side-thread" },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("ch_thread", { name: "renamed-side-thread" }, "ch_text"))
 
     expect(canonicalForumSidebar("s1").threads).toEqual([
       expect.objectContaining({ id: "ch_thread", title: "renamed-side-thread" }),
@@ -878,31 +815,21 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("child_update removes archived sidebar rows and invalidates on reopen", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const key = communityKeys.forumSidebarThreads("s1")
-    await act(async () => { await seedCanonicalForumSidebar("s1", ["ch_thread"]) })
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("ch_thread") })
-    await act(async () => { await seedCanonicalFocusedChannel({
-      name: "Private title",
-      parentChannelId: "forum_1",
-      parentMessageId: "opener-ch_thread",
-    }) })
+    await act(async () => {
+      await seedCanonicalForumSidebar("s1", ["ch_thread"])
+      getCapturedRuntime().ui.actions.setCurrentChannelId("ch_thread")
+      await seedCanonicalFocusedChannel({
+        name: "Private title",
+        parentChannelId: "forum_1",
+        parentMessageId: "opener-ch_thread",
+      })
+    })
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "ch_thread",
-      changes: { archived: true, tags: ["bug"] },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("ch_thread", { archived: true, tags: ["bug"] }))
     expect(canonicalForumSidebar("s1").threads).toEqual([])
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)).toMatchObject({ id: "ch_thread", archived: true })
 
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "ch_thread",
-      changes: { archived: false },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("ch_thread", { archived: false }))
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["ch_thread"])
   })
 
@@ -911,12 +838,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     await seedCanonicalForumSidebar("s1", [])
     getCommunityApiFetchMock().mockRejectedValueOnce(new Error("offline"))
 
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "forum_1",
-      channelId: "missing-post",
-      changes: { archived: false },
-    } satisfies CommunityChildChannelUpdate))
+    emitEvent(makeChildUpdateEvent("missing-post", { archived: false }))
 
     await vi.waitFor(() => expect(getCommunityApiFetchMock()).toHaveBeenCalledWith(
       expect.stringContaining("retainId=missing-post"),
@@ -927,19 +849,18 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
   it("clears active child metadata synchronously on channel.delete", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     await act(() => { getCapturedRuntime().ui.actions.setCurrentChannelId("ch_dead") })
     await seedCanonicalFocusedChannel({
       name: "Private title",
       parentChannelId: "forum_1",
     })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "ch_dead",
       parentChannelId: "forum_1",
-    } satisfies CommunityChannelDelete))
+    } satisfies CommunityChannelDelete)
 
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)).toBeNull()
   })
@@ -948,12 +869,14 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     await mountHook()
     const baseKey = communityKeys.forumSidebarThreads("s1")
     const retainedKey = communityKeys.forumSidebarRetained("s1", "forum_post")
-    await act(() => { capturedQueryClient.setQueryData(communityKeys.server("s1"), {
-      id: "s1",
-      categories: [{ id: "cat_1", channels: [{ id: "text_parent", type: "text" }] }],
-    }) })
-    await act(() => { capturedQueryClient.setQueryData(baseKey, forumSidebarFixture()) })
-    await act(() => { capturedQueryClient.setQueryData(retainedKey, { id: "forum_post" }) })
+    await act(() => {
+      capturedQueryClient.setQueryData(communityKeys.server("s1"), {
+        id: "s1",
+        categories: [{ id: "cat_1", channels: [{ id: "text_parent", type: "text" }] }],
+      })
+      capturedQueryClient.setQueryData(baseKey, forumSidebarFixture())
+      capturedQueryClient.setQueryData(retainedKey, { id: "forum_post" })
+    })
     const before = [
       capturedQueryClient.getQueryData(baseKey),
       capturedQueryClient.getQueryData(retainedKey),
@@ -964,12 +887,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       { archived: false },
       { lastMessageAt: "2026-08-09T00:00:00.000Z" },
     ]) {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "text_parent",
-        channelId: "text_thread",
-        changes,
-      } satisfies CommunityChildChannelUpdate))
+      emitEvent(makeChildUpdateEvent("text_thread", changes, "text_parent"))
     }
 
     expect(capturedQueryClient.getQueryState(baseKey)?.isInvalidated).toBe(false)
@@ -982,30 +900,12 @@ describe("useCommunityWs — child_create patches parent thread badge with count
   it("child_update keeps newer thread fields from the current base row when refreshing fallback", async () => {
     await mountHook()
     await seedKnownThread("s1", "ch_parent", "text", "ch_thread", "m_parent")
-    const { useCommunityStore } = await import("@/stores/community")
-    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("s1") })
     const scope = { kind: "channel" as const, id: "ch_parent", serverId: "s1" }
-    await act(async () => { seedCanonicalStream(scope, {
-      type: "wsMessage",
-      message: {
-        id: "m_parent",
-        seq: 1,
-        type: "chat",
-        authorId: "u1",
-        authorName: "Alice",
-        content: "hello",
-        createdAt: "2026-08-06T00:00:00.000Z",
-        thread: {
-          id: "ch_thread",
-          name: "fallback",
-          messageCount: 1,
-          lastReplyAt: "2026-08-06T00:00:01.000Z",
-        },
-      },
-    }) })
-    await act(async () => { capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_parent"), {
-      pages: [{
-        messages: [{
+    await act(async () => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("s1")
+      seedCanonicalStream(scope, {
+        type: "wsMessage",
+        message: {
           id: "m_parent",
           seq: 1,
           type: "chat",
@@ -1015,24 +915,37 @@ describe("useCommunityWs — child_create patches parent thread badge with count
           createdAt: "2026-08-06T00:00:00.000Z",
           thread: {
             id: "ch_thread",
-            name: "base",
-            messageCount: 2,
-            lastReplyAt: "2026-08-06T00:00:02.000Z",
+            name: "fallback",
+            messageCount: 1,
+            lastReplyAt: "2026-08-06T00:00:01.000Z",
           },
+        },
+      })
+      capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_parent"), {
+        pages: [{
+          messages: [{
+            id: "m_parent",
+            seq: 1,
+            type: "chat",
+            authorId: "u1",
+            authorName: "Alice",
+            content: "hello",
+            createdAt: "2026-08-06T00:00:00.000Z",
+            thread: {
+              id: "ch_thread",
+              name: "base",
+              messageCount: 2,
+              lastReplyAt: "2026-08-06T00:00:02.000Z",
+            },
+          }],
+          hasMore: false,
         }],
-        hasMore: false,
-      }],
-      pageParams: [null],
-    }) })
+        pageParams: [null],
+      })
+      seedCanonicalMessages("ch_parent", [{ id: "m_parent", content: "hello", seq: 1, thread: { id: "ch_thread", name: "base", messageCount: 2, lastReplyAt: "2026-08-06T00:00:02.000Z" } }])
+    })
 
-    await act(async () => { seedCanonicalMessages("ch_parent", [{ id: "m_parent", content: "hello", seq: 1, thread: { id: "ch_thread", name: "base", messageCount: 2, lastReplyAt: "2026-08-06T00:00:02.000Z" } }]) })
-
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:channel.child_update",
-      parentChannelId: "ch_parent",
-      channelId: "ch_thread",
-      changes: { messageCount: 5 },
-    } satisfies CommunityChildChannelUpdate)) })
+    await emitEventInAct(makeChildUpdateEvent("ch_thread", { messageCount: 5 }, "ch_parent"))
 
     expect(canonicalMessage("m_parent")?.thread).toMatchObject({
       id: "ch_thread",
@@ -1056,16 +969,17 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
       pages: [{ messages: [{ id: "opener_1", thread: { id: "post_1" } }], hasMore: false }],
       pageParams: [null],
     }
-    await act(() => { capturedQueryClient.setQueryData(allKey, page) })
-    await act(() => { capturedQueryClient.setQueryData(bugKey, page) })
+    await act(() => {
+      capturedQueryClient.setQueryData(allKey, page)
+      capturedQueryClient.setQueryData(bugKey, page)
+    })
 
-    const event: CommunityChannelDelete = {
+    emitEvent({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "post_1",
       parentChannelId: "forum_1",
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityChannelDelete)
 
     const invalidatedKeys = invalidateSpy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
     expect(invalidatedKeys).toContain(JSON.stringify(communityKeys.channelMessages("forum_1")))
@@ -1081,12 +995,11 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
     const query = capturedQueryClient.getQueryCache().find({ queryKey: communityKeys.channelMessages("post_1"), exact: true })!
     const removeSpy = vi.spyOn(capturedQueryClient, "removeQueries")
 
-    const event: CommunityChannelDelete = {
+    expect(() => emitEvent({
       type: "community:channel.delete",
       serverId: "srv_1",
       channelId: "post_1",
-    }
-    expect(() => capturedOnMessage!(currentCommunityEventFixture(event))).not.toThrow()
+    } satisfies CommunityChannelDelete)).not.toThrow()
 
     expect(removeSpy.mock.calls.some(([filters]) => filters?.predicate?.(query) || JSON.stringify(filters?.queryKey) === JSON.stringify(query.queryKey))).toBe(true)
     expect(capturedQueryClient.getQueryState(query.queryKey)).toBeUndefined()
@@ -1096,13 +1009,7 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
     await mountHook({ viewerUserId: "u_me" })
     await seedKnownThread("srv_1", "forum_1", "forum", "post_1", "opener_1")
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "forum_1", serverId: "srv_1", seq: 1 })
-    const emptyAttention = attentionSnapshotScenarioFixture({
-      scopes: [],
-      items: [],
-      limit: 100,
-      truncated: false,
-      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-    }, "u_me")
+    const emptyAttention = makeEmptyAttentionFixture()
     getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return emptyAttention
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
@@ -1114,15 +1021,13 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
     })
     getCommunityApiFetchMock().mockClear()
 
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.delete",
-        serverId: "srv_1",
-        channelId: "post_1",
-        parentChannelId: "forum_1",
-        parentMessageId: "opener_1",
-      } satisfies CommunityChannelDelete))
-    })
+    await emitEventInAct({
+      type: "community:channel.delete",
+      serverId: "srv_1",
+      channelId: "post_1",
+      parentChannelId: "forum_1",
+      parentMessageId: "opener_1",
+    } satisfies CommunityChannelDelete)
 
     await vi.waitFor(() => {
       expect(
@@ -1138,13 +1043,7 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     await mountHook({ viewerUserId: "u_me" })
     await seedKnownThread("srv_1", "forum_1", "forum", "post_1", "opener_1")
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "forum_1", serverId: "srv_1", seq: 1 })
-    const emptyAttention = attentionSnapshotScenarioFixture({
-      scopes: [],
-      items: [],
-      limit: 100,
-      truncated: false,
-      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-    }, "u_me")
+    const emptyAttention = makeEmptyAttentionFixture()
     const restoredAttention = attentionSnapshotScenarioFixture({
       scopes: [{
         scopeId: "forum_1",
@@ -1194,26 +1093,12 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     getCommunityApiFetchMock().mockClear()
 
     // Ordinary non-archive tag edit on an unarchived post must NOT fire attention reconcile.
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: ["bug"], archived: false },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["bug"], archived: false }))
     await Promise.resolve()
     expect(attentionCallCount()).toBe(0)
 
     // Archiving the unread forum post reconciles attention and clears the parent forum unread dot.
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: ["bug", "archived"], archived: true },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["bug", "archived"], archived: true }))
     await vi.waitFor(() => {
       expect(attentionCallCount()).toBe(1)
       expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
@@ -1223,14 +1108,7 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     await new Promise((resolve) => setTimeout(resolve, 300))
     attentionResponse = restoredAttention
     getCommunityApiFetchMock().mockClear()
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: ["bug"], archived: false },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["bug"], archived: false }))
     await vi.waitFor(() => {
       expect(attentionCallCount()).toBe(1)
       expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(true)
@@ -1240,14 +1118,7 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     await new Promise((resolve) => setTimeout(resolve, 300))
     attentionResponse = emptyAttention
     getCommunityApiFetchMock().mockClear()
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: ["archived"] },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["archived"] }))
     await vi.waitFor(() => {
       expect(attentionCallCount()).toBe(1)
       expect(tree.result.current?.categories[0]?.channels[0]?.unread).toBe(false)
@@ -1256,14 +1127,7 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
     // Re-archiving an already-read post (0 attention scopes/items) must NOT reconcile.
     await new Promise((resolve) => setTimeout(resolve, 300))
     getCommunityApiFetchMock().mockClear()
-    await act(async () => {
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:channel.child_update",
-        parentChannelId: "forum_1",
-        channelId: "post_1",
-        changes: { tags: ["archived"], archived: true },
-      } satisfies CommunityChildChannelUpdate))
-    })
+    await emitEventInAct(makeChildUpdateEvent("post_1", { tags: ["archived"], archived: true }))
     await Promise.resolve()
     expect(attentionCallCount()).toBe(0)
   })
@@ -1281,12 +1145,11 @@ describe("useCommunityWs — server.update icon removal", () => {
       ownerId: "u_1",
       categories: [],
     }) })
-    const event: CommunityServerUpdate = {
+    emitEvent({
       type: "community:server.update",
       serverId: "srv_1",
       changes: { icon: null },
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityServerUpdate)
     const detail = canonicalRegistry!.collections.servers.get("srv_1")
     expect(detail?.icon).toBeNull()
   })
@@ -1298,29 +1161,29 @@ describe("useCommunityWs — server.delete resets store when focused server dies
 
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "ch_dead", serverId: "srv_doomed", seq: 1 })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:server.delete",
       serverId: "srv_doomed",
-    } satisfies CommunityServerDelete))
+    } satisfies CommunityServerDelete)
 
     expect(Boolean(getCommunityDbRegistry(capturedQueryClient)!.collections.attentionScopes.get("ch_dead")?.ordinaryUnread)).toBe(false)
   })
 
   it("clears currentServerId + currentChannelId if the deleted server is currently focused", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentServerId("srv_doomed") })
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1") })
+    await act(() => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_doomed")
+      getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1")
+    })
     await seedCanonicalFocusedChannel({
       name: "Private title",
       parentChannelId: "private_parent",
     })
 
-    const event: CommunityServerDelete = {
+    emitEvent({
       type: "community:server.delete",
       serverId: "srv_doomed",
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityServerDelete)
 
     expect(getCapturedRuntime().ui.get().currentServerId).toBeNull()
     expect(getCapturedRuntime().ui.get().currentChannelId).toBeNull()
@@ -1329,15 +1192,15 @@ describe("useCommunityWs — server.delete resets store when focused server dies
 
   it("does NOT touch the store when a different server is deleted", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentServerId("srv_active") })
-    await act(() => { getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1") })
+    await act(() => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_active")
+      getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1")
+    })
 
-    const event: CommunityServerDelete = {
+    emitEvent({
       type: "community:server.delete",
       serverId: "srv_other",
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityServerDelete)
 
     expect(getCapturedRuntime().ui.get().currentServerId).toBe("srv_active")
     expect(getCapturedRuntime().ui.get().currentChannelId).toBe("ch_1")

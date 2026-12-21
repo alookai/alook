@@ -1,6 +1,6 @@
 "use client"
 
-import { LazyMotion, domMin, useAnimation } from "motion/react"
+import { LazyMotion, domMin, m, useAnimation, type Variants } from "motion/react"
 import { useLucideContext, type LucideProps } from "lucide-react"
 import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
@@ -89,4 +89,70 @@ export function createAnimatedIcon(names: string[], useArtwork: Artwork) {
   })
   AnimatedIcon.displayName = `${names[0]}Icon`
   return AnimatedIcon
+}
+
+export function createNudgeAnimatedIcon(
+  names: string[],
+  config: {
+    x?: number[]
+    y?: number[]
+    times: number[]
+    paths: readonly string[]
+    animateOnPath?: boolean
+  },
+) {
+  return createAnimatedIcon(names, function useArtwork(controls, duration) {
+    const nudgeVariants: Variants = {
+      normal: { ...(config.x ? { x: 0 } : {}), ...(config.y ? { y: 0 } : {}) },
+      animate: {
+        ...(config.x ? { x: config.x } : {}),
+        ...(config.y ? { y: config.y } : {}),
+        transition: { duration: 0.6 * duration, times: config.times, ease: "easeInOut" },
+      },
+    }
+    const gStyle = { transformBox: "view-box" as const, transformOrigin: "12px 12px" }
+    if (config.animateOnPath) {
+      return (
+        <m.g animate={controls} initial="normal" style={gStyle}>
+          {config.paths.map((d) => <m.path key={d} d={d} variants={nudgeVariants} />)}
+        </m.g>
+      )
+    }
+    return (
+      <m.g animate={controls} initial="normal" variants={nudgeVariants} style={gStyle}>
+        {config.paths.map((d) => <path key={d} d={d} />)}
+      </m.g>
+    )
+  })
+}
+
+export function createSlashOffAnimatedIcon(
+  names: string[],
+  bodyPaths: readonly string[],
+  slashPath = "m2 2 20 20",
+) {
+  return createAnimatedIcon(names, function useArtwork(controls, duration) {
+    const bodyVariants: Variants = {
+      normal: { opacity: 1 },
+      animate: {
+        opacity: [1, 0.45, 1],
+        transition: { duration: 0.7 * duration, ease: "easeInOut" },
+      },
+    }
+    const slashVariants: Variants = {
+      normal: { strokeDashoffset: 0 },
+      animate: {
+        strokeDashoffset: [31, 0],
+        transition: { duration: 0.45 * duration, ease: "easeInOut", delay: 0.1 * duration },
+      },
+    }
+    return (
+      <m.g animate={controls} initial="normal" style={{ transformBox: "view-box", transformOrigin: "12px 12px" }}>
+        <m.g variants={bodyVariants}>
+          {bodyPaths.map((d) => <path key={d} d={d} />)}
+        </m.g>
+        <m.path d={slashPath} strokeDasharray="30 200" strokeDashoffset="0" variants={slashVariants} />
+      </m.g>
+    )
+  })
 }

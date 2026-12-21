@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { Attachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -14,20 +14,18 @@ function stubMatchMedia({
   hoverCapable?: boolean
   reducedMotion?: boolean
 } = {}) {
-  vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
-    media: query,
-    matches: query.includes("hover: hover")
-      ? hoverCapable
-      : query.includes("prefers-reduced-motion")
-        ? reducedMotion
-        : false,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(() => false),
-  })))
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(
+      createMatchMediaMock((query) =>
+        query.includes("hover: hover")
+          ? hoverCapable
+          : query.includes("prefers-reduced-motion")
+            ? reducedMotion
+            : false,
+      ),
+    ),
+  )
 }
 
 function spyFocusVisible(element: HTMLElement, visible: boolean) {

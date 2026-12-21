@@ -1,5 +1,6 @@
 import { WORK_THREAD_ARCHIVED_TTL_MS, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mockSharedDbQueries } from "../../routes/route-test-helpers"
 import type { ApiEnv } from "../../types"
 
 const mocks = vi.hoisted(() => ({
@@ -47,48 +48,29 @@ vi.mock("../fanout", () => ({
   fanOutToUsers: mocks.fanOutToUsers,
 }))
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      accountDeletion: {
-        ...actual.queries.accountDeletion,
-        listPendingAccountDeletions: mocks.listPendingAccountDeletions,
-      },
-      billing: {
-        ...actual.queries.billing,
-        listPendingBillingOrdersForRecovery: mocks.listPendingBillingOrdersForRecovery,
-        listBillingRecoveryPage: mocks.listBillingRecoveryPage,
-      },
-      reliability: {
-        ...actual.queries.reliability,
-        listDuePendingMediaCleanup: mocks.listDuePendingMediaCleanup,
-        findReferencedAttachmentMediaKeys: mocks.findReferencedAttachmentMediaKeys,
-        deletePendingMediaCleanupKeys: mocks.deletePendingMediaCleanupKeys,
-        reschedulePendingMediaCleanupKey: mocks.reschedulePendingMediaCleanupKey,
-        listAttachmentGcPage: mocks.listAttachmentGcPage,
-        findBoundAttachmentIds: mocks.findBoundAttachmentIds,
-        deleteUnboundOrphanAttachments: mocks.deleteUnboundOrphanAttachments,
-        pruneExpiredQueueDlqRecords: mocks.pruneExpiredQueueDlqRecords,
-        pruneExpiredIdempotencyKeys: mocks.pruneExpiredIdempotencyKeys,
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        listExpiredArchivedWorkThreads: mocks.listExpiredArchivedWorkThreads,
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listChannelMemberUserIds: mocks.listChannelMemberUserIds,
-      },
-      communityDeleteMedia: {
-        ...actual.queries.communityDeleteMedia,
-        deleteChannelWithMedia: mocks.deleteChannelWithMedia,
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    accountDeletion: { listPendingAccountDeletions: mocks.listPendingAccountDeletions },
+    billing: {
+      listPendingBillingOrdersForRecovery: mocks.listPendingBillingOrdersForRecovery,
+      listBillingRecoveryPage: mocks.listBillingRecoveryPage,
     },
-  }
-})
+    reliability: {
+      listDuePendingMediaCleanup: mocks.listDuePendingMediaCleanup,
+      findReferencedAttachmentMediaKeys: mocks.findReferencedAttachmentMediaKeys,
+      deletePendingMediaCleanupKeys: mocks.deletePendingMediaCleanupKeys,
+      reschedulePendingMediaCleanupKey: mocks.reschedulePendingMediaCleanupKey,
+      listAttachmentGcPage: mocks.listAttachmentGcPage,
+      findBoundAttachmentIds: mocks.findBoundAttachmentIds,
+      deleteUnboundOrphanAttachments: mocks.deleteUnboundOrphanAttachments,
+      pruneExpiredQueueDlqRecords: mocks.pruneExpiredQueueDlqRecords,
+      pruneExpiredIdempotencyKeys: mocks.pruneExpiredIdempotencyKeys,
+    },
+    communityWorkThread: { listExpiredArchivedWorkThreads: mocks.listExpiredArchivedWorkThreads },
+    communityChannel: { listChannelMemberUserIds: mocks.listChannelMemberUserIds },
+    communityDeleteMedia: { deleteChannelWithMedia: mocks.deleteChannelWithMedia },
+  }),
+)
 
 import { maintainAccounts } from "./maintain"
 

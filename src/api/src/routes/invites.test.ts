@@ -1,65 +1,46 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
-import { makeFakeR2Bucket, makeSignedSessionCookie } from "./route-test-helpers"
+import {
+  makeFakeR2Bucket,
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockGetInviteByToken = vi.fn()
-const mockGetServer = vi.fn()
-const mockCountMembers = vi.fn()
-const mockGetUsersByIds = vi.fn()
-const mockListMembers = vi.fn()
-const mockGetLiveHumanAvatarState = vi.fn()
-const mockGetLiveBotAvatar = vi.fn()
+vi.mock("../services/db", () => makeMockDbServices())
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityInvite: {
+    getInviteByToken: vi.fn(),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+  },
+  communityMember: {
+    countMembers: vi.fn(),
+    listMembers: vi.fn(),
+  },
+  user: {
+    getUsersByIds: vi.fn(),
+    getLiveHumanAvatarState: vi.fn(),
+    getLiveUserAvatarState: async (db: unknown, userId: string) => {
+      const isBot = userId.startsWith("b_")
+      const state = isBot
+        ? await q.communityBot.getLiveBotAvatar(db, userId)
+        : await q.user.getLiveHumanAvatarState(db, userId)
+      return state ? { ...state, isBot } : null
+    },
+  },
+  communityBot: {
+    getLiveBotAvatar: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        getInviteByToken: (...args: unknown[]) => mockGetInviteByToken(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        countMembers: (...args: unknown[]) => mockCountMembers(...args),
-        listMembers: (...args: unknown[]) => mockListMembers(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUsersByIds: (...args: unknown[]) => mockGetUsersByIds(...args),
-        getLiveHumanAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
-        getLiveUserAvatarState: async (db: unknown, userId: string) => {
-          const isBot = userId.startsWith("b_")
-          const state = isBot
-            ? await mockGetLiveBotAvatar(db, userId)
-            : await mockGetLiveHumanAvatarState(db, userId)
-          return state ? { ...state, isBot } : null
-        },
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getLiveBotAvatar: (...args: unknown[]) => mockGetLiveBotAvatar(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 
@@ -97,7 +78,7 @@ const ACTIVE_INVITE = {
 describe("community invite public media routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
+    q.session.getSessionWithUserByToken.mockResolvedValue({
       sessionId: "sess_1",
       userId: "u_viewer",
       email: "viewer@example.test",
@@ -105,16 +86,16 @@ describe("community invite public media routes", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockGetInviteByToken.mockResolvedValue(ACTIVE_INVITE)
-    mockGetServer.mockResolvedValue({
+    q.communityInvite.getInviteByToken.mockResolvedValue(ACTIVE_INVITE)
+    q.communityServer.getServer.mockResolvedValue({
       id: "s_1",
       name: "Studio",
       icon: "server-icon/s_1/icon-abc",
       description: "Design studio",
       theme: null,
     })
-    mockCountMembers.mockResolvedValue(6)
-    mockGetUsersByIds.mockResolvedValue([
+    q.communityMember.countMembers.mockResolvedValue(6)
+    q.user.getUsersByIds.mockResolvedValue([
       {
         id: "u_inviter",
         name: "Inviter",
@@ -122,7 +103,7 @@ describe("community invite public media routes", () => {
         avatarVersion: 4,
       },
     ])
-    mockListMembers.mockResolvedValue([
+    q.communityMember.listMembers.mockResolvedValue([
       {
         userId: "u_human_v",
         userName: "Alice",
@@ -201,17 +182,17 @@ describe("community invite public media routes", () => {
       })
     }
 
-    mockGetServer.mockResolvedValueOnce({
+    q.communityServer.getServer.mockResolvedValueOnce({
       id: "s_1",
       name: "Studio",
       icon: null,
       description: null,
       theme: null,
     })
-    mockGetUsersByIds.mockResolvedValueOnce([
+    q.user.getUsersByIds.mockResolvedValueOnce([
       { id: "u_inviter", name: "Inviter", image: null, avatarVersion: 0 },
     ])
-    mockListMembers.mockResolvedValueOnce([
+    q.communityMember.listMembers.mockResolvedValueOnce([
       { userId: "u_plain", userName: "Zoe", userImage: null, userAvatarVersion: 0, userIsBot: false },
     ])
     const fallbackRes = await app.request(
@@ -230,12 +211,12 @@ describe("community invite public media routes", () => {
   it("returns 404/410 from GET /:token/info for missing, expired, or exhausted invites", async () => {
     const { env } = makeEnv()
 
-    mockGetInviteByToken.mockResolvedValueOnce(null)
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce(null)
     expect(
       (await app.request("https://alook.ai/api/community/invites/missing/info", { headers: CONTRACT }, env)).status,
     ).toBe(404)
 
-    mockGetInviteByToken.mockResolvedValueOnce({
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({
       ...ACTIVE_INVITE,
       expiresAt: "2020-01-01T00:00:00.000Z",
     })
@@ -243,7 +224,7 @@ describe("community invite public media routes", () => {
       (await app.request("https://alook.ai/api/community/invites/expired/info", { headers: CONTRACT }, env)).status,
     ).toBe(410)
 
-    mockGetInviteByToken.mockResolvedValueOnce({
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({
       ...ACTIVE_INVITE,
       maxUses: 5,
       uses: 5,
@@ -299,19 +280,19 @@ describe("community invite public media routes", () => {
   it("rejects GET /:token/icon on missing/expired/exhausted invite, missing/unowned/absent icon, and rate limit", async () => {
     const { env } = makeEnv()
 
-    mockGetInviteByToken.mockResolvedValueOnce(null)
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce(null)
     expect((await app.request("https://alook.ai/api/community/invites/missing/icon", {}, env)).status).toBe(404)
 
-    mockGetInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, expiresAt: "2020-01-01T00:00:00.000Z" })
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, expiresAt: "2020-01-01T00:00:00.000Z" })
     expect((await app.request("https://alook.ai/api/community/invites/expired/icon", {}, env)).status).toBe(410)
 
-    mockGetInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, maxUses: 2, uses: 2 })
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, maxUses: 2, uses: 2 })
     expect((await app.request("https://alook.ai/api/community/invites/used/icon", {}, env)).status).toBe(410)
 
-    mockGetServer.mockResolvedValueOnce({ id: "s_1", icon: null })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "s_1", icon: null })
     expect((await app.request("https://alook.ai/api/community/invites/tok123/icon", {}, env)).status).toBe(404)
 
-    mockGetServer.mockResolvedValueOnce({ id: "s_1", icon: "server-icon/other_server/stolen" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "s_1", icon: "server-icon/other_server/stolen" })
     expect((await app.request("https://alook.ai/api/community/invites/tok123/icon", {}, env)).status).toBe(404)
 
     const missingR2 = await app.request("https://alook.ai/api/community/invites/tok123/icon", {}, env)
@@ -335,7 +316,7 @@ describe("community invite public media routes", () => {
       "bot-avatar/b_bot_legacy": { bytes: png, contentType: "image/png", etag: '"e-bl"' },
     })
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_inviter",
       image: "/api/community/users/u_inviter/avatar",
       avatarVersion: 4,
@@ -351,9 +332,9 @@ describe("community invite public media routes", () => {
     expect(inviterRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(inviterRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(inviterRes.headers.get("ETag")).toBe('"e-inv"')
-    expect(mockListMembers).not.toHaveBeenCalled()
+    expect(q.communityMember.listMembers).not.toHaveBeenCalled()
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_human_v",
       image: "/api/community/users/u_human_v/avatar",
       avatarVersion: 3,
@@ -370,7 +351,7 @@ describe("community invite public media routes", () => {
     expect(humanVersioned.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(humanVersioned.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_human_legacy",
       image: "/api/community/users/u_human_legacy/avatar",
       avatarVersion: 0,
@@ -384,7 +365,7 @@ describe("community invite public media routes", () => {
     expect(humanLegacy.status).toBe(200)
     expect(humanLegacy.headers.get("ETag")).toBe('"e-hl"')
 
-    mockGetLiveBotAvatar.mockResolvedValueOnce({
+    q.communityBot.getLiveBotAvatar.mockResolvedValueOnce({
       id: "b_bot_v",
       image: "/api/community/bots/b_bot_v/avatar",
       avatarVersion: 2,
@@ -399,7 +380,7 @@ describe("community invite public media routes", () => {
     expect(botVersioned.headers.get("Content-Type")).toBe("image/webp")
     expect(botVersioned.headers.get("Cache-Control")).toBe("private, no-cache")
 
-    mockListMembers.mockResolvedValueOnce([
+    q.communityMember.listMembers.mockResolvedValueOnce([
       {
         userId: "b_bot_legacy",
         userName: "LegacyBot",
@@ -408,7 +389,7 @@ describe("community invite public media routes", () => {
         userIsBot: true,
       },
     ])
-    mockGetLiveBotAvatar.mockResolvedValueOnce({
+    q.communityBot.getLiveBotAvatar.mockResolvedValueOnce({
       id: "b_bot_legacy",
       image: "/api/community/bots/b_bot_legacy/avatar",
       avatarVersion: 0,
@@ -432,8 +413,8 @@ describe("community invite public media routes", () => {
       env,
     )
     expect(arbitrary.status).toBe(404)
-    expect(mockGetLiveHumanAvatarState).not.toHaveBeenCalled()
-    expect(mockGetLiveBotAvatar).not.toHaveBeenCalled()
+    expect(q.user.getLiveHumanAvatarState).not.toHaveBeenCalled()
+    expect(q.communityBot.getLiveBotAvatar).not.toHaveBeenCalled()
 
     const beyondPreview = await app.request(
       "https://alook.ai/api/community/invites/tok123/avatars/u_sixth_overflow",
@@ -442,7 +423,7 @@ describe("community invite public media routes", () => {
     )
     expect(beyondPreview.status).toBe(404)
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_human_v",
       image: "/api/community/users/u_human_v/avatar",
       avatarVersion: 3,
@@ -452,7 +433,7 @@ describe("community invite public media routes", () => {
       (await app.request("https://alook.ai/api/community/invites/tok123/avatars/u_human_v", {}, env)).status,
     ).toBe(404)
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_external",
       image: "https://cdn.example.test/carol.png",
       avatarVersion: 0,
@@ -462,7 +443,7 @@ describe("community invite public media routes", () => {
       (await app.request("https://alook.ai/api/community/invites/tok123/avatars/u_external", {}, env)).status,
     ).toBe(404)
 
-    mockGetLiveBotAvatar.mockResolvedValueOnce({
+    q.communityBot.getLiveBotAvatar.mockResolvedValueOnce({
       id: "b_bot_v",
       image: "/api/community/bots/b_bot_v/avatar",
       avatarVersion: 2,
@@ -472,17 +453,17 @@ describe("community invite public media routes", () => {
       (await app.request("https://alook.ai/api/community/invites/tok123/avatars/b_bot_v", {}, env)).status,
     ).toBe(404)
 
-    mockGetInviteByToken.mockResolvedValueOnce(null)
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce(null)
     expect(
       (await app.request("https://alook.ai/api/community/invites/missing/avatars/u_inviter", {}, env)).status,
     ).toBe(404)
 
-    mockGetInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, expiresAt: "2020-01-01T00:00:00.000Z" })
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, expiresAt: "2020-01-01T00:00:00.000Z" })
     expect(
       (await app.request("https://alook.ai/api/community/invites/expired/avatars/u_inviter", {}, env)).status,
     ).toBe(410)
 
-    mockGetInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, maxUses: 1, uses: 1 })
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, maxUses: 1, uses: 1 })
     expect(
       (await app.request("https://alook.ai/api/community/invites/used/avatars/u_inviter", {}, env)).status,
     ).toBe(410)
@@ -535,14 +516,14 @@ describe("community invite public media routes", () => {
       ["server-icon/s_1/html-icon", {}],
       ["server-icon/s_1/missing-mime", {}],
     ] as const) {
-      mockGetServer.mockResolvedValueOnce({ id: "s_1", icon: iconKey })
+      q.communityServer.getServer.mockResolvedValueOnce({ id: "s_1", icon: iconKey })
       const res = await app.request("https://alook.ai/api/community/invites/tok123/icon", { headers }, env)
       expect(res.status, iconKey).toBe(404)
       expect(res.headers.get("Cache-Control"), iconKey).toBe("private, no-store")
     }
     expect(r2.cancel).toHaveBeenCalledTimes(3)
 
-    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_inviter",
       image: "/api/community/users/u_inviter/avatar",
       avatarVersion: 5,
@@ -593,7 +574,7 @@ describe("community invite public media routes", () => {
     )
     expect(userRes.status).toBe(429)
     expect(userRes.headers.get("Retry-After")).toBe("42")
-    expect(mockGetInviteByToken).not.toHaveBeenCalled()
+    expect(q.communityInvite.getInviteByToken).not.toHaveBeenCalled()
 
     const { env: ipLimitedEnv } = makeEnv({}, { allowed: true })
     ipLimitedEnv.WS_DO_WORKER = {
@@ -620,7 +601,7 @@ describe("community invite public media routes", () => {
     )
     expect(ipRes.status).toBe(429)
     expect(ipRes.headers.get("Retry-After")).toBe("95")
-    expect(mockGetInviteByToken).not.toHaveBeenCalled()
+    expect(q.communityInvite.getInviteByToken).not.toHaveBeenCalled()
 
     // IPv6 /64 prefix and IPv4-mapped IPv6 normalize to the exact same community:inviteJoinIp bucket key.
     const seenKeys: string[] = []

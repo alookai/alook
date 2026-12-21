@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
+import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { Message } from "./message"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage, privateEventFromAuditEvent, type PrivateEventItem } from "@/lib/community/private-events"
@@ -9,19 +10,7 @@ import type { Msg } from "@/lib/community/models/message"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 
 beforeAll(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  })
+  installMatchMediaMock(false)
 })
 
 function privateEvent(overrides: Partial<PrivateEventItem> = {}): PrivateEventItem {

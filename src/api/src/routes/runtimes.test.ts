@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_ACTOR_HEADER,
@@ -7,46 +6,28 @@ import {
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import {
+  makeHumanHeaders,
+  makeHumanSession,
+  makeMockDbServices,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockGetMachineByIdForUser = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-      },
-    },
-  }
-})
+vi.mock("../services/db", () => makeMockDbServices())
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
+    communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
+  }),
+)
 
 import { app } from "../app"
 
 const SECRET = "test-secret"
-
-function makeCookie(token = "human-session-token"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
-
-const CONTRACT_HEADERS = {
-  [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-  Cookie: makeCookie(),
-}
+const CONTRACT_HEADERS = makeHumanHeaders(SECRET, "human-session-token")
 
 function makeEnv(overrides: {
   wsDoFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -71,14 +52,9 @@ function makeEnv(overrides: {
 describe("Runtime latest-versions & one-click runtime update API routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue({
-      sessionId: "sess_1",
-      userId: "owner_1",
-      email: "owner@example.com",
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      isBot: false,
-      deletedAt: null,
-    })
+    mockGetSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "owner_1", email: "owner@example.com" }),
+    )
   })
 
   describe("GET /api/community/runtimes/latest-versions", () => {

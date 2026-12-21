@@ -1,6 +1,6 @@
 import { createRef } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
@@ -309,16 +309,9 @@ describe("DesktopTabBar", () => {
   })
 
   it("portals tab ContextMenu and IconButton Tooltip inside the active shell ThemeScopeProvider host", () => {
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-      matches: query.includes("hover: hover"),
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }) as unknown as MediaQueryList)
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(
+      createMatchMediaMock((query) => query.includes("hover: hover")),
+    )
 
     const shellScope = createThemeScope({
       scopeId: "shell",

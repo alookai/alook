@@ -110,10 +110,18 @@ export {
   type StatusPreset,
 } from "./community/status-presets";
 export {
+  buildBotAvatarKey,
+  buildBotAvatarObjectKey,
+  buildServerIconKey,
+  buildUserAvatarKey,
+  buildUserAvatarObjectKey,
   canonicalCommunityUserImage,
   communityBotAvatarUrl,
   communityUserAvatarUrl,
   isHiddenServerBotRow,
+  isOwnedBotAvatarObjectKey,
+  isOwnedServerIconKey,
+  isOwnedUserAvatarObjectKey,
   pickMaskedBotStatus,
   projectActorFields,
   projectCliMember,

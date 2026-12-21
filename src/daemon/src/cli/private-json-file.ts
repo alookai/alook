@@ -55,7 +55,11 @@ export function syncDirectory(dir: string): void {
   }
 }
 
-export function writePrivateJsonAtomic(filePath: string, value: object): void {
+function writePrivateJsonViaTemp(
+  filePath: string,
+  value: object,
+  commit: (tempPath: string, targetPath: string) => void,
+): void {
   const dir = path.dirname(filePath);
   ensurePrivateDir(dir);
   const tempPath = path.join(
@@ -69,7 +73,7 @@ export function writePrivateJsonAtomic(filePath: string, value: object): void {
     fs.closeSync(fd);
     fd = null;
     fs.chmodSync(tempPath, 0o600);
-    fs.renameSync(tempPath, filePath);
+    commit(tempPath, filePath);
     syncDirectory(dir);
   } finally {
     if (fd !== null) {
@@ -77,4 +81,12 @@ export function writePrivateJsonAtomic(filePath: string, value: object): void {
     }
     try { fs.unlinkSync(tempPath); } catch {  }
   }
+}
+
+export function writePrivateJsonAtomic(filePath: string, value: object): void {
+  writePrivateJsonViaTemp(filePath, value, fs.renameSync);
+}
+
+export function writePrivateJsonExclusive(filePath: string, value: object): void {
+  writePrivateJsonViaTemp(filePath, value, fs.linkSync);
 }

@@ -6,82 +6,48 @@ import {
   makeApiEnv,
   makeExecutionCtx,
   makeHumanSession,
+  makeMockDbServices,
   makeSignedSessionCookie,
+  mockSharedDbQueries,
 } from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetServer = vi.fn()
-const mockUpdateServerIconIfCurrent = vi.fn()
-const mockListMemberUserIds = vi.fn()
-const mockListServerManagerUserIds = vi.fn()
-const mockListServerInvites = vi.fn()
-const mockCreateInvite = vi.fn()
-const mockListReadableMessageChannelsForUser = vi.fn()
-const mockGetMessagesByIdsInChannels = vi.fn()
-const mockListUserServerSummariesByIds = vi.fn()
-const mockListChannelMembershipsForUserInChannels = vi.fn()
-const mockGetResourceProfiles = vi.fn()
-const mockClaimIdempotencyKey = vi.fn()
-const mockCompleteIdempotencyKey = vi.fn()
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+    listMemberUserIds: vi.fn(),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+    updateServerIconIfCurrent: vi.fn(),
+    listUserServerSummariesByIds: vi.fn(),
+  },
+  communityInvite: {
+    listServerInvites: vi.fn(),
+    listServerManagerUserIds: vi.fn(),
+    createInvite: vi.fn(),
+  },
+  communityChannel: {
+    listReadableMessageChannelsForUser: vi.fn(),
+    listChannelMembershipsForUserInChannels: vi.fn(),
+  },
+  communityMessage: {
+    getMessagesByIdsInChannels: vi.fn(),
+  },
+  communityUserProfile: {
+    getResourceProfiles: vi.fn(),
+  },
+  reliability: {
+    claimIdempotencyKey: vi.fn(),
+    completeIdempotencyKey: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-        updateServerIconIfCurrent: (...args: unknown[]) => mockUpdateServerIconIfCurrent(...args),
-        listUserServerSummariesByIds: (...args: unknown[]) =>
-          mockListUserServerSummariesByIds(...args),
-      },
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        listServerInvites: (...args: unknown[]) => mockListServerInvites(...args),
-        listServerManagerUserIds: (...args: unknown[]) => mockListServerManagerUserIds(...args),
-        createInvite: (...args: unknown[]) => mockCreateInvite(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listReadableMessageChannelsForUser: (...args: unknown[]) =>
-          mockListReadableMessageChannelsForUser(...args),
-        listChannelMembershipsForUserInChannels: (...args: unknown[]) =>
-          mockListChannelMembershipsForUserInChannels(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessagesByIdsInChannels: (...args: unknown[]) => mockGetMessagesByIdsInChannels(...args),
-      },
-      communityUserProfile: {
-        ...actual.queries.communityUserProfile,
-        getResourceProfiles: (...args: unknown[]) => mockGetResourceProfiles(...args),
-      },
-      reliability: {
-        ...actual.queries.reliability,
-        claimIdempotencyKey: (...args: unknown[]) => mockClaimIdempotencyKey(...args),
-        completeIdempotencyKey: (...args: unknown[]) => mockCompleteIdempotencyKey(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -109,15 +75,15 @@ const cookieHeader = (extra: Record<string, string> = {}) => ({
 describe("community/servers invites and icon routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    mockGetMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
-    mockListMemberUserIds.mockResolvedValue(["human_1"])
-    mockListServerManagerUserIds.mockResolvedValue(["human_1"])
-    mockGetServer.mockResolvedValue({ id: "srv_1", ownerId: "human_1", invitePolicy: "everyone" })
-    mockListReadableMessageChannelsForUser.mockResolvedValue([])
-    mockGetMessagesByIdsInChannels.mockResolvedValue([])
-    mockListChannelMembershipsForUserInChannels.mockResolvedValue([])
-    mockListUserServerSummariesByIds.mockResolvedValue([
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+    q.communityMember.getMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
+    q.communityInvite.listServerManagerUserIds.mockResolvedValue(["human_1"])
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", ownerId: "human_1", invitePolicy: "everyone" })
+    q.communityChannel.listReadableMessageChannelsForUser.mockResolvedValue([])
+    q.communityMessage.getMessagesByIdsInChannels.mockResolvedValue([])
+    q.communityChannel.listChannelMembershipsForUserInChannels.mockResolvedValue([])
+    q.communityServer.listUserServerSummariesByIds.mockResolvedValue([
       {
         id: "srv_1",
         name: "studio",
@@ -130,7 +96,7 @@ describe("community/servers invites and icon routes", () => {
         memberId: "mem_1",
       },
     ])
-    mockGetResourceProfiles.mockResolvedValue([
+    q.communityUserProfile.getResourceProfiles.mockResolvedValue([
       {
         id: "human_1",
         name: "Alice",
@@ -144,7 +110,7 @@ describe("community/servers invites and icon routes", () => {
   })
 
   it("handles icon 307 redirect, conditional 304, HEAD body cancel, and CAS POST upload with cleanup", async () => {
-    mockGetServer.mockResolvedValue({ id: "srv_1", icon: "server-icon/srv_1/old-key" })
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", icon: "server-icon/srv_1/old-key" })
     const redirectRes = await req.raw("GET", "/api/community/servers/srv_1/icon?v=stale", {
       headers: cookieHeader(),
     })
@@ -188,7 +154,7 @@ describe("community/servers invites and icon routes", () => {
     const form = new FormData()
     form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "icon.png", { type: "image/png" }))
     const waitUntil = vi.fn()
-    mockUpdateServerIconIfCurrent.mockResolvedValueOnce({ id: "srv_1" })
+    q.communityServer.updateServerIconIfCurrent.mockResolvedValueOnce({ id: "srv_1" })
     const uploadRes = await req.human("POST", "/api/community/servers/srv_1/icon", {
       rawBody: form,
       env: mediaEnv,
@@ -202,7 +168,7 @@ describe("community/servers invites and icon routes", () => {
   })
 
   it("lists invites with contract bundle and creates invites with idempotency and cap 409", async () => {
-    mockListServerInvites.mockResolvedValueOnce([
+    q.communityInvite.listServerInvites.mockResolvedValueOnce([
       { id: "inv_1", token: "tok123", maxUses: 5, uses: 0, expiresAt: null, createdAt: "2026-01-01T00:00:00.000Z", creatorId: "human_1" },
     ])
     const listRes = await req.human("GET", "/api/community/servers/srv_1/invites")
@@ -212,9 +178,9 @@ describe("community/servers invites and icon routes", () => {
       serverId: "srv_1",
     })
 
-    mockGetServer.mockResolvedValue({ id: "srv_1", ownerId: "human_1", invitePolicy: "everyone" })
-    mockClaimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
-    mockCreateInvite.mockResolvedValueOnce({
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", ownerId: "human_1", invitePolicy: "everyone" })
+    q.reliability.claimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
+    q.communityInvite.createInvite.mockResolvedValueOnce({
       id: "inv_2",
       token: "tok456",
       maxUses: 10,
@@ -227,15 +193,15 @@ describe("community/servers invites and icon routes", () => {
       body: { maxUses: 10 },
     })
     expect(createRes.status).toBe(201)
-    expect(mockCompleteIdempotencyKey).toHaveBeenCalledOnce()
+    expect(q.reliability.completeIdempotencyKey).toHaveBeenCalledOnce()
 
-    mockCreateInvite.mockResolvedValueOnce(null)
+    q.communityInvite.createInvite.mockResolvedValueOnce(null)
     expect((await req.human("POST", "/api/community/servers/srv_1/invites", { body: {} })).status).toBe(409)
   })
 
   it("blocks non-member GET /:id/icon with 403 before 307 or R2 read (RedTeam #3)", async () => {
-    mockGetMember.mockResolvedValueOnce(null)
-    mockGetServer.mockResolvedValueOnce({ id: "srv_1", icon: "server-icon/srv_1/secret-key" })
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", icon: "server-icon/srv_1/secret-key" })
     const env = makeEnv()
     const res = await req.raw("GET", "/api/community/servers/srv_1/icon?v=stale", {
       headers: cookieHeader(),
@@ -253,14 +219,14 @@ describe("community/servers invites and icon routes", () => {
     ]
 
     // Non-admin under admins_only -> 403
-    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
-    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "admins_only" })
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "admins_only" })
     expect((await req.human("GET", "/api/community/servers/srv_1/invites")).status).toBe(403)
 
     // Non-admin under everyone -> only sees own invite, not admin's token
-    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
-    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
-    mockListServerInvites.mockResolvedValueOnce(allInvites)
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
+    q.communityInvite.listServerInvites.mockResolvedValueOnce(allInvites)
     const filteredList = await req.human("GET", "/api/community/servers/srv_1/invites")
     expect(filteredList.status).toBe(200)
     await expect(filteredList.json()).resolves.toMatchObject({
@@ -274,12 +240,12 @@ describe("community/servers invites and icon routes", () => {
       if (Array.isArray(parsed.userIds)) deliveredUsers.push(...parsed.userIds)
       return Response.json({ sent: 1 })
     })
-    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
-    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
-    mockListServerManagerUserIds.mockResolvedValueOnce(["owner_1", "admin_1"])
-    mockListMemberUserIds.mockResolvedValueOnce(["owner_1", "admin_1", "human_1", "bystander_1"])
-    mockClaimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
-    mockCreateInvite.mockResolvedValueOnce({
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
+    q.communityInvite.listServerManagerUserIds.mockResolvedValueOnce(["owner_1", "admin_1"])
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["owner_1", "admin_1", "human_1", "bystander_1"])
+    q.reliability.claimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
+    q.communityInvite.createInvite.mockResolvedValueOnce({
       id: "inv_new",
       token: "tok_new",
       maxUses: null,
@@ -295,7 +261,7 @@ describe("community/servers invites and icon routes", () => {
     })
     expect(createRes.status).toBe(201)
     await exec.flush()
-    expect(mockListMemberUserIds).not.toHaveBeenCalled()
+    expect(q.communityMember.listMemberUserIds).not.toHaveBeenCalled()
     expect(deliveredUsers.sort()).toEqual(["admin_1", "human_1", "owner_1"])
     expect(deliveredUsers).not.toContain("bystander_1")
   })
