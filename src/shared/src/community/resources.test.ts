@@ -129,6 +129,9 @@ describe("community read schemas forward compatibility", () => {
         id: "t1",
         name: "Side thread",
         messageCount: 2,
+        creatorId: "u1",
+        createdAt: timestamp,
+        archived: false,
         pinnedAt: timestamp,
         futurePinnedOrder: 1,
       },
@@ -136,7 +139,27 @@ describe("community read schemas forward compatibility", () => {
     expect(message).not.toHaveProperty("futureEditedReason")
     expect(message.attachments[0]).not.toHaveProperty("futureBlurhash")
     expect(message.reactions?.[0]).not.toHaveProperty("futureCustom")
+    expect(message.thread).toMatchObject({
+      id: "t1",
+      creatorId: "u1",
+      createdAt: timestamp,
+      archived: false,
+    })
     expect(message.thread).not.toHaveProperty("futurePinnedOrder")
+
+    const legacyThreadMessage = CommunityMessageResourceSchema.parse({
+      ...baseMessage,
+      thread: {
+        id: "t2",
+        name: "Legacy thread",
+        messageCount: 0,
+      },
+    })
+    expect(legacyThreadMessage.thread).toEqual({
+      id: "t2",
+      name: "Legacy thread",
+      messageCount: 0,
+    })
   })
 
   it("strips additive unknown fields on HTTP read response envelopes", () => {

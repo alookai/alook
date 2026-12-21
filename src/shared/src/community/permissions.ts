@@ -509,6 +509,23 @@ async function verifyWorkThreadNonOwnerAccess(
   return result
 }
 
+export function evaluatePrefetchedMessageSurfaceAccess(
+  ctx: SurfaceAccessContext | null,
+  userId: string,
+  opts?: { isActiveOwnerBot?: boolean },
+): PermissionResult<MessageSurfaceAccess> {
+  const result = evaluateMessageSurfaceAccessContext(ctx, userId, {
+    checkCommunication: false,
+    enforcePostingPolicy: false,
+    computeCanSend: false,
+  })
+  if (!result.ok || result.value.surface !== "work_thread") return result
+  const creatorId = result.value.channel.creatorId
+  if (creatorId === userId) return result
+  if (!creatorId || !opts?.isActiveOwnerBot) return err(404, "not found")
+  return result
+}
+
 export async function requireMessageSurfaceAccess(
   db: Database,
   channelId: string,

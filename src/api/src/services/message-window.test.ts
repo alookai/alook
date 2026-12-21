@@ -102,6 +102,8 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
         id: "post_active",
         name: "Active post title",
         parentMessageId: "op_active",
+        creatorId: "usr_alice",
+        createdAt: "2026-10-01T00:00:00.000Z",
         messageCount: 3,
         lastMessageAt: "2026-10-01T01:00:00.000Z",
         archived: 0,
@@ -110,6 +112,8 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
         id: "post_archived",
         name: "Archived post title",
         parentMessageId: "op_archived",
+        creatorId: "usr_alice",
+        createdAt: "2026-10-02T00:00:00.000Z",
         messageCount: 2,
         lastMessageAt: "2026-10-02T01:00:00.000Z",
         archived: 1,
@@ -138,14 +142,98 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    const messages = result.page.messages as Array<{ id: string; thread?: { id: string; tags?: string[] } }>
+    const messages = result.page.messages as Array<{
+      id: string
+      thread?: {
+        id: string
+        creatorId?: string | null
+        createdAt?: string
+        archived?: boolean
+        tags?: string[]
+      }
+    }>
     expect(messages.find((m) => m.id === "op_active")?.thread).toMatchObject({
       id: "post_active",
+      creatorId: "usr_alice",
+      createdAt: "2026-10-01T00:00:00.000Z",
+      archived: false,
       tags: ["bug"],
     })
     expect(messages.find((m) => m.id === "op_archived")?.thread).toMatchObject({
       id: "post_archived",
+      creatorId: "usr_alice",
+      createdAt: "2026-10-02T00:00:00.000Z",
+      archived: true,
       tags: ["inbox", FORUM_ARCHIVE_TAG],
+    })
+  })
+
+  it("exposes optional creatorId, createdAt, and archived on text-channel message threads", async () => {
+    queryMocks.listMessages.mockResolvedValue([
+      {
+        id: "msg_root",
+        channelId: "ch_text",
+        authorId: "usr_alice",
+        authorName: "Alice",
+        authorImage: null,
+        authorAvatarVersion: 1,
+        content: "Root text message",
+        type: "default",
+        mentionType: null,
+        replyToId: null,
+        embeds: null,
+        seq: 1,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      },
+    ])
+    queryMocks.listChildChannelsByParentMessageIds.mockResolvedValue([
+      {
+        id: "th_side",
+        name: "Side thread",
+        parentMessageId: "msg_root",
+        creatorId: "usr_alice",
+        createdAt: "2026-10-01T00:05:00.000Z",
+        messageCount: 4,
+        lastMessageAt: "2026-10-01T00:10:00.000Z",
+        archived: 0,
+      },
+    ])
+
+    const result = await readCommunityMessageWindow({} as never, {
+      viewerId: "usr_viewer",
+      target: {
+        isDm: false,
+        target: { channelId: "ch_text", kind: "channel" },
+      } as never,
+      window: {
+        anchorId: undefined,
+        anchorSeq: undefined,
+        since: undefined,
+        cursor: undefined,
+        pageSize: 30,
+      },
+      contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const messages = result.page.messages as Array<{
+      id: string
+      thread?: {
+        id: string
+        creatorId?: string | null
+        createdAt?: string
+        archived?: boolean
+      }
+    }>
+    expect(messages[0]?.thread).toEqual({
+      id: "th_side",
+      name: "Side thread",
+      messageCount: 4,
+      lastReplyAt: "2026-10-01T00:10:00.000Z",
+      creatorId: "usr_alice",
+      createdAt: "2026-10-01T00:05:00.000Z",
+      archived: false,
     })
   })
 })

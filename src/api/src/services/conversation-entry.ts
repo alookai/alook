@@ -673,6 +673,9 @@ export async function readCommunityConversationEntry(
       id: channel.id,
       name: channel.name,
       messageCount: channel.messageCount,
+      creatorId: channel.creatorId,
+      createdAt: channel.createdAt,
+      archived: channel.archived,
       tags: archivedPost.tags,
     }
   }
