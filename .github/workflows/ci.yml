@@ -1059,14 +1059,6 @@ jobs:
         with:
           node-version: "22.23.5"
           cache: pnpm
-      - name: Restore Turbo cache
-        id: turbo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
       - name: Write UI fixture env for build artifact verification
         if: needs.scope.outputs.run_worker_build == 'true' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
@@ -1114,12 +1106,6 @@ jobs:
             ${{ runner.temp }}/alook-app-packed-artifact/artifact-verification/negative-wrangler.log
           if-no-files-found: error
           retention-days: 7
-      - name: Save Turbo cache
-        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   e2e:
     name: E2E Tests
@@ -1205,7 +1191,10 @@ jobs:
   desktop-web-bundles:
     name: Desktop Web Upgrade Bundles
     needs: scope
-    if: needs.scope.outputs.run_rust == 'true'
+    outputs:
+      artifact_name: ${{ steps.artifact_identity.outputs.artifact_name }}
+      artifact_attempt: ${{ steps.artifact_identity.outputs.artifact_attempt }}
+    if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -1228,9 +1217,14 @@ jobs:
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-          CI_PROJECTION_NAME: run_rust
-          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
+          CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_rust == 'true' && 'run_rust' || 'run_update_gate' }}
+          CI_PROJECTION_HASH: ${{ needs.scope.outputs.run_rust == 'true' && fromJSON(needs.scope.outputs.projection_hashes).run_rust || fromJSON(needs.scope.outputs.projection_hashes).run_update_gate }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
+      - name: Record bundle artifact identity
+        id: artifact_identity
+        run: |
+          printf 'artifact_name=desktop-web-bundles-%s-%s\n' "${{ github.run_id }}" "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+          printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -1262,6 +1256,7 @@ jobs:
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
       - name: Fetch latest previous release tag
+        id: prev-tag
         run: |
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
@@ -1290,31 +1285,40 @@ jobs:
           fi
           echo "Fetching previous release tag: ${prev_tag}"
           git fetch --no-tags --depth=1 origin "refs/tags/${prev_tag}:refs/tags/${prev_tag}"
+          prev_sha="$(git rev-parse "${prev_tag}^{commit}")"
+          printf 'tag=%s\n' "$prev_tag" >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\n' "$prev_sha" >> "$GITHUB_OUTPUT"
+      - name: Restore PrevRelease static export cache
+        id: prev-release-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/prev-release-web
+          key: prev-release-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.prev-tag.outputs.tag }}-${{ steps.prev-tag.outputs.sha }}
       - name: Build web-only PrevRelease, N, and N+1 bundles
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
         run: |
           set -euo pipefail
-          pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts --web-only --out "$RUNNER_TEMP/desktop-web-bundles"
+          pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts \
+            --web-only \
+            --prev-tag "${{ steps.prev-tag.outputs.tag }}" \
+            --prev-out .ci/prev-release-web \
+            --out "$RUNNER_TEMP/desktop-web-bundles"
           tar -czf "$RUNNER_TEMP/desktop-web-bundles.tar.gz" -C "$RUNNER_TEMP/desktop-web-bundles" .
           ls -lh "$RUNNER_TEMP/desktop-web-bundles.tar.gz"
       - name: Upload Desktop web upgrade bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: desktop-web-bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.artifact_identity.outputs.artifact_name }}
           path: ${{ runner.temp }}/desktop-web-bundles.tar.gz
           if-no-files-found: error
           retention-days: 1
 
-  desktop-rust:
-    name: Desktop Rust (${{ matrix.platform }})
-    needs: [scope, desktop-web-bundles]
+  desktop-rust-linux:
+    name: Desktop Rust (ubuntu-latest)
+    needs: scope
     if: needs.scope.outputs.run_rust == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
@@ -1339,16 +1343,14 @@ jobs:
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
-          targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'x86_64-unknown-linux-gnu' }}
-          components: ${{ runner.os == 'Windows' && 'clippy' || '' }}
+          targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src/desktop/src-tauri
+          shared-key: desktop-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: runner.os == 'Linux'
-        uses: taiki-e/install-action@d9585d8b553a3309cc2e7a695952297e311e4c10 # cargo-machete
-      - if: runner.os == 'Linux'
-        run: |
+      - uses: taiki-e/install-action@d9585d8b553a3309cc2e7a695952297e311e4c10 # cargo-machete
+      - run: |
           sudo mkdir -p /etc/systemd/resolved.conf.d
           printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nDomains=~ubuntu.com\n' | sudo tee /etc/systemd/resolved.conf.d/ubuntu-ci.conf
           trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
@@ -1356,29 +1358,58 @@ jobs:
           printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq -o APT::Update::Error-Mode=any update
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
-      - if: runner.os == 'Linux'
-        run: cargo test --locked
-      - if: runner.os == 'Linux'
-        run: cargo machete
-      - if: runner.os == 'Windows'
-        run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods
-      - if: runner.os == 'Windows'
-        name: Build desktop binary for WebView2 smoke
-        run: cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop
-      - if: runner.os == 'Windows'
-        name: Download Desktop web upgrade bundles
+      - run: cargo test --locked
+      - run: cargo machete
+
+  desktop-rust:
+    name: Desktop Rust (windows-latest)
+    needs: [scope, desktop-web-bundles]
+    if: needs.scope.outputs.run_rust == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/desktop/src-tauri
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: desktop-web-bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        working-directory: ${{ github.workspace }}
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_rust
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods
+      - name: Build desktop binary for WebView2 smoke
+        run: cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop
+      - name: Download Desktop web upgrade bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}
           path: ${{ runner.temp }}/desktop-web-bundles-archive
-      - if: runner.os == 'Windows'
-        name: Extract Desktop web upgrade bundles
+      - name: Extract Desktop web upgrade bundles
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/desktop-web-bundles" | Out-Null
           tar.exe -xzf "$env:RUNNER_TEMP/desktop-web-bundles-archive/desktop-web-bundles.tar.gz" -C "$env:RUNNER_TEMP/desktop-web-bundles"
-      - if: runner.os == 'Windows'
-        name: Run Windows WebView2 cross-version upgrade matrix gate
+      - name: Run Windows WebView2 cross-version upgrade matrix gate
         shell: pwsh
         run: node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"
 
@@ -1430,7 +1461,7 @@ jobs:
       - name: Download Desktop web upgrade bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: desktop-web-bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}
           path: ${{ runner.temp }}/desktop-web-bundles-archive
       - name: Extract Desktop web upgrade bundles
         shell: bash
@@ -2001,16 +2032,21 @@ jobs:
           retention-days: 7
 
   update-gate:
-    name: Update N to N+1 dual-build gate
-    needs: scope
-    if: needs.scope.outputs.run_update_gate == 'true'
+    name: Update N to N+1 dual-build gate (${{ matrix.shard }})
+    needs: [scope, desktop-web-bundles, ui-e2e-build]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_update_gate == 'true' && needs.desktop-web-bundles.result == 'success' && (needs.scope.outputs.run_worker_build != 'true' || needs.ui-e2e-build.result == 'success') }}
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
-    timeout-minutes: 20
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [chromium, webkit]
     env:
       NEXT_PUBLIC_WS_DO_PORT: "3000"
+      WORKER_ZONES: ${{ needs.scope.outputs.worker_zones }}
       BETTER_AUTH_SECRET: ci-e2e-ui-secret
       BETTER_AUTH_URL: http://localhost:3000
     steps:
@@ -2055,60 +2091,70 @@ jobs:
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Restore Playwright Chromium + WebKit cache
+      - name: Restore Playwright shard browser cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
+          key: playwright-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
       - name: Install Web workspace dependencies
         if: steps.web-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
-      - name: Install Playwright Chromium + WebKit
+      - name: Install Playwright shard browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @alook/web exec playwright install chromium webkit
+        run: pnpm --filter @alook/web exec playwright install ${{ matrix.shard }}
       - name: Install Playwright WebKit system dependencies
+        if: matrix.shard == 'webkit'
         run: pnpm --filter @alook/web exec playwright install-deps webkit
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
-      - name: Fetch latest previous release tag
+      - name: Download exact-head build artifact for Blog and D1 state
+        if: needs.scope.outputs.run_worker_build == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.ui-e2e-build.outputs.artifact_name }}
+          path: .ci/ui-e2e-build
+      - name: Verify exact-head build artifact and restore D1 state
+        if: needs.scope.outputs.run_worker_build == 'true'
         run: |
-          set -euo pipefail
-          head_sha="$(git rev-parse HEAD)"
-          prev_tag="$(git ls-remote --tags origin 'refs/tags/v*.*.*' \
-            | awk -v head="$head_sha" '
-                {
-                  sha = $1
-                  ref = $2
-                  sub(/^refs\/tags\//, "", ref)
-                  deref = sub(/\^\{\}$/, "", ref)
-                  if (deref || !(ref in seen)) {
-                    seen[ref] = sha
-                  }
-                }
-                END {
-                  for (tag in seen) {
-                    if (seen[tag] != head) print tag
-                  }
-                }
-              ' \
-            | sort -V -r \
-            | head -n 1)"
-          if [[ -z "$prev_tag" ]]; then
-            echo "Failed to resolve previous v*.*.* release tag" >&2
-            exit 1
-          fi
-          echo "Fetching previous release tag: ${prev_tag}"
-          git fetch --no-tags --depth=1 origin "refs/tags/${prev_tag}:refs/tags/${prev_tag}"
-      - name: Build PrevRelease, N with a changed lazy chunk, then the exact-head N+1
+          zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
+          node scripts/ci/runners/e2e-build-artifact.mjs verify \
+            --directory .ci/ui-e2e-build \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
+            --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar --zstd -xpf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
+      - name: Download Desktop web upgrade bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}
+          path: ${{ runner.temp }}/desktop-web-bundles-archive
+      - name: Materialize PrevRelease, N, and N+1 from shared web upgrade bundles
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
-        run: pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts --out "$RUNNER_TEMP/update-qa"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/desktop-web-bundles"
+          tar -xzf "$RUNNER_TEMP/desktop-web-bundles-archive/desktop-web-bundles.tar.gz" -C "$RUNNER_TEMP/desktop-web-bundles"
+          pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts \
+            --from-web-bundles "$RUNNER_TEMP/desktop-web-bundles" \
+            --out "$RUNNER_TEMP/update-qa"
       - name: Run N to N+1 black-box journeys
         id: playwright
+        timeout-minutes: 10
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: ${{ needs.scope.outputs.run_worker_build == 'true' && '1' || '0' }}
           ALOOK_E2E_RELEASE_MANIFEST: ${{ runner.temp }}/update-qa/manifest.json
-        run: pnpm --filter @alook/web exec playwright test -c playwright.public-static-qa.config.ts src/test/e2e-ui/_qa/public-static/versions.qa.ts --grep @update-gate
+          ALOOK_UPDATE_GATE_SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.shard }}" == "webkit" ]]; then
+            pnpm --filter @alook/web exec playwright test -c playwright.public-static-qa.config.ts src/test/e2e-ui/_qa/public-static/versions.qa.ts --project=webkit-mobile --grep @update-gate
+          else
+            pnpm --filter @alook/web exec playwright test -c playwright.public-static-qa.config.ts src/test/e2e-ui/_qa/public-static/versions.qa.ts --project=chromium-phase-capability --project=chromium --grep @update-gate
+          fi
       - name: Restore browser services
         if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.playwright.outcome) }}
         run: pnpm --filter @alook/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
@@ -2116,7 +2162,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: update-gate-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: update-gate-artifacts-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             src/web/test-results/
             src/web/e2e-service-logs/
@@ -2311,6 +2357,7 @@ jobs:
       - app-packed-artifact
       - e2e
       - desktop-web-bundles
+      - desktop-rust-linux
       - desktop-rust
       - desktop-apple
       - desktop-android
@@ -2336,7 +2383,8 @@ jobs:
           {"name":"test-windows","expected":${{ needs.scope.outputs.run_windows_workspace == 'true' }},"result":"${{ needs.test-windows.result }}"},
           {"name":"app-packed-artifact","expected":${{ needs.scope.outputs.run_app_packed_artifact == 'true' }},"result":"${{ needs.app-packed-artifact.result }}"},
           {"name":"e2e","expected":${{ needs.scope.outputs.run_e2e == 'true' }},"result":"${{ needs.e2e.result }}"},
-          {"name":"desktop-web-bundles","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-web-bundles.result }}"},
+          {"name":"desktop-web-bundles","expected":${{ needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true' }},"result":"${{ needs.desktop-web-bundles.result }}"},
+          {"name":"desktop-rust-linux","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust-linux.result }}"},
           {"name":"desktop-rust","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust.result }}"},
           {"name":"desktop-apple","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-apple.result }}"},
           {"name":"desktop-android","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-android.result }}"}
@@ -2362,7 +2410,7 @@ jobs:
   ui-e2e-gate:
     name: UI E2E Gate
     if: ${{ !cancelled() }}
-    needs: [scope, ui-e2e-build, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]
+    needs: [scope, ui-e2e-build, desktop-web-bundles, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -2370,6 +2418,7 @@ jobs:
         [
           {"name":"scope","expected":true,"result":"${{ needs.scope.result }}"},
           {"name":"ui-e2e-build","expected":${{ needs.scope.outputs.run_worker_build == 'true' }},"result":"${{ needs.ui-e2e-build.result }}"},
+          {"name":"desktop-web-bundles","expected":${{ needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true' }},"result":"${{ needs.desktop-web-bundles.result }}"},
           {"name":"e2e-ui","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui.result }}"},
           {"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"},
           {"name":"update-gate","expected":${{ needs.scope.outputs.run_update_gate == 'true' }},"result":"${{ needs.update-gate.result }}"},

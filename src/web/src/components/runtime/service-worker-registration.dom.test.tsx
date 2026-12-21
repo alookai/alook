@@ -385,6 +385,45 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
+  it("forces container.register(/sw.js) directly on upgrade-marker reload even when hidden or a prior registration lingers", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "hidden"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3A${WEB_BUILD_ID}`
+    stubLocation(upgradeUrl)
+    const update = vi.fn(async () => undefined)
+    const existing = { scope: "https://alook.test/", update }
+    const getRegistration = vi.fn(async () => existing)
+    const register = vi.fn(async () => existing)
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+
+    const hiddenView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(register).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+      expect(update).not.toHaveBeenCalled()
+    } finally {
+      hiddenView.unmount()
+    }
+
+    visibility = "visible"
+    stubLocation(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3A${WEB_BUILD_ID}`)
+    const visibleView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(register).toHaveBeenCalledTimes(2)
+      expect(update).not.toHaveBeenCalled()
+    } finally {
+      visibleView.unmount()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
+  })
+
   it("discovers /version.json on mount, focus, 10m visible interval, and auto-updates only when hidden and clean", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()

@@ -56,21 +56,32 @@ jobs:
         run: |
           set -euo pipefail
           rows="$(gh api --paginate "repos/${REPO}/actions/caches?ref=refs/heads/main&per_page=100" 2>/dev/null | jq -r -s --argjson keep "$KEEP_PER_PREFIX" '
-            [.[].actions_caches[]
-              | select(.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|web-nm-v2-)"))
-              | . + {
-                  group: (
-                    .key
-                    | sub("-[0-9]+(?:\\.[0-9]+)+-[0-9a-f]{40}-[0-9]+-[0-9]+$"; "")
-                    | sub("-[0-9a-f]{40}-[0-9]+-[0-9]+$"; "")
-                    | sub("-[0-9a-f]{64}-[0-9a-f]{40}$"; "")
-                    | sub("-[0-9a-f]{64}$"; "")
-                    | sub("-[0-9a-f]{40}$"; "")
-                  )
-                }
-            ]
-            | group_by(.group)
-            | map(sort_by(.created_at) | reverse | .[$keep:][])
+            (
+              [.[].actions_caches[]
+                | select(.key | test("^(turbo-Linux-X64-app-packed-artifact-|playwright-chromium-webkit-)"))
+              ]
+              + (
+                [.[].actions_caches[]
+                  | select(
+                      (.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|web-nm-v2-|prev-release-web-v1-)"))
+                      and ((.key | test("^turbo-Linux-X64-app-packed-artifact-")) | not)
+                    )
+                  | . + {
+                      group: (
+                        .key
+                        | sub("-[0-9]+(?:\\.[0-9]+)+-[0-9a-f]{40}-[0-9]+-[0-9]+$"; "")
+                        | sub("-v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9a-f]{40}$"; "")
+                        | sub("-[0-9a-f]{40}-[0-9]+-[0-9]+$"; "")
+                        | sub("-[0-9a-f]{64}-[0-9a-f]{40}$"; "")
+                        | sub("-[0-9a-f]{64}$"; "")
+                        | sub("-[0-9a-f]{40}$"; "")
+                      )
+                    }
+                ]
+                | group_by(.group)
+                | map(sort_by(.created_at) | reverse | .[$keep:][])
+              )
+            )
             | .[]
             | "\(.id)\t\(.size_in_bytes)\t\(.key)"
           ' || true)"

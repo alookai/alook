@@ -25,6 +25,7 @@ const BUILTIN_STICKER_WEBP = Buffer.from(
 
 const BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/
 const BENIGN_WEBKIT_VIEWPORT_CONSOLE_ERROR = 'Viewport argument key "interactive-widget" not recognized and ignored.'
+const WEBKIT_UNLOAD_VERSION_CHECK_ERROR = /localhost:\d+\/version\.json due to access control checks\.$/i
 
 const ERROR_OVERLAY_TEXTS = [
   "Couldn't finish updating",
@@ -39,10 +40,17 @@ type StabilityTrackers = {
   serverErrors: string[]
   consoleErrors: string[]
   inflightVersionChecks: number
+  navigating: boolean
 }
 
 function attachStabilityTrackers(page: Page): StabilityTrackers {
-  const trackers: StabilityTrackers = { pageErrors: [], serverErrors: [], consoleErrors: [], inflightVersionChecks: 0 }
+  const trackers: StabilityTrackers = {
+    pageErrors: [],
+    serverErrors: [],
+    consoleErrors: [],
+    inflightVersionChecks: 0,
+    navigating: false,
+  }
   const isVersionRequest = (url: string) => {
     try { return new URL(url).pathname === "/version.json" } catch { return false }
   }
@@ -56,6 +64,7 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
   page.on("requestfailed", (request) => settleVersionRequest(request.url()))
   page.on("pageerror", (error) => {
     if (BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR.test(error.message)) return
+    if (trackers.navigating && WEBKIT_UNLOAD_VERSION_CHECK_ERROR.test(error.message)) return
     trackers.pageErrors.push(error.message)
   })
   page.on("response", (response) => {
@@ -298,13 +307,19 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expect(page.getByTestId(tid.serverIcon(serverId))).toBeVisible({ timeout: 20_000 })
     await initialVersionResponse
     await page.evaluate(() => navigator.serviceWorker?.ready.then(() => undefined).catch(() => undefined))
+    await expect.poll(() => page.evaluate(() => !("serviceWorker" in navigator) || Boolean(navigator.serviceWorker.controller))).toBe(true)
     await expect.poll(() => authTrackers.inflightVersionChecks).toBe(0)
     await expectNoErrorOverlays(page)
 
     const channelVersionResponse = page.waitForResponse((response) => (
       new URL(response.url()).pathname === "/version.json" && response.ok()
     ))
-    await page.goto(`/c/channels/${serverId}/${channelId}`, { waitUntil: "load" })
+    authTrackers.navigating = true
+    try {
+      await page.goto(`/c/channels/${serverId}/${channelId}`, { waitUntil: "load" })
+    } finally {
+      authTrackers.navigating = false
+    }
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
     await expectMessageVisible(page, "mobile webkit boot check")
     await channelVersionResponse
@@ -314,7 +329,12 @@ test.describe("Mobile WebKit real touch core stability", () => {
     const reloadVersionResponse = page.waitForResponse((response) => (
       new URL(response.url()).pathname === "/version.json" && response.ok()
     ))
-    await page.reload({ waitUntil: "load" })
+    authTrackers.navigating = true
+    try {
+      await page.reload({ waitUntil: "load" })
+    } finally {
+      authTrackers.navigating = false
+    }
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId(tid.messageScroller)).toBeVisible()
     await expectMessageVisible(page, "mobile webkit boot check")

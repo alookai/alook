@@ -408,11 +408,11 @@ export function resetBusinessSchemaLifecycleForTests(): void {
   businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
 }
 
-export function rememberBusinessUpdateAttempt(): void {
-  if (!isCurrentBusinessDocument()) return
+export function rememberBusinessUpdateAttempt(): boolean {
+  if (!isCurrentBusinessDocument()) return false
   const url = new URL(window.location.href)
   const parsedMarker = parseBusinessUpdateMarker(url.searchParams.get(BUSINESS_UPDATE_MARKER))
-  if (!parsedMarker) return
+  if (!parsedMarker) return false
   const { marker, attempt: urlAttempt } = parsedMarker
   const versionPart = marker.split(":", 1)[0]
   const parsed = /^\d+$/.test(versionPart) ? Number.parseInt(versionPart, 10) : NaN
@@ -424,7 +424,7 @@ export function rememberBusinessUpdateAttempt(): void {
     try { sessionStorage.removeItem(ATTEMPT_KEY) } catch {}
     url.searchParams.delete(BUSINESS_UPDATE_MARKER)
     try { window.history?.replaceState?.(window.history.state, "", `${url.pathname}${url.search}${url.hash}`) } catch {}
-    return
+    return true
   }
   try {
     const existing = parseAttemptRecord(sessionStorage.getItem(ATTEMPT_KEY))
@@ -432,6 +432,7 @@ export function rememberBusinessUpdateAttempt(): void {
       sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ marker, attempts: urlAttempt, at: Date.now() }))
     }
   } catch {}
+  return true
 }
 
 export function requestBusinessSchemaUpdate(expectedVersion: number = BUSINESS_SCHEMA_VERSION, fromBroadcast = false): BusinessSchemaMismatch {

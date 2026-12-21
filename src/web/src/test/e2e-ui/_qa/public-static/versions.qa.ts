@@ -418,7 +418,6 @@ async function updateGateCase(
   initialRelease: "N" | "Nplus1" | "PrevRelease" = "N",
   browser?: Browser,
 ) {
-  test.slow()
   const phase = createQaPhaseOwner(caseResources, testInfo)
   await phase.switchTo(initialRelease)
   const releases = requiredQaManifest().releases as Record<

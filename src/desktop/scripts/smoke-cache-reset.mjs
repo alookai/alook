@@ -34,13 +34,25 @@ let probeSeq = 0;
 function writeTriggerAtomic(filePath, content) {
   const tmp = `${filePath}.${process.pid}.${++triggerSeq}.tmp`;
   fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, filePath);
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch (error) {
+      if ((error?.code !== "EPERM" && error?.code !== "EBUSY") || attempt === 5) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+    }
+  }
 }
 
 function buildProbeScript(probeId) {
   const encodedId = JSON.stringify(probeId);
   return `(async () => {
   const probeId = ${encodedId};
+  const withTimeout = (promise, fallback, ms = 1500) => Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
   const askWorker = async (worker) => {
     if (!worker) return null;
     return await new Promise((resolve) => {
@@ -68,13 +80,13 @@ function buildProbeScript(probeId) {
   let hasController = false;
   if ("serviceWorker" in navigator) {
     try {
-      const regs = await navigator.serviceWorker.getRegistrations();
+      const regs = await withTimeout(navigator.serviceWorker.getRegistrations(), []);
       regCount = regs.length;
       const ctrl = navigator.serviceWorker.controller;
       hasController = Boolean(ctrl);
       controllerScriptURL = ctrl ? ctrl.scriptURL : null;
       controllerVersion = await askWorker(ctrl);
-      const rootReg = await navigator.serviceWorker.getRegistration("/");
+      const rootReg = await withTimeout(navigator.serviceWorker.getRegistration("/"), null);
       if (rootReg) {
         installingState = rootReg.installing ? rootReg.installing.state : null;
         waitingState = rootReg.waiting ? rootReg.waiting.state : null;
@@ -87,7 +99,7 @@ function buildProbeScript(probeId) {
   }
   let cacheKeys = [];
   if ("caches" in window) {
-    try { cacheKeys = await caches.keys(); } catch {}
+    try { cacheKeys = await withTimeout(caches.keys(), []); } catch {}
   }
   const meta = document.querySelector('meta[name="alook-web-build"]');
   const bodyText = (document.body && document.body.innerText) || "";
@@ -147,7 +159,8 @@ function buildSeedLsScript() {
 })();`;
 }
 
-function buildArmTrapFragmentScript() {
+function buildArmTrapFragmentScript(reportId) {
+  const encodedId = JSON.stringify(reportId);
   return `(async () => {
   if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
   await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
@@ -162,12 +175,17 @@ function buildArmTrapFragmentScript() {
     status: 200,
     headers: { "content-type": "text/html; charset=utf-8" },
   }));
+  await fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe", probeId: ${encodedId} }),
+  }).catch(() => {});
   location.assign("/c/me/bots?trap=1${FRAGMENT}");
 })().catch((err) => {
   fetch("/__smoke/report", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe-error", probeId: "action:arm-trap", message: String(err) }),
+    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
   }).catch(() => {});
 });`;
 }
@@ -808,7 +826,22 @@ async function main() {
     );
 
     // Case 3: Manual Reset Cache & Reload escape hatch from 200-OK trapped SW shell at /c/me/bots?trap=1#room-42 -> real Build N+1.
-    await sendEval(run1Dir, buildArmTrapFragmentScript());
+    await waitForCondition(
+      run1Dir, bus, activeProcess, "Case 3 pre-trap Build N+1 SW settled",
+      (probe) => probe.installingState === null && probe.waitingState === null, 10_000,
+    );
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const reportId = `action:arm-trap-${attempt}`;
+      const ackWait = bus.waitReport(reportId, 10_000);
+      await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
+      const ack = await Promise.race([
+        ackWait.then((report) => ({ kind: "report", report })),
+        activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
+      ]).catch(() => ({ kind: "timeout" }));
+      if (ack.kind === "exit") throw new Error(`Desktop exited while arming Case 3 trap (${JSON.stringify(ack.exit)})`);
+      if (ack.kind === "report" && ack.report.event === "probe") break;
+      log(`Case 3 arm-trap attempt ${attempt} did not confirm (${JSON.stringify(ack)}); retrying`);
+    }
     const trapped = await waitForCondition(
       run1Dir,
       bus,

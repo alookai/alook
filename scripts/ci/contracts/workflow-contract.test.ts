@@ -507,8 +507,9 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, desktop-web-bundles, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
+    expect(gate).toContain('{"name":"desktop-web-bundles","expected":${{ needs.scope.outputs.run_rust == \'true\' || needs.scope.outputs.run_update_gate == \'true\' }},"result":"${{ needs.desktop-web-bundles.result }}"}')
     expect(gate).toContain('{"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == \'true\' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}')
   })
 
@@ -680,7 +681,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-web-bundles", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
+      "e2e", "desktop-web-bundles", "desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -995,21 +996,34 @@ describe("CI dependency setup", () => {
 
   it("compiles Windows consumers through the existing scoped Rust gate without release credentials", () => {
     const desktopBundles = ciJob("desktop-web-bundles")
-    expect(desktopBundles).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopBundles).toContain("CI_PROJECTION_NAME: run_rust")
-    expect(desktopBundles).toContain("build-update-qa-releases.ts --web-only")
+    expect(desktopBundles).toContain("if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'")
+    expect(desktopBundles).toContain("CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_rust == 'true' && 'run_rust' || 'run_update_gate' }}")
+    expect(desktopBundles).toContain("key: prev-release-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.prev-tag.outputs.tag }}-${{ steps.prev-tag.outputs.sha }}")
+    expect(desktopBundles).toContain("build-update-qa-releases.ts")
+    expect(desktopBundles).toContain("--web-only")
+    expect(desktopBundles).toContain("--prev-out .ci/prev-release-web")
     expect(desktopBundles).toContain("retention-days: 1")
     expect(desktopBundles).not.toContain("actions/cache/save")
     expect(desktopBundles).not.toContain("cache: pnpm")
 
+    const desktopRustLinux = ciJob("desktop-rust-linux")
+    expect(desktopRustLinux).toContain("name: Desktop Rust (ubuntu-latest)")
+    expect(desktopRustLinux).toContain("needs: scope\n")
+    expect(desktopRustLinux).not.toContain("desktop-web-bundles")
+    expect(desktopRustLinux).toContain("runs-on: ubuntu-latest")
+    expect(desktopRustLinux).toContain("if: needs.scope.outputs.run_rust == 'true'")
+    expect(desktopRustLinux).toContain("run: cargo test --locked")
+    expect(desktopRustLinux).toContain("run: cargo machete")
+
     const desktopRust = ciJob("desktop-rust")
+    expect(desktopRust).toContain("name: Desktop Rust (windows-latest)")
     expect(desktopRust).toContain("needs: [scope, desktop-web-bundles]")
-    expect(desktopRust).toContain("platform: [ubuntu-latest, windows-latest]")
+    expect(desktopRust).toContain("runs-on: windows-latest")
     expect(desktopRust).toContain("if: needs.scope.outputs.run_rust == 'true'")
     expect(desktopRust).toContain("cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods")
     expect(desktopRust).toContain("cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop")
+    expect(desktopRust).toContain('name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}')
     expect(desktopRust).toContain('node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"')
-    expect(desktopRust).toContain("run: cargo test --locked")
     expect(desktopRust).not.toContain("secrets.")
     expect(desktopRust).not.toContain("tauri-action")
   })
@@ -1050,7 +1064,11 @@ describe("CI dependency setup", () => {
     expect(desktopAndroid).not.toContain("prepare-android-firebase")
 
     const gate = ciJob("ci-gate")
-    for (const job of ["desktop-web-bundles", "desktop-rust", "desktop-apple", "desktop-android"]) {
+    expect(gate).toContain("- desktop-web-bundles\n")
+    expect(gate).toContain(
+      `{"name":"desktop-web-bundles","expected":\${{ needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true' }},"result":"\${{ needs.desktop-web-bundles.result }}"}`,
+    )
+    for (const job of ["desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(
         `{"name":"${job}","expected":\${{ needs.scope.outputs.run_rust == 'true' }},"result":"\${{ needs.${job}.result }}"}`,
@@ -1071,10 +1089,10 @@ describe("CI dependency setup", () => {
   })
 
   it("installs cargo-machete from the pinned release action", () => {
-    const desktopRust = ciJob("desktop-rust")
-    expect(desktopRust).toMatch(/uses: taiki-e\/install-action@[a-f0-9]{40} # cargo-machete$/m)
-    expect(desktopRust).not.toContain("cargo install cargo-machete")
-    expect(desktopRust).toContain("run: cargo machete")
+    const desktopRustLinux = ciJob("desktop-rust-linux")
+    expect(desktopRustLinux).toMatch(/uses: taiki-e\/install-action@[a-f0-9]{40} # cargo-machete$/m)
+    expect(desktopRustLinux).not.toContain("cargo install cargo-machete")
+    expect(desktopRustLinux).toContain("run: cargo machete")
   })
 
   it("caches pnpm and target-specific Rust artifacts for desktop releases", () => {
@@ -1196,7 +1214,6 @@ describe("Turbo CI execution", () => {
     "test-linux-runtime",
     "test-linux-native",
     "test-windows",
-    "app-packed-artifact",
   ]
   const webNmCachedJobs = [
     "scope",
@@ -1215,15 +1232,17 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, and merge CLIs", () => {
-    // 3 chromium + 1 chromium-webkit + 1 webkit + 7 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 16 static caches
+  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, PrevRelease, and merge CLIs", () => {
+    // 3 chromium + 1 sharded chromium/webkit + 1 webkit + 8 web-nm + 1 prev-release-web + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 18 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 5)
-    // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
+      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 6)
+    // 11 main-only restore/save pairs: 7 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + 4)
     expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + 4)
+    expect(ciJob("app-packed-artifact")).not.toContain("path: .turbo/cache")
+    expect(ciWorkflow).not.toContain("playwright-chromium-webkit-")
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition, job).toContain("path: .turbo/cache")
@@ -1295,11 +1314,12 @@ describe("Turbo CI execution", () => {
       "if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog') && steps.next-e2e-blog-cache.outputs.cache-hit != 'true'",
     )
     expect(buildJob).not.toContain("next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-\n")
-    for (const rustJob of ["desktop-rust", "desktop-apple", "desktop-android"]) {
+    for (const rustJob of ["desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android"]) {
       const def = ciJob(rustJob)
       expect(def, rustJob).toContain("uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0")
       expect(def, rustJob).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}")
     }
+    expect(ciJob("desktop-rust-linux")).toContain("shared-key: desktop-rust")
     expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
     expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
     expect(ciJob("desktop-apple")).not.toContain("cache: pnpm")
@@ -1312,20 +1332,27 @@ describe("Turbo CI execution", () => {
       expect(definition).toContain("path: ~/.cache/ms-playwright")
       expect(definition).toContain(
         job === "update-gate"
-          ? "key: playwright-chromium-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}"
+          ? "key: playwright-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}"
           : "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
       )
     }
     const updateGate = ciJob("update-gate")
-    expect(updateGate).toContain("playwright install chromium webkit")
+    expect(updateGate).toContain("shard: [chromium, webkit]")
+    expect(updateGate).toContain("timeout-minutes: 12")
+    expect(updateGate).toContain("timeout-minutes: 10")
+    expect(updateGate).toContain("playwright install ${{ matrix.shard }}")
     const webkitDepsStep = updateGate.match(
       /- name: Install Playwright WebKit system dependencies\n[\s\S]*?(?=\n      - |\n  [a-z]|$)/,
     )?.[0]
     expect(webkitDepsStep).toBeDefined()
+    expect(webkitDepsStep).toContain("if: matrix.shard == 'webkit'")
     expect(webkitDepsStep).toContain("pnpm --filter @alook/web exec playwright install-deps webkit")
     expect(webkitDepsStep).not.toContain("cache-hit")
-    expect(updateGate).toContain("Fetch latest previous release tag")
-    expect(updateGate).toContain("git ls-remote --tags origin 'refs/tags/v*.*.*'")
+    expect(updateGate).toContain("needs: [scope, desktop-web-bundles, ui-e2e-build]")
+    expect(updateGate).toContain("name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}")
+    expect(updateGate).toContain("--from-web-bundles")
+    expect(ciJob("desktop-web-bundles")).toContain("Fetch latest previous release tag")
+    expect(ciJob("desktop-web-bundles")).toContain("git ls-remote --tags origin 'refs/tags/v*.*.*'")
     const storybookPkg = JSON.parse(readFileSync(resolve(repositoryRoot, "src/storybook/package.json"), "utf8")) as { devDependencies?: Record<string, string> }
     expect(storybookPkg.devDependencies?.playwright?.replace(/^[^\d]*/, "")).toBe(resolvePlaywrightVersion())
     const uiPerfJob = ciJob("ui-perf-budget")
@@ -1395,6 +1422,9 @@ describe("Turbo CI execution", () => {
         { id: 24, size_in_bytes: 307, created_at: "2026-12-16T17:00:00Z", key: "playwright-chromium-Linux-X64-1.65.1" },
         { id: 25, size_in_bytes: 10, created_at: "2026-12-16T17:00:00Z", key: `d1-migrated-v1-Linux-X64-${hash64}` },
         { id: 26, size_in_bytes: 1, created_at: "2026-12-16T17:00:00Z", key: `ui-perf-seed-v2-Linux-X64-${hash64}` },
+        { id: 29, size_in_bytes: 381, created_at: "2026-12-16T18:00:00Z", key: "playwright-chromium-webkit-Linux-X64-1.65.1" },
+        { id: 30, size_in_bytes: 15, created_at: "2026-12-16T18:00:00Z", key: `prev-release-web-v1-Linux-X64-v0.1.109-${shaOld}` },
+        { id: 31, size_in_bytes: 15, created_at: "2026-12-16T19:00:00Z", key: `prev-release-web-v1-Linux-X64-v0.1.110-${shaNew}` },
       ],
     })
     const prunedIds = execFileSync("jq", ["-r", "-s", "--argjson", "keep", "1", jqFilter], {
@@ -1406,7 +1436,7 @@ describe("Turbo CI execution", () => {
       .filter(Boolean)
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
-    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 15, 17, 19, 22, 23])
+    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30])
   })
 
   it("keeps staging-*.yml workflows strictly workflow_dispatch-only using real YAML parsing", () => {
@@ -1476,7 +1506,7 @@ describe("Turbo CI execution", () => {
     expect(ciWorkflow).toContain("CI_PROJECTION_HASH:")
     expect(ciJob("ui-e2e-gate")).not.toContain("E2E_MATRIX:")
     expect(ciJob("ui-e2e-gate")).toContain("--plan .ci/execution-plan.json")
-    expect(ciJob("desktop-rust")).toContain("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq")
+    expect(ciJob("desktop-rust-linux")).toContain("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq")
     expect(ciJob("static-checks")).toContain("CI_PROJECTION_NAME: static_tasks")
     for (const job of windowsTestJobs) {
       expect(ciJob(job)).toContain("CI_PROJECTION_NAME: windows_suites")
@@ -2690,7 +2720,7 @@ describe("Release upgrade gate contract", () => {
         needs?: string | string[]
         "timeout-minutes"?: number
         permissions?: Record<string, string>
-        strategy?: { matrix?: { platform?: string[] } }
+        strategy?: { matrix?: { platform?: string[]; shard?: string[] } }
         steps?: Array<{ name?: string; if?: string; run?: string; env?: Record<string, string> }>
       }>
     }
@@ -2704,6 +2734,10 @@ describe("Release upgrade gate contract", () => {
       if (job.name.includes("${{ matrix.platform }}") && Array.isArray(job.strategy?.matrix?.platform)) {
         for (const platform of job.strategy.matrix.platform) {
           expandedNames.add(job.name.replace("${{ matrix.platform }}", platform))
+        }
+      } else if (job.name.includes("${{ matrix.shard }}") && Array.isArray(job.strategy?.matrix?.shard)) {
+        for (const shard of job.strategy.matrix.shard) {
+          expandedNames.add(job.name.replace("${{ matrix.shard }}", shard))
         }
       } else {
         expandedNames.add(job.name)

@@ -75,7 +75,7 @@ export function ServiceWorkerRegistration() {
   useBusinessRouteEntryCheck(pathname)
 
   useEffect(() => {
-    rememberBusinessUpdateAttempt()
+    const arrivedFromUpgrade = rememberBusinessUpdateAttempt()
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
     let registrationPromise: Promise<void> | null = null
@@ -89,12 +89,12 @@ export function ServiceWorkerRegistration() {
       }
     }
 
-    const ensureRegistered = () => {
+    const ensureRegistered = (forceRegister = false) => {
       if (disposed || registrationPromise) return
       const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
       const pending = (async () => {
-        if (typeof container.getRegistration === "function") {
+        if (!forceRegister && typeof container.getRegistration === "function") {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
           if (disposed) return
           if (existing) {
@@ -115,6 +115,7 @@ export function ServiceWorkerRegistration() {
           }
         }
         if (disposed) return
+        lastSwUpdateAtRef.current = Date.now()
         await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       })()
         .catch(() => { console.warn("Public asset service worker registration unavailable") })
@@ -122,9 +123,9 @@ export function ServiceWorkerRegistration() {
       registrationPromise = pending
     }
 
-    const check = (force = false) => {
+    const check = (force = false, forceRegister = false) => {
       if (disposed) return
-      ensureRegistered()
+      ensureRegistered(forceRegister)
       if (isBusinessRoute && document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
         void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals?.scheduleUnfocusedUpdate() })
       }
@@ -196,11 +197,11 @@ export function ServiceWorkerRegistration() {
       onWindowLoad = () => {
         if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
         onWindowLoad = undefined
-        check(true)
+        check(true, arrivedFromUpgrade)
       }
       window.addEventListener("load", onWindowLoad, { once: true })
     } else {
-      check(isInitialMount)
+      check(isInitialMount, arrivedFromUpgrade)
     }
 
     return () => {

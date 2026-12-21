@@ -89,9 +89,9 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
     await provide(serviceGuard)
   },
   caseCleanupGuard: [async ({ }, provide, testInfo) => {
-    const deadline = Date.now() + testInfo.timeout
+    const startedAt = Date.now()
     await checkCleanupFailure(testInfo)
-    await provide(deadline)
+    await provide(startedAt)
   }, { auto: true }],
   caseActors: async ({ caseExitOwner }, provide) => { await provide(caseExitOwner.allocate) },
   caseResources: async ({ caseExitOwner }, provide) => { await provide(caseExitOwner.resources) },
@@ -188,7 +188,12 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
       operationCount += 1
       return resource
     }
-    const caseResources: CaseResources = { deadline: caseCleanupGuard, newContext: (options) => newContext(options, null), closeContext, own }
+    const caseResources: CaseResources = {
+      get deadline() { return caseCleanupGuard + testInfo.timeout },
+      newContext: (options) => newContext(options, null),
+      closeContext,
+      own,
+    }
     const sessionCookie = (key: UserKey): string => {
       const state = JSON.parse(readFileSync(user(key).storageState, "utf8")) as { cookies: Array<{ name: string; value: string }> }
       return state.cookies.filter((cookie) => cookie.name.startsWith("better-auth")).map((cookie) => `${cookie.name}=${cookie.value}`).join("; ")

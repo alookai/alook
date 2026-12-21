@@ -100,7 +100,7 @@ describe("verify-release-upgrade-gate", () => {
     for (const conclusion of ["failure", "cancelled", "timed_out", "neutral", "action_required", "stale", null]) {
       const harness = createClockHarness()
       const runs = makeAllPassingRuns().map((run) =>
-        run.name === "Update N to N+1 dual-build gate" ? { ...run, conclusion } : run,
+        run.name === "Update N to N+1 dual-build gate (chromium)" ? { ...run, conclusion } : run,
       )
       await expect(verifyReleaseUpgradeGate({
         repo: REPO,
@@ -158,7 +158,8 @@ describe("verify-release-upgrade-gate", () => {
       [
         ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "success" }),
         ghRun({ id: 2, name: "Desktop Web Upgrade Bundles", status: "in_progress", conclusion: null }),
-        ghRun({ id: 3, name: "Update N to N+1 dual-build gate", status: "queued", conclusion: null }),
+        ghRun({ id: 3, name: "Update N to N+1 dual-build gate (chromium)", status: "queued", conclusion: null }),
+        ghRun({ id: 4, name: "Update N to N+1 dual-build gate (webkit)", status: "queued", conclusion: null }),
       ],
       [
         ghRun({ id: 1, name: "Change Scope", status: "completed", conclusion: "success" }),
@@ -206,7 +207,7 @@ describe("verify-release-upgrade-gate", () => {
         if (poll <= 5) {
           return jsonResponse({
             total_count: 1,
-            check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null })],
+            check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate (webkit)", status: "in_progress", conclusion: null })],
           })
         }
         if (poll === 6) {
@@ -227,10 +228,10 @@ describe("verify-release-upgrade-gate", () => {
   it("respects the latest check run attempt by highest numeric id in both directions", () => {
     const olderFailureNewerSuccess = [
       ...makeAllPassingRuns(200),
-      ghRun({ id: 50, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "failure" }),
+      ghRun({ id: 50, name: "Update N to N+1 dual-build gate (chromium)", status: "completed", conclusion: "failure" }),
     ]
     expect(evaluateCheckRuns(olderFailureNewerSuccess, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA).outcome).toBe("pass")
-    expect(selectLatestCheckRuns(olderFailureNewerSuccess, SHA).get("Update N to N+1 dual-build gate")?.id).toBe(200)
+    expect(selectLatestCheckRuns(olderFailureNewerSuccess, SHA).get("Update N to N+1 dual-build gate (chromium)")?.id).toBe(200)
 
     const olderSuccessNewerFailure = [
       ...makeAllPassingRuns(200),
@@ -277,13 +278,13 @@ describe("verify-release-upgrade-gate", () => {
     // Higher-id spoofed success must NOT override a real github-actions failure
     const realFailureWithSpoofedSuccess = [
       ...makeAllPassingRuns(100).map((run) =>
-        run.name === "Update N to N+1 dual-build gate" ? { ...run, conclusion: "failure" } : run,
+        run.name === "Update N to N+1 dual-build gate (webkit)" ? { ...run, conclusion: "failure" } : run,
       ),
-      { id: 9999, name: "Update N to N+1 dual-build gate", status: "completed", conclusion: "success", head_sha: SHA, app: { slug: "evil-app" } },
+      { id: 9999, name: "Update N to N+1 dual-build gate (webkit)", status: "completed", conclusion: "success", head_sha: SHA, app: { slug: "evil-app" } },
     ]
     const overrideEval = evaluateCheckRuns(realFailureWithSpoofedSuccess, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
     expect(overrideEval.outcome).toBe("fail")
-    expect(overrideEval.failed[0].id).toBe(100)
+    expect(overrideEval.failed[0].id).toBe(101)
 
     const harness = createClockHarness()
     await expect(verifyReleaseUpgradeGate({
@@ -412,7 +413,7 @@ describe("verify-release-upgrade-gate", () => {
       pollIntervalSeconds: 20,
       fetchImpl: async () => jsonResponse({
         total_count: 1,
-        check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate", status: "in_progress", conclusion: null })],
+        check_runs: [ghRun({ id: 1, name: "Update N to N+1 dual-build gate (chromium)", status: "in_progress", conclusion: null })],
       }),
       ...timeoutHarness,
     })).rejects.toThrow("TIMED OUT after 40s")
