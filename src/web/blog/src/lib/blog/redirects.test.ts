@@ -56,6 +56,11 @@ describe("blogRedirects", () => {
 				destination: "/blog/human-agent-collaboration",
 				statusCode: 301,
 			},
+			{
+				source: "/blog/claude-code-slack-integration",
+				destination: "/blog/connect-claude-code-and-codex-to-slack",
+				statusCode: 301,
+			},
 		]);
 	});
 	it("keeps redirect sources retired and destinations final published articles", () => {
