@@ -12,8 +12,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
       [
         "",
         "Notes (see @alook-local-clones.md):",
-        "  - Run `clone create --purpose \"...\" [--backend <id>] [--model <id>]`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
-        "  - Omitting --backend and --model inherits the host bot's runtime and model. Inspect available backends/models on this machine via `alook platform machine --backends` and `alook platform machine --models --backend <id>`.",
+        "  - Run `clone create --purpose \"...\"` (omit --backend and --model by default to inherit your own runtime/model), then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
+        "  - Only pass --backend <id> or --model <id> when your owner explicitly asks for a different backend/model (other backends may use separate paid quotas). Inspect available backends/models via `alook platform machine --backends` and `--models --backend <id>`.",
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover <handle>` to resume it).",
         "  - `clone delete <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
@@ -103,8 +103,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created")
-    .option("--backend <id>", "optional agent backend ID for this clone (defaults to host bot's backend; run `alook platform machine --backends` to inspect)")
-    .option("--model <id>", "optional full model ID for this clone (defaults to host bot's model when --backend is omitted, or the target backend's default when --backend is set)")
+    .option("--backend <id>", "override agent backend ID ONLY when your owner explicitly asks (omit by default to inherit host bot's backend; other backends may use separate paid quotas)")
+    .option("--model <id>", "override full model ID ONLY when your owner explicitly asks (omit by default to inherit host bot's model, or use the selected backend's default when --backend is set)")
     .option("--machine <id>", 'optional target machine ID ("self" or "cm_<id>")');
 
   create.action(async () => {
