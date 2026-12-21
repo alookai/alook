@@ -368,13 +368,13 @@ def _private_screenshot_dir():
     return shot_dir
 
 
-def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None, desktop=None, require_crop=False, target_pid=None):
+def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None, desktop=None, require_crop=False, target_pid=None, target_wid=None, target_title=None):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
     crop_rect = PRIMS.clamp_crop_bounds(bounds)
     valid_crop = bool(crop_rect)
     if require_crop and not valid_crop:
         return {"path": "", "format": out_fmt, "error": "Target window has no valid screen bounds for cropped capture."}
-    pol = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid)
+    pol = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid, target_wid=target_wid, target_title=target_title)
     if pol:
         out = {"path": "", "format": out_fmt, "code": pol["code"], "error": pol["error"]}
         if pol.get("hint"):
@@ -426,7 +426,7 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=N
     if not succeeded:
         return {"path": "", "format": out_fmt, "error": last_err}
 
-    pol_after = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid)
+    pol_after = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid, target_wid=target_wid, target_title=target_title)
     if pol_after:
         try:
             os.unlink(out_path)
@@ -519,7 +519,7 @@ def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, n
     if state["truncated"]:
         snap["truncated"] = True
     if not no_shot:
-        shot = capture_screenshot(win.get("bounds"), fmt, som_boxes=som_boxes, desktop=desktop, require_crop=True, target_pid=win["appPid"])
+        shot = capture_screenshot(win.get("bounds"), fmt, som_boxes=som_boxes, desktop=desktop, require_crop=True, target_pid=win["appPid"], target_title=win.get("title"))
         if shot.get("code") in ("app_blocked", "security_prompt_blocked"):
             if fail_on_shot_policy:
                 raise _PolicyBlockedError(shot["code"], shot["error"], shot.get("hint"))

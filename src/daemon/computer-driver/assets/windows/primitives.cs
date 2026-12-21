@@ -141,9 +141,9 @@ public static partial class AlookWinComputerHelper {
     return n > 0 ? sb.ToString() : "";
   }
 
-  public static bool IsAllowedSamePidPointerHit(long targetHwnd, long rootHwnd, long rootOwnerHwnd, int targetPid, int hitPid, string rootClass, string hitClass, bool insideMainBounds) {
+  public static bool IsAllowedSamePidPointerHit(long targetHwnd, long rootHwnd, long rootOwnerHwnd, int targetPid, int hitPid, int rootPid, string rootClass, string hitClass, bool insideMainBounds) {
+    if (rootHwnd == targetHwnd) return rootPid == targetPid && insideMainBounds;
     if (hitPid != targetPid) return false;
-    if (rootHwnd == targetHwnd) return insideMainBounds;
     return rootOwnerHwnd == targetHwnd || IsSamePidPopupClass(rootClass) || IsSamePidPopupClass(hitClass);
   }
 
@@ -184,7 +184,7 @@ public static partial class AlookWinComputerHelper {
     string rootProc = rootPid > 0 ? ProcName((int)rootPid) : "";
     if (!string.IsNullOrEmpty(hitProc)) AssertProcAllowed(hitProc);
     if (!string.IsNullOrEmpty(rootProc) && !string.Equals(rootProc, hitProc, StringComparison.OrdinalIgnoreCase)) AssertProcAllowed(rootProc);
-    if (IsAllowedSamePidPointerHit(hWnd.ToInt64(), root.ToInt64(), rootOwner.ToInt64(), targetPid, (int)hitPid, ClassNameOf(root), ClassNameOf(hit), insideMain)) {
+    if (IsAllowedSamePidPointerHit(hWnd.ToInt64(), root.ToInt64(), rootOwner.ToInt64(), targetPid, (int)hitPid, (int)rootPid, ClassNameOf(root), ClassNameOf(hit), insideMain)) {
       return true;
     }
     if (!insideMain) {

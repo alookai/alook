@@ -97,6 +97,13 @@ describe("Windows native provider", () => {
     expect(combinedSource).toContain("GetAncestor");
     expect(combinedSource).toContain("GetAncestor(hit, 3u)");
     expect(combinedSource).toContain("IsAllowedSamePidPointerHit");
+    expect(primSource).toContain("if (rootHwnd == targetHwnd) return rootPid == targetPid && insideMainBounds;");
+    const hitProcIdx = primSource.indexOf("AssertProcAllowed(hitProc)");
+    const rootProcIdx = primSource.indexOf("AssertProcAllowed(rootProc)");
+    const allowedHitCallIdx = primSource.indexOf("if (IsAllowedSamePidPointerHit(");
+    expect(hitProcIdx).toBeGreaterThan(-1);
+    expect(rootProcIdx).toBeGreaterThan(hitProcIdx);
+    expect(allowedHitCallIdx).toBeGreaterThan(rootProcIdx);
     expect(combinedSource).toContain("#32768");
     expect(combinedSource).toContain("ComboLBox");
     expect(combinedSource).toContain("IsWindowCloaked");
@@ -370,13 +377,16 @@ if (process.platform === "win32") {
         "  launchMsSettingsBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('ms-settings:privacy'))",
         "  launchUncBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('\\\\attacker\\share\\x.exe'))",
         "  launchTraversalBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('..\\evil.exe'))",
-        "  samePidMainInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 'MainWin', 'MainWin', $true)",
-        "  samePidMainOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 'MainWin', 'MainWin', $false)",
-        "  samePidOwnedPopupOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 500, 'Popup', 'Popup', $false)",
-        "  samePidMenuOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 300, 300, 500, 500, '#32768', '#32768', $false)",
-        "  samePidComboOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 301, 301, 500, 500, 'ComboLBox', 'ComboLBox', $false)",
-        "  samePidSiblingRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 400, 400, 500, 500, 'OtherWin', 'OtherWin', $true)",
-        "  foreignPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 999, '#32768', '#32768', $true)",
+        "  samePidMainInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 500, 'MainWin', 'MainWin', $true)",
+        "  samePidMainOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 500, 'MainWin', 'MainWin', $false)",
+        "  crossProcChildInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 888, 500, 'MainWin', 'Chrome_RenderWidgetHostHWND', $true)",
+        "  crossProcChildOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 888, 500, 'MainWin', 'Chrome_RenderWidgetHostHWND', $false)",
+        "  staleRootPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 999, 'MainWin', 'MainWin', $true)",
+        "  samePidOwnedPopupOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 500, 500, 'Popup', 'Popup', $false)",
+        "  samePidMenuOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 300, 300, 500, 500, 500, '#32768', '#32768', $false)",
+        "  samePidComboOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 301, 301, 500, 500, 500, 'ComboLBox', 'ComboLBox', $false)",
+        "  samePidSiblingRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 400, 400, 500, 500, 500, 'OtherWin', 'OtherWin', $true)",
+        "  foreignPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 999, 999, '#32768', '#32768', $true)",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
@@ -419,6 +429,9 @@ if (process.platform === "win32") {
         launchTraversalBad: boolean;
         samePidMainInside: boolean;
         samePidMainOutside: boolean;
+        crossProcChildInside: boolean;
+        crossProcChildOutside: boolean;
+        staleRootPidRejected: boolean;
         samePidOwnedPopupOut: boolean;
         samePidMenuOut: boolean;
         samePidComboOut: boolean;
@@ -453,6 +466,9 @@ if (process.platform === "win32") {
         launchTraversalBad: true,
         samePidMainInside: true,
         samePidMainOutside: false,
+        crossProcChildInside: true,
+        crossProcChildOutside: false,
+        staleRootPidRejected: false,
         samePidOwnedPopupOut: true,
         samePidMenuOut: true,
         samePidComboOut: true,

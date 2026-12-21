@@ -227,7 +227,24 @@ def _x11_prop_on_current_desktop(prop_text, current_desktop):
     return int(m.group(1), 0) in (current_desktop, 0xFFFFFFFF, -1)
 
 
-def _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
+def _resolve_unambiguous_x11_wid(rt, target_pid, target_title):
+    clean_title = (target_title or "").strip()
+    if not clean_title or not target_pid:
+        return None
+    xdotool = rt.shutil.which("xdotool")
+    if not xdotool:
+        return None
+    res = rt.subprocess.run(
+        [xdotool, "search", "--onlyvisible", "--pid", str(target_pid), "--name", "--", f"^{re.escape(clean_title)}$"],
+        capture_output=True, text=True, timeout=5, check=False,
+    )
+    if res.returncode != 0:
+        return None
+    wids = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+    return wids[0] if len(wids) == 1 else None
+
+
+def _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid, target_wid=None, target_title=None):
     if not target_pid or not blocked_pid or rt.is_wayland():
         return False
     xprop = rt.shutil.which("xprop")
@@ -239,6 +256,13 @@ def _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
     wids = re.findall(r"0x[0-9a-fA-F]+", stack.stdout or "")
     if not wids:
         return False
+    resolved_wid = target_wid if target_wid is not None else _resolve_unambiguous_x11_wid(rt, target_pid, target_title)
+    target_wid_int = None
+    if resolved_wid is not None:
+        try:
+            target_wid_int = int(str(resolved_wid).strip(), 0)
+        except ValueError:
+            return False
     cur_desk = _query_x11_current_desktop(rt, xprop)
     target_rank, blocked_rank = None, None
     for rank, wid_hex in enumerate(wids):
@@ -254,13 +278,17 @@ def _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
             continue
         wpid = int(pid_m.group(1))
         if wpid == target_pid:
-            target_rank = rank
+            if target_wid_int is not None:
+                if int(wid_hex, 16) == target_wid_int:
+                    target_rank = rank
+            elif target_rank is None:
+                target_rank = rank
         elif wpid == blocked_pid:
             blocked_rank = rank
     return target_rank is not None and blocked_rank is not None and blocked_rank < target_rank
 
 
-def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None, target_pid=None):
+def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None, target_pid=None, target_wid=None, target_title=None):
     if desktop is None:
         desktop, _ = rt.get_desktop()
     if desktop is None:
@@ -275,7 +303,7 @@ def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None, target_p
             continue
         if wb is None or not rects_intersect(crop_rect, wb):
             continue
-        if _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
+        if _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid, target_wid=target_wid, target_title=target_title):
             continue
         return pol
     return None
