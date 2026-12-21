@@ -212,15 +212,6 @@ describe("community/servers categories and channels routes", () => {
         avatarVersion: 0,
         followUpdatedAt: "2026-01-01T00:00:00.000Z",
       },
-      {
-        channelId: "ch_1",
-        id: "bot_1",
-        name: "Helper",
-        discriminator: "0001",
-        image: null,
-        avatarVersion: 0,
-        followUpdatedAt: "2026-01-01T00:05:00.000Z",
-      },
     ])
     const botsRes = await req.human("GET", "/api/community/servers/srv_1/following-bots")
     expect(botsRes.status).toBe(200)
@@ -233,7 +224,7 @@ describe("community/servers categories and channels routes", () => {
             name: "Helper",
             discriminator: "0001",
             avatar: null,
-            lastActivityAt: "2026-01-01T00:05:00.000Z",
+            lastActivityAt: "2026-01-01T00:00:00.000Z",
           },
         ],
       },

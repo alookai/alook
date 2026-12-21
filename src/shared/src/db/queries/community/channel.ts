@@ -1,5 +1,5 @@
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
-import { cleanupDroppedPermissionState } from "./channel-permission-cleanup";
+import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedPermissionState, mergeRemovedBotFollows, type RemovedBotFollowRow } from "./channel-permission-cleanup";
 import {
   buildDeleteChannelPinForUserStatement,
   buildDeleteChannelPinsForChannelStatement,
@@ -1482,14 +1482,12 @@ export async function deleteChannelMemberAndChildParticipants(
         .limit(1)
     : null;
 
-  const removeThreadPins = buildDeleteChannelPinsForUsersInChannelsStatement(
-    db,
-    extraBotUserIds.length > 0 ? removedUserIds : [userId],
-    childIds,
-    cascadeGuards,
-  );
+  const removedTargetIds = extraBotUserIds.length > 0 ? removedUserIds : [userId];
+  const selectProjectedBotFollows = buildSelectProjectedSideThreadsForBotsInChannel(db, channelId, removedTargetIds);
+  const removeThreadPins = buildDeleteChannelPinsForUsersInChannelsStatement(db, removedTargetIds, childIds, cascadeGuards);
   const batch: any[] = removeBotAccess
     ? [
+        selectProjectedBotFollows,
         removeChildParticipants,
         removeChannelMarks,
         removeChannelBotFollows,
@@ -1501,6 +1499,7 @@ export async function deleteChannelMemberAndChildParticipants(
         removeThreadPins,
       ]
     : [
+        selectProjectedBotFollows,
         handoffCreators,
         removeUserAccess,
         removeChildParticipants,
@@ -1511,22 +1510,18 @@ export async function deleteChannelMemberAndChildParticipants(
         removeThreadPins,
       ];
   const results = (await db.batch(batch as any)) as any[];
-  const followsIdx = removeBotAccess ? 2 : 4;
-  const botAccessIdx = removeBotAccess ? 4 : -1;
-  const handoffIdx = removeBotAccess ? 5 : 0;
-  const userAccessIdx = removeBotAccess ? 6 : 1;
-  const stillIdx = removeBotAccess ? 7 : 6;
+  const followsIdx = removeBotAccess ? 3 : 5;
+  const botAccessIdx = removeBotAccess ? 5 : -1;
+  const handoffIdx = removeBotAccess ? 6 : 1;
+  const userAccessIdx = removeBotAccess ? 7 : 2;
+  const stillIdx = removeBotAccess ? 8 : 7;
 
   const removedUserAccessRows = (results[userAccessIdx] as Array<typeof communityChannelMember.$inferSelect>) ?? [];
   const removed = removedUserAccessRows[0]
     ?? (results[handoffIdx] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
   if (removed) {
-    const removedFollows = (results[followsIdx] as Array<{
-      botId: string;
-      channelId: string;
-      serverId: string | null;
-    }>) ?? [];
+    const removedFollows = mergeRemovedBotFollows((results[followsIdx] as RemovedBotFollowRow[]) ?? [], (results[0] as RemovedBotFollowRow[]) ?? []);
     const removedBotUserIds = botAccessIdx >= 0
       ? ((results[botAccessIdx] as Array<{ userId: string }>) ?? []).map((row) => row.userId)
       : [];

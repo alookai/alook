@@ -409,9 +409,13 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
     mockClearBotChannelFollowsForMachine.mockResolvedValueOnce({
       authorized: true,
-      clearedChannelIds: ["ch_1"],
-      serverIdByChannelId: new Map([["ch_1", "srv_1"]]),
+      clearedChannelIds: ["ch_1", "thr_retained"],
+      serverIdByChannelId: new Map([
+        ["ch_1", "srv_1"],
+        ["thr_retained", "srv_1"],
+      ]),
       unfollowedProjectedThreads: [{ channelId: "thr_proj_1", serverId: "srv_1" }],
+      retainedProjectedChannelIds: ["thr_retained"],
     })
     const followWsPayloads: Array<Record<string, unknown>> = []
     const followWsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -425,12 +429,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       {
         method: "DELETE",
         headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ botId: "bot_1", channelIds: ["ch_1", "ch_1"] }),
+        body: JSON.stringify({ botId: "bot_1", channelIds: ["ch_1", "ch_1", "thr_retained"] }),
       },
       makeEnv({ wsFetch: followWsFetch }),
     )
     expect(delFollow.status).toBe(200)
-    await expect(delFollow.json()).resolves.toEqual({ ok: true, cleared: ["ch_1"] })
+    await expect(delFollow.json()).resolves.toEqual({ ok: true, cleared: ["ch_1", "thr_retained"] })
     await vi.waitFor(() => {
       const followEvents = followWsPayloads.flatMap((payload) => {
         const event = (payload.event ?? payload) as Record<string, unknown>

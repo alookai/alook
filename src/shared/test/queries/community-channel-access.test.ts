@@ -104,6 +104,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     threadPinsStatement.where = vi.fn(() => threadPinsStatement);
     const selectStatement: any = {};
     selectStatement.from = vi.fn(() => selectStatement);
+    selectStatement.innerJoin = vi.fn(() => selectStatement);
     selectStatement.where = vi.fn(() => selectStatement);
     const db: any = {
       update: vi.fn(() => handoffStatement),
@@ -116,7 +117,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(posterGrantsStatement)
         .mockReturnValueOnce(threadPinsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }]),
+      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -126,6 +127,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     )).resolves.toEqual({ status: "removed", removed: { id: "cm1" }, removedFollows: [] });
 
     expect(db.batch).toHaveBeenCalledWith([
+      selectStatement,
       handoffStatement,
       accessStatement,
       notifyStatement,

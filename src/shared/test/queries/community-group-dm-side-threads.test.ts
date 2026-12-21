@@ -17,7 +17,7 @@ import { communityBotBinding, communityMachine } from "../../src/db/community-ma
 import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { markAllDmsRead } from "../../src/db/queries/community/read-state";
-import { listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
+import { listFollowingBotsForParentMessage, listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
 import { AccountAttentionProjectionSchema } from "../../src/community/attention";
 import {
   buildDecisionCardEmbed,
@@ -344,8 +344,23 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         const plan = sqlite
           .prepare(`EXPLAIN QUERY PLAN ${stmt.query}`)
           .all(...(stmt.params as never[])) as Array<{ detail: string }>;
-        expect(plan.some((p) => p.detail.includes("SCAN"))).toBe(false);
+        expect(plan.some((p) => p.detail.includes("SCAN") && !p.detail.includes("json_each"))).toBe(false);
       }
+
+      // Non-member group_dm (gdm_other): bot_out can read th_other, but owner viewer cannot -> zero leakage.
+      expect(
+        await listFollowingBotsForParentMessage(db, {
+          messageId: "op_other",
+          threadChannelId: "th_other",
+        }),
+      ).toEqual([]);
+      // Member group_dm (gdm_1): both bot_in and owner viewer can read th_proj -> returned.
+      expect(
+        (await listFollowingBotsForParentMessage(db, {
+          messageId: "op_proj",
+          threadChannelId: "th_proj",
+        })).map((b) => `${b.id}:${b.ownerUserId}`),
+      ).toEqual(["bot_in:viewer"]);
     } finally {
       sqlite.close();
     }

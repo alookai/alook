@@ -242,12 +242,6 @@ export type ApiFollowingBotChannelRow =
     followUpdatedAt: string
   }
 
-function newerFollowTimestamp(a: string, b: string): string {
-  const aMs = Date.parse(a)
-  const bMs = Date.parse(b)
-  return !Number.isNaN(aMs) && !Number.isNaN(bMs) ? (aMs >= bMs ? a : b) : (a >= b ? a : b)
-}
-
 export function formatFollowingBotsByChannel(rows: readonly ApiFollowingBotChannelRow[]): {
   channels: Record<
     string,
@@ -270,17 +264,8 @@ export function formatFollowingBotsByChannel(rows: readonly ApiFollowingBotChann
       lastActivityAt: string
     }>
   > = {}
-  const byChannelAndBot = new Map<string, number>()
   for (const row of rows) {
     const list = channels[row.channelId] ?? (channels[row.channelId] = [])
-    const key = `${row.channelId}:${row.id}`
-    const existingIdx = byChannelAndBot.get(key)
-    if (existingIdx !== undefined) {
-      const existing = list[existingIdx]!
-      existing.lastActivityAt = newerFollowTimestamp(existing.lastActivityAt, row.followUpdatedAt)
-      continue
-    }
-    byChannelAndBot.set(key, list.length)
     list.push({
       id: row.id,
       name: row.name,
