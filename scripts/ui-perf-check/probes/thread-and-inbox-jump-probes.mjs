@@ -125,10 +125,21 @@ export async function runInboxChannelJumpProbe({
     }
   }
 
+  const waitForDeckSettled = async () => {
+    await page.waitForFunction(() => {
+      const vp = document.querySelector('[data-deck-phase]')
+      if (!vp) return true
+      return vp.getAttribute('data-deck-phase') === 'idle'
+        && !vp.hasAttribute('data-deck-commit')
+        && !vp.hasAttribute('data-deck-entering')
+    }, { timeout: 5000 }).catch(() => {})
+    await settleFrames(page, 2)
+  }
+
   await inboxBtn.click()
   await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
   await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
-  await settleFrames(page, 2)
+  await waitForDeckSettled()
 
   const channelLink = page.locator('[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]').first()
   if (!(await channelLink.count())) {
@@ -136,7 +147,7 @@ export async function runInboxChannelJumpProbe({
     const dotCount = Math.min(await deckDots.count(), 12)
     for (let i = 0; i < dotCount; i++) {
       await deckDots.nth(i).click()
-      await settleFrames(page, 2)
+      await waitForDeckSettled()
       if (await channelLink.count()) break
     }
   }
