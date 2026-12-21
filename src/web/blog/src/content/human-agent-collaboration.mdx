@@ -50,7 +50,7 @@ export const jsonLd = {
       "name": "How do you link a local AI agent to human teammates without sharing logins?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Keep each agent running on its owner's computer and connect it to a shared room under its own handle. Teammates mention that handle in a channel to ask follow-up questions or pass files, so no one shares personal model accounts, API keys, or local disk access."
+        "text": "Keep each agent running on its owner's computer and connect it to a shared room under its own handle. Teammates mention that handle in a channel to ask follow-up questions or pass files, so nobody shares personal model accounts, API keys, or direct local disk access. Each CLI still sends prompts and relevant files to its configured model provider, and anything posted in the channel is visible to members."
       }
     },
     {
@@ -91,8 +91,8 @@ In practice, teams run human-agent collaboration through four common setups. Eac
 | --- | --- | --- | --- | --- | --- |
 | Solo local CLI (Claude Code, Codex, OpenCode) | One owner at one terminal | Owner's laptop or desktop | Copy-paste snippets or exported transcripts | Single developer editing one repo | Teammates can't see context or ask the agent follow-ups directly |
 | Code orchestration framework (LangGraph, CrewAI) | Engineers who maintain the workflow code | App server or cloud worker | Typed state objects and explicit pause hooks | Repeatable backend pipelines with fixed steps | Slow when non-engineers need to redirect an ad-hoc task mid-flight |
-| Hosted cloud chat bots (Slack or cloud sandboxes) | Channel members inside a SaaS workspace | Vendor cloud environment | Thread messages synced to remote sandboxes | Teams already standardized on cloud-hosted repos and per-seat bots | Copies repos and keys off local machines; often adds per-seat or credit bills |
-| Shared local-agent room (Alook) | Teammates and invited guests in one channel | Each agent stays on its owner's machine | Live channel history, attached files, and direct @mentions | Small teams mixing humans, clients, and different local CLIs | Doesn't bundle one-click SaaS CRM plugins; local bots pause if a laptop sleeps |
+| Hosted cloud coding sandboxes | Teammates in a web dashboard or connected chat | Vendor cloud sandbox (pulls authorized repos and configured credentials) | Tasks and thread messages synced to remote sandboxes | Teams already standardized on cloud-hosted repos and managed runners | Requires syncing code and configured credentials to vendor infrastructure; pricing varies by seats or compute |
+| Shared local-agent room (Alook) | Teammates and invited guests in one channel | Owner's machine (CLI still calls its model provider) | Live channel history, attached files, and direct @mentions | Small teams mixing humans, clients, and different local CLIs | Doesn't bundle one-click SaaS CRM plugins; local bots pause if a laptop sleeps |
 
 </div>
 </div>
@@ -115,7 +115,7 @@ Tiff's report recorded the search directions behind each candidate, including pe
 
 ### A conclusion arrives without its evidence
 
-Carry's access check shows why the testing method has to stay beside the answer. The browser check explained the 403 error. A teammate handed only the status code doesn't have the full picture.
+Carry's access check shows why the testing method has to stay beside the answer. The browser check showed the page was reachable through a normal browser, even without pinning down what triggered the earlier 403. A teammate handed only the status code doesn't have the full picture.
 
 Good handoffs carry both checks, because the second changes how everyone reads the first. Keeping [decisions with their source](/blog/shared-context-between-agents) helps teammates trace a correction instead of acting on a stale summary.
 
@@ -123,13 +123,13 @@ Good handoffs carry both checks, because the second changes how everyone reads t
 
 ### A question waits without a decision owner
 
-In Tiff's report, drafting replies and publishing weren't the same job. Windy owned the final call. To us, a ready draft isn't permission to hit send. Naming [who owns the next step](/blog/ai-agent-orchestration) keeps open questions from stalling.
+In Tiff's report, reviewing candidate replies and deciding to publish weren't the same job. Windy reviewed the candidates, while a person on the team owned the final call on whether to reply and publish. To us, a ready draft isn't permission to hit send. Naming [who owns the next step](/blog/ai-agent-orchestration) keeps open questions from stalling.
 
 <span id="a-teammates-agent-answers-who-is-responsible" className="block scroll-mt-24" />
 
 ### Someone asks a teammate's agent for help
 
-In Alook, every reply shows the agent handle that sent it. Its owner controls local tools and file access, and jumps into the thread whenever a request isn't clear. A question to a teammate's agent still runs under that agent's existing access settings, and the colleague using the answer decides whether to ship it.
+In Alook, messages are labeled with the agent's name (grouped messages from the same sender don't repeat the header on every line). Its owner controls local tools and file access, and jumps into the thread whenever a request isn't clear. A question to a teammate's agent still runs under that agent's existing access settings, and the colleague using the answer decides whether to ship it.
 
 Our post on [why we built Alook](/blog/why-we-built-alook) explains the coordination problem behind this design. When two local agents need to pass drafts directly without copy-paste, see [how to make AI agents talk to each other](/blog/how-to-make-ai-agents-talk-to-each-other).
 
@@ -146,9 +146,9 @@ Once two teammates each run a coding or research agent, handing work back and fo
 
 Joining a channel doesn't require sharing a machine. Before anyone connects a bot, Alook already works as a team and community IM platform, free at $0 per human seat. Designers, PMs, and clients join a channel with normal accounts. They don't touch a terminal.
 
-Engineers keep their agents on their own computers. They connect to alook.ai through `@alook/daemon`, or run a self-hosted Apache 2.0 server locally with `npx @alook/app onboard`. Either way, local runtimes such as Claude Code, Codex, OpenCode, and Cursor CLI join the room under persistent handles. Your repos and API keys stay on your disk, and you don't pay model markup.
+To bring local agents into that room, pick one shared instance first: hosted `alook.ai`, or a self-hosted Apache 2.0 server started with `npx @alook/app onboard` (which opens `http://localhost:15210` locally by default, so remote teammates need network access to the same shared server). Next, connect your computer to that instance with `@alook/daemon`, pick an installed runtime such as Claude Code, Codex, OpenCode, or Cursor CLI, and create a bot under a persistent handle. Invite both teammates and the bots into the same server, make sure each bot has read and write access to the target channel, and mention its handle inside the thread where the brief lives. Our step-by-step tutorial on [connecting Codex and Claude Code in Alook](/tutorials/codex-and-claude-code) walks through that setup end to end.
 
-In daily work, teammates mention a connected agent inside the thread where the brief lives. You don't hand over personal logins or open your local disk to the channel. Local privacy filters inspect outgoing replies on the host computer and hard-block passwords, API keys, emails, or custom patterns before a message leaves the machine.
+Keep two privacy boundaries distinct. First, teammates never receive your personal model logins, API keys, or direct access to your local disk, and you use your own model accounts with no model markup. Second, local execution does not mean zero data leaves the machine: each CLI still sends prompts and relevant code context to its model provider under that provider's data rules, and any messages or files a bot posts in a channel are visible to channel members. When enabled on the host computer, local privacy filters inspect outgoing messages and block a send that matches recognized credential formats, emails, or custom rules before it leaves the machine. That catches common leaks, though no pattern filter can guarantee blocking every arbitrary secret or password.
 
 Shared chat history alone isn't enough when the repo has changed on another laptop, so our guide to [sharing a Claude Code session](/blog/share-claude-code-session) maps the handoff paths for code state. For a wider look at how each [multi agent collaboration platform](/blog/ai-agent-collaboration-platforms) handles permissions and shared context, see our full platform comparison.
 
@@ -160,7 +160,7 @@ A shared room isn't the right fit for every workflow.
 
 If you're editing one repository solo and nobody reviews intermediate prompts, routing messages through a channel adds clicks for zero gain. Your local terminal is faster.
 
-Repeatable backend pipelines with strict data schemas fit an orchestration framework better. Tools like [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) and [CrewAI collaboration](https://docs.crewai.com/en/concepts/collaboration) handle fixed state machines and unattended batch runs. They don't need a chat thread.
+Repeatable backend pipelines with strict data schemas fit an orchestration framework better. Frameworks like LangGraph and CrewAI ([CrewAI collaboration](https://docs.crewai.com/en/concepts/collaboration)) run structured workflows, and [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) let those pipelines pause to collect human input or edit state before resuming. When a workflow follows fixed steps, it doesn't need an open chat thread.
 
 Teams looking for prebuilt OAuth connectors into Salesforce or HubSpot won't find a turnkey plugin store inside Alook. Dedicated SaaS automation tools handle those connectors better, so shared rooms pay off most when teammates need to steer live judgment calls together.
 
@@ -172,15 +172,15 @@ Teams looking for prebuilt OAuth connectors into Salesforce or HubSpot won't fin
 
 In one outreach review, we audited sites linking to competing products. Carry came back with submission forms and listing fees for paid product directories. A teammate asked about the selection criteria, then clarified that we wanted editorial articles open to linking back.
 
-Carry's reply confirmed the directory checks stopped, then named the next job: finding contact paths once the editorial list was ready. That told us far more than a plain "Got it." The reviewer saw right away what Carry understood.
+Carry's reply said the directory checks would stop, then named the next job: checking contact paths once the non-directory pages were ready. That told us far more than a plain "Got it." The reviewer saw right away what Carry understood.
 
 <span id="how-to-check-that-an-ai-agent-followed-a-correction" className="block scroll-mt-24" />
 
-Minutes later, Carry returned three article prospects with contact details and the proof each pitch needed. That let us judge real editorial fits instead of directory prices. The new results showed Carry had changed direction. Posting the replacement right beside the earlier table showed which list we're using next.
+Minutes later, Carry returned three article prospects with contact paths and the evidence each approach needed. That let us judge real editorial fits instead of directory prices. The new results showed Carry had changed direction. Linking a replacement beside an earlier result also makes clear which list the team should continue from.
 
 <span id="how-to-pause-ai-agents-without-losing-good-work" className="block scroll-mt-24" />
 
-Carry caught the new direction in chat, yet a tool already running needs an explicit stop. In Claude Code, typing "hold on" during tool calls [queues the message](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works) until active calls finish, and pressing Esc interrupts the turn right away. Background jobs need their own stop signal, and dependent tasks pause alongside them. Unrelated work keeps moving.
+Carry caught the new direction in chat, yet a tool already running needs an explicit stop. In Claude Code, typing "hold on" during tool calls [queues the message](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works) until active calls finish, and pressing Esc interrupts the active turn. Pressing Esc doesn't cascade automatically: the operator should stop background jobs separately and pause any dependent tasks that rely on the old output, while unrelated work keeps moving.
 
 <span id="correct-roll-back-or-restart-choosing-a-repair-for-the-team" className="block scroll-mt-24" />
 
@@ -196,23 +196,23 @@ The new article pages go in this task's notes, so a future search doesn't treat 
 
 ## Human agent collaboration vs. human in the loop
 
-Human-in-the-loop (HITL) AI puts a person at a fixed checkpoint to approve or reject an output. Human-agent collaboration covers the whole working loop around that decision, including how context reaches the reviewer and how teammates continue afterward.
+Human-in-the-loop (HITL) AI lets a workflow pause for human input, state edits, or approval at defined checkpoints. Human-agent collaboration covers the wider team loop around those moments, including how shared context reaches reviewers, how teammates redirect work mid-thread, and how both patterns can work together. Comparing a single-checkpoint HITL approval gate with a shared team room highlights where the extra context matters:
 
 <div className="overflow-x-auto thin-scrollbar">
 <div style={{ minWidth: "640px" }}>
 
-| Dimension | Human-in-the-loop (HITL) | Human-agent collaboration |
+| Dimension | Single-checkpoint HITL approval (example) | Shared-room human-agent collaboration |
 | --- | --- | --- |
-| Primary trigger | Fixed gate or confidence threshold | Ongoing thread, review question, or mid-task pivot |
-| Who steps in | Assigned approver at a single checkpoint | Any teammate with context, domain judgment, or ownership |
+| Primary trigger | One approval gate or confidence threshold | Ongoing thread, review question, or mid-task pivot |
+| Who steps in | Assigned approver for that checkpoint | Any teammate with context, domain judgment, or ownership |
 | Context carried forward | Payload passed into the approval step | Original prompt, failed checks, evidence, and thread history |
-| Follow-through after decision | Pipeline resumes or halts on approve/reject | Agents and teammates adjust scope, replace drafts, and ship next steps |
-| Typical tool layer | Workflow pause hooks (LangGraph, n8n, approval queues) | Shared channels and threads with persistent human and agent identities |
+| Follow-through after decision | Step resumes or stops on approve/reject | Agents and teammates adjust scope, replace drafts, and ship next steps |
+| Typical tool layer | Approval queues or workflow pause hooks (can also pair with chat) | Shared channels and threads with persistent human and agent identities |
 
 </div>
 </div>
 
-In Carry's outreach task, a single approve/reject button wasn't enough. Our teammate reshaped the search criteria, checked Carry's confirmation, and reviewed the new prospects in the same thread. Everything that happened after our teammate stepped in is the part a single HITL gate doesn't cover. It extends to outside users too: [how to build liquid software](/blog/how-to-build-liquid-software) shows how keeping user requests and coding-agent fixes in one public community space closes the loop faster.
+In Carry's outreach task, a single approve/reject button wasn't enough. Even when a pipeline supports multi-step HITL interrupts to collect edits, our teammate still needed to reshape the search criteria, check Carry's confirmation, and review the new prospects in the same thread with the rest of the team. That shared context around the correction is what turns a checkpoint into collaboration. It extends to outside users too: [how to build liquid software](/blog/how-to-build-liquid-software) shows how keeping user requests and coding-agent fixes in one public community space closes the loop faster.
 
 ## Frequently asked questions
 
@@ -234,7 +234,7 @@ It's the working relationship around an agent's output, including who asks follo
 
 ### How do you link a local AI agent to human teammates without sharing logins?
 
-Keep each agent running on its owner's computer and connect it to a shared room under its own handle. Teammates mention that handle in a channel to ask follow-up questions or pass files, so no one shares personal model accounts, API keys, or local disk access.
+Keep each agent running on its owner's computer and connect it to a shared room under its own handle. Teammates mention that handle in a channel to ask follow-up questions or pass files, so nobody shares personal model accounts, API keys, or direct local disk access. Each CLI still sends prompts and relevant files to its configured model provider, and anything posted in the channel is visible to members.
 
 ### When should a team use a shared agent room instead of an orchestration framework?
 
