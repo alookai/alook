@@ -11,7 +11,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import uuid
 
@@ -369,13 +368,13 @@ def _private_screenshot_dir():
     return shot_dir
 
 
-def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None, desktop=None, require_crop=False):
+def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None, desktop=None, require_crop=False, target_pid=None):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
-    valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
+    crop_rect = PRIMS.clamp_crop_bounds(bounds)
+    valid_crop = bool(crop_rect)
     if require_crop and not valid_crop:
         return {"path": "", "format": out_fmt, "error": "Target window has no valid screen bounds for cropped capture."}
-    crop_rect = bounds if valid_crop else None
-    pol = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect)
+    pol = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid)
     if pol:
         out = {"path": "", "format": out_fmt, "code": pol["code"], "error": pol["error"]}
         if pol.get("hint"):
@@ -388,7 +387,7 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=N
     ext = "jpg" if out_fmt == "jpeg" else "png"
     out_path = os.path.join(shot_dir, f"computer-driver-{uuid.uuid4().hex}.{ext}")
     if is_wayland():
-        candidates = PRIMS.wayland_screenshot_candidates(out_path, bounds, out_fmt, require_crop=require_crop)
+        candidates = PRIMS.wayland_screenshot_candidates(out_path, crop_rect, out_fmt, require_crop=require_crop)
         if not candidates:
             err_msg = "Wayland `grim` is required for cropped window screenshots." if require_crop else "Neither grim, spectacle, nor gnome-screenshot is installed for Wayland screenshots"
             return {"path": "", "format": out_fmt, "error": err_msg}
@@ -398,7 +397,7 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=N
         if imp and (valid_crop or not require_crop):
             cmd = [imp, "-window", "root"]
             if valid_crop:
-                cmd.extend(["-crop", f"{bounds['width']}x{bounds['height']}+{bounds['x']}+{bounds['y']}"])
+                cmd.extend(["-crop", f"{crop_rect['width']}x{crop_rect['height']}+{crop_rect['x']}+{crop_rect['y']}"])
             cmd.append(out_path)
             candidates.append((cmd, valid_crop, out_fmt))
         if not candidates:
@@ -427,7 +426,7 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=N
     if not succeeded:
         return {"path": "", "format": out_fmt, "error": last_err}
 
-    pol_after = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect)
+    pol_after = PRIMS.assert_no_blocked_window_overlaps_rect(_RT, desktop, crop_rect, target_pid=target_pid)
     if pol_after:
         try:
             os.unlink(out_path)
@@ -440,11 +439,11 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=N
 
     os.chmod(out_path, 0o600)
     info = {"path": out_path, "format": actual_fmt}
-    if used_crop and bounds:
-        info.update({"width": bounds["width"], "height": bounds["height"]})
+    if used_crop and crop_rect:
+        info.update({"width": crop_rect["width"], "height": crop_rect["height"]})
     pw, ph, eff_scale, annotated, note = PRIMS.postprocess_screenshot(
         out_path, actual_fmt, max_edge=max_edge, scale=scale,
-        boxes=som_boxes, win_bounds=bounds if used_crop else None,
+        boxes=som_boxes, win_bounds=crop_rect if used_crop else None,
     )
     if pw is not None and ph is not None:
         info.update({"width": pw, "height": ph})
@@ -506,7 +505,7 @@ def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None, som_bo
         walk_tree(child, depth + 1, max_nodes, nodes, lines, state, deadline, som_boxes)
 
 
-def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png", annotate=False, desktop=None):
+def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, no_shot=False, fmt="png", annotate=False, desktop=None, fail_on_shot_policy=True):
     global SNAPSHOT_SEQ
     nodes, lines, state = [], [], {"truncated": False}
     som_boxes = [] if (not no_shot and annotate) else None
@@ -520,9 +519,12 @@ def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, n
     if state["truncated"]:
         snap["truncated"] = True
     if not no_shot:
-        shot = capture_screenshot(win.get("bounds"), fmt, som_boxes=som_boxes, desktop=desktop, require_crop=True)
+        shot = capture_screenshot(win.get("bounds"), fmt, som_boxes=som_boxes, desktop=desktop, require_crop=True, target_pid=win["appPid"])
         if shot.get("code") in ("app_blocked", "security_prompt_blocked"):
-            raise _PolicyBlockedError(shot["code"], shot["error"], shot.get("hint"))
+            if fail_on_shot_policy:
+                raise _PolicyBlockedError(shot["code"], shot["error"], shot.get("hint"))
+            snap["screenshot"] = shot
+            return snap
         shot["captureId"] = snap_id
         snap["screenshot"] = shot
     return snap
@@ -546,33 +548,9 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
     xdotool = shutil.which("xdotool")
     if not xdotool:
         return None, fail("helper_unavailable", "xdotool is required for X11 synthetic input.", "Install xdotool.")
-    bounds = win_meta.get("bounds")
-    pre_coords = []
-    if kind in ("click", "scroll"):
-        if params.get("x") is not None and params.get("y") is not None:
-            pre_coords.append((int(params["x"]), int(params["y"]), f"{kind} coordinate"))
-        elif bounds and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
-            pre_coords.append((int(bounds["x"] + bounds["width"] / 2), int(bounds["y"] + bounds["height"] / 2), f"{kind} coordinate"))
-        else:
-            return None, fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.")
-    elif kind == "hover":
-        hx, ex = PRIMS.require_int(params, "x")
-        hy, ey = PRIMS.require_int(params, "y")
-        if ex or ey:
-            return None, fail("invalid_argument", ex or ey)
-        pre_coords.append((hx, hy, "Hover coordinate"))
-    elif kind == "drag":
-        fx, e1 = PRIMS.require_int(params, "fromX")
-        fy, e2 = PRIMS.require_int(params, "fromY")
-        tx, e3 = PRIMS.require_int(params, "toX")
-        ty, e4 = PRIMS.require_int(params, "toY")
-        if e1 or e2 or e3 or e4:
-            return None, fail("invalid_argument", e1 or e2 or e3 or e4)
-        pre_coords.extend([(fx, fy, "Drag start coordinate"), (tx, ty, "Drag end coordinate")])
-    for px, py, lbl in pre_coords:
-        b_err = PRIMS.assert_x11_bounds_contained(_RT, win_meta, px, py, label=lbl)
-        if b_err:
-            return None, b_err
+    _, arg_err = PRIMS.parse_x11_pointer_coords(_RT, kind, params, win_meta, require_bounds=False)
+    if arg_err:
+        return None, arg_err
     saved = {}
     loc = subprocess.run([xdotool, "getmouselocation", "--shell"], capture_output=True, text=True, timeout=5, check=False)
     for line in loc.stdout.splitlines() if loc.returncode == 0 else []:
@@ -586,9 +564,17 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             prev_active_wid = aw.stdout.strip().splitlines()[0].strip()
     moved_cursor = False
     activated_target = False
+
+    def check_point(px, py, lbl):
+        nonlocal moved_cursor
+        hit_err, probed = PRIMS.assert_x11_pointer_target_allowed(_RT, desktop, xdotool, pid, win_meta, px, py, label=lbl, probe_cursor=True)
+        if probed:
+            moved_cursor = True
+        return hit_err, probed
+
     try:
         if not already_focused:
-            wid = PRIMS.find_x11_window_id(xdotool, pid, win_meta.get("title") or "")
+            wid = PRIMS.find_x11_window_id(xdotool, pid, win_meta.get("title") or "", include_hidden=bool(win_meta.get("minimized")))
             if not wid:
                 return None, fail("window_not_focused", f"Could not locate visible X11 window for pid {pid} to focus.")
             act_res = subprocess.run([xdotool, "windowactivate", "--sync", wid], capture_output=True, text=True, timeout=5, check=False)
@@ -598,6 +584,14 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             sec_err = assert_no_security_foreground(desktop)
             if sec_err:
                 return None, sec_err
+            win_meta = PRIMS.refresh_x11_win_meta(_RT, desktop, xdotool, pid, wid, win_meta)
+        pre_coords, coord_err = PRIMS.parse_x11_pointer_coords(_RT, kind, params, win_meta, require_bounds=True)
+        if coord_err:
+            return None, coord_err
+        if pre_coords:
+            bounds_err = PRIMS.assert_x11_coords_in_target_or_popup(_RT, desktop, xdotool, pid, win_meta, pre_coords)
+            if bounds_err:
+                return None, bounds_err
         if kind in ("click", "scroll"):
             if kind == "click":
                 btn = {"left": "1", "middle": "2", "right": "3"}.get(str(params.get("button", "left")).lower(), "1")
@@ -606,9 +600,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
                 btn = {"up": "4", "down": "5", "left": "6", "right": "7"}.get(str(params.get("direction") or "down"), "5")
                 repeat = max(1, int(params.get("amount") or 3))
             cx, cy, lbl = pre_coords[0]
-            hit_err, probed = PRIMS.assert_x11_pointer_target_allowed(_RT, desktop, xdotool, pid, win_meta, cx, cy, label=lbl, probe_cursor=True)
-            if probed:
-                moved_cursor = True
+            hit_err, _ = check_point(cx, cy, lbl)
             if hit_err:
                 return None, hit_err
             moved_cursor = True
@@ -627,9 +619,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
                 if not focused_el:
                     if params.get("x") is not None and params.get("y") is not None:
                         cx, cy = int(params["x"]), int(params["y"])
-                        hit_err, probed = PRIMS.assert_x11_pointer_target_allowed(_RT, desktop, xdotool, pid, win_meta, cx, cy, label="Element focus coordinate", probe_cursor=True)
-                        if probed:
-                            moved_cursor = True
+                        hit_err, _ = check_point(cx, cy, "Element focus coordinate")
                         if hit_err:
                             return None, hit_err
                         moved_cursor = True
@@ -640,9 +630,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
         if kind == "hover":
             cx, cy, lbl = pre_coords[0]
-            hit_err, probed = PRIMS.assert_x11_pointer_target_allowed(_RT, desktop, xdotool, pid, win_meta, cx, cy, label=lbl, probe_cursor=True)
-            if probed:
-                moved_cursor = True
+            hit_err, probed = check_point(cx, cy, lbl)
             if hit_err:
                 return None, hit_err
             if not probed:
@@ -660,9 +648,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             btn = "3" if str(params.get("button", "left")).lower() == "right" else "1"
             (fx, fy, flbl), (tx, ty, tlbl) = pre_coords[0], pre_coords[1]
             for px, py, lbl in ((fx, fy, flbl), (tx, ty, tlbl)):
-                hit_err, probed = PRIMS.assert_x11_pointer_target_allowed(_RT, desktop, xdotool, pid, win_meta, px, py, label=lbl, probe_cursor=True)
-                if probed:
-                    moved_cursor = True
+                hit_err, _ = check_point(px, py, lbl)
                 if hit_err:
                     return None, hit_err
             steps = max(2, min(30, int(params.get("steps") or 10)))
@@ -730,7 +716,7 @@ def handle_action(kind, params):
         meta, err = run_x11_synthetic(desktop, "drag", synth_params, pid, win_meta)
         if err:
             return err
-        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop)
+        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop, fail_on_shot_policy=False)
         return ok({"action": kind, "verified": False, "snapshot": snap, **meta})
 
     if el_idx is not None:
@@ -803,14 +789,14 @@ def handle_action(kind, params):
             if kind in ("click", "scroll", "hover") and (synth_params.get("x") is None or synth_params.get("y") is None):
                 return fail("element_not_clickable", f"Element {el_idx} has no valid screen bounds.")
             if kind == "hover":
-                meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop))
+                meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop, fail_on_shot_policy=False))
             else:
                 meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
             if err:
                 return err
     else:
         if kind == "hover":
-            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop))
+            meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta, after_hover=lambda: build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop, fail_on_shot_policy=False))
         else:
             meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
         if err:
@@ -818,7 +804,7 @@ def handle_action(kind, params):
 
     snap = meta.pop("_snapshot", None) if isinstance(meta, dict) else None
     if snap is None:
-        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop)
+        snap = build_snapshot(app, win, win_index, DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop, fail_on_shot_policy=False)
     return ok({"action": kind, "verified": meta["effect"] == "confirmed", "snapshot": snap, **meta})
 
 
@@ -836,7 +822,7 @@ def _dispatch_inner(req):
         a11y_ok = err is None and desktop is not None
         a11y_hint = (err.get("hint") or err.get("error")) if err else None
         shot_ok = PRIMS.has_wayland_screenshot_tool() if is_wayland() else bool(shutil.which("import"))
-        shot_hint = None if shot_ok else ("Install `grim`, `spectacle`, or `gnome-screenshot` for Wayland screenshots." if is_wayland() else "Install ImageMagick `import` for X11 screenshots.")
+        shot_hint = None if shot_ok else ("Install `grim` for cropped Wayland window screenshots." if is_wayland() else "Install ImageMagick `import` for X11 screenshots.")
         return ok([
             {"id": "accessibility", "granted": a11y_ok, "status": "granted" if a11y_ok else "denied", **({"hint": a11y_hint} if a11y_hint else {})},
             {"id": "screenshots", "granted": shot_ok, "status": "granted" if shot_ok else "denied", **({"hint": shot_hint} if shot_hint else {})},
@@ -855,17 +841,7 @@ def _dispatch_inner(req):
                 apps.append(app_info(app))
         return ok(apps)
     if op == "launchApp":
-        app_name = (params.get("app") or "").strip()
-        pol = check_app_policy(app_name)
-        if pol:
-            return pol
-        exe = shutil.which(app_name)
-        if not exe and not os.path.exists(app_name):
-            return fail("app_not_found", f"Executable not found: {app_name}")
-        proc = subprocess.Popen([exe or app_name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        threading.Thread(target=proc.wait, daemon=True).start()
-        time.sleep(0.2)
-        return ok({"id": f"{os.path.basename(app_name).lower()}:{proc.pid}", "name": os.path.basename(app_name), "pid": proc.pid, "active": bool(params.get("activate", True))})
+        return PRIMS.launch_app_safely(_RT, params)
     if op == "listWindows":
         _, app, _, _, err = resolve_target(params, need_window=False)
         if err:

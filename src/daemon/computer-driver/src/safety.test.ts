@@ -4,10 +4,8 @@ import {
   assertAppAllowed,
   assertKeyComboAllowed,
   assertNotSecurityPrompt,
-  assertPointInsideBounds,
   isBlockedApp,
   isBlockedSystemShortcut,
-  isPointInsideBounds,
   isSecurityPromptApp,
   maskSensitiveValue,
   normalizeKeyCombo,
@@ -188,41 +186,6 @@ describe("safety guards", () => {
       expect(maskSensitiveValue(true, undefined)).toBe(REDACTED_VALUE);
       expect(maskSensitiveValue(false, "public")).toBe("public");
       expect(maskSensitiveValue(false, undefined)).toBeUndefined();
-    });
-  });
-
-  describe("window bounds containment", () => {
-    const bounds = { x: 100, y: 200, width: 400, height: 300 };
-
-    it("accepts coordinates strictly inside [x, x+width) x [y, y+height)", () => {
-      expect(isPointInsideBounds(100, 200, bounds)).toBe(true);
-      expect(isPointInsideBounds(499, 499, bounds)).toBe(true);
-      expect(isPointInsideBounds(250, 350, bounds)).toBe(true);
-      expect(() => assertPointInsideBounds(250, 350, bounds)).not.toThrow();
-    });
-
-    it("rejects out-of-bounds, exclusive-edge, non-finite, and zero-area bounds", () => {
-      for (const [x, y] of [
-        [99, 200],
-        [100, 199],
-        [500, 350],
-        [250, 500],
-        [Number.NaN, 250],
-        [250, Number.POSITIVE_INFINITY],
-      ] as const) {
-        expect(isPointInsideBounds(x, y, bounds)).toBe(false);
-        expect(() => assertPointInsideBounds(x, y, bounds, "Click coordinate")).toThrow(ComputerError);
-        try {
-          assertPointInsideBounds(x, y, bounds, "Click coordinate");
-        } catch (err) {
-          expect(err).toMatchObject({
-            code: "invalid_argument",
-            details: { reason: "coordinate_out_of_bounds", x, y, bounds },
-          });
-        }
-      }
-      expect(isPointInsideBounds(100, 200, { x: 100, y: 200, width: 0, height: 300 })).toBe(false);
-      expect(isPointInsideBounds(100, 200, { x: 100, y: 200, width: 400, height: -5 })).toBe(false);
     });
   });
 });

@@ -4,8 +4,11 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
+import threading
 import time
+import unicodedata
 import uuid
 
 SOM_INTERACTIVE_ROLES = frozenset({
@@ -60,11 +63,24 @@ def rects_intersect(a, b):
 
 
 def has_wayland_screenshot_tool():
-    return bool(shutil.which("grim") or shutil.which("spectacle") or shutil.which("gnome-screenshot"))
+    return bool(shutil.which("grim"))
+
+
+def clamp_crop_bounds(bounds):
+    if not bounds:
+        return None
+    x, y = int(bounds.get("x", 0)), int(bounds.get("y", 0))
+    w, h = int(bounds.get("width", 0)), int(bounds.get("height", 0))
+    if w <= 0 or h <= 0:
+        return None
+    cx, cy = max(0, x), max(0, y)
+    cw, ch = (x + w) - cx, (y + h) - cy
+    return {"x": cx, "y": cy, "width": cw, "height": ch} if (cw > 0 and ch > 0) else None
 
 
 def wayland_screenshot_candidates(out_path, bounds=None, fmt="png", require_crop=False):
-    valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
+    crop = clamp_crop_bounds(bounds)
+    valid_crop = bool(crop)
     candidates = []
     grim = shutil.which("grim")
     if grim and (valid_crop or not require_crop):
@@ -72,7 +88,7 @@ def wayland_screenshot_candidates(out_path, bounds=None, fmt="png", require_crop
         if fmt == "jpeg":
             cmd.extend(["-t", "jpeg"])
         if valid_crop:
-            cmd.extend(["-g", f"{bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}"])
+            cmd.extend(["-g", f"{crop['x']},{crop['y']} {crop['width']}x{crop['height']}"])
         cmd.append(out_path)
         candidates.append((cmd, valid_crop, fmt))
     if not require_crop:
@@ -150,7 +166,7 @@ def annotate_screenshot_file(out_path, boxes, win_bounds):
     return annotated, note
 
 
-def assert_active_app_policy(rt, desktop, block_all_visible=False):
+def assert_active_app_policy(rt, desktop):
     if desktop is None:
         return None
     for _, app in rt.safe_children(desktop):
@@ -160,24 +176,23 @@ def assert_active_app_policy(rt, desktop, block_all_visible=False):
             continue
         if not name:
             continue
-        wins = list(rt.safe_children(app))
-        active = any(rt.has_state(w, rt.Atspi.StateType.ACTIVE) for _, w in wins)
-        visible = block_all_visible and any(not rt.has_state(w, rt.Atspi.StateType.ICONIFIED) for _, w in wins)
-        if active or visible:
+        if any(rt.has_state(w, rt.Atspi.StateType.ACTIVE) for _, w in rt.safe_children(app)):
             pol = rt.check_app_policy(name)
             if pol:
                 return pol
     return None
 
 
-def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None):
-    if desktop is None:
-        desktop, _ = rt.get_desktop()
-    if desktop is None:
-        return rt.fail("accessibility_error", "AT-SPI desktop unavailable; refusing capture without blocked-app verification.")
-    sec_err = rt.assert_no_security_foreground(desktop)
-    if sec_err:
-        return sec_err
+def _is_atspi_win_showing(rt, win):
+    if rt.has_state(win, rt.Atspi.StateType.ICONIFIED):
+        return False
+    showing = getattr(getattr(rt.Atspi, "StateType", None), "SHOWING", None)
+    if showing is not None and not rt.has_state(win, showing):
+        return False
+    return True
+
+
+def _iter_visible_blocked_windows(rt, desktop):
     for _, app in rt.safe_children(desktop):
         try:
             name = (app.get_name() or "").strip()
@@ -188,19 +203,82 @@ def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None):
         pol = rt.check_app_policy(name)
         if not pol:
             continue
+        app_pid = rt.safe_pid(app)
         for _, win in rt.safe_children(app):
-            if rt.has_state(win, rt.Atspi.StateType.ICONIFIED):
+            if not _is_atspi_win_showing(rt, win):
                 continue
-            if crop_rect is None:
+            yield pol, app_pid, win, rt.node_bounds(win)
+
+
+def _query_x11_current_desktop(rt, xprop):
+    res = rt.subprocess.run([xprop, "-root", "_NET_CURRENT_DESKTOP"], capture_output=True, text=True, timeout=5, check=False)
+    if res.returncode != 0:
+        return None
+    m = re.search(r"_NET_CURRENT_DESKTOP\([^)]*\)\s*=\s*(-?\d+)", res.stdout or "")
+    return int(m.group(1)) if m else None
+
+
+def _x11_prop_on_current_desktop(prop_text, current_desktop):
+    if current_desktop is None:
+        return True
+    m = re.search(r"_NET_WM_DESKTOP\([^)]*\)\s*=\s*(-?\d+|0x[0-9a-fA-F]+)", prop_text)
+    if not m:
+        return True
+    return int(m.group(1), 0) in (current_desktop, 0xFFFFFFFF, -1)
+
+
+def _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
+    if not target_pid or not blocked_pid or rt.is_wayland():
+        return False
+    xprop = rt.shutil.which("xprop")
+    if not xprop:
+        return False
+    stack = rt.subprocess.run([xprop, "-root", "_NET_CLIENT_LIST_STACKING"], capture_output=True, text=True, timeout=5, check=False)
+    if stack.returncode != 0:
+        return False
+    wids = re.findall(r"0x[0-9a-fA-F]+", stack.stdout or "")
+    if not wids:
+        return False
+    cur_desk = _query_x11_current_desktop(rt, xprop)
+    target_rank, blocked_rank = None, None
+    for rank, wid_hex in enumerate(wids):
+        props = rt.subprocess.run(
+            [xprop, "-id", wid_hex, "_NET_WM_STATE", "_NET_WM_DESKTOP", "_NET_WM_PID"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        prop_text = props.stdout or "" if props.returncode == 0 else ""
+        if "_NET_WM_STATE_HIDDEN" in prop_text or not _x11_prop_on_current_desktop(prop_text, cur_desk):
+            continue
+        pid_m = re.search(r"_NET_WM_PID\([^)]*\)\s*=\s*(\d+)", prop_text)
+        if not pid_m:
+            continue
+        wpid = int(pid_m.group(1))
+        if wpid == target_pid:
+            target_rank = rank
+        elif wpid == blocked_pid:
+            blocked_rank = rank
+    return target_rank is not None and blocked_rank is not None and blocked_rank < target_rank
+
+
+def assert_no_blocked_window_overlaps_rect(rt, desktop, crop_rect=None, target_pid=None):
+    if desktop is None:
+        desktop, _ = rt.get_desktop()
+    if desktop is None:
+        return rt.fail("accessibility_error", "AT-SPI desktop unavailable; refusing capture without blocked-app verification.")
+    sec_err = rt.assert_no_security_foreground(desktop)
+    if sec_err:
+        return sec_err
+    for pol, blocked_pid, win, wb in _iter_visible_blocked_windows(rt, desktop):
+        if crop_rect is None:
+            if wb is not None or rt.has_state(win, rt.Atspi.StateType.ACTIVE):
                 return pol
-            wb = rt.node_bounds(win)
-            if wb is None or rects_intersect(crop_rect, wb):
-                return pol
+            continue
+        if wb is None or not rects_intersect(crop_rect, wb):
+            continue
+        if _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
+            continue
+        return pol
     return None
-
-
-def assert_screen_capture_allowed(rt):
-    return assert_no_blocked_window_overlaps_rect(rt, None, crop_rect=None)
 
 
 def _read_proc_comm(pid):
@@ -209,6 +287,15 @@ def _read_proc_comm(pid):
     try:
         with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="ignore") as f:
             return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _read_proc_exe(pid):
+    if not pid or pid <= 0:
+        return ""
+    try:
+        return os.path.realpath(f"/proc/{pid}/exe")
     except OSError:
         return ""
 
@@ -234,77 +321,109 @@ def _parse_shell_kv(stdout):
     return out
 
 
+def _extract_wm_classes(prop_text):
+    out = []
+    for line in (prop_text or "").splitlines():
+        if line.startswith("WM_CLASS"):
+            out.extend(re.findall(r'"([^"]+)"', line))
+    return out
+
+
+def _check_identity_policy(rt, desktop, win_pid, wm_classes=()):
+    exe_path = _read_proc_exe(win_pid)
+    candidates = (
+        *wm_classes,
+        _read_proc_comm(win_pid),
+        exe_path,
+        os.path.basename(exe_path) if exe_path else "",
+        _atspi_app_name_for_pid(rt, desktop, win_pid),
+    )
+    for cand in candidates:
+        if cand:
+            pol = rt.check_app_policy(cand)
+            if pol:
+                return pol
+    return None
+
+
 def _check_window_owner(rt, desktop, xdotool, wid_str, target_pid, cx, cy, label):
     if not wid_str or wid_str == "0":
         return rt.fail("window_not_focused", f"{label} ({cx}, {cy}) did not resolve to any X11 window.")
     pid_res = rt.subprocess.run([xdotool, "getwindowpid", wid_str], capture_output=True, text=True, timeout=5, check=False)
     pid_lines = (pid_res.stdout or "").strip().splitlines() if pid_res.returncode == 0 else []
     win_pid = int(pid_lines[0]) if (pid_lines and pid_lines[0].isdigit()) else None
-    name_res = rt.subprocess.run([xdotool, "getwindowname", wid_str], capture_output=True, text=True, timeout=5, check=False)
-    win_name = (name_res.stdout or "").strip() if name_res.returncode == 0 else ""
-    for candidate in (win_name, _read_proc_comm(win_pid), _atspi_app_name_for_pid(rt, desktop, win_pid)):
-        if candidate:
-            pol = rt.check_app_policy(candidate)
-            if pol:
-                return pol
+    wm_classes = []
+    xprop = rt.shutil.which("xprop")
+    if xprop:
+        cls_res = rt.subprocess.run([xprop, "-id", wid_str, "WM_CLASS"], capture_output=True, text=True, timeout=5, check=False)
+        if cls_res.returncode == 0:
+            wm_classes = _extract_wm_classes(cls_res.stdout)
+    if not wm_classes:
+        cls_res = rt.subprocess.run([xdotool, "getwindowclassname", wid_str], capture_output=True, text=True, timeout=5, check=False)
+        if cls_res.returncode == 0 and (cls_res.stdout or "").strip():
+            wm_classes = [cls_res.stdout.strip().splitlines()[0].strip()]
+    pol = _check_identity_policy(rt, desktop, win_pid, wm_classes)
+    if pol:
+        return pol
     if win_pid is None or win_pid != target_pid:
+        owner_label = (wm_classes[0] if wm_classes else "") or _read_proc_comm(win_pid) or str(win_pid or "unknown")
         return rt.fail(
             "window_not_focused",
-            f"{label} ({cx}, {cy}) is occluded by foreign window \"{win_name or win_pid or 'unknown'}\".",
+            f'{label} ({cx}, {cy}) is occluded by foreign window "{owner_label}".',
             "Bring the target window to the front and ensure no other window covers the target point.",
         )
     return None
 
 
-def assert_x11_bounds_contained(rt, win_meta, cx, cy, label="Coordinate"):
-    bounds = win_meta.get("bounds")
-    if not bounds or bounds.get("width", 0) <= 0 or bounds.get("height", 0) <= 0:
-        return rt.fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.")
-    if not is_point_inside_bounds(cx, cy, bounds):
-        return rt.fail(
-            "invalid_argument",
-            f"{label} ({cx}, {cy}) is outside target window bounds ({bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}).",
-            "Re-observe the window and choose coordinates strictly inside the target window.",
-        )
-    return None
+def _oob_error(rt, bounds, cx, cy, label):
+    return rt.fail(
+        "invalid_argument",
+        f"{label} ({cx}, {cy}) is outside target window bounds ({bounds['x']},{bounds['y']} {bounds['width']}x{bounds['height']}).",
+        "Re-observe the window and choose coordinates strictly inside the target window.",
+    )
 
 
-def assert_x11_point_not_occluded_by_blocked_atspi(rt, desktop, cx, cy):
-    if desktop is None:
-        return None
+def _has_same_pid_atspi_window_at(rt, desktop, target_pid, cx, cy):
+    if desktop is None or not target_pid:
+        return False
     for _, app in rt.safe_children(desktop):
-        try:
-            name = (app.get_name() or "").strip()
-        except Exception:
-            continue
-        if not name:
-            continue
-        pol = rt.check_app_policy(name)
-        if not pol:
+        if rt.safe_pid(app) != target_pid:
             continue
         for _, win in rt.safe_children(app):
-            if rt.has_state(win, rt.Atspi.StateType.ICONIFIED):
+            if not _is_atspi_win_showing(rt, win):
                 continue
             wb = rt.node_bounds(win)
             if wb is not None and is_point_inside_bounds(cx, cy, wb):
-                return pol
+                return True
+    return False
+
+
+def assert_x11_point_not_occluded_by_blocked_atspi(rt, desktop, cx, cy, target_pid=None):
+    if desktop is None:
+        return None
+    for pol, blocked_pid, _, wb in _iter_visible_blocked_windows(rt, desktop):
+        if wb is not None and is_point_inside_bounds(cx, cy, wb):
+            if _is_x11_pid_strictly_behind(rt, target_pid, blocked_pid):
+                continue
+            return pol
     return None
 
 
 def _hit_test_via_xprop_stacking(rt, desktop, xdotool, xprop, target_pid, cx, cy, label):
     stack = rt.subprocess.run([xprop, "-root", "_NET_CLIENT_LIST_STACKING"], capture_output=True, text=True, timeout=5, check=False)
     if stack.returncode != 0:
-        return None, False
+        return None, "unavailable"
     wids = re.findall(r"0x[0-9a-fA-F]+", stack.stdout or "")
     if not wids:
-        return None, False
+        return None, "unavailable"
+    cur_desk = _query_x11_current_desktop(rt, xprop)
     for wid_hex in reversed(wids):
         props = rt.subprocess.run(
-            [xprop, "-id", wid_hex, "_NET_WM_STATE", "_NET_WM_PID", "_NET_WM_NAME", "WM_NAME", "WM_CLASS"],
+            [xprop, "-id", wid_hex, "_NET_WM_STATE", "_NET_WM_DESKTOP", "_NET_WM_PID", "WM_CLASS"],
             capture_output=True, text=True, timeout=5, check=False,
         )
         prop_text = props.stdout or "" if props.returncode == 0 else ""
-        if "_NET_WM_STATE_HIDDEN" in prop_text:
+        if "_NET_WM_STATE_HIDDEN" in prop_text or not _x11_prop_on_current_desktop(prop_text, cur_desk):
             continue
         wid_dec = str(int(wid_hex, 16))
         geom_res = rt.subprocess.run([xdotool, "getwindowgeometry", "--shell", wid_dec], capture_output=True, text=True, timeout=5, check=False)
@@ -323,39 +442,53 @@ def _hit_test_via_xprop_stacking(rt, desktop, xdotool, xprop, target_pid, cx, cy
             pr = rt.subprocess.run([xdotool, "getwindowpid", wid_dec], capture_output=True, text=True, timeout=5, check=False)
             if pr.returncode == 0 and (pr.stdout or "").strip().isdigit():
                 win_pid = int(pr.stdout.strip())
-        names = re.findall(r'"([^"]+)"', prop_text)
-        for cand in (*names, _read_proc_comm(win_pid), _atspi_app_name_for_pid(rt, desktop, win_pid)):
-            if cand:
-                pol = rt.check_app_policy(cand)
-                if pol:
-                    return pol, True
+        wm_classes = _extract_wm_classes(prop_text)
+        pol = _check_identity_policy(rt, desktop, win_pid, wm_classes)
+        if pol:
+            return pol, "occluded"
         if win_pid == target_pid:
-            return None, True
-        owner_label = names[0] if names else str(win_pid or "unknown")
+            return None, "matched_target"
+        owner_label = (wm_classes[0] if wm_classes else "") or _read_proc_comm(win_pid) or str(win_pid or "unknown")
         return rt.fail(
             "window_not_focused",
-            f"{label} ({cx}, {cy}) is occluded by foreign window \"{owner_label}\".",
+            f'{label} ({cx}, {cy}) is occluded by foreign window "{owner_label}".',
             "Bring the target window to the front and ensure no other window covers the target point.",
-        ), True
-    return rt.fail("window_not_focused", f"Target window is not on-screen at {label.lower()} ({cx}, {cy})."), True
+        ), "occluded"
+    return rt.fail("window_not_focused", f"Target window is not on-screen at {label.lower()} ({cx}, {cy})."), "not_found"
 
 
 def assert_x11_pointer_target_allowed(rt, desktop, xdotool, target_pid, win_meta, cx, cy, label="Coordinate", probe_cursor=True):
     sec_err = rt.assert_no_security_foreground(desktop)
     if sec_err:
         return sec_err, False
-    bounds_err = assert_x11_bounds_contained(rt, win_meta, cx, cy, label=label)
-    if bounds_err:
-        return bounds_err, False
-    atspi_err = assert_x11_point_not_occluded_by_blocked_atspi(rt, desktop, cx, cy)
+    bounds = win_meta.get("bounds")
+    if not bounds or bounds.get("width", 0) <= 0 or bounds.get("height", 0) <= 0:
+        return rt.fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input."), False
+    atspi_err = assert_x11_point_not_occluded_by_blocked_atspi(rt, desktop, cx, cy, target_pid=target_pid)
     if atspi_err:
         return atspi_err, False
+    inside_bounds = is_point_inside_bounds(cx, cy, bounds)
     xprop = rt.shutil.which("xprop")
+    stack_status = "unavailable"
     if xprop:
-        err, handled = _hit_test_via_xprop_stacking(rt, desktop, xdotool, xprop, target_pid, cx, cy, label)
-        if handled:
-            return err, False
+        err, stack_status = _hit_test_via_xprop_stacking(rt, desktop, xdotool, xprop, target_pid, cx, cy, label)
+        if stack_status == "occluded":
+            if err and err.get("code") in ("app_blocked", "security_prompt_blocked"):
+                return err, False
+            if inside_bounds:
+                return err, False
+            if not _has_same_pid_atspi_window_at(rt, desktop, target_pid, cx, cy):
+                return _oob_error(rt, bounds, cx, cy, label), False
+        elif stack_status == "not_found":
+            if not inside_bounds and not _has_same_pid_atspi_window_at(rt, desktop, target_pid, cx, cy):
+                return _oob_error(rt, bounds, cx, cy, label), False
+            if inside_bounds and not probe_cursor:
+                return err, False
+    elif not inside_bounds and not _has_same_pid_atspi_window_at(rt, desktop, target_pid, cx, cy):
+        return _oob_error(rt, bounds, cx, cy, label), False
     if not probe_cursor:
+        if stack_status == "matched_target":
+            return None, False
         aw = rt.subprocess.run([xdotool, "getactivewindow"], capture_output=True, text=True, timeout=5, check=False)
         aw_id = (aw.stdout or "").strip().splitlines()[0].strip() if (aw.returncode == 0 and (aw.stdout or "").strip()) else ""
         return _check_window_owner(rt, desktop, xdotool, aw_id, target_pid, cx, cy, label), False
@@ -363,6 +496,132 @@ def assert_x11_pointer_target_allowed(rt, desktop, xdotool, target_pid, win_meta
     loc = rt.subprocess.run([xdotool, "getmouselocation", "--shell"], capture_output=True, text=True, timeout=5, check=False)
     kv = _parse_shell_kv(loc.stdout if loc.returncode == 0 else "")
     return _check_window_owner(rt, desktop, xdotool, kv.get("WINDOW", ""), target_pid, cx, cy, label), True
+
+
+def assert_x11_coords_in_target_or_popup(rt, desktop, xdotool, target_pid, win_meta, coords):
+    bounds = win_meta.get("bounds")
+    if not bounds or bounds.get("width", 0) <= 0 or bounds.get("height", 0) <= 0:
+        return rt.fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.")
+    xprop = rt.shutil.which("xprop")
+    for cx, cy, lbl in coords:
+        if is_point_inside_bounds(cx, cy, bounds) or _has_same_pid_atspi_window_at(rt, desktop, target_pid, cx, cy):
+            continue
+        if xprop:
+            err, status = _hit_test_via_xprop_stacking(rt, desktop, xdotool, xprop, target_pid, cx, cy, lbl)
+            if status == "matched_target":
+                continue
+            if err and err.get("code") in ("app_blocked", "security_prompt_blocked"):
+                return err
+        return _oob_error(rt, bounds, cx, cy, lbl)
+    return None
+
+
+def parse_x11_pointer_coords(rt, kind, params, win_meta, require_bounds=True):
+    coords = []
+    if kind in ("click", "scroll"):
+        if params.get("x") is not None and params.get("y") is not None:
+            coords.append((int(params["x"]), int(params["y"]), f"{kind} coordinate"))
+        elif require_bounds:
+            bounds = win_meta.get("bounds")
+            if not bounds or bounds.get("width", 0) <= 0 or bounds.get("height", 0) <= 0:
+                return None, rt.fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.")
+            coords.append((int(bounds["x"] + bounds["width"] / 2), int(bounds["y"] + bounds["height"] / 2), f"{kind} coordinate"))
+    elif kind == "hover":
+        hx, ex = require_int(params, "x")
+        hy, ey = require_int(params, "y")
+        if ex or ey:
+            return None, rt.fail("invalid_argument", ex or ey)
+        coords.append((hx, hy, "Hover coordinate"))
+    elif kind == "drag":
+        fx, e1 = require_int(params, "fromX")
+        fy, e2 = require_int(params, "fromY")
+        tx, e3 = require_int(params, "toX")
+        ty, e4 = require_int(params, "toY")
+        if e1 or e2 or e3 or e4:
+            return None, rt.fail("invalid_argument", e1 or e2 or e3 or e4)
+        coords.extend([(fx, fy, "Drag start coordinate"), (tx, ty, "Drag end coordinate")])
+    return coords, None
+
+
+def refresh_x11_win_meta(rt, desktop, xdotool, pid, wid, win_meta):
+    refreshed = dict(win_meta)
+    if desktop is not None:
+        for _, app in rt.safe_children(desktop):
+            if rt.safe_pid(app) != pid:
+                continue
+            w, widx, err = rt.select_window(app, window_id=win_meta.get("id"), window_index=win_meta.get("index"))
+            if not err and w is not None:
+                refreshed = rt.window_info(w, widx, pid)
+                break
+    if not refreshed.get("bounds") and wid:
+        geom = rt.subprocess.run([xdotool, "getwindowgeometry", "--shell", str(wid)], capture_output=True, text=True, timeout=5, check=False)
+        if geom.returncode == 0:
+            kv = _parse_shell_kv(geom.stdout)
+            try:
+                bw, bh = int(kv["WIDTH"]), int(kv["HEIGHT"])
+                if bw > 0 and bh > 0:
+                    refreshed["bounds"] = {"x": int(kv["X"]), "y": int(kv["Y"]), "width": bw, "height": bh}
+            except (KeyError, ValueError):
+                pass
+    return refreshed
+
+
+def launch_app_safely(rt, params):
+    raw = params.get("app")
+    if not isinstance(raw, str):
+        return rt.fail("invalid_argument", '"app" must be a string.')
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in raw):
+        return rt.fail("invalid_argument", "Application target must not contain control or format characters.")
+    app_name = raw.strip()
+    if not app_name:
+        return rt.fail("invalid_argument", '"app" is required.')
+    if ".." in app_name or "\\" in app_name or ("/" in app_name and not os.path.isabs(app_name)):
+        return rt.fail("invalid_argument", f"Application target must not contain relative or traversal paths: {app_name}")
+    pol = rt.check_app_policy(app_name)
+    if pol:
+        return pol
+    candidate = app_name if os.path.isabs(app_name) else rt.shutil.which(app_name)
+    if not candidate or not os.path.exists(candidate):
+        return rt.fail("app_not_found", f"Executable not found: {app_name}")
+    canonical = os.path.realpath(candidate)
+    try:
+        st = os.stat(canonical)
+    except OSError:
+        return rt.fail("app_not_found", f"Executable not found: {app_name}")
+    if not stat.S_ISREG(st.st_mode) or not os.access(canonical, os.X_OK):
+        return rt.fail("permission_denied", f"Resolved target is not an executable regular file: {canonical}")
+    for ident in (app_name, candidate, os.path.basename(candidate), canonical, os.path.basename(canonical)):
+        if ident:
+            pol = rt.check_app_policy(ident)
+            if pol:
+                return pol
+    proc = rt.subprocess.Popen(
+        [canonical],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    threading.Thread(target=proc.wait, daemon=True).start()
+    rt.time.sleep(0.2)
+    comm = _read_proc_comm(proc.pid)
+    exe_path = _read_proc_exe(proc.pid)
+    for ident in (comm, exe_path, os.path.basename(exe_path) if exe_path else ""):
+        if ident:
+            pol = rt.check_app_policy(ident)
+            if pol:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return pol
+    resolved_name = comm or (os.path.basename(exe_path) if exe_path else "") or os.path.basename(canonical)
+    return rt.ok({
+        "id": f"{resolved_name.lower()}:{proc.pid}",
+        "name": resolved_name,
+        "pid": proc.pid,
+        "active": bool(params.get("activate", True)),
+    })
 
 
 def find_x11_window_id(xdotool, pid, title, include_hidden=False):
@@ -521,14 +780,16 @@ def handle_window_action(rt, desktop, app, win, win_index, pid, win_meta, params
     except Exception as exc:
         return rt.fail("accessibility_error", f"X11 windowAction {act} failed: {exc}")
     no_shot = bool(params.get("noScreenshot") or params.get("textOnly") or act == "minimize")
-    snap = rt.build_snapshot(app, win, win_index, rt.DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop)
+    snap = rt.build_snapshot(app, win, win_index, rt.DEFAULT_MAX_NODES, no_shot, "png", desktop=desktop, fail_on_shot_policy=False)
     return rt.ok({"action": "windowAction", "effect": "confirmed", "delivery": "background", "route": "x11_window", "evidence": f"x11:{act}", "verified": True, "snapshot": snap})
 
 
 def capture_display(rt, params):
-    pol = assert_screen_capture_allowed(rt)
-    if pol:
-        return pol
+    desktop, _ = rt.get_desktop()
+    if desktop is not None:
+        sec_err = rt.assert_no_security_foreground(desktop)
+        if sec_err:
+            return sec_err
     req_idx = int(params.get("displayIndex") or 0)
     if req_idx < 0:
         return rt.fail("invalid_argument", f"Invalid displayIndex: {req_idx}")

@@ -299,7 +299,7 @@ describe("macOS provider helper resolution & protocol", () => {
   });
 
   it("enables AXManualAccessibility, background /usr/bin/open -g launch, wrapper pruning, click evidence, and JSON hints in main.swift", () => {
-    const source = readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8");
+    const source = `${readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8")}\n${readFileSync(resolveNativeAssetPath("macos/primitives.swift"), "utf8")}`;
     expect(source).toContain('AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)');
     expect(source).not.toContain("AXEnhancedUserInterface");
     expect(source).toContain('"/usr/bin/open"');
@@ -795,12 +795,21 @@ let plainFile = URL(fileURLWithPath: args[6])
 
 let winBounds = CGRect(x: 100, y: 200, width: 400, height: 300)
 let targetEntry = OnScreenWindowEntry(windowId: 42, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: winBounds)
+let samePidPopupIn = OnScreenWindowEntry(windowId: 44, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 101, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 150, height: 100))
+let samePidMenuOut = OnScreenWindowEntry(windowId: 45, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 101, alpha: 1.0, bounds: CGRect(x: 200, y: 480, width: 180, height: 120))
 let blockedOverlay = OnScreenWindowEntry(windowId: 99, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 3, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let blockedOutOfBounds = OnScreenWindowEntry(windowId: 94, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 3, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
 let secOverlay = OnScreenWindowEntry(windowId: 98, pid: 2001, ownerName: "SecurityAgent", bundleId: "com.apple.SecurityAgent", layer: 10, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
 let foreignOverlay = OnScreenWindowEntry(windowId: 97, pid: 2002, ownerName: "Terminal", bundleId: "com.apple.Terminal", layer: 0, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let foreignOut = OnScreenWindowEntry(windowId: 93, pid: 2002, ownerName: "Terminal", bundleId: "com.apple.Terminal", layer: 0, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
 let siblingWin = OnScreenWindowEntry(windowId: 43, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let siblingWinOut = OnScreenWindowEntry(windowId: 46, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
 let transparentOverlay = OnScreenWindowEntry(windowId: 96, pid: 2003, ownerName: "Overlay", bundleId: "com.example.overlay", layer: 5, alpha: 0.0, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+let invisibleBlockedHelper = OnScreenWindowEntry(windowId: 92, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 0, alpha: 0.0, bounds: CGRect(x: 0, y: 0, width: 400, height: 300))
 let blockedOtherDisplay = OnScreenWindowEntry(windowId: 95, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 0, alpha: 1.0, bounds: CGRect(x: 2000, y: 0, width: 400, height: 300))
+
+let shotBlocked1p = checkWindowCaptureOwner(name: "1Password", bundleId: "com.1password.1password", format: "png")
+let shotBlockedSec = checkWindowCaptureOwner(name: "SecurityAgent", bundleId: "com.apple.SecurityAgent", format: "png")
 
 let results: [String: String] = [
   "oobLow": codeOf { try validatePointerHitTest(at: CGPoint(x: 99, y: 250), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
@@ -808,9 +817,14 @@ let results: [String: String] = [
   "noBounds": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: nil, entries: [targetEntry]) },
   "nilEntries": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: nil) },
   "blocked1p": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [blockedOverlay, targetEntry]) },
+  "blockedOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [blockedOutOfBounds, targetEntry]) },
   "secPrompt": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [secOverlay, targetEntry]) },
   "foreignWin": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [foreignOverlay, targetEntry]) },
+  "foreignOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [foreignOut, targetEntry]) },
   "wrongSibling": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [siblingWin, targetEntry]) },
+  "wrongSiblingOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [siblingWinOut, targetEntry]) },
+  "samePidPopupIn": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [samePidPopupIn, targetEntry]) },
+  "samePidMenuOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 250, y: 550), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [samePidMenuOut, targetEntry]) },
   "transparentSkip": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [transparentOverlay, targetEntry]) },
   "exactMatch": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
   "badSlash": codeOf { _ = try validateLaunchAppName("Sub/Evil") },
@@ -828,7 +842,11 @@ let results: [String: String] = [
   "capBlockedOnDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, blockedOverlay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
   "capSecOnDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, secOverlay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
   "capBlockedOtherDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, blockedOtherDisplay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "capInvisibleBlockedSkip": codeOf { try assertWindowEntriesAllowCapture([targetEntry, invisibleBlockedHelper], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
   "capNormalOnly": codeOf { try assertWindowEntriesAllowCapture([targetEntry], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "shotBlocked1pCode": (shotBlocked1p?["code"] as? String) ?? "missing",
+  "shotBlockedSecCode": (shotBlockedSec?["code"] as? String) ?? "missing",
+  "shotBlocked1pPath": (shotBlocked1p?["path"] as? String) ?? "missing",
 ]
 
 let data = try! JSONSerialization.data(withJSONObject: results, options: [])
@@ -868,9 +886,14 @@ print(String(data: data, encoding: .utf8)!)
       noBounds: "window_not_focused",
       nilEntries: "window_not_focused",
       blocked1p: "app_blocked",
+      blockedOut: "app_blocked",
       secPrompt: "security_prompt_blocked",
       foreignWin: "window_not_focused",
+      foreignOut: "invalid_argument",
       wrongSibling: "window_not_focused",
+      wrongSiblingOut: "invalid_argument",
+      samePidPopupIn: "ok",
+      samePidMenuOut: "ok",
       transparentSkip: "ok",
       exactMatch: "ok",
       badSlash: "invalid_argument",
@@ -888,7 +911,11 @@ print(String(data: data, encoding: .utf8)!)
       capBlockedOnDisplay: "app_blocked",
       capSecOnDisplay: "security_prompt_blocked",
       capBlockedOtherDisplay: "ok",
+      capInvisibleBlockedSkip: "ok",
       capNormalOnly: "ok",
+      shotBlocked1pCode: "app_blocked",
+      shotBlockedSecCode: "security_prompt_blocked",
+      shotBlocked1pPath: "",
     });
   });
 });

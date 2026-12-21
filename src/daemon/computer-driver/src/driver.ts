@@ -15,7 +15,7 @@ import {
 } from "./contract.js";
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
-import { assertAppAllowed, assertKeyComboAllowed, assertPointInsideBounds } from "./safety.js";
+import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
 import { COMPUTER_BATCH_MAX_STEPS, isKnownComputerOp } from "./schema.js";
 import { ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, filterTreeText, parseTreeLines } from "./tree.js";
 
@@ -248,7 +248,6 @@ export function createComputerDriverWithProvider(
         fullTree: opts.fullTree === true || hasFilter,
         snapshotId: normalized.id,
         captureId,
-        captureBounds: normalized.window.bounds,
       });
       setSelectorMapping(selectorKey(selector), windowKey);
       for (const appName of new Set([selector.app, normalized.app.name, normalized.app.bundleId].filter((v): v is string => Boolean(v)))) {
@@ -287,22 +286,6 @@ export function createComputerDriverWithProvider(
     if (matched) assertAppAllowed(matched);
   };
 
-  const assertCaptureCoordsContained = (
-    selector: AppSelector,
-    captureId: string | undefined,
-    coords: ReadonlyArray<readonly [number | undefined, number | undefined, string]>,
-  ): void => {
-    if (captureId === undefined) return;
-    const windowKey = windowKeyBySelector.get(selectorKey(selector));
-    const bounds = windowKey !== undefined ? baselines.getLatestCaptureBounds(windowKey) : undefined;
-    if (!bounds) return;
-    for (const [x, y, label] of coords) {
-      if (x !== undefined && y !== undefined) {
-        assertPointInsideBounds(x, y, bounds, label);
-      }
-    }
-  };
-
   const runAction = <K extends ComputerActionKind>(
     kind: K,
     params: ComputerProviderActionMap[K],
@@ -313,14 +296,11 @@ export function createComputerDriverWithProvider(
       captureId?: string;
       key?: string;
       allowSystemShortcut?: boolean;
-      x?: number;
-      y?: number;
     };
     assertAppTarget(meta.app);
     return enqueue(async () => {
       await assertPidSelectorAllowed(meta.app);
       assertFreshness(meta, target.snapshotId, meta.captureId);
-      assertCaptureCoordsContained(meta, meta.captureId, [[meta.x, meta.y, `${kind} coordinate`]]);
       await authorize({
         operation: kind,
         app: meta.app,
@@ -488,10 +468,6 @@ export function createComputerDriverWithProvider(
       if (toTarget.snapshotId !== undefined) assertFreshness(params, toTarget.snapshotId, undefined);
       if (params.captureId !== undefined) {
         assertFreshness(params, undefined, params.captureId);
-        assertCaptureCoordsContained(params, params.captureId, [
-          [params.fromX, params.fromY, "Drag start coordinate"],
-          [params.toX, params.toY, "Drag end coordinate"],
-        ]);
       }
       await authorize({
         operation: "drag",

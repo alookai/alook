@@ -95,6 +95,15 @@ describe("Windows native provider", () => {
     expect(combinedSource).toContain("SendDrag");
     expect(combinedSource).toContain("WindowFromPoint");
     expect(combinedSource).toContain("GetAncestor");
+    expect(combinedSource).toContain("GetAncestor(hit, 3u)");
+    expect(combinedSource).toContain("IsAllowedSamePidPointerHit");
+    expect(combinedSource).toContain("#32768");
+    expect(combinedSource).toContain("ComboLBox");
+    expect(combinedSource).toContain("IsWindowCloaked");
+    expect(combinedSource).toContain("GetFinalPathNameByHandleW");
+    expect(combinedSource).toContain("CanonicalizeWindowsPath");
+    expect(combinedSource).toContain("IsPolicyException");
+    expect(combinedSource).toContain("PolicyDetails");
     expect(combinedSource).toContain("AssertPointerTargetAllowed");
     expect(combinedSource).toContain("AssertNoBlockedWindowOverlapsRect");
     expect(combinedSource).toContain("LaunchAppSafely");
@@ -355,12 +364,19 @@ if (process.platform === "win32") {
         "  overlapTrue = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 50, 50, 150, 150)",
         "  overlapFalse = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 100, 100, 200, 200)",
         "  launchExeOk = ($null -eq [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('notepad.exe'))",
-        "  launchLnkBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('C:\\Users\\x\\evil.lnk'))",
+        "  launchLnkBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('C:\\Users\\alice\\evil.lnk'))",
         "  launchUrlBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('evil.url'))",
         "  launchProtoBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('https://evil.example'))",
         "  launchMsSettingsBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('ms-settings:privacy'))",
         "  launchUncBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('\\\\attacker\\share\\x.exe'))",
         "  launchTraversalBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('..\\evil.exe'))",
+        "  samePidMainInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 'MainWin', 'MainWin', $true)",
+        "  samePidMainOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 'MainWin', 'MainWin', $false)",
+        "  samePidOwnedPopupOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 500, 'Popup', 'Popup', $false)",
+        "  samePidMenuOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 300, 300, 500, 500, '#32768', '#32768', $false)",
+        "  samePidComboOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 301, 301, 500, 500, 'ComboLBox', 'ComboLBox', $false)",
+        "  samePidSiblingRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 400, 400, 500, 500, 'OtherWin', 'OtherWin', $true)",
+        "  foreignPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 999, '#32768', '#32768', $true)",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
@@ -401,6 +417,13 @@ if (process.platform === "win32") {
         launchMsSettingsBad: boolean;
         launchUncBad: boolean;
         launchTraversalBad: boolean;
+        samePidMainInside: boolean;
+        samePidMainOutside: boolean;
+        samePidOwnedPopupOut: boolean;
+        samePidMenuOut: boolean;
+        samePidComboOut: boolean;
+        samePidSiblingRejected: boolean;
+        foreignPidRejected: boolean;
       };
       expect(parsed).toEqual({
         splitMinus: ["ctrl", "-"],
@@ -428,6 +451,13 @@ if (process.platform === "win32") {
         launchMsSettingsBad: true,
         launchUncBad: true,
         launchTraversalBad: true,
+        samePidMainInside: true,
+        samePidMainOutside: false,
+        samePidOwnedPopupOut: true,
+        samePidMenuOut: true,
+        samePidComboOut: true,
+        samePidSiblingRejected: false,
+        foreignPidRejected: false,
       });
     });
   });

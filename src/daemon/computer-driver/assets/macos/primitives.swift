@@ -88,42 +88,41 @@ func validatePointerHitTest(
   guard let bounds = targetBounds, bounds.width > 0, bounds.height > 0 else {
     throw HelperError("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.")
   }
-  guard isPointInsideRect(pt, bounds) else {
-    throw HelperError(
+  guard let list = entries else {
+    throw HelperError("window_not_focused", "Unable to verify topmost on-screen window at target coordinate.")
+  }
+  let insideMain = isPointInsideRect(pt, bounds)
+  let oobError = {
+    HelperError(
       "invalid_argument",
       "\(label) (\(Int(pt.x.rounded())), \(Int(pt.y.rounded()))) is outside target window bounds (\(Int(bounds.origin.x.rounded())), \(Int(bounds.origin.y.rounded())), \(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))).",
       hint: "Re-observe the window and choose coordinates strictly inside the target window."
     )
-  }
-  guard let list = entries else {
-    throw HelperError("window_not_focused", "Unable to verify topmost on-screen window at target coordinate.")
   }
   for entry in list {
     if entry.bounds.width <= 1 || entry.bounds.height <= 1 || entry.alpha <= 0.01 { continue }
     if !isPointInsideRect(pt, entry.bounds) { continue }
     try assertAppAllowed(name: entry.ownerName, bundleId: entry.bundleId)
     if entry.pid == targetPid {
-      if let expectedWid = targetWindowId {
-        if entry.windowId == expectedWid { return }
+      if entry.layer > 0 { return }
+      if !insideMain { throw oobError() }
+      if let expectedWid = targetWindowId, entry.windowId != expectedWid {
         throw HelperError(
           "window_not_focused",
           "\(label) (\(Int(pt.x.rounded())), \(Int(pt.y.rounded()))) is occluded by another window of the target application.",
           hint: "Bring the target window to the front before sending synthetic pointer input."
         )
       }
-      if entry.layer == 0 { return }
-      throw HelperError(
-        "window_not_focused",
-        "\(label) (\(Int(pt.x.rounded())), \(Int(pt.y.rounded()))) is occluded by an overlay window.",
-        hint: "Bring the target window to the front before sending synthetic pointer input."
-      )
+      return
     }
+    if !insideMain { throw oobError() }
     throw HelperError(
       "window_not_focused",
       "\(label) (\(Int(pt.x.rounded())), \(Int(pt.y.rounded()))) is occluded by foreign window \"\(entry.ownerName ?? "unknown")\".",
       hint: "Bring the target window to the front and ensure no other window covers the target point."
     )
   }
+  if !insideMain { throw oobError() }
   throw HelperError(
     "window_not_focused",
     "Target window is not on-screen at \(label.lowercased()) (\(Int(pt.x.rounded())), \(Int(pt.y.rounded()))).",
@@ -218,7 +217,7 @@ func assertWindowEntriesAllowCapture(_ entries: [OnScreenWindowEntry]?, displayR
     throw HelperError("accessibility_error", "Unable to inspect on-screen windows; refusing screen capture without blocked-app verification.")
   }
   for entry in list {
-    if entry.bounds.width <= 1 || entry.bounds.height <= 1 { continue }
+    if entry.bounds.width <= 1 || entry.bounds.height <= 1 || entry.alpha <= 0.01 { continue }
     if let dr = displayRect, !entry.bounds.intersects(dr) { continue }
     try assertAppAllowed(name: entry.ownerName, bundleId: entry.bundleId)
   }
@@ -226,7 +225,7 @@ func assertWindowEntriesAllowCapture(_ entries: [OnScreenWindowEntry]?, displayR
 
 func assertScreenCaptureAllowed(displayRect: CGRect? = nil) throws {
   try assertNoActiveSecurityPrompt()
-  if let front = NSWorkspace.shared.frontmostApplication {
+  if displayRect == nil, let front = NSWorkspace.shared.frontmostApplication {
     try assertAppAllowed(name: front.localizedName, bundleId: front.bundleIdentifier)
   }
   try assertWindowEntriesAllowCapture(queryOnScreenWindowEntries(), displayRect: displayRect)
@@ -364,7 +363,7 @@ func captureWithScreenCaptureKit(filter: SCContentFilter, config: SCStreamConfig
 }
 
 func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [String: Any] {
-  try assertScreenCaptureAllowed()
+  try assertNoActiveSecurityPrompt()
   guard CGPreflightScreenCaptureAccess() else {
     throw HelperError("permission_denied", "Screen Recording permission is not granted.",
                       hint: "Grant Screen Recording permission in System Settings -> Privacy & Security -> Screen & System Audio Recording.")
@@ -405,10 +404,14 @@ func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [Stri
     ]
   }
   let target = sorted[reqIdx]
+  let cgEntries = queryOnScreenWindowEntries()
+  let alphaByWid = Dictionary((cgEntries ?? []).map { ($0.windowId, $0.alpha) }, uniquingKeysWith: { first, _ in first })
   for w in rawWindows where w.isOnScreen && w.frame.width > 1 && w.frame.height > 1 && w.frame.intersects(target.frame) {
+    if let alpha = alphaByWid[w.windowID], alpha <= 0.01 { continue }
     try assertAppAllowed(name: w.owningApplication?.applicationName, bundleId: w.owningApplication?.bundleIdentifier)
   }
-  try assertScreenCaptureAllowed(displayRect: target.frame)
+  try assertNoActiveSecurityPrompt()
+  try assertWindowEntriesAllowCapture(cgEntries, displayRect: target.frame)
   let format = ((params["format"] as? String)?.lowercased() == "jpeg") ? "jpeg" : "png"
   let reqScale = max(0.25, min(2.0, (params["scale"] as? NSNumber)?.doubleValue ?? 1.0))
   let maxEdge = max(64.0, (params["maxEdge"] as? NSNumber)?.doubleValue ?? 1280.0)
@@ -553,6 +556,82 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
   let refreshed = (try? selectWindow(app, params: ["windowId": win.id])) ?? win
   var obsParams = params
   if act == "minimize" { obsParams["noScreenshot"] = true }
-  let snap = try observeWindow(app: app, win: refreshed, params: obsParams, subtreeIndex: nil, state: state)
+  let snap = try observeWindow(app: app, win: refreshed, params: obsParams, subtreeIndex: nil, state: state, failOnShotPolicy: false)
   return ["action": "windowAction", "effect": "confirmed", "delivery": "background", "route": "accessibility", "evidence": "ax:\(act)", "verified": true, "snapshot": snap]
+}
+
+func launchApp(_ params: [String: Any]) throws -> [String: Any] {
+  guard let rawAppName = params["app"] as? String else {
+    throw HelperError("invalid_argument", "\"app\" is required.")
+  }
+  try assertAppAllowed(name: rawAppName, bundleId: rawAppName)
+  let appName = try validateLaunchAppName(rawAppName)
+  var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
+    ?? freshRunningApps().first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
+  if appURL == nil {
+    let candidate = appName.hasSuffix(".app") ? appName : "\(appName).app"
+    for dir in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
+      let full = (dir as NSString).appendingPathComponent(candidate)
+      if FileManager.default.fileExists(atPath: full) { appURL = URL(fileURLWithPath: full); break }
+    }
+  }
+  guard let rawTargetURL = appURL else { throw HelperError("app_not_found", "Could not locate application \"\(appName)\".") }
+  let validated = try validateResolvedAppBundle(rawTargetURL)
+  let targetURL = validated.url
+  let expectedName = validated.name
+  let expectedBundleId = validated.bundleId
+
+  let activate = (params["activate"] as? Bool) ?? false
+  let findRunning: () -> NSRunningApplication? = {
+    if let bid = expectedBundleId,
+       let live = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated }) {
+      return live
+    }
+    let apps = freshRunningApps()
+    if let byUrl = apps.first(where: { $0.bundleURL?.standardizedFileURL == targetURL.standardizedFileURL }) { return byUrl }
+    return apps.first { $0.localizedName?.lowercased() == expectedName.lowercased() || $0.localizedName?.lowercased() == appName.lowercased() }
+  }
+  let hasAXWindow: (NSRunningApplication) -> Bool = { running in
+    guard AXIsProcessTrusted() else { return true }
+    let appEl = AXUIElementCreateApplication(running.processIdentifier)
+    AXUIElementSetMessagingTimeout(appEl, 0.5)
+    AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    return ((axAttr(appEl, kAXWindowsAttribute) as? [AXUIElement])?.isEmpty == false)
+  }
+
+  var launched: NSRunningApplication?
+  var usedOpenBg = false
+  if !activate {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    proc.arguments = ["-g", "-a", targetURL.path]
+    proc.standardOutput = FileHandle.nullDevice; proc.standardError = FileHandle.nullDevice
+    if (try? proc.run()) != nil {
+      let openDeadline = ProcessInfo.processInfo.systemUptime + 5.0
+      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline { usleep(50_000) }
+      if proc.isRunning { proc.terminate() } else { usedOpenBg = proc.terminationStatus == 0 }
+    }
+  }
+
+  if !usedOpenBg {
+    let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = activate
+    var openErr: Error?
+    let sema = DispatchSemaphore(value: 0)
+    NSWorkspace.shared.openApplication(at: targetURL, configuration: cfg) { app, err in launched = app; openErr = err; sema.signal() }
+    if sema.wait(timeout: .now() + 15.0) == .timedOut { throw HelperError("action_timeout", "Timed out launching \"\(appName)\".") }
+    if let err = openErr { throw HelperError("app_not_found", "Failed to launch \"\(appName)\": \(err.localizedDescription)") }
+  }
+
+  let waitDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+  while ProcessInfo.processInfo.systemUptime < waitDeadline {
+    if launched == nil || launched?.isTerminated == true { launched = findRunning() }
+    if let running = launched, !running.isTerminated, hasAXWindow(running) { break }
+    usleep(100_000)
+  }
+  if launched == nil || launched?.isTerminated == true { launched = findRunning() }
+  guard let resultApp = launched, !resultApp.isTerminated else {
+    throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.")
+  }
+  try assertAppAllowed(name: resultApp.localizedName, bundleId: resultApp.bundleIdentifier)
+  return appInfoDict(resultApp)
 }

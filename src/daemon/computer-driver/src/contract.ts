@@ -104,6 +104,7 @@ export interface ComputerScreenshotInfo {
   height?: number;
   annotated?: boolean;
   annotationNote?: string;
+  code?: ComputerErrorCode;
   error?: string;
   hint?: string;
 }
