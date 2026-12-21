@@ -1,14 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { enclosingFn, scriptKindFor, TEST_FILE_RE, toPosix, unwrap } from "./ast-scan-helpers"
+import { enclosingFn, scriptKindFor, TEST_FILE_RE, toPosix, unwrap, walkRepoFiles } from "./ast-scan-helpers"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
-const SKIP_DIRS = new Set([
-  "node_modules", "dist", "bundled", ".next", ".open-next", ".turbo", ".wrangler",
-  ".render-deps", "storybook-static", "coverage", ".git", "gen", "target", "out",
-])
 const SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const TEST_HELPER_PATH_RE =
   /(?:^|\/)(?:__tests__|test-utils|test-fixtures)(?:\/|$)|^(?:tests\/|src\/(?:[^/]+|daemon\/agent-driver|web\/blog|web\/auth)\/(?:src\/)?tests?\/)/
@@ -25,28 +21,20 @@ const SAFE_SPY_MOCKS = new Set(["mockImplementation", "mockReturnValue"])
 function collectRepoFiles(rootDir: string) {
   const spyScanFiles: Array<{ file: string; source: string }> = []
   const guardScanFiles: Array<{ file: string; source: string }> = []
-  const walk = (dir: string) => {
-    if (!existsSync(dir)) return
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) walk(resolve(dir, entry.name))
-        continue
-      }
-      if (!entry.isFile() || !SOURCE_FILE_RE.test(entry.name) || entry.name.endsWith(".d.ts")) continue
-      const rel = toPosix(relative(rootDir, resolve(dir, entry.name)))
-      if (TRANSIENT_PROBE_RE.test(rel)) continue
-      const isTest = TEST_FILE_RE.test(rel)
-      const isHelper = TEST_HELPER_PATH_RE.test(rel)
-      const isGuard = !isTest && (rel.startsWith("src/") || rel.startsWith("scripts/ci/"))
-      if (!isTest && !isHelper && !isGuard) continue
-      const source = readFileSync(resolve(dir, entry.name), "utf8")
-      if (isTest || isHelper) spyScanFiles.push({ file: rel, source })
-      if (isGuard) guardScanFiles.push({ file: rel, source })
-    }
+  for (const entry of walkRepoFiles(
+    rootDir,
+    ["src", "scripts", "tests"],
+    (rel, name) =>
+      SOURCE_FILE_RE.test(name)
+      && !name.endsWith(".d.ts")
+      && !TRANSIENT_PROBE_RE.test(rel)
+      && (TEST_FILE_RE.test(rel) || TEST_HELPER_PATH_RE.test(rel) || rel.startsWith("src/") || rel.startsWith("scripts/ci/")),
+  )) {
+    const isTest = TEST_FILE_RE.test(entry.file)
+    if (isTest || TEST_HELPER_PATH_RE.test(entry.file)) spyScanFiles.push(entry)
+    if (!isTest && (entry.file.startsWith("src/") || entry.file.startsWith("scripts/ci/"))) guardScanFiles.push(entry)
   }
-  for (const root of ["src", "scripts", "tests"]) walk(resolve(rootDir, root))
-  const byFile = (a: { file: string }, b: { file: string }) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)
-  return { spyScanFiles: spyScanFiles.sort(byFile), guardScanFiles: guardScanFiles.sort(byFile) }
+  return { spyScanFiles, guardScanFiles }
 }
 
 function isGlobalProcess(expr: ts.Expression): boolean {

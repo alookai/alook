@@ -2911,10 +2911,51 @@ describe("Release upgrade gate contract", () => {
       cacheKeys: null,
     })
 
-    expect(() => new vm.Script(probes.buildSeedLsScript())).not.toThrow()
-    expect(() => new vm.Script(probes.buildArmTrapFragmentScript("arm-unit"))).not.toThrow()
-    expect(() => new vm.Script(probes.REFETCH_ONLINE_SCRIPT)).not.toThrow()
-    expect(() => new vm.Script(probes.buildClickAppUpdateReloadScript())).not.toThrow()
+    const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
+    const seedReports: Array<Record<string, unknown>> = []
+    const lsStore = new Map<string, string>()
+    vm.runInNewContext(probes.buildSeedLsScript(), {
+      JSON,
+      localStorage: {
+        setItem: (k: string, v: string) => lsStore.set(k, v),
+        getItem: (k: string) => lsStore.get(k) ?? null,
+      },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        seedReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(seedReports).toEqual([{ event: "probe", probeId: "action:seed-ls", ls: serverMod.LS_VALUE }])
+
+    const armReports: Array<Record<string, unknown>> = []
+    const cachedPaths: string[] = []
+    let registeredSw = ""
+    let assignedUrl = ""
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit"), {
+      Error,
+      JSON,
+      Promise,
+      Response,
+      String,
+      setTimeout,
+      navigator: {
+        serviceWorker: {
+          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+          ready: Promise.resolve(),
+          register: async (scriptUrl: string) => { registeredSw = scriptUrl },
+        },
+      },
+      caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
+      location: { assign: (url: string) => { assignedUrl = url } },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        armReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(registeredSw).toBe("/trap-sw.js")
+    expect(cachedPaths).toEqual(["/c/me/bots"])
+    expect(assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
+    expect(armReports).toEqual([{ event: "probe", probeId: "arm-unit" }])
 
     const dispatched: string[] = []
     class FakeEvent {
@@ -2966,7 +3007,6 @@ describe("Release upgrade gate contract", () => {
       reloadText: "Reload",
     }])
 
-    const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
     let trapSwSource = ""
     const controller = serverMod.createReleaseServerController({}, { push: () => {} })
     await controller.handleRequest(

@@ -868,6 +868,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/html-preview-csp-parity-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/lib/html-preview-csp.ts",
+        "src/shared/src/lib/html-attachment-preview.ts",
+        "src/daemon/src/cli/page-local-preview.ts",
+        "src/page-host/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/"
@@ -1009,6 +1018,13 @@
       "file": "scripts/ci/release/verify-android-project.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
+      "prefixes": [
+        "src/",
+        "tests/"
       ]
     },
     {

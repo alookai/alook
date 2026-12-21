@@ -374,6 +374,8 @@ mod tests {
     fn is_process_alive_rejects_pid_zero_and_one() {
         assert!(!is_process_alive(0));
         assert!(!is_process_alive(1));
+        assert!(!is_process_alive(u32::MAX));
+        assert!(!is_process_alive((i32::MAX as u32) + 1));
         assert!(is_process_alive(std::process::id()));
 
         let root = make_temp_dir("pid-guard");
