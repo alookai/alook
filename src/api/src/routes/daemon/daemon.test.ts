@@ -260,13 +260,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     })
     mockGetMachineByIdForUser.mockResolvedValueOnce({ id: "m_new", hostname: "box" })
 
+    const writeDataPoint = vi.fn()
     const ok = await app.fetch(
       new Request("https://alook.ai/api/community/daemon/activate", {
         method: "POST",
         headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
         body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
       }),
-      env,
+      { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
       execCtx,
     )
     expect(ok.status).toBe(200)
@@ -277,6 +278,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       expiresAt: null,
       sessionOutcome: "committed",
     })
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      indexes: ["operation:runtime.connect:daemon"],
+      blobs: expect.arrayContaining(["operation", "runtime.connect", "u_owner", "daemon", "macos", "ok"]),
+    }))
     expect(waitUntil).toHaveBeenCalledTimes(2)
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
     expect(wsFetch).toHaveBeenCalled()

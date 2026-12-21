@@ -2,8 +2,10 @@
 
 import type { MouseEvent } from "react"
 import { sendGTMEvent } from "@next/third-parties/google";
+import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { isTauri } from "@alook/shared/mode"
 import { hasAnalyticsConsent, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { handoffLandingSignInCta } from "@/lib/landing-sign-in-cta"
@@ -38,6 +40,7 @@ export function trackPricingView(params: {
 }) {
   const { auth_state, current_plan } = params
   if (!["guest", "signed_in"].includes(auth_state) || !["none", ...analyticsPlanIds, "founder", "unknown"].includes(current_plan)) return
+  trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.PAGE_VIEW, surface: "pricing", target: auth_state })
   sendConsentAwareGTMEvent({ event: "pricing_view", auth_state, current_plan })
 }
 
@@ -47,6 +50,8 @@ export function trackPricingCtaClick(params: PricingCtaFields, assertCurrent?: (
   if (typeof window !== "undefined" && /^\/c(?:\/|$)/u.test(window.location.pathname)) {
     return captureProductAnalytics({ event: "pricing_cta_click", ...params }, assertCurrent)
   }
+  try { assertCurrent?.() } catch { return }
+  trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.CTA_CLICK, surface: safe.entry_point, target: safe.cta_id })
   sendConsentAwareGTMEvent({ event: "pricing_cta_click", ...safe }, assertCurrent)
 }
 

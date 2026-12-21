@@ -1,6 +1,8 @@
 "use client"
 
+import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { isTauri } from "@alook/shared/mode"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
 import { syncFirstHumanMessage } from "@/lib/first-touch-attribution"
 import {
@@ -104,14 +106,50 @@ function sendFromAnalyticsFrame(
   else frame.addEventListener("load", send, { once: true })
 }
 
+function waePathSurface(path?: string): string {
+  const raw = (path ?? window.location.pathname).replace(/^\/+|\/+$/g, "")
+  return raw ? raw.split("/")[0]!.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 48) : "home"
+}
+
+function mirrorProductEventToWae(input: ProductAnalyticsInput): void {
+  switch (input.event) {
+    case "landing_cta_clicked":
+      trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.CTA_CLICK, surface: waePathSurface(input.sourcePath), target: input.ctaName })
+      return
+    case "desktop_download_clicked":
+      trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.DOWNLOAD_CLICK, surface: input.surface, target: `${input.platform}_${input.delivery}` })
+      return
+    case "web_desktop_prompt_action":
+      trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.PROMPT_ACTION, surface: input.variant, target: input.action })
+      return
+    case "pricing_cta_click": {
+      const safe = pricingCtaParams(input)
+      if (safe) trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.CTA_CLICK, surface: safe.entry_point, target: safe.cta_id })
+      return
+    }
+    case "invitation_link_visit":
+      trackAnalyticsEvent({ kind: "interaction", name: ANALYTICS_EVENTS.INVITE_VISIT, surface: "invite" })
+      return
+    case "sign_up":
+    case "sign_in_success":
+      trackAnalyticsEvent({ kind: "operation", name: ANALYTICS_EVENTS.AUTH_SIGN_IN, surface: input.method.toLowerCase(), target: input.event, outcome: "ok", entrySource: input.entrySource })
+      return
+    case "sign_in_failed":
+      trackAnalyticsEvent({ kind: "operation", name: ANALYTICS_EVENTS.AUTH_SIGN_IN, surface: input.method.toLowerCase(), target: input.failureStage, outcome: "error", errorCode: authFailureParams(input.error).error_code.toLowerCase(), entrySource: input.entrySource })
+      return
+  }
+}
+
 export async function captureProductAnalytics(
   input: ProductAnalyticsInput,
   assertCurrent?: () => void,
   options?: { googleAdsEnabled?: boolean },
 ): Promise<void> {
   try {
-    if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
+    if (typeof window === "undefined") return
     assertCurrent?.()
+    mirrorProductEventToWae(input)
+    if (window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
     if (!isAllowed(PRODUCT_ANALYTICS_EVENTS, input.event)) return
     const params: Record<string, unknown> = { client_type: isTauri() ? "desktop" : "web" }
     if (input.event === "pricing_cta_click" || input.event === "begin_checkout") {

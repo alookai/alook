@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  ANALYTICS_EVENTS,
   ANALYTICS_EVENT_KINDS,
   ANALYTICS_MAX_BATCH_BYTES,
   ANALYTICS_MAX_BATCH_EVENTS,
@@ -13,6 +14,7 @@ import {
   isValidAnonymousActorId,
   parseAnalyticsEvent,
   toAnalyticsEngineDataPoint,
+  utc8CalendarDate,
 } from "./events"
 
 describe("unified analytics contract", () => {
@@ -142,5 +144,14 @@ describe("unified analytics contract", () => {
     expect(ANALYTICS_MAX_BATCH_BYTES).toBe(16 * 1024)
     expect(ANALYTICS_PUBLIC_MAX_VALUE).toBe(1_000)
     expect(ANALYTICS_PUBLIC_CLIENT_TYPES).toEqual(["web", "desktop", "mobile"])
+  })
+
+  it("exports valid canonical event names and formats UTC+8 calendar days across midnight", () => {
+    for (const name of Object.values(ANALYTICS_EVENTS)) {
+      expect(parseAnalyticsEvent({ kind: "operation", name })).not.toBeNull()
+    }
+    expect(utc8CalendarDate(Date.parse("2026-12-20T15:59:59.999Z"))).toBe("2026-12-20")
+    expect(utc8CalendarDate(Date.parse("2026-12-20T16:00:00.000Z"))).toBe("2026-12-21")
+    expect(utc8CalendarDate(new Date("2026-12-21T00:30:00.000Z"))).toBe("2026-12-21")
   })
 })

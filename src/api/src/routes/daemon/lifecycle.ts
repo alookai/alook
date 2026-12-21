@@ -1,8 +1,10 @@
+import { ANALYTICS_EVENTS, type AnalyticsPlatform } from "@alook/shared/analytics"
 import { CommunityDaemonActivateRequestSchema, CommunityDaemonEnrollAgentRequestSchema, createLogger, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityDaemonEnrollAgentResponse, type CommunityMachineCreated } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
@@ -11,6 +13,7 @@ import type { AppEnv } from "../../types"
 import { runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
+const DAEMON_PLATFORMS: Record<string, AnalyticsPlatform> = { darwin: "macos", macos: "macos", win32: "windows", windows: "windows", linux: "linux" }
 
 export const daemonLifecycleRoutes = new Hono<AppEnv>()
   .post("/activate", requirePairingToken(), async (c) => {
@@ -36,6 +39,8 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const executionCtx = tryGetExecutionCtx(c)
+    const startedAt = Date.now()
+    const platform: AnalyticsPlatform = DAEMON_PLATFORMS[String(parsed.data.platform ?? "").toLowerCase()] ?? "server"
 
     try {
       const { runtimeReport, expectedMachineId, ...rest } = parsed.data
@@ -93,8 +98,14 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
         expiresAt: null,
         sessionOutcome: "committed",
       }
+      recordAnalyticsEvent(c.env, { kind: "operation", name: ANALYTICS_EVENTS.RUNTIME_CONNECT, actorId: result.userId, clientType: "daemon", platform, surface: "daemon_activate", outcome: "ok", durationMs: Date.now() - startedAt })
       return c.json(body, 200)
     } catch (err) {
+      const errorCode = err instanceof queries.productPlan.MachineLimitReachedError ? "machine_limit_reached"
+        : err instanceof queries.productPlan.ProductEntitlementUnavailableError ? "machine_limit_unavailable"
+        : err instanceof queries.communityMachineSession.MachineSessionRotationError ? err.kind
+        : "activate_failed"
+      recordAnalyticsEvent(c.env, { kind: "operation", name: ANALYTICS_EVENTS.RUNTIME_CONNECT, clientType: "daemon", platform, surface: "daemon_activate", outcome: "error", errorCode, durationMs: Date.now() - startedAt })
       if (err instanceof queries.productPlan.MachineLimitReachedError) {
         return c.json(
           {

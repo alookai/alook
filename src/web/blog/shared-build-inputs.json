@@ -23,6 +23,7 @@
     "src/components/theme/theme-toggle.tsx",
     "src/lib/analytics.ts",
     "src/lib/analytics-consent.ts",
+    "src/lib/analytics-foundation.ts",
     "src/lib/first-touch-attribution.ts",
     "src/lib/brand-cjk-font.ts",
     "src/lib/brand-copy.ts",

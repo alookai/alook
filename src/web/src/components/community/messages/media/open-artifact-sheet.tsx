@@ -39,6 +39,8 @@ import {
   captureApplicationOwner,
   useApplicationOwner,
 } from "@/lib/application-owner"
+import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   classifyPageViewerError,
   describePageType,
@@ -436,9 +438,9 @@ function OpenArtifactSheetSurface({
       try {
         const inFlight = await consumeInFlightPrefetch(signal)
         assert()
-        if (inFlight) return inFlight
-        const result = await fetchPageViewerToken(page.id, { signal, sourceMessageId })
+        const result = inFlight ?? await fetchPageViewerToken(page.id, { signal, sourceMessageId })
         assert()
+        trackAnalyticsEvent({ kind: "feature", name: ANALYTICS_EVENTS.FEATURE_USE, surface: page.type, target: "page_preview" })
         return result
       } catch (error) {
         assert()

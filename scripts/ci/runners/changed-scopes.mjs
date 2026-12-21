@@ -72,11 +72,11 @@ const DB_QUERY_SKIP_FILES = [
   STAGING_WORKFLOW,
   /(?:^|\/)wrangler\.toml$/,
   /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
-  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|first-touch-attribution|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
+  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|analytics-foundation|first-touch-attribution|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
 ]
 const FRONTEND_ONLY_WEB_FILES = [
   /^src\/web\/src\/app\/(?:globals\.css|fonts\.ts)$/,
-  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|first-touch-attribution|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
+  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|analytics-foundation|first-touch-attribution|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
 ]
 const STORYBOOK_RELEVANT_DIRECTORIES = [
   "src/storybook",

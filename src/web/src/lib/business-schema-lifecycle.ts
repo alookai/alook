@@ -1,5 +1,7 @@
+import { ANALYTICS_EVENTS } from "@alook/shared/analytics"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   BUSINESS_UPDATE_MARKER, businessUpdateMarker, businessUpdateUrl, fetchLiveVersion,
   isChunkLoadError, isChunkResourceErrorEvent, isCurrentBusinessDocument, isValidReleaseVersion, isValidWebBuildId,
@@ -44,6 +46,7 @@ let discoverInFlight: Promise<LiveWebVersion | null> | null = null, discoverInFl
 let inFlightManualReload: Promise<boolean> | null = null
 let pollTimer: ReturnType<typeof setTimeout> | undefined, deadlineTimer: ReturnType<typeof setTimeout> | undefined
 let deadlineStartedAt: number | null = null, remainingBudgetMs = WORKER_READY_DEADLINE_MS, inFlightController: AbortController | null = null
+let recoveryStartedAt: number | null = null
 let cancelSchemaWatchdog = () => {}, removeLoopListeners = () => {}, lastPhase: UpdateState["phase"] = "current"
 
 export class BusinessSchemaMismatch extends Error {
@@ -204,8 +207,9 @@ function createNavigationWatchdog(onStall: () => void, onPageHide?: (event: Even
   return cancel
 }
 
-function setFailedState(expectedVersion?: number): void {
+function setFailedState(expectedVersion?: number, errorCode = "update_failed"): void {
   clearDeadline(); deadlineStartedAt = null; clearSchemaWatchdog(); applying = false; explicitRetryActive = false; retiring = false; retiringSchema = false
+  trackAnalyticsEvent({ kind: "lifecycle", name: ANALYTICS_EVENTS.UPGRADE_RECOVERY, surface: "web_update", target: "schema_update", outcome: errorCode === "navigation_stall" ? "timeout" : "error", errorCode, durationMs: recoveryStartedAt ? Date.now() - recoveryStartedAt : 0 })
   businessSchemaLifecycle.setState(({ edgeReady: _e, ready: _r, ...rest }) => ({
     ...rest, phase: "failed", expectedVersion: Math.max(expectedVersion ?? rest.expectedVersion, rest.expectedVersion),
   }))
@@ -321,7 +325,7 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     writeAttemptMarker(marker)
     window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
-      () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { restoreSchemaServiceWorker(); recordFailedAutoRecovery(marker); setFailedState(live.schemaVersion) } },
+      () => { if (currentAttempt === attempt && isCurrentBusinessDocument()) { restoreSchemaServiceWorker(); recordFailedAutoRecovery(marker); setFailedState(live.schemaVersion, "navigation_stall") } },
       event => {
         if ((event as PageTransitionEvent).persisted) {
           applying = false; businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest); restoreSchemaServiceWorker(); pauseLoop(); return
@@ -370,6 +374,7 @@ async function pollOnce(): Promise<void> {
 function startSchemaUpdate(expectedVersion: number, explicitRetry: boolean): void {
   if (!isCurrentBusinessDocument()) return
   attempt += 1
+  recoveryStartedAt ??= Date.now()
   clearSchemaWatchdog(); applying = false; explicitRetryActive = explicitRetry; retiring = false; retiringSchema = false
   remainingBudgetMs = WORKER_READY_DEADLINE_MS; deadlineStartedAt = null
   clearDeadline(); clearPoll(); abortFetch()
@@ -391,7 +396,7 @@ businessSchemaLifecycle.subscribe(() => {
 })
 
 export function resetBusinessSchemaLifecycleForTests(): void {
-  resumedAt = null; interactedSinceResume = false; hiddenSeq = 0; interactionSeq = 0; lastVersionCheckedAt = Number.NEGATIVE_INFINITY; lastAutoRecovery = null
+  resumedAt = null; interactedSinceResume = false; hiddenSeq = 0; interactionSeq = 0; lastVersionCheckedAt = Number.NEGATIVE_INFINITY; lastAutoRecovery = null; recoveryStartedAt = null
   autoUpdateInFlight = false; manualReloadInFlight = false
   discoverGeneration += 1; discoverController?.abort(); discoverController = null; discoverInFlight = null; discoverInFlightForced = false
   businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
@@ -409,6 +414,7 @@ export function rememberBusinessUpdateAttempt(): void {
     || marker === String(BUSINESS_SCHEMA_VERSION)
     || (Number.isSafeInteger(parsed) && parsed > 0 && parsed < BUSINESS_SCHEMA_VERSION)
   if (satisfied) {
+    trackAnalyticsEvent({ kind: "lifecycle", name: ANALYTICS_EVENTS.UPGRADE_RECOVERY, surface: "web_update", target: "reload", outcome: "ok" })
     try { sessionStorage.removeItem(ATTEMPT_KEY) } catch {}
     url.searchParams.delete(BUSINESS_UPDATE_MARKER)
     try { window.history?.replaceState?.(window.history.state, "", `${url.pathname}${url.search}${url.hash}`) } catch {}
