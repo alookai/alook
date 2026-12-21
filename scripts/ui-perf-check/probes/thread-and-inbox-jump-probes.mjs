@@ -130,7 +130,16 @@ export async function runInboxChannelJumpProbe({
   await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
   await settleFrames(page, 2)
 
-  const channelLink = page.locator('[data-testid^="community-inbox-unread-channel-"]:visible').first()
+  const channelLink = page.locator('[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]').first()
+  if (!(await channelLink.count())) {
+    const deckDots = page.locator('[data-testid="community-inbox-deck-dots"] button')
+    const dotCount = Math.min(await deckDots.count(), 12)
+    for (let i = 0; i < dotCount; i++) {
+      await deckDots.nth(i).click()
+      await settleFrames(page, 2)
+      if (await channelLink.count()) break
+    }
+  }
   if (!(await channelLink.count())) {
     await ensureClosed()
     return
