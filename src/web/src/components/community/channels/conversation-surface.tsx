@@ -7,6 +7,7 @@ import {
   ConversationFooterSlotProvider,
 } from "@/components/community/messages/composer/conversation-footer-shell"
 import { ConversationActivityContext, useConversationPresentation } from "@/contexts/view-activity"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { tid } from "@/lib/community/testids"
@@ -55,6 +56,7 @@ export function ConversationSurface({
   const suppressSkeleton = useSuppressHydratedSkeleton()
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
+  useFinishAnalyticsTimerOnPaint("nav", presented && !isSecondary && !loadingPending, `${channelId}:${messageListProps?.scrollToMessageId ?? ""}`)
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const themeScope = useThemeScope()
   const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop

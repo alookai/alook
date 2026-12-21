@@ -1,4 +1,5 @@
 import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
+import { clearAnalyticsAccountState } from "@/lib/analytics-foundation"
 import { clearPendingComposerDrafts } from "./messages/composer-draft"
 import { lastCommunityRouteKey } from "./navigation/last-community-route"
 import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
@@ -156,6 +157,7 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
       // Best-effort cleanup; privacy mode or restricted storage must never throw.
     }
   }
+  clearAnalyticsAccountState()
   resetNavigationMemoryCache()
   runWorkPrefsInvalidateHooks()
   notifyAccountStorageReset()

@@ -1,6 +1,7 @@
 import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import {
   buildTextSelectionQuote,
@@ -181,11 +182,13 @@ export function createMessageActions({
       original()
       const message = getMessage(id)
       const name = deriveThreadName(message, context.channelName)
+      startAnalyticsTimer("nav", "thread.open", { surface: "create" })
       try {
         const data = await createThreadAsync({ serverId, channelId, messageId: id, name, assertActive: original })
         original()
         actionContext.get().onOpenThread?.(data.id)
       } catch (error) {
+        cancelAnalyticsTimer("nav")
         toastApiError(error, "Failed to create thread", original)
       }
     },

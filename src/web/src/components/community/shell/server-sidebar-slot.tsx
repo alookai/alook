@@ -14,6 +14,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -385,12 +386,14 @@ function ServerSidebar({
     // The visible-row observer is the only optimistic/read writer. Navigation
     // itself must leave account unread state untouched.
     markSwitch("channel", id)
+    startAnalyticsTimer("nav", "channel.switch", { surface: categories.some((c) => c.channels.some((ch) => ch.id === id && ch.type === "forum")) ? "forum" : "channel" })
     cancelPendingNavigation()
     getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(channelHref(serverId, id))
-  }, [cancelPendingNavigation, queryClient, serverId])
+  }, [cancelPendingNavigation, categories, queryClient, serverId])
 
   const setActiveForumThread = useCallback((_parentId: string, id: string) => {
     markSwitch("channel", id)
+    startAnalyticsTimer("nav", "thread.open", { surface: "open" })
     cancelPendingNavigation()
     getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
       channelHref(serverId, id),

@@ -4,6 +4,7 @@ import { ArrowRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { trackPaywallUpgradeClick, useTrackPaywallHit } from "@/hooks/community/use-analytics-timer"
 import type { MachineCapacitySummary } from "@alook/shared"
 import { CapacityUsagePopoverBody, CapacityUsageTriggerContent } from "@/components/community/bots/bot-active-summary"
 import {
@@ -51,6 +52,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
 }
 
 export function MachineLimitDialog({ open, onOpenChange, onViewPlan, reconnect = false, ...copyProps }: CapacityLimitDialogProps & { reconnect?: boolean }) {
+  useTrackPaywallHit(open, "machine_limit")
   const { tiers, upgradeable, title, description } = buildCapacityLimitCopy({ ...copyProps, kind: "machine", reconnect })
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -61,7 +63,7 @@ export function MachineLimitDialog({ open, onOpenChange, onViewPlan, reconnect =
         </DialogHeader>
         <PlanUpgradeTierList kind="machine" tiers={tiers} />
         <DialogFooter>
-          <CapacityLimitFooterActions upgradeable={upgradeable} onClose={() => onOpenChange(false)} onViewPlan={onViewPlan} />
+          <CapacityLimitFooterActions upgradeable={upgradeable} onClose={() => onOpenChange(false)} onViewPlan={() => { trackPaywallUpgradeClick("machine_limit"); onViewPlan() }} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

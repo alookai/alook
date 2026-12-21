@@ -2,6 +2,7 @@ import { projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityW
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import { fanOutRemoteLocalClonesTeardown } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
@@ -58,6 +59,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       return c.json({ tokenId, expiresAt }, 200)
     } catch (error) {
       if (error instanceof queries.productPlan.MachineLimitReachedError) {
+        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: error.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })
         return c.json(
           { error: "MACHINE_LIMIT_REACHED", machineCapacity: error.capacity },
           409,

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { BillingOffer } from "@alook/shared"
 import { render, setupUser } from "@/test/react-dom-harness"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 
 const summary = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 5, onlineCount: 1 }
@@ -73,5 +74,29 @@ describe("Machine capacity", () => {
     expect(view.getByText("Your 1 machine slot is in use")).toBeInTheDocument()
     expect(view.queryByText(/highest plan/i)).toBeNull()
     expect(view.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
+  })
+  it("emits paywall.hit and paywall.upgrade_click for machine limit dialog and respects Privacy opt-out", async () => {
+    resetAnalyticsFoundationForTests()
+    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const view = render(<MachineLimitDialog open onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} planId="free" planName="Free" offers={offers} />)
+    await setupUser().click(view.getByRole("button", { name: "Upgrade plan" }))
+    flushAnalyticsEvents()
+    const batch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(batch.events.map((e) => [e.kind, e.name, e.surface, e.target])).toEqual([
+      ["interaction", "paywall.hit", "machine_limit", "limit_dialog"],
+      ["interaction", "paywall.upgrade_click", "machine_limit", "view_plan"],
+    ])
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    view.rerender(<MachineLimitDialog open={false} onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} planId="free" planName="Free" offers={offers} />)
+    view.rerender(<MachineLimitDialog open onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} planId="free" planName="Free" offers={offers} />)
+    await setupUser().click(view.getByRole("button", { name: "Upgrade plan" }))
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
+    resetAnalyticsFoundationForTests()
   })
 })

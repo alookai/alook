@@ -18,6 +18,7 @@ import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
 import styles from "./billing-plan.module.css"
 import { tid } from "@/lib/community/testids"
 import { toAnalyticsCurrentPlan, toAnalyticsPlanId, trackPricingCtaClick } from "@/lib/analytics"
+import { trackPaywallUpgradeClick, useTrackPaywallHit } from "@/hooks/community/use-analytics-timer"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 
 function formatOffer(offer: BillingSummary["offers"][number]) {
@@ -128,6 +129,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
 }
 
 export function BillingSheet({ open, onOpenChange, onViewPlan, ...copyProps }: CapacityLimitDialogProps) {
+  useTrackPaywallHit(open, "bot_limit")
   const { tiers, upgradeable, title, description } = buildCapacityLimitCopy({ ...copyProps, kind: "bot" })
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -138,7 +140,7 @@ export function BillingSheet({ open, onOpenChange, onViewPlan, ...copyProps }: C
         </DialogHeader>
         <PlanUpgradeTierList kind="bot" tiers={tiers} />
         <DialogFooter>
-          <CapacityLimitFooterActions upgradeable={upgradeable} onClose={() => onOpenChange(false)} onViewPlan={onViewPlan} />
+          <CapacityLimitFooterActions upgradeable={upgradeable} onClose={() => onOpenChange(false)} onViewPlan={() => { trackPaywallUpgradeClick("bot_limit"); onViewPlan() }} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

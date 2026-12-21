@@ -37,13 +37,23 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.dauByClientVersion).toContain("blob6 = '0.1.109'");
     expect(queries.dailyUserActivity).toContain("ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT 100000");
     expect(queries.interactions).toContain("SUM(_sample_interval)");
+    expect(queries.interactions).toContain("blob3 NOT LIKE 'anon_%'");
+    expect(queries.interactions).toContain("AS registered_users");
+    expect(queries.interactions).toContain("AS anon_actors");
+    expect(queries.operations).toContain("AS registered_users");
     expect(queries.operations).toContain("quantileExactWeighted(0.5)(double1, _sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.95)(double1, _sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.99)(double1, _sample_interval)");
     expect(queries.operations).toContain("SUM(if(blob9 != 'ok', _sample_interval, 0))");
+    expect(queries.topOperationErrors).toContain("AS affected_registered_users");
     expect(queries.upgradeRecovery).toContain("blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'");
     expect(queries.featureAdoption).toContain("blob1 = 'feature' AND blob2 = 'feature.use'");
     expect(queries.versionCompare).toContain("blob6 IN ('0.1.108', '0.1.109')");
+
+    for (const opName of ["page.open", "channel.switch", "thread.open", "inbox.jump", "bot.create", "machine.enroll", "auth.sign_in"]) {
+      expect(queries.operations).not.toContain(opName);
+    }
+    expect(queries.interactions).not.toContain("paywall.");
   });
 
   it("rejects SQL injection, invalid versions/datasets, and >90-day windows", () => {

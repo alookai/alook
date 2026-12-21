@@ -21,6 +21,8 @@ const ANON_KEY = "alook:analytics-anon-id"
 const DAU_PREFIX = "alook:wae-dau:"
 const MAX_BUFFER_EVENTS = 64
 const FLUSH_INTERVAL_MS = 5_000
+const MAX_PENDING_TIMERS = 16
+const PENDING_TIMER_TTL_MS = 60_000
 const NATIVE_PLATFORMS = new Set<string>(["macos", "windows", "linux", "ios", "android"])
 const UA_PLATFORMS: ReadonlyArray<[RegExp, AnalyticsPlatform]> = [
   [/(iphone|ipad|ipod)/i, "ios"],
@@ -38,11 +40,16 @@ export interface MeasureAnalyticsOperationMeta {
   errorCode?: (error: unknown) => string | undefined
 }
 
+export type AnalyticsTimerMeta = { surface?: string; target?: string; entrySource?: string; preserve?: string }
+type PendingTimer = { name: string; startedAt: number; surface?: string; target?: string; entrySource?: string }
+
 const buffer: NormalizedAnalyticsEvent[] = []
+const pendingTimers = new Map<string, PendingTimer>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let idleHandle: number | null = null
 let cachedAnonId: string | null = null
 let cachedPlatform: AnalyticsPlatform | null = null
+let lastDauAccountId: string | null = null
 let lifecycleBound = false
 
 function nowMs(): number {
@@ -110,10 +117,12 @@ function clearFlushTimer(): void {
 }
 
 function handleVisibilityChange(): void {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") flushAnalyticsEvents()
+  if (typeof document === "undefined") return
+  if (document.visibilityState === "hidden") flushAnalyticsEvents()
+  else if (document.visibilityState === "visible" && lastDauAccountId) trackDailyActivePing(lastDauAccountId)
 }
 
-function ensureLifecycleAndSchedule(): void {
+function ensureLifecycle(schedule = false): void {
   ;(globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics = resetAnalyticsFoundationForTests
   if (!lifecycleBound && typeof window !== "undefined" && typeof document !== "undefined") {
     lifecycleBound = true
@@ -122,7 +131,7 @@ function ensureLifecycleAndSchedule(): void {
       window.addEventListener("pagehide", flushAnalyticsEvents)
     } catch {}
   }
-  if (flushTimer !== null || idleHandle !== null || typeof setTimeout !== "function") return
+  if (!schedule || flushTimer !== null || idleHandle !== null || typeof setTimeout !== "function") return
   flushTimer = setTimeout(() => {
     flushTimer = null
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
@@ -195,13 +204,16 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
     if (!normalized) return
     if (buffer.length >= MAX_BUFFER_EVENTS) buffer.shift()
     buffer.push(normalized)
-    ensureLifecycleAndSchedule()
+    ensureLifecycle(true)
   } catch {}
 }
 
 export function trackDailyActivePing(accountId: string, now?: number | Date): void {
   try {
-    if (typeof window === "undefined" || !accountId || readAnalyticsConsent() === "denied") return
+    if (typeof window === "undefined" || !accountId) return
+    lastDauAccountId = accountId
+    ensureLifecycle()
+    if (readAnalyticsConsent() === "denied") return
     const ms = now instanceof Date ? now.getTime() : (now ?? Date.now())
     const day = new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
     const key = `${DAU_PREFIX}${accountId}:${detectClientType()}`
@@ -210,6 +222,45 @@ export function trackDailyActivePing(accountId: string, now?: number | Date): vo
     trackAnalyticsEvent({ kind: "activity", name: "dau.ping" })
   } catch {}
 }
+
+export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): void {
+  try {
+    if (typeof window === "undefined" || !key || !name) return
+    const now = nowMs()
+    for (const [k, entry] of pendingTimers) if (now - entry.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
+    const existing = pendingTimers.get(key)
+    if (meta?.preserve && existing?.name === name && existing.surface === meta.preserve) return
+    pendingTimers.delete(key)
+    while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
+    pendingTimers.set(key, { name, startedAt: now, surface: meta?.surface, target: meta?.target, entrySource: meta?.entrySource })
+  } catch {}
+}
+
+export function cancelAnalyticsTimer(key: string): void { pendingTimers.delete(key) }
+
+export function finishAnalyticsTimer(
+  key: string,
+  options?: { outcome?: AnalyticsEventOutcome; errorCode?: string; surface?: string; target?: string; afterPaint?: boolean },
+): boolean {
+  try {
+    const entry = pendingTimers.get(key)
+    if (!entry) return false
+    pendingTimers.delete(key)
+    const elapsed = nowMs() - entry.startedAt
+    if (elapsed < 0 || elapsed > PENDING_TIMER_TTL_MS) return false
+    const emit = () => trackAnalyticsEvent({
+      kind: "operation", name: entry.name, outcome: options?.outcome ?? "ok", errorCode: options?.errorCode,
+      surface: entry.surface ?? options?.surface, target: options?.target ?? entry.target, entrySource: entry.entrySource,
+      durationMs: Math.max(0, nowMs() - entry.startedAt),
+    })
+    if (options?.afterPaint && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => { try { emit() } catch {} })
+    } else emit()
+    return true
+  } catch { return false }
+}
+
+export function clearAnalyticsAccountState(): void { lastDauAccountId = null; pendingTimers.clear() }
 
 function classifyOperationError(
   error: unknown,
@@ -303,6 +354,7 @@ export function measureAnalyticsOperation<T>(
 
 export function resetAnalyticsFoundationForTests(): void {
   clearFlushTimer()
+  clearAnalyticsAccountState()
   buffer.length = 0
   cachedAnonId = null
   cachedPlatform = null

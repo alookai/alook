@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
-import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { cancelAnalyticsTimer, startAnalyticsTimer, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -256,7 +257,7 @@ export function useAlookDocQuery(
 ) {
   const owner = useApplicationOwner()
   const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
-  return useQuery({
+  const query = useQuery({
     queryKey: alookDocContentQueryKey(owner, pageId, sourceMessageId),
     enabled: open && pageId !== null,
     initialData,
@@ -278,14 +279,20 @@ export function useAlookDocQuery(
       return result
     },
   }, owner.queryClient)
+  useFinishAnalyticsTimerOnPaint("page.open", open && Boolean(query.data), pageId ?? undefined)
+  return query
 }
 
 export function useTrackPagePreview(activePageKey: string | null, pageType: string | undefined): void {
   const trackedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!activePageKey || !pageType || trackedRef.current === activePageKey) return
-    trackedRef.current = activePageKey
-    trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: pageType, target: "page_preview" })
+    if (!activePageKey || !pageType) return
+    if (trackedRef.current !== activePageKey) {
+      trackedRef.current = activePageKey
+      trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: pageType, target: "page_preview" })
+    }
+    startAnalyticsTimer("page.open", "page.open", { surface: pageType })
+    return () => cancelAnalyticsTimer("page.open")
   }, [activePageKey, pageType])
 }
 

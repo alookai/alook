@@ -6,6 +6,7 @@ import {
   WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -434,5 +435,31 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     await expect(modelsRes.json()).resolves.toMatchObject({ machineId: "m_1", backendId: "claude" })
 
     expect((await req.human("POST", "/api/community/machines/m_1/stop", { headers: wtHeaders })).status).toBe(403)
+  })
+
+  it("emits machine.enroll paywall telemetry on MACHINE_LIMIT_REACHED for pair and reconnect", async () => {
+    const writeDataPoint = vi.fn()
+    const env = makeApiEnv(SECRET, { overrides: { ANALYTICS: { writeDataPoint } } })
+    const limitErr = new queries.productPlan.MachineLimitReachedError({
+      plan: { id: "free", displayName: "Free" },
+      isFounder: false,
+      limit: 1,
+      ownedCount: 1,
+      onlineCount: 1,
+    })
+    m.createPairingToken.mockRejectedValueOnce(limitErr)
+    m.createReconnectPairingToken.mockRejectedValueOnce(limitErr)
+
+    const pairRes = await req.human("POST", "/api/community/machines/pair", { env })
+    expect(pairRes.status).toBe(409)
+    const reconnectRes = await req.human("POST", "/api/community/machines/m_1/reconnect", { env })
+    expect(reconnectRes.status).toBe(409)
+
+    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+    for (const call of writeDataPoint.mock.calls) {
+      expect(call[0]).toMatchObject({
+        blobs: expect.arrayContaining(["operation", "machine.enroll", "u_owner", "api", "server", "paywall", "free", "error", "machine_limit_reached"]),
+      })
+    }
   })
 })

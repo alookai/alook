@@ -8,6 +8,7 @@ import { toastApiError } from "@/lib/api/client"
 import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityServerId } from "@/lib/community/navigation/community-route"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import {
   consumeVoluntaryLeave,
@@ -116,6 +117,7 @@ export function useShellRailController({
   }, [breakpoint, communityDb])
   const onServerNavigate = useCallback((id: string) => {
     markSwitch("server", id)
+    startAnalyticsTimer("nav", "channel.switch", { surface: "server" })
     viewOwner.get().navigation.push(serverDestination(id))
   }, [serverDestination, viewOwner])
   const homeDestination = useCallback(
@@ -227,6 +229,7 @@ export function useShellRailController({
   }, [activeServerId, onOpenActiveServerNotifications, viewOwner])
   const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
+    startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server" })
     const currentNavigation = viewOwner.get().navigation
     if (channelId) {
       const seq = options?.seq
