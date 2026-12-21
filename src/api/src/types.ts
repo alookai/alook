@@ -12,6 +12,7 @@ export interface ApiEnv {
   QUEUE_WORKER?: Fetcher
   TASK_QUEUE: Queue
   CACHE_KV: KVNamespace
+  ANALYTICS?: AnalyticsEngineDataset
   CF_VERSION_METADATA?: WorkerVersionMetadata
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string

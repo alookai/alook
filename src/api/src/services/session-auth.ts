@@ -10,28 +10,49 @@ const SESSION_TOKEN_COOKIE = "better-auth.session_token"
 const SECURE_SESSION_TOKEN_COOKIE = `__Secure-${SESSION_TOKEN_COOKIE}`
 const SESSION_DATA_COOKIE = "better-auth.session_data"
 const SECURE_SESSION_DATA_COOKIE = `__Secure-${SESSION_DATA_COOKIE}`
+const ANALYTICS_UID_COOKIE = "alook_analytics_uid"
+export const SECURE_ANALYTICS_UID_COOKIE = `__Secure-${ANALYTICS_UID_COOKIE}`
+const ANALYTICS_UID_VERSION = "v1"
+const ANALYTICS_UID_DOMAIN = "alook-analytics-uid:"
+const ANALYTICS_UID_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+const ANALYTICS_UID_REFRESH_THRESHOLD_SECONDS = 24 * 60 * 60
+const ANALYTICS_UID_USER_RE = /^[A-Za-z0-9_-]{1,48}$/
+const ANALYTICS_UID_TOKEN_HASH_RE = /^[0-9a-f]{32}$/
 
 const HMAC_ALGORITHM = { name: "HMAC", hash: "SHA-256" } as const
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 let cachedKeySecret: string | undefined
-let cachedVerifyKey: CryptoKey | undefined
+let cachedHmacKey: CryptoKey | undefined
 
-async function getHmacVerifyKey(secret: string): Promise<CryptoKey> {
-  if (cachedKeySecret === secret && cachedVerifyKey) {
-    return cachedVerifyKey
+async function getHmacKey(secret: string): Promise<CryptoKey> {
+  if (cachedKeySecret === secret && cachedHmacKey) {
+    return cachedHmacKey
   }
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
     HMAC_ALGORITHM,
     false,
-    ["verify"],
+    ["sign", "verify"],
   )
   cachedKeySecret = secret
-  cachedVerifyKey = key
+  cachedHmacKey = key
   return key
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = ""
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte)
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")
+}
+
+async function sessionTokenHashHex(sessionToken: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(sessionToken))
+  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
 function decodeCookieValue(raw: string): string {
@@ -91,7 +112,7 @@ export async function verifySignedCookieToken(
   const sigBytes = base64ToBytes(signature)
   if (!sigBytes) return null
   try {
-    const key = await getHmacVerifyKey(secret)
+    const key = await getHmacKey(secret)
     const valid = await crypto.subtle.verify(HMAC_ALGORITHM, key, sigBytes, encoder.encode(token))
     return valid ? token : null
   } catch {
@@ -181,7 +202,7 @@ export async function verifyCompactSessionDataCookie(
     expiresAt: envelope.expiresAt,
   })
   try {
-    const key = await getHmacVerifyKey(secret)
+    const key = await getHmacKey(secret)
     const valid = await crypto.subtle.verify(HMAC_ALGORITHM, key, sigBytes, encoder.encode(signingInput))
     if (!valid) return null
   } catch {
@@ -318,6 +339,221 @@ function candidateCookieValues(
   return values
 }
 
+async function resolveVerifiedCookieCache(
+  cookies: Map<string, string>,
+  verifiedToken: string,
+  secret: string,
+  isHttps: boolean,
+  expectedAccount: string | null,
+  nowMs: number,
+): Promise<ApiSessionResolution | null> {
+  const dataCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_DATA_COOKIE,
+    SESSION_DATA_COOKIE,
+    isHttps,
+    true,
+  )
+  for (const candidate of dataCandidates) {
+    const cached = await verifyCompactSessionDataCookie(candidate, secret, nowMs)
+    if (!cached || cached.sessionToken !== verifiedToken) continue
+    if (cached.status === "flagged") return null
+    if (expectedAccount !== null && expectedAccount !== cached.user.id) {
+      return { kind: "account-mismatch", expectedAccount, actualAccount: cached.user.id }
+    }
+    return { kind: "ok", user: cached.user }
+  }
+  return null
+}
+
+async function resolveVerifiedSessionToken(
+  tokenCandidates: readonly string[],
+  secret: string,
+): Promise<string | null> {
+  for (const candidate of tokenCandidates) {
+    const token = await verifySignedCookieToken(candidate, secret)
+    if (token) return token
+  }
+  return null
+}
+
+export async function createAnalyticsUidCookieValue(input: {
+  userId: string
+  sessionToken: string
+  secret: string
+  expiresAtMs?: number
+  nowMs?: number
+}): Promise<string> {
+  const nowSec = Math.floor((input.nowMs ?? Date.now()) / 1000)
+  const rawExpSec =
+    typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs)
+      ? Math.floor(input.expiresAtMs / 1000)
+      : nowSec + ANALYTICS_UID_MAX_AGE_SECONDS
+  const expSec = Math.min(rawExpSec, nowSec + ANALYTICS_UID_MAX_AGE_SECONDS)
+  const tokenHash = await sessionTokenHashHex(input.sessionToken)
+  const payload = `${ANALYTICS_UID_VERSION}.${input.userId}.${tokenHash}.${expSec}`
+  const sig = await crypto.subtle.sign(
+    HMAC_ALGORITHM,
+    await getHmacKey(input.secret),
+    encoder.encode(`${ANALYTICS_UID_DOMAIN}${payload}`),
+  )
+  return `${payload}.${bytesToBase64Url(new Uint8Array(sig))}`
+}
+
+async function verifyAnalyticsUidCookie(
+  value: string,
+  sessionToken: string,
+  secret: string,
+  nowMs: number,
+): Promise<{ userId: string; expSec: number } | null> {
+  const parts = value.split(".")
+  if (parts.length !== 5) return null
+  const [version, userId, tokenHash, expRaw, sigRaw] = parts
+  if (
+    version !== ANALYTICS_UID_VERSION
+    || !ANALYTICS_UID_USER_RE.test(userId!)
+    || !ANALYTICS_UID_TOKEN_HASH_RE.test(tokenHash!)
+    || !/^\d+$/.test(expRaw!)
+  ) {
+    return null
+  }
+  const expSec = Number(expRaw)
+  if (!Number.isSafeInteger(expSec) || expSec <= Math.floor(nowMs / 1000)) return null
+  const expectedHash = await sessionTokenHashHex(sessionToken)
+  if (tokenHash !== expectedHash) return null
+  const sigBytes = base64UrlToBytes(sigRaw!)
+  if (!sigBytes) return null
+  const payload = `${version}.${userId}.${tokenHash}.${expRaw}`
+  try {
+    const valid = await crypto.subtle.verify(
+      HMAC_ALGORITHM,
+      await getHmacKey(secret),
+      sigBytes,
+      encoder.encode(`${ANALYTICS_UID_DOMAIN}${payload}`),
+    )
+    return valid ? { userId: userId!, expSec } : null
+  } catch {
+    return null
+  }
+}
+
+export async function maybeBuildAnalyticsUidSetCookie(
+  request: Pick<Request, "headers" | "url">,
+  input: {
+    userId: string
+    secret: string | undefined
+    expiresAtMs?: number
+    nowMs?: number
+  },
+): Promise<string | null> {
+  const trimmedSecret = input.secret?.trim()
+  if (!trimmedSecret || !ANALYTICS_UID_USER_RE.test(input.userId)) return null
+  const cookies = parseCookieHeader(request.headers.get("cookie"))
+  const isHttps = new URL(request.url).protocol === "https:"
+  const tokenCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_TOKEN_COOKIE,
+    SESSION_TOKEN_COOKIE,
+    isHttps,
+    false,
+  )
+  if (tokenCandidates.length === 0) return null
+  const verifiedToken = await resolveVerifiedSessionToken(tokenCandidates, trimmedSecret)
+  if (!verifiedToken) return null
+
+  const nowMs = input.nowMs ?? Date.now()
+  const nowSec = Math.floor(nowMs / 1000)
+  const existingCandidates = candidateCookieValues(
+    cookies,
+    SECURE_ANALYTICS_UID_COOKIE,
+    ANALYTICS_UID_COOKIE,
+    isHttps,
+    false,
+  )
+  for (const candidate of existingCandidates) {
+    const verified = await verifyAnalyticsUidCookie(candidate, verifiedToken, trimmedSecret, nowMs)
+    if (
+      verified
+      && verified.userId === input.userId
+      && verified.expSec - nowSec > ANALYTICS_UID_REFRESH_THRESHOLD_SECONDS
+    ) {
+      return null
+    }
+  }
+
+  const value = await createAnalyticsUidCookieValue({
+    userId: input.userId,
+    sessionToken: verifiedToken,
+    secret: trimmedSecret,
+    expiresAtMs: input.expiresAtMs,
+    nowMs,
+  })
+  const rawExpSec =
+    typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs)
+      ? Math.floor(input.expiresAtMs / 1000)
+      : nowSec + ANALYTICS_UID_MAX_AGE_SECONDS
+  const maxAge = Math.max(1, Math.min(rawExpSec - nowSec, ANALYTICS_UID_MAX_AGE_SECONDS))
+  const name = isHttps ? SECURE_ANALYTICS_UID_COOKIE : ANALYTICS_UID_COOKIE
+  const parts = [`${name}=${value}`, "Path=/", `Max-Age=${maxAge}`, "HttpOnly", "SameSite=Lax"]
+  if (isHttps) parts.push("Secure")
+  return parts.join("; ")
+}
+
+export function buildClearAnalyticsUidCookies(includeSecure = true): string[] {
+  const cookies = [`${ANALYTICS_UID_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`]
+  if (includeSecure) {
+    cookies.push(`${SECURE_ANALYTICS_UID_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure`)
+  }
+  return cookies
+}
+
+export async function resolveCachedHumanSessionUserId(
+  request: Pick<Request, "headers" | "url">,
+  secret: string | undefined,
+  nowMs = Date.now(),
+): Promise<string | null> {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return null
+  const cookies = parseCookieHeader(request.headers.get("cookie"))
+  const isHttps = new URL(request.url).protocol === "https:"
+  const tokenCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_TOKEN_COOKIE,
+    SESSION_TOKEN_COOKIE,
+    isHttps,
+    false,
+  )
+  if (tokenCandidates.length === 0) return null
+  const verifiedToken = await resolveVerifiedSessionToken(tokenCandidates, trimmedSecret)
+  if (!verifiedToken) return null
+  const expectedAccount = request.headers.get(API_SESSION_ACCOUNT_HEADER)
+  const cached = await resolveVerifiedCookieCache(
+    cookies,
+    verifiedToken,
+    trimmedSecret,
+    isHttps,
+    expectedAccount,
+    nowMs,
+  )
+  if (cached?.kind === "ok") return cached.user.id
+  if (cached?.kind === "account-mismatch") return null
+
+  const uidCandidates = candidateCookieValues(
+    cookies,
+    SECURE_ANALYTICS_UID_COOKIE,
+    ANALYTICS_UID_COOKIE,
+    isHttps,
+    false,
+  )
+  for (const candidate of uidCandidates) {
+    const verified = await verifyAnalyticsUidCookie(candidate, verifiedToken, trimmedSecret, nowMs)
+    if (!verified) continue
+    if (expectedAccount !== null && expectedAccount !== verified.userId) return null
+    return verified.userId
+  }
+  return null
+}
+
 export async function resolveHumanSession(
   request: Pick<Request, "headers" | "url">,
   deps: {
@@ -347,14 +583,7 @@ export async function resolveHumanSession(
     return { kind: "error" }
   }
 
-  let verifiedToken: string | null = null
-  for (const candidate of tokenCandidates) {
-    const token = await verifySignedCookieToken(candidate, secret)
-    if (token) {
-      verifiedToken = token
-      break
-    }
-  }
+  const verifiedToken = await resolveVerifiedSessionToken(tokenCandidates, secret)
   if (!verifiedToken) {
     return { kind: "none" }
   }
@@ -363,32 +592,15 @@ export async function resolveHumanSession(
   const expectedAccount = request.headers.get(API_SESSION_ACCOUNT_HEADER)
 
   if (!deps.disableCookieCache) {
-    const dataCandidates = candidateCookieValues(
+    const cached = await resolveVerifiedCookieCache(
       cookies,
-      SECURE_SESSION_DATA_COOKIE,
-      SESSION_DATA_COOKIE,
+      verifiedToken,
+      secret,
       isHttps,
-      true,
+      expectedAccount,
+      nowMs,
     )
-    for (const candidate of dataCandidates) {
-      const cached = await verifyCompactSessionDataCookie(candidate, secret, nowMs)
-      if (!cached || cached.sessionToken !== verifiedToken) {
-        continue
-      }
-      if (cached.status === "ok") {
-        if (expectedAccount !== null && expectedAccount !== cached.user.id) {
-          return {
-            kind: "account-mismatch",
-            expectedAccount,
-            actualAccount: cached.user.id,
-          }
-        }
-        return { kind: "ok", user: cached.user }
-      }
-      if (cached.status === "flagged") {
-        break
-      }
-    }
+    if (cached) return cached
   }
 
   let row: Awaited<ReturnType<typeof queries.session.getSessionWithUserByToken>> = null

@@ -24,7 +24,10 @@ import {
 } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
-import { buildClearSessionDataCookies } from "../../services/session-auth"
+import {
+  buildClearSessionDataCookies,
+  maybeBuildAnalyticsUidSetCookie,
+} from "../../services/session-auth"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
 
@@ -96,6 +99,17 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (actor.kind === "human" && Number.isFinite(createdMs) && Date.now() - createdMs <= 30 * 24 * 60 * 60 * 1000) {
       try {
         pendingFirstHumanMessage = await queries.productAnalytics.getPendingFirstHumanMessage(db, userId)
+      } catch {}
+    }
+    if (actor.kind === "human") {
+      try {
+        const analyticsCookie = await maybeBuildAnalyticsUidSetCookie(c.req.raw, {
+          userId,
+          secret: c.env.BETTER_AUTH_SECRET,
+        })
+        if (analyticsCookie) {
+          c.header("Set-Cookie", analyticsCookie, { append: true })
+        }
       } catch {}
     }
     return c.json(
