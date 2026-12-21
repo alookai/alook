@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
 import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
+import { readBoundedRegularFileUtf8 } from "../util/security.js";
+
+const MANAGED_GUIDE_MAX_BYTES = 128 * 1024;
 
 export const ALOOK_RICH_FORMAT_GUIDE_FILENAME = "alook-rich-format.md";
 export const ALOOK_INLINE_HTML_GUIDE_FILENAME = "alook-inline-html.md";
@@ -377,11 +380,7 @@ const MANAGED_GUIDES: ReadonlyArray<{ readonly filename: string; readonly conten
 ];
 
 function syncManagedFile(target: string, content: string): boolean {
-  try {
-    if (readFileSync(target, "utf8") === content) return false;
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
-  }
+  if (readBoundedRegularFileUtf8(target, MANAGED_GUIDE_MAX_BYTES) === content) return false;
   const tmp = `${target}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
   try {
     writeFileSync(tmp, content, "utf8");
@@ -399,10 +398,10 @@ function syncManagedFile(target: string, content: string): boolean {
 
 function removeLegacyManagedGuide(workingDirectory: string): boolean {
   const legacyTarget = join(workingDirectory, LEGACY_ALOOK_PAGE_GUIDE_FILENAME);
+  if (readBoundedRegularFileUtf8(legacyTarget, MANAGED_GUIDE_MAX_BYTES) !== LEGACY_ALOOK_PAGE_GUIDE_CONTENT) {
+    return false;
+  }
   try {
-    const stat = lstatSync(legacyTarget);
-    if (!stat.isFile()) return false;
-    if (readFileSync(legacyTarget, "utf8") !== LEGACY_ALOOK_PAGE_GUIDE_CONTENT) return false;
     unlinkSync(legacyTarget);
     return true;
   } catch (error: unknown) {

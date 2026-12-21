@@ -549,4 +549,24 @@ describe("Windows shim paths with spaces", () => {
     }
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--settings", '{"fastMode":true}'])).not.toThrow();
   });
+
+  it("fails closed in probeCommandVersion and probeCommandOutput on win32 .cmd/.bat shims with shell metacharacters", () => {
+    vi.mocked(execFileSync).mockReset();
+
+    for (const badArg of ["&calc", "%COMSPEC%", "a^b", "x|whoami", 'foo"bar']) {
+      const verRes = probeCommandVersion("C:\\tools\\claude.cmd", [badArg], {}, "win32");
+      expect(verRes).toEqual({ ok: false, error: "unsafe_windows_shell_args" });
+
+      const outRes = probeCommandOutput("C:\\tools\\opencode.bat", [badArg], "win32");
+      expect(outRes).toEqual({ ok: false, error: "unsafe_windows_shell_args" });
+    }
+
+    const badCmdVer = probeCommandVersion("C:\\tools\\a&calc.cmd", [], {}, "win32");
+    expect(badCmdVer).toEqual({ ok: false, error: "unsafe_windows_shell_args" });
+
+    const badCmdOut = probeCommandOutput("C:\\tools\\%COMSPEC%.bat", ["--help"], "win32");
+    expect(badCmdOut).toEqual({ ok: false, error: "unsafe_windows_shell_args" });
+
+    expect(execFileSync).not.toHaveBeenCalled();
+  });
 });

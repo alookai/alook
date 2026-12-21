@@ -17,7 +17,7 @@ export default {
     }
     const isSendOtp = url.pathname === "/send/otp"
     const blocked = await guardInternalWorkerHttpRequest(request, {
-      internalToken: isSendOtp ? env.ALOOK_INTERNAL_TOKEN : undefined,
+      internalToken: env.ALOOK_INTERNAL_TOKEN,
     })
     if (blocked) return blocked
     if (request.method !== "POST") {

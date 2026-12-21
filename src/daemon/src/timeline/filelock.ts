@@ -12,11 +12,13 @@
  * timeline module's append path simple and matches alook's `execenv/filelock.ts`.
  */
 import * as fs from "fs";
+import { readBoundedRegularFileUtf8 } from "../util/security.js";
 
 /** Default age after which a held lock is considered stale and may be reclaimed. */
 export const DEFAULT_STALE_MS = 30_000;
 
 const META = "meta.json";
+const LOCK_META_MAX_BYTES = 4 * 1024;
 
 /**
  * Try to acquire the lock at `lockPath`. Returns true if acquired, false if the
@@ -72,16 +74,17 @@ function writeMeta(lockPath: string): void {
 }
 
 function isStale(lockPath: string, staleMs: number): boolean {
-  try {
-    const raw = fs.readFileSync(`${lockPath}/${META}`, "utf8");
-    const acquiredAt = (JSON.parse(raw) as { acquiredAt?: number }).acquiredAt;
-    if (typeof acquiredAt === "number") return Date.now() - acquiredAt > staleMs;
-  } catch {
-
+  const raw = readBoundedRegularFileUtf8(`${lockPath}/${META}`, LOCK_META_MAX_BYTES);
+  if (raw !== null) {
+    try {
+      const acquiredAt = (JSON.parse(raw) as { acquiredAt?: number }).acquiredAt;
+      if (typeof acquiredAt === "number") return Date.now() - acquiredAt > staleMs;
+    } catch {
+    }
   }
 
   try {
-    return Date.now() - fs.statSync(lockPath).mtimeMs > staleMs;
+    return Date.now() - fs.lstatSync(lockPath).mtimeMs > staleMs;
   } catch {
     return false; // lock vanished — let the retry mkdir decide
   }

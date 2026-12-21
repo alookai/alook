@@ -22,6 +22,8 @@ export {
 } from "./typing-fanout"
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
+const FOCUS_SET_WINDOW_MS = 2_000
+const FOCUS_SET_MAX_PER_WINDOW = 10
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
 export const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
@@ -127,6 +129,7 @@ type SocketFocusState = {
   seq: number
   closed: boolean
   chain: Promise<void>
+  recentCalls: number[]
 }
 
 const socketFocusStates = new WeakMap<WebSocket, SocketFocusState>()
@@ -134,7 +137,7 @@ const socketFocusStates = new WeakMap<WebSocket, SocketFocusState>()
 function getSocketFocusState(ws: WebSocket): SocketFocusState {
   let state = socketFocusStates.get(ws)
   if (!state) {
-    state = { seq: 0, closed: false, chain: Promise.resolve() }
+    state = { seq: 0, closed: false, chain: Promise.resolve(), recentCalls: [] }
     socketFocusStates.set(ws, state)
   }
   return state
@@ -150,6 +153,14 @@ export function handleClientFocusSet(
   if (msg.type !== COMMUNITY_FOCUS_SET_EVENT) return false
 
   const focusState = getSocketFocusState(ws)
+  const nowMs = Date.now()
+  while (focusState.recentCalls.length > 0 && nowMs - focusState.recentCalls[0]! >= FOCUS_SET_WINDOW_MS) {
+    focusState.recentCalls.shift()
+  }
+  if (focusState.recentCalls.length >= FOCUS_SET_MAX_PER_WINDOW) {
+    return Promise.resolve()
+  }
+  focusState.recentCalls.push(nowMs)
   focusState.seq += 1
   const mySeq = focusState.seq
 

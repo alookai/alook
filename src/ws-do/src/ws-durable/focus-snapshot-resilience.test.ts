@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cleanupHarness,
   createDO,
@@ -124,5 +124,45 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
       // Server scopeUserIds carries bot IDs only (not duplicating human onlineUserIds).
       scopeUserIds: ["bot_1"],
     })
+  })
+
+  it("throttles rapid focus.set floods per socket before hitting D1 or Room DOs", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-22T02:00:00Z"))
+    try {
+      const { context, getWebSockets } = createFocusContext()
+      const ws = createUserSocket("user_flood", { communityContract: BUSINESS_SCHEMA_VERSION })
+      getWebSockets.mockReturnValue([ws])
+      mockGetMember.mockResolvedValue({ id: "mem_flood" })
+      mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
+      mockListServerBotPresenceAndStatuses.mockResolvedValue({
+        botUserIds: [],
+        onlineBotUserIds: [],
+        botStatuses: [],
+      })
+      mockStubFetch.mockImplementation(async () => Response.json({ ok: true, onlineUserIds: [] }))
+
+      for (let i = 0; i < 30; i += 1) {
+        await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+          type: COMMUNITY_FOCUS_SET_EVENT,
+          serverId: `srv_${i % 2}`,
+          channelIds: [`ch_${i}`],
+        })
+      }
+
+      expect(mockGetMember.mock.calls.length).toBeLessThanOrEqual(10)
+      expect(mockGetMember.mock.calls.length).toBeGreaterThan(0)
+
+      const callsAtCap = mockGetMember.mock.calls.length
+      vi.advanceTimersByTime(2_100)
+      await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+        type: COMMUNITY_FOCUS_SET_EVENT,
+        serverId: "srv_after",
+        channelIds: [],
+      })
+      expect(mockGetMember.mock.calls.length).toBe(callsAtCap + 1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

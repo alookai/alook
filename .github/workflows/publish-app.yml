@@ -55,7 +55,7 @@ jobs:
       - name: Upgrade npm for Trusted Publishers
         if: steps.check.outputs.skip == 'false'
         run: |
-          npm install -g --prefix="$RUNNER_TEMP/npm-new" npm@latest
+          npm install -g --ignore-scripts --prefix="$RUNNER_TEMP/npm-new" npm@11.21.3
           echo "$RUNNER_TEMP/npm-new/bin" >> "$GITHUB_PATH"
 
       - run: pnpm install --frozen-lockfile

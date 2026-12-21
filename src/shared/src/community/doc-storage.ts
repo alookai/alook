@@ -13,6 +13,7 @@ import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
+export const SLIDES_MAX_ASSETS = 200
 
 export function isMarkdownBackedPageType(type: string): type is "docs" | "slides" {
   return type === "docs" || type === "slides"

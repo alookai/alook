@@ -2101,7 +2101,7 @@ describe("Mobile release availability", () => {
     expect(androidMainActivity).toContain("package ai.alook.android")
     expect(mobileReleaseWorkflow).toContain("build-android:")
     expect(mobileReleaseWorkflow).toContain(
-      "if: github.event_name == 'push' || inputs.android == true",
+      "if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.android == true || inputs.play_upload == true)",
     )
     expect(mobileReleaseWorkflow).toContain(
       'yes | "$sdkmanager" --licenses >/dev/null || [[ ${PIPESTATUS[1]} -eq 0 ]]',
@@ -2783,6 +2783,24 @@ describe("Release upgrade gate contract", () => {
       const npmIdx = steps.findIndex((step) => step.run?.includes("npm publish"))
       expect(gateIdx, name).toBeGreaterThan(-1)
       expect(gateIdx, name).toBeLessThan(npmIdx)
+    }
+  })
+
+  it("guards mobile release signing/upload jobs to main, pins exact npm in publish workflows, and forbids static <<EOF into GITHUB_OUTPUT", () => {
+    const mobileJobs = yaml.parse(mobileReleaseWorkflow).jobs as Record<string, { if?: string }>
+    for (const jobName of ["build-ios", "build-android"]) {
+      expect(mobileJobs[jobName]?.if, `mobile-release.yml:${jobName}`).toContain("github.ref == 'refs/heads/main'")
+    }
+
+    for (const filename of readdirSync(workflowRoot).filter((name) => /^publish-.*\.ya?ml$/.test(name))) {
+      const text = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
+      expect(text, filename).not.toContain("npm@latest")
+      expect(text, filename).toMatch(/npm install -g .*--ignore-scripts.*npm@\d+\.\d+\.\d+/)
+    }
+
+    for (const filename of readdirSync(workflowRoot).filter((name) => /\.ya?ml$/.test(name))) {
+      const text = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
+      expect(text, filename).not.toMatch(/echo\s+["'][^"']*<<EOF["'][\s\S]{0,400}>>\s*"?\$GITHUB_OUTPUT"?/)
     }
   })
 })

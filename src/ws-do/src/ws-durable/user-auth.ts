@@ -548,7 +548,7 @@ export async function handleWebSocketMessage(
     ws.close(1008, "Unsupported community contract")
     return
   }
-  if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed)) return
+  if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed, ws)) return
   if (state.type === "user") {
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
       retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))

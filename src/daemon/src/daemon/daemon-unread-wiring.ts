@@ -19,6 +19,7 @@ import {
   type PreparedUnreadDelivery,
   type UnreadDeliveryContext,
 } from "../manager/index.js";
+import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
   formatInlinedUnreadWakePrompt,
@@ -111,7 +112,8 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
         };
       },
       onResetError: (agentId, error) => {
-        const message = error instanceof Error ? error.message : String(error);
+        const raw = error instanceof Error ? error.message : String(error);
+        const message = scrubAuditSecrets(raw).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN);
         deps.log.error("memory commit saved but reset failed", { agentId, error: message });
         deps.emitBotAuditEvent(
           agentId,

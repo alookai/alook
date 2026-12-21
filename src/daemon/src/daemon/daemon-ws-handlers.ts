@@ -8,6 +8,7 @@ import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
+import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { PiiStore } from "../pii/store.js";
 import {
   parseLocalClonesTarget,
@@ -208,14 +209,19 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       }
       void lc.handleTunnelReq(command).then(
         (res) => channel.reportMachineTunnelRes(res),
-        (err) =>
+        (err) => {
+          log.warn("machine tunnel rpc failed", {
+            requestId: command.requestId,
+            error: scrubAuditSecrets(err instanceof Error ? err.message : String(err)).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN),
+          });
           channel.reportMachineTunnelRes({
             type: "machine:tunnel_res",
             requestId: command.requestId,
             status: 500,
-            error: String(err),
+            error: "internal error",
             code: "internal_error",
-          }),
+          });
+        },
       );
       return WS_CONTROL_COMMAND_CONSUMED;
     }

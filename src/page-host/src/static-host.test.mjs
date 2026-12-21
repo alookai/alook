@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { handleStaticPageHostRequest, resetStaticHostMemoForTests } from "./static-host.mjs";
 import { StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
@@ -862,5 +862,46 @@ describe("static HTML page host", () => {
     const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it("negatively caches 404 public-resolve misses in caches.default so repeated random probes hit webFetch once", async () => {
+    const bucket = createMemoryR2();
+    const cacheStore = new Map();
+    const fakeCache = {
+      async match(key) {
+        const entry = cacheStore.get(String(key));
+        if (!entry) return undefined;
+        return new Response(entry.body, { status: entry.status, headers: entry.headers });
+      },
+      async put(key, response) {
+        cacheStore.set(String(key), {
+          status: response.status,
+          headers: Object.fromEntries(response.headers.entries()),
+          body: await response.arrayBuffer(),
+        });
+      },
+      async delete(key) {
+        return cacheStore.delete(String(key));
+      },
+    };
+    const origCaches = globalThis.caches;
+    Object.defineProperty(globalThis, "caches", { value: { default: fakeCache }, configurable: true });
+    try {
+      const webFetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "Page not found" }), { status: 404 }));
+      const env = makeEnv(bucket, { ALOOK_WEB: { fetch: webFetchMock } });
+      const randomToken = "R".repeat(43);
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await handleStaticPageHostRequest(new Request(`https://alook.page/${randomToken}`), env);
+        expect(res.status).toBe(404);
+      }
+      expect(webFetchMock).toHaveBeenCalledTimes(1);
+      const negEntry = [...cacheStore.entries()].find(([k]) => k.startsWith("https://neg.public-resolve.invalid/"));
+      expect(negEntry).toBeDefined();
+      expect(negEntry[1].status).toBe(404);
+      expect(negEntry[1].headers["cache-control"]).toBe("public, max-age=30");
+    } finally {
+      Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
+    }
   });
 });

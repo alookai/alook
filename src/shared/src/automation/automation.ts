@@ -56,7 +56,7 @@ export const AutomationMessageSendSchema = z.strictObject({
   target: z.string().min(1).max(1024).refine((value) => { try { parseRef(value); return true } catch { return false } }, "Use a channel or DM ref"),
   as: z.string().max(128).refine((value) => value === "me" || value.startsWith("@") && Boolean(parseNameAndTag(value.slice(1))), "Use me or @name#NNNN"),
   content: z.string().max(MAX_MESSAGE_CONTENT_LENGTH).refine((value) => value.trim().length > 0, "Message content is required"),
-  nonce: z.string().min(1).max(128),
+  nonce: z.string().min(1).max(128).refine((value) => !value.trim().toLowerCase().startsWith("srv:"), "Nonce prefix 'srv:' is reserved"),
 })
 
 export const AutomationMessageSentSchema = z.object({

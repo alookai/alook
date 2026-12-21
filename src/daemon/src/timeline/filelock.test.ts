@@ -70,4 +70,22 @@ describe("filelock", () => {
     const lp = lockPathFor(path.join(os.tmpdir(), "filelock-nope-" + process.pid, "missing"), "day.jsonl");
     expect(() => acquireLock(lp)).toThrow();
   });
+
+  it("completes in <100ms and falls back to lock mtime when meta.json is a symlink or oversized", () => {
+    const lp = lockPathFor(tmpDir(), "day.jsonl");
+    expect(acquireLock(lp)).toBe(true);
+    fs.rmSync(`${lp}/meta.json`, { force: true });
+    if (process.platform !== "win32") {
+      fs.symlinkSync("/dev/zero", `${lp}/meta.json`);
+    } else {
+      fs.writeFileSync(`${lp}/meta.json`, "x".repeat(32_768), "utf8");
+    }
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lp, old, old);
+
+    const start = performance.now();
+    expect(acquireLock(lp, 1_000)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(100);
+    releaseLock(lp);
+  });
 });

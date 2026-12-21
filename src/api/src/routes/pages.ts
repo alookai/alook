@@ -21,11 +21,13 @@ import {
   matchesIfNoneMatch,
   normalizeDocEtag,
   PAGE_ASSET_MAX_BYTES,
+  pageAssetKey,
   purgePublicDocEdgeCache,
   readDocFromR2,
   readPageAssetFromR2,
   readPageThemeCssFromR2,
   resolveDocAccess,
+  SLIDES_MAX_ASSETS,
   writeDocToR2,
   writePageAssetToR2,
   writePageThemeCssToR2,
@@ -573,6 +575,13 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .post("/:id/assets", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
+    const rate = await checkRateLimit(c.env, "community:upload", actor.userId)
+    if (!rate.allowed) {
+      return Response.json(
+        { error: "rate limited" },
+        { status: 429, headers: { ...DOC_NO_CACHE_HEADERS, "Retry-After": String(rate.retryAfterSec) } },
+      )
+    }
     const pageId = c.req.param("id")
     const [source, sourceErr] = parsePageQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
     if (sourceErr) return sourceErr
@@ -587,6 +596,19 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!sniffed) return Response.json({ error: "A PNG, JPEG, WebP, or GIF image is required" }, { status: 415, headers: DOC_NO_CACHE_HEADERS })
     const hash = createHash("sha256").update(body.bytes).digest("hex").slice(0, 16)
     const name = `${hash}.${ASSET_EXT_BY_MIME[sniffed.contentType] ?? "png"}`
+    const existing = await c.env.COMMUNITY_MEDIA.head(pageAssetKey(access.page.id, name))
+    if (!existing) {
+      const listed = await c.env.COMMUNITY_MEDIA.list({
+        prefix: `pages/${access.page.id}/assets/`,
+        limit: SLIDES_MAX_ASSETS,
+      })
+      if (listed.objects.length >= SLIDES_MAX_ASSETS || listed.truncated) {
+        return Response.json(
+          { error: "Slides deck reached maximum asset limit", code: "PAGE_ASSET_LIMIT_REACHED", limit: SLIDES_MAX_ASSETS },
+          { status: 409, headers: DOC_NO_CACHE_HEADERS },
+        )
+      }
+    }
     const saved = await writePageAssetToR2(c.env, {
       pageId: access.page.id,
       ownerUserId: access.page.ownerUserId,

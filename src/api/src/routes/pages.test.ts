@@ -936,4 +936,64 @@ describe("pages & public-pages routes", () => {
       shareUrl: `https://alook.page/${shareToken}`,
     })
   })
+
+  it("enforces rate limit (429) and per-page asset cap (409) on POST /api/community/pages/:id/assets while allowing idempotent re-uploads", async () => {
+    const pageId = "page_slides_cap"
+    q.communityPage.getReadableResource.mockResolvedValue({
+      id: pageId,
+      artifactId: "art_slides_cap",
+      archiveAttachmentId: "att_slides_cap",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: null,
+      type: "slides" as const,
+      title: "Deck",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    })
+    const png1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const png2 = Buffer.concat([png1, Buffer.from([0x00])])
+    const postAsset = (body: Uint8Array, headers: Record<string, string> = {
+      Cookie: humanCookie(),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }) =>
+      app.request(
+        `https://alook.ai/api/community/pages/${pageId}/assets`,
+        { method: "POST", headers: { ...headers, "Content-Type": "image/png" }, body },
+        env,
+      )
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 23 })
+    const rlRes = await postAsset(png1)
+    expect(rlRes.status).toBe(429)
+    expect(rlRes.headers.get("Retry-After")).toBe("23")
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(env, "community:upload", "owner_1")
+
+    expect((await postAsset(png1)).status).toBe(201)
+
+    for (let i = 0; i < 199; i++) {
+      await env.COMMUNITY_MEDIA.put(`pages/${pageId}/assets/existing_${i}.png`, png1)
+    }
+
+    const capRes = await postAsset(png2)
+    expect(capRes.status).toBe(409)
+    await expect(capRes.json()).resolves.toMatchObject({
+      error: { message: "Slides deck reached maximum asset limit" },
+    })
+
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const botCapRes = await postAsset(png2, { Authorization: "Bearer crk_bot_tok" })
+    expect(botCapRes.status).toBe(409)
+    await expect(botCapRes.json()).resolves.toMatchObject({
+      code: "PAGE_ASSET_LIMIT_REACHED",
+      limit: 200,
+    })
+
+    expect((await postAsset(png1)).status).toBe(201)
+  })
 })

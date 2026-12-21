@@ -45,7 +45,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build signed iOS IPA
-    if: github.event_name == 'push' || inputs.ios == true
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ios == true)
     runs-on: xcode-27
     timeout-minutes: 55
     permissions:
@@ -288,7 +288,7 @@ jobs:
 
   build-android:
     name: Build signed Android APK and AAB
-    if: github.event_name == 'push' || inputs.android == true || inputs.play_upload == true
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.android == true || inputs.play_upload == true)
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:

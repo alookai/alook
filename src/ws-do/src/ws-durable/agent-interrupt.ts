@@ -1,15 +1,36 @@
 import { AgentInterruptRequestSchema } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { setBoundedMapEntry } from "./bounded-map"
 import type { UserConnectionState, WsDurableContext } from "./internal"
+
+const AGENT_INTERRUPT_COOLDOWN_MS = 500
+const MAX_TRACKED_AGENTS_PER_SOCKET = 64
+const interruptCooldowns = new WeakMap<WebSocket, Map<string, number>>()
+
+function allowAgentInterrupt(ws: WebSocket | undefined, agentId: string): boolean {
+  if (!ws) return true
+  let perAgent = interruptCooldowns.get(ws)
+  if (!perAgent) {
+    perAgent = new Map()
+    interruptCooldowns.set(ws, perAgent)
+  }
+  const now = Date.now()
+  const lastAt = perAgent.get(agentId)
+  if (lastAt !== undefined && now - lastAt < AGENT_INTERRUPT_COOLDOWN_MS) return false
+  setBoundedMapEntry(perAgent, agentId, now, MAX_TRACKED_AGENTS_PER_SOCKET)
+  return true
+}
 
 export async function handleUserAgentInterrupt(
   context: WsDurableContext,
   state: UserConnectionState,
   parsed: unknown,
+  ws?: WebSocket,
 ): Promise<boolean> {
   if (!parsed || typeof parsed !== "object" || (parsed as { type?: unknown }).type !== "agent:interrupt") return false
   const request = AgentInterruptRequestSchema.safeParse(parsed)
   if (!request.success) return true
+  if (!allowAgentInterrupt(ws, request.data.agentId)) return true
 
   try {
     const db = createDb(context.env.DB)

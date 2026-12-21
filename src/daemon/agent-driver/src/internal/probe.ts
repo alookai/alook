@@ -139,6 +139,8 @@ export function probeCommandVersion(
 ): VersionProbeResult {
   try {
     const shell = needsWindowsShimShell(command, platform);
+    const fullArgs = [...args, "--version"];
+    if (shell) assertSafeWindowsShellArgs(command, fullArgs);
     // Run non-interactively: feed empty stdin (`input: ""`) so a CLI that would
     // otherwise block on a prompt can't hang, and set `CI` in the child env
     // (options object only — never mutate `process.env`, per the statelessness
@@ -146,7 +148,7 @@ export function probeCommandVersion(
     // (execFileSync returns it) — that's what we parse. A misbehaving shim that
     // ignores all of this and prints a prompt anyway is caught by the
     // `looksLikeVersion` validation below.
-    const out = execFileSync(quoteWindowsShimCommand(command, platform), [...args, "--version"], {
+    const out = execFileSync(quoteWindowsShimCommand(command, platform), fullArgs, {
       encoding: "utf8",
       timeout: probeTimeoutMs(platform),
       shell,
@@ -172,11 +174,13 @@ export function probeCommandOutput(
   platform: NodeJS.Platform = process.platform,
 ): CommandOutputProbeResult {
   try {
+    const shell = needsWindowsShimShell(command, platform);
+    if (shell) assertSafeWindowsShellArgs(command, args);
     const output = execFileSync(quoteWindowsShimCommand(command, platform), args, {
       encoding: "utf8",
       timeout: probeTimeoutMs(platform),
       maxBuffer: PROBE_OUTPUT_MAX_BYTES,
-      shell: needsWindowsShimShell(command, platform),
+      shell,
       stdio: ["pipe", "pipe", "ignore"],
       input: "",
       env: scrubbedProbeEnv(),
@@ -313,15 +317,18 @@ export function assertSafeDriverArg(label: string, value: string, pattern: RegEx
 }
 
 export function assertSafeWindowsShellArgs(command: string, args: readonly string[]): void {
+  const fail = (message: string): never => {
+    throw Object.assign(new Error(message), { code: "unsafe_windows_shell_args" });
+  };
   if (WINDOWS_SHELL_METACHAR_RE.test(command) || command.includes('"')) {
-    throw new Error("Refusing to invoke Windows shell with unsafe command characters");
+    fail("Refusing to invoke Windows shell with unsafe command characters");
   }
   for (const arg of args) {
     if (WINDOWS_SHELL_METACHAR_RE.test(arg)) {
-      throw new Error("Refusing to invoke Windows shell with shell metacharacters in arguments");
+      fail("Refusing to invoke Windows shell with shell metacharacters in arguments");
     }
     if (arg.includes('"') && !ALLOWED_QUOTED_SHELL_ARGS.has(arg)) {
-      throw new Error("Refusing to invoke Windows shell with quoted argument");
+      fail("Refusing to invoke Windows shell with quoted argument");
     }
   }
 }

@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
   cleanupHarness,
@@ -96,5 +96,36 @@ describe("agent running-turn interrupt WS routing", () => {
     expect(mockStubFetch).toHaveBeenCalledTimes(2)
     const forwarded = mockStubFetch.mock.calls[1]![0] as Request
     await expect(forwarded.json()).resolves.toEqual(request)
+  })
+
+  it("enforces per-socket per-agent cooldown against rapid agent:interrupt floods", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-22T02:00:00Z"))
+    try {
+      const { durable } = createDO()
+      const ws = userSocket()
+      mockGetBotBindingWithOwner.mockResolvedValue({ ...binding, isActive: true })
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do_1"])
+
+      for (let i = 0; i < 30; i += 1) {
+        await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      }
+
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
+      expect(mockStubFetch).toHaveBeenCalledTimes(1)
+
+      // Distinct agentId on the same socket is allowed immediately
+      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "agent:interrupt", agentId: "bot_2" }))
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(2)
+      expect(mockStubFetch).toHaveBeenCalledTimes(2)
+
+      // After cooldown window, bot_1 is allowed again
+      vi.advanceTimersByTime(500)
+      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(3)
+      expect(mockStubFetch).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -69,7 +69,7 @@ export function scrubAuditSecrets(text: string): string {
     .replace(ALOOK_TOKEN_REDACTION_RE, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
-    .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9._-]{8,}\b/g, "[redacted-token]")
+    .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|glpat-|npm_|AIza)[A-Za-z0-9._-]{8,}\b|\bAKIA[0-9A-Z]{16}\b/g, "[redacted-token]")
     .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, "$1$2:[redacted]@")
     .replace(AUDIT_QUOTED_CRED_RE, '$1$2$1:$3[redacted]$3')
     .replace(AUDIT_CRED_ASSIGN_RE, "$1[redacted]");
