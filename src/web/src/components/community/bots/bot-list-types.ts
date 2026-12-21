@@ -24,6 +24,7 @@ export type BotListController = {
   setBillingOpen: (open: boolean) => void
   billingOffers?: readonly BillingOffer[]
   canShowLimit: boolean
+  hidePlanSummary?: boolean
   bots: BotSummary[]
   planSummary: BotCapacitySummary | null
   isCreateDisabled: boolean

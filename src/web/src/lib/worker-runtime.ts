@@ -8,6 +8,8 @@ export interface WebWorkerEnv {
   BLOG_WORKER?: Fetcher
   BLOG_DISCOVERY_REQUIRED?: string
   DEV_API_URL?: string
+  DEV_WS_DO_URL?: string
+  ALOOK_SELF_HOSTED?: string
   CF_VERSION_METADATA?: WorkerVersionMetadata
 }
 
@@ -24,10 +26,36 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
 }
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[A-Za-z0-9_-]{6,64}\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
-const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/"] as const
+const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/", "/_att/"] as const
+
+const WS_PROXY_PATHS = new Set(["/api/ws/user", "/api/ws/community-daemon"])
 
 function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
+}
+
+function isWsProxyPath(pathname: string): boolean {
+  return WS_PROXY_PATHS.has(pathname)
+}
+
+function resolveForwardedProto(headers: Headers, fallbackUrl: URL): string {
+  const incoming = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase()
+  return incoming === "http" || incoming === "https"
+    ? incoming
+    : fallbackUrl.protocol.replace(/:$/, "")
+}
+
+function resolveForwardedHost(headers: Headers, fallbackUrl: URL): string {
+  const incoming = headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+  if (incoming && !/[/?#@\s]/.test(incoming)) {
+    try {
+      const parsed = new URL(`http://${incoming}`)
+      if (parsed.hostname && parsed.pathname === "/") return parsed.host
+    } catch {
+      // Fall back to request URL host when header is malformed.
+    }
+  }
+  return fallbackUrl.host
 }
 
 function isBlogWorkerPath(pathname: string): boolean {
@@ -45,8 +73,8 @@ function isDevApiProxyPath(pathname: string): boolean {
 async function proxyToDevApi(request: Request, url: URL, devApiUrl: string): Promise<Response> {
   const target = new URL(`${url.pathname}${url.search}`, devApiUrl)
   const headers = new Headers(request.headers)
-  headers.set("X-Forwarded-Host", url.host)
-  headers.set("X-Forwarded-Proto", url.protocol.replace(/:$/, ""))
+  headers.set("X-Forwarded-Host", resolveForwardedHost(request.headers, url))
+  headers.set("X-Forwarded-Proto", resolveForwardedProto(request.headers, url))
   const forwarded = new Request(new Request(target.toString(), request), {
     headers,
     redirect: "manual",
@@ -155,13 +183,16 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
     async fetch(request, env) {
       const headers = new Headers(request.headers)
       headers.delete("X-Alook-Internal")
+      headers.delete("X-Alook-Client-Ip-Key")
       const sanitized = new Request(request, { headers })
       const url = new URL(sanitized.url)
       const hostname = url.hostname.toLowerCase()
+      const selfHosted = env.ALOOK_SELF_HOSTED === "1"
 
       if (
         sanitized.headers.get("x-forwarded-proto") === "http" &&
-        !isLocalHostname(hostname)
+        !isLocalHostname(hostname) &&
+        !selfHosted
       ) {
         const httpsUrl = new URL(sanitized.url)
         httpsUrl.protocol = "https:"
@@ -178,7 +209,17 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return await env.BLOG_WORKER.fetch(sanitized)
       }
 
-      if (isLocalHostname(hostname) && env.DEV_API_URL && isDevApiProxyPath(url.pathname)) {
+      if (
+        (selfHosted || isLocalHostname(hostname)) &&
+        env.DEV_WS_DO_URL &&
+        sanitized.method.toUpperCase() === "GET" &&
+        sanitized.headers.get("upgrade")?.toLowerCase() === "websocket" &&
+        isWsProxyPath(url.pathname)
+      ) {
+        return await proxyToDevApi(sanitized, url, env.DEV_WS_DO_URL)
+      }
+
+      if ((selfHosted || isLocalHostname(hostname)) && env.DEV_API_URL && isDevApiProxyPath(url.pathname)) {
         return await proxyToDevApi(sanitized, url, env.DEV_API_URL)
       }
 

@@ -8,7 +8,7 @@ import {
   queueTaskIdentity,
   readBoundedJsonRequest,
 } from "@alook/shared"
-import { withInternalTokenFetcher } from "@alook/shared/ws-do-client"
+import { fetchViaBindingOrDevFallback, withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
 import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
@@ -30,8 +30,32 @@ function isDevHttpEnabled(env: Env): boolean {
   return nodeEnv === "development"
 }
 
+function withDevFallbackFetcher(
+  binding: Fetcher | undefined,
+  devWsDoUrl: string,
+  internalToken?: string,
+): Fetcher {
+  const target = binding as unknown as { fetch(input: string, init?: RequestInit): Promise<Response> } | undefined
+  return {
+    fetch(input: RequestInfo | URL, init?: RequestInit) {
+      const req = input instanceof Request ? input : new Request(input, init)
+      const { pathname, search } = new URL(req.url)
+      return fetchViaBindingOrDevFallback(target, devWsDoUrl, `${pathname}${search}`, {
+        method: init?.method ?? req.method,
+        headers: init?.headers ?? req.headers,
+        body: init?.body ?? req.body,
+        signal: init?.signal ?? req.signal,
+      }, { logPrefix: "queue_wake", log, internalToken })
+    },
+  } as unknown as Fetcher
+}
+
 function withAuthEnv(env: Env): Env {
   const token = env.ALOOK_INTERNAL_TOKEN?.trim()
+  const devWsDoUrl = isDevHttpEnabled(env) ? env.DEV_WS_DO_URL?.trim() : undefined
+  if (devWsDoUrl) {
+    return { ...env, WS_DO_WORKER: withDevFallbackFetcher(env.WS_DO_WORKER, devWsDoUrl, token) }
+  }
   if (!token || !env.WS_DO_WORKER) return env
   return {
     ...env,

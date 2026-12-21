@@ -2,69 +2,34 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useSession } from "@/lib/auth-client"
-
-type AuthPageConfig = {
-  isProd: boolean
-  appleEnabled: boolean
-  turnstileSiteKey: string | null
-  localPasswordRequired: boolean
-}
+import {
+  DEFAULT_AUTH_RUNTIME_CONFIG,
+  fetchAuthRuntimeConfig,
+  normalizeTurnstileSiteKey,
+  type AuthRuntimeConfig,
+} from "./use-deployment-config"
 
 type UseAuthPageStateOptions = {
   postLoginUrl: string
   bypassRedirect: boolean
   initialIsProd?: boolean
   initialAppleEnabled?: boolean
+  initialGithubEnabled?: boolean
+  initialGoogleEnabled?: boolean
   initialTurnstileSiteKey?: string | null
   initialLocalPasswordRequired?: boolean
+  initialSelfHosted?: boolean
 }
 
 type AuthPageState = {
   ready: boolean
   isProd: boolean
   appleEnabled: boolean
+  githubEnabled: boolean
+  googleEnabled: boolean
   turnstileSiteKey: string | null
   localPasswordRequired: boolean
-}
-
-const FALLBACK_AUTH_PAGE_CONFIG: AuthPageConfig = {
-  isProd: true,
-  appleEnabled: false,
-  turnstileSiteKey: null,
-  localPasswordRequired: false,
-}
-
-function normalizeSiteKey(value: unknown): string | null {
-  if (typeof value !== "string") return null
-  const trimmed = value.trim()
-  return trimmed || null
-}
-
-function parseAuthPageConfig(value: unknown): AuthPageConfig | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
-  if (typeof record.isProd !== "boolean" || typeof record.appleEnabled !== "boolean") {
-    return null
-  }
-  if (
-    record.turnstileSiteKey !== undefined
-    && record.turnstileSiteKey !== null
-    && typeof record.turnstileSiteKey !== "string"
-  ) {
-    return null
-  }
-  if (
-    record.localPasswordRequired !== undefined
-    && typeof record.localPasswordRequired !== "boolean"
-  ) {
-    return null
-  }
-  return {
-    isProd: record.isProd,
-    appleEnabled: record.appleEnabled,
-    turnstileSiteKey: normalizeSiteKey(record.turnstileSiteKey),
-    localPasswordRequired: record.localPasswordRequired === true,
-  }
+  selfHosted: boolean
 }
 
 export function useAuthPageState({
@@ -72,26 +37,23 @@ export function useAuthPageState({
   bypassRedirect,
   initialIsProd,
   initialAppleEnabled,
+  initialGithubEnabled,
+  initialGoogleEnabled,
   initialTurnstileSiteKey,
   initialLocalPasswordRequired,
+  initialSelfHosted,
 }: UseAuthPageStateOptions): AuthPageState {
   const session = useSession()
   const hasInitialConfig = initialIsProd !== undefined && initialAppleEnabled !== undefined
-  const [fetchedConfig, setFetchedConfig] = useState<AuthPageConfig | null>(null)
+  const [fetchedConfig, setFetchedConfig] = useState<AuthRuntimeConfig | null>(null)
   const redirectedRef = useRef(false)
 
   useEffect(() => {
     if (hasInitialConfig) return
     const controller = new AbortController()
-    void fetch("/api/auth/config", { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return FALLBACK_AUTH_PAGE_CONFIG
-        return parseAuthPageConfig(await response.json()) ?? FALLBACK_AUTH_PAGE_CONFIG
-      })
-      .catch(() => FALLBACK_AUTH_PAGE_CONFIG)
-      .then((resolved) => {
-        if (!controller.signal.aborted) setFetchedConfig(resolved)
-      })
+    void fetchAuthRuntimeConfig(controller.signal).then((resolved) => {
+      if (!controller.signal.aborted) setFetchedConfig(resolved)
+    })
     return () => {
       controller.abort()
     }
@@ -129,8 +91,12 @@ export function useAuthPageState({
     ? {
         isProd: initialIsProd,
         appleEnabled: initialAppleEnabled,
-        turnstileSiteKey: normalizeSiteKey(initialTurnstileSiteKey),
+        githubEnabled: initialGithubEnabled ?? true,
+        googleEnabled: initialGoogleEnabled ?? true,
+        turnstileSiteKey: normalizeTurnstileSiteKey(initialTurnstileSiteKey),
         localPasswordRequired: initialLocalPasswordRequired === true,
+        selfHosted: initialSelfHosted === true,
+        billingEnabled: initialSelfHosted !== true,
       }
     : fetchedConfig
 
@@ -138,10 +104,13 @@ export function useAuthPageState({
 
   return {
     ready,
-    isProd: resolvedConfig?.isProd ?? FALLBACK_AUTH_PAGE_CONFIG.isProd,
-    appleEnabled: resolvedConfig?.appleEnabled ?? FALLBACK_AUTH_PAGE_CONFIG.appleEnabled,
-    turnstileSiteKey: resolvedConfig?.turnstileSiteKey ?? FALLBACK_AUTH_PAGE_CONFIG.turnstileSiteKey,
+    isProd: resolvedConfig?.isProd ?? DEFAULT_AUTH_RUNTIME_CONFIG.isProd,
+    appleEnabled: resolvedConfig?.appleEnabled ?? DEFAULT_AUTH_RUNTIME_CONFIG.appleEnabled,
+    githubEnabled: resolvedConfig?.githubEnabled ?? DEFAULT_AUTH_RUNTIME_CONFIG.githubEnabled,
+    googleEnabled: resolvedConfig?.googleEnabled ?? DEFAULT_AUTH_RUNTIME_CONFIG.googleEnabled,
+    turnstileSiteKey: resolvedConfig?.turnstileSiteKey ?? DEFAULT_AUTH_RUNTIME_CONFIG.turnstileSiteKey,
     localPasswordRequired:
-      resolvedConfig?.localPasswordRequired ?? FALLBACK_AUTH_PAGE_CONFIG.localPasswordRequired,
+      resolvedConfig?.localPasswordRequired ?? DEFAULT_AUTH_RUNTIME_CONFIG.localPasswordRequired,
+    selfHosted: resolvedConfig?.selfHosted ?? DEFAULT_AUTH_RUNTIME_CONFIG.selfHosted,
   }
 }

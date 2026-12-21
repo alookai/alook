@@ -10,6 +10,7 @@ vi.mock("../src/lib/constants.js", () => ({
   },
 }));
 
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared";
 import {
   registerUser,
   createPairingToken,
@@ -155,7 +156,11 @@ describe("createPairingToken", () => {
     expect(result.tokenId).toBe("cmt_pair");
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/community/machines/pair`, expect.objectContaining({
       method: "POST",
-      headers: expect.objectContaining({ Cookie: "session-cookie", Origin: BASE }),
+      headers: expect.objectContaining({
+        Cookie: "session-cookie",
+        Origin: BASE,
+        [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+      }),
     }));
   });
 

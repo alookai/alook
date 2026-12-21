@@ -94,6 +94,7 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
         }
       }
       content = setVar(content, "NODE_ENV", "development");
+      content = setVar(content, "ALOOK_SELF_HOSTED", "1");
       content = setVar(content, "BLOG_DISCOVERY_REQUIRED", "false");
       content = removeServiceBinding(content, "BLOG_WORKER");
     } else if (service.key === "api") {
@@ -105,9 +106,15 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
       content = setVar(content, "NODE_ENV", "development");
       content = setVar(content, "ALOOK_SELF_HOSTED", "1");
       content = setVar(content, "ALOOK_INTERNAL_TOKEN", internalToken);
+      content = setVar(content, "ALOOK_PUBLIC_SHARE_ORIGIN", "");
+      content = setVar(content, "ALOOK_HTML_PREVIEW_ORIGIN", "");
+      content = removeServiceBinding(content, "ALOOK_PAGE_HOST");
     } else {
       content = setVar(content, "ALOOK_INTERNAL_TOKEN", internalToken);
-      if (service.key === "queueWorker") content = setVar(content, "NODE_ENV", "development");
+      if (service.key === "queueWorker") {
+        content = setVar(content, "NODE_ENV", "development");
+        content = setVar(content, "DEV_WS_DO_URL", `http://localhost:${ports.wsDo}`);
+      }
     }
     content = applyInspectorPort(content, service.inspectorPort);
     writePrivateFile(config, content);

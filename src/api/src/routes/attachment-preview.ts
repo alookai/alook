@@ -65,6 +65,7 @@ export const attachmentPreviewRoutes = new Hono<AppEnv>()
         channelId,
         userId,
         appVersion: c.req.query("v"),
+        headers: c.req.raw.headers,
       })
       if (!minted) {
         return c.json({ error: "HTML preview unavailable" }, 503)

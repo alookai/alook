@@ -117,7 +117,9 @@ export function renderBotListView(
           <header className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
-              <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
+              {!controller.hidePlanSummary ? (
+                <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
+              ) : null}
             </div>
             <div className="flex items-center gap-1">
               <IconButton

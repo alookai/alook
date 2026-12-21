@@ -6,7 +6,6 @@ import {
   WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
-import { queries } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -82,6 +81,7 @@ vi.mock("@alook/shared/db", () =>
   }),
 )
 
+import { queries } from "@alook/shared/db"
 import { app } from "../../app"
 
 const SECRET = "machines-routes-secret"
@@ -152,6 +152,18 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     const pairOk = await req.human("POST", "/api/community/machines/pair", { env })
     expect(pairOk.status).toBe(200)
     await expect(pairOk.json()).resolves.toEqual({ tokenId: "cmt_pair", expiresAt: "2099-01-01T00:00:00.000Z" })
+
+    m.createPairingToken.mockResolvedValueOnce({ tokenId: "cmt_self", expiresAt: "2099-01-01T00:00:00.000Z" })
+    const pairSelfHosted = await req.human("POST", "/api/community/machines/pair", {
+      env: { ...env, ALOOK_SELF_HOSTED: "1", DEV_WS_DO_URL: "http://localhost:15212" },
+    })
+    expect(pairSelfHosted.status).toBe(200)
+    await expect(pairSelfHosted.json()).resolves.toEqual({
+      tokenId: "cmt_self",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      wsPort: 15212,
+      selfHosted: true,
+    })
 
     const pairBotDenied = await req.human("POST", "/api/community/machines/pair", {
       headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },

@@ -7,7 +7,7 @@ vi.mock("../src/lib/wrangler.js", () => ({
   wranglerProcess: (args: string[]) => ({ command: "/node", args: ["/wrangler.js", ...args] }),
 }));
 
-import { runMigrations } from "../src/lib/migrate.js";
+import { runMigrations, SELF_HOSTED_PLAN_SQL } from "../src/lib/migrate.js";
 
 let logs: string[];
 beforeEach(() => {
@@ -19,13 +19,31 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("runMigrations", () => {
-  it("sums applied command counts from wrangler output", () => {
+  it("sums applied command counts from wrangler output and seeds the self_hosted default plan", () => {
     mockExecFileSync.mockReturnValue(Buffer.from("3 commands executed successfully\n5 commands executed successfully"));
     runMigrations();
     expect(logs.join("\n")).toContain("8 migration commands applied");
-    expect(mockExecFileSync).toHaveBeenCalledWith("/node", expect.any(Array), expect.objectContaining({
+    expect(mockExecFileSync).toHaveBeenCalledTimes(2);
+    expect(mockExecFileSync).toHaveBeenNthCalledWith(1, "/node", expect.arrayContaining(["d1", "migrations", "apply", "alook-app"]), expect.objectContaining({
       maxBuffer: 32 * 1024 * 1024,
     }));
+    expect(mockExecFileSync).toHaveBeenNthCalledWith(2, "/node", expect.arrayContaining([
+      "d1",
+      "execute",
+      "alook-app",
+      "--local",
+      "--command",
+      SELF_HOSTED_PLAN_SQL,
+    ]), expect.objectContaining({
+      maxBuffer: 32 * 1024 * 1024,
+    }));
+    expect(SELF_HOSTED_PLAN_SQL).toContain("'self_hosted'");
+    expect(SELF_HOSTED_PLAN_SQL).toContain("'bots.max', '1000'");
+    expect(SELF_HOSTED_PLAN_SQL).toContain("'machines.max', '100'");
+    expect(SELF_HOSTED_PLAN_SQL).toContain("'pages.max', '1000'");
+    // Upgrades both 'free' and legacy pre-0098 'house' user plans to 'self_hosted'
+    expect(SELF_HOSTED_PLAN_SQL).toContain("WHERE plan_id != 'self_hosted'");
+    expect(SELF_HOSTED_PLAN_SQL).not.toContain("WHERE plan_id = 'free'");
   });
 
   it("reports up-to-date when there is nothing to apply", () => {

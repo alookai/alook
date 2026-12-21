@@ -83,5 +83,7 @@ describe("plan-upgrade", () => {
     expect(canUpgradePlan("bot", { limit: 3, plan: { id: "free", displayName: "Free" } })).toBe(true)
     expect(canUpgradePlan("bot", { limit: 40, plan: { id: "house", displayName: "House" } })).toBe(false)
     expect(canUpgradePlan("machine", { limit: 1, plan: { id: "free", displayName: "Free" }, isFounder: true })).toBe(false)
+    expect(resolveUpgradeTiers("bot", { limit: 3, plan: { id: "self_hosted", displayName: "Self-Hosted" } }, [STUDIO_OFFER, HOUSE_OFFER])).toEqual([])
+    expect(canUpgradePlan("machine", { limit: 1, plan: { id: "self_hosted", displayName: "Self-Hosted" } }, [STUDIO_OFFER, HOUSE_OFFER])).toBe(false)
   })
 })

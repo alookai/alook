@@ -324,4 +324,119 @@ describe("createAuth anti-abuse & forensic hardening", () => {
     expect(url).toContain("/user/u_1/revoke-session")
     expect(body).toEqual({ sessionId: "sess-1" })
   })
+
+  it("hardens self-hosted trustedOrigins and keeps reserved bot email domains blocked while prod stays unchanged", async () => {
+    const dohFetch = vi.fn(async () => Response.json({ Status: 3 }))
+    const prodCapture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ NODE_ENV: "production" }), {
+      betterAuth: prodCapture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+      dohFetch: dohFetch as never,
+    })
+    const prodOpts = prodCapture.mock.calls[0]?.[0] as {
+      trustedOrigins: unknown
+      databaseHooks: { user: { create: { before: (u: Record<string, unknown>) => Promise<unknown> } } }
+    }
+    expect(prodOpts.trustedOrigins).toEqual([])
+    await expect(
+      prodOpts.databaseHooks.user.create.before({ id: "u_bad", email: "user@local.alook", name: "User" }),
+    ).rejects.toThrow(/cannot receive emails/i)
+    expect(dohFetch).toHaveBeenCalledOnce()
+
+    // Self-hosted WITH ALOOK_PUBLIC_URL: never reflect spoofed X-Forwarded-Host or Host headers
+    dohFetch.mockClear()
+    const publicCapture = vi.fn((options: unknown) => options)
+    createAuth(
+      makeEnv({
+        NODE_ENV: "development",
+        BETTER_AUTH_URL: "http://localhost:15210",
+        ALOOK_SELF_HOSTED: "1",
+        ALOOK_PUBLIC_URL: "https://alook.internal.example",
+      }),
+      {
+        betterAuth: publicCapture as never,
+        getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+        dohFetch: dohFetch as never,
+      },
+    )
+    const publicOpts = publicCapture.mock.calls[0]?.[0] as {
+      trustedOrigins: (request?: Request) => string[]
+      databaseHooks: { user: { create: { before: (u: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }> } } }
+    }
+    const created = await publicOpts.databaseHooks.user.create.before({
+      id: "u_self",
+      email: "owner@alook.local",
+      name: "Owner",
+    })
+    expect(created.data.email).toBe("owner@alook.local")
+    expect(dohFetch).not.toHaveBeenCalled()
+    // Reserved bot email domain must remain blocked even in self-hosted mode
+    await expect(
+      publicOpts.databaseHooks.user.create.before({
+        id: "u_bot_spoof",
+        email: "impostor@bots.alook.local",
+        name: "Impostor",
+      }),
+    ).rejects.toThrow(/invalid email/i)
+    expect(
+      publicOpts.trustedOrigins(
+        new Request("http://attacker.example:15210/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "evil.example:15210", "x-forwarded-proto": "https" },
+        }),
+      ),
+    ).toEqual(["https://alook.internal.example", "http://localhost:15210"])
+
+    // Self-hosted WITHOUT ALOOK_PUBLIC_URL: allow loopback & private literal IPs, reject public hosts
+    const lanCapture = vi.fn((options: unknown) => options)
+    createAuth(
+      makeEnv({
+        NODE_ENV: "development",
+        BETTER_AUTH_URL: "http://localhost:15210",
+        ALOOK_SELF_HOSTED: "1",
+      }),
+      {
+        betterAuth: lanCapture as never,
+        getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+        dohFetch: dohFetch as never,
+      },
+    )
+    const lanOpts = lanCapture.mock.calls[0]?.[0] as {
+      trustedOrigins: (request?: Request) => string[]
+    }
+    expect(
+      lanOpts.trustedOrigins(
+        new Request("http://localhost:15214/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "192.168.1.50:15210", "x-forwarded-proto": "http" },
+        }),
+      ),
+    ).toEqual(["http://localhost:15210", "http://192.168.1.50:15210"])
+    expect(
+      lanOpts.trustedOrigins(
+        new Request("http://localhost:15214/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "100.80.1.2:15210", "x-forwarded-proto": "https" },
+        }),
+      ),
+    ).toEqual(["http://localhost:15210", "https://100.80.1.2:15210"])
+    expect(
+      lanOpts.trustedOrigins(
+        new Request("http://localhost:15214/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "[fd12:3456::1]:15210", "x-forwarded-proto": "http" },
+        }),
+      ),
+    ).toEqual(["http://localhost:15210", "http://[fd12:3456::1]:15210"])
+    expect(
+      lanOpts.trustedOrigins(
+        new Request("http://localhost:15214/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "attacker.example:15210", "x-forwarded-proto": "https" },
+        }),
+      ),
+    ).toEqual(["http://localhost:15210"])
+    expect(
+      lanOpts.trustedOrigins(
+        new Request("http://localhost:15214/api/auth/sign-in/email", {
+          headers: { "x-forwarded-host": "8.8.8.8:15210", "x-forwarded-proto": "http" },
+        }),
+      ),
+    ).toEqual(["http://localhost:15210"])
+  })
 })

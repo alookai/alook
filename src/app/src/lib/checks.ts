@@ -25,7 +25,7 @@ export async function checkPorts(ports: DevPortProfile): Promise<void> {
     const available = await checkPort(port);
     if (!available) {
       console.error(`Error: port ${port} (${name}) is already in use.`);
-      console.error(`Use --port-web, --port-email, --port-ws, and --port-wake to specify alternative ports.`);
+      console.error(`Use --port-web, --port-api, --port-email, --port-ws, and --port-wake to specify alternative ports.`);
       process.exit(1);
     }
   }

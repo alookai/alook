@@ -893,4 +893,47 @@ describe("pages & public-pages routes", () => {
       blobs: ["feature", "feature.use", "", "api", "server", expect.any(String), "page", "page_upload", "", "", ""],
     }))
   })
+
+  it("honors loopback X-Forwarded-Host for self-hosted public share URLs while prod ignores it", async () => {
+    const shareToken = "share_tok_0123456789abcdef0123456789abcde"
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_1", type: "doc", publicShareToken: shareToken })
+    const selfRes = await app.request(
+      "http://localhost:15214/api/community/pages/page_1/share",
+      {
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "X-Forwarded-Host": "localhost:15210",
+          "X-Forwarded-Proto": "https",
+        },
+      },
+      { ...env, ALOOK_PUBLIC_SHARE_ORIGIN: "" } as unknown as ApiEnv,
+    )
+    expect(selfRes.status).toBe(200)
+    await expect(selfRes.json()).resolves.toEqual({
+      canManage: true,
+      publicAccess: true,
+      shareUrl: `http://localhost:15210/p/${shareToken}`,
+    })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_1", type: "doc", publicShareToken: shareToken })
+    const prodRes = await app.request(
+      "https://alook.ai/api/community/pages/page_1/share",
+      {
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "X-Forwarded-Host": "localhost:15210",
+          "X-Forwarded-Proto": "https",
+        },
+      },
+      { ...env, ALOOK_PUBLIC_SHARE_ORIGIN: "https://alook.page" } as unknown as ApiEnv,
+    )
+    expect(prodRes.status).toBe(200)
+    await expect(prodRes.json()).resolves.toEqual({
+      canManage: true,
+      publicAccess: true,
+      shareUrl: `https://alook.page/${shareToken}`,
+    })
+  })
 })

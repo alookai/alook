@@ -35,6 +35,7 @@ export interface ApiEnv {
   ALOOK_INTERNAL_TOKEN?: string
   NODE_ENV?: string
   ALOOK_SELF_HOSTED?: string
+  ALOOK_PUBLIC_URL?: string
   RESEND_API_KEY?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string

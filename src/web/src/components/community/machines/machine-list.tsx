@@ -22,7 +22,7 @@ import {
   suppressLocalAutoRestart,
 } from "@/lib/community/desktop-local-daemon"
 import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -130,8 +130,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const { machines, capacityPending, data: machinesData, isPending: queryLoading, isError: queryError, isFetching: retryingMachines, refetch: retryMachines } = useMachines()
   const machinesLoading = queryLoading || machinesData?.complete === false && machines.length === 0
   const capacity = machinesData?.machineCapacity ?? null
+  const isSelfHosted = isSelfHostedPlan(capacity?.plan)
   const [limitOpen, setLimitOpen] = useAtom(useCreateAtom(false))
-  const billing = useBilling(null, limitOpen)
+  const billing = useBilling(null, !isSelfHosted && limitOpen)
   const viewPlan = useCallback(() => {
     const next = new URL(routeCommitted ? window.location.href : `/c/me/machines?${searchParams.toString()}`, window.location.origin)
     next.searchParams.delete("billing")
@@ -208,20 +209,22 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
 
   const openPair = useCallback(() => {
     setPairMode({ kind: "pair" })
-    if (!capacity) {
-      void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
-      toast.error("Couldn’t load your machine allowance. Refresh and try again.")
-      return
-    }
-    if (capacity.ownedCount >= capacity.limit) {
-      setLimitOpen(true)
-      return
+    if (!isSelfHosted) {
+      if (!capacity) {
+        void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
+        toast.error("Couldn’t load your machine allowance. Refresh and try again.")
+        return
+      }
+      if (capacity.ownedCount >= capacity.limit) {
+        setLimitOpen(true)
+        return
+      }
     }
     setPendingTokenId(null)
     setConnectedHostname(null)
     getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
     setPairOpen(true)
-  }, [capacity, queryClient, setConnectedHostname, setLimitOpen, setPairMode, setPairOpen, setPendingTokenId])
+  }, [capacity, isSelfHosted, queryClient, setConnectedHostname, setLimitOpen, setPairMode, setPairOpen, setPendingTokenId])
 
   const closePair = useCallback((open: boolean) => {
     setPairOpen(open)
@@ -398,10 +401,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     : []
 
   const backBar = <HomeMobileHeader title="Machines" onBack={onBack} />
-  const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} summary={capacity} offers={billing.data?.offers} reconnect={pairMode.kind === "reconnect"} />
-  const usage = <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
-  const isAtCapacity = Boolean(capacity && capacity.limit > 0 && capacity.ownedCount >= capacity.limit)
-  const canUpgradeMachines = canUpgradePlan("machine", capacity, billing.data?.offers)
+  const limitDialog = isSelfHosted ? null : <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} summary={capacity} offers={billing.data?.offers} reconnect={pairMode.kind === "reconnect"} />
+  const usage = isSelfHosted ? null : <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
+  const isAtCapacity = !isSelfHosted && Boolean(capacity && capacity.limit > 0 && capacity.ownedCount >= capacity.limit)
+  const canUpgradeMachines = !isSelfHosted && canUpgradePlan("machine", capacity, billing.data?.offers)
 
   const contentRef = useRef<HTMLDivElement>(null)
   useSkeletonRevealMotion({ ref: contentRef, loading: machinesLoading })
@@ -460,7 +463,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             ) : null}
           </header>
 
-          {!isEmpty ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
+          {!isEmpty && !isSelfHosted ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
 
           {!isEmpty ? (
             <div className="flex flex-col gap-3">

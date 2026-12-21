@@ -1,4 +1,4 @@
-import type { BillingOffer } from "@alook/shared"
+import { isSelfHostedPlan, type BillingOffer } from "@alook/shared"
 
 export type PlanCapacityKind = "bot" | "machine"
 
@@ -37,7 +37,7 @@ export function formatOfferCompactPrice(offer: BillingOffer): string {
 }
 
 export function resolveUpgradeTiers(kind: PlanCapacityKind, summary?: PlanCapacityRef | null, offers?: readonly BillingOffer[]): PlanUpgradeTier[] {
-  if (!summary || summary.isFounder) return []
+  if (!summary || summary.isFounder || isSelfHostedPlan(summary.plan)) return []
   const currentId = summary.plan?.id.toLowerCase() ?? null
   if (offers !== undefined) {
     const eligible = offers

@@ -27,12 +27,16 @@ async function patch(content: string) {
 }
 
 describe("real self-hosted config file patching", () => {
-  it("disables only Blog discovery while preserving the WS binding", async () => {
-    const result = await patch('name = "web"\n[[services]]\nbinding = "WS_DO_WORKER"\nservice = "alook-ws-do"\n\n[[services]]\nbinding = "BLOG_WORKER"\nservice = "alook-blog"\n\n[vars]\nBLOG_DISCOVERY_REQUIRED = "true"\n');
+  it("disables Blog discovery on web and strips ALOOK_PAGE_HOST + alook.page origins on api", async () => {
+    const result = await patch('name = "service"\n[[services]]\nbinding = "WS_DO_WORKER"\nservice = "alook-ws-do"\n\n[[services]]\nbinding = "BLOG_WORKER"\nservice = "alook-blog"\n\n[[services]]\nbinding = "ALOOK_PAGE_HOST"\nservice = "alook-page-host"\n\n[vars]\nBLOG_DISCOVERY_REQUIRED = "true"\nALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"\nALOOK_HTML_PREVIEW_ORIGIN = "https://preview.alook.page"\n');
     expect(result.web).toContain('BLOG_DISCOVERY_REQUIRED = "false"');
+    expect(result.web).toContain('ALOOK_SELF_HOSTED = "1"');
     expect(result.web).not.toContain('binding = "BLOG_WORKER"');
     expect(result.web).toContain('binding = "WS_DO_WORKER"');
     expect(result.web).toContain('service = "alook-ws-do"');
+    expect(result.api).not.toContain('binding = "ALOOK_PAGE_HOST"');
+    expect(result.api).toContain('ALOOK_PUBLIC_SHARE_ORIGIN = ""');
+    expect(result.api).toContain('ALOOK_HTML_PREVIEW_ORIGIN = ""');
   });
   it.each([
     ['existing variable', '[vars]\nDEV_WS_DO_URL = "http://localhost:9999"'],
@@ -57,7 +61,11 @@ describe("real self-hosted config file patching", () => {
     ['duplicate keys', '[dev]\nport = 1\ninspector_port = 2\nport = 9999\ninspector_port = 7\n[vars]\nFOO = "bar"\n'],
   ])("patches the actual four files with %s and writes ALOOK_SELF_HOSTED=1 to api", async (_name, content) => {
     const result = await patch(content);
+    expect(result.web).toContain('ALOOK_SELF_HOSTED = "1"');
     expect(result.api).toContain('ALOOK_SELF_HOSTED = "1"');
+    expect(result["ws-do"]).not.toContain('ALOOK_SELF_HOSTED');
+    expect(result["queue-worker"]).not.toContain('ALOOK_SELF_HOSTED');
+    expect(result["queue-worker"]).toContain('DEV_WS_DO_URL = "http://localhost:8789"');
     const tokenMatch = result.api.match(/ALOOK_INTERNAL_TOKEN = "([a-f0-9]{64})"/);
     expect(tokenMatch?.[1]).toBeTruthy();
     for (const service of ["ws-do", "queue-worker", "email-worker"] as const) {

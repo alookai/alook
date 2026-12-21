@@ -4,7 +4,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import { createLogger, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { createLogger, isSelfHostedEnv, isValidEmail, resolveEnvRateLimitPolicy, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import apiPkg from "../../package.json"
 import {
@@ -81,6 +81,7 @@ export type ApiBetterAuthEnv = Pick<
   | "ENABLE_SERVER_TIMING"
   | "NODE_ENV"
   | "ALOOK_SELF_HOSTED"
+  | "ALOOK_PUBLIC_URL"
   | "BETTER_AUTH_URL"
   | "BETTER_AUTH_SECRET"
   | "GITHUB_CLIENT_ID"
@@ -285,6 +286,87 @@ async function sendOtpEmail(
   }
 }
 
+function normalizeHttpOrigin(raw: string | undefined): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      || parsed.username
+      || parsed.password
+      || parsed.pathname !== "/"
+      || parsed.search
+      || parsed.hash
+    ) {
+      return null
+    }
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
+function isPrivateOrLoopbackHost(rawHostname: string): boolean {
+  const host = rawHostname.toLowerCase().replace(/\.+$/, "")
+  if (host === "localhost") return true
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const inner = host.slice(1, -1)
+    return inner === "::1" || /^f[cd][0-9a-f]{2}:/.test(inner)
+  }
+  const parts = host.split(".")
+  if (parts.length !== 4) return false
+  const octets: number[] = []
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return false
+    const value = Number(part)
+    if (value < 0 || value > 255) return false
+    octets.push(value)
+  }
+  const [a, b] = octets
+  return (
+    a === 127
+    || a === 10
+    || (a === 172 && b! >= 16 && b! <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b! >= 64 && b! <= 127)
+  )
+}
+
+function resolveSelfHostedTrustedOrigins(
+  publicUrl: string | undefined,
+  betterAuthUrl: string | undefined,
+  request?: Request,
+): string[] {
+  const origins = new Set<string>()
+  const configured = normalizeHttpOrigin(publicUrl)
+  const base = normalizeHttpOrigin(betterAuthUrl)
+  if (configured) {
+    origins.add(configured)
+    if (base) origins.add(base)
+    return [...origins]
+  }
+  if (base) origins.add(base)
+  if (request) {
+    try {
+      const reqUrl = new URL(request.url)
+      const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase()
+      const proto = forwardedProto === "http" || forwardedProto === "https"
+        ? `${forwardedProto}:`
+        : reqUrl.protocol
+      const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+      const host = forwardedHost || reqUrl.host
+      const candidate = normalizeHttpOrigin(`${proto}//${host}`)
+      if (candidate && isPrivateOrLoopbackHost(new URL(candidate).hostname)) {
+        origins.add(candidate)
+      }
+    } catch {
+      // Ignore malformed request URL or forwarded headers.
+    }
+  }
+  return [...origins]
+}
+
 export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
   const betterAuthImpl = deps?.betterAuth ?? betterAuth
   const emailOtpImpl = deps?.emailOTP ?? emailOTP
@@ -297,6 +379,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
 
   const mode = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV })
   const isProd = mode === "production"
+  const selfHosted = isSelfHostedEnv(env)
   const otpPolicy = resolveEnvRateLimitPolicy("auth:otpSend", {
     max: env.AUTH_OTP_RATE_LIMIT_MAX,
     windowSec: env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
@@ -318,6 +401,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
     allowEmails?: ReadonlySet<string>,
   ) => {
     if (isReservedBotEmailDomain(rawEmail)) throwInvalidEmailError()
+    if (selfHosted) return
     if (isDisposableEmail(rawEmail, { allowEmails })) throwDisposableEmailError()
     const mxVerdict = await checkMx(rawEmail, allowEmails)
     if (mxVerdict.kind === "disposable_mx") throwDisposableEmailError()
@@ -387,7 +471,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         },
       },
     },
-    trustedOrigins: appleAuth.enabled ? [API_APPLE_ISSUER] : [],
+    trustedOrigins: selfHosted
+      ? (request?: Request) => [
+          ...(appleAuth.enabled ? [API_APPLE_ISSUER] : []),
+          ...resolveSelfHostedTrustedOrigins(env.ALOOK_PUBLIC_URL, env.BETTER_AUTH_URL, request),
+        ]
+      : appleAuth.enabled ? [API_APPLE_ISSUER] : [],
     socialProviders: {
       github: {
         clientId: env.GITHUB_CLIENT_ID ?? "",
@@ -419,7 +508,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
         : {}),
     },
     rateLimit: {
-      enabled: env.ALOOK_SELF_HOSTED === "1",
+      enabled: selfHosted,
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
@@ -780,6 +869,7 @@ function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)
   return [
     env.NODE_ENV ?? process.env.NODE_ENV,
     env.ALOOK_SELF_HOSTED,
+    env.ALOOK_PUBLIC_URL,
     env.BETTER_AUTH_URL,
     env.BETTER_AUTH_SECRET,
     env.GITHUB_CLIENT_ID,

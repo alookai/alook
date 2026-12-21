@@ -56,9 +56,34 @@ export function isLoopbackHostname(hostname: string): boolean {
   )
 }
 
-export function isHtmlPreviewHostname(rawHostname: string): boolean {
+function isHtmlPreviewHostname(rawHostname: string): boolean {
   const normalized = stripTrailingDots(rawHostname)
   return normalized.length > 0 && BUILTIN_PREVIEW_HOSTS.has(normalized)
+}
+
+function parseForwardedLoopbackUrl(baseUrl: URL, headers?: Headers): URL | null {
+  if (!headers || !isLoopbackHostname(baseUrl.hostname)) return null
+  const forwardedHost = headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+  if (!forwardedHost || /[/?#@\s]/.test(forwardedHost)) return null
+  try {
+    const candidate = new URL(`${baseUrl.protocol}//${forwardedHost}${baseUrl.pathname}${baseUrl.search}`)
+    if (candidate.username || candidate.password || candidate.hostname.endsWith(".")) return null
+    if (!isLoopbackHostname(candidate.hostname)) return null
+    return candidate
+  } catch {
+    return null
+  }
+}
+
+export function resolveLoopbackForwardedUrl(requestUrl: string, headers?: Headers): string {
+  const reqUrl = new URL(requestUrl)
+  return parseForwardedLoopbackUrl(reqUrl, headers)?.href ?? requestUrl
+}
+
+export function resolveHtmlPreviewRequestUrl(request: Request, url: URL): URL | null {
+  if (isHtmlPreviewHostname(url.hostname)) return url
+  const forwarded = parseForwardedLoopbackUrl(url, request.headers)
+  return forwarded && isHtmlPreviewHostname(forwarded.hostname) ? forwarded : null
 }
 
 function resolveHtmlPreviewOrigin(
@@ -236,13 +261,15 @@ export function mintHtmlPreviewTarget(
     channelId: string
     userId: string
     appVersion?: string | null
+    headers?: Headers
     nowMs?: number
   },
 ): MintedHtmlPreview | null {
   if (!env.BETTER_AUTH_SECRET || Buffer.byteLength(env.BETTER_AUTH_SECRET) < 16) return null
-  const origin = resolveHtmlPreviewOrigin(env.ALOOK_HTML_PREVIEW_ORIGIN, requestUrl)
+  const effectiveUrl = resolveLoopbackForwardedUrl(requestUrl, input.headers)
+  const origin = resolveHtmlPreviewOrigin(env.ALOOK_HTML_PREVIEW_ORIGIN, effectiveUrl)
   if (!origin) return null
-  const parentOrigin = resolveRequestedLoopbackParentOrigin(requestUrl)
+  const parentOrigin = resolveRequestedLoopbackParentOrigin(effectiveUrl)
   const { token, exp } = signHtmlPreviewToken(env.BETTER_AUTH_SECRET, {
     attachmentId: input.attachmentId,
     channelId: input.channelId,

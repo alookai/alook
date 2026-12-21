@@ -1,3 +1,4 @@
+import type { DevPortProfile } from "@alook/shared";
 import {
   chmodSync,
   existsSync,
@@ -9,6 +10,7 @@ import {
 import { randomBytes } from "crypto";
 import { dirname, join } from "path";
 import { SELF_HOSTED_DIR } from "./constants.js";
+import { SELF_HOSTED_SERVICES } from "./service-topology.js";
 
 export function ensurePrivateDir(dirPath: string): void {
   let stat: ReturnType<typeof lstatSync> | null = null;
@@ -63,6 +65,29 @@ export function writePrivateFile(filePath: string, content: string): void {
   assertPrivateRegularFile(filePath, "self-hosted file", true);
   writeFileSync(filePath, content, { mode: 0o600 });
   if (process.platform !== "win32") chmodSync(filePath, 0o600);
+}
+
+export function readSavedPorts(): DevPortProfile | null {
+  const filePath = join(SELF_HOSTED_DIR, ".ports.json");
+  if (!existsSync(filePath)) return null;
+  try {
+    assertPrivateRegularFile(filePath, "ports config");
+    const parsed = JSON.parse(readFileSync(filePath, "utf-8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const ports: Record<string, number> = {};
+    for (const service of SELF_HOSTED_SERVICES) {
+      const value = parsed[service.key];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) return null;
+      ports[service.key] = value;
+    }
+    return ports as unknown as DevPortProfile;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedPorts(ports: DevPortProfile): void {
+  writePrivateFile(join(SELF_HOSTED_DIR, ".ports.json"), `${JSON.stringify(ports, null, 2)}\n`);
 }
 
 function readExistingOwnerPassword(passwordPath: string): string {
@@ -146,12 +171,21 @@ export function ensureSecrets(webPort: number): void {
     writePrivateFile(webVars, `${content}\n`);
     console.log("Generated web secrets");
   } else {
+    let webContent = readFileSync(webVars, "utf-8");
+    let changed = false;
     const existingKey = extractKey(webVars, "ENCRYPTION_KEY");
     if (!existingKey) {
-      writePrivateFile(
-        webVars,
-        setKey(readFileSync(webVars, "utf-8"), "ENCRYPTION_KEY", generateSecret()),
-      );
+      webContent = setKey(webContent, "ENCRYPTION_KEY", generateSecret());
+      changed = true;
+    }
+    const existingAuthUrl = extractKey(webVars, "BETTER_AUTH_URL");
+    const desiredAuthUrl = `http://localhost:${webPort}`;
+    if (!existingAuthUrl || (/^http:\/\/localhost:\d+$/.test(existingAuthUrl) && existingAuthUrl !== desiredAuthUrl)) {
+      webContent = setKey(webContent, "BETTER_AUTH_URL", desiredAuthUrl);
+      changed = true;
+    }
+    if (changed) {
+      writePrivateFile(webVars, webContent);
     } else if (process.platform !== "win32") {
       ensurePrivateDir(dirname(webVars));
       assertPrivateRegularFile(webVars, "self-hosted file");

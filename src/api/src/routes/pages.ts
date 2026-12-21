@@ -5,6 +5,7 @@ import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
+import { resolveLoopbackForwardedUrl } from "../services/html-preview-token"
 import { getDb, getPrimaryDb } from "../services/db"
 import {
   extractDocHeadings,
@@ -112,11 +113,14 @@ function sharePayload(
   configuredOrigin: string | undefined,
   reqUrl: string,
   token: string | null,
+  headers?: Headers,
 ) {
   return {
     canManage: true as const,
     publicAccess: token !== null,
-    shareUrl: token ? buildPublicShareUrl(configuredOrigin, reqUrl, token) : null,
+    shareUrl: token
+      ? buildPublicShareUrl(configuredOrigin, resolveLoopbackForwardedUrl(reqUrl, headers), token)
+      : null,
   }
 }
 
@@ -699,7 +703,12 @@ export const pagesRoutes = new Hono<AppEnv>()
       return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
     }
     return Response.json(
-      sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, page.publicShareToken),
+      sharePayload(
+        c.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+        c.req.url,
+        page.publicShareToken,
+        c.req.raw.headers,
+      ),
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
@@ -754,7 +763,12 @@ export const pagesRoutes = new Hono<AppEnv>()
       await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
     }
     return Response.json(
-      sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, updated.publicShareToken),
+      sharePayload(
+        c.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+        c.req.url,
+        updated.publicShareToken,
+        c.req.raw.headers,
+      ),
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })

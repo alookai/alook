@@ -165,6 +165,9 @@ function SignInForm({
   accountDeleted,
   accountDeletionPending,
   appleEnabled,
+  githubEnabled = true,
+  googleEnabled = true,
+  selfHosted = false,
   turnstileSiteKey,
   initialLastUsedMethod = null,
   oauthError = null,
@@ -177,6 +180,9 @@ function SignInForm({
   accountDeleted: boolean
   accountDeletionPending: boolean
   appleEnabled: boolean
+  githubEnabled?: boolean
+  googleEnabled?: boolean
+  selfHosted?: boolean
   turnstileSiteKey: string
   initialLastUsedMethod?: LoginMethod | null
   oauthError?: string | null
@@ -233,6 +239,10 @@ function SignInForm({
   const [resendChallengeOpen, setResendChallengeOpen] = useAtom(useCreateAtom(false))
   const [code, setCode] = useAtom(useCreateAtom(""))
   const [viewState, setViewState] = useAtom(useCreateAtom<StepViewState>("methods"))
+  const emailOnlySelfHosted = selfHosted && !githubEnabled && !googleEnabled && !appleEnabled
+  useEffect(() => {
+    if (emailOnlySelfHosted && viewState === "methods") setViewState("email")
+  }, [emailOnlySelfHosted, setViewState, viewState])
   const [retryAfter, setRetryAfter] = useAtom(useCreateAtom<number | null>(null))
   const [resendCooldown, setResendCooldown] = useAtom(useCreateAtom<number | null>(null))
   const [lastUsedMethod, setLastUsedMethod] = useAtom(
@@ -683,6 +693,9 @@ function SignInForm({
                   <SocialSignIn
                     postLoginUrl={postLoginUrl}
                     appleEnabled={appleEnabled}
+                    githubEnabled={githubEnabled}
+                    googleEnabled={googleEnabled}
+                    selfHosted={selfHosted}
                     lastUsedMethod={lastUsedMethod}
                     nativeOauth={nativeOauth}
                     getEntrySource={() => entrySourceRef.current}
@@ -694,9 +707,11 @@ function SignInForm({
                     </FieldError>
                   ) : null}
 
-                  <FieldSeparator className="*:data-[slot=field-separator-content]:text-xs">
-                    or
-                  </FieldSeparator>
+                  {(!selfHosted || githubEnabled || googleEnabled || appleEnabled) ? (
+                    <FieldSeparator className="*:data-[slot=field-separator-content]:text-xs">
+                      or
+                    </FieldSeparator>
+                  ) : null}
 
                 <div className="relative">
                   <Button variant="outline" size="lg" type="button" aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined} className="h-11 w-full justify-start px-4 text-sm font-medium" disabled={!hydrated} onClick={() => switchMethodsStep("email")}>
@@ -704,9 +719,11 @@ function SignInForm({
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
                 </div>
-                <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">
-                  Free to start, no card required. Your AI agents and files stay on your computer.
-                </p>
+                {!selfHosted ? (
+                  <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">
+                    Free to start, no card required. Your AI agents and files stay on your computer.
+                  </p>
+                ) : null}
                 <SignInSteps />
                 <SignInTermsNotice />
               </FieldGroup>
@@ -723,10 +740,12 @@ function SignInForm({
           >
             <div className="mx-auto w-full max-w-80 sm:max-w-88">
               <FieldGroup className="gap-4">
-                <Button variant="ghost" type="button" className="h-11 w-fit gap-2" disabled={loading || isTransitioning} onClick={() => switchMethodsStep("methods")}>
-                  <ArrowLeft className="size-4" aria-hidden />
-                  Back
-                </Button>
+                {!emailOnlySelfHosted ? (
+                  <Button variant="ghost" type="button" className="h-11 w-fit gap-2" disabled={loading || isTransitioning} onClick={() => switchMethodsStep("methods")}>
+                    <ArrowLeft className="size-4" aria-hidden />
+                    Back
+                  </Button>
+                ) : null}
                 <h1 className="text-2xl font-semibold tracking-tight">Continue with email</h1>
                 <p className="text-sm text-muted-foreground">
                   {!isProd && localPasswordRequired
@@ -890,15 +909,21 @@ function ProductGallery() {
 export default function SignInPageClient({
   isProd: initialIsProd,
   appleEnabled: initialAppleEnabled,
+  githubEnabled: initialGithubEnabled,
+  googleEnabled: initialGoogleEnabled,
   initialLastUsedMethod = null,
   turnstileSiteKey,
   localPasswordRequired: initialLocalPasswordRequired,
+  selfHosted: initialSelfHosted,
 }: {
   isProd?: boolean
   appleEnabled?: boolean
+  githubEnabled?: boolean
+  googleEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
   turnstileSiteKey?: string
   localPasswordRequired?: boolean
+  selfHosted?: boolean
 } = {}) {
   const searchParams = useSearchParams()
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
@@ -911,15 +936,21 @@ export default function SignInPageClient({
     ready,
     isProd,
     appleEnabled,
+    githubEnabled,
+    googleEnabled,
     turnstileSiteKey: configTurnstileSiteKey,
     localPasswordRequired,
+    selfHosted,
   } = useAuthPageState({
     postLoginUrl,
     bypassRedirect: logoutEntry || accountDeleted || accountDeletionPending,
     initialIsProd,
     initialAppleEnabled,
+    initialGithubEnabled,
+    initialGoogleEnabled,
     initialTurnstileSiteKey: turnstileSiteKey,
     initialLocalPasswordRequired,
+    initialSelfHosted,
   })
   const resolvedTurnstileSiteKey = (
     turnstileSiteKey ?? configTurnstileSiteKey ?? process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ""
@@ -943,6 +974,9 @@ export default function SignInPageClient({
                 accountDeleted={accountDeleted}
                 accountDeletionPending={accountDeletionPending}
                 appleEnabled={appleEnabled}
+                githubEnabled={githubEnabled}
+                googleEnabled={googleEnabled}
+                selfHosted={selfHosted}
                 turnstileSiteKey={resolvedTurnstileSiteKey}
                 initialLastUsedMethod={initialLastUsedMethod}
                 oauthError={oauthError}

@@ -171,7 +171,7 @@ describe("profile draft acceptance", () => {
     const owner = await createCommunityQueryOwner()
     const pending = deferred<void>(), onSave = vi.fn(() => pending.promise)
     const props = { onClose: vi.fn(), userId: "viewer", userName: "Original", userEmail: "viewer@example.test", aboutMe: "Original about", avatar: "V", statusEmoji: null, statusText: null, onSave, onAccountDeleted: vi.fn(async () => {}) }
-    const node = (overrides: Partial<typeof props> = {}) => <CommunityTestProvider client={owner.client} registry={owner.registry}><UserSettings {...props} {...overrides} /></CommunityTestProvider>
+    const node = (overrides: Partial<React.ComponentProps<typeof UserSettings>> = {}) => <CommunityTestProvider client={owner.client} registry={owner.registry}><UserSettings {...props} {...overrides} /></CommunityTestProvider>
     return { ...owner, pending, onSave, node }
   }
 
@@ -216,5 +216,16 @@ describe("profile draft acceptance", () => {
     mocks.error.mockClear()
     await act(async () => f.pending.reject(new Error("late rejected")))
     expect(mocks.error).not.toHaveBeenCalled()
+  })
+
+  it("hides Subscription & billing tab when billingEnabled is false while keeping it by default for Cloud", async () => {
+    const f = await fixture()
+    const cloudView = render(f.node({ billingEnabled: true }))
+    expect(cloudView.getByRole("tab", { name: "Subscription & billing" })).toBeInTheDocument()
+    cloudView.unmount()
+
+    const selfHostedView = render(f.node({ billingEnabled: false, initialTab: "billing" }))
+    expect(selfHostedView.queryByRole("tab", { name: "Subscription & billing" })).not.toBeInTheDocument()
+    expect(selfHostedView.getByRole("textbox", { name: "Display name" })).toBeInTheDocument()
   })
 })

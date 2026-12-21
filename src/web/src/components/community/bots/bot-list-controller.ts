@@ -1,6 +1,7 @@
 "use client"
 
 
+import { isSelfHostedPlan } from "@alook/shared"
 import { createStore, useSelector, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -51,8 +52,9 @@ export function useBotListController(): BotListController {
   const isLoading = botsQuery.isPending || botsQuery.profilesPending === true
   const botsResolved = botsQuery.data !== undefined && botsQuery.profilesPending !== true
   const botsObserved = botsQuery.data?.observed !== false
+  const isSelfHosted = isSelfHostedPlan(botsQuery.data?.plan)
   const [billingOpen, setBillingOpen] = useAtom(useCreateAtom(false))
-  const billing = useBilling(null, billingOpen)
+  const billing = useBilling(null, !isSelfHosted && billingOpen)
   const viewPlan = () => {
     const next = new URL(routeCommitted ? window.location.href : `/c/me/bots?${searchParams.toString()}`, window.location.origin)
     next.searchParams.delete("billing")
@@ -128,7 +130,7 @@ export function useBotListController(): BotListController {
   const createOrGetDm = useCreateOrGetDm()
   const { start: startBotChat, pending: startingBotChat } = useStartBotChat(source)
   const createLabel = "Create a bot"
-  const planSummary = botsQuery.data?.plan && botsQuery.data.limit !== undefined && botsQuery.data.ownedCount !== undefined && botsQuery.data.activeCount !== undefined && botsQuery.data.isFounder !== undefined
+  const planSummary = !isSelfHosted && botsQuery.data?.plan && botsQuery.data.limit !== undefined && botsQuery.data.ownedCount !== undefined && botsQuery.data.activeCount !== undefined && botsQuery.data.isFounder !== undefined
     ? {
         plan: botsQuery.data.plan,
         limit: botsQuery.data.limit,
@@ -419,6 +421,7 @@ export function useBotListController(): BotListController {
     setBillingOpen,
     billingOffers: billing.data?.offers,
     canShowLimit,
+    hidePlanSummary: isSelfHosted,
     bots,
     planSummary,
     isCreateDisabled,

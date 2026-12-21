@@ -28,6 +28,7 @@ import {
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "./settings-shell"
 import { BillingContent } from "../billing/billing-sheet"
 import { useBilling, type BillingReturn } from "@/hooks/community/use-billing"
+import { useDeploymentConfig } from "@/hooks/use-deployment-config"
 import { AutomationSettings } from "./automation-settings"
 import { AccountDeletionFlow } from "./account-deletion-flow"
 import { Input } from "@/components/ui/input"
@@ -137,10 +138,11 @@ export function AdvancedSettings() {
   )
 }
 
-export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
+export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
   titleId?: string
   initialTab?: UserSettingsTab
   billingReturn?: BillingReturn
+  billingEnabled?: boolean
   onClose: () => void
   onDirtyChange?: (dirty: boolean) => void
   userId: string | null
@@ -163,9 +165,15 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
     emoji: statusEmoji ?? null,
     text: statusText ?? null,
   }))
+  const deploymentConfig = useDeploymentConfig(billingEnabledProp === undefined)
+  const billingEnabled = billingEnabledProp ?? deploymentConfig.billingEnabled
+  const tabs = billingEnabled
+    ? USER_SETTINGS_TABS
+    : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
   const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialTab))
   useEffect(() => { setTab(initialTab) }, [initialTab, setTab])
-  const billing = useBilling(billingReturn, tab === "billing")
+  const activeTab: UserSettingsTab = !billingEnabled && tab === "billing" ? "profile" : tab
+  const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
   const [deletionOpen, setDeletionOpen] = useAtom(useCreateAtom(false))
 
   const dirty =
@@ -212,11 +220,11 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
     <>
       <SettingsShell
         titleId={titleId}
-        value={tab}
+        value={activeTab}
         onValueChange={setTab}
         label="User Settings"
-        title={tab === "automation" ? "Automation" : tab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : tab === "appearance" ? "Appearance" : tab === "advanced" ? "Advanced" : tab === "privacy" ? "Privacy Policy" : tab === "terms" ? "Terms of Service" : "My Profile"}
-        tabs={USER_SETTINGS_TABS}
+        title={activeTab === "automation" ? "Automation" : activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
+        tabs={tabs}
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
         disabled={deletionOpen}
       navFooter={
@@ -234,7 +242,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
         />
       ) : (
         <>
-          <SettingsShellPanel value="billing"><div className="w-full"><BillingContent billing={billing} /></div></SettingsShellPanel>
+          {billingEnabled ? <SettingsShellPanel value="billing"><div className="w-full"><BillingContent billing={billing} /></div></SettingsShellPanel> : null}
           <SettingsShellPanel value="profile">
             <div className="w-full space-y-8">
               {/* Avatar and the shared change-photo action. */}
