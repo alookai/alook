@@ -389,7 +389,7 @@ function ServerSidebar({
     const href = channelHref(serverId, id)
     const ui = getCommunityRuntime(queryClient).ui.get()
     if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: communityDb?.collections.channels.get(id)?.type === "forum" ? "forum" : "channel" })
+      startAnalyticsTimer("nav", "channel.switch", { surface: communityDb?.collections.channels.get(id)?.type === "forum" ? "forum" : "channel", matchId: id })
     }
     cancelPendingNavigation()
     ui.uiHandlers.navigatePath?.(href)
@@ -399,7 +399,7 @@ function ServerSidebar({
     markSwitch("channel", id)
     const href = channelHref(serverId, id)
     const ui = getCommunityRuntime(queryClient).ui.get()
-    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open" })
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: id })
     cancelPendingNavigation()
     ui.uiHandlers.navigatePath?.(href)
   }, [cancelPendingNavigation, queryClient, serverId])

@@ -40,8 +40,8 @@ export interface MeasureAnalyticsOperationMeta {
   errorCode?: (error: unknown) => string | undefined
 }
 
-export type AnalyticsTimerMeta = { surface?: string; target?: string; entrySource?: string; preserve?: string }
-type PendingTimer = { token: number; name: string; startedAt: number; surface?: string; target?: string; entrySource?: string }
+export type AnalyticsTimerMeta = { surface?: string; target?: string; entrySource?: string; preserve?: string; matchId?: string }
+type PendingTimer = { token: number; name: string; startedAt: number; surface?: string; target?: string; entrySource?: string; matchId?: string }
 
 const buffer: NormalizedAnalyticsEvent[] = []
 const pendingTimers = new Map<string, PendingTimer>()
@@ -236,11 +236,14 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     const now = nowMs()
     for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
     const cur = pendingTimers.get(key)
-    if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) return cur.token
+    if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
+      if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
+      return cur.token
+    }
     cancelPendingRaf(key); pendingTimers.delete(key)
     while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
     const token = ++timerSeq
-    pendingTimers.set(key, { token, name, startedAt: now, surface: meta?.surface, target: meta?.target, entrySource: meta?.entrySource })
+    pendingTimers.set(key, { token, name, startedAt: now, surface: meta?.surface, target: meta?.target, entrySource: meta?.entrySource, matchId: meta?.matchId })
     return token
   } catch { return 0 }
 }
@@ -252,11 +255,12 @@ export function cancelAnalyticsTimer(key: string, token?: number): void {
 
 export function finishAnalyticsTimer(
   key: string,
-  options?: { outcome?: AnalyticsEventOutcome; errorCode?: string; surface?: string; target?: string; afterPaint?: boolean },
+  options?: { outcome?: AnalyticsEventOutcome; errorCode?: string; surface?: string; target?: string; afterPaint?: boolean; matchId?: string },
 ): boolean {
   try {
     const entry = pendingTimers.get(key)
     if (!entry) return false
+    if (entry.matchId && options?.matchId !== entry.matchId) return false
     pendingTimers.delete(key)
     const elapsed = nowMs() - entry.startedAt
     if (elapsed < 0 || elapsed > PENDING_TIMER_TTL_MS) return false

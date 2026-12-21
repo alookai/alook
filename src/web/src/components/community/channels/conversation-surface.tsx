@@ -56,7 +56,7 @@ export function ConversationSurface({
   const suppressSkeleton = useSuppressHydratedSkeleton()
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
-  useFinishAnalyticsTimerOnPaint("nav", presented && !isSecondary && !loadingPending, `${channelId}:${messageListProps?.scrollToMessageId ?? ""}`)
+  useFinishAnalyticsTimerOnPaint("nav", presented && !secondary && !loadingPending, `${channelId}:${messageListProps?.scrollToMessageId ?? ""}`, { matchId: channelId })
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const themeScope = useThemeScope()
   const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop

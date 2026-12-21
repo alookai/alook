@@ -1,6 +1,6 @@
 "use client"
 import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
@@ -15,7 +15,7 @@ import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureWorkbenchFirstHumanMessage } from "@/hooks/community/use-work-threads"
-import { channelHref, dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
+import { channelHref, dmHref, resolveCommunityModulePlan, workThreadHref } from "@/lib/community/navigation/community-route"
 import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxWorkThreadRespondPayload, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
@@ -92,6 +92,21 @@ type Options = {
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 
+function inboxNavTarget(href: string): { matchId: string; seq: string } | null {
+  const plan = resolveCommunityModulePlan(href)
+  const matchId = plan.main.kind === "server-conversation"
+    ? plan.main.leafId
+    : plan.main.kind === "dm"
+      ? plan.main.dmId
+      : plan.main.kind === "work-thread"
+        ? plan.main.channelId
+        : null
+  if (!matchId) return null
+  const q = href.indexOf("?")
+  const seq = q === -1 ? "" : (new URLSearchParams(href.slice(q + 1).split("#", 1)[0]).get("seq") ?? "")
+  return { matchId, seq }
+}
+
 export function selectInboxPinnedDms(
   dms: readonly DM[],
   unreadDms: readonly UnreadDm[],
@@ -158,9 +173,17 @@ export function useShellInboxController({
 }: Options) {
   const activeHref = (navigationPending ? pendingHref : null) ?? publishedHref
   const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
-    if (!href.startsWith("/c/me/friends") && href !== activeHref) startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox" })
-    if (router.pushImmediate) router.pushImmediate(href, prepare)
-    else { prepare?.(); router.push(href) }
+    const dest = inboxNavTarget(href), cur = inboxNavTarget(activeHref)
+    const token = dest && (dest.matchId !== cur?.matchId || (dest.seq !== "" && dest.seq !== cur.seq))
+      ? startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox", matchId: dest.matchId })
+      : 0
+    try {
+      if (router.pushImmediate) router.pushImmediate(href, prepare)
+      else { prepare?.(); router.push(href) }
+    } catch (error) {
+      if (token) cancelAnalyticsTimer("nav", token)
+      throw error
+    }
   }, [activeHref, router])
   const deferredJump = useDeferredPostPaintJump({
     queryClient,

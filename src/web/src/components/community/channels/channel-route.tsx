@@ -176,11 +176,11 @@ function ChannelRouteFrame(target: RouteTarget) {
   const resolvingLayout = routeModel.routeLifecycle === "pending" && routeModel.skeletonSubtype === "unknown" && !routeModel.metadataError
   const navigationRef = useLatestRef(navigation)
   const enterThread = useCallback((id: string) => {
-    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create" })
+    if (id !== channelId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: id })
     const href = channelHref(serverParam, id)
     if (focusedDesktop) { openInTab?.(href, { activate: true }); return }
     navigationRef.current.push(href)
-  }, [focusedDesktop, navigationRef, openInTab, serverParam])
+  }, [channelId, focusedDesktop, navigationRef, openInTab, serverParam])
   const targetHref = `${channelHref(serverParam, channelId)}${searchParams.size ? `?${searchParams}` : ""}`
   const parentRouteActive = useConversationActivity()
   const targetActivityActive = parentRouteActive && target.routeCommitted

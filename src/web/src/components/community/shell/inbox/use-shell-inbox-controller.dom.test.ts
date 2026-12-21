@@ -12,6 +12,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { channelMetadataOptions, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { finishAnalyticsTimer, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import type { Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { useShellInboxController } from "./use-shell-inbox-controller"
 
@@ -190,7 +191,7 @@ function Capture({ options, onResult }: {
 async function renderController(
   _initialDmCache: undefined = undefined,
   push?: (href: string) => void,
-  options?: { seedEmptyDms?: boolean },
+  options?: { seedEmptyDms?: boolean; publishedHref?: string },
 ) {
   const pushed: string[] = []
   const router = {
@@ -215,7 +216,7 @@ async function renderController(
         options: {
           router,
           cancelPendingNavigation,
-          publishedHref: "/c/channels/s1",
+          publishedHref: options?.publishedHref ?? "/c/channels/s1",
           navigationPending: false,
           pendingHref: null,
           viewerId: "viewer",
@@ -1380,6 +1381,51 @@ describe("useShellInboxController", () => {
     } finally {
       fetchSpy.mockRestore()
       hook.unmount()
+    }
+  })
+
+  it("arms matchId-scoped inbox.jump timers for instrumented targets and skips same-target opener/friend jumps", async () => {
+    resetAnalyticsFoundationForTests()
+    try {
+      const sameThread = await renderController(undefined, undefined, { publishedHref: "/c/channels/s1/child" })
+      await act(async () => {
+        sameThread.current.popoverProps.onOpenThread?.(server, server.channels[0]!, server.channels[0]!.children![0]!)
+      })
+      expect(sameThread.pushed).toEqual(["/c/channels/s1/child?inboxThreadOpener=nonce-1"])
+      expect(finishAnalyticsTimer("nav", { matchId: "child" })).toBe(false)
+      sameThread.unmount()
+
+      const other = await renderController(undefined, undefined, { publishedHref: "/c/channels/s1/c1?seq=42" })
+      await act(async () => {
+        other.current.popoverProps.onOpenChannel?.(server, server.channels[0]!, false)
+      })
+      expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
+
+      await act(async () => {
+        other.current.popoverProps.onOpenFriendRequests?.()
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
+
+      await act(async () => {
+        other.current.popoverProps.onOpenThread?.(server, server.channels[0]!, server.channels[0]!.children![0]!)
+      })
+      expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
+      expect(finishAnalyticsTimer("nav", { matchId: "child" })).toBe(true)
+
+      await act(async () => {
+        other.current.popoverProps.onOpenWorkThread?.({
+          channelId: "wt_1",
+          title: "Work",
+          lastMessageAt: "2026-12-14T10:00:00.000Z",
+          unreadCount: 1,
+          needsInput: false,
+        })
+      })
+      expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
+      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(true)
+      other.unmount()
+    } finally {
+      resetAnalyticsFoundationForTests()
     }
   })
 })
