@@ -1,5 +1,7 @@
 // Stored model names are not a catalog gate: non-empty names remain launchable.
-import type { ModelConfig } from "../runtime-config";
+import { KNOWN_REASONING_EFFORTS, type ModelConfig } from "../runtime-config";
+
+const KNOWN_REASONING_EFFORT_SET: ReadonlySet<string> = new Set(KNOWN_REASONING_EFFORTS);
 
 export const BOT_MODEL_NAME_MAX_LENGTH = 100;
 
@@ -42,6 +44,32 @@ export function formatModelLabel(
     }
   }
   return name;
+}
+
+function effortSuffix(base: string, candidate: string): string | null {
+  const prefix = `${base}-`;
+  if (!candidate.startsWith(prefix)) return null;
+  const suffix = candidate.slice(prefix.length).toLowerCase();
+  return KNOWN_REASONING_EFFORT_SET.has(suffix) ? suffix : null;
+}
+
+export function isObservedModelMatchingSelection(
+  runtime: string | null,
+  observedModel: string | null,
+  selectedModel: string | null,
+  reasoningEffort?: string | null
+): boolean {
+  const actual = formatModelLabel(runtime, observedModel);
+  const selected = formatModelLabel(runtime, selectedModel);
+  if (!actual || !selected) return false;
+  if (actual === selected) return true;
+  const normalizedRuntime = runtime?.trim().toLowerCase();
+  if (normalizedRuntime !== "agy" && normalizedRuntime !== "antigravity") return false;
+  if (effortSuffix(actual, selected)) return true;
+  const observedEffort = effortSuffix(selected, actual);
+  if (!observedEffort) return false;
+  const normalizedEffort = reasoningEffort?.trim().toLowerCase();
+  return !normalizedEffort || observedEffort === normalizedEffort;
 }
 
 export function modelSelectState(

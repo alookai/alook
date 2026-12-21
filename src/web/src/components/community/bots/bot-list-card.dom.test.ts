@@ -161,6 +161,38 @@ describe("BotList — card model segment", () => {
     expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute("title", "Default — Claude chooses the model · Pending")
   })
 
+  it("treats legacy Antigravity effort-suffixed models as matching while keeping genuine mismatches readable on narrow cards", () => {
+    const agyObservation = {
+      agentId: "b1",
+      machineId: "mac1",
+      backendId: "agy",
+      runtimeConfigRevision: 1,
+      sessionInstanceId: "epoch",
+      model: "gemini-4-neon",
+      source: "session" as const,
+      observedAt: "2026-12-21T04:00:00.000Z",
+    }
+    useBotsMock.mockReturnValue({
+      bots: [
+        bot({ id: "b1", runtime: "agy", modelName: "gemini-4-neon-high", reasoningEffort: null, runtimeConfigRevision: 1, modelObservation: agyObservation }),
+        bot({ id: "b2", runtime: "agy", modelName: "gemini-4-neon", reasoningEffort: "high", runtimeConfigRevision: 1, modelObservation: { ...agyObservation, agentId: "b2", model: "gemini-4-neon-high" } }),
+        bot({ id: "b3", runtime: "agy", modelName: "gemini-4-carbon", reasoningEffort: null, runtimeConfigRevision: 1, modelObservation: { ...agyObservation, agentId: "b3" } }),
+      ],
+      isLoading: false,
+    })
+    const renderer = render()
+    expect(modelSegments(renderer)).toEqual([
+      "gemini-4-neon",
+      "gemini-4-neon-high",
+      "Using gemini-4-neon · Selected gemini-4-carbon",
+    ])
+    const models = renderer.container.querySelectorAll(`[data-testid="${tid.botCardModel}"]`)
+    expect(models[0]).toHaveAttribute("title", "gemini-4-neon")
+    expect(models[1]).toHaveAttribute("title", "gemini-4-neon-high")
+    expect(models[2]).toHaveAttribute("title", "Actual: gemini-4-neon · Selected: gemini-4-carbon")
+    expect(models[2]).toHaveClass("@max-md:basis-full", "@max-md:flex-wrap")
+  })
+
   it("folds and reopens a machine category from its header", () => {
     useBotsMock.mockReturnValue({ bots: [bot({ modelName: null })], isLoading: false })
     const renderer = render()

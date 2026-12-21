@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react"
-import { currentModelObservation, formatModelLabel } from "@alook/shared"
+import { currentModelObservation, formatModelLabel, isObservedModelMatchingSelection } from "@alook/shared"
 import { AgentAvatar } from "@/components/avatar"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Card } from "@/components/ui/card"
@@ -54,7 +54,11 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
   const selected = formatModelLabel(bot.runtime, bot.modelName)
   const actual = formatModelLabel(bot.runtime, observed?.model ?? null)
   const pending = !actual && (bot.modelPending || bot.modelObservation !== undefined)
-  const different = actual && selected && actual !== selected
+  const different = Boolean(
+    actual &&
+    selected &&
+    !isObservedModelMatchingSelection(bot.runtime, observed?.model ?? null, bot.modelName, bot.reasoningEffort),
+  )
   const label = actual ?? selected ?? "Default"
   const title = different ? `Actual: ${observed?.model} · Selected: ${bot.modelName}`
     : (observed?.model ?? bot.modelName ?? `Default — ${runtimeLabel(bot.runtime)} chooses the model`) + (pending ? " · Pending" : "")
@@ -113,28 +117,37 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
             <span className={cn(
               "flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground",
               (different || bot.lastRefreshContextAt) && "@max-md:gap-1",
-              different && "@max-md:col-span-full @max-md:row-start-2",
+              different && "@max-md:col-span-full @max-md:row-start-2 @max-md:flex-wrap @max-md:gap-x-1.5 @max-md:gap-y-1 @max-md:whitespace-normal",
             )}>
-              <span className="flex max-w-max min-w-3.5 flex-1 items-center gap-1.5" title={runtimeLabel(bot.runtime)}>
+              <span className={cn("flex max-w-max min-w-3.5 flex-1 items-center gap-1.5", different && "@max-md:flex-none")} title={runtimeLabel(bot.runtime)}>
                 <ProviderLogo provider={bot.runtime} className="size-3.5 shrink-0" />
-                <span className={cn("truncate", (different || (pending && bot.lastRefreshContextAt)) && "@max-md:sr-only")}>{runtimeLabel(bot.runtime)}</span>
+                <span className={cn("truncate", !different && pending && bot.lastRefreshContextAt && "@max-md:sr-only")}>{runtimeLabel(bot.runtime)}</span>
               </span>
               <span aria-hidden className={cn("shrink-0", different && "@max-md:hidden")}>·</span>
-              <span data-testid={tid.botCardModel} title={title} className="flex min-w-0 items-center font-mono">
-                {different && <span className="shrink-0 whitespace-pre font-sans">{"Using "}</span>}
-                <span className="min-w-0 truncate">{label}</span>
-                {pending && <span className="shrink-0 whitespace-pre font-sans">{" · Pending"}</span>}
-                {different && (
+              <span data-testid={tid.botCardModel} title={title} className={cn("flex min-w-0 items-center font-mono", different && "@max-md:order-3 @max-md:basis-full @max-md:flex-wrap @max-md:gap-x-3 @max-md:gap-y-0.5")}>
+                {different ? (
                   <>
-                    <span className="shrink-0 whitespace-pre font-sans">{" · Selected "}</span>
-                    <span className="min-w-0 truncate">{selected}</span>
+                    <span className="inline-flex max-w-full min-w-0 items-center">
+                      <span className="shrink-0 whitespace-pre font-sans">{"Using "}</span>
+                      <span className="min-w-0 truncate">{label}</span>
+                    </span>
+                    <span className="shrink-0 whitespace-pre font-sans @max-md:sr-only">{" · "}</span>
+                    <span className="inline-flex max-w-full min-w-0 items-center">
+                      <span className="shrink-0 whitespace-pre font-sans">{"Selected "}</span>
+                      <span className="min-w-0 truncate">{selected}</span>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="min-w-0 truncate">{label}</span>
+                    {pending && <span className="shrink-0 whitespace-pre font-sans">{" · Pending"}</span>}
                   </>
                 )}
               </span>
               {bot.lastRefreshContextAt && (
                 <>
-                  <span aria-hidden className="shrink-0">·</span>
-                  <span className="shrink-0">
+                  <span aria-hidden className={cn("shrink-0", different && "@max-md:order-2")}>·</span>
+                  <span className={cn("shrink-0", different && "@max-md:order-2")}>
                     {formatAwakeDuration(bot.lastRefreshContextAt)}
                   </span>
                 </>
