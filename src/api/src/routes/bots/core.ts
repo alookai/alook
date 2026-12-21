@@ -33,6 +33,7 @@ import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
   parseJsonBody,
+  resolveOwnedBotPrimary,
   runBoundedTasks,
   tryGetExecutionCtx,
 } from "../route-helpers"
@@ -107,13 +108,11 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     return createBotForUser(c.env, getPrimaryDb(c.env.DB), authUser.userId, rawBody)
   })
   .patch("/:id", requireHumanAuth(), validateJson(CommunityBotPatchRequestSchema), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const id = c.req.param("id")
     const body = c.req.valid("json")
-    const db = getPrimaryDb(c.env.DB)
-
-    const before = await queries.communityBot.getBotOwnedBy(db, id, authUser.userId)
-    if (!before) return c.json({ error: "bot not found" }, 404)
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot: before, botId: id, db } = ctx
+    const authUser = c.get("humanAuth")!
 
     const nameChanged = body.name !== undefined && body.name !== before.name
     const descriptionChanged =
@@ -443,12 +442,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     })
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot: before, botId: id, db } = ctx
     const authUser = c.get("humanAuth")!
-    const id = c.req.param("id")
-    const db = getPrimaryDb(c.env.DB)
-
-    const before = await queries.communityBot.getBotOwnedBy(db, id, authUser.userId)
-    if (!before) return c.json({ error: "bot not found" }, 404)
 
     const [priorMemberships, priorFollows] = await Promise.all([
       queries.communityBot.listBotServerMemberships(db, id, authUser.userId),

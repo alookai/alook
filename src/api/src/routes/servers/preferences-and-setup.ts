@@ -5,12 +5,11 @@ import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
-import { getDb, getPrimaryDb } from "../../services/db"
+import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
-import { requireServerAdmin, requireServerMember } from "../../services/permissions"
 import {
   completeServerSetupApproval,
   ensureBotServerMember,
@@ -24,6 +23,9 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotOrWorkThreadActor,
+  resolveServerAdminPrimary,
+  resolveServerMemberPrimary,
+  resolveServerMemberRead,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
@@ -161,17 +163,12 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
 
 export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
   .get("/:id/my-preferences", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
-
-    const auth = await requireServerMember(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const member = auth.value
+    const [ctx, err] = await resolveServerMemberRead(c)
+    if (err) return err
+    const { serverId, userId, db, member } = ctx
 
     const memberOwnedBotIds = await withD1Retry(
-      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, authUser.userId),
+      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, userId),
       { route: "community/servers/my-preferences:owned-bots" },
     )
 
@@ -187,14 +184,10 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     )
   })
   .patch("/:id/my-preferences", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerMember(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const currentMember = auth.value
+    const [ctx, err] = await resolveServerMemberPrimary(c)
+    if (err) return err
+    const { serverId, userId, db, member: currentMember } = ctx
+    const authUser = { userId }
 
     const [body, bodyErr] = await parseJsonBody<{
       allowBotInPrivateWithoutOwner?: unknown
@@ -296,14 +289,11 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     requireHumanAuth(),
     validateJson(CommunityServerOnboardRequestSchema),
     async (c) => {
-      const serverId = c.req.param("id")
-      if (!serverId) return c.json({ error: "server id is required" }, 400)
-      const authUser = c.get("humanAuth")!
+      const [ctx, err] = await resolveServerAdminPrimary(c, { missingError: "server id is required" })
+      if (err) return err
+      const { serverId, userId, db } = ctx
+      const authUser = { userId }
       const body = c.req.valid("json")
-
-      const db = getPrimaryDb(c.env.DB)
-      const auth = await requireServerAdmin(db, serverId, authUser.userId)
-      if (!auth.ok) return c.json({ error: auth.error }, auth.status)
       const server = await queries.communityServer.getServer(db, serverId)
       if (!server) return c.json({ error: "server not found" }, 404)
 

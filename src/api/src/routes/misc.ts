@@ -17,7 +17,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveChannelRefTarget } from "../services/channel-ref-target"
 import type { AppEnv } from "../types"
-import { requireBotOrWorkThreadActor } from "./route-helpers"
+import { parseBoundedValidatedJsonBody, requireBotOrWorkThreadActor } from "./route-helpers"
 
 export const channelRefRoutes = new Hono<AppEnv>().get("/", requireHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
@@ -95,50 +95,52 @@ export const analyticsRoutes = new Hono<AppEnv>().post(
   },
 ).post("/attribution", requireCookieHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
-  const raw = await readBoundedJsonRequest(c.req.raw, 4096)
-  if (!raw.ok) return c.json({ error: "invalid attribution payload" }, raw.reason === "oversized" ? 413 : 400)
-  const parsed = RecordUserAttributionSchema.safeParse(raw.value)
-  if (!parsed.success) return c.json({ error: "invalid attribution payload" }, 400)
+  const [data, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 4096, RecordUserAttributionSchema, {
+    error: "invalid attribution payload",
+    oversizedStatus: 413,
+  })
+  if (bodyErr) return bodyErr
 
   const consentDenied = readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") === "denied"
   const nowMs = Date.now()
-  const firstTouchMs = parsed.data.firstTouchAt ? Date.parse(parsed.data.firstTouchAt) : Number.NaN
+  const firstTouchMs = data.firstTouchAt ? Date.parse(data.firstTouchAt) : Number.NaN
   const boundedFirstTouchAt =
-    !consentDenied && parsed.data.firstTouchAt && Number.isFinite(firstTouchMs)
+    !consentDenied && data.firstTouchAt && Number.isFinite(firstTouchMs)
     && firstTouchMs <= nowMs + 5 * 60 * 1000 && firstTouchMs >= nowMs - 90 * 24 * 60 * 60 * 1000
-      ? parsed.data.firstTouchAt : null
+      ? data.firstTouchAt : null
 
   let result = { updated: false }
   try {
     result = await queries.productAnalytics.enrichUserAttribution(getPrimaryDb(c.env.DB), {
       userId: auth.userId,
-      entrySource: parsed.data.entrySource,
-      clientType: parsed.data.clientType,
-      signupMethod: parsed.data.signupMethod,
+      entrySource: data.entrySource,
+      clientType: data.clientType,
+      signupMethod: data.signupMethod,
       appVersion: apiPkg.version,
-      firstLandingPage: consentDenied ? null : (parsed.data.firstLandingPage ?? null),
-      firstReferrerHost: consentDenied ? null : (parsed.data.firstReferrerHost ?? null),
-      utmSource: consentDenied ? null : (parsed.data.utmSource ?? null),
-      utmMedium: consentDenied ? null : (parsed.data.utmMedium ?? null),
-      utmCampaign: consentDenied ? null : (parsed.data.utmCampaign ?? null),
-      utmContent: consentDenied ? null : (parsed.data.utmContent ?? null),
-      utmTerm: consentDenied ? null : (parsed.data.utmTerm ?? null),
+      firstLandingPage: consentDenied ? null : (data.firstLandingPage ?? null),
+      firstReferrerHost: consentDenied ? null : (data.firstReferrerHost ?? null),
+      utmSource: consentDenied ? null : (data.utmSource ?? null),
+      utmMedium: consentDenied ? null : (data.utmMedium ?? null),
+      utmCampaign: consentDenied ? null : (data.utmCampaign ?? null),
+      utmContent: consentDenied ? null : (data.utmContent ?? null),
+      utmTerm: consentDenied ? null : (data.utmTerm ?? null),
       firstTouchAt: boundedFirstTouchAt,
     })
   } catch {}
   return Response.json(result, { status: 200, headers: { "Cache-Control": "no-store" } })
 }).post("/first-human-message", requireCookieHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
-  const raw = await readBoundedJsonRequest(c.req.raw, 512)
-  if (!raw.ok) return c.json({ error: "invalid funnel payload" }, raw.reason === "oversized" ? 413 : 400)
-  const parsed = RecordFirstHumanMessageSchema.safeParse(raw.value)
-  if (!parsed.success) return c.json({ error: "invalid funnel payload" }, 400)
+  const [data, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 512, RecordFirstHumanMessageSchema, {
+    error: "invalid funnel payload",
+    oversizedStatus: 413,
+  })
+  if (bodyErr) return bodyErr
 
   let result = { recorded: false }
   try {
     result = await queries.productAnalytics.recordFirstHumanMessage(getPrimaryDb(c.env.DB), {
       userId: auth.userId,
-      conversationType: parsed.data.conversationType,
+      conversationType: data.conversationType,
       appVersion: apiPkg.version,
     })
   } catch {}

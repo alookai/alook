@@ -47,7 +47,12 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
 import type { ApiCommunityActor, AppEnv } from "../types"
-import { makeDispatchDeps, requireBotOrWorkThreadActor } from "./route-helpers"
+import {
+  makeDispatchDeps,
+  parseBoundedValidatedJsonBody,
+  parseValidatedQuery,
+  requireBotOrWorkThreadActor,
+} from "./route-helpers"
 
 const createPageBodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
@@ -147,24 +152,20 @@ export const pagesRoutes = new Hono<AppEnv>()
   .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
-    const params = listPagesQuerySchema.safeParse(
-      Object.fromEntries(new URL(c.req.url).searchParams),
-    )
-    if (!params.success) {
-      return Response.json({ error: "Invalid Page list query" }, { status: 400 })
-    }
+    const [params, paramsErr] = parseValidatedQuery(c.req.url, listPagesQuerySchema, "Invalid Page list query")
+    if (paramsErr) return paramsErr
     let cursor: z.infer<typeof pageCursorSchema> | undefined
-    if (params.data.cursor) {
+    if (params.cursor) {
       try {
         cursor = pageCursorSchema.parse(
-          JSON.parse(Buffer.from(params.data.cursor, "base64url").toString("utf8")),
+          JSON.parse(Buffer.from(params.cursor, "base64url").toString("utf8")),
         )
       } catch {
         return Response.json({ error: "Invalid Page cursor" }, { status: 400 })
       }
     }
     const result = await queries.communityPage.listOwnedPages(getDb(c.env.DB), ownerUserId, {
-      limit: params.data.limit,
+      limit: params.limit,
       cursor,
     })
     return Response.json(
@@ -181,15 +182,12 @@ export const pagesRoutes = new Hono<AppEnv>()
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
-    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
-    const body = createPageBodySchema.safeParse(raw.ok ? raw.value : null)
-    if (!body.success) {
-      return Response.json({ error: "Invalid Page archive" }, { status: 400 })
-    }
+    const [body, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 2048, createPageBodySchema, { error: "Invalid Page archive" })
+    if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
-    const register = body.data.type === "slides"
+    const register = body.type === "slides"
       ? registerSlidesAttachment
-      : body.data.type === "docs"
+      : body.type === "docs"
         ? registerDocAttachment
         : registerPageArchive
     const result = await register(
@@ -197,8 +195,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       c.env,
       agent.ownerUserId,
       agent.userId,
-      body.data.archiveAttachmentId,
-      ...(body.data.title !== undefined ? [body.data.title] as const : [] as const),
+      body.archiveAttachmentId,
+      ...(body.title !== undefined ? [body.title] as const : [] as const),
     )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
@@ -228,11 +226,11 @@ export const pagesRoutes = new Hono<AppEnv>()
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
-    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
-    const body = updatePageBodySchema.safeParse(raw.ok ? raw.value : null)
-    if (!body.success) {
-      return Response.json({ error: "Invalid Page archive" }, { status: 400, headers: PRIVATE_NO_STORE_HEADERS })
-    }
+    const [body, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 2048, updatePageBodySchema, {
+      error: "Invalid Page archive",
+      headers: PRIVATE_NO_STORE_HEADERS,
+    })
+    if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
     const result = await updatePageArchive(
       db,
@@ -240,8 +238,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       agent.ownerUserId,
       agent.userId,
       c.req.param("id"),
-      body.data.archiveAttachmentId,
-      body.data.title,
+      body.archiveAttachmentId,
+      body.title,
     )
     if (result.ok) {
       await emitPageReceipt(c, db, agent, `Updated Page "${result.page.title}"`)
@@ -255,19 +253,16 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!pageServiceAuthorized(c.req.raw, c.env.ALOOK_PAGE_SERVICE_KEY)) {
       return Response.json({ error: "Unauthorized" }, { status: 401, headers: PRIVATE_NO_STORE_HEADERS })
     }
-    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
-    const body = publicResolveBodySchema.safeParse(raw.ok ? raw.value : null)
-    if (!body.success) {
-      return Response.json(
-        { error: "Invalid public share token" },
-        { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
-      )
-    }
+    const [body, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 2048, publicResolveBodySchema, {
+      error: "Invalid public share token",
+      headers: PRIVATE_NO_STORE_HEADERS,
+    })
+    if (bodyErr) return bodyErr
     const readDb = getDb(c.env.DB)
     const primaryDb = getPrimaryDb(c.env.DB)
-    let page = await queries.communityPage.getPageByPublicShareToken(readDb, body.data.token)
+    let page = await queries.communityPage.getPageByPublicShareToken(readDb, body.token)
     if ((!page || !page.publicShareToken) && primaryDb !== readDb) {
-      page = await queries.communityPage.getPageByPublicShareToken(primaryDb, body.data.token)
+      page = await queries.communityPage.getPageByPublicShareToken(primaryDb, body.token)
     }
     if (!page || !page.publicShareToken) {
       return Response.json(
@@ -365,19 +360,15 @@ export const pagesRoutes = new Hono<AppEnv>()
   .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
-    const source = AlookPageSourceSchema.safeParse(
-      Object.fromEntries(new URL(c.req.url).searchParams),
-    )
-    if (!source.success) {
-      return Response.json({ error: "Invalid Doc source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    }
+    const [source, sourceErr] = parseValidatedQuery(c.req.url, AlookPageSourceSchema, "Invalid Doc source", DOC_NO_CACHE_HEADERS)
+    if (sourceErr) return sourceErr
     const readDb = getDb(c.env.DB)
     const primaryDb = getPrimaryDb(c.env.DB)
     const access = await resolveDocAccess(
       readDb,
       pageId,
       actor,
-      source.data.sourceMessageId,
+      source.sourceMessageId,
       primaryDb,
     )
     if (!access) {
@@ -427,32 +418,26 @@ export const pagesRoutes = new Hono<AppEnv>()
   .put("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
-    const source = AlookPageSourceSchema.safeParse(
-      Object.fromEntries(new URL(c.req.url).searchParams),
+    const [source, sourceErr] = parseValidatedQuery(c.req.url, AlookPageSourceSchema, "Invalid Doc source", DOC_NO_CACHE_HEADERS)
+    if (sourceErr) return sourceErr
+    const [parsedData, bodyErr] = await parseBoundedValidatedJsonBody(
+      c.req.raw,
+      ALOOK_DOC_MAX_BYTES + 80 * 1024,
+      AlookDocUpdateSchema,
+      {
+        error: "Invalid Doc update payload",
+        invalidBodyError: "Doc payload too large or invalid",
+        headers: DOC_NO_CACHE_HEADERS,
+      },
     )
-    if (!source.success) {
-      return Response.json({ error: "Invalid Doc source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    }
-    const raw = await readBoundedJsonRequest(c.req.raw, ALOOK_DOC_MAX_BYTES + 80 * 1024)
-    if (!raw.ok) {
-      return Response.json(
-        { error: "Doc payload too large or invalid" },
-        { status: 400, headers: DOC_NO_CACHE_HEADERS },
-      )
-    }
-    const parsed = AlookDocUpdateSchema.safeParse(raw.value)
-    if (!parsed.success) {
-      return Response.json(
-        { error: "Invalid Doc update payload" },
-        { status: 400, headers: DOC_NO_CACHE_HEADERS },
-      )
-    }
+    if (bodyErr) return bodyErr
+    const parsed = { data: parsedData }
     const primaryDb = getPrimaryDb(c.env.DB)
     const access = await resolveDocAccess(
       primaryDb,
       pageId,
       actor,
-      source.data.sourceMessageId,
+      source.sourceMessageId,
     )
     if (!access) {
       return Response.json({ error: "Doc not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
@@ -575,9 +560,9 @@ export const pagesRoutes = new Hono<AppEnv>()
   .post("/:id/assets", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
-    const source = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
-    if (!source.success) return Response.json({ error: "Invalid Page source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    const access = await resolveDocAccess(getPrimaryDb(c.env.DB), pageId, actor, source.data.sourceMessageId)
+    const [source, sourceErr] = parseValidatedQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
+    if (sourceErr) return sourceErr
+    const access = await resolveDocAccess(getPrimaryDb(c.env.DB), pageId, actor, source.sourceMessageId)
     if (!access) return Response.json({ error: "Page not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     if (access.page.type !== "slides") return Response.json({ error: "Assets are only supported for Slides" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
     if (!access.canEdit) return Response.json({ error: "Read-only access to this Page" }, { status: 403, headers: DOC_NO_CACHE_HEADERS })
@@ -612,9 +597,9 @@ export const pagesRoutes = new Hono<AppEnv>()
     const pageId = c.req.param("id")
     const name = c.req.param("name")
     if (!isSafeSlideAssetName(name)) return Response.json({ error: "Invalid asset name" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    const source = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
-    if (!source.success) return Response.json({ error: "Invalid Page source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    const access = await resolveDocAccess(getDb(c.env.DB), pageId, actor, source.data.sourceMessageId, getPrimaryDb(c.env.DB))
+    const [source, sourceErr] = parseValidatedQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
+    if (sourceErr) return sourceErr
+    const access = await resolveDocAccess(getDb(c.env.DB), pageId, actor, source.sourceMessageId, getPrimaryDb(c.env.DB))
     if (!access || access.page.type !== "slides") return Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     return servePageAssetResponse(
       c.req.raw,
@@ -630,13 +615,11 @@ export const pagesRoutes = new Hono<AppEnv>()
     const pageId = c.req.param("id")
     const failure = (status: number, error: string) =>
       Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
-    const source = AlookPageSourceSchema.safeParse(
-      Object.fromEntries(new URL(c.req.url).searchParams),
-    )
-    if (!source.success) return failure(400, "Invalid Page source")
+    const [source, sourceErr] = parseValidatedQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
+    if (sourceErr) return sourceErr
     const findPage = async (targetDb: ReturnType<typeof getDb>) =>
-      (await queries.communityPage.getReadablePage(targetDb, pageId, human.userId, source.data.sourceMessageId))
-      ?? (!source.data.sourceMessageId
+      (await queries.communityPage.getReadablePage(targetDb, pageId, human.userId, source.sourceMessageId))
+      ?? (!source.sourceMessageId
         ? await queries.communityPage.getOwnedPage(targetDb, pageId, human.userId)
         : null)
     const page = (await findPage(getDb(c.env.DB))) ?? (await findPage(getPrimaryDb(c.env.DB)))
@@ -706,14 +689,12 @@ export const pagesRoutes = new Hono<AppEnv>()
   .patch("/:id/share", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const pageId = c.req.param("id")
-    const raw = await readBoundedJsonRequest(c.req.raw, 1024)
-    const parsed = AlookPageSharePatchSchema.safeParse(raw.ok ? raw.value : null)
-    if (!parsed.success) {
-      return Response.json(
-        { error: "Invalid Page share setting" },
-        { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
-      )
-    }
+    const [parsedData, bodyErr] = await parseBoundedValidatedJsonBody(c.req.raw, 1024, AlookPageSharePatchSchema, {
+      error: "Invalid Page share setting",
+      headers: PRIVATE_NO_STORE_HEADERS,
+    })
+    if (bodyErr) return bodyErr
+    const parsed = { data: parsedData }
     const db = getPrimaryDb(c.env.DB)
     const existing = await queries.communityPage.getOwnedPage(db, pageId, human.userId)
     if (!existing) {

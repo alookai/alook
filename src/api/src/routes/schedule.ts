@@ -19,7 +19,7 @@ import {
   validateScheduleFields,
 } from "../services/schedule"
 import type { AppEnv } from "../types"
-import { requireBotActor } from "./route-helpers"
+import { parseJsonBody, parseValidatedJsonBody, requireBotActor } from "./route-helpers"
 
 export const scheduleRoutes = new Hono<AppEnv>()
   .get("/events", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
@@ -100,20 +100,14 @@ export const scheduleRoutes = new Hono<AppEnv>()
         routeScope: "/api/community/schedule/events",
       },
       async () => {
-        let rawBody: unknown
-        try {
-          rawBody = await c.req.raw.json()
-        } catch {
-          return Response.json({ error: "invalid JSON body" }, { status: 400 })
-        }
-
-        const parsed = ScheduleCreateRequestSchema.safeParse(rawBody)
-        if (!parsed.success) {
-          return Response.json(
-            { error: parsed.error.issues[0]?.message ?? "invalid schedule event payload" },
-            { status: 400 },
-          )
-        }
+        const [data, bodyErr] = await parseValidatedJsonBody(
+          c.req.raw,
+          ScheduleCreateRequestSchema,
+          "invalid schedule event payload",
+          "invalid JSON body",
+        )
+        if (bodyErr) return bodyErr
+        const parsed = { data }
 
         const scheduleCheck = validateScheduleFields({
           timeZone: parsed.data.timeZone,
@@ -229,12 +223,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
     const eventId = c.req.param("id")?.trim()
     if (!eventId) return c.json({ error: "missing event id" }, 400)
 
-    let rawBody: unknown
-    try {
-      rawBody = await c.req.raw.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (jsonErr) return jsonErr
 
     const parsed = ScheduleUpdateRequestSchema.safeParse(rawBody)
     if (!parsed.success) {

@@ -1,6 +1,6 @@
 import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_INBOX_CONTEXT_HEADER, CommunityAgentAckRequestSchema, CommunityAgentInboxPullRequestSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE, WS_EVENTS, type AgentAttachmentRef } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { flattenError } from "zod"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
@@ -18,8 +18,26 @@ import {
   buildPrefetchedBundleMessages,
   makeDispatchDeps,
   makeFanoutDeps,
+  parseJsonBody,
   requireBotOrWorkThreadActor,
 } from "../route-helpers"
+
+async function broadcastInboxChangedIfNeeded(
+  c: Context<AppEnv>,
+  db: ReturnType<typeof getPrimaryDb>,
+  userId: string,
+  changed: boolean,
+  revision: number,
+  reason: "read_all" | "mention_read_all" | "mention_dismiss" | "todo_dismiss",
+) {
+  if (!changed) return
+  await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+    type: WS_EVENTS.INBOX_CHANGED,
+    revision,
+    inboxChanged: true,
+    reason,
+  })
+}
 
 const MAX_PULL = 200
 const log = createLogger({ service: "api-community-inbox" })
@@ -534,12 +552,8 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const isWorkThread = actor.kind === "work_thread_machine"
 
     const db = getPrimaryDb(c.env.DB)
-    let raw: unknown
-    try {
-      raw = await c.req.raw.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (jsonErr) return jsonErr
     const parsed = CommunityAgentAckRequestSchema.safeParse(raw)
     if (!parsed.success) {
       return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
@@ -558,32 +572,15 @@ export const usersInboxRoutes = new Hono<AppEnv>()
   .post("/me/inbox/dms/read-all", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
-    const { count, changed, revision } = await queries.communityReadState.markAllDmsRead(
-      db,
-      auth.userId,
-    )
-    if (changed) {
-      await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-        type: WS_EVENTS.INBOX_CHANGED,
-        revision,
-        inboxChanged: true,
-        reason: "read_all",
-      })
-    }
-    return c.json({ ok: true, count, changed, revision }, 200)
+    const result = await queries.communityReadState.markAllDmsRead(db, auth.userId)
+    await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
+    return c.json({ ok: true, ...result }, 200)
   })
   .post("/me/inbox/mentions/read-all", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityMention.markAllMentionsReadWithRevision(db, auth.userId)
-    if (result.changed) {
-      await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-        type: WS_EVENTS.INBOX_CHANGED,
-        reason: "mention_read_all",
-        inboxChanged: true,
-        revision: result.revision,
-      })
-    }
+    await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "mention_read_all")
     return c.json({ ok: true, ...result }, 200)
   })
   .delete("/me/inbox/mentions/:id", requireHumanAuth(), async (c) => {
@@ -599,12 +596,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     )
     if (!result.changed) return c.json({ error: "mention not found" }, 404)
 
-    await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-      type: WS_EVENTS.INBOX_CHANGED,
-      reason: "mention_dismiss",
-      inboxChanged: true,
-      revision: result.revision,
-    })
+    await broadcastInboxChangedIfNeeded(c, db, auth.userId, true, result.revision, "mention_dismiss")
     return c.json({ ok: true, ...result }, 200)
   })
   .delete("/me/inbox/todos/:id", requireHumanAuth(), async (c) => {
@@ -637,14 +629,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       auth.userId,
       messageId,
     )
-    if (result.changed) {
-      await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-        type: WS_EVENTS.INBOX_CHANGED,
-        reason: "todo_dismiss",
-        inboxChanged: true,
-        revision: result.revision,
-      })
-    }
+    await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "todo_dismiss")
     return c.json({ ok: true, ...result }, 200)
   })
   .post("/me/inbox/unreads/read-all", requireHumanAuth(), async (c) => {
@@ -654,18 +639,11 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       db,
       auth.userId,
     )
-    const { count, changed, revision } = await queries.communityReadState.markAllServerChannelsRead(
+    const result = await queries.communityReadState.markAllServerChannelsRead(
       db,
       auth.userId,
       visibleChannelIds,
     )
-    if (changed) {
-      await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-        type: WS_EVENTS.INBOX_CHANGED,
-        revision,
-        inboxChanged: true,
-        reason: "read_all",
-      })
-    }
-    return c.json({ ok: true, count, changed, revision }, 200)
+    await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
+    return c.json({ ok: true, ...result }, 200)
   })

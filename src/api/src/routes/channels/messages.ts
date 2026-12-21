@@ -10,10 +10,15 @@ import {
   parseCommunityMessageWindow,
   readCommunityMessageWindow,
 } from "../../services/message-window"
-import { requireChannelAccess, requireMessageSurfaceAccess } from "../../services/permissions"
+import { requireMessageSurfaceAccess } from "../../services/permissions"
 import { resolveMessageTarget, resolveTargetForMember } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
-import { makeMessageSendDeps, writeCommunityContractJson } from "../route-helpers"
+import {
+  makeMessageSendDeps,
+  parseJsonBody,
+  resolveChannelAccessRead,
+  writeCommunityContractJson,
+} from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
 const LOCAL_MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
@@ -171,12 +176,8 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
 
-    let raw: unknown
-    try {
-      raw = await c.req.raw.json()
-    } catch {
-      return c.json({ error: "invalid request body" }, 400)
-    }
+    const [raw, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    if (bodyErr) return bodyErr
 
     const sendDeps = makeMessageSendDeps(c, db)
     const localMachineId = parseLocalMachineIdHeader(c.req.raw.headers)
@@ -270,14 +271,8 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     return c.json({ id: message.id })
   })
   .get("/:id/messages/tags", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getDb(c.env.DB)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const tags = await queries.communityMessageTag.listDistinctTagsForChannel(db, channelId)
+    const [ctx, err] = await resolveChannelAccessRead(c)
+    if (err) return err
+    const tags = await queries.communityMessageTag.listDistinctTagsForChannel(ctx.db, ctx.channelId)
     return c.json({ tags })
   })

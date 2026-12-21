@@ -6,15 +6,16 @@ import { getDb } from "../../services/db"
 import { stripMessageRowPiiFilterMetadataForViewer } from "../../services/message-payload"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
+import { parseJsonBody } from "../route-helpers"
 
 export const messageBatchRoutes = new Hono<AppEnv>()
   .post("/batch", requireHumanAuth(), async (c) => {
-    let body: { channelId?: unknown; ids?: unknown; firstInChannelIds?: unknown }
-    try {
-      body = (await c.req.raw.json()) as typeof body
-    } catch {
-      return c.json({ error: "invalid request body" }, 400)
-    }
+    const [body, bodyErr] = await parseJsonBody<{
+      channelId?: unknown
+      ids?: unknown
+      firstInChannelIds?: unknown
+    }>(c.req.raw)
+    if (bodyErr) return bodyErr
     const ids = Array.isArray(body.ids)
       ? body.ids.filter((id): id is string => typeof id === "string")
       : []
@@ -62,12 +63,10 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     return c.json({ messages, firstMessages })
   })
   .post("/tags/batch", requireHumanAuth(), async (c) => {
-    let body: { channelId?: unknown; messageIds?: unknown }
-    try {
-      body = (await c.req.raw.json()) as typeof body
-    } catch {
-      return c.json({ error: "invalid request body" }, 400)
-    }
+    const [body, bodyErr] = await parseJsonBody<{ channelId?: unknown; messageIds?: unknown }>(
+      c.req.raw,
+    )
+    if (bodyErr) return bodyErr
     const ids = Array.isArray(body.messageIds)
       ? body.messageIds.filter((id): id is string => typeof id === "string")
       : []

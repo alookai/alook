@@ -7,7 +7,7 @@ import { sendHumanForwardedMessage } from "../../services/message-send"
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
-import { makeMessageSendDeps } from "../route-helpers"
+import { makeMessageSendDeps, parseJsonBody } from "../route-helpers"
 
 function truncateForwardedContent(text: string): string {
   if (text.length <= MAX_FORWARDED_ITEM_CONTENT_LENGTH) return text
@@ -21,12 +21,8 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     const userId = c.get("humanAuth")!.userId
     const contract =
       requestedCommunityContract(c.req.raw.headers) ?? COMMUNITY_RESOURCE_CONTRACT_VERSION
-    let rawBody: unknown
-    try {
-      rawBody = await c.req.raw.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (jsonErr) return jsonErr
 
     const parsed = ForwardMessagesRequestSchema.safeParse(rawBody)
     if (!parsed.success) {

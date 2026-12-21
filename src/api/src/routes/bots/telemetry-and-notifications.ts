@@ -1,6 +1,6 @@
 import { canonicalCommunityUserImage } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { parseAuditLogPayload } from "../../services/bot-lifecycle"
 import {
@@ -11,73 +11,122 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { avatarInitial } from "../../services/misc-domain"
 import { requireServerMember } from "../../services/permissions"
 import type { AppEnv } from "../../types"
+import { resolveOwnedBotRead } from "../route-helpers"
 
 const AUDIT_LOG_DEFAULT_LIMIT = 50
 const AUDIT_LOG_MAX_LIMIT = 100
 const MARKS_LIMIT = 50
 
-async function authorizeChannelNotificationScope(
+type BotNotificationScopeKind = "channel" | "server"
+
+async function authorizeBotNotificationScope(
   db: Database,
   userId: string,
+  kind: BotNotificationScopeKind,
   botId: string | undefined,
-  channelId: string | undefined,
+  scopeId: string | undefined,
 ): Promise<
-  | { ok: true; botId: string; channelId: string; serverId: string | null }
-  | { ok: false; response: Response }
+  | [{ botId: string; scopeId: string; serverId: string | null }, null]
+  | [null, Response]
 > {
-  if (!botId || !channelId) {
-    return { ok: false, response: Response.json({ error: "missing scope id" }, { status: 400 }) }
+  if (!botId || !scopeId) {
+    return [null, Response.json({ error: "missing scope id" }, { status: 400 })]
   }
   const bot = await withD1Retry(() => queries.communityBot.getBotOwnedBy(db, botId, userId), {
-    route: "community/bots/notifications/channel:bot",
+    route: `community/bots/notifications/${kind}:bot`,
   })
   if (!bot) {
-    return { ok: false, response: Response.json({ error: "bot not found" }, { status: 404 }) }
+    return [null, Response.json({ error: "bot not found" }, { status: 404 })]
   }
-  const access = await requireBotMessageSurfaceAccess(db, channelId, bot.id)
-  if (!access.ok) {
-    return {
-      ok: false,
-      response: Response.json({ error: access.error }, { status: access.status }),
+  if (kind === "channel") {
+    const access = await requireBotMessageSurfaceAccess(db, scopeId, bot.id)
+    if (!access.ok) {
+      return [null, Response.json({ error: access.error }, { status: access.status })]
     }
-  }
-  return {
-    ok: true,
-    botId: bot.id,
-    channelId,
-    serverId:
+    const serverId =
       access.value.surface === "dm" || access.value.surface === "group_dm"
         ? null
-        : access.value.channel.serverId,
+        : access.value.channel.serverId
+    return [{ botId: bot.id, scopeId, serverId }, null]
   }
+  const access = await requireServerMember(db, scopeId, bot.id)
+  if (!access.ok) {
+    return [null, Response.json({ error: access.error }, { status: access.status })]
+  }
+  return [{ botId: bot.id, scopeId, serverId: scopeId }, null]
 }
 
-async function authorizeServerNotificationScope(
-  db: Database,
-  userId: string,
-  botId: string | undefined,
-  serverId: string | undefined,
-): Promise<
-  | { ok: true; botId: string; serverId: string }
-  | { ok: false; response: Response }
-> {
-  if (!botId || !serverId) {
-    return { ok: false, response: Response.json({ error: "missing scope id" }, { status: 400 }) }
+async function handleBotNotificationRead(c: Context<AppEnv>, kind: BotNotificationScopeKind) {
+  const db = getDb(c.env.DB)
+  const [auth, err] = await authorizeBotNotificationScope(
+    db,
+    c.get("humanAuth")!.userId,
+    kind,
+    c.req.param("id"),
+    c.req.param("scopeId"),
+  )
+  if (err) return err
+  const setting = await withD1Retry(
+    () =>
+      kind === "channel"
+        ? queries.communityNotificationSetting.getChannelSetting(db, auth.botId, auth.scopeId)
+        : queries.communityNotificationSetting.getServerSetting(db, auth.botId, auth.scopeId),
+    { route: `community/bots/notifications/${kind}:get` },
+  )
+  return c.json(
+    kind === "channel"
+      ? { level: setting?.level ?? null, serverId: auth.serverId }
+      : { level: setting?.level ?? null },
+    200,
+  )
+}
+
+async function handleBotNotificationWrite(
+  c: Context<AppEnv>,
+  kind: BotNotificationScopeKind,
+  mode: "put" | "delete",
+) {
+  const db = getPrimaryDb(c.env.DB)
+  const [auth, err] = await authorizeBotNotificationScope(
+    db,
+    c.get("humanAuth")!.userId,
+    kind,
+    c.req.param("id"),
+    c.req.param("scopeId"),
+  )
+  if (err) return err
+  if (mode === "put") {
+    const [level, bodyErr] = await parseBotNotificationLevelBody(c.req.raw)
+    if (bodyErr) return bodyErr
+    const result = kind === "channel"
+      ? await queries.communityNotificationSetting.setChannelLevel(db, {
+          userId: auth.botId,
+          channelId: auth.scopeId,
+          level,
+          actorKind: "bot",
+        })
+      : await queries.communityNotificationSetting.setServerLevel(db, {
+          userId: auth.botId,
+          serverId: auth.scopeId,
+          level,
+          actorKind: "bot",
+        })
+    return c.json(result.setting, 200)
   }
-  const bot = await withD1Retry(() => queries.communityBot.getBotOwnedBy(db, botId, userId), {
-    route: "community/bots/notifications/server:bot",
-  })
-  if (!bot) {
-    return { ok: false, response: Response.json({ error: "bot not found" }, { status: 404 }) }
+  if (kind === "channel") {
+    await queries.communityNotificationSetting.removeChannelOverride(db, {
+      userId: auth.botId,
+      channelId: auth.scopeId,
+      actorKind: "bot",
+    })
+  } else {
+    await queries.communityNotificationSetting.removeServerOverride(db, {
+      userId: auth.botId,
+      serverId: auth.scopeId,
+      actorKind: "bot",
+    })
   }
-  const access = await requireServerMember(db, serverId, bot.id)
-  if (!access.ok) {
-    return {
-      ok: false,
-      response: Response.json({ error: access.error }, { status: access.status }),
-    }
-  }
-  return { ok: true, botId: bot.id, serverId }
+  return new Response(null, { status: 204 })
 }
 
 export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
@@ -128,15 +177,9 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
     return c.json({ events, nextCursor }, 200)
   })
   .get("/:id/marks", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
-    const db = getDb(c.env.DB)
-
-    const bot = await withD1Retry(
-      () => queries.communityBot.getBotOwnedBy(db, botId, authUser.userId),
-      { route: "community/bots/[id]/marks:bot" },
-    )
-    if (!bot) return c.json({ error: "bot not found" }, 404)
+    const [ctx, err] = await resolveOwnedBotRead(c, { retryRoute: "community/bots/[id]/marks:bot" })
+    if (err) return err
+    const { botId, db } = ctx
 
     const anchorScope = await withD1Retry(
       () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botId),
@@ -206,109 +249,21 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
       200,
     )
   })
-  .get("/:id/notifications/channel/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
-    const auth = await authorizeChannelNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    const setting = await withD1Retry(
-      () => queries.communityNotificationSetting.getChannelSetting(db, auth.botId, auth.channelId),
-      { route: "community/bots/notifications/channel:get" },
-    )
-    return c.json({ level: setting?.level ?? null, serverId: auth.serverId }, 200)
-  })
-  .put("/:id/notifications/channel/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await authorizeChannelNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    const [level, bodyErr] = await parseBotNotificationLevelBody(c.req.raw)
-    if (bodyErr) return bodyErr
-    const result = await queries.communityNotificationSetting.setChannelLevel(db, {
-      userId: auth.botId,
-      channelId: auth.channelId,
-      level,
-      actorKind: "bot",
-    })
-    return c.json(result.setting, 200)
-  })
-  .delete("/:id/notifications/channel/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await authorizeChannelNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    await queries.communityNotificationSetting.removeChannelOverride(db, {
-      userId: auth.botId,
-      channelId: auth.channelId,
-      actorKind: "bot",
-    })
-    return new Response(null, { status: 204 })
-  })
-  .get("/:id/notifications/server/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
-    const auth = await authorizeServerNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    const setting = await withD1Retry(
-      () => queries.communityNotificationSetting.getServerSetting(db, auth.botId, auth.serverId),
-      { route: "community/bots/notifications/server:get" },
-    )
-    return c.json({ level: setting?.level ?? null }, 200)
-  })
-  .put("/:id/notifications/server/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await authorizeServerNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    const [level, bodyErr] = await parseBotNotificationLevelBody(c.req.raw)
-    if (bodyErr) return bodyErr
-    const result = await queries.communityNotificationSetting.setServerLevel(db, {
-      userId: auth.botId,
-      serverId: auth.serverId,
-      level,
-      actorKind: "bot",
-    })
-    return c.json(result.setting, 200)
-  })
-  .delete("/:id/notifications/server/:scopeId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await authorizeServerNotificationScope(
-      db,
-      authUser.userId,
-      c.req.param("id"),
-      c.req.param("scopeId"),
-    )
-    if (!auth.ok) return auth.response
-    await queries.communityNotificationSetting.removeServerOverride(db, {
-      userId: auth.botId,
-      serverId: auth.serverId,
-      actorKind: "bot",
-    })
-    return new Response(null, { status: 204 })
-  })
+  .get("/:id/notifications/channel/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationRead(c, "channel"),
+  )
+  .put("/:id/notifications/channel/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationWrite(c, "channel", "put"),
+  )
+  .delete("/:id/notifications/channel/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationWrite(c, "channel", "delete"),
+  )
+  .get("/:id/notifications/server/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationRead(c, "server"),
+  )
+  .put("/:id/notifications/server/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationWrite(c, "server", "put"),
+  )
+  .delete("/:id/notifications/server/:scopeId", requireHumanAuth(), (c) =>
+    handleBotNotificationWrite(c, "server", "delete"),
+  )

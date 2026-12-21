@@ -1,6 +1,5 @@
 import { aliasedTable, and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
   communityChannel,
@@ -13,7 +12,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch, runBatchDynamic } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import {
@@ -25,24 +24,19 @@ import {
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 import {
+  addReactionSummarySlots,
   buildMessageAttachmentsQuery,
   buildMessagesByIdsInChannelsQuery,
   mapParsedMessages,
+  mergeChannelPermissionOverride,
   type BatchedAttachmentRow,
   type BatchedMessageRow,
-  type RawBatchedMessageRow,
 } from "./batch-reads";
 import {
   buildProbePassiveServerUnreadChannelsQuery,
   mapPassiveServerUnreadRows,
 } from "./inbox-unread-helpers";
-import {
-  buildSummarizeReactionQueries,
-  foldSummarizedReactions,
-  type ReactionAggRow,
-  type ReactionSampleRow,
-  type SummarizedReaction,
-} from "./reaction";
+import type { SummarizedReaction } from "./reaction";
 import { buildUserServerSummariesByIdsQuery } from "./server";
 import {
   buildParticipatingSidebarThreadQueries,
@@ -82,14 +76,8 @@ function foldServerChannelAccessAndOverrides(
     if (row.relation === "access") {
       accessChannelIds.add(row.channelId);
     } else if (isChannelPermissionOverrideRelation(row.relation)) {
-      const prev = overrideByChannelId.get(row.channelId);
-      // Strict precedence matching `channelReadableSql`: `perm_none` > `perm_read` > `poster`.
-      if (
-        row.relation === "perm_none"
-        || (prev !== "perm_none" && (row.relation === "perm_read" || prev === undefined))
-      ) {
-        overrideByChannelId.set(row.channelId, row.relation);
-      }
+      const merged = mergeChannelPermissionOverride(overrideByChannelId.get(row.channelId), row.relation);
+      if (merged) overrideByChannelId.set(row.channelId, merged);
     }
   }
   return { accessChannelIds, overrideByChannelId };
@@ -285,17 +273,15 @@ export async function batchListSidebarThreadsForParents(
     includePolicyColumns: true,
   });
 
-  const statements: BatchItem<"sqlite">[] = [
-    pinnedQuery,
-    ...canonicalQueries,
-    ...(retainedQuery ? [retainedQuery] : []),
-  ];
-  const results = await runBatchDynamic(db, statements);
+  const plan = createBatchPlan();
+  const pinnedSlot = plan.add(pinnedQuery);
+  const canonicalSlots = canonicalQueries.map((query) => plan.add(query));
+  const retainedSlot = plan.addIf(Boolean(retainedQuery), () => retainedQuery!);
+  const res = await plan.execute(db);
 
   const readableSet = new Set(parentChannelIds);
-  const rawPinned = results[0] as Array<CommunityChannelRow & { pinnedAt: string }>;
   const byParent = new Map<string, BatchedPinnedSidebarThreadRow[]>();
-  for (const row of rawPinned) {
+  for (const row of res.get(pinnedSlot)) {
     if (!row.serverId || !row.parentChannelId || !row.parentMessageId) continue;
     if (!readableSet.has(row.parentChannelId)) continue;
     const list = byParent.get(row.parentChannelId) ?? [];
@@ -318,12 +304,10 @@ export async function batchListSidebarThreadsForParents(
     );
 
   const { canonical, retained, retainedDisposition } = foldParticipatingSidebarThreadResults(
-    results.slice(1, 1 + canonicalQueries.length) as BatchedSidebarThreadRow[][],
-    retainedQuery
-      ? (results[1 + canonicalQueries.length] as Array<
-          BatchedSidebarThreadRow & { archivedTagMessageId: string | null }
-        >)
-      : null,
+    canonicalSlots.map((slot) => res.get(slot)) as BatchedSidebarThreadRow[][],
+    (res.get(retainedSlot) ?? null) as Array<
+      BatchedSidebarThreadRow & { archivedTagMessageId: string | null }
+    > | null,
     Boolean(params.retainId),
   );
 
@@ -355,36 +339,31 @@ export async function batchReadSidebarHydration(
   contextReactionsByMessage: Record<string, SummarizedReaction[]>;
   unreadThreadIds: Set<string>;
 }> {
-  const uniqueAllowedIds = [...new Set(input.allowedChannelIds.filter((id) => id.length > 0))];
-  const uniqueMessageIds = [...new Set(input.parentMessageIds.filter((id) => id.length > 0))];
-  const uniqueThreadIds = [...new Set(input.threadIds.filter((id) => id.length > 0))];
+  const uniqueAllowedIds = dedupNonEmptyIds(input.allowedChannelIds);
+  const uniqueMessageIds = dedupNonEmptyIds(input.parentMessageIds);
+  const uniqueThreadIds = dedupNonEmptyIds(input.threadIds);
 
-  const statements: BatchItem<"sqlite">[] = [];
-  let msgIdx = -1;
-  let attIdx = -1;
-  let aggIdx = -1;
-  let sampleIdx = -1;
-  let authorProfileIdx = -1;
-  let membershipIdx = -1;
-  let unreadIdx = -1;
-  let boundedSample = 10;
-
-  if (uniqueMessageIds.length > 0 && uniqueAllowedIds.length > 0) {
-    msgIdx = statements.length;
-    statements.push(buildMessagesByIdsInChannelsQuery(db, uniqueMessageIds, uniqueAllowedIds));
-
-    attIdx = statements.length;
-    statements.push(buildMessageAttachmentsQuery(db, uniqueMessageIds));
-
-    const rx = buildSummarizeReactionQueries(db, uniqueMessageIds, input.viewerId);
-    boundedSample = rx.boundedSample;
-    aggIdx = statements.length;
-    statements.push(rx.aggQuery);
-    sampleIdx = statements.length;
-    statements.push(rx.sampleQuery);
-
-    authorProfileIdx = statements.length;
-    statements.push(
+  const plan = createBatchPlan();
+  const hasMessages = uniqueMessageIds.length > 0 && uniqueAllowedIds.length > 0;
+  const msgSlot = plan.addIf(
+    hasMessages,
+    () => buildMessagesByIdsInChannelsQuery(db, uniqueMessageIds, uniqueAllowedIds),
+    [],
+  );
+  const attSlot = plan.addIf(
+    hasMessages,
+    () => buildMessageAttachmentsQuery(db, uniqueMessageIds),
+    [],
+  );
+  const reactionSlots = addReactionSummarySlots(
+    plan,
+    db,
+    hasMessages ? uniqueMessageIds : [],
+    input.viewerId,
+  );
+  const authorProfileSlot = plan.addIf(
+    hasMessages,
+    () =>
       db
         .selectDistinct({
           ...RESOURCE_PROFILE_COLUMNS,
@@ -406,15 +385,12 @@ export async function batchReadSidebarHydration(
             inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueAllowedIds)),
           ),
         ),
-    );
-  }
-
-  const serverIdx = statements.length;
-  statements.push(buildUserServerSummariesByIdsQuery(db, input.viewerId, [input.serverId]));
-
-  if (uniqueAllowedIds.length > 0) {
-    membershipIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const serverSlot = plan.add(buildUserServerSummariesByIdsQuery(db, input.viewerId, [input.serverId]));
+  const membershipSlot = plan.addIf(
+    uniqueAllowedIds.length > 0,
+    () =>
       db
         .select({
           channelId: communityChannelMember.channelId,
@@ -430,44 +406,23 @@ export async function batchReadSidebarHydration(
             inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
           ),
         ),
-    );
-  }
+    [],
+  );
+  const viewerProfileSlot = plan.add(buildResourceProfilesQuery(db, [input.viewerId], input.serverId));
+  const unreadSlot = plan.addIf(
+    uniqueThreadIds.length > 0,
+    () => buildProbePassiveServerUnreadChannelsQuery(db, input.viewerId, uniqueThreadIds),
+    [],
+  );
 
-  const viewerProfileIdx = statements.length;
-  statements.push(buildResourceProfilesQuery(db, [input.viewerId], input.serverId));
-
-  if (uniqueThreadIds.length > 0) {
-    unreadIdx = statements.length;
-    statements.push(buildProbePassiveServerUnreadChannelsQuery(db, input.viewerId, uniqueThreadIds));
-  }
-
-  const results = await runBatchDynamic(db, statements);
-
-  const messageRows = msgIdx >= 0
-    ? mapParsedMessages(results[msgIdx] as RawBatchedMessageRow[])
-    : [];
-  const contextAttachments = attIdx >= 0 ? (results[attIdx] as BatchedAttachmentRow[]) : [];
-  const contextReactionsByMessage = aggIdx >= 0 && sampleIdx >= 0
-    ? foldSummarizedReactions(
-        results[aggIdx] as ReactionAggRow[],
-        results[sampleIdx] as ReactionSampleRow[],
-        input.viewerId,
-        boundedSample,
-      )
-    : {};
-  const serverRows = results[serverIdx] as Awaited<ReturnType<typeof buildUserServerSummariesByIdsQuery>>;
-  const membershipRows = membershipIdx >= 0
-    ? (results[membershipIdx] as Array<{ channelId: string; userId: string; relation: string; source: string }>)
-    : [];
-
+  const res = await plan.execute(db);
+  const membershipRows = res.get(membershipSlot);
   const profileRowsById = new Map<string, JoinedResourceProfileRow>();
-  for (const row of results[viewerProfileIdx] as JoinedResourceProfileRow[]) {
+  for (const row of res.get(viewerProfileSlot)) {
     profileRowsById.set(row.id, row);
   }
-  if (authorProfileIdx >= 0) {
-    for (const row of results[authorProfileIdx] as JoinedResourceProfileRow[]) {
-      profileRowsById.set(row.id, row);
-    }
+  for (const row of res.get(authorProfileSlot)) {
+    profileRowsById.set(row.id, row);
   }
   const rawProfileRows = [...profileRowsById.values()];
   const initialProfiles = parseResourceProfileRows(
@@ -479,24 +434,19 @@ export async function batchReadSidebarHydration(
     membershipRows.filter((row) => row.relation === "notify").map((row) => row.channelId),
   );
   const unreadThreadIds = new Set<string>();
-  if (unreadIdx >= 0) {
-    const rawUnread = results[unreadIdx] as Awaited<
-      ReturnType<typeof buildProbePassiveServerUnreadChannelsQuery>
-    >;
-    for (const row of mapPassiveServerUnreadRows(rawUnread)) {
-      if (notifyChannelIds.has(row.channelId)) {
-        unreadThreadIds.add(row.channelId);
-      }
+  for (const row of mapPassiveServerUnreadRows(res.get(unreadSlot))) {
+    if (notifyChannelIds.has(row.channelId)) {
+      unreadThreadIds.add(row.channelId);
     }
   }
 
   return {
-    messageRows,
-    serverRows,
+    messageRows: mapParsedMessages(res.get(msgSlot)),
+    serverRows: res.get(serverSlot),
     membershipRows,
     initialProfiles,
-    contextAttachments,
-    contextReactionsByMessage,
+    contextAttachments: res.get(attSlot),
+    contextReactionsByMessage: reactionSlots.read(res),
     unreadThreadIds,
   };
 }

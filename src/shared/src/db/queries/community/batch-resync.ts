@@ -1,5 +1,4 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityCategory,
@@ -10,7 +9,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch, runBatchDynamic } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
@@ -25,10 +24,10 @@ import {
   buildAgentLatestUnreadPolicyQuery,
   type AccessVisibleAnchorScope,
 } from "./agent-inbox";
+import { mergeChannelPermissionOverride } from "./batch-reads";
 import {
   buildFilterChannelIdsWithPotentialUnreadQuery,
   buildParticipatingUnreadCandidateThreadsQuery,
-  type ParticipatingCandidateThread,
 } from "./inbox-unread-helpers";
 import { buildCountMarksForUserAnchorScopedQuery } from "./mark";
 import {
@@ -50,7 +49,7 @@ export async function listAccessVisibleAnchorScopesForUsers(
   db: Database,
   userIds: readonly string[],
 ): Promise<Map<string, AccessVisibleAnchorScope>> {
-  const uniqueUserIds = [...new Set(userIds.filter((id) => id.length > 0))];
+  const uniqueUserIds = dedupNonEmptyIds(userIds);
   const out = new Map<string, AccessVisibleAnchorScope>();
   if (uniqueUserIds.length === 0) return out;
 
@@ -155,10 +154,8 @@ export async function listAccessVisibleAnchorScopesForUsers(
         overrides = new Map();
         overrideByUser.set(row.userId, overrides);
       }
-      // Match `foldUserChannelAccessAndOverrides` strict precedence: `perm_none` always wins.
-      if (row.relation === "perm_none" || overrides.get(row.channelId) !== "perm_none") {
-        overrides.set(row.channelId, row.relation);
-      }
+      const merged = mergeChannelPermissionOverride(overrides.get(row.channelId), row.relation);
+      if (merged) overrides.set(row.channelId, merged);
     }
   }
 
@@ -315,16 +312,9 @@ export async function getLatestUnreadMessagesForAgents(
   settingsByBot: ReadonlyMap<string, NotificationSettingLookup>,
 ): Promise<Map<string, { messageId: string } | null>> {
   const result = new Map<string, { messageId: string } | null>();
-  const botMeta: Array<{
-    botId: string;
-    settings: NotificationSettingLookup;
-    nonThreadLevelById: Map<string, "all" | "mentions">;
-    readOnlyAnchorIds: Set<string>;
-    candIdx: number;
-    threadIdx: number;
-  }> = [];
+  const wave1 = createBatchPlan();
+  const botMeta = [];
 
-  const wave1Statements: BatchItem<"sqlite">[] = [];
   for (const botId of botIds) {
     result.set(botId, null);
     const scope = scopeByBot.get(botId);
@@ -352,43 +342,35 @@ export async function getLatestUnreadMessagesForAgents(
     ];
 
     const nonThreadIds = [...nonThreadLevelById.keys()];
-    let candIdx = -1;
-    let threadIdx = -1;
-    if (nonThreadIds.length > 0) {
-      candIdx = wave1Statements.length;
-      wave1Statements.push(buildFilterChannelIdsWithPotentialUnreadQuery(db, botId, nonThreadIds));
-    }
-    if (visibleParentIds.length > 0) {
-      threadIdx = wave1Statements.length;
-      wave1Statements.push(buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds));
-    }
-    if (candIdx >= 0 || threadIdx >= 0) {
-      botMeta.push({ botId, settings, nonThreadLevelById, readOnlyAnchorIds, candIdx, threadIdx });
-    }
+    if (nonThreadIds.length === 0 && visibleParentIds.length === 0) continue;
+    const candSlot = wave1.addIf(
+      nonThreadIds.length > 0,
+      () => buildFilterChannelIdsWithPotentialUnreadQuery(db, botId, nonThreadIds),
+      [],
+    );
+    const threadSlot = wave1.addIf(
+      visibleParentIds.length > 0,
+      () => buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds),
+      [],
+    );
+    botMeta.push({ botId, settings, nonThreadLevelById, readOnlyAnchorIds, candSlot, threadSlot });
   }
 
-  if (wave1Statements.length === 0) return result;
-  const wave1Results = await runBatchDynamic(db, wave1Statements);
+  if (wave1.size === 0) return result;
+  const wave1Res = await wave1.execute(db);
 
-  const wave2Statements: BatchItem<"sqlite">[] = [];
-  const wave2Slots: Array<{ botId: string; allIdx: number; mentionsIdx: number }> = [];
+  const wave2 = createBatchPlan();
+  const wave2Slots = [];
 
   for (const meta of botMeta) {
-    const candidateNonThreadRows = meta.candIdx >= 0
-      ? (wave1Results[meta.candIdx] as Array<{ channelId: string }>)
-      : [];
-    const candidateThreads = meta.threadIdx >= 0
-      ? (wave1Results[meta.threadIdx] as ParticipatingCandidateThread[])
-      : [];
-
     const allIds: string[] = [];
     const mentionsIds: string[] = [];
-    for (const row of candidateNonThreadRows) {
+    for (const row of wave1Res.get(meta.candSlot)) {
       const level = meta.nonThreadLevelById.get(row.channelId);
       if (level === "all") allIds.push(row.channelId);
       else if (level === "mentions") mentionsIds.push(row.channelId);
     }
-    for (const ch of candidateThreads) {
+    for (const ch of wave1Res.get(meta.threadSlot)) {
       if (!reachIsParticipantSet(ch.type)) continue;
       const rawLevel = resolveEffectiveNotificationLevel(meta.settings, ch);
       const level = ch.parentChannelId && meta.readOnlyAnchorIds.has(ch.parentChannelId) && rawLevel === "all"
@@ -398,32 +380,25 @@ export async function getLatestUnreadMessagesForAgents(
       else if (level === "mentions") mentionsIds.push(ch.id);
     }
 
-    let allIdx = -1;
-    let mentionsIdx = -1;
-    if (allIds.length > 0) {
-      allIdx = wave2Statements.length;
-      wave2Statements.push(buildLatestUnreadPolicyQuery(db, meta.botId, allIds, false));
-    }
-    if (mentionsIds.length > 0) {
-      mentionsIdx = wave2Statements.length;
-      wave2Statements.push(buildLatestUnreadPolicyQuery(db, meta.botId, mentionsIds, true));
-    }
-    if (allIdx >= 0 || mentionsIdx >= 0) {
-      wave2Slots.push({ botId: meta.botId, allIdx, mentionsIdx });
-    }
+    if (allIds.length === 0 && mentionsIds.length === 0) continue;
+    const allSlot = wave2.addIf(
+      allIds.length > 0,
+      () => buildLatestUnreadPolicyQuery(db, meta.botId, allIds, false),
+      [],
+    );
+    const mentionsSlot = wave2.addIf(
+      mentionsIds.length > 0,
+      () => buildLatestUnreadPolicyQuery(db, meta.botId, mentionsIds, true),
+      [],
+    );
+    wave2Slots.push({ botId: meta.botId, allSlot, mentionsSlot });
   }
 
-  if (wave2Statements.length === 0) return result;
-  const wave2Results = await runBatchDynamic(db, wave2Statements);
+  if (wave2.size === 0) return result;
+  const wave2Res = await wave2.execute(db);
 
   for (const slot of wave2Slots) {
-    const allWinners = slot.allIdx >= 0
-      ? (wave2Results[slot.allIdx] as Array<{ id: string; createdAt: string }>)
-      : [];
-    const mentionWinners = slot.mentionsIdx >= 0
-      ? (wave2Results[slot.mentionsIdx] as Array<{ id: string; createdAt: string }>)
-      : [];
-    const winners = [...allWinners, ...mentionWinners];
+    const winners = [...wave2Res.get(slot.allSlot), ...wave2Res.get(slot.mentionsSlot)];
     if (winners.length === 0) continue;
     let best = winners[0]!;
     for (const w of winners) {
@@ -442,21 +417,22 @@ export async function listMarkedBotIdsWithVisibleMarks(
   db: Database,
   entries: ReadonlyArray<{ botId: string; anchorChannelIds: readonly string[] }>,
 ): Promise<Set<string>> {
-  const statements: BatchItem<"sqlite">[] = [];
-  const botIds: string[] = [];
+  const plan = createBatchPlan();
+  const slots = [];
   for (const entry of entries) {
     const uniqueAnchors = [...new Set(entry.anchorChannelIds)];
     if (uniqueAnchors.length === 0) continue;
-    statements.push(buildCountMarksForUserAnchorScopedQuery(db, entry.botId, uniqueAnchors));
-    botIds.push(entry.botId);
+    slots.push({
+      botId: entry.botId,
+      countSlot: plan.add(buildCountMarksForUserAnchorScopedQuery(db, entry.botId, uniqueAnchors)),
+    });
   }
   const out = new Set<string>();
-  if (statements.length === 0) return out;
-  const results = await runBatchDynamic(db, statements);
-  for (let i = 0; i < botIds.length; i++) {
-    const rows = results[i] as Array<{ count: number }>;
-    if ((rows[0]?.count ?? 0) > 0) {
-      out.add(botIds[i]!);
+  if (plan.size === 0) return out;
+  const res = await plan.execute(db);
+  for (const slot of slots) {
+    if ((res.get(slot.countSlot)[0]?.count ?? 0) > 0) {
+      out.add(slot.botId);
     }
   }
   return out;

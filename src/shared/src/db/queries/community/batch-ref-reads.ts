@@ -1,6 +1,5 @@
 import { aliasedTable, and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
   communityChannel,
@@ -11,7 +10,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatchDynamic } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds } from "../../batch";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import {
@@ -22,6 +21,7 @@ import {
 } from "../../../lib/community-capabilities";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { sortServerRailRows } from "../../../community/server-rail";
+import { mergeChannelPermissionOverride } from "./batch-reads";
 import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 import {
   buildServerRailSnapshotStatements,
@@ -35,22 +35,9 @@ const refBotOwnerMember = alias(communityServerMember, "ref_bot_owner_member");
 const refBotOwnerAccess = alias(communityChannelMember, "ref_bot_owner_access");
 const viewerGroupAccess = aliasedTable(communityChannelMember, "viewer_group_access");
 
-export type RefServerSummaryRow = {
-  id: string;
-  name: string;
-  discriminator: string;
-  description: string | null;
-  icon: string | null;
-  official: boolean;
-  ownerId: string;
-  invitePolicy: string;
-  privateChannelCreatePolicy: string;
-  defaultNotificationLevel: string;
-  theme: string | null;
-  createdAt: string;
-  role: string;
-  memberId: string;
-};
+export type RefServerSummaryRow = Awaited<
+  ReturnType<typeof buildUserServerSummariesQuery>
+>[number];
 
 export type RefTopLevelChannelEntry = {
   channel: CommunityChannelRow;
@@ -69,35 +56,12 @@ export type RefThreadChannelBySeqRow = CommunityChannelRow & {
   rootSeq: number;
 };
 
-type RawRefTopLevelChannelRow = CommunityChannelRow & {
-  categoryPrivate: number | null;
-  memberRole: string;
-  viewerUserId: string | null;
-  viewerIsBot: number | null;
-  viewerOwnerUserId: string | null;
-  botOwnerHideMyBots: boolean | null;
-  botOwnerAllowInPrivate: boolean | null;
-  botOwnerAccessId: string | null;
-  accessMemberId: string | null;
-  permRelation: string | null;
-};
-
 type RawGroupMemberPreviewRow = {
   memberRowId: string;
   channelId: string;
   addedAt: string;
   name: string;
 };
-
-function mergeOverridePrecedence(
-  prev: ChannelPermissionOverrideRelation | null,
-  next: ChannelPermissionOverrideRelation,
-): ChannelPermissionOverrideRelation {
-  // Strict precedence matching `channelNotPermissionNoneSql`: `perm_none` > `perm_read` > `poster`.
-  if (next === "perm_none" || prev === "perm_none") return "perm_none";
-  if (next === "perm_read" || prev === "perm_read") return "perm_read";
-  return "poster";
-}
 
 /**
  * Single D1 batch RPC for channel-ref container & top-level channel resolution
@@ -123,116 +87,107 @@ export async function batchResolveRefContainersAndTopLevelChannels(
   topLevelChannels: RefTopLevelChannelEntry[];
   groups: RefGroupSummaryRow[];
 }> {
-  const uniqueGroupIds = [...new Set(input.groupIds.filter((id) => id.length > 0))];
+  const uniqueGroupIds = dedupNonEmptyIds(input.groupIds);
   const hasServerLookups = input.serverLookups.length > 0;
   if (!hasServerLookups && uniqueGroupIds.length === 0) {
     return { servers: [], topLevelChannels: [], groups: [] };
   }
 
-  const statements: BatchItem<"sqlite">[] = [];
-  let serversIdx = -1;
-  let railStartIdx = -1;
-  let channelStartIdx = -1;
-  let channelChunkCount = 0;
-  let groupChannelsIdx = -1;
-  let groupMembersIdx = -1;
+  const plan = createBatchPlan();
+  const serversSlot = plan.addIf(
+    hasServerLookups,
+    () => buildUserServerSummariesQuery(db, input.viewerId),
+    [],
+  );
+  const railSlot = plan.addTupleIf(
+    hasServerLookups,
+    () => buildServerRailSnapshotStatements(db, input.viewerId),
+  );
 
-  if (hasServerLookups) {
-    serversIdx = statements.length;
-    statements.push(buildUserServerSummariesQuery(db, input.viewerId));
-
-    const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(
-      db,
-      input.viewerId,
-    );
-    railStartIdx = statements.length;
-    statements.push(memberships, folders, items, rail);
-
-    channelStartIdx = statements.length;
-    for (const lookup of input.serverLookups) {
-      const uniqueNames = [...new Set(lookup.channelNames.filter((name) => name.length > 0))];
-      for (const nameBatch of chunk(uniqueNames, D1_MAX_IN_PARAMS - 12)) {
-        statements.push(
-          db
-            .select({
-              ...CHANNEL_COLUMNS,
-              categoryPrivate: sql<number | null>`${communityCategory.private}`.as(
-                "category_private",
-              ),
-              memberRole: sql<string>`${communityServerMember.role}`.as("member_role"),
-              viewerUserId: sql<string | null>`${user.id}`.as("viewer_user_id"),
-              viewerIsBot: sql<number | null>`${user.isBot}`.as("viewer_is_bot"),
-              viewerOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("viewer_owner_user_id"),
-              botOwnerHideMyBots: refBotOwnerMember.hideMyBots,
-              botOwnerAllowInPrivate: refBotOwnerMember.allowBotInPrivateWithoutOwner,
-              botOwnerAccessId: sql<string | null>`${refBotOwnerAccess.id}`.as("ref_bot_owner_access_id"),
-              accessMemberId: sql<string | null>`${refAccessMember.id}`.as("access_member_id"),
-              permRelation: sql<string | null>`${refPermMember.relation}`.as("perm_relation"),
-            })
-            .from(communityServer)
-            .innerJoin(
-              communityServerMember,
-              and(
-                eq(communityServerMember.serverId, communityServer.id),
-                eq(communityServerMember.userId, input.viewerId),
-              ),
-            )
-            .leftJoin(user, eq(user.id, communityServerMember.userId))
-            .leftJoin(
-              refBotOwnerMember,
-              and(
-                eq(refBotOwnerMember.serverId, communityServer.id),
-                eq(refBotOwnerMember.userId, user.ownerUserId),
-              ),
-            )
-            .innerJoin(
-              communityChannel,
-              and(
-                eq(communityChannel.serverId, communityServer.id),
-                isNull(communityChannel.parentChannelId),
-                inArray(communityChannel.name, nameBatch),
-              ),
-            )
-            .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-            .leftJoin(
-              refBotOwnerAccess,
-              and(
-                eq(refBotOwnerAccess.channelId, communityChannel.id),
-                eq(refBotOwnerAccess.userId, user.ownerUserId),
-                eq(refBotOwnerAccess.relation, "access"),
-              ),
-            )
-            .leftJoin(
-              refAccessMember,
-              and(
-                eq(refAccessMember.channelId, communityChannel.id),
-                eq(refAccessMember.userId, input.viewerId),
-                eq(refAccessMember.relation, "access"),
-              ),
-            )
-            .leftJoin(
-              refPermMember,
-              and(
-                eq(refPermMember.channelId, communityChannel.id),
-                eq(refPermMember.userId, input.viewerId),
-                inArray(refPermMember.relation, CHANNEL_PERMISSION_OVERRIDE_RELATIONS),
-              ),
-            )
-            .where(
-              and(
-                sql`${communityServer.name} COLLATE NOCASE = ${lookup.serverName}`,
-                eq(communityServer.discriminator, lookup.discriminator),
-              ),
+  const channelQueries = [];
+  for (const lookup of input.serverLookups) {
+    const uniqueNames = dedupNonEmptyIds(lookup.channelNames);
+    for (const nameBatch of chunk(uniqueNames, D1_MAX_IN_PARAMS - 12)) {
+      channelQueries.push(
+        db
+          .select({
+            ...CHANNEL_COLUMNS,
+            categoryPrivate: sql<number | null>`${communityCategory.private}`.as(
+              "category_private",
             ),
-        );
-        channelChunkCount += 1;
-      }
+            memberRole: sql<string>`${communityServerMember.role}`.as("member_role"),
+            viewerUserId: sql<string | null>`${user.id}`.as("viewer_user_id"),
+            viewerIsBot: sql<number | null>`${user.isBot}`.as("viewer_is_bot"),
+            viewerOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("viewer_owner_user_id"),
+            botOwnerHideMyBots: refBotOwnerMember.hideMyBots,
+            botOwnerAllowInPrivate: refBotOwnerMember.allowBotInPrivateWithoutOwner,
+            botOwnerAccessId: sql<string | null>`${refBotOwnerAccess.id}`.as("ref_bot_owner_access_id"),
+            accessMemberId: sql<string | null>`${refAccessMember.id}`.as("access_member_id"),
+            permRelation: sql<string | null>`${refPermMember.relation}`.as("perm_relation"),
+          })
+          .from(communityServer)
+          .innerJoin(
+            communityServerMember,
+            and(
+              eq(communityServerMember.serverId, communityServer.id),
+              eq(communityServerMember.userId, input.viewerId),
+            ),
+          )
+          .leftJoin(user, eq(user.id, communityServerMember.userId))
+          .leftJoin(
+            refBotOwnerMember,
+            and(
+              eq(refBotOwnerMember.serverId, communityServer.id),
+              eq(refBotOwnerMember.userId, user.ownerUserId),
+            ),
+          )
+          .innerJoin(
+            communityChannel,
+            and(
+              eq(communityChannel.serverId, communityServer.id),
+              isNull(communityChannel.parentChannelId),
+              inArray(communityChannel.name, nameBatch),
+            ),
+          )
+          .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+          .leftJoin(
+            refBotOwnerAccess,
+            and(
+              eq(refBotOwnerAccess.channelId, communityChannel.id),
+              eq(refBotOwnerAccess.userId, user.ownerUserId),
+              eq(refBotOwnerAccess.relation, "access"),
+            ),
+          )
+          .leftJoin(
+            refAccessMember,
+            and(
+              eq(refAccessMember.channelId, communityChannel.id),
+              eq(refAccessMember.userId, input.viewerId),
+              eq(refAccessMember.relation, "access"),
+            ),
+          )
+          .leftJoin(
+            refPermMember,
+            and(
+              eq(refPermMember.channelId, communityChannel.id),
+              eq(refPermMember.userId, input.viewerId),
+              inArray(refPermMember.relation, CHANNEL_PERMISSION_OVERRIDE_RELATIONS),
+            ),
+          )
+          .where(
+            and(
+              sql`${communityServer.name} COLLATE NOCASE = ${lookup.serverName}`,
+              eq(communityServer.discriminator, lookup.discriminator),
+            ),
+          ),
+      );
     }
   }
+  const channelsSlot = plan.addChunks(channelQueries);
 
-  if (uniqueGroupIds.length > 0) {
-    groupChannelsIdx = statements.length;
-    statements.push(
+  const groupChannelsSlot = plan.addIf(
+    uniqueGroupIds.length > 0,
+    () =>
       db
         .select(CHANNEL_COLUMNS)
         .from(communityChannelMember)
@@ -246,10 +201,11 @@ export async function batchResolveRefContainersAndTopLevelChannels(
             eq(communityChannel.type, "group_dm"),
           ),
         ),
-    );
-
-    groupMembersIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const groupMembersSlot = plan.addIf(
+    uniqueGroupIds.length > 0,
+    () =>
       db
         .select({
           memberRowId: sql<string>`${communityChannelMember.id}`.as("member_row_id"),
@@ -287,31 +243,18 @@ export async function batchResolveRefContainersAndTopLevelChannels(
             inArray(viewerGroupAccess.channelId, jsonTextSet(db, uniqueGroupIds)),
           ),
         ),
-    );
-  }
+    [],
+  );
 
-  const results = await runBatchDynamic(db, statements);
-
-  let servers: RefServerSummaryRow[] = [];
-  if (serversIdx >= 0 && railStartIdx >= 0) {
-    const rawServers = results[serversIdx] as RefServerSummaryRow[];
-    const railSnapshot = projectServerRailSnapshot([
-      results[railStartIdx] as Parameters<typeof projectServerRailSnapshot>[0][0],
-      results[railStartIdx + 1] as Parameters<typeof projectServerRailSnapshot>[0][1],
-      results[railStartIdx + 2] as Parameters<typeof projectServerRailSnapshot>[0][2],
-      results[railStartIdx + 3] as Parameters<typeof projectServerRailSnapshot>[0][3],
-    ]);
-    servers = sortServerRailRows(railSnapshot, rawServers);
-  }
+  const res = await plan.execute(db);
+  const railSnapshot = res.get(railSlot);
+  const servers = railSnapshot
+    ? sortServerRailRows(projectServerRailSnapshot(railSnapshot), res.get(serversSlot))
+    : [];
 
   const topLevelChannels: RefTopLevelChannelEntry[] = [];
-  if (channelStartIdx >= 0 && channelChunkCount > 0) {
-    const rawChannelRows = (
-      results.slice(
-        channelStartIdx,
-        channelStartIdx + channelChunkCount,
-      ) as RawRefTopLevelChannelRow[][]
-    ).flat();
+  const rawChannelRows = res.get(channelsSlot);
+  if (rawChannelRows.length > 0) {
     const foldedByChannelId = new Map<
       string,
       {
@@ -362,9 +305,7 @@ export async function batchResolveRefContainersAndTopLevelChannels(
       } else {
         if (accessMemberId !== null) existing.hasAccessMember = true;
         if (botOwnerAccessId !== null) existing.hasBotOwnerAccess = true;
-        if (validOverride) {
-          existing.override = mergeOverridePrecedence(existing.override, validOverride);
-        }
+        existing.override = mergeChannelPermissionOverride(existing.override, validOverride);
       }
     }
     for (const entry of foldedByChannelId.values()) {
@@ -397,11 +338,10 @@ export async function batchResolveRefContainersAndTopLevelChannels(
   }
 
   const groups: RefGroupSummaryRow[] = [];
-  if (groupChannelsIdx >= 0 && groupMembersIdx >= 0) {
-    const groupChannels = results[groupChannelsIdx] as CommunityChannelRow[];
-    const memberRows = results[groupMembersIdx] as RawGroupMemberPreviewRow[];
+  const groupChannels = res.get(groupChannelsSlot);
+  if (groupChannels.length > 0) {
     const membersByGroup = new Map<string, RawGroupMemberPreviewRow[]>();
-    for (const row of memberRows) {
+    for (const row of res.get(groupMembersSlot)) {
       const bucket = membersByGroup.get(row.channelId) ?? [];
       bucket.push(row);
       membersByGroup.set(row.channelId, bucket);
@@ -440,13 +380,14 @@ export async function batchResolveThreadChannelsByRootSeqs(
     seqs: readonly number[];
   }>,
 ): Promise<RefThreadChannelBySeqRow[]> {
-  const statements: BatchItem<"sqlite">[] = [];
+  const plan = createBatchPlan();
+  const threadQueries = [];
   for (const pair of parentSeqPairs) {
     const uniqueSeqs = [
       ...new Set(pair.seqs.filter((seq) => Number.isInteger(seq) && seq > 0)),
     ];
     for (const seqBatch of chunk(uniqueSeqs, D1_MAX_IN_PARAMS)) {
-      statements.push(
+      threadQueries.push(
         db
           .select({
             ...CHANNEL_COLUMNS,
@@ -469,7 +410,7 @@ export async function batchResolveThreadChannelsByRootSeqs(
       );
     }
   }
-  if (statements.length === 0) return [];
-  const results = await runBatchDynamic(db, statements);
-  return (results as RefThreadChannelBySeqRow[][]).flat();
+  const slot = plan.addChunks(threadQueries);
+  const res = await plan.execute(db);
+  return res.get(slot);
 }

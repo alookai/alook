@@ -16,7 +16,7 @@ import {
 import { decryptOutboundImCreds } from "../../services/bot-im-control"
 import { getPrimaryDb } from "../../services/db"
 import type { AppEnv } from "../../types"
-import { parseJsonBody, requireBotActor } from "../route-helpers"
+import { parseValidatedJsonBody, requireBotActor } from "../route-helpers"
 
 function summarizeReply(text: string, attachmentFilenames: readonly string[]): string {
   const collapsed = text.replace(/\s+/g, " ").trim()
@@ -40,14 +40,8 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
     if (!gate.ok) return gate.response
     const botUserId = gate.bot.userId
 
-    const [raw, parseErr] = await parseJsonBody(c.req.raw)
-    if (parseErr) return parseErr
-    const parsed = ExternalSendRequestSchema.safeParse(raw)
-    if (!parsed.success) {
-      const details = parsed.error.issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`)
-      return c.json({ error: "validation error", details }, 400)
-    }
-    const body = parsed.data
+    const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, ExternalSendRequestSchema)
+    if (bodyErr) return bodyErr
 
     const platform = parseImReplyRefPlatform(body.externalRef)
     if (!platform) return c.json({ error: "Unknown external reply ref" }, 400)
