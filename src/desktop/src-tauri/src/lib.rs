@@ -12,6 +12,8 @@ mod desktop_chrome;
 #[cfg(desktop)]
 mod desktop_clipboard;
 #[cfg(desktop)]
+mod desktop_idle;
+#[cfg(desktop)]
 mod local_bridge;
 #[cfg(desktop)]
 mod local_bridge_work;
@@ -240,6 +242,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
         desktop_clipboard::desktop_clipboard_write_image,
+        desktop_idle::desktop_system_idle_snapshot,
         desktop_chrome::desktop_tab_close_listen,
         desktop_chrome::desktop_tab_close_unlisten,
         desktop_chrome::desktop_window_set_maximize_rect,

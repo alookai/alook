@@ -2734,6 +2734,7 @@ assert.equal(afterOnline.timers.size, 0);
         };
         for command in [
             "native_geometry_snapshot",
+            "desktop_system_idle_snapshot",
             "desktop_system_notification_show",
             "desktop_tab_close_listen",
             "desktop_tab_close_unlisten",
@@ -2771,6 +2772,7 @@ assert.equal(afterOnline.timers.size, 0);
             cfg!(windows)
         );
         for command in [
+            "desktop_system_idle_snapshot",
             "desktop_system_notification_show",
             "desktop_tab_close_listen",
             "desktop_tab_close_unlisten",
@@ -2820,6 +2822,7 @@ assert.equal(afterOnline.timers.size, 0);
         }
         let local = Origin::Local;
         for command in [
+            "desktop_system_idle_snapshot",
             "desktop_system_notification_show",
             "desktop_tab_close_listen",
             "desktop_tab_close_unlisten",
