@@ -1,4 +1,5 @@
 import type { DiagramPlugin, MermaidConfig, MermaidInstance, MermaidPluginOptions } from "@streamdown/mermaid";
+import { sanitizeMermaidSvg } from "./mermaid-svg-sanitizer";
 
 const LIGHT_MERMAID_VARS = {
   primaryColor: "#eceae6",
@@ -71,6 +72,50 @@ function toMermaidColor(raw: string, fallback: string): string {
   }
 }
 
+const MERMAID_SECURE_KEYS = [
+  "secure",
+  "securityLevel",
+  "startOnLoad",
+  "maxTextSize",
+  "suppressErrorRendering",
+  "maxEdges",
+  "themeCSS",
+  "htmlLabels",
+  "flowchart",
+  "class",
+  "fontFamily",
+  "altFontFamily",
+] as const
+
+export const MERMAID_SECURITY_CONFIG = {
+  securityLevel: "strict" as const,
+  htmlLabels: false as const,
+  secure: [...MERMAID_SECURE_KEYS] as string[],
+} satisfies MermaidConfig
+
+function withPinnedMermaidSecurity(config: MermaidConfig): MermaidConfig {
+  const pinned: MermaidConfig = {
+    ...config,
+    securityLevel: "strict",
+    htmlLabels: false,
+    secure: [...MERMAID_SECURE_KEYS],
+  }
+  if (config.flowchart) {
+    pinned.flowchart = {
+      ...config.flowchart,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- pin legacy flowchart.htmlLabels override when caller passes flowchart config
+      htmlLabels: false,
+    }
+  }
+  if (config.class) {
+    pinned.class = {
+      ...config.class,
+      htmlLabels: false,
+    }
+  }
+  return pinned
+}
+
 function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   const isBrowser = typeof document !== "undefined" && typeof getComputedStyle === "function"
   const dark = isBrowser && (
@@ -79,12 +124,12 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   )
   const fallback = dark ? DARK_MERMAID_VARS : LIGHT_MERMAID_VARS
   if (!isBrowser) {
-    return {
+    return withPinnedMermaidSecurity({
       theme: "base",
       themeVariables: { ...fallback },
       fontFamily: "ui-sans-serif, system-ui, sans-serif",
       ...override,
-    }
+    })
   }
   const style = getComputedStyle(document.body ?? document.documentElement)
   const pick = (name: string, fb: string) => style.getPropertyValue(name).trim() || fb
@@ -94,7 +139,7 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   const border = pickColor("--diagram-border", fallback.nodeBorder)
   const text = pickColor("--diagram-text", fallback.textColor)
   const line = pickColor("--diagram-line", fallback.lineColor)
-  return {
+  return withPinnedMermaidSecurity({
     theme: "base",
     themeVariables: {
       primaryColor: surface,
@@ -116,7 +161,7 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
     },
     fontFamily: pick("--font-sans", "ui-sans-serif, system-ui, sans-serif"),
     ...override,
-  }
+  })
 }
 
 const options: MermaidPluginOptions = {
@@ -124,6 +169,7 @@ const options: MermaidPluginOptions = {
     theme: "base",
     themeVariables: { ...LIGHT_MERMAID_VARS },
     fontFamily: "ui-sans-serif, system-ui, sans-serif",
+    ...MERMAID_SECURITY_CONFIG,
   },
 };
 
@@ -210,7 +256,7 @@ const instance: MermaidInstance = {
     const renderer = plugin.getMermaid();
     if (renderConfiguration) {
       if (appliedRevision !== renderRevision) {
-        renderer.initialize(renderConfiguration);
+        renderer.initialize(withPinnedMermaidSecurity(renderConfiguration));
         appliedRevision = renderRevision;
         appliedLiveSignature = "";
       }
@@ -222,7 +268,8 @@ const instance: MermaidInstance = {
         appliedLiveSignature = signature;
       }
     }
-    return withOffFlowMermaidRender(id, () => renderer.render(id, source));
+    const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source));
+    return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) };
   },
 };
 
@@ -235,14 +282,11 @@ export async function renderMermaidForShare(id: string, source: string) {
     })
   const plugin = await engine
   const renderer = plugin.getMermaid()
-  renderer.initialize(
-    readLiveMermaidConfig({
-      htmlLabels: false,
-    }),
-  )
+  renderer.initialize(readLiveMermaidConfig())
   appliedRevision = -1
   appliedLiveSignature = ""
-  return withOffFlowMermaidRender(id, () => renderer.render(id, source))
+  const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source))
+  return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) }
 }
 
 export const mermaid: DiagramPlugin = {

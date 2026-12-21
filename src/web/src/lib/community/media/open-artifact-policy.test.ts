@@ -3,6 +3,8 @@ import {
   isSafeExternalHttpUrl,
   normalizeAllowedOrigin,
   normalizeAllowedOrigins,
+  OPEN_ARTIFACT_FRAME_ALLOW,
+  OPEN_ARTIFACT_SANDBOX,
   verifyOpenArtifactEmbedUrl,
 } from "./open-artifact-policy"
 
@@ -62,5 +64,18 @@ describe("open-artifact-policy", () => {
   it("validates external http/https links", () => {
     expect(isSafeExternalHttpUrl("https://alook.ai/docs")).toBe("https://alook.ai/docs")
     expect(isSafeExternalHttpUrl("javascript:void(0)")).toBeNull()
+  })
+
+  it("hardens artifact iframe sandbox and allow policies against forms and clipboard access while allowing user popups and downloads", () => {
+    expect(OPEN_ARTIFACT_SANDBOX).toBe(
+      "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox",
+    )
+    expect(OPEN_ARTIFACT_SANDBOX).not.toContain("allow-forms")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-downloads")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-popups")
+    expect(OPEN_ARTIFACT_SANDBOX).toContain("allow-popups-to-escape-sandbox")
+    expect(OPEN_ARTIFACT_FRAME_ALLOW).toBe("fullscreen")
+    expect(OPEN_ARTIFACT_FRAME_ALLOW).not.toContain("clipboard-write")
+    expect(OPEN_ARTIFACT_FRAME_ALLOW).not.toContain("clipboard-read")
   })
 })

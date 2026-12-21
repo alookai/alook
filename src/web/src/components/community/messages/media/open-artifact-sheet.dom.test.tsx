@@ -68,7 +68,14 @@ describe("OpenArtifactSheet", () => {
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(frame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(frame.getAttribute("sandbox")).toBe(OPEN_ARTIFACT_SANDBOX)
+    expect(frame.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox",
+    )
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-forms")
     expect(frame.getAttribute("sandbox")).not.toBe(HTML_PREVIEW_SANDBOX)
+    expect(frame.getAttribute("allow")).toBe("fullscreen")
+    expect(frame.getAttribute("allow")).not.toContain("clipboard-write")
+    expect(frame.getAttribute("allow")).not.toContain("clipboard-read")
     expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin")
     expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
     expect(frame.className).toContain("opacity-0")

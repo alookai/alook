@@ -174,6 +174,7 @@ describe("static HTML page host", () => {
     const zip = makeZip([
       { name: "site/index.html", data: "<!doctype html><title>Quarterly Report</title><h1>Hi</h1>", deflate: true },
       { name: "site/app.js", data: "window.__ok = true;", deflate: true },
+      { name: "site/worker.mjs", data: "self.onmessage = () => {};", deflate: true },
       { name: "site/diagram.svg", data: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', deflate: true },
       { name: "site/feed.xml", data: '<?xml version="1.0"?><root/>', deflate: true },
     ]);
@@ -212,7 +213,9 @@ describe("static HTML page host", () => {
     );
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(htmlRes.headers.get("content-security-policy")).toBe("frame-ancestors https://alook.ai https://alook.page");
+    expect(htmlRes.headers.get("content-security-policy")).toBe(
+      "connect-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors https://alook.ai https://alook.page",
+    );
     expect(await htmlRes.text()).toContain("<h1>Hi</h1>");
 
     const jsUrl = openData.directUrl.replace(/index\.html$/, "app.js");
@@ -223,6 +226,16 @@ describe("static HTML page host", () => {
     expect(jsRes.status).toBe(200);
     expect(jsRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(jsRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect(jsRes.headers.get("content-security-policy")).toBe("default-src 'none'; connect-src 'self'");
+
+    const mjsUrl = openData.directUrl.replace(/index\.html$/, "worker.mjs");
+    const mjsRes = await handleStaticPageHostRequest(
+      new Request(mjsUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+      env,
+    );
+    expect(mjsRes.status).toBe(200);
+    expect(mjsRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(mjsRes.headers.get("content-security-policy")).toBe("default-src 'none'; connect-src 'self'");
 
     const svgUrl = openData.directUrl.replace(/index\.html$/, "diagram.svg");
     const svgRes = await handleStaticPageHostRequest(
@@ -764,7 +777,10 @@ describe("static HTML page host", () => {
     );
 
     const shellHtml = await (await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env)).text();
-    expect(shellHtml).toContain('allow="clipboard-write; fullscreen"');
+    expect(shellHtml).toContain('sandbox="allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"');
+    expect(shellHtml).not.toContain("allow-forms");
+    expect(shellHtml).toContain('allow="fullscreen"');
+    expect(shellHtml).not.toContain("clipboard-write");
     expect(shellHtml).not.toContain("clipboard-read");
 
     const deleteLog = [];

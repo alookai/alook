@@ -13,7 +13,12 @@ import {
 } from "react"
 import type { DiagramPlugin } from "streamdown"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
-import { mermaid as defaultMermaidPlugin, renderMermaidForShare } from "@/lib/streamdown-plugins"
+import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
+import {
+  MERMAID_SECURITY_CONFIG,
+  mermaid as defaultMermaidPlugin,
+  renderMermaidForShare,
+} from "@/lib/streamdown-plugins"
 
 const OVERFLOW_EPSILON_PX = 1
 const COPY_FEEDBACK_MS = 2000
@@ -446,17 +451,30 @@ export function useMermaidDiagram(
     let cancelled = false
 
     const id = `alook-mermaid-${++mermaidRenderCounter}`
+    const isDefaultPlugin = plugin === defaultMermaidPlugin
     const renderPromise = shareMode
-      ? plugin === defaultMermaidPlugin
+      ? isDefaultPlugin
         ? renderMermaidForShare(id, chart)
-        : plugin.getMermaid({ htmlLabels: false }).render(id, chart)
+        : plugin.getMermaid({
+          ...MERMAID_SECURITY_CONFIG,
+          secure: [...MERMAID_SECURITY_CONFIG.secure],
+        }).render(id, chart)
       : plugin.getMermaid().render(id, chart)
 
     void renderPromise
       .then((rendered) => {
         if (cancelled) return
-        writeMermaidSvgCache(cacheKey, rendered.svg)
-        setResult({ key: renderKey, svg: rendered.svg, error: null })
+        const sanitizedSvg = isDefaultPlugin ? rendered.svg : sanitizeMermaidSvg(rendered.svg)
+        if (!sanitizedSvg) {
+          setResult((prev) => ({
+            key: renderKey,
+            svg: prev.svg,
+            error: "Failed to render diagram",
+          }))
+          return
+        }
+        writeMermaidSvgCache(cacheKey, sanitizedSvg)
+        setResult({ key: renderKey, svg: sanitizedSvg, error: null })
       })
       .catch((err: unknown) => {
         if (cancelled) return

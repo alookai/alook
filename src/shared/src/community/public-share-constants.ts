@@ -1,8 +1,8 @@
 export const OPEN_ARTIFACT_SANDBOX =
-  "allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
+  "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"
 
 export const OPEN_ARTIFACT_FRAME_ALLOW =
-  "clipboard-write; fullscreen"
+  "fullscreen"
 
 export const PUBLIC_PAGE_TESTIDS = {
   publicPageFrame: "public-page-frame",
