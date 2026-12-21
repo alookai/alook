@@ -282,6 +282,8 @@ export interface ComputerAuthorizationContext {
   readonly elementIndex?: number;
   readonly snapshotId?: string;
   readonly captureId?: string;
+  readonly windowAction?: ComputerWindowActionKind;
+  readonly allowClose?: boolean;
 }
 
 export interface ComputerAuthorizationHost {

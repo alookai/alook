@@ -10,24 +10,37 @@ const ASSET_REL_CANDIDATES = [
   "./assets/computer-driver",
   "../../computer-driver/assets",
 ] as const;
-const MACOS_DESKTOP_HELPER_SUBPATH = join(
-  "Alook.app",
-  "Contents",
-  "Helpers",
-  "Alook Computer Use.app",
-  "Contents",
-  "MacOS",
-  "Alook Computer Use",
-);
+const MACOS_HELPER_BIN_SEGMENTS = [
+  "Alook.app", "Contents", "Helpers", "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use",
+] as const;
+const MACOS_HELPER_PLIST_SEGMENTS = [
+  "Alook.app", "Contents", "Helpers", "Alook Computer Use.app", "Contents", "Info.plist",
+] as const;
 
-function isTrustedExecutableFile(filePath: string): boolean {
+function walkTrustedSegments(root: string, segments: readonly string[], requireExec: boolean): string | null {
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
   try {
-    const st = lstatSync(filePath);
-    if (!st.isFile() || st.isSymbolicLink()) return false;
-    accessSync(filePath, constants.X_OK);
-    return true;
+    const rootSt = lstatSync(root);
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return null;
+    let cur = root;
+    for (let i = 0; i < segments.length; i += 1) {
+      cur = join(cur, segments[i]!);
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      if (i < segments.length - 1) {
+        if (!st.isDirectory()) return null;
+      } else {
+        if (!st.isFile()) return null;
+        if (uid !== undefined && st.uid !== uid && st.uid !== 0) return null;
+        if (requireExec) {
+          if ((st.mode & 0o111) === 0) return null;
+          accessSync(cur, constants.X_OK);
+        }
+      }
+    }
+    return cur;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -47,8 +60,9 @@ export function resolveDaemonMacosHelperPath(
     return list;
   })();
   for (const root of roots) {
-    const candidate = join(root, MACOS_DESKTOP_HELPER_SUBPATH);
-    if (isTrustedExecutableFile(candidate)) return candidate;
+    if (!walkTrustedSegments(root, MACOS_HELPER_PLIST_SEGMENTS, false)) continue;
+    const candidate = walkTrustedSegments(root, MACOS_HELPER_BIN_SEGMENTS, true);
+    if (candidate) return candidate;
   }
   return undefined;
 }

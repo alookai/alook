@@ -366,25 +366,10 @@ public static partial class AlookWinComputerHelper {
             }
           }
         }
-        int edge = maxEdge > 0 ? maxEdge : DEFAULT_MAX_EDGE;
-        double ratio = Math.Max(w, h) > edge ? (double)edge / Math.Max(w, h) : 1.0;
-        int tw = Math.Max(1, (int)Math.Round(w * ratio)), th = Math.Max(1, (int)Math.Round(h * ratio));
         string outPath = Path.Combine(Path.GetTempPath(), "computer-driver-" + Guid.NewGuid().ToString("N") + (fmt == "jpeg" ? ".jpg" : ".png"));
-        ImageFormat imgFmt = fmt == "jpeg" ? ImageFormat.Jpeg : ImageFormat.Png;
+        int tw, th; double effScale;
+        SaveScaledBitmap(raw, w, h, maxEdge, 1.0, fmt, outPath, somBoxes, r.Left, r.Top, out tw, out th, out effScale);
         bool annotated = somBoxes != null && somBoxes.Count > 0;
-        if (tw != w || th != h) {
-          using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format32bppArgb)) {
-            using (Graphics sg = Graphics.FromImage(scaled)) {
-              sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
-              sg.DrawImage(raw, 0, 0, tw, th);
-            }
-            if (annotated) DrawSomBoxes(scaled, somBoxes, r.Left, r.Top, w, h);
-            scaled.Save(outPath, imgFmt);
-          }
-        } else {
-          if (annotated) DrawSomBoxes(raw, somBoxes, r.Left, r.Top, w, h);
-          raw.Save(outPath, imgFmt);
-        }
         return Map("path", outPath, "format", fmt, "width", tw, "height", th, "annotated", somBoxes != null ? (object)annotated : null);
       }
     } catch (Exception ex) {
@@ -616,6 +601,22 @@ public static partial class AlookWinComputerHelper {
 
     if (kind == "windowAction") {
       return ExecuteWindowAction(hWnd, selIdx, pid, appName, fgBefore, noShot, p);
+    } else if (kind == "hover") {
+      int hx, hy;
+      if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "elementIndex", "x", "y", "hover", out hx, out hy, out err)) return err;
+      int waitMs = Math.Max(0, Math.Min(3000, Int(p, "waitMs", 100)));
+      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:hover:" + hx + "," + hy, false, () => {
+        if (!SendMove(hx, hy)) return false;
+        if (waitMs > 0) Thread.Sleep(waitMs);
+        return true;
+      });
+    } else if (kind == "drag") {
+      int fx, fy, tx, ty;
+      if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "fromElementIndex", "fromX", "fromY", "drag start", out fx, out fy, out err)) return err;
+      if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "toElementIndex", "toX", "toY", "drag end", out tx, out ty, out err)) return err;
+      string btn = Str(p, "button", "left");
+      int steps = Math.Max(2, Math.Min(30, Int(p, "steps", 10))), dur = Math.Max(50, Math.Min(3000, Int(p, "durationMs", 250)));
+      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:drag:" + btn, true, () => SendDrag(fx, fy, tx, ty, btn, steps, dur));
     } else if (kind == "click" && elIdx >= 0) {
       AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
       if (err != null) return err;
@@ -713,22 +714,6 @@ public static partial class AlookWinComputerHelper {
         string dir = Str(p, "direction", "down");
         if (!SendWheel(cx, cy, dir, Int(p, "amount", 3))) return UipiFail();
         evidence = "SendInput:wheel:" + dir;
-      } else if (kind == "hover") {
-        int hx, hy;
-        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "elementIndex", "x", "y", cx, cy, out hx, out hy, out err)) return err;
-        int waitMs = Math.Max(0, Math.Min(3000, Int(p, "waitMs", 100)));
-        return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:hover:" + hx + "," + hy, false, () => {
-          if (!SendMove(hx, hy)) return false;
-          if (waitMs > 0) Thread.Sleep(waitMs);
-          return true;
-        });
-      } else if (kind == "drag") {
-        int fx, fy, tx, ty;
-        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "fromElementIndex", "fromX", "fromY", cx, cy, out fx, out fy, out err)) return err;
-        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "toElementIndex", "toX", "toY", cx, cy, out tx, out ty, out err)) return err;
-        string btn = Str(p, "button", "left");
-        int steps = Math.Max(2, Math.Min(30, Int(p, "steps", 10))), dur = Math.Max(50, Math.Min(3000, Int(p, "durationMs", 250)));
-        return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:drag:" + btn, true, () => SendDrag(fx, fy, tx, ty, btn, steps, dur));
       } else return Fail("action_not_supported", "Unsupported action: " + kind, null);
     }
 

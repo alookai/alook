@@ -83,7 +83,7 @@ assert_app() {
   local helper_app="$app_path/Contents/Helpers/Alook Computer Use.app"
   [[ -d "$helper_app" ]] || { echo "$label is missing Helpers/Alook Computer Use.app" >&2; return 1; }
   codesign --verify --deep --strict --verbose=2 "$helper_app"
-  local helper_sig helper_id helper_exec
+  local helper_sig helper_id helper_exec helper_ver helper_ui helper_archs helper_ent
   helper_sig=$(codesign -dvvv "$helper_app" 2>&1)
   grep -Fq "Identifier=ai.alook.computer-use" <<<"$helper_sig"
   grep -Fq "TeamIdentifier=${EXPECTED_TEAM_ID}" <<<"$helper_sig"
@@ -94,10 +94,24 @@ assert_app() {
     echo "$label computer helper is missing a secure timestamp" >&2
     return 1
   fi
+  helper_ent="$work_dir/${label}-helper.entitlements.plist"
+  codesign -d --entitlements :- "$helper_app" >"$helper_ent" 2>/dev/null || true
+  if value=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$helper_ent" 2>/dev/null); then
+    [[ "$value" != "true" ]] || { echo "$label computer helper enables get-task-allow" >&2; return 1; }
+  fi
   helper_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper_app/Contents/Info.plist")
   [[ "$helper_id" == "ai.alook.computer-use" ]]
+  helper_ver=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$helper_app/Contents/Info.plist")
+  [[ "$helper_ver" == "$EXPECTED_VERSION" ]]
+  helper_ui=$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$helper_app/Contents/Info.plist")
+  [[ "$helper_ui" == "true" ]]
   helper_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$helper_app/Contents/Info.plist")
   [[ -x "$helper_app/Contents/MacOS/$helper_exec" ]]
+  helper_archs=$(lipo -archs "$helper_app/Contents/MacOS/$helper_exec")
+  grep -qw "arm64" <<<"$helper_archs" && grep -qw "x86_64" <<<"$helper_archs" || {
+    echo "$label computer helper must be universal (arm64 + x86_64), got: $helper_archs" >&2
+    return 1
+  }
 
   xcrun stapler validate "$app_path"
   spctl --assess --type execute --verbose=4 "$app_path"

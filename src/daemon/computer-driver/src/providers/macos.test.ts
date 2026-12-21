@@ -327,6 +327,17 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(resolveMacosAppBundle(appDir)).toEqual({ bundlePath: appDir, executablePath: execPath });
     expect(resolveMacosAppBundle(execPath)).toEqual({ bundlePath: appDir, executablePath: execPath });
     expect(resolveMacosAppBundle(join(root, "plain-bin"))).toBeNull();
+
+    // Intermediate symlink or symlinked Info.plist must be rejected (P1-A1).
+    const linkedApp = join(root, "Linked.app");
+    symlinkSync(appDir, linkedApp);
+    expect(resolveMacosAppBundle(linkedApp)).toBeNull();
+    expect(resolveMacosAppBundle(join(linkedApp, "Contents", "MacOS", "Helper"))).toBeNull();
+    const decoyPlist = join(root, "decoy.plist");
+    writeFileSync(decoyPlist, "<plist/>", "utf8");
+    rmSync(join(appDir, "Contents", "Info.plist"));
+    symlinkSync(decoyPlist, join(appDir, "Contents", "Info.plist"));
+    expect(resolveMacosAppBundle(appDir)).toBeNull();
   });
 });
 
@@ -560,6 +571,17 @@ describe("macOS live Swift helper integration", () => {
       });
       expect(JSON.parse(badTokenResp)).toMatchObject({ ok: false, code: "permission_denied" });
 
+      // P0-1 regression: rogue client connects and immediately destroys socket (SIGPIPE stress);
+      // primary authenticated session must survive and continue serving requests!
+      await new Promise<void>((resolvePromise) => {
+        const rogue = createConnection(liveSocketPath);
+        rogue.once("connect", () => { rogue.destroy(); resolvePromise(); });
+        rogue.once("error", () => resolvePromise());
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      const appsAfterRogue = await provider.listApps();
+      expect(appsAfterRogue.length).toBeGreaterThan(0);
+
       await provider.dispose();
       await new Promise((r) => setTimeout(r, 250));
       let stillAlive = true;
@@ -569,6 +591,62 @@ describe("macOS live Swift helper integration", () => {
         stillAlive = false;
       }
       expect(stillAlive).toBe(false);
+
+      // P1-B2 regression: pipelined requests on UDS + abrupt client EOF cleanly exits helper (0 orphan).
+      const pipeDir = makeTempDir("macos-uds-pipe-");
+      const pipeSock = join(pipeDir, "s");
+      const pipeTok = join(pipeDir, "t");
+      const tokVal = "abcdef0123456789abcdef0123456789";
+      chmodSync(pipeDir, 0o700);
+      writeFileSync(pipeTok, `${tokVal}\n`, { mode: 0o600 });
+      chmodSync(pipeTok, 0o600);
+      execFileSync("/usr/bin/open", [
+        "-g", "-n", "-a", appPath, "--args", "--socket", pipeSock, "--token-file", pipeTok, "--idle-timeout-ms", "30000",
+      ]);
+      const waitDeadline = Date.now() + 8_000;
+      while (!existsSync(pipeSock) && Date.now() < waitDeadline) await new Promise((r) => setTimeout(r, 50));
+      expect(existsSync(pipeSock)).toBe(true);
+      const { pid: eofPid, lines: pipedLines } = await new Promise<{ pid: number; lines: unknown[] }>((resolvePromise, rejectPromise) => {
+        const s = createConnection(pipeSock);
+        let acc = "";
+        const lines: unknown[] = [];
+        s.setTimeout(5_000, () => { s.destroy(); rejectPromise(new Error("pipelined timeout")); });
+        s.once("error", rejectPromise);
+        s.on("data", (chunk) => {
+          acc += chunk.toString("utf8");
+          for (let nl = acc.indexOf("\n"); nl !== -1; nl = acc.indexOf("\n")) {
+            const raw = acc.slice(0, nl).trim();
+            acc = acc.slice(nl + 1);
+            if (raw) lines.push(JSON.parse(raw));
+          }
+          if (lines.length >= 3) {
+            const authObj = lines[0] as { pid: number };
+            s.destroy(); // Abrupt EOF without shutdown op!
+            resolvePromise({ pid: authObj.pid, lines });
+          }
+        });
+        s.once("connect", () => {
+          // Send auth + two pipelined RPCs in a single write!
+          s.write(`${JSON.stringify({ auth: tokVal })}\n${JSON.stringify({ op: "permissions" })}\n${JSON.stringify({ op: "permissions" })}\n`);
+        });
+      });
+      expect(pipedLines[0]).toMatchObject({ ok: true });
+      expect(pipedLines[1]).toMatchObject({ ok: true });
+      expect(pipedLines[2]).toMatchObject({ ok: true });
+      await new Promise((r) => setTimeout(r, 300));
+      let eofAlive = true;
+      try { execFileSync("ps", ["-p", String(eofPid)], { stdio: "ignore" }); } catch { eofAlive = false; }
+      expect(eofAlive).toBe(false);
+
+      // P1-A2 regression: mid-connect dispose() rejects cleanly without leaking helper process.
+      const raceProvider = createMacosComputerProvider({
+        helperPaths: { macos: appPath },
+        idleTimeoutMs: 30_000,
+      });
+      const raceCall = raceProvider.listApps();
+      await new Promise((r) => setTimeout(r, 30));
+      await raceProvider.dispose();
+      await expect(raceCall).rejects.toMatchObject({ code: "helper_unavailable" });
 
       // Regression: standalone Node process (no Vitest handles keeping the event loop alive)
       // must stay ref'd while waiting for LaunchServices UDS connect + dispose cleanly.

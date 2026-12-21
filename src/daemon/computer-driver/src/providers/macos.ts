@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync,
+  accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync,
   openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { ComputerError, type ComputerCapabilities } from "../contract.js";
 import {
-  createNdjsonProcessHost, defaultCacheDir, ensureOwnedPrivateDir, resolveNativeAssetPath,
-  resolvePrebuiltHelperPath, sanitizeChildEnv, verifyOwnedRegularFile,
+  createNdjsonProcessHost, defaultCacheDir, ensureOwnedPrivateDir, isTrustedNoSymlinkPath,
+  resolveNativeAssetPath, resolvePrebuiltHelperPath, sanitizeChildEnv, verifyOwnedRegularFile,
   type NdjsonProcessHostOptions,
 } from "../host-process.js";
 import { MacosUdsProcessHost } from "./macos-uds-host.js";
@@ -46,6 +46,32 @@ interface MacosHelperDeps {
   hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonTransport;
 }
 
+const MACOS_ROOT_SYSTEM_SYMLINKS = new Set(["/var", "/tmp", "/etc"]);
+
+function hasSymlinkAncestor(targetPath: string): boolean {
+  const parts = resolve(targetPath).split("/").filter(Boolean);
+  let cur = "/";
+  for (const part of parts) {
+    cur = join(cur, part);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink() && !MACOS_ROOT_SYSTEM_SYMLINKS.has(cur)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isVerifiedAppBundle(bundlePath: string, executableName: string, checkExec: (filePath: string) => boolean): boolean {
+  if (hasSymlinkAncestor(bundlePath)) return false;
+  if (!isTrustedNoSymlinkPath(bundlePath, ["Contents", "Info.plist"], { allowRootOwner: true })) return false;
+  if (!isTrustedNoSymlinkPath(bundlePath, ["Contents", "MacOS", executableName], { requireExecutable: true, allowRootOwner: true })) {
+    return false;
+  }
+  return checkExec(join(bundlePath, "Contents", "MacOS", executableName));
+}
+
 export function resolveMacosAppBundle(
   targetPath: string,
   checkExec: (filePath: string) => boolean = isExecutableFile,
@@ -55,22 +81,23 @@ export function resolveMacosAppBundle(
   const innerMatch = /^(.*\.app)\/Contents\/MacOS\/([^/]+)$/i.exec(normalized);
   if (innerMatch) {
     const bundlePath = innerMatch[1]!;
-    if (existsSync(join(bundlePath, "Contents", "Info.plist")) && checkExec(resolved)) {
-      return { bundlePath, executablePath: resolved };
+    const execName = innerMatch[2]!;
+    if (isVerifiedAppBundle(bundlePath, execName, checkExec)) {
+      return { bundlePath, executablePath: join(bundlePath, "Contents", "MacOS", execName) };
     }
     return null;
   }
   if (/\.app$/i.test(normalized)) {
-    const macosDir = join(resolved, "Contents", "MacOS");
-    if (!existsSync(join(resolved, "Contents", "Info.plist")) || !existsSync(macosDir)) return null;
+    if (hasSymlinkAncestor(resolved)) return null;
+    if (!isTrustedNoSymlinkPath(resolved, ["Contents", "MacOS"], { expectDir: true })) return null;
     const defaultName = basename(resolved).replace(/\.app$/i, "");
-    const direct = join(macosDir, defaultName);
-    if (checkExec(direct)) return { bundlePath: resolved, executablePath: direct };
+    if (isVerifiedAppBundle(resolved, defaultName, checkExec)) {
+      return { bundlePath: resolved, executablePath: join(resolved, "Contents", "MacOS", defaultName) };
+    }
     try {
-      const found = readdirSync(macosDir)
-        .map((entry) => join(macosDir, entry))
-        .find((candidate) => checkExec(candidate));
-      if (found) return { bundlePath: resolved, executablePath: found };
+      const macosDir = join(resolved, "Contents", "MacOS");
+      const found = readdirSync(macosDir).find((entry) => isVerifiedAppBundle(resolved, entry, checkExec));
+      if (found) return { bundlePath: resolved, executablePath: join(macosDir, found) };
     } catch { /* ignore */ }
   }
   return null;

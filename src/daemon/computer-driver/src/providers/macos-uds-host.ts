@@ -1,18 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync, openSync, rmSync, writeFileSync,
-} from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { ComputerError, type ComputerEnv } from "../contract.js";
 import {
-  DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_MAX_BUFFER_BYTES, DEFAULT_REQUEST_TIMEOUT_MS,
-  ensureOwnedPrivateDir, isValidExternalPid, sanitizeChildEnv,
-  type NdjsonCallOptions,
+  DEFAULT_IDLE_TIMEOUT_MS, DEFAULT_KILL_GRACE_MS, DEFAULT_MAX_BUFFER_BYTES, DEFAULT_REQUEST_TIMEOUT_MS,
+  drainNdjsonChunk, ensureOwnedPrivateDir, isValidExternalPid, sanitizeChildEnv, terminatePidWithEscalation,
+  withUnprovenCommitment, type ActiveNdjsonRequest, type NdjsonCallOptions,
 } from "../host-process.js";
 
-const CONNECT_TIMEOUT_MS = 5_000;
+const execFileAsync = promisify(execFile);
+const CONNECT_TIMEOUT_MS = 12_000;
 const CONNECT_RETRY_MS = 50;
 
 interface MacosUdsHostOptions {
@@ -22,30 +22,39 @@ interface MacosUdsHostOptions {
   requestTimeoutMs?: number;
   idleTimeoutMs?: number;
   maxBufferBytes?: number;
-}
-
-interface ActiveUdsRequest {
-  resolve: (value: unknown) => void;
-  reject: (reason: Error) => void;
-  timer: NodeJS.Timeout;
-  replayable: boolean;
-  written: boolean;
-}
-
-function sendSignalSafely(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1) {
-    try { process.kill(pid, signal); } catch { /* already exited */ }
-  }
+  killGraceMs?: number;
 }
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
+async function sendShutdownAndClose(sock: Socket | null): Promise<void> {
+  if (!sock || sock.destroyed) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.off("close", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 150);
+    sock.once("close", done);
+    try {
+      sock.write('{"op":"shutdown"}\n', "utf8", () => { /* flushed */ });
+    } catch {
+      done();
+    }
+  });
+  if (!sock.destroyed) sock.destroy();
+}
+
 export class MacosUdsProcessHost {
   private socket: Socket | null = null;
-  private buffer: Buffer = Buffer.alloc(0);
-  private active: ActiveUdsRequest | null = null;
+  private buffer: Uint8Array = Buffer.alloc(0);
+  private active: ActiveNdjsonRequest<NodeJS.Timeout> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private queue: Promise<void> = Promise.resolve();
   private pendingCount = 0;
@@ -84,18 +93,8 @@ export class MacosUdsProcessHost {
     this.runDir = null;
     this.buffer = Buffer.alloc(0);
     this.settleActive("reject", new ComputerError("helper_unavailable", "Helper host was disposed while a request was in flight."));
-    if (sock && !sock.destroyed) {
-      const closed = new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 120);
-        sock.once("close", () => { clearTimeout(timer); resolve(); });
-      });
-      try {
-        sock.write('{"op":"shutdown"}\n', "utf8");
-        await closed;
-      } catch { /* ignore */ }
-      sock.destroy();
-    }
-    sendSignalSafely(pid, "SIGTERM");
+    await sendShutdownAndClose(sock);
+    await terminatePidWithEscalation(pid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 
@@ -131,19 +130,22 @@ export class MacosUdsProcessHost {
     this.cleanupConnection();
 
     const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-    const runDir = mkdtempSync(join("/tmp", `cd-${uid}-`));
-    chmodSync(runDir, 0o700);
-    ensureOwnedPrivateDir(runDir);
-    const socketPath = join(runDir, "s");
-    const tokenPath = join(runDir, "t");
-    const token = randomBytes(32).toString("hex");
-    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
-    const fd = openSync(tokenPath, flags, 0o600);
-    try { writeFileSync(fd, `${token}\n`, "utf8"); } finally { closeSync(fd); }
-
-    const idleMs = this.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    let runDir: string | null = null;
+    let sock: Socket | null = null;
+    let launchedPid: number | undefined;
     try {
-      execFileSync(
+      runDir = mkdtempSync(join("/tmp", `cd-${uid}-`));
+      chmodSync(runDir, 0o700);
+      ensureOwnedPrivateDir(runDir);
+      const socketPath = join(runDir, "s");
+      const tokenPath = join(runDir, "t");
+      const token = randomBytes(32).toString("hex");
+      const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+      const fd = openSync(tokenPath, flags, 0o600);
+      try { writeFileSync(fd, `${token}\n`, "utf8"); } finally { closeSync(fd); }
+
+      const idleMs = this.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+      await execFileAsync(
         "/usr/bin/open",
         [
           "-g", "-n", "-a", this.options.bundlePath,
@@ -151,30 +153,45 @@ export class MacosUdsProcessHost {
         ],
         {
           timeout: 10_000,
-          stdio: ["ignore", "ignore", "pipe"],
           env: sanitizeChildEnv(this.options.env ?? process.env, { redactPatterns: this.options.redactEnvPatterns }),
         },
       );
+
+      this.runDir = runDir;
+      sock = await this.connectSocketWithRetry(socketPath);
+      if (this.disposed) {
+        sock.destroy();
+        throw new ComputerError("helper_unavailable", "Helper host was disposed during connect.");
+      }
+
+      this.socket = sock;
+      this.buffer = Buffer.alloc(0);
+      sock.on("data", (chunk: Buffer) => this.handleChunk(sock!, chunk));
+      sock.on("error", (err) => this.handleSocketDrop(sock!, `Helper socket error: ${err.message}`));
+      sock.on("close", () => this.handleSocketDrop(sock!, "Helper socket closed unexpectedly."));
+
+      const authResp = (await this.sendLine(sock, `${JSON.stringify({ auth: token })}\n`, 5_000, true)) as { ok?: boolean; pid?: number };
+      if (isValidExternalPid(authResp?.pid)) launchedPid = authResp.pid;
+      if (this.disposed) {
+        if (launchedPid) this.helperPid = launchedPid;
+        await sendShutdownAndClose(sock);
+        await terminatePidWithEscalation(launchedPid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+        this.cleanupConnection();
+        throw new ComputerError("helper_unavailable", "Helper host was disposed during authentication.");
+      }
+      if (!authResp || authResp.ok !== true) {
+        this.cleanupConnection();
+        throw new ComputerError("permission_denied", "macOS helper app rejected authentication token.");
+      }
+      if (launchedPid) this.helperPid = launchedPid;
+      return sock;
     } catch (err) {
-      rmSync(runDir, { recursive: true, force: true });
+      if (sock && !sock.destroyed) sock.destroy();
+      this.cleanupConnection();
+      if (runDir) rmSync(runDir, { recursive: true, force: true });
+      if (err instanceof ComputerError) throw err;
       throw new ComputerError("helper_unavailable", `Failed launching macOS helper app: ${err instanceof Error ? err.message : String(err)}`);
     }
-
-    this.runDir = runDir;
-    const sock = await this.connectSocketWithRetry(socketPath);
-    this.socket = sock;
-    this.buffer = Buffer.alloc(0);
-    sock.on("data", (chunk: Buffer) => this.handleChunk(sock, chunk));
-    sock.on("error", (err) => this.handleSocketDrop(sock, `Helper socket error: ${err.message}`));
-    sock.on("close", () => this.handleSocketDrop(sock, "Helper socket closed unexpectedly."));
-
-    const authResp = (await this.sendLine(sock, `${JSON.stringify({ auth: token })}\n`, 5_000, true)) as { ok?: boolean; pid?: number };
-    if (!authResp || authResp.ok !== true) {
-      this.cleanupConnection();
-      throw new ComputerError("permission_denied", "macOS helper app rejected authentication token.");
-    }
-    if (isValidExternalPid(authResp.pid)) this.helperPid = authResp.pid;
-    return sock;
   }
 
   private async connectSocketWithRetry(socketPath: string): Promise<Socket> {
@@ -183,12 +200,14 @@ export class MacosUdsProcessHost {
       if (existsSync(socketPath)) {
         try {
           const st = lstatSync(socketPath);
+          const remaining = Math.max(100, deadline - Date.now());
           if (st.isSocket() && (typeof process.getuid !== "function" || st.uid === process.getuid())) {
             const connected = await new Promise<Socket | null>((resolve) => {
               const s = createConnection(socketPath);
-              const onErr = () => { s.destroy(); resolve(null); };
+              const timer = setTimeout(() => { s.destroy(); resolve(null); }, remaining);
+              const onErr = () => { clearTimeout(timer); s.destroy(); resolve(null); };
               s.once("error", onErr);
-              s.once("connect", () => { s.off("error", onErr); resolve(s); });
+              s.once("connect", () => { clearTimeout(timer); s.off("error", onErr); resolve(s); });
             });
             if (connected) return connected;
           }
@@ -206,9 +225,9 @@ export class MacosUdsProcessHost {
         if (this.active?.timer !== timer) return;
         const active = this.active;
         this.cleanupConnection();
-        this.settleActive("reject", this.withUnproven(new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`), active));
+        this.settleActive("reject", withUnprovenCommitment(new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`), active));
       }, timeoutMs).unref();
-      const entry: ActiveUdsRequest = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
+      const entry: ActiveNdjsonRequest<NodeJS.Timeout> = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
       this.active = entry;
       try {
         sock.write(payload, "utf8", (err) => {
@@ -223,39 +242,22 @@ export class MacosUdsProcessHost {
 
   private handleChunk(sock: Socket, chunk: Buffer): void {
     if (this.socket !== sock) return;
-    const maxBytes = this.options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
-    if (this.buffer.length + chunk.length > maxBytes) {
+    const drained = drainNdjsonChunk(this.buffer, chunk, this.options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES);
+    this.buffer = drained.buffer;
+    for (const value of drained.values) {
+      if (this.active) this.settleActive("resolve", value);
+    }
+    if (drained.error) {
       this.cleanupConnection();
-      this.settleActive("reject", new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`));
-      return;
+      this.settleActive("reject", drained.error);
     }
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-    for (let nl = this.buffer.indexOf(0x0a); nl !== -1; nl = this.buffer.indexOf(0x0a)) {
-      const line = this.buffer.subarray(0, nl).toString("utf8").replace(/\r$/, "").trim();
-      const rest = this.buffer.subarray(nl + 1);
-      this.buffer = rest.length === 0 ? Buffer.alloc(0) : rest;
-      if (!line || !this.active) continue;
-      try {
-        this.settleActive("resolve", JSON.parse(line));
-      } catch (err) {
-        this.cleanupConnection();
-        this.settleActive("reject", new ComputerError("helper_unavailable", `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`));
-        return;
-      }
-    }
-  }
-
-  private withUnproven(err: ComputerError, active: ActiveUdsRequest | null): ComputerError {
-    if (!active || active.replayable || !active.written) return err;
-    if (err.code !== "action_timeout" && err.code !== "helper_unavailable") return err;
-    return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
   }
 
   private handleSocketDrop(sock: Socket, message: string): void {
     if (this.socket !== sock) return;
     const active = this.active;
     this.cleanupConnection();
-    this.settleActive("reject", this.withUnproven(new ComputerError("helper_unavailable", message), active));
+    this.settleActive("reject", withUnprovenCommitment(new ComputerError("helper_unavailable", message), active));
   }
 
   private settleActive(kind: "resolve" | "reject", value: unknown): void {
@@ -275,7 +277,7 @@ export class MacosUdsProcessHost {
     if (sock && !sock.destroyed) sock.destroy();
     const pid = this.helperPid;
     this.helperPid = undefined;
-    sendSignalSafely(pid, "SIGTERM");
+    void terminatePidWithEscalation(pid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
     if (this.runDir) {
       rmSync(this.runDir, { recursive: true, force: true });
       this.runDir = null;
@@ -289,8 +291,18 @@ export class MacosUdsProcessHost {
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       if (this.pendingCount > 0 || this.active || !this.socket) return;
-      try { this.socket.write('{"op":"shutdown"}\n', "utf8"); } catch { /* ignore */ }
-      this.cleanupConnection();
+      const sock = this.socket;
+      const pid = this.helperPid;
+      const dir = this.runDir;
+      this.socket = null;
+      this.helperPid = undefined;
+      this.runDir = null;
+      this.buffer = Buffer.alloc(0);
+      void (async () => {
+        await sendShutdownAndClose(sock);
+        await terminatePidWithEscalation(pid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+      })();
     }, idleMs).unref();
   }
 

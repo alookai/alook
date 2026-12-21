@@ -82,6 +82,13 @@ describe("Windows native provider", () => {
     expect(combinedSource).not.toContain("System.Windows.Forms");
     expect(combinedSource).toContain("ExcludeClipboardContentFromMonitorProcessing");
     expect(combinedSource).toContain("CanIncludeInClipboardHistory");
+    expect(combinedSource).toContain("CanUploadToCloudClipboard");
+    expect(combinedSource).toContain("Clipboard Viewer Ignore");
+    expect(combinedSource).toContain("GlobalSize");
+    expect(combinedSource).toContain("IsZeroClipboardFlag");
+    expect(combinedSource).toContain("SaveScaledBitmap");
+    expect(combinedSource).toContain("BitBlt failed capturing display");
+    expect(combinedSource).toContain("TryInt");
     expect(combinedSource).toContain("EnumDisplayMonitors");
     expect(combinedSource).toContain("DrawSomBoxes");
     expect(combinedSource).toContain("SetWindowPos");

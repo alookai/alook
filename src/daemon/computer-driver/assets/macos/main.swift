@@ -318,6 +318,7 @@ private func captureWindowScreenshot(
   let filter = SCContentFilter(desktopIndependentWindow: targetWin)
   let config = SCStreamConfiguration()
   config.showsCursor = false; config.scalesToFit = true; config.width = outW; config.height = outH
+  if #available(macOS 14.0, *) { config.ignoreShadowsSingleWindow = true }
   let (captured, capErr) = captureWithScreenCaptureKit(filter: filter, config: config)
   if let capErr { return shotError(capErr) }
   guard var cgImage = captured else { return shotError("Failed to capture window image.") }
@@ -880,6 +881,7 @@ private func parseArgValue(_ flag: String) -> String? {
   return args[idx + 1]
 }
 
+signal(SIGPIPE, SIG_IGN)
 AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
 
 if let socketPath = parseArgValue("--socket"), let tokenFile = parseArgValue("--token-file") {

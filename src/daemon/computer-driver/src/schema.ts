@@ -189,7 +189,9 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
     params: {
       ...ACTION_COMMON_PARAMS,
       ...ELEMENT_TARGET_PARAMS,
-      ...COORD_TARGET_PARAMS,
+      x: "number? — horizontal coordinate (requires captureId)",
+      y: "number? — vertical coordinate (requires captureId)",
+      captureId: "string? — required when using x/y coordinates",
       waitMs: "number 0..3000? (default 100) — settle delay before snapshot",
       textOnly: "boolean? — alias for noScreenshot (skip post-action screenshot)",
     },
@@ -231,7 +233,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
     kind: "mutation",
     summary: "Write text to the system clipboard without echoing its content back.",
     params: {
-      text: "string (required, max 262144 chars)",
+      text: "string (required, max 196608 chars, no NUL bytes)",
     },
     example: { text: "hello" },
   },

@@ -11,23 +11,59 @@ private func constantTimeEqual(_ a: String, _ b: String) -> Bool {
 }
 
 private func readAndUnlinkTokenFile(_ path: String) throws -> String {
+  let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
+  guard fd >= 0 else {
+    throw HelperError("helper_unavailable", "Helper auth token file could not be opened safely.")
+  }
+  defer { close(fd) }
   var st = stat()
-  guard lstat(path, &st) == 0 else {
+  guard fstat(fd, &st) == 0 else {
     throw HelperError("helper_unavailable", "Helper auth token file could not be inspected.")
   }
   let isReg = (st.st_mode & S_IFMT) == S_IFREG
   let uidOk = st.st_uid == getuid()
-  let permsOk = (st.st_mode & 0o077) == 0
-  defer { _ = unlink(path) }
-  guard isReg && uidOk && permsOk else {
-    throw HelperError("permission_denied", "Helper auth token file failed ownership or 0600 permission check.")
+  let permsOk = (st.st_mode & 0o777) == 0o600
+  let sizeOk = st.st_size > 0 && st.st_size <= 4096
+  guard isReg && uidOk && permsOk && sizeOk else {
+    throw HelperError("permission_denied", "Helper auth token file failed ownership, size, or 0600 permission check.")
   }
-  let raw = try String(contentsOfFile: path, encoding: .utf8)
+  var bytes = [UInt8](repeating: 0, count: Int(st.st_size))
+  var total = 0
+  while total < bytes.count {
+    let n = bytes.withUnsafeMutableBytes { raw -> Int in
+      guard let base = raw.baseAddress else { return 0 }
+      return Darwin.read(fd, base.advanced(by: total), raw.count - total)
+    }
+    if n < 0 {
+      if errno == EINTR { continue }
+      throw HelperError("helper_unavailable", "Failed reading helper auth token file.")
+    }
+    if n == 0 { break }
+    total += n
+  }
+  guard let raw = String(bytes: bytes[0..<total], encoding: .utf8) else {
+    throw HelperError("permission_denied", "Helper auth token file is not valid UTF-8.")
+  }
   let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard trimmed.count >= 16 else {
     throw HelperError("permission_denied", "Helper auth token is missing or too short.")
   }
+  _ = unlink(path)
   return trimmed
+}
+
+private func verifySocketParentDir(_ socketPath: String) throws {
+  let parent = (socketPath as NSString).deletingLastPathComponent
+  var st = stat()
+  guard lstat(parent, &st) == 0 else {
+    throw HelperError("helper_unavailable", "Helper socket parent directory could not be inspected.")
+  }
+  let isDir = (st.st_mode & S_IFMT) == S_IFDIR
+  let uidOk = st.st_uid == getuid()
+  let permsOk = (st.st_mode & 0o077) == 0
+  guard isDir && uidOk && permsOk else {
+    throw HelperError("permission_denied", "Helper socket parent directory failed ownership or 0700 permission check.")
+  }
 }
 
 private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
@@ -82,12 +118,39 @@ private func readUdsLine(_ fd: Int32, buffer: inout Data, maxBytes: Int, timeout
   }
 }
 
+private func authenticateUdsPeer(
+  _ fd: Int32,
+  token: String,
+  timeoutMs: Int32,
+  maxBytes: Int = 4096
+) -> (authed: Bool, peerOk: Bool, closed: Bool, buf: Data) {
+  var nosig: Int32 = 1
+  _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+  var euid: uid_t = 0
+  var egid: gid_t = 0
+  guard getpeereid(fd, &euid, &egid) == 0, euid == geteuid() else {
+    return (false, false, false, Data())
+  }
+  var buf = Data()
+  let authRead = readUdsLine(fd, buffer: &buf, maxBytes: maxBytes, timeoutMs: timeoutMs)
+  var authed = false
+  if let authLine = authRead.line, !authLine.isEmpty,
+     let data = authLine.data(using: .utf8),
+     let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+     let candidate = obj["auth"] as? String,
+     constantTimeEqual(candidate, token) {
+    authed = true
+  }
+  return (authed, true, authRead.closed, buf)
+}
+
 func runUdsServer(socketPath: String, tokenFile: String, idleTimeoutMs: Int) {
   let token: String
   do {
+    try verifySocketParentDir(socketPath)
     token = try readAndUnlinkTokenFile(tokenFile)
   } catch {
-    fputs("Failed reading UDS token file: \(error)\n", stderr)
+    fputs("Failed UDS startup validation: \(error)\n", stderr)
     exit(1)
   }
 
@@ -111,11 +174,13 @@ func runUdsServer(socketPath: String, tokenFile: String, idleTimeoutMs: Int) {
     }
   }
 
+  let prevUmask = umask(0o077)
   let bindRes = withUnsafePointer(to: &addr) { ptr in
     ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
       Darwin.bind(serverFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
     }
   }
+  _ = umask(prevUmask)
   guard bindRes == 0 else {
     close(serverFd)
     fputs("Failed binding UDS socket at \(socketPath).\n", stderr)
@@ -146,77 +211,62 @@ func runUdsServer(socketPath: String, tokenFile: String, idleTimeoutMs: Int) {
 
     let clientFd = accept(serverFd, nil, nil)
     if clientFd < 0 { continue }
-    var nosig: Int32 = 1
-    _ = setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
 
-    var euid: uid_t = 0
-    var egid: gid_t = 0
-    guard getpeereid(clientFd, &euid, &egid) == 0, euid == geteuid() else {
+    let primary = authenticateUdsPeer(clientFd, token: token, timeoutMs: 5_000)
+    guard primary.peerOk else { close(clientFd); continue }
+    guard primary.authed else {
+      if !primary.closed {
+        _ = writeUdsJSON(clientFd, ["ok": false, "code": "permission_denied", "error": "Invalid helper auth token."])
+      }
       close(clientFd)
       continue
     }
 
-    var buf = Data()
-    let authRead = readUdsLine(clientFd, buffer: &buf, maxBytes: 4096, timeoutMs: 5_000)
-    var authed = false
-    if let authLine = authRead.line, !authLine.isEmpty,
-       let data = authLine.data(using: .utf8),
-       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-       let candidate = obj["auth"] as? String,
-       constantTimeEqual(candidate, token) {
-      authed = true
-    }
-    guard authed else {
-      _ = writeUdsJSON(clientFd, ["ok": false, "code": "permission_denied", "error": "Invalid helper auth token."])
-      close(clientFd)
-      continue
-    }
-
+    var buf = primary.buf
     lastActivity = ProcessInfo.processInfo.systemUptime
     guard writeUdsJSON(clientFd, ["ok": true, "pid": Int(getpid())]) else {
       close(clientFd)
-      continue
+      shouldShutdown = true
+      break
     }
 
     while !shouldShutdown {
       let remMs = Int32(max(1000, (idleSec - (ProcessInfo.processInfo.systemUptime - lastActivity)) * 1000.0))
-      var pfds = [
-        pollfd(fd: clientFd, events: Int16(POLLIN), revents: 0),
-        pollfd(fd: serverFd, events: Int16(POLLIN), revents: 0),
-      ]
-      let prc = poll(&pfds, 2, min(remMs, 500))
-      if prc < 0 {
-        if errno == EINTR { continue }
-        break
-      }
-      if prc == 0 {
-        if ProcessInfo.processInfo.systemUptime - lastActivity >= idleSec { shouldShutdown = true; break }
-        continue
-      }
-      if (pfds[1].revents & Int16(POLLIN)) != 0 {
-        let extraFd = accept(serverFd, nil, nil)
-        if extraFd >= 0 {
-          var extraBuf = Data()
-          let extraAuth = readUdsLine(extraFd, buffer: &extraBuf, maxBytes: 1024, timeoutMs: 1_000)
-          var extraOk = false
-          if let line = extraAuth.line, let data = line.data(using: .utf8),
-             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-             let cand = obj["auth"] as? String {
-            extraOk = constantTimeEqual(cand, token)
-          }
-          _ = writeUdsJSON(extraFd, extraOk
-            ? ["ok": false, "code": "helper_unavailable", "error": "Helper already has an active client session."]
-            : ["ok": false, "code": "permission_denied", "error": "Invalid helper auth token."])
-          close(extraFd)
+      if buf.firstIndex(of: 0x0A) == nil {
+        var pfds = [
+          pollfd(fd: clientFd, events: Int16(POLLIN), revents: 0),
+          pollfd(fd: serverFd, events: Int16(POLLIN), revents: 0),
+        ]
+        let prc = poll(&pfds, 2, min(remMs, 500))
+        if prc < 0 {
+          if errno == EINTR { continue }
+          shouldShutdown = true
+          break
         }
+        if prc == 0 {
+          if ProcessInfo.processInfo.systemUptime - lastActivity >= idleSec { shouldShutdown = true; break }
+          continue
+        }
+        if (pfds[1].revents & Int16(POLLIN)) != 0 {
+          let extraFd = accept(serverFd, nil, nil)
+          if extraFd >= 0 {
+            let extra = authenticateUdsPeer(extraFd, token: token, timeoutMs: 250, maxBytes: 1024)
+            if extra.peerOk && !extra.closed {
+              _ = writeUdsJSON(extraFd, extra.authed
+                ? ["ok": false, "code": "helper_unavailable", "error": "Helper already has an active client session."]
+                : ["ok": false, "code": "permission_denied", "error": "Invalid helper auth token."])
+            }
+            close(extraFd)
+          }
+        }
+        if (pfds[0].revents & Int16(POLLIN | POLLHUP | POLLERR)) == 0 { continue }
       }
-      if (pfds[0].revents & Int16(POLLIN | POLLHUP | POLLERR)) == 0 { continue }
+
       let res = readUdsLine(clientFd, buffer: &buf, maxBytes: 4 * 1024 * 1024, timeoutMs: remMs)
-      if res.timedOut {
+      if res.timedOut || res.closed {
         shouldShutdown = true
         break
       }
-      if res.closed { break }
       guard let line = res.line, !line.isEmpty else { continue }
       lastActivity = ProcessInfo.processInfo.systemUptime
 
@@ -231,7 +281,10 @@ func runUdsServer(socketPath: String, tokenFile: String, idleTimeoutMs: Int) {
           response = processRequestLine(line, state: state)
         }
       }
-      if !writeUdsJSON(clientFd, response) { break }
+      if !writeUdsJSON(clientFd, response) {
+        shouldShutdown = true
+        break
+      }
     }
     close(clientFd)
   }

@@ -361,7 +361,7 @@ def _private_screenshot_dir():
     return shot_dir
 
 
-def capture_screenshot(bounds, fmt="png", som_boxes=None):
+def capture_screenshot(bounds, fmt="png", som_boxes=None, max_edge=None, scale=None):
     out_fmt = "jpeg" if fmt == "jpeg" else "png"
     try:
         shot_dir = _private_screenshot_dir()
@@ -370,49 +370,64 @@ def capture_screenshot(bounds, fmt="png", som_boxes=None):
     ext = "jpg" if out_fmt == "jpeg" else "png"
     out_path = os.path.join(shot_dir, f"computer-driver-{uuid.uuid4().hex}.{ext}")
     valid_crop = bool(bounds and bounds["x"] >= 0 and bounds["y"] >= 0 and bounds["width"] > 0 and bounds["height"] > 0)
-    used_crop = False
     if is_wayland():
-        cmd, used_crop, wl_err = PRIMS.capture_wayland_screenshot(out_path, bounds)
-        if wl_err:
-            return {"path": "", "format": out_fmt, "error": wl_err}
+        candidates = PRIMS.wayland_screenshot_candidates(out_path, bounds, out_fmt)
+        if not candidates:
+            return {"path": "", "format": out_fmt, "error": "Neither grim, spectacle, nor gnome-screenshot is installed for Wayland screenshots"}
     else:
+        candidates = []
         imp, scrot = shutil.which("import"), shutil.which("scrot")
         if imp:
             cmd = [imp, "-window", "root"]
             if valid_crop:
                 cmd.extend(["-crop", f"{bounds['width']}x{bounds['height']}+{bounds['x']}+{bounds['y']}"])
-                used_crop = True
             cmd.append(out_path)
-        elif scrot:
-            cmd = [scrot, out_path]
-        else:
+            candidates.append((cmd, valid_crop, out_fmt))
+        if scrot:
+            candidates.append(([scrot, out_path], False, out_fmt))
+        if not candidates:
             return {"path": "", "format": out_fmt, "error": "Neither ImageMagick `import` nor `scrot` is installed"}
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
-        if proc.returncode != 0 or not os.path.exists(out_path):
-            if os.path.exists(out_path):
-                try:
-                    os.unlink(out_path)
-                except OSError:
-                    pass
-            return {"path": "", "format": out_fmt, "error": (proc.stderr or f"screenshot exit {proc.returncode}").strip()}
-        os.chmod(out_path, 0o600)
-        info = {"path": out_path, "format": out_fmt}
-        if used_crop and bounds:
-            info.update({"width": bounds["width"], "height": bounds["height"]})
-        if som_boxes is not None:
-            annotated, note = PRIMS.annotate_screenshot_file(out_path, som_boxes, bounds if used_crop else None)
-            info["annotated"] = annotated
-            if note:
-                info["annotationNote"] = note
-        return info
-    except Exception as exc:
+
+    last_err = "screenshot failed"
+    used_crop = False
+    actual_fmt = out_fmt
+    succeeded = False
+    for cmd, cand_crop, cand_fmt in candidates:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+            if proc.returncode == 0 and os.path.exists(out_path):
+                used_crop = cand_crop
+                actual_fmt = cand_fmt
+                succeeded = True
+                break
+            last_err = (proc.stderr or f"screenshot exit {proc.returncode}").strip()
+        except Exception as exc:
+            last_err = str(exc)
         if os.path.exists(out_path):
             try:
                 os.unlink(out_path)
             except OSError:
                 pass
-        return {"path": "", "format": out_fmt, "error": str(exc)}
+    if not succeeded:
+        return {"path": "", "format": out_fmt, "error": last_err}
+
+    os.chmod(out_path, 0o600)
+    info = {"path": out_path, "format": actual_fmt}
+    if used_crop and bounds:
+        info.update({"width": bounds["width"], "height": bounds["height"]})
+    pw, ph, eff_scale, annotated, note = PRIMS.postprocess_screenshot(
+        out_path, actual_fmt, max_edge=max_edge, scale=scale,
+        boxes=som_boxes, win_bounds=bounds if used_crop else None,
+    )
+    if pw is not None and ph is not None:
+        info.update({"width": pw, "height": ph})
+    if eff_scale is not None and (max_edge is not None or scale is not None):
+        info["scale"] = eff_scale
+    if som_boxes is not None:
+        info["annotated"] = annotated
+        if note:
+            info["annotationNote"] = note
+    return info
 
 
 def walk_tree(node, depth, max_nodes, nodes, lines, state, deadline=None, som_boxes=None):
@@ -509,7 +524,13 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
         if "=" in line:
             k, v = line.split("=", 1)
             saved[k.strip()] = v.strip()
+    prev_active_wid = None
+    if not already_focused and params.get("restoreWindow"):
+        aw = subprocess.run([xdotool, "getactivewindow"], capture_output=True, text=True, timeout=5, check=False)
+        if aw.returncode == 0 and (aw.stdout or "").strip():
+            prev_active_wid = aw.stdout.strip().splitlines()[0].strip()
     moved_cursor = False
+    activated_target = False
     try:
         if not already_focused:
             wid = PRIMS.find_x11_window_id(xdotool, pid, win_meta.get("title") or "")
@@ -518,6 +539,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             act_res = subprocess.run([xdotool, "windowactivate", "--sync", wid], capture_output=True, text=True, timeout=5, check=False)
             if act_res.returncode != 0:
                 return None, fail("window_not_focused", f"Failed to focus X11 window {wid}: {(act_res.stderr or '').strip() or act_res.returncode}")
+            activated_target = True
             sec_err = assert_no_security_foreground(desktop)
             if sec_err:
                 return None, sec_err
@@ -531,7 +553,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
             cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
             moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], check=True, timeout=5)
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], capture_output=True, text=True, check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:{kind}:{btn}"}, None
         if kind == "typeText":
             if target_node is not None or (params.get("x") is not None and params.get("y") is not None):
@@ -547,16 +569,18 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
                     if params.get("x") is not None and params.get("y") is not None:
                         cx, cy = int(params["x"]), int(params["y"])
                         moved_cursor = True
-                        subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "1"], check=True, timeout=5)
+                        subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "1"], capture_output=True, text=True, check=True, timeout=5)
                     elif target_node is not None:
                         return None, fail("element_not_clickable", "Target element cannot be focused for synthetic typing.")
-            subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], check=True, timeout=10)
+            subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], capture_output=True, text=True, check=True, timeout=10)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
         if kind == "hover":
-            cx = int(params["x"]) if params.get("x") is not None else int(bounds["x"] + bounds["width"] / 2)
-            cy = int(params["y"]) if params.get("y") is not None else int(bounds["y"] + bounds["height"] / 2)
+            cx, ex = PRIMS.require_int(params, "x")
+            cy, ey = PRIMS.require_int(params, "y")
+            if ex or ey:
+                return None, fail("invalid_argument", ex or ey)
             moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy)], check=True, timeout=5)
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy)], capture_output=True, text=True, check=True, timeout=5)
             wait_ms = max(0, min(3000, int(params.get("waitMs") if params.get("waitMs") is not None else 100)))
             if wait_ms > 0:
                 time.sleep(wait_ms / 1000.0)
@@ -567,34 +591,41 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             return meta, None
         if kind == "drag":
             btn = "3" if str(params.get("button", "left")).lower() == "right" else "1"
-            fx, fy, tx, ty = int(params["fromX"]), int(params["fromY"]), int(params["toX"]), int(params["toY"])
+            fx, e1 = PRIMS.require_int(params, "fromX")
+            fy, e2 = PRIMS.require_int(params, "fromY")
+            tx, e3 = PRIMS.require_int(params, "toX")
+            ty, e4 = PRIMS.require_int(params, "toY")
+            if e1 or e2 or e3 or e4:
+                return None, fail("invalid_argument", e1 or e2 or e3 or e4)
             steps = max(2, min(30, int(params.get("steps") or 10)))
             dur_ms = max(50, min(3000, int(params.get("durationMs") or 250)))
             moved_cursor = True
-            subprocess.run([xdotool, "mousemove", "--sync", "--", str(fx), str(fy), "mousedown", btn], check=True, timeout=5)
+            subprocess.run([xdotool, "mousemove", "--sync", "--", str(fx), str(fy), "mousedown", btn], capture_output=True, text=True, check=True, timeout=5)
             try:
                 step_s = (dur_ms / 1000.0) / steps
                 for i in range(1, steps + 1):
                     time.sleep(step_s)
                     ix = int(round(fx + (tx - fx) * (i / steps)))
                     iy = int(round(fy + (ty - fy) * (i / steps)))
-                    subprocess.run([xdotool, "mousemove", "--sync", "--", str(ix), str(iy)], check=True, timeout=5)
+                    subprocess.run([xdotool, "mousemove", "--sync", "--", str(ix), str(iy)], capture_output=True, text=True, check=True, timeout=5)
             finally:
-                subprocess.run([xdotool, "mouseup", btn], capture_output=True, timeout=5, check=False)
+                subprocess.run([xdotool, "mouseup", btn], capture_output=True, text=True, timeout=5, check=False)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:drag:{btn}"}, None
         if kind in ("pressKey", "hotkey"):
             key = to_xdotool_key(str(params.get("key") or ""))
             if not key:
                 return None, fail("invalid_argument", f"Invalid or unsupported X11 key combo: {params.get('key')}")
-            subprocess.run([xdotool, "key", "--clearmodifiers", "--", key], check=True, timeout=5)
+            subprocess.run([xdotool, "key", "--clearmodifiers", "--", key], capture_output=True, text=True, check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:key:{key}"}, None
         return None, fail("action_not_supported", f"Unsupported action: {kind}")
     except Exception as exc:
         return None, fail("accessibility_error", f"X11 synthetic {kind} failed: {exc}")
     finally:
-        if moved_cursor and "X" in saved and "Y" in saved and (kind not in ("hover", "drag") or params.get("restoreWindow")):
+        if moved_cursor and "X" in saved and "Y" in saved:
             time.sleep(0.025)
-            subprocess.run([xdotool, "mousemove", "--", saved["X"], saved["Y"]], capture_output=True, timeout=5, check=False)
+            subprocess.run([xdotool, "mousemove", "--", saved["X"], saved["Y"]], capture_output=True, text=True, timeout=5, check=False)
+        if activated_target and params.get("restoreWindow") and prev_active_wid:
+            subprocess.run([xdotool, "windowactivate", "--", prev_active_wid], capture_output=True, text=True, timeout=5, check=False)
 
 
 def handle_action(kind, params):

@@ -53,9 +53,14 @@ func assertScreenCaptureAllowed() throws {
   }
 }
 
-func privateScreenshotURL(captureId: String, ext: String) -> URL {
+func privateScreenshotURL(captureId: String, ext: String) -> URL? {
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent("computer-driver-shots-\(getuid())", isDirectory: true)
-  try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+  var st = stat()
+  if lstat(dir.path, &st) != 0 {
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    guard lstat(dir.path, &st) == 0 else { return nil }
+  }
+  guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else { return nil }
   _ = chmod(dir.path, 0o700)
   return dir.appendingPathComponent("computer-driver-\(captureId).\(ext)")
 }
@@ -127,7 +132,9 @@ func writeScreenshotImage(
 ) -> [String: Any] {
   let ext = format == "jpeg" ? "jpg" : "png"
   let uti = (format == "jpeg" ? UTType.jpeg : UTType.png).identifier as CFString
-  let fileURL = privateScreenshotURL(captureId: captureId, ext: ext)
+  guard let fileURL = privateScreenshotURL(captureId: captureId, ext: ext) else {
+    return ["path": "", "format": format, "error": "Screenshot directory failed ownership or symlink safety check."]
+  }
   guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, uti, 1, nil) else {
     return ["path": "", "format": format, "error": "Failed creating screenshot output file."]
   }
@@ -205,10 +212,12 @@ func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [Stri
     throw HelperError("invalid_argument", "displayIndex \(reqIdx) out of range (0..<\(sorted.count)).")
   }
 
-  let screenScales = Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, Double)? in
-    guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-    return (CGDirectDisplayID(num.uint32Value), Double(screen.backingScaleFactor))
-  })
+  let screenScales: [CGDirectDisplayID: Double] = DispatchQueue.main.sync {
+    Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, Double)? in
+      guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+      return (CGDirectDisplayID(num.uint32Value), Double(screen.backingScaleFactor))
+    })
+  }
   let displayInfos: [[String: Any]] = sorted.enumerated().map { idx, d in
     [
       "index": idx, "id": String(d.displayID), "width": d.width, "height": d.height,
@@ -242,9 +251,15 @@ func readClipboard(_ params: [String: Any]) throws -> [String: Any] {
   try assertNoActiveSecurityPrompt()
   if let front = NSWorkspace.shared.frontmostApplication { try assertAppAllowed(name: front.localizedName, bundleId: front.bundleIdentifier) }
   let pb = NSPasteboard.general
-  if let types = pb.types, types.contains(where: { concealedPasteboardTypes.contains($0.rawValue.lowercased()) }) {
+  if let types = pb.types, types.contains(where: { t in
+    let lower = t.rawValue.lowercased()
+    return concealedPasteboardTypes.contains(lower) || lower.hasPrefix("com.agilebits.onepassword.")
+  }) {
     throw HelperError("app_blocked", "Clipboard contains concealed or sensitive data from a password manager or secure source.",
                       hint: "Password managers and concealed clipboard entries are blocked to protect secrets.")
+  }
+  if let sourceBundle = pb.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")), !sourceBundle.isEmpty {
+    try assertAppAllowed(name: nil, bundleId: sourceBundle)
   }
   let maxChars = min(max(1, (params["maxChars"] as? NSNumber)?.intValue ?? 16384), 65536)
   let full = pb.string(forType: .string) ?? ""
@@ -254,7 +269,8 @@ func readClipboard(_ params: [String: Any]) throws -> [String: Any] {
 
 func writeClipboard(_ params: [String: Any]) throws -> [String: Any] {
   guard let text = params["text"] as? String else { throw HelperError("invalid_argument", "\"text\" must be a string.") }
-  guard text.count <= 262_144 else { throw HelperError("invalid_argument", "Clipboard text exceeds 262144 characters.") }
+  guard !text.contains("\0") else { throw HelperError("invalid_argument", "Clipboard text must not contain NUL bytes.") }
+  guard text.count <= 196_608 else { throw HelperError("invalid_argument", "Clipboard text exceeds 196608 characters.") }
   let pb = NSPasteboard.general
   pb.clearContents()
   guard pb.setString(text, forType: .string) else { throw HelperError("accessibility_error", "Failed to write text to macOS pasteboard.") }
@@ -306,15 +322,37 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
       throw HelperError("action_not_supported", "Window does not support AXMinimized.", hint: lockedHint)
     }
   case "restore":
-    if axBool(win.axWindow, kAXMinimizedAttribute) == true { _ = axSetBool(win.axWindow, kAXMinimizedAttribute, false) }
+    if axBool(win.axWindow, kAXMinimizedAttribute) == true, !axSetBool(win.axWindow, kAXMinimizedAttribute, false) {
+      throw HelperError("action_not_supported", "Window refused to unminimize.", hint: lockedHint)
+    }
     if axBool(win.axWindow, "AXFullScreen") == true { _ = axSetBool(win.axWindow, "AXFullScreen", false) }
   case "maximize":
     if axBool(win.axWindow, kAXMinimizedAttribute) == true { _ = axSetBool(win.axWindow, kAXMinimizedAttribute, false) }
-    if !pressAxButton(win.axWindow, kAXZoomButtonAttribute), let frame = NSScreen.main?.visibleFrame {
-      let screenH = NSScreen.screens.first?.frame.height ?? frame.height
-      var pt = CGPoint(x: frame.origin.x, y: max(0, screenH - frame.maxY)); var sz = frame.size
-      if let pVal = AXValueCreate(.cgPoint, &pt) { _ = AXUIElementSetAttributeValue(win.axWindow, kAXPositionAttribute as CFString, pVal) }
-      if let sVal = AXValueCreate(.cgSize, &sz) { _ = AXUIElementSetAttributeValue(win.axWindow, kAXSizeAttribute as CFString, sVal) }
+    if !pressAxButton(win.axWindow, kAXZoomButtonAttribute) {
+      let targetFrame: (CGPoint, CGSize)? = DispatchQueue.main.sync {
+        let screens = NSScreen.screens
+        guard let primaryH = screens.first?.frame.height else { return nil }
+        let chosen: NSScreen? = {
+          guard let wb = win.bounds else { return NSScreen.main ?? screens.first }
+          return screens.max(by: { a, b in
+            let qa = CGRect(x: a.frame.origin.x, y: primaryH - a.frame.maxY, width: a.frame.width, height: a.frame.height)
+            let qb = CGRect(x: b.frame.origin.x, y: primaryH - b.frame.maxY, width: b.frame.width, height: b.frame.height)
+            let ia = qa.intersection(wb); let ib = qb.intersection(wb)
+            let areaA = ia.isNull ? 0 : ia.width * ia.height
+            let areaB = ib.isNull ? 0 : ib.width * ib.height
+            return areaA < areaB
+          }) ?? NSScreen.main ?? screens.first
+        }()
+        guard let vf = chosen?.visibleFrame else { return nil }
+        return (CGPoint(x: vf.origin.x, y: primaryH - vf.maxY), vf.size)
+      }
+      guard var (pt, sz) = targetFrame,
+            let pVal = AXValueCreate(.cgPoint, &pt),
+            let sVal = AXValueCreate(.cgSize, &sz),
+            AXUIElementSetAttributeValue(win.axWindow, kAXPositionAttribute as CFString, pVal) == .success,
+            AXUIElementSetAttributeValue(win.axWindow, kAXSizeAttribute as CFString, sVal) == .success else {
+        throw HelperError("action_not_supported", "Window does not accept maximize via AXZoomButton or AXPosition/AXSize.", hint: lockedHint)
+      }
     }
   case "close":
     guard (params["allowClose"] as? Bool) == true else { throw HelperError("permission_denied", "Closing a window requires explicit \"allowClose\": true.") }

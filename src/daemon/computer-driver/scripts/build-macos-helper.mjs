@@ -96,9 +96,9 @@ try {
   compileArch("arm64-apple-macos13.4", arm64Out);
   compileArch("x86_64-apple-macos13.4", x64Out);
 
+  const bundlePath = appBundleArg ? resolve(appBundleArg) : null;
   let binaryOutPath;
-  if (appBundleArg) {
-    const bundlePath = resolve(appBundleArg);
+  if (bundlePath) {
     const defaultName = basename(bundlePath).replace(/\.app$/i, "") || "ComputerDriverHelper";
     const bundleName = readFlag(argv, "--bundle-name") || defaultName;
     const bundleId = readFlag(argv, "--bundle-id") || "com.example.computer-driver-helper";
@@ -107,19 +107,17 @@ try {
     const macosDir = join(contentsDir, "MacOS");
     mkdirSync(macosDir, { recursive: true });
     binaryOutPath = join(macosDir, bundleName);
-    execFileSync("lipo", ["-create", arm64Out, x64Out, "-output", binaryOutPath], { stdio: "inherit" });
-    chmodSync(binaryOutPath, 0o755);
     writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist({ bundleId, bundleName, bundleVersion }), "utf8");
-    const bytes = statSync(binaryOutPath).size;
-    console.log(`Built universal macOS helper app: ${bundlePath} (binary ${bytes} bytes)`);
   } else {
     binaryOutPath = outArg ? resolve(outArg) : resolve(packageRoot, "assets/macos/alook-computer-macos");
     mkdirSync(dirname(binaryOutPath), { recursive: true });
-    execFileSync("lipo", ["-create", arm64Out, x64Out, "-output", binaryOutPath], { stdio: "inherit" });
-    chmodSync(binaryOutPath, 0o755);
-    const bytes = statSync(binaryOutPath).size;
-    console.log(`Built universal macOS helper: ${binaryOutPath} (${bytes} bytes)`);
   }
+  execFileSync("lipo", ["-create", arm64Out, x64Out, "-output", binaryOutPath], { stdio: "inherit" });
+  chmodSync(binaryOutPath, 0o755);
+  const bytes = statSync(binaryOutPath).size;
+  console.log(bundlePath
+    ? `Built universal macOS helper app: ${bundlePath} (binary ${bytes} bytes)`
+    : `Built universal macOS helper: ${binaryOutPath} (${bytes} bytes)`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
