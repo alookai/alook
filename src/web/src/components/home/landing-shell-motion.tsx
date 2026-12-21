@@ -37,6 +37,7 @@ import { PairMachineSteps } from "@/components/community/machines/pair-machine-s
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { BotFormFields } from "@/components/community/bots/bot-form-fields"
 import { BotRuntimeFields } from "@/components/community/bots/bot-runtime-fields"
+import { COMMUNITY_USER_BAR_DESKTOP_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
@@ -53,8 +54,7 @@ import {
   SCENE_MAX_BEAT,
   galleryCameraTransform,
   sceneSnapshot,
-  type LandingScene,
-  type LandingRoom,
+  type LandingScene, type LandingRoom,
   type SceneSnapshot,
 } from "./landing-shell-motion-timeline"
 import styles from "./landing-shell-motion.module.css"
@@ -883,7 +883,7 @@ function PrototypeServerRail({
         folders={[]}
         activeServerId={activeServerId}
         view={serverView ? "server" : "dm"}
-        bottomInset={60}
+        bottomInset={COMMUNITY_USER_BAR_DESKTOP_HEIGHT}
         onHome={() => {}}
         onServer={() => {}}
         onServerNavigate={() => {}}

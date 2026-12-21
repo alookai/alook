@@ -8,7 +8,7 @@ import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { Avatar } from "@/components/community/community-avatar"
@@ -246,7 +246,7 @@ function RailShellSpecimen({
   const viewerId = viewerProfile?.id ?? "demo-viewer"
   const viewerName = viewerProfile?.name ?? "Gus"
   const viewerAvatar = viewerProfile?.avatar ?? "G"
-  const clearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
+  const clearancePx = resolveCommunityUserBarClearancePx(breakpoint)
   const servers = DEMO_SERVERS.map((server, index) => ({
     ...server,
     active: index === 0,

@@ -4,6 +4,8 @@ import { toast } from "sonner"
 import { act, fireEvent, mockElementGeometry, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { DesktopChatPane } from "./desktop-chat-pane"
+import tabBarCssRaw from "./desktop-tab-bar.module.css?raw"
+import styles from "./desktop-tab-bar.module.css"
 import { defaultPaneWidth, maxPaneWidth, mayRemoveDesktopPane, readPaneWidth, useDesktopPaneGuard, useDesktopPaneItem, useDesktopPaneToggle, useOpenDesktopPane, writePaneWidth } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import { useConversationActivity } from "@/contexts/view-activity"
@@ -290,7 +292,7 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     expect(readPaneWidth()).toBe(512)
   })
 
-  it("supports t3code left close stopPropagation, middle-click close, region landmark, and resize separator ARIA", () => {
+  it("supports right-side close stopPropagation, middle-click close, region landmark, and resize separator ARIA", () => {
     const parentPointerDown = vi.fn()
     mountPane({ onPointerDown: parentPointerDown })
     click("Open B")
@@ -308,6 +310,68 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     fireEvent.mouseDown(tabs[1]!, { button: 1 })
     fireEvent(tabs[1]!, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }))
     expect(screen.getAllByRole("tab")).toHaveLength(1)
+  })
+
+  it("renders resource icon on the left of the tab and close button on the right across single and multi-tab modes", () => {
+    const parentPointerDown = vi.fn()
+    mountPane({ onPointerDown: parentPointerDown })
+
+    // Single-tab mode: icon inside tab before title, close button after tab and always visible
+    const singleSlot = document.querySelector<HTMLElement>('[data-slot="desktop-pane-tab"]')!
+    const singleTab = singleSlot.querySelector<HTMLElement>('[role="tab"]')!
+    const singleIcon = singleTab.querySelector("svg")!
+    const singleTitle = singleTab.querySelector("span")!
+    const singleClose = screen.getByRole("button", { name: "Close Review" })
+    expect(singleIcon.compareDocumentPosition(singleTitle) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(singleTab.compareDocumentPosition(singleClose) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(singleClose.parentElement).toHaveClass(styles.tabCloseWrap)
+    expect(singleClose).not.toHaveClass(styles.tabCloseButton)
+    expect(singleClose.querySelectorAll("svg")).toHaveLength(1)
+
+    // Multi-tab mode: every tab preserves left icon and right hover/active close button
+    click("Doc 1")
+    click("Open B")
+    const slots = [...document.querySelectorAll<HTMLElement>('[data-slot="desktop-pane-tab"]')]
+    expect(slots).toHaveLength(3)
+    for (const tabSlot of slots) {
+      const tab = tabSlot.querySelector<HTMLElement>('[role="tab"]')!
+      const icon = tab.querySelector("svg")!
+      const title = tab.querySelector("span")!
+      const closeBtn = tabSlot.querySelector<HTMLButtonElement>('button[aria-label^="Close "]')!
+      expect(icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+      expect(tab.compareDocumentPosition(closeBtn) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+      expect(closeBtn.parentElement).toHaveClass(styles.tabCloseWrap)
+      expect(closeBtn).toHaveClass(styles.tabCloseButton)
+      expect(tabSlot).toHaveClass(styles.tabSlot, "group/tab")
+      expect(tabSlot.className).not.toMatch(/\b(?:max-w-52|shrink-0|bg-accent\/85|hover:bg-accent\/55)\b/)
+    }
+
+    // Hidden multi-tab close buttons disable pointer events until active, hovered, or focused
+    expect(tabBarCssRaw).toMatch(/\.tabCloseButton\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/)
+    expect(tabBarCssRaw).toMatch(
+      /\.tabSlot\[data-active="true"\]\s+\.tabCloseButton,\s*\.tabSlot:hover\s+\.tabCloseButton,\s*\.tabSlot:focus-within\s+\.tabCloseButton\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/,
+    )
+
+    // Keyboard navigation still cycles tabs cleanly
+    const [firstTab, secondTab, thirdTab] = screen.getAllByRole("tab")
+    expect(thirdTab).toHaveAttribute("aria-selected", "true")
+    fireEvent.keyDown(thirdTab!, { key: "ArrowLeft" })
+    expect(secondTab).toHaveAttribute("aria-selected", "true")
+    expect(secondTab).toHaveFocus()
+    fireEvent.keyDown(secondTab!, { key: "ArrowRight" })
+    expect(thirdTab).toHaveAttribute("aria-selected", "true")
+    expect(thirdTab).toHaveFocus()
+
+    // Clicking an inactive tab's right close button closes it without switching active tab or propagating pointerDown
+    parentPointerDown.mockClear()
+    const inactiveDocClose = screen.getByRole("button", { name: "Close Doc" })
+    fireEvent.pointerDown(inactiveDocClose)
+    expect(parentPointerDown).not.toHaveBeenCalled()
+    fireEvent.click(inactiveDocClose)
+    expect(screen.queryByRole("tab", { name: "Doc" })).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(2)
+    expect(screen.getByTestId("b")).toHaveTextContent(/^active$/)
+    expect(firstTab).toHaveAttribute("aria-selected", "false")
   })
 
   it("isolates ConversationActivity and DesktopSlotContext inside PaneItemHost, guards Home via guardSlotId, and respects enablePane=false", () => {

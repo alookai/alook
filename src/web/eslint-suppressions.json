@@ -214,11 +214,6 @@
       "count": 1
     }
   },
-  "src/components/community/shell/user-bar/user-bar.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 3
-    }
-  },
   "src/components/community/social/bot-audit-preview.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 5

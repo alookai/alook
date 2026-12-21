@@ -44,7 +44,7 @@
   --app-safe-height: calc(100dvh - var(--app-shell-top) - var(--app-safe-area-bottom));
   --app-overlay-safe-height: max(0px, calc(100dvh - var(--app-shell-top) - max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
   --app-popup-user-bar-covered: max(0px, calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
-  --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
+  --app-popup-user-bar-clearance: max(0px, calc(6.5rem - var(--app-popup-user-bar-covered)));
   --community-composer-inline-start: 0.75rem;
   --community-composer-inline-end: 0.75rem;
   --community-composer-top-radius: 1.5rem;

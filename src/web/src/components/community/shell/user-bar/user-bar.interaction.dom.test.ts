@@ -489,8 +489,8 @@ describe("UserBar Inbox switching", () => {
   )
 
   it.each([
-    { name: "standard mobile UserBar", native: false, ua: "iPhone", expectedHeight: "60px" },
-    { name: "compact native mobile UserBar", native: true, ua: "iPhone", expectedHeight: "52px" },
+    { name: "standard mobile UserBar", native: false, ua: "iPhone", expectedHeight: "68px" },
+    { name: "compact native mobile UserBar", native: true, ua: "iPhone", expectedHeight: "60px" },
   ] as const)("offsets the mobile extension drawer only by keyboard progress above $name", ({ native, ua, expectedHeight }) => {
     const bridge = Object.getOwnPropertyDescriptor(window, "__TAURI__")
     const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua)

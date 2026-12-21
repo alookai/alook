@@ -8,13 +8,17 @@ import {
   COMMUNITY_SEPARATOR_WIDTH,
   COMMUNITY_SURFACE_BORDER_WIDTH,
   COMMUNITY_USER_BAR_BASE_HEIGHT,
+  COMMUNITY_USER_BAR_DESKTOP_HEIGHT,
+  COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
   COMMUNITY_USER_BAR_DESKTOP_INSET,
   COMMUNITY_USER_BAR_HEIGHT_CSS,
+  COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
   desktopSidebarRestoreTarget,
   desktopUserBarInitialOverlayCssWidth,
   desktopUserBarOverlayCssWidth,
   desktopUserBarOverlayWidth,
   mobileInboxAvailableHeight,
+  resolveCommunityUserBarClearancePx,
 } from "./shell-frame-geometry"
 
 describe("desktop community shell geometry", () => {
@@ -65,20 +69,26 @@ describe("desktop community shell geometry", () => {
 })
 
 describe("mobile Inbox shell geometry", () => {
-  it("uses the same 60px visual-plus-margin footprint as the mobile Composer", () => {
-    expect(COMMUNITY_USER_BAR_BASE_HEIGHT).toBe(60)
-    expect(COMMUNITY_USER_BAR_HEIGHT_CSS).toBe("60px")
+  it("uses 68px mobile web clearance, 60px native mobile clearance, and 60px desktop Composer-matched clearance", () => {
+    expect(COMMUNITY_USER_BAR_BASE_HEIGHT).toBe(68)
+    expect(COMMUNITY_USER_BAR_HEIGHT_CSS).toBe("68px")
+    expect(COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS).toBe("60px")
+    expect(COMMUNITY_USER_BAR_DESKTOP_HEIGHT).toBe(60)
+    expect(COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS).toBe("60px")
+    expect(resolveCommunityUserBarClearancePx("desktop")).toBe(60)
+    expect(resolveCommunityUserBarClearancePx("mobile")).toBe(68)
+    expect(resolveCommunityUserBarClearancePx("unknown")).toBe(68)
   })
 
   it("defaults both safe areas to zero", () => {
-    expect(mobileInboxAvailableHeight(568)).toBe(508)
+    expect(mobileInboxAvailableHeight(568)).toBe(500)
   })
 
   it.each([
-    [568, 0, 0, 508],
-    [844, 0, 0, 784],
-    [844, 20, 34, 730],
-    [320, 30, 12, 218],
+    [568, 0, 0, 500],
+    [844, 0, 0, 776],
+    [844, 20, 34, 722],
+    [320, 30, 12, 210],
     [80, 30, 34, 0],
   ])(
     "caps a %ipx viewport below its %ipx top and %ipx bottom safe areas",

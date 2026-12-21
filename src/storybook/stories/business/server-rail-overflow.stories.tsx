@@ -7,7 +7,7 @@ import { CommunityShellLayout } from "@/components/community/shell/community-she
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { COMMUNITY_USER_BAR_DESKTOP_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DEMO_CHANNELS, DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
@@ -79,7 +79,7 @@ function ServerRailOverflowPreview({
   const viewerId = viewerProfile?.id ?? "demo-viewer"
   const viewerName = viewerProfile?.name ?? "Maya"
   const viewerAvatar = viewerProfile?.avatar ?? "M"
-  const clearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
+  const clearancePx = COMMUNITY_USER_BAR_DESKTOP_HEIGHT
 
   const servers = (variant === "folder" ? FOLDER_DEMO_SERVERS : OVERFLOW_SERVERS).map((server) => ({
     ...server,

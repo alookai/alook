@@ -60,7 +60,7 @@ export function ProfileAvatar({
         />
       ) : resolved.kind === "beam" ? (
         <span className="flex size-full overflow-hidden rounded-full">
-          <GeneratedAvatar seed={resolved.seed} size={size} className="size-full rounded-full" />
+          <GeneratedAvatar seed={resolved.seed} size="100%" className="size-full rounded-full" />
         </span>
       ) : (
         <AvatarFallback className="font-medium" style={{ fontSize: size * 0.4 }}>

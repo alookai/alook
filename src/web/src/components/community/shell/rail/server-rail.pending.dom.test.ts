@@ -398,17 +398,34 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(scroll.querySelectorAll("[data-sortable-server]")).toHaveLength(servers.length)
   })
 
-  it("propagates bottomInset to the Add slot custom property", () => {
-    const { container } = render(createElement(ServerRail, {
+  it("propagates bottomInset to Add and Footer slots and omits inline override when undefined", () => {
+    const explicit = render(createElement(ServerRail, {
       servers,
       folders: [],
       view: "server",
       bottomInset: 24,
+      footer: createElement("div", { "data-testid": "rail-footer-child" }, "footer"),
       onHome: vi.fn(),
     }))
-    const add = container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
-    expect(add).not.toBeNull()
-    expect(add?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("24px")
+    const explicitAdd = explicit.container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
+    const explicitFooter = explicit.container.querySelector<HTMLElement>('[data-slot="community-server-rail-footer"]')
+    expect(explicitAdd?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("24px")
+    expect(explicitFooter?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("24px")
+    expect(explicitFooter?.style.paddingBottom).toBe("calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)")
+    explicit.unmount()
+
+    const inherited = render(createElement(ServerRail, {
+      servers,
+      folders: [],
+      view: "server",
+      footer: createElement("div", { "data-testid": "rail-footer-child" }, "footer"),
+      onHome: vi.fn(),
+    }))
+    const inheritedAdd = inherited.container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
+    const inheritedFooter = inherited.container.querySelector<HTMLElement>('[data-slot="community-server-rail-footer"]')
+    expect(inheritedAdd?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("")
+    expect(inheritedFooter?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("")
+    expect(inheritedFooter?.style.paddingBottom).toBe("calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)")
   })
 
   it("omits Add for unresolved empty data and keeps it for nonempty revalidation", async () => {

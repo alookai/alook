@@ -1,4 +1,12 @@
+.railHost {
+  --community-rail-bottom-inset: 68px;
+}
+
 @media (min-width: 640px) {
+  .railHost {
+    --community-rail-bottom-inset: 60px;
+  }
+
   :global(html:not([data-community-shell-layout]))
     .shellBody[data-community-sidebar-locked="true"]:not([data-community-sidebar-resizing="true"])
     > [data-slot="community-app-surface"]

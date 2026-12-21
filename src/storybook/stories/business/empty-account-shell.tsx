@@ -10,7 +10,7 @@ import { ServerRail } from "../../../web/src/components/community/shell/rail/ser
 import { DmSidebar } from "../../../web/src/components/community/channels/dm/dm-sidebar"
 import { UserBar } from "../../../web/src/components/community/shell/user-bar/user-bar"
 import { InboxDockTrigger } from "../../../web/src/components/community/shell/inbox/inbox-dock-trigger"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "../../../web/src/components/community/shell/shell-frame-geometry"
+import { resolveCommunityUserBarClearancePx } from "../../../web/src/components/community/shell/shell-frame-geometry"
 import { MachineList } from "../../../web/src/components/community/machines/machine-list"
 import { AppSurface } from "../../../web/src/components/ui/app-surface"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
@@ -102,7 +102,7 @@ export function EmptyAccountOnboardingShell({
   mainExtra?: ReactNode
   overlays?: ReactNode
 }) {
-  const clearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
+  const clearancePx = resolveCommunityUserBarClearancePx(breakpoint)
   const shellThemeScope = useMemo(
     () =>
       createThemeScope({
