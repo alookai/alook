@@ -5,12 +5,12 @@ import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
-import { getDb, getPrimaryDb } from "../../services/db"
+import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
-import { requireServerAdmin, requireServerMember } from "../../services/permissions"
+import { requireServerMember } from "../../services/permissions"
 import {
   completeServerSetupApproval,
   ensureBotServerMember,
@@ -24,6 +24,8 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotOrWorkThreadActor,
+  resolveServerAdminPrimary,
+  resolveServerMemberRead,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
@@ -161,17 +163,12 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
 
 export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
   .get("/:id/my-preferences", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
-
-    const auth = await requireServerMember(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const member = auth.value
+    const [ctx, err] = await resolveServerMemberRead(c)
+    if (err) return err
+    const { serverId, userId, db, member } = ctx
 
     const memberOwnedBotIds = await withD1Retry(
-      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, authUser.userId),
+      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, userId),
       { route: "community/servers/my-preferences:owned-bots" },
     )
 
@@ -296,20 +293,16 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     requireHumanAuth(),
     validateJson(CommunityServerOnboardRequestSchema),
     async (c) => {
-      const serverId = c.req.param("id")
-      if (!serverId) return c.json({ error: "server id is required" }, 400)
-      const authUser = c.get("humanAuth")!
+      const [ctx, err] = await resolveServerAdminPrimary(c, { missingError: "server id is required" })
+      if (err) return err
+      const { serverId, userId: ownerUserId, db } = ctx
       const body = c.req.valid("json")
-
-      const db = getPrimaryDb(c.env.DB)
-      const auth = await requireServerAdmin(db, serverId, authUser.userId)
-      if (!auth.ok) return c.json({ error: auth.error }, auth.status)
       const server = await queries.communityServer.getServer(db, serverId)
       if (!server) return c.json({ error: "server not found" }, 404)
 
       const bots = []
       for (const requestedBot of body.bots) {
-        const bot = await queries.communityBot.getBotOwnedBy(db, requestedBot.id, authUser.userId)
+        const bot = await queries.communityBot.getBotOwnedBy(db, requestedBot.id, ownerUserId)
         if (!bot) return c.json({ error: "bot not found" }, 404)
         const wakeContext = await queries.communityBot.getBotWakeContext(db, requestedBot.id)
         if (wakeContext.state !== "ready") return c.json({ error: wakeContext.state }, 409)
@@ -414,7 +407,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
 
       if (!gettingReady.deduped) await gettingReady.broadcast?.()
 
-      const readerIds = [...new Set([authUser.userId, ...eventBots.map(({ bot }) => bot.id)])]
+      const readerIds = [...new Set([ownerUserId, ...eventBots.map(({ bot }) => bot.id)])]
       const readStates = await Promise.all(
         readerIds.map(async (userId) => ({
           userId,
@@ -426,9 +419,9 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         })),
       )
 
-      const ownerReadState = readStates.find(({ userId }) => userId === authUser.userId)?.result
+      const ownerReadState = readStates.find(({ userId }) => userId === ownerUserId)?.result
       if (ownerReadState?.changed) {
-        await broadcastToUserSafe(fanoutDeps, authUser.userId, {
+        await broadcastToUserSafe(fanoutDeps, ownerUserId, {
           type: WS_EVENTS.READ_STATE_ADVANCED,
           revision: ownerReadState.revision,
           inboxChanged: true,

@@ -1,12 +1,11 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityMessage,
   communityMessageTag,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatchDynamic } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds } from "../../batch";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
@@ -15,7 +14,6 @@ import {
   buildMessagesByIdsInChannelsQuery,
   mapParsedMessages,
   type BatchedMessageRow,
-  type RawBatchedMessageRow,
 } from "./batch-reads";
 import { messageProjection, parseEmbeds } from "./message";
 import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
@@ -90,31 +88,27 @@ export async function batchReadForumEntryCore(
   pinnedRows: PinnedThreadInParentRow[];
   initialRows: BatchedForumThreadRow[];
 }> {
-  const statements: BatchItem<"sqlite">[] = [];
-  let revIdx = -1;
-  let readStateIdx = -1;
-  let pinnedIdx = -1;
-
-  if (input.includeReadState && input.viewerId) {
-    revIdx = statements.length;
-    statements.push(accountReadStateRevisionBuilder(db, input.viewerId));
-
-    readStateIdx = statements.length;
-    statements.push(channelReadStateBuilder(db, input.viewerId, input.parentChannelId));
-  }
-
-  const shouldReadPins = Boolean(input.viewerId && input.tag !== FORUM_ARCHIVE_TAG);
-  if (shouldReadPins) {
-    pinnedIdx = statements.length;
-    statements.push(
+  const plan = createBatchPlan();
+  const readStateRequested = Boolean(input.includeReadState && input.viewerId);
+  const revSlot = plan.addIf(
+    readStateRequested,
+    () => accountReadStateRevisionBuilder(db, input.viewerId!),
+    [],
+  );
+  const readStateSlot = plan.addIf(
+    readStateRequested,
+    () => channelReadStateBuilder(db, input.viewerId!, input.parentChannelId),
+    [],
+  );
+  const pinnedSlot = plan.addIf(
+    Boolean(input.viewerId && input.tag !== FORUM_ARCHIVE_TAG),
+    () =>
       buildPinnedThreadsInParentQuery(db, input.viewerId!, input.parentChannelId, {
         tag: input.tag ?? null,
       }),
-    );
-  }
-
-  const threadsIdx = statements.length;
-  statements.push(
+    [],
+  );
+  const threadsSlot = plan.add(
     listForumThreadsByCreatedAt(db, {
       parentChannelId: input.parentChannelId,
       ...(input.tag ? { tag: input.tag } : {}),
@@ -123,19 +117,13 @@ export async function batchReadForumEntryCore(
     }),
   );
 
-  const results = await runBatchDynamic(db, statements);
-  const revision = revIdx >= 0
-    ? ((results[revIdx] as Array<{ revision: number }>)[0]?.revision ?? 0)
-    : 0;
-  const readState = readStateIdx >= 0
-    ? ((results[readStateIdx] as AccountReadState[])[0] ?? null)
-    : null;
-  const pinnedRows = pinnedIdx >= 0
-    ? sortPinnedThreadsInParent([...(results[pinnedIdx] as PinnedThreadInParentRow[])])
-    : [];
-  const initialRows = results[threadsIdx] as BatchedForumThreadRow[];
-
-  return { revision, readState, pinnedRows, initialRows };
+  const res = await plan.execute(db);
+  return {
+    revision: res.get(revSlot)[0]?.revision ?? 0,
+    readState: res.get(readStateSlot)[0] ?? null,
+    pinnedRows: sortPinnedThreadsInParent([...res.get(pinnedSlot)]),
+    initialRows: res.get(threadsSlot),
+  };
 }
 
 /**
@@ -161,39 +149,31 @@ export async function batchReadForumThreadIncludes(
   tags: Array<{ messageId: string; tag: string }>;
   participants: BatchedForumParticipantRow[];
 }> {
-  const uniqueParentMessageIds = [...new Set(input.parentMessageIds.filter((id) => id.length > 0))];
-  const uniqueThreadIds = [...new Set(input.threadIds.filter((id) => id.length > 0))];
+  const uniqueParentMessageIds = dedupNonEmptyIds(input.parentMessageIds);
+  const uniqueThreadIds = dedupNonEmptyIds(input.threadIds);
   const limitPerChannel = input.participantsLimitPerChannel ?? 5;
 
-  const statements: BatchItem<"sqlite">[] = [];
-  let parentMsgIdx = -1;
-  let firstMsgIdx = -1;
-  let tagsIdx = -1;
-  let participantStartIdx = -1;
-  let participantChunkCount = 0;
-
-  if (input.includeParentMessages && uniqueParentMessageIds.length > 0) {
-    parentMsgIdx = statements.length;
-    statements.push(
-      buildMessagesByIdsInChannelsQuery(db, uniqueParentMessageIds, [input.parentChannelId]),
-    );
-  }
-
-  if (input.includeFirstMessages && uniqueThreadIds.length > 0) {
-    firstMsgIdx = statements.length;
-    const encodedChannelIds = JSON.stringify(uniqueThreadIds);
-    const targetChannelId = sql<string>`CAST(first_target.value AS TEXT)`;
-    const first = db
-      .select({
-        channelId: targetChannelId.as("first_channel_id"),
-        seq: sql<number | null>`(SELECT MIN(first_m.seq) FROM ${communityMessage} AS first_m WHERE first_m.channel_id = ${targetChannelId} AND first_m.deleted_at IS NULL)`.as(
-          "first_seq",
-        ),
-      })
-      .from(sql`json_each(${encodedChannelIds}) AS first_target`)
-      .as("first_messages");
-    statements.push(
-      db
+  const plan = createBatchPlan();
+  const parentMsgSlot = plan.addIf(
+    input.includeParentMessages && uniqueParentMessageIds.length > 0,
+    () => buildMessagesByIdsInChannelsQuery(db, uniqueParentMessageIds, [input.parentChannelId]),
+    [],
+  );
+  const firstMsgSlot = plan.addIf(
+    input.includeFirstMessages && uniqueThreadIds.length > 0,
+    () => {
+      const encodedChannelIds = JSON.stringify(uniqueThreadIds);
+      const targetChannelId = sql<string>`CAST(first_target.value AS TEXT)`;
+      const first = db
+        .select({
+          channelId: targetChannelId.as("first_channel_id"),
+          seq: sql<number | null>`(SELECT MIN(first_m.seq) FROM ${communityMessage} AS first_m WHERE first_m.channel_id = ${targetChannelId} AND first_m.deleted_at IS NULL)`.as(
+            "first_seq",
+          ),
+        })
+        .from(sql`json_each(${encodedChannelIds}) AS first_target`)
+        .as("first_messages");
+      return db
         .select({
           ...messageProjection,
           seq: communityMessage.seq,
@@ -207,13 +187,13 @@ export async function batchReadForumThreadIncludes(
             eq(communityMessage.seq, first.seq),
           ),
         )
-        .innerJoin(user, eq(user.id, communityMessage.authorId)),
-    );
-  }
-
-  if (input.includeTags && uniqueParentMessageIds.length > 0) {
-    tagsIdx = statements.length;
-    statements.push(
+        .innerJoin(user, eq(user.id, communityMessage.authorId));
+    },
+    [],
+  );
+  const tagsSlot = plan.addIf(
+    input.includeTags && uniqueParentMessageIds.length > 0,
+    () =>
       db
         .select({
           messageId: communityMessageTag.messageId,
@@ -221,54 +201,28 @@ export async function batchReadForumThreadIncludes(
         })
         .from(communityMessageTag)
         .where(inArray(communityMessageTag.messageId, jsonTextSet(db, uniqueParentMessageIds))),
-    );
-  }
-
-  if (input.includeParticipants && uniqueThreadIds.length > 0) {
-    const channelIdChunks = chunk(uniqueThreadIds, D1_MAX_IN_PARAMS);
-    participantStartIdx = statements.length;
-    participantChunkCount = channelIdChunks.length;
-    for (const ids of channelIdChunks) {
-      statements.push(buildRankedThreadParticipantsQuery(db, ids, limitPerChannel));
-    }
-  }
-
-  if (statements.length === 0) {
-    return {
-      parentMessages: [],
-      firstMessages: [],
-      tags: [],
-      participants: [],
-    };
-  }
-
-  const results = await runBatchDynamic(db, statements);
-
-  type RawFirstMessageRow = Omit<BatchedForumFirstMessageRow, "embeds"> & { embeds: string | null };
-  const parentMessages = parentMsgIdx >= 0
-    ? mapParsedMessages(results[parentMsgIdx] as RawBatchedMessageRow[])
-    : [];
-  const firstMessages = firstMsgIdx >= 0
-    ? (results[firstMsgIdx] as RawFirstMessageRow[]).map(parseEmbeds)
-    : [];
-  const tags = tagsIdx >= 0
-    ? (results[tagsIdx] as Array<{ messageId: string; tag: string }>)
-    : [];
-  const participants = participantStartIdx >= 0
-    ? (
-        results.slice(
-          participantStartIdx,
-          participantStartIdx + participantChunkCount,
-        ) as BatchedForumParticipantRow[][]
-      )
-        .flat()
-        .sort(
-          (a, b) =>
-            compareAsciiSqliteBinary(a.channelId, b.channelId)
-            || compareAsciiSqliteBinary(a.addedAt, b.addedAt)
-            || compareAsciiSqliteBinary(a.userId, b.userId),
+    [],
+  );
+  const participantsSlot = plan.addChunks(
+    input.includeParticipants && uniqueThreadIds.length > 0
+      ? chunk(uniqueThreadIds, D1_MAX_IN_PARAMS).map((ids) =>
+          buildRankedThreadParticipantsQuery(db, ids, limitPerChannel),
         )
-    : [];
+      : [],
+  );
 
-  return { parentMessages, firstMessages, tags, participants };
+  const res = await plan.execute(db);
+  return {
+    parentMessages: mapParsedMessages(res.get(parentMsgSlot)),
+    firstMessages: res.get(firstMsgSlot).map(parseEmbeds),
+    tags: res.get(tagsSlot),
+    participants: res
+      .get(participantsSlot)
+      .sort(
+        (a, b) =>
+          compareAsciiSqliteBinary(a.channelId, b.channelId)
+          || compareAsciiSqliteBinary(a.addedAt, b.addedAt)
+          || compareAsciiSqliteBinary(a.userId, b.userId),
+      ),
+  };
 }

@@ -1,7 +1,5 @@
-import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
+import { and, asc, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import {
-  communityChannel,
   communityChannelPin,
   communityMessage,
   communityMessageAttachment,
@@ -9,39 +7,30 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch, runBatchDynamic } from "../../batch";
-import { jsonTextSet } from "../json-set";
+import { createBatchPlan, runBatch } from "../../batch";
 import type { CommunityMessagePosition } from "../../../community/resources";
-import { CHANNEL_COLUMNS, type listChildChannelsByParentMessageIds } from "./channel";
+import type { listChildChannelsByParentMessageIds } from "./channel";
 import {
-  appendBaseMessageEnrichmentQueries,
+  addChannelEnrichmentSlots,
+  addReactionSummarySlots,
   buildMessageAttachmentsQuery,
   buildMessagesByIdsInChannelsQuery,
-  decodeChannelEnrichmentResults,
   mapParsedMessages,
   type BatchedAttachmentRow,
   type BatchedMessageRow,
-  type RawBatchedMessageRow,
 } from "./batch-reads";
 import {
   listedMessageProjection,
   parseEmbeds,
   type ListedMessageRow,
 } from "./message";
-import {
-  buildSummarizeReactionQueries,
-  foldSummarizedReactions,
-  type ReactionAggRow,
-  type ReactionSampleRow,
-  type SummarizedReaction,
-} from "./reaction";
+import type { SummarizedReaction } from "./reaction";
 import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
 import { type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
   parseResourceProfileRows,
   resolveAndParseResourceProfiles,
-  type JoinedResourceProfileRow,
 } from "./user-profile";
 import {
   isOwnerUnreadCandidateMessage,
@@ -116,168 +105,111 @@ export async function batchReadEntryCore(
   threadPinnedAt?: string | null;
   peerProfile?: ReturnType<typeof parseResourceProfileRows>[number] | null;
 }> {
-  const statements: BatchItem<"sqlite">[] = [];
+  const plan = createBatchPlan();
+  const revSlot = plan.add(accountReadStateRevisionBuilder(db, input.viewerId));
+  const readStateSlot = plan.add(channelReadStateBuilder(db, input.viewerId, input.channelId));
 
-  const revIdx = statements.length;
-  statements.push(accountReadStateRevisionBuilder(db, input.viewerId));
-
-  const readStateIdx = statements.length;
-  statements.push(channelReadStateBuilder(db, input.viewerId, input.channelId));
-
-  let tailIdx = -1;
-  let anchorIdx = -1;
-  if (input.mode.kind === "tail") {
-    tailIdx = statements.length;
+  const tailSlot = plan.addIf(input.mode.kind === "tail", () => {
+    const mode = input.mode as Extract<EntryCoreMode, { kind: "tail" }>;
     const base = db
       .select(listedMessageProjection)
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id));
-    statements.push(
-      (input.mode.tag
-        ? base.innerJoin(
-            communityMessageTag,
-            and(
-              eq(communityMessageTag.messageId, communityMessage.id),
-              eq(communityMessageTag.tag, input.mode.tag),
-            ),
-          )
-        : base)
-        .where(eq(communityMessage.channelId, input.channelId))
-        .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-        .limit(input.mode.limit),
-    );
-  } else if (input.mode.kind === "anchor_id") {
-    anchorIdx = statements.length;
-    statements.push(
-      db
-        .select({
-          id: communityMessage.id,
-          createdAt: communityMessage.createdAt,
-        })
-        .from(communityMessage)
-        .where(
+    return (mode.tag
+      ? base.innerJoin(
+          communityMessageTag,
           and(
-            eq(communityMessage.id, input.mode.anchorId),
-            eq(communityMessage.channelId, input.channelId),
+            eq(communityMessageTag.messageId, communityMessage.id),
+            eq(communityMessageTag.tag, mode.tag),
           ),
         )
-        .limit(1),
-    );
-  } else if (input.mode.kind === "anchor_seq") {
-    anchorIdx = statements.length;
-    statements.push(
-      db
-        .select({
-          id: communityMessage.id,
-          createdAt: communityMessage.createdAt,
-        })
-        .from(communityMessage)
-        .where(
-          and(
-            eq(communityMessage.channelId, input.channelId),
-            eq(communityMessage.seq, input.mode.anchorSeq),
-          ),
-        )
-        .limit(1),
-    );
-  }
+      : base)
+      .where(eq(communityMessage.channelId, input.channelId))
+      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+      .limit(mode.limit);
+  });
 
-  let openerMsgIdx = -1;
-  let openerAttIdx = -1;
-  let openerAggIdx = -1;
-  let openerSampleIdx = -1;
-  let openerBoundedSample = 10;
+  const anchorSlot = plan.addIf(
+    input.mode.kind === "anchor_id" || input.mode.kind === "anchor_seq",
+    () =>
+      db
+        .select({
+          id: communityMessage.id,
+          createdAt: communityMessage.createdAt,
+        })
+        .from(communityMessage)
+        .where(
+          input.mode.kind === "anchor_id"
+            ? and(
+                eq(communityMessage.id, input.mode.anchorId),
+                eq(communityMessage.channelId, input.channelId),
+              )
+            : and(
+                eq(communityMessage.channelId, input.channelId),
+                eq(communityMessage.seq, (input.mode as Extract<EntryCoreMode, { kind: "anchor_seq" }>).anchorSeq),
+              ),
+        )
+        .limit(1),
+  );
+
   const openerMediaId = input.opener?.parentMessageId ?? input.archivedOpenerId;
-
-  if (input.opener) {
-    openerMsgIdx = statements.length;
-    statements.push(
-      buildMessagesByIdsInChannelsQuery(
-        db,
-        [input.opener.parentMessageId],
-        [input.opener.parentChannelId],
-      ),
-    );
-  }
-  if (openerMediaId) {
-    openerAttIdx = statements.length;
-    statements.push(buildMessageAttachmentsQuery(db, [openerMediaId]));
-    const rx = buildSummarizeReactionQueries(db, [openerMediaId], input.viewerId);
-    openerBoundedSample = rx.boundedSample;
-    openerAggIdx = statements.length;
-    statements.push(rx.aggQuery);
-    openerSampleIdx = statements.length;
-    statements.push(rx.sampleQuery);
-  }
-
-  let pinIdx = -1;
-  if (input.includeThreadPin) {
-    pinIdx = statements.length;
-    statements.push(
-      db
-        .select({ pinnedAt: communityChannelPin.pinnedAt })
-        .from(communityChannelPin)
-        .where(
-          and(
-            eq(communityChannelPin.userId, input.viewerId),
-            eq(communityChannelPin.channelId, input.channelId),
-          ),
-        )
-        .limit(1),
-    );
-  }
-
-  let peerIdx = -1;
-  if (input.peerUserId) {
-    peerIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, [input.peerUserId]));
-  }
-
-  const results = await runBatchDynamic(db, statements);
-
-  const revision = (results[revIdx] as Array<{ revision: number }>)[0]?.revision ?? 0;
-  const readState = (results[readStateIdx] as AccountReadState[])[0] ?? null;
-
-  type RawListedRow = Omit<ListedMessageRow, "embeds"> & { embeds: string | null };
-  const tailRows = tailIdx >= 0
-    ? (results[tailIdx] as RawListedRow[]).map(parseEmbeds)
-    : undefined;
-  const anchorRow = anchorIdx >= 0
-    ? ((results[anchorIdx] as EntryAnchorPointer[])[0] ?? null)
-    : undefined;
-  const openerRow = openerMsgIdx >= 0
-    ? (mapParsedMessages(results[openerMsgIdx] as RawBatchedMessageRow[])[0] ?? null)
-    : undefined;
-  const openerAttachments = openerAttIdx >= 0
-    ? (results[openerAttIdx] as BatchedAttachmentRow[])
-    : [];
-  const openerReactionsByMessage = openerAggIdx >= 0 && openerSampleIdx >= 0
-    ? foldSummarizedReactions(
-        results[openerAggIdx] as ReactionAggRow[],
-        results[openerSampleIdx] as ReactionSampleRow[],
-        input.viewerId,
-        openerBoundedSample,
+  const openerMsgSlot = plan.addIf(Boolean(input.opener), () =>
+    buildMessagesByIdsInChannelsQuery(
+      db,
+      [input.opener!.parentMessageId],
+      [input.opener!.parentChannelId],
+    ),
+  );
+  const openerAttSlot = plan.addIf(
+    Boolean(openerMediaId),
+    () => buildMessageAttachmentsQuery(db, [openerMediaId!]),
+    [],
+  );
+  const openerReactionSlots = addReactionSummarySlots(
+    plan,
+    db,
+    openerMediaId ? [openerMediaId] : [],
+    input.viewerId,
+  );
+  const pinSlot = plan.addIf(Boolean(input.includeThreadPin), () =>
+    db
+      .select({ pinnedAt: communityChannelPin.pinnedAt })
+      .from(communityChannelPin)
+      .where(
+        and(
+          eq(communityChannelPin.userId, input.viewerId),
+          eq(communityChannelPin.channelId, input.channelId),
+        ),
       )
-    : {};
-  const threadPinnedAt = pinIdx >= 0
-    ? ((results[pinIdx] as Array<{ pinnedAt: string }>)[0]?.pinnedAt ?? null)
-    : undefined;
-  const peerProfile = peerIdx >= 0
-    ? ((await resolveAndParseResourceProfiles(db, results[peerIdx] as JoinedResourceProfileRow[], {
+      .limit(1),
+  );
+  const peerSlot = plan.addIf(Boolean(input.peerUserId), () =>
+    buildResourceProfilesQuery(db, [input.peerUserId!]),
+  );
+
+  const res = await plan.execute(db);
+  const rawTail = res.get(tailSlot);
+  const rawAnchor = res.get(anchorSlot);
+  const rawOpener = res.get(openerMsgSlot);
+  const rawPin = res.get(pinSlot);
+  const rawPeer = res.get(peerSlot);
+
+  const peerProfile = rawPeer !== undefined
+    ? ((await resolveAndParseResourceProfiles(db, rawPeer, {
         kind: "dm",
         viewerId: input.viewerId,
       }))[0] ?? null)
     : undefined;
 
   return {
-    revision,
-    readState,
-    ...(tailRows !== undefined ? { tailRows } : {}),
-    ...(anchorRow !== undefined ? { anchorRow } : {}),
-    ...(openerRow !== undefined ? { openerRow } : {}),
-    openerAttachments,
-    openerReactionsByMessage,
-    ...(threadPinnedAt !== undefined ? { threadPinnedAt } : {}),
+    revision: res.get(revSlot)[0]?.revision ?? 0,
+    readState: res.get(readStateSlot)[0] ?? null,
+    ...(rawTail !== undefined ? { tailRows: rawTail.map(parseEmbeds) } : {}),
+    ...(rawAnchor !== undefined ? { anchorRow: rawAnchor[0] ?? null } : {}),
+    ...(rawOpener !== undefined ? { openerRow: mapParsedMessages(rawOpener)[0] ?? null } : {}),
+    openerAttachments: res.get(openerAttSlot),
+    openerReactionsByMessage: openerReactionSlots.read(res),
+    ...(rawPin !== undefined ? { threadPinnedAt: rawPin[0]?.pinnedAt ?? null } : {}),
     ...(peerProfile !== undefined ? { peerProfile } : {}),
   };
 }
@@ -314,132 +246,68 @@ export async function batchEnrichEntryMessages(
   openerReplyRows: BatchedMessageRow[];
   newBoundaryTarget: CommunityMessagePosition | null;
 }> {
-  const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
-  const uniqueReplyIds = [...new Set(input.replyToIds.filter((id) => id.length > 0))];
-  const uniqueProfileIds = [...new Set(input.initialProfileIds.filter((id) => id.length > 0))];
-
-  const statements: BatchItem<"sqlite">[] = [];
-  const basePlan = appendBaseMessageEnrichmentQueries(db, statements, {
-    viewerId: input.viewerId,
-    uniqueMessageIds,
-    uniqueReplyIds,
-    replyChannelIds: [input.channelId],
-  });
-
-  let childIdx = -1;
-  let profileIdx = -1;
-  let openerReplyIdx = -1;
-  let newTargetIdx = -1;
-
-  if (input.includeChildChannels && uniqueMessageIds.length > 0) {
-    childIdx = statements.length;
-    statements.push(
-      db
-        .select(CHANNEL_COLUMNS)
-        .from(communityChannel)
-        .where(
-          and(
-            eq(communityChannel.parentChannelId, input.channelId),
-            input.childChannelType === null ? undefined : eq(communityChannel.type, input.childChannelType),
-            inArray(communityChannel.parentMessageId, jsonTextSet(db, uniqueMessageIds)),
-          ),
-        )
-        .orderBy(...(input.childChannelType === null ? [desc(communityChannel.lastMessageAt)] : [])),
-    );
-  }
-
-  const latestSeqIdx = statements.length;
-  statements.push(
-    db
-      .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})`.as("max_seq") })
-      .from(communityMessage)
-      .where(eq(communityMessage.channelId, input.channelId)),
-  );
-
-  if (uniqueProfileIds.length > 0) {
-    profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
-  }
-
-  if (input.openerReplyTo) {
-    openerReplyIdx = statements.length;
-    statements.push(
+  const plan = createBatchPlan();
+  const baseSlots = addChannelEnrichmentSlots(plan, db, input);
+  const openerReplySlot = plan.addIf(
+    Boolean(input.openerReplyTo),
+    () =>
       buildMessagesByIdsInChannelsQuery(
         db,
-        [input.openerReplyTo.replyToId],
-        [input.openerReplyTo.parentChannelId],
+        [input.openerReplyTo!.replyToId],
+        [input.openerReplyTo!.parentChannelId],
       ),
-    );
-  }
-
-  if (input.newBoundary) {
-    newTargetIdx = statements.length;
+    [],
+  );
+  const newTargetSlot = plan.addIf(Boolean(input.newBoundary), () => {
     const msgPosCols = {
       id: communityMessage.id,
       channelId: communityMessage.channelId,
       seq: communityMessage.seq,
       authorId: communityMessage.authorId,
     };
-    if (input.newBoundary.isWorkThread) {
-      statements.push(
-        db
-          .select(msgPosCols)
-          .from(communityMessage)
-          .leftJoin(
-            communityMessageAttachment,
-            and(
-              eq(communityMessageAttachment.messageId, communityMessage.id),
-              eq(communityMessageAttachment.position, 0),
-            ),
-          )
-          .where(
-            and(
-              eq(communityMessage.channelId, input.channelId),
-              gt(communityMessage.seq, input.newBoundary.afterSeq),
-              isOwnerUnreadCandidateMessage(input.viewerId),
-              isVisibleWorkThreadMessage(),
-            ),
-          )
-          .orderBy(asc(communityMessage.seq))
-          .limit(1),
-      );
-    } else {
-      statements.push(
-        db
-          .select(msgPosCols)
-          .from(communityMessage)
-          .where(
-            and(
-              eq(communityMessage.channelId, input.channelId),
-              isNull(communityMessage.deletedAt),
-              sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-              ne(communityMessage.authorId, input.viewerId),
-              gt(communityMessage.seq, input.newBoundary.afterSeq),
-            ),
-          )
-          .orderBy(asc(communityMessage.seq))
-          .limit(1),
-      );
+    if (input.newBoundary!.isWorkThread) {
+      return db
+        .select(msgPosCols)
+        .from(communityMessage)
+        .leftJoin(
+          communityMessageAttachment,
+          and(
+            eq(communityMessageAttachment.messageId, communityMessage.id),
+            eq(communityMessageAttachment.position, 0),
+          ),
+        )
+        .where(
+          and(
+            eq(communityMessage.channelId, input.channelId),
+            gt(communityMessage.seq, input.newBoundary!.afterSeq),
+            isOwnerUnreadCandidateMessage(input.viewerId),
+            isVisibleWorkThreadMessage(),
+          ),
+        )
+        .orderBy(asc(communityMessage.seq))
+        .limit(1);
     }
-  }
+    return db
+      .select(msgPosCols)
+      .from(communityMessage)
+      .where(
+        and(
+          eq(communityMessage.channelId, input.channelId),
+          isNull(communityMessage.deletedAt),
+          sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+          ne(communityMessage.authorId, input.viewerId),
+          gt(communityMessage.seq, input.newBoundary!.afterSeq),
+        ),
+      )
+      .orderBy(asc(communityMessage.seq))
+      .limit(1);
+  });
 
-  const results = await runBatchDynamic(db, statements);
-  const base = await decodeChannelEnrichmentResults(
-    db,
-    results,
-    { ...basePlan, childIdx, latestSeqIdx, profileIdx },
-    input,
-  );
-  const openerReplyRows = openerReplyIdx >= 0
-    ? mapParsedMessages(results[openerReplyIdx] as RawBatchedMessageRow[])
-    : [];
-  const newBoundaryTarget = newTargetIdx >= 0
-    ? ((results[newTargetIdx] as CommunityMessagePosition[])[0] ?? null)
-    : null;
-
+  const res = await plan.execute(db);
+  const base = await baseSlots.read(res);
   return {
     ...base,
-    openerReplyRows,
-    newBoundaryTarget,
+    openerReplyRows: mapParsedMessages(res.get(openerReplySlot)),
+    newBoundaryTarget: res.get(newTargetSlot)?.[0] ?? null,
   };
 }

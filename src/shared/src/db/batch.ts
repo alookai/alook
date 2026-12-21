@@ -57,3 +57,77 @@ export async function runBatchDynamic(db: Database, statements: readonly BatchIt
   for (const statement of statements as unknown as readonly PromiseLike<unknown>[]) results.push(await statement);
   return results;
 }
+
+export function dedupNonEmptyIds(ids: readonly string[] | undefined): string[] {
+  if (!ids || ids.length === 0) return [];
+  return [...new Set(ids.filter((id) => id.length > 0))];
+}
+
+type BatchQuery<T> = BatchItem<"sqlite"> & PromiseLike<T>;
+
+type BatchSlot<T> = (results: readonly unknown[]) => T;
+
+type TupleResults<T extends readonly BatchItem<"sqlite">[]> = {
+  -readonly [K in keyof T]: T[K] extends PromiseLike<infer R> ? R : unknown;
+};
+
+export interface BatchPlanResults {
+  get<T>(slot: BatchSlot<T>): T;
+}
+
+export interface BatchPlan {
+  readonly size: number;
+  add<T>(statement: BatchQuery<T>): BatchSlot<T>;
+  addIf<T>(condition: boolean, build: () => BatchQuery<T>, fallback: T): BatchSlot<T>;
+  addIf<T>(condition: boolean, build: () => BatchQuery<T>): BatchSlot<T | undefined>;
+  addChunks<T>(statements: readonly BatchQuery<T[]>[]): BatchSlot<T[]>;
+  addTuple<const T extends readonly BatchItem<"sqlite">[]>(statements: T): BatchSlot<TupleResults<T>>;
+  addTupleIf<const T extends readonly BatchItem<"sqlite">[]>(
+    condition: boolean,
+    build: () => T,
+  ): BatchSlot<TupleResults<T> | undefined>;
+  execute(db: Database): Promise<BatchPlanResults>;
+}
+
+export function createBatchPlan(): BatchPlan {
+  const statements: BatchItem<"sqlite">[] = [];
+  const plan: BatchPlan = {
+    get size() {
+      return statements.length;
+    },
+    add<T>(statement: BatchQuery<T>): BatchSlot<T> {
+      const idx = statements.length;
+      statements.push(statement);
+      return (results) => results[idx] as T;
+    },
+    addIf<T>(condition: boolean, build: () => BatchQuery<T>, fallback?: T): BatchSlot<T | undefined> {
+      if (!condition) return () => fallback;
+      return plan.add(build());
+    },
+    addChunks<T>(chunkStatements: readonly BatchQuery<T[]>[]): BatchSlot<T[]> {
+      if (chunkStatements.length === 0) return () => [];
+      const start = statements.length;
+      statements.push(...chunkStatements);
+      const end = statements.length;
+      return (results) => (results.slice(start, end) as T[][]).flat();
+    },
+    addTuple<const T extends readonly BatchItem<"sqlite">[]>(tupleStatements: T): BatchSlot<TupleResults<T>> {
+      const start = statements.length;
+      statements.push(...tupleStatements);
+      const end = statements.length;
+      return (results) => results.slice(start, end) as unknown as TupleResults<T>;
+    },
+    addTupleIf<const T extends readonly BatchItem<"sqlite">[]>(
+      condition: boolean,
+      build: () => T,
+    ): BatchSlot<TupleResults<T> | undefined> {
+      if (!condition) return () => undefined;
+      return plan.addTuple(build());
+    },
+    async execute(db: Database): Promise<BatchPlanResults> {
+      const results = await runBatchDynamic(db, statements);
+      return { get: (slot) => slot(results) };
+    },
+  };
+  return plan;
+}

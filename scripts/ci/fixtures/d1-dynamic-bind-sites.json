@@ -192,13 +192,10 @@
     "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:2"
   },
   {
-    "key": "src/shared/src/db/queries/community/batch-entry-reads.ts:batchEnrichEntryMessages:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/batch-forum-reads.ts:batchReadForumThreadIncludes:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/batch-reads.ts:batchEnrichChannelMessages:inArray:1"
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:addChannelEnrichmentSlots:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/batch-reads.ts:batchReadResourceBundle:inArray:1"

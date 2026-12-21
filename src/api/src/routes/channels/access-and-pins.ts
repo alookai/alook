@@ -20,36 +20,54 @@ import {
   requireChannelMember,
 } from "../../services/permissions"
 import type { AppEnv } from "../../types"
-import { buildPrefetchedBundleMessages, makeFanoutDeps, parseJsonBody } from "../route-helpers"
+import {
+  buildPrefetchedBundleMessages,
+  makeFanoutDeps,
+  parseJsonBody,
+  resolveChannelAccessPrimary,
+  resolveChannelAccessRead,
+} from "../route-helpers"
 
-async function requireTopLevelPolicyManager(
+async function resolveTopLevelPolicyManagerPrimary(
   c: Context<AppEnv>,
-  db: Database,
-  channelId: string,
-  userId: string,
   unsupportedLabel: "permissions" | "posters",
 ) {
-  const access = await requireChannelAccess(db, channelId, userId)
-  if (!access.ok) return { ok: false as const, response: c.json({ error: access.error }, access.status) }
-  const channel = access.value.channel
+  const [ctx, err] = await resolveChannelAccessPrimary(c)
+  if (err) return [null, err] as const
+  const { channelId, userId, db, access } = ctx
+  const channel = access.channel
   if (!channel.serverId || channel.parentChannelId || isGroupDm(channel.type) || isThread(channel.type)) {
-    return {
-      ok: false as const,
-      response: c.json({ error: `${unsupportedLabel} are only supported on top-level server channels` }, 400),
-    }
+    return [
+      null,
+      Response.json(
+        { error: `${unsupportedLabel} are only supported on top-level server channels` },
+        { status: 400 },
+      ),
+    ] as const
   }
   const canManage = evaluateChannelCapability(
-    { userId, role: access.value.member.role },
+    { userId, role: access.member.role },
     "channel.manage_posting_policy",
     {
-      isPrivate: access.value.isPrivate,
-      isCreator: access.value.isCreator,
+      isPrivate: access.isPrivate,
+      isCreator: access.isCreator,
       isChannelMember: true,
       postingPolicy: channel.postingPolicy,
     },
   )
-  if (!canManage) return { ok: false as const, response: c.json({ error: "admin permission required" }, 403) }
-  return { ok: true as const, access: access.value, channel: channel as typeof channel & { serverId: string } }
+  if (!canManage) {
+    return [null, Response.json({ error: "admin permission required" }, { status: 403 })] as const
+  }
+  return [
+    {
+      channelId,
+      userId,
+      db,
+      access,
+      channel: channel as typeof channel & { serverId: string },
+    },
+    null,
+  ] as const
 }
 
 async function requirePinnableChannelAdmin(c: Context<AppEnv>, db: Database, channelId: string, userId: string) {
@@ -135,17 +153,12 @@ async function handleDeletePermissionOrPoster(
   c: Context<AppEnv>,
   mode: "permissions" | "posters",
 ) {
-  const channelId = c.req.param("id")
   const targetUserId = c.req.param("userId")
-  if (!channelId) return c.json({ error: "missing channel id" }, 400)
+  const [guard, guardErr] = await resolveTopLevelPolicyManagerPrimary(c, mode)
+  if (guardErr) return guardErr
   if (!targetUserId) return c.json({ error: "missing user id" }, 400)
-  const userId = c.get("humanAuth")!.userId
-
-  const db = getPrimaryDb(c.env.DB)
+  const { db, access, channel } = guard
   const fanoutDeps = makeFanoutDeps(c, db)
-  const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, mode)
-  if (!guard.ok) return guard.response
-  const { access, channel } = guard
 
   const { hideImplicitDefault, effectiveIsBot, resultingPermission } =
     await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
@@ -210,15 +223,11 @@ async function handleDeletePermissionOrPoster(
 
 export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
   .get("/:id/permissions", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
+    const [ctx, err] = await resolveChannelAccessRead(c)
+    if (err) return err
+    const { userId, db, access } = ctx
 
-    const db = getDb(c.env.DB)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const anchor = access.value.anchor
+    const anchor = access.anchor
     if (!anchor.serverId || isGroupDm(anchor.type)) {
       return c.json({ error: "permissions are only supported on server channels" }, 400)
     }
@@ -232,7 +241,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
         postingPolicy: anchor.postingPolicy,
         botDefaultPermission: anchor.botDefaultPermission,
       },
-      access.value.isPrivate,
+      access.isPrivate,
     )
 
     const egress = getActorEgress(c, db, userId)
@@ -249,17 +258,12 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     })
   })
   .put("/:id/permissions/:userId", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
     const targetUserId = c.req.param("userId")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    const [guard, guardErr] = await resolveTopLevelPolicyManagerPrimary(c, "permissions")
+    if (guardErr) return guardErr
     if (!targetUserId) return c.json({ error: "missing user id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
+    const { userId, db, access, channel } = guard
     const fanoutDeps = makeFanoutDeps(c, db)
-    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "permissions")
-    if (!guard.ok) return guard.response
-    const { access, channel } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ permission?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -416,15 +420,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     return new Response(null, { status: 204 })
   })
   .get("/:id/posters", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
+    const [ctx, err] = await resolveChannelAccessRead(c)
+    if (err) return err
+    const { userId, db, access } = ctx
 
-    const db = getDb(c.env.DB)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const anchor = access.value.anchor
+    const anchor = access.anchor
     if (!anchor.serverId || isGroupDm(anchor.type)) {
       return c.json({ error: "posters are only supported on server channels" }, 400)
     }
@@ -438,15 +438,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     })
   })
   .post("/:id/posters", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
+    const [guard, guardErr] = await resolveTopLevelPolicyManagerPrimary(c, "posters")
+    if (guardErr) return guardErr
+    const { userId, db, access, channel } = guard
     const fanoutDeps = makeFanoutDeps(c, db)
-    const guard = await requireTopLevelPolicyManager(c, db, channelId, userId, "posters")
-    if (!guard.ok) return guard.response
-    const { access, channel } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr

@@ -28,6 +28,8 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   rejectBotResponse,
+  resolveServerAdminPrimary,
+  resolveServerMemberRead,
 } from "../route-helpers"
 
 async function resolveExcludeChannelFilter(
@@ -151,12 +153,9 @@ async function respondWithMemberSearch(
 
 export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   .get("/:id/members/search", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
-    const auth = await requireServerMember(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const [ctx, err] = await resolveServerMemberRead(c)
+    if (err) return err
+    const { serverId, userId, db } = ctx
 
     const url = new URL(c.req.url)
     const q = url.searchParams.get("q")?.trim() ?? ""
@@ -170,12 +169,12 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     const cursor = parseMemberSearchCursor(url.searchParams.get("cursor"), { serverId, query: q })
     if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
 
-    const excludeFilter = await resolveExcludeChannelFilter(db, serverId, authUser.userId, url)
+    const excludeFilter = await resolveExcludeChannelFilter(db, serverId, userId, url)
     if (!excludeFilter.ok) return c.json({ error: excludeFilter.error }, excludeFilter.status)
 
     return respondWithMemberSearch(c, db, {
       serverId,
-      viewerId: authUser.userId,
+      viewerId: userId,
       q,
       limit,
       cursor,
@@ -335,16 +334,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     )
   })
   .patch("/:id/members/:memberId", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
     const memberId = c.req.param("memberId")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    if (!memberId) return c.json({ error: "missing member id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const caller = auth.value
+    if (c.req.param("id") && !memberId) return c.json({ error: "missing member id" }, 400)
+    const [ctx, err] = await resolveServerAdminPrimary(c)
+    if (err) return err
+    const { serverId, db, member: caller } = ctx
 
     const [body, bodyErr] = await parseJsonBody<{ role?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -379,16 +373,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     return c.json(updated, 200)
   })
   .delete("/:id/members/:memberId", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
     const memberId = c.req.param("memberId")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    if (!memberId) return c.json({ error: "missing member id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const caller = auth.value
+    if (c.req.param("id") && !memberId) return c.json({ error: "missing member id" }, 400)
+    const [ctx, err] = await resolveServerAdminPrimary(c)
+    if (err) return err
+    const { serverId, db, member: caller } = ctx
 
     if (memberId === caller.id) {
       return c.json({ error: "cannot kick yourself, use leave instead" }, 400)
@@ -431,16 +420,16 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   .get("/:id/bans", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
     if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
+    const userId = c.get("humanAuth")!.userId
     const db = getDb(c.env.DB)
 
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    const auth = await requireServerAdmin(db, serverId, userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
 
     const rows = await withD1Retry(() => queries.communityBan.listServerBans(db, serverId), {
       route: "community/servers/bans:list",
     })
-    const egress = getActorEgress(c, db, authUser.userId)
+    const egress = getActorEgress(c, db, userId)
     const bans = rows.map((row) =>
       egress.projectServerBan({
         userId: row.userId,
@@ -459,14 +448,9 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     return c.json({ serverId, bans }, 200)
   })
   .post("/:id/bans", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const caller = auth.value
+    const [ctx, err] = await resolveServerAdminPrimary(c)
+    if (err) return err
+    const { serverId, userId: callerUserId, db, member: caller } = ctx
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: unknown; reason?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -509,10 +493,10 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     }
 
     const targetIsBot = targetUser.isBot === true
-    const egress = getActorEgress(c, db, authUser.userId)
+    const egress = getActorEgress(c, db, callerUserId)
     const targetBotHidden = targetIsBot
       ? await egress.isBotHidden(
-          { kind: "server", serverId, viewerId: authUser.userId },
+          { kind: "server", serverId, viewerId: callerUserId },
           { id: targetUser.id, isBot: true, ownerUserId: targetUser.ownerUserId },
         )
       : false
@@ -523,7 +507,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     const result = await queries.communityBan.banUserFromServer(db, {
       serverId,
       targetUserId,
-      bannedBy: authUser.userId,
+      bannedBy: callerUserId,
       reason,
       botUserIds: botIdsToCascade,
     })
@@ -556,15 +540,11 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     )
   })
   .delete("/:id/bans/:userId", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
     const userId = c.req.param("userId")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    if (!userId) return c.json({ error: "missing user id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (c.req.param("id") && !userId) return c.json({ error: "missing user id" }, 400)
+    const [ctx, err] = await resolveServerAdminPrimary(c)
+    if (err) return err
+    const { serverId, db } = ctx
 
     const removed = await queries.communityBan.unbanUserFromServer(db, serverId, userId)
     if (!removed) return c.json({ error: "ban not found" }, 404)

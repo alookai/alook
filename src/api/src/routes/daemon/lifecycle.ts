@@ -10,7 +10,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import type { AppEnv } from "../../types"
-import { runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+import { parseJsonBody, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
 const DAEMON_PLATFORMS: Record<string, AnalyticsPlatform> = { darwin: "macos", macos: "macos", win32: "windows", windows: "windows", linux: "linux" }
@@ -172,12 +172,8 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
   })
   .post("/enroll-agent", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!
-    let raw: unknown
-    try {
-      raw = await c.req.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (jsonErr) return jsonErr
     const parsed = CommunityDaemonEnrollAgentRequestSchema.safeParse(raw)
     if (!parsed.success) {
       return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
@@ -251,12 +247,8 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
   })
   .delete("/follow", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!
-    let rawBody: unknown
-    try {
-      rawBody = await c.req.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (jsonErr) return jsonErr
     const body =
       rawBody !== null && typeof rawBody === "object"
         ? (rawBody as { botId?: unknown; channelIds?: unknown })

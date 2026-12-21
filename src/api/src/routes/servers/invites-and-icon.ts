@@ -15,14 +15,13 @@ import {
   scheduleCommunityMediaCleanup,
 } from "../../services/media-cleanup"
 import {
-  requireServerAdmin,
   requireServerCapability,
   requireServerMember,
 } from "../../services/permissions"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
 import { handleServerIconUpload } from "../../services/server-icon-upload"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, resolveServerAdminPrimary, tryGetExecutionCtx } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-server-icon" })
 
@@ -81,13 +80,9 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
     return response ?? c.json({ error: "not found" }, 404)
   })
   .post("/:id/icon", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const [ctx, err] = await resolveServerAdminPrimary(c)
+    if (err) return err
+    const { serverId, db } = ctx
 
     const previousKey = (await queries.communityServer.getServer(db, serverId))?.icon ?? null
     const executionCtx = tryGetExecutionCtx(c)

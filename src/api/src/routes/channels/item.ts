@@ -34,6 +34,8 @@ import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
+  resolveChannelAccessPrimary,
+  resolveChannelAccessRead,
   resolveChannelRenameTarget,
   tryGetExecutionCtx,
   writeCommunityChannelRead,
@@ -435,24 +437,20 @@ export const channelItemRoutes = new Hono<AppEnv>()
     return c.json(updated)
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
+    const [ctx, err] = await resolveChannelAccessPrimary(c)
+    if (err) return err
+    const { channelId, userId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-    const channel = access.value.channel
+    const channel = access.channel
     if (isThread(channel.type) && channel.parentChannelId) {
       const parentType = await queries.communityChannel.getChannelType(db, channel.parentChannelId)
       if (isForum(parentType)) {
         return c.json({ error: "delete the forum opener message instead" }, 409)
       }
     }
-    if (!access.value.canManage) return c.json({ error: "forbidden" }, 403)
+    if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
-    const isPrivate = access.value.isPrivate
+    const isPrivate = access.isPrivate
     const [audience, workThreadRow, workThreadMemberIds] = await Promise.all([
       isPrivate
         ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
@@ -517,15 +515,11 @@ export const channelItemRoutes = new Hono<AppEnv>()
     return new Response(null, { status: 204 })
   })
   .get("/:id/presence", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
+    const [ctx, err] = await resolveChannelAccessRead(c)
+    if (err) return err
+    const { channelId, userId, db, access } = ctx
 
-    const db = getDb(c.env.DB)
-    const auth = await requireChannelAccess(db, channelId, userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-
-    if (auth.value.channel.type === "dm") {
+    if (access.channel.type === "dm") {
       const peer = await queries.communityDm.getDMPeer(db, channelId, userId)
       if (!peer) return c.json({ error: "forbidden" }, 403)
       const blocked = await queries.communityFriendship.isBlocked(db, userId, peer.otherUserId)
@@ -540,7 +534,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
               db,
               channelId,
               undefined,
-              auth.value.channel,
+              access.channel,
               { forPresenceRoster: true },
             ),
           ),

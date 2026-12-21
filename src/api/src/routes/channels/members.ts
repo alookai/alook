@@ -19,6 +19,7 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   rejectBotResponse,
+  resolveChannelAccessPrimary,
   resolveChannelLeaveTarget,
   writeCommunityContractJson,
 } from "../route-helpers"
@@ -188,16 +189,11 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const rejected = rejectBotResponse(actor)
     if (rejected) return rejected
 
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = actor.userId
-
-    const db = getPrimaryDb(c.env.DB)
+    const [ctx, err] = await resolveChannelAccessPrimary(c, actor.userId)
+    if (err) return err
+    const { channelId, userId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const channel = access.value.channel
+    const channel = access.channel
 
     if (isGroupDm(channel.type)) {
       const [body, bodyErr] = await parseJsonBody<{ userId?: unknown; userIds?: unknown }>(
@@ -272,7 +268,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         400,
       )
     }
-    if (!access.value.isPrivate) {
+    if (!access.isPrivate) {
       return c.json({ error: "channel is not in a private category" }, 400)
     }
 
@@ -509,15 +505,11 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     return new Response(null, { status: 204 })
   })
   .post("/:id/participants", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
-
-    const db = getPrimaryDb(c.env.DB)
+    const [ctx, err] = await resolveChannelAccessPrimary(c)
+    if (err) return err
+    const { channelId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
-    const access = await requireChannelAccess(db, channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
-    const channel = access.value.channel
+    const channel = access.channel
     if (!isThread(channel.type)) return c.json({ error: "not a thread" }, 400)
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: string }>(c.req.raw)
@@ -530,7 +522,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const parentId = channel.parentChannelId
     if (!parentId) return c.json({ error: "thread has no parent channel" }, 400)
     let hasParentMembership: boolean
-    if (channel.serverId && access.value.isPrivate) {
+    if (channel.serverId && access.isPrivate) {
       // Anti-oracle guard (R2-P0-1): check private-parent `access` membership directly without
       // running the bot-unattended gate so adding a hidden bot to a side thread inside a private
       // channel behaves identically to a human (201) while reads/wakes stay fail-closed.

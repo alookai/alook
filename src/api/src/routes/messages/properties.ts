@@ -21,6 +21,7 @@ import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
   makeFanoutDeps,
+  parseJsonBody,
   requireBotOrWorkThreadActor,
   tryGetExecutionCtx,
 } from "../route-helpers"
@@ -337,12 +338,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   const isWorkThread = agentActor.kind === "work_thread_machine"
   if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
 
-  let raw: unknown
-  try {
-    raw = await c.req.raw.json()
-  } catch {
-    return c.json({ error: "invalid JSON body" }, 400)
-  }
+  const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
+  if (jsonErr) return jsonErr
 
   const db = getPrimaryDb(c.env.DB)
   const fanoutDeps = makeFanoutDeps(c, db)

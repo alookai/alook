@@ -22,7 +22,7 @@ import {
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
-import { parseValidatedJsonBody } from "../route-helpers"
+import { parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
 
 export const botsWebhookRoutes = new Hono<AppEnv>()
   .get("/:id/webhooks", requireCommunityActor(), async (c) => {
@@ -56,12 +56,9 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
   })
   .post("/:id/webhooks", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
-    const db = getPrimaryDb(c.env.DB)
-
-    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot) return c.json({ error: "bot not found" }, 404)
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot, userId, db } = ctx
 
     const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotWebhookCreateSchema)
     if (bodyErr) return bodyErr
@@ -70,7 +67,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       c.env,
       db,
       c.req.raw,
-      authUser.userId,
+      userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       data,
     )
@@ -86,13 +83,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
   })
   .patch("/:id/webhooks/:webhookId", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
+    const [ctx, err] = await resolveOwnedBotPrimary(c, "webhook not found")
+    if (err) return err
+    const { bot, userId, db } = ctx
     const webhookId = c.req.param("webhookId")
-    const db = getPrimaryDb(c.env.DB)
-
-    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot) return c.json({ error: "webhook not found" }, 404)
 
     const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotWebhookUpdateSchema)
     if (bodyErr) return bodyErr
@@ -101,7 +95,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       c.env,
       db,
       c.req.raw,
-      authUser.userId,
+      userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
       data,
@@ -144,13 +138,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     return c.json({ deleted: true }, 200)
   })
   .post("/:id/webhooks/:webhookId/allow-sender", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot, userId, db } = ctx
     const webhookId = c.req.param("webhookId")
-    const db = getPrimaryDb(c.env.DB)
-
-    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, BotImAllowSenderRequestSchema)
     if (bodyErr) return bodyErr
@@ -158,7 +149,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const result = await executeAllowBotImSender(
       c.env,
       db,
-      authUser.userId,
+      userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
       data.senderId,
@@ -209,17 +200,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     return c.json({ deliveries: rows.map(toBotWebhookDelivery) }, 200)
   })
   .post("/:id/webhooks/:webhookId/im-qr", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot, botId, userId, db } = ctx
     const webhookId = c.req.param("webhookId")
-    const db = getPrimaryDb(c.env.DB)
-
-    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const trigger = await queries.communityBotWebhook.getBotWebhookById(
       db,
-      authUser.userId,
+      userId,
       botId,
       webhookId,
     )
@@ -232,7 +220,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     }
     const machine = await queries.communityMachine.getMachineByIdForUser(
       db,
-      authUser.userId,
+      userId,
       bot.machineId,
     )
     if (!machine || machine.status !== "online") {
@@ -358,17 +346,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
   })
   .post("/:id/webhooks/:webhookId/test", requireHumanAuth(), async (c) => {
-    const authUser = c.get("humanAuth")!
-    const botId = c.req.param("id")
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return err
+    const { bot, userId, db } = ctx
     const webhookId = c.req.param("webhookId")
-    const db = getPrimaryDb(c.env.DB)
-
-    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const webhook = await queries.communityBotWebhook.getBotWebhookById(
       db,
-      authUser.userId,
+      userId,
       bot.id,
       webhookId,
     )

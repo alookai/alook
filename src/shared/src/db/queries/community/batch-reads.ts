@@ -1,6 +1,5 @@
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityAttachment,
   communityCategory,
@@ -17,25 +16,27 @@ import {
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatchDynamic } from "../../batch";
+import {
+  createBatchPlan,
+  dedupNonEmptyIds,
+  type BatchPlan,
+  type BatchPlanResults,
+} from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
-import { CHANNEL_COLUMNS, type listChildChannelsByParentMessageIds } from "./channel";
+import { CHANNEL_COLUMNS } from "./channel";
 import { listedMessageProjection } from "./message";
 import {
   buildSummarizeReactionQueries,
   foldSummarizedReactions,
-  type ReactionAggRow,
-  type ReactionSampleRow,
   type SummarizedReaction,
 } from "./reaction";
 import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
   resolveAndParseResourceProfiles,
-  type JoinedResourceProfileRow,
 } from "./user-profile";
 import { buildUserServerSummariesByIdsQuery } from "./server";
 import {
@@ -118,6 +119,142 @@ export function mapParsedMessages(rows: readonly RawBatchedMessageRow[]): Batche
 
 export type BatchedAttachmentRow = Awaited<ReturnType<typeof buildMessageAttachmentsQuery>>[number];
 
+export function mergeChannelPermissionOverride(
+  prev: ChannelPermissionOverrideRelation | null | undefined,
+  next: ChannelPermissionOverrideRelation | null | undefined,
+): ChannelPermissionOverrideRelation | null {
+  if (!next) return prev ?? null;
+  if (next === "perm_none" || prev === "perm_none") return "perm_none";
+  if (next === "perm_read" || prev === "perm_read") return "perm_read";
+  return "poster";
+}
+
+export function addReactionSummarySlots(
+  plan: BatchPlan,
+  db: Database,
+  uniqueMessageIds: readonly string[],
+  viewerId: string,
+) {
+  if (uniqueMessageIds.length === 0) {
+    return { read: (): Record<string, SummarizedReaction[]> => ({}) };
+  }
+  const rx = buildSummarizeReactionQueries(db, uniqueMessageIds, viewerId);
+  const aggSlot = plan.add(rx.aggQuery);
+  const sampleSlot = plan.add(rx.sampleQuery);
+  return {
+    read: (res: BatchPlanResults) =>
+      foldSummarizedReactions(res.get(aggSlot), res.get(sampleSlot), viewerId, rx.boundedSample),
+  };
+}
+
+function addBaseMessageEnrichmentSlots(
+  plan: BatchPlan,
+  db: Database,
+  input: {
+    viewerId: string;
+    uniqueMessageIds: readonly string[];
+    uniqueReplyIds: readonly string[];
+    replyChannelIds: readonly string[];
+    includeAttachments?: boolean;
+    includeReactions?: boolean;
+  },
+) {
+  const attSlot = plan.addIf(
+    input.includeAttachments !== false && input.uniqueMessageIds.length > 0,
+    () => buildMessageAttachmentsQuery(db, input.uniqueMessageIds),
+    [],
+  );
+  const reactionSlots = input.includeReactions !== false
+    ? addReactionSummarySlots(plan, db, input.uniqueMessageIds, input.viewerId)
+    : { read: (): Record<string, SummarizedReaction[]> => ({}) };
+  const replySlot = plan.addIf(
+    input.uniqueReplyIds.length > 0 && input.replyChannelIds.length > 0,
+    () => buildMessagesByIdsInChannelsQuery(db, input.uniqueReplyIds, input.replyChannelIds),
+    [],
+  );
+  return {
+    read: (res: BatchPlanResults) => ({
+      attachments: res.get(attSlot),
+      reactionsByMessage: reactionSlots.read(res),
+      replyRows: mapParsedMessages(res.get(replySlot)),
+    }),
+  };
+}
+
+export function addChannelEnrichmentSlots(
+  plan: BatchPlan,
+  db: Database,
+  input: {
+    channelId: string;
+    viewerId: string;
+    messageIds: readonly string[];
+    replyToIds: readonly string[];
+    includeChildChannels: boolean;
+    childChannelType: string | null;
+    initialProfileIds: readonly string[];
+    serverId?: string | null;
+    channelType?: string | null;
+    profileScope?: ActorVisibilityScope;
+  },
+) {
+  const uniqueMessageIds = dedupNonEmptyIds(input.messageIds);
+  const uniqueReplyIds = dedupNonEmptyIds(input.replyToIds);
+  const uniqueProfileIds = dedupNonEmptyIds(input.initialProfileIds);
+
+  const base = addBaseMessageEnrichmentSlots(plan, db, {
+    viewerId: input.viewerId,
+    uniqueMessageIds,
+    uniqueReplyIds,
+    replyChannelIds: [input.channelId],
+  });
+  const childSlot = plan.addIf(
+    input.includeChildChannels && uniqueMessageIds.length > 0,
+    () =>
+      db
+        .select(CHANNEL_COLUMNS)
+        .from(communityChannel)
+        .where(
+          and(
+            eq(communityChannel.parentChannelId, input.channelId),
+            input.childChannelType === null ? undefined : eq(communityChannel.type, input.childChannelType),
+            inArray(communityChannel.parentMessageId, jsonTextSet(db, uniqueMessageIds)),
+          ),
+        )
+        .orderBy(...(input.childChannelType === null ? [desc(communityChannel.lastMessageAt)] : [])),
+    [],
+  );
+  const latestSeqSlot = plan.add(
+    db
+      .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})`.as("max_seq") })
+      .from(communityMessage)
+      .where(eq(communityMessage.channelId, input.channelId)),
+  );
+  const profileSlot = plan.addIf(
+    uniqueProfileIds.length > 0,
+    () => buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId),
+    [],
+  );
+
+  return {
+    async read(res: BatchPlanResults) {
+      const rawProfiles = res.get(profileSlot);
+      const initialProfiles = rawProfiles.length === 0
+        ? []
+        : await resolveAndParseResourceProfiles(
+            db,
+            rawProfiles,
+            input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
+          );
+      return {
+        ...base.read(res),
+        childChannels: res.get(childSlot),
+        latestSeq: res.get(latestSeqSlot)[0]?.maxSeq ?? 0,
+        initialProfiles,
+      };
+    },
+  };
+}
+
 /**
  * Single D1 batch RPC for `loadApiMessageContext` root wave: fetches
  * attachments, summarized reactions (agg + sample), and optional scope-checked
@@ -144,115 +281,24 @@ export async function batchLoadMessageContext(
   replyRows: BatchedMessageRow[];
   initialProfiles: Awaited<ReturnType<typeof resolveAndParseResourceProfiles>>;
 }> {
-  const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
-  const uniqueReplyIds = [...new Set((input.replyMessageIds ?? []).filter((id) => id.length > 0))];
-  const uniqueReplyChannelIds = [...new Set((input.replyChannelIds ?? []).filter((id) => id.length > 0))];
-  const uniqueProfileIds = [...new Set((input.authorProfileIds ?? []).filter((id) => id.length > 0))];
-
-  const statements: BatchItem<"sqlite">[] = [];
-  const basePlan = appendBaseMessageEnrichmentQueries(db, statements, {
+  const uniqueProfileIds = dedupNonEmptyIds(input.authorProfileIds);
+  const plan = createBatchPlan();
+  const base = addBaseMessageEnrichmentSlots(plan, db, {
     viewerId: input.viewerId,
-    uniqueMessageIds,
+    uniqueMessageIds: dedupNonEmptyIds(input.messageIds),
     includeAttachments: input.includeAttachments,
     includeReactions: input.includeReactions,
-    uniqueReplyIds,
-    replyChannelIds: uniqueReplyChannelIds,
+    uniqueReplyIds: dedupNonEmptyIds(input.replyMessageIds),
+    replyChannelIds: dedupNonEmptyIds(input.replyChannelIds),
   });
-  let profileIdx = -1;
-  if (uniqueProfileIds.length > 0) {
-    profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
-  }
+  const profileSlot = plan.addIf(
+    uniqueProfileIds.length > 0,
+    () => buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId),
+    [],
+  );
 
-  const results = await runBatchDynamic(db, statements);
-  const { attachments, reactionsByMessage, replyRows, initialProfiles } =
-    await decodeChannelEnrichmentResults(
-      db,
-      results,
-      { ...basePlan, childIdx: -1, latestSeqIdx: -1, profileIdx },
-      input,
-    );
-  return { attachments, reactionsByMessage, replyRows, initialProfiles };
-}
-
-export interface BaseMessageEnrichmentPlan {
-  attIdx: number;
-  aggIdx: number;
-  sampleIdx: number;
-  replyIdx: number;
-  boundedSample: number;
-}
-
-export function appendBaseMessageEnrichmentQueries(
-  db: Database,
-  statements: BatchItem<"sqlite">[],
-  input: {
-    viewerId: string;
-    uniqueMessageIds: readonly string[];
-    uniqueReplyIds: readonly string[];
-    replyChannelIds: readonly string[];
-    includeAttachments?: boolean;
-    includeReactions?: boolean;
-  },
-): BaseMessageEnrichmentPlan {
-  const plan: BaseMessageEnrichmentPlan = {
-    attIdx: -1,
-    aggIdx: -1,
-    sampleIdx: -1,
-    replyIdx: -1,
-    boundedSample: 10,
-  };
-  if (input.includeAttachments !== false && input.uniqueMessageIds.length > 0) {
-    plan.attIdx = statements.length;
-    statements.push(buildMessageAttachmentsQuery(db, input.uniqueMessageIds));
-  }
-  if (input.includeReactions !== false && input.uniqueMessageIds.length > 0) {
-    const rx = buildSummarizeReactionQueries(db, input.uniqueMessageIds, input.viewerId);
-    plan.boundedSample = rx.boundedSample;
-    plan.aggIdx = statements.length;
-    statements.push(rx.aggQuery);
-    plan.sampleIdx = statements.length;
-    statements.push(rx.sampleQuery);
-  }
-  if (input.uniqueReplyIds.length > 0 && input.replyChannelIds.length > 0) {
-    plan.replyIdx = statements.length;
-    statements.push(buildMessagesByIdsInChannelsQuery(db, input.uniqueReplyIds, input.replyChannelIds));
-  }
-  return plan;
-}
-
-export async function decodeChannelEnrichmentResults(
-  db: Database,
-  results: readonly unknown[],
-  indices: BaseMessageEnrichmentPlan & { childIdx: number; latestSeqIdx: number; profileIdx: number },
-  input: {
-    viewerId: string;
-    serverId?: string | null;
-    channelType?: string | null;
-    profileScope?: ActorVisibilityScope;
-  },
-) {
-  const attachments = indices.attIdx >= 0 ? (results[indices.attIdx] as BatchedAttachmentRow[]) : [];
-  const reactionsByMessage = indices.aggIdx >= 0 && indices.sampleIdx >= 0
-    ? foldSummarizedReactions(
-        results[indices.aggIdx] as ReactionAggRow[],
-        results[indices.sampleIdx] as ReactionSampleRow[],
-        input.viewerId,
-        indices.boundedSample,
-      )
-    : {};
-  const replyRows = indices.replyIdx >= 0
-    ? mapParsedMessages(results[indices.replyIdx] as RawBatchedMessageRow[])
-    : [];
-  const childChannels = indices.childIdx >= 0
-    ? (results[indices.childIdx] as Awaited<ReturnType<typeof listChildChannelsByParentMessageIds>>)
-    : [];
-  const latestSeq = indices.latestSeqIdx >= 0
-    ? ((results[indices.latestSeqIdx] as Array<{ maxSeq: number | null }>)[0]?.maxSeq ?? 0)
-    : 0;
-  const rawProfiles = indices.profileIdx >= 0
-    ? (results[indices.profileIdx] as JoinedResourceProfileRow[])
-    : [];
+  const res = await plan.execute(db);
+  const rawProfiles = res.get(profileSlot);
   const initialProfiles = rawProfiles.length === 0
     ? []
     : await resolveAndParseResourceProfiles(
@@ -260,7 +306,7 @@ export async function decodeChannelEnrichmentResults(
         rawProfiles,
         input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
       );
-  return { attachments, reactionsByMessage, replyRows, childChannels, latestSeq, initialProfiles };
+  return { ...base.read(res), initialProfiles };
 }
 
 /**
@@ -284,57 +330,9 @@ export async function batchEnrichChannelMessages(
     profileScope?: ActorVisibilityScope;
   },
 ) {
-  const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
-  const uniqueReplyIds = [...new Set(input.replyToIds.filter((id) => id.length > 0))];
-  const uniqueProfileIds = [...new Set(input.initialProfileIds.filter((id) => id.length > 0))];
-
-  const statements: BatchItem<"sqlite">[] = [];
-  const basePlan = appendBaseMessageEnrichmentQueries(db, statements, {
-    viewerId: input.viewerId,
-    uniqueMessageIds,
-    uniqueReplyIds,
-    replyChannelIds: [input.channelId],
-  });
-
-  let childIdx = -1;
-  if (input.includeChildChannels && uniqueMessageIds.length > 0) {
-    childIdx = statements.length;
-    statements.push(
-      db
-        .select(CHANNEL_COLUMNS)
-        .from(communityChannel)
-        .where(
-          and(
-            eq(communityChannel.parentChannelId, input.channelId),
-            input.childChannelType === null ? undefined : eq(communityChannel.type, input.childChannelType),
-            inArray(communityChannel.parentMessageId, jsonTextSet(db, uniqueMessageIds)),
-          ),
-        )
-        .orderBy(...(input.childChannelType === null ? [desc(communityChannel.lastMessageAt)] : [])),
-    );
-  }
-
-  const latestSeqIdx = statements.length;
-  statements.push(
-    db
-      .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})`.as("max_seq") })
-      .from(communityMessage)
-      .where(eq(communityMessage.channelId, input.channelId)),
-  );
-
-  let profileIdx = -1;
-  if (uniqueProfileIds.length > 0) {
-    profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
-  }
-
-  const results = await runBatchDynamic(db, statements);
-  return decodeChannelEnrichmentResults(
-    db,
-    results,
-    { ...basePlan, childIdx, latestSeqIdx, profileIdx },
-    input,
-  );
+  const plan = createBatchPlan();
+  const slots = addChannelEnrichmentSlots(plan, db, input);
+  return slots.read(await plan.execute(db));
 }
 
 /**
@@ -360,47 +358,33 @@ export async function batchReadResourceBundle(
     profileScope?: ActorVisibilityScope;
   },
 ) {
-  const uniqueAllowedIds = [...new Set(input.allowedChannelIds.filter((id) => id.length > 0))];
-  const uniqueMessageIdsToFetch = [...new Set(input.messageIdsToFetch.filter((id) => id.length > 0))];
-  const uniqueServerIds = [...new Set(input.serverIds.filter((id) => id.length > 0))];
-  const uniqueCategoryIds = [...new Set(input.categoryIds.filter((id) => id.length > 0))];
-  const uniqueDmIds = [...new Set(input.dmIds.filter((id) => id.length > 0))];
-  const uniqueProfileIds = [...new Set(input.initialProfileIds.filter((id) => id.length > 0))];
-  const uniqueContextMessageIds = [...new Set((input.contextMessageIds ?? []).filter((id) => id.length > 0))];
-  const uniqueContextReplyIds = [...new Set((input.contextReplyToIds ?? []).filter((id) => id.length > 0))];
+  const uniqueAllowedIds = dedupNonEmptyIds(input.allowedChannelIds);
+  const uniqueMessageIdsToFetch = dedupNonEmptyIds(input.messageIdsToFetch);
+  const uniqueServerIds = dedupNonEmptyIds(input.serverIds);
+  const uniqueCategoryIds = dedupNonEmptyIds(input.categoryIds);
+  const uniqueDmIds = dedupNonEmptyIds(input.dmIds);
+  const uniqueProfileIds = dedupNonEmptyIds(input.initialProfileIds);
+  const uniqueContextMessageIds = dedupNonEmptyIds(input.contextMessageIds);
+  const uniqueContextReplyIds = dedupNonEmptyIds(input.contextReplyToIds);
 
-  const statements: BatchItem<"sqlite">[] = [];
-  let msgIdx = -1;
-  let serverIdx = -1;
-  let railStartIdx = -1;
-  let membershipIdx = -1;
-  let categoryIdx = -1;
-  let dmPeerIdx = -1;
-  let profileIdx = -1;
-  let contextPlan: BaseMessageEnrichmentPlan = {
-    attIdx: -1,
-    aggIdx: -1,
-    sampleIdx: -1,
-    replyIdx: -1,
-    boundedSample: 10,
-  };
-
-  if (uniqueMessageIdsToFetch.length > 0 && uniqueAllowedIds.length > 0) {
-    msgIdx = statements.length;
-    statements.push(buildMessagesByIdsInChannelsQuery(db, uniqueMessageIdsToFetch, uniqueAllowedIds));
-  }
-  if (uniqueServerIds.length > 0) {
-    serverIdx = statements.length;
-    statements.push(buildUserServerSummariesByIdsQuery(db, input.viewerId, uniqueServerIds));
-    if (uniqueServerIds.length > 1) {
-      const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, input.viewerId);
-      railStartIdx = statements.length;
-      statements.push(memberships, folders, items, rail);
-    }
-  }
-  if (uniqueAllowedIds.length > 0) {
-    membershipIdx = statements.length;
-    statements.push(
+  const plan = createBatchPlan();
+  const msgSlot = plan.addIf(
+    uniqueMessageIdsToFetch.length > 0 && uniqueAllowedIds.length > 0,
+    () => buildMessagesByIdsInChannelsQuery(db, uniqueMessageIdsToFetch, uniqueAllowedIds),
+    [],
+  );
+  const serverSlot = plan.addIf(
+    uniqueServerIds.length > 0,
+    () => buildUserServerSummariesByIdsQuery(db, input.viewerId, uniqueServerIds),
+    [],
+  );
+  const railSlot = plan.addTupleIf(
+    uniqueServerIds.length > 1,
+    () => buildServerRailSnapshotStatements(db, input.viewerId),
+  );
+  const membershipSlot = plan.addIf(
+    uniqueAllowedIds.length > 0,
+    () =>
       db
         .select({
           channelId: communityChannelMember.channelId,
@@ -416,20 +400,20 @@ export async function batchReadResourceBundle(
             inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
           ),
         ),
-    );
-  }
-  if (uniqueCategoryIds.length > 0) {
-    categoryIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const categorySlot = plan.addIf(
+    uniqueCategoryIds.length > 0,
+    () =>
       db
         .select()
         .from(communityCategory)
         .where(inArray(communityCategory.id, jsonTextSet(db, uniqueCategoryIds))),
-    );
-  }
-  if (uniqueDmIds.length > 0) {
-    dmPeerIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const dmPeerSlot = plan.addIf(
+    uniqueDmIds.length > 0,
+    () =>
       db
         .select({
           channelId: communityChannelMember.channelId,
@@ -443,77 +427,51 @@ export async function batchReadResourceBundle(
             ne(communityChannelMember.userId, input.viewerId),
           ),
         ),
-    );
-  }
-  if (uniqueProfileIds.length > 0) {
-    profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.profileServerId));
-  }
-  if (uniqueContextMessageIds.length > 0) {
-    contextPlan = appendBaseMessageEnrichmentQueries(db, statements, {
-      viewerId: input.viewerId,
-      uniqueMessageIds: uniqueContextMessageIds,
-      uniqueReplyIds: uniqueContextReplyIds,
-      replyChannelIds: uniqueAllowedIds,
-    });
-  }
-
-  const results = await runBatchDynamic(db, statements);
-
-  const messageRows = msgIdx >= 0
-    ? mapParsedMessages(results[msgIdx] as RawBatchedMessageRow[])
-    : [];
-  type ServerSummaryRow = Awaited<ReturnType<typeof buildUserServerSummariesByIdsQuery>>[number];
-  const serverRows = serverIdx >= 0
-    ? railStartIdx >= 0
-      ? sortServerRailRows(
-          projectServerRailSnapshot([
-            results[railStartIdx] as Array<{ serverId: string }>,
-            results[railStartIdx + 1] as Array<{ id: string; name: string }>,
-            results[railStartIdx + 2] as Array<{ folderId: string; serverId: string }>,
-            results[railStartIdx + 3] as Array<{ entries: NonNullable<import("../../../community/server-rail").ServerRailState["topOrder"]> }>,
-          ]),
-          results[serverIdx] as ServerSummaryRow[],
-        )
-      : (results[serverIdx] as ServerSummaryRow[])
-    : [];
-  const membershipRows = membershipIdx >= 0
-    ? (results[membershipIdx] as Array<{ channelId: string; userId: string; relation: string; source: string }>)
-    : [];
-  const categories = categoryIdx >= 0
-    ? (results[categoryIdx] as Array<typeof communityCategory.$inferSelect>)
-    : [];
-  const dmPeerRows = dmPeerIdx >= 0
-    ? (results[dmPeerIdx] as Array<{ channelId: string; userId: string }>)
-    : [];
-  const {
-    initialProfiles,
-    attachments: contextAttachments,
-    reactionsByMessage: contextReactionsByMessage,
-    replyRows: contextReplyRows,
-  } = await decodeChannelEnrichmentResults(
-    db,
-    results,
-    { ...contextPlan, childIdx: -1, latestSeqIdx: -1, profileIdx },
-    {
-      viewerId: input.viewerId,
-      profileScope: input.profileScope
-        ?? (input.profileServerId
-          ? { kind: "server", serverId: input.profileServerId, viewerId: input.viewerId }
-          : { kind: "viewer", viewerId: input.viewerId, alwaysHideNonFriends: input.alwaysHideNonFriendBots }),
-    },
+    [],
   );
+  const profileSlot = plan.addIf(
+    uniqueProfileIds.length > 0,
+    () => buildResourceProfilesQuery(db, uniqueProfileIds, input.profileServerId),
+    [],
+  );
+  const contextSlots = uniqueContextMessageIds.length > 0
+    ? addBaseMessageEnrichmentSlots(plan, db, {
+        viewerId: input.viewerId,
+        uniqueMessageIds: uniqueContextMessageIds,
+        uniqueReplyIds: uniqueContextReplyIds,
+        replyChannelIds: uniqueAllowedIds,
+      })
+    : null;
+
+  const res = await plan.execute(db);
+  const rawServers = res.get(serverSlot);
+  const railSnapshot = res.get(railSlot);
+  const serverRows = railSnapshot
+    ? sortServerRailRows(projectServerRailSnapshot(railSnapshot), rawServers)
+    : rawServers;
+  const rawProfiles = res.get(profileSlot);
+  const initialProfiles = rawProfiles.length === 0
+    ? []
+    : await resolveAndParseResourceProfiles(
+        db,
+        rawProfiles,
+        input.profileScope
+          ?? (input.profileServerId
+            ? { kind: "server", serverId: input.profileServerId, viewerId: input.viewerId }
+            : { kind: "viewer", viewerId: input.viewerId, alwaysHideNonFriends: input.alwaysHideNonFriendBots }),
+      );
+  const context = contextSlots?.read(res);
 
   return {
-    messageRows,
+    messageRows: mapParsedMessages(res.get(msgSlot)),
     serverRows,
-    membershipRows,
-    categories,
-    dmPeerRows,
+    membershipRows: res.get(membershipSlot),
+    categories: res.get(categorySlot),
+    dmPeerRows: res.get(dmPeerSlot),
     initialProfiles,
-    contextAttachments,
-    contextReactionsByMessage,
-    contextReplyRows,
+    contextAttachments: context?.attachments ?? [],
+    contextReactionsByMessage: context?.reactionsByMessage ?? {},
+    contextReplyRows: context?.replyRows ?? [],
   };
 }
 
@@ -624,13 +582,7 @@ export async function countVisibleUnarchivedForumPosts(
       });
     } else {
       if (row.accessMemberId !== null) existing.hasAccess = true;
-      // Strict precedence matching `channelReadableSql`: `perm_none` always wins
-      // if multiple override rows exist for the same (channel_id, user_id).
-      if (nextOverride === "perm_none") {
-        existing.override = "perm_none";
-      } else if (existing.override !== "perm_none" && nextOverride !== null) {
-        existing.override = nextOverride;
-      }
+      existing.override = mergeChannelPermissionOverride(existing.override, nextOverride);
     }
   }
 
@@ -743,15 +695,10 @@ export async function resolveChannelRefsBatch(
   const uniqueParentMessageIds = [...new Set(parentMessageIds)];
   const uniqueServerIds = [...serverIds];
 
-  const statements: BatchItem<"sqlite">[] = [];
-  let dmIdx = -1;
-  let parentChIdx = -1;
-  let parentMsgIdx = -1;
-  let serverIdx = -1;
-
-  if (dmChannelIds.length > 0) {
-    dmIdx = statements.length;
-    statements.push(
+  const plan = createBatchPlan();
+  const dmSlot = plan.addIf(
+    dmChannelIds.length > 0,
+    () =>
       db
         .select({
           channelId: communityChannelMember.channelId,
@@ -767,11 +714,11 @@ export async function resolveChannelRefsBatch(
             ne(communityChannelMember.userId, viewerId),
           ),
         ),
-    );
-  }
-  if (uniqueParentChannelIds.length > 0) {
-    parentChIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const parentChSlot = plan.addIf(
+    uniqueParentChannelIds.length > 0,
+    () =>
       db
         .select({
           id: communityChannel.id,
@@ -781,11 +728,11 @@ export async function resolveChannelRefsBatch(
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, jsonTextSet(db, uniqueParentChannelIds))),
-    );
-  }
-  if (uniqueParentMessageIds.length > 0) {
-    parentMsgIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const parentMsgSlot = plan.addIf(
+    uniqueParentMessageIds.length > 0,
+    () =>
       db
         .select({
           id: communityMessage.id,
@@ -793,11 +740,11 @@ export async function resolveChannelRefsBatch(
         })
         .from(communityMessage)
         .where(inArray(communityMessage.id, jsonTextSet(db, uniqueParentMessageIds))),
-    );
-  }
-  if (uniqueServerIds.length > 0) {
-    serverIdx = statements.length;
-    statements.push(
+    [],
+  );
+  const serverSlot = plan.addIf(
+    uniqueServerIds.length > 0,
+    () =>
       db
         .select({
           id: communityServer.id,
@@ -806,40 +753,23 @@ export async function resolveChannelRefsBatch(
         })
         .from(communityServer)
         .where(inArray(communityServer.id, jsonTextSet(db, uniqueServerIds))),
-    );
-  }
+    [],
+  );
 
-  const results = statements.length > 0 ? await runBatchDynamic(db, statements) : [];
+  const res = await plan.execute(db);
 
   const dmPeerByChannel = new Map<string, string>();
-  if (dmIdx >= 0) {
-    for (const row of results[dmIdx] as Array<{ channelId: string; name: string; discriminator: string }>) {
-      if (!dmPeerByChannel.has(row.channelId)) {
-        dmPeerByChannel.set(row.channelId, formatHandle(row.name, row.discriminator));
-      }
+  for (const row of res.get(dmSlot)) {
+    if (!dmPeerByChannel.has(row.channelId)) {
+      dmPeerByChannel.set(row.channelId, formatHandle(row.name, row.discriminator));
     }
   }
 
-  const parentChannelById = new Map<string, { id: string; type: string | null; name: string | null; serverId: string | null }>();
-  if (parentChIdx >= 0) {
-    for (const row of results[parentChIdx] as Array<{ id: string; type: string | null; name: string | null; serverId: string | null }>) {
-      parentChannelById.set(row.id, row);
-    }
-  }
-
-  const parentSeqById = new Map<string, number>();
-  if (parentMsgIdx >= 0) {
-    for (const row of results[parentMsgIdx] as Array<{ id: string; seq: number }>) {
-      parentSeqById.set(row.id, row.seq);
-    }
-  }
-
-  const serverHandleById = new Map<string, string>();
-  if (serverIdx >= 0) {
-    for (const row of results[serverIdx] as Array<{ id: string; name: string; discriminator: string }>) {
-      serverHandleById.set(row.id, formatHandle(row.name, row.discriminator));
-    }
-  }
+  const parentChannelById = new Map(res.get(parentChSlot).map((row) => [row.id, row]));
+  const parentSeqById = new Map(res.get(parentMsgSlot).map((row) => [row.id, row.seq]));
+  const serverHandleById = new Map(
+    res.get(serverSlot).map((row) => [row.id, formatHandle(row.name, row.discriminator)]),
+  );
 
   // Edge case: thread whose parent channel belongs to a serverId not on the child row.
   const extraServerIds = [
@@ -939,40 +869,41 @@ export async function batchBotSendPreflight(
     replyToSeq?: number;
   },
 ) {
-  const statements: BatchItem<"sqlite">[] = [];
-  let replayIdx = -1;
-  let seqIdx = -1;
-  let readStateIdx = -1;
-  let replyIdx = -1;
-
-  if (input.clientNonce !== undefined) {
-    replayIdx = statements.length;
-    statements.push(buildNonceReplayQuery(db, input.authorId, input.clientNonce));
-  }
-  if (input.requireAlignment) {
-    seqIdx = statements.length;
-    statements.push(
-      db.select({ nextSeq: communityMessageSeq.nextSeq }).from(communityMessageSeq).where(eq(communityMessageSeq.channelId, input.channelId)).limit(1),
-    );
-    readStateIdx = statements.length;
-    statements.push(
-      db.select({ lastReadSeq: communityReadState.lastReadSeq }).from(communityReadState)
+  const plan = createBatchPlan();
+  const replaySlot = plan.addIf(
+    input.clientNonce !== undefined,
+    () => buildNonceReplayQuery(db, input.authorId, input.clientNonce!),
+  );
+  const seqSlot = plan.addIf(
+    input.requireAlignment,
+    () =>
+      db
+        .select({ nextSeq: communityMessageSeq.nextSeq })
+        .from(communityMessageSeq)
+        .where(eq(communityMessageSeq.channelId, input.channelId))
+        .limit(1),
+  );
+  const readStateSlot = plan.addIf(
+    input.requireAlignment,
+    () =>
+      db
+        .select({ lastReadSeq: communityReadState.lastReadSeq })
+        .from(communityReadState)
         .where(and(eq(communityReadState.userId, input.authorId), eq(communityReadState.channelId, input.channelId)))
         .limit(1),
-    );
-  }
-  if (input.replyToSeq !== undefined) {
-    replyIdx = statements.length;
-    statements.push(buildReplyTargetBySeqQuery(db, input.channelId, input.replyToSeq));
-  }
+  );
+  const replySlot = plan.addIf(
+    input.replyToSeq !== undefined,
+    () => buildReplyTargetBySeqQuery(db, input.channelId, input.replyToSeq!),
+  );
 
-  const results = await runBatchDynamic(db, statements);
-  type RawReplay = Awaited<ReturnType<typeof buildNonceReplayQuery>>[number];
-  type RawReply = Awaited<ReturnType<typeof buildReplyTargetBySeqQuery>>[number];
-  const rawReplay = replayIdx >= 0 ? ((results[replayIdx] as RawReplay[])[0] ?? null) : null;
+  const res = await plan.execute(db);
+  const rawReplay = res.get(replaySlot)?.[0] ?? null;
   const replayRow = rawReplay ? { ...rawReplay, embeds: safeParseEmbeds(rawReplay.embeds, rawReplay.id) } : null;
-  const latestSeq = seqIdx >= 0 ? ((results[seqIdx] as Array<{ nextSeq: number }>)[0]?.nextSeq ?? 0) : undefined;
-  const readState = readStateIdx >= 0 ? ((results[readStateIdx] as Array<{ lastReadSeq: number }>)[0] ?? null) : null;
-  const replyTarget = replyIdx >= 0 ? ((results[replyIdx] as RawReply[])[0] ?? null) : undefined;
+  const seqRows = res.get(seqSlot);
+  const latestSeq = seqRows !== undefined ? (seqRows[0]?.nextSeq ?? 0) : undefined;
+  const readState = res.get(readStateSlot)?.[0] ?? null;
+  const replyRows = res.get(replySlot);
+  const replyTarget = replyRows !== undefined ? (replyRows[0] ?? null) : undefined;
   return { replayRow, latestSeq, readState, replyTarget };
 }

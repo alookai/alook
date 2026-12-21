@@ -116,12 +116,8 @@ async function handleBotFriendRequest(
   bot: ApiBotActor,
 ): Promise<Response> {
   const { userId: botUserId, ownerUserId } = bot
-  let raw: unknown
-  try {
-    raw = await req.json()
-  } catch {
-    return Response.json({ error: "invalid JSON body" }, { status: 400 })
-  }
+  const [raw, jsonErr] = await parseJsonBody<unknown>(req, "invalid JSON body")
+  if (jsonErr) return jsonErr
   const parsed = CommunityAgentFriendRequestSchema.safeParse(raw)
   if (!parsed.success) {
     return Response.json({ error: "invalid payload" }, { status: 400 })

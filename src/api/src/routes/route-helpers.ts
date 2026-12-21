@@ -1,12 +1,18 @@
 import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
-import type { Database, queries } from "@alook/shared/db"
+import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
 import type { ApiPrefetchedBundleMessage } from "../services/attention-resources"
 import type { ApiExecutionContextLike } from "../services/broadcast"
+import { getDb, getPrimaryDb } from "../services/db"
 import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
 import type { ApiMessageSendDeps } from "../services/message-send"
+import {
+  requireChannelAccess,
+  requireServerAdmin,
+  requireServerMember,
+} from "../services/permissions"
 import { resolveTargetForMember } from "../services/resolve-ref"
 import type {
   ApiBotActor,
@@ -16,6 +22,23 @@ import type {
 } from "../types"
 
 const REF_PLACEHOLDER_ID = "resolve"
+
+type SafeParseSchema<T> = {
+  safeParse: (
+    input: unknown,
+  ) =>
+    | { success: true; data: T }
+    | {
+        success: false
+        error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }
+      }
+}
+
+type ServerAdminResolveOpts = {
+  userId?: string
+  missingError?: string
+  headers?: HeadersInit
+}
 
 export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike | undefined {
   try {
@@ -38,19 +61,11 @@ export async function parseJsonBody<T = Record<string, unknown>>(
 
 export async function parseValidatedJsonBody<T>(
   req: Request,
-  schema: {
-    safeParse: (
-      input: unknown,
-    ) =>
-      | { success: true; data: T }
-      | {
-          success: false
-          error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }
-        }
-  },
+  schema: SafeParseSchema<T>,
   fallbackError?: string,
+  invalidJsonError?: string,
 ): Promise<[T, null] | [null, Response]> {
-  const [rawBody, jsonErr] = await parseJsonBody<unknown>(req)
+  const [rawBody, jsonErr] = await parseJsonBody<unknown>(req, invalidJsonError)
   if (jsonErr) return [null, jsonErr]
   const parsed = schema.safeParse(rawBody)
   if (!parsed.success) {
@@ -61,6 +76,72 @@ export async function parseValidatedJsonBody<T>(
   }
   return [parsed.data, null]
 }
+
+async function resolveServerRoleWithDb<T>(
+  c: Context<AppEnv>,
+  db: Database,
+  guard: (
+    db: Database,
+    serverId: string,
+    userId: string,
+  ) => Promise<{ ok: true; value: T } | { ok: false; status: number; error: string }>,
+  opts?: ServerAdminResolveOpts,
+) {
+  const serverId = c.req.param("id")
+  if (!serverId) {
+    return [
+      null,
+      Response.json(
+        { error: opts?.missingError ?? "missing server id" },
+        { status: 400, headers: opts?.headers },
+      ),
+    ] as const
+  }
+  const userId = opts?.userId ?? c.get("humanAuth")!.userId
+  const auth = await guard(db, serverId, userId)
+  if (!auth.ok) {
+    return [
+      null,
+      Response.json({ error: auth.error }, { status: auth.status, headers: opts?.headers }),
+    ] as const
+  }
+  return [{ serverId, userId, db, member: auth.value }, null] as const
+}
+
+export const resolveServerAdminPrimary = (c: Context<AppEnv>, opts?: ServerAdminResolveOpts) =>
+  resolveServerRoleWithDb(c, getPrimaryDb(c.env.DB), requireServerAdmin, opts)
+
+export const resolveServerMemberRead = (c: Context<AppEnv>) =>
+  resolveServerRoleWithDb(c, getDb(c.env.DB), requireServerMember)
+
+export async function resolveOwnedBotPrimary(c: Context<AppEnv>, notFoundError = "bot not found") {
+  const botId = c.req.param("id")
+  if (!botId) return [null, Response.json({ error: "missing bot id" }, { status: 400 })] as const
+  const userId = c.get("humanAuth")!.userId
+  const db = getPrimaryDb(c.env.DB)
+  const bot = await queries.communityBot.getBotOwnedBy(db, botId, userId)
+  if (!bot) return [null, Response.json({ error: notFoundError }, { status: 404 })] as const
+  return [{ bot, botId, userId, db }, null] as const
+}
+
+async function resolveChannelAccessWithDb(c: Context<AppEnv>, db: Database, userId?: string) {
+  const channelId = c.req.param("id")
+  if (!channelId) {
+    return [null, Response.json({ error: "missing channel id" }, { status: 400 })] as const
+  }
+  const resolvedUserId = userId ?? c.get("humanAuth")!.userId
+  const access = await requireChannelAccess(db, channelId, resolvedUserId)
+  if (!access.ok) {
+    return [null, Response.json({ error: access.error }, { status: access.status })] as const
+  }
+  return [{ channelId, userId: resolvedUserId, db, access: access.value }, null] as const
+}
+
+export const resolveChannelAccessRead = (c: Context<AppEnv>) =>
+  resolveChannelAccessWithDb(c, getDb(c.env.DB))
+
+export const resolveChannelAccessPrimary = (c: Context<AppEnv>, userId?: string) =>
+  resolveChannelAccessWithDb(c, getPrimaryDb(c.env.DB), userId)
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
   if (actor.kind === "bot" || actor.kind === "work_thread_machine") {

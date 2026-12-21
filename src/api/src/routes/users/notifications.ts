@@ -17,114 +17,89 @@ import {
   parseNotificationLevelBody,
 } from "../route-helpers"
 
-async function handleChannelNotificationMutation(c: Context<AppEnv>, mode: "set" | "delete") {
-  const pathChannelId = c.req.param("id")
-  if (!pathChannelId) return c.json({ error: "missing channel id" }, 400)
+async function handleNotificationMutation(
+  c: Context<AppEnv>,
+  scope: "channel" | "server",
+  mode: "set" | "delete",
+) {
+  const pathId = c.req.param("id")
+  if (!pathId) return c.json({ error: `missing ${scope} id` }, 400)
 
   const db = getPrimaryDb(c.env.DB)
   const actor = c.get("actor")!
   const userId = actor.userId
-  let channelId = pathChannelId
+  let targetId = pathId
   let botRef: string | null = null
 
   if (actor.kind === "bot") {
-    const resolved = await resolveBotChannelId(
-      db,
-      userId,
-      pathChannelId,
-      new URL(c.req.raw.url).searchParams.get("ref"),
-    )
-    if (!resolved.ok) return resolved.response
-    channelId = resolved.channelId
-    botRef = resolved.ref
+    const params = new URL(c.req.raw.url).searchParams
+    if (scope === "channel") {
+      const resolved = await resolveBotChannelId(db, userId, pathId, params.get("ref"))
+      if (!resolved.ok) return resolved.response
+      targetId = resolved.channelId
+      botRef = resolved.ref
+    } else {
+      const resolved = await resolveBotServerId(db, userId, pathId, params.get("server"))
+      if (!resolved.ok) return resolved.response
+      targetId = resolved.serverId
+      botRef = `/${resolved.serverRef}`
+    }
   }
 
-  const auth = await requireMessageSurfaceAccess(db, channelId, userId)
-  if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+  let channelForBotResult: Parameters<typeof buildChannelNotificationSettingResult>[3] | undefined
+  if (scope === "channel") {
+    const auth = await requireMessageSurfaceAccess(db, targetId, userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    channelForBotResult = auth.value.channel
+  } else {
+    const auth = await requireServerMember(db, targetId, userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+  }
 
   const actorKind = actor.kind === "human" ? "human" : "bot"
   let result: { setting: unknown; readStateRevision: number | null }
   if (mode === "set") {
     const [level, bodyErr] = await parseNotificationLevelBody(c.req.raw)
     if (bodyErr) return bodyErr
-    result = await queries.communityNotificationSetting.setChannelLevel(db, {
-      userId,
-      channelId,
-      level,
-      actorKind,
-    })
+    result = scope === "channel"
+      ? await queries.communityNotificationSetting.setChannelLevel(db, {
+          userId,
+          channelId: targetId,
+          level,
+          actorKind,
+        })
+      : await queries.communityNotificationSetting.setServerLevel(db, {
+          userId,
+          serverId: targetId,
+          level,
+          actorKind,
+        })
   } else {
-    result = await queries.communityNotificationSetting.removeChannelOverride(db, {
-      userId,
-      channelId,
-      actorKind,
-    })
+    result = scope === "channel"
+      ? await queries.communityNotificationSetting.removeChannelOverride(db, {
+          userId,
+          channelId: targetId,
+          actorKind,
+        })
+      : await queries.communityNotificationSetting.removeServerOverride(db, {
+          userId,
+          serverId: targetId,
+          actorKind,
+        })
   }
 
   if (actor.kind === "human") {
     await broadcastNotificationPolicyRevision(makeFanoutDeps(c, db), userId, result.readStateRevision)
-    return mode === "set" ? c.json(result.setting, 200) : new Response(null, { status: 204 })
-  }
-
-  return c.json(
-    await buildChannelNotificationSettingResult(db, userId, botRef!, auth.value.channel),
-    200,
-  )
-}
-
-async function handleServerNotificationMutation(c: Context<AppEnv>, mode: "set" | "delete") {
-  const pathServerId = c.req.param("id")
-  if (!pathServerId) return c.json({ error: "missing server id" }, 400)
-
-  const db = getPrimaryDb(c.env.DB)
-  const actor = c.get("actor")!
-  const userId = actor.userId
-  let serverId = pathServerId
-  let botServerRef: string | null = null
-
-  if (actor.kind === "bot") {
-    const resolved = await resolveBotServerId(
-      db,
-      userId,
-      pathServerId,
-      new URL(c.req.raw.url).searchParams.get("server"),
-    )
-    if (!resolved.ok) return resolved.response
-    serverId = resolved.serverId
-    botServerRef = resolved.serverRef
-  }
-
-  const auth = await requireServerMember(db, serverId, userId)
-  if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-
-  const actorKind = actor.kind === "human" ? "human" : "bot"
-  let result: { setting: unknown; readStateRevision: number | null }
-  if (mode === "set") {
-    const [level, bodyErr] = await parseNotificationLevelBody(c.req.raw)
-    if (bodyErr) return bodyErr
-    result = await queries.communityNotificationSetting.setServerLevel(db, {
-      userId,
-      serverId,
-      level,
-      actorKind,
-    })
-  } else {
-    result = await queries.communityNotificationSetting.removeServerOverride(db, {
-      userId,
-      serverId,
-      actorKind,
-    })
-  }
-
-  if (actor.kind === "human") {
-    await broadcastNotificationPolicyRevision(makeFanoutDeps(c, db), userId, result.readStateRevision)
-    return mode === "set"
-      ? c.json(result.setting, 200)
+    if (mode === "set") return c.json(result.setting, 200)
+    return scope === "channel"
+      ? new Response(null, { status: 204 })
       : c.json({ ok: true, deleted: Boolean(result.setting) }, 200)
   }
 
   return c.json(
-    await buildServerNotificationSettingResult(db, userId, `/${botServerRef!}`, serverId),
+    scope === "channel"
+      ? await buildChannelNotificationSettingResult(db, userId, botRef!, channelForBotResult!)
+      : await buildServerNotificationSettingResult(db, userId, botRef!, targetId),
     200,
   )
 }
@@ -150,14 +125,14 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
     return c.json(settings, 200)
   })
   .put("/me/notifications/channel/:id", requireCommunityActor(), (c) =>
-    handleChannelNotificationMutation(c, "set"),
+    handleNotificationMutation(c, "channel", "set"),
   )
   .delete("/me/notifications/channel/:id", requireCommunityActor(), (c) =>
-    handleChannelNotificationMutation(c, "delete"),
+    handleNotificationMutation(c, "channel", "delete"),
   )
   .put("/me/notifications/server/:id", requireCommunityActor(), (c) =>
-    handleServerNotificationMutation(c, "set"),
+    handleNotificationMutation(c, "server", "set"),
   )
   .delete("/me/notifications/server/:id", requireCommunityActor(), (c) =>
-    handleServerNotificationMutation(c, "delete"),
+    handleNotificationMutation(c, "server", "delete"),
   )

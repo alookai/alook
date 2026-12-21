@@ -1,6 +1,6 @@
 import { MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -19,6 +19,34 @@ import {
   parseJsonBody,
   rejectBotResponse,
 } from "../route-helpers"
+
+async function broadcastPinChanged(
+  c: Context<AppEnv>,
+  db: ReturnType<typeof getPrimaryDb>,
+  userId: string,
+  channelId: string,
+  pinnedAt: string | null,
+) {
+  await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+    type: WS_EVENTS.CHANNEL_PIN_CHANGED,
+    channelId,
+    pinnedAt,
+  })
+  return c.json({ channelId, pinnedAt }, 200)
+}
+
+async function handleUnpinConversation(c: Context<AppEnv>, kind: "dm" | "thread") {
+  const id = c.req.param("id")
+  if (!id) return c.json({ error: "channel id required" }, 400)
+  const { userId } = c.get("humanAuth")!
+  const db = getPrimaryDb(c.env.DB)
+  if (kind === "dm") {
+    await queries.communityDmPin.unpinDmConversation(db, userId, id)
+  } else {
+    await queries.communityThreadPin.unpinThreadConversation(db, userId, id)
+  }
+  return broadcastPinChanged(c, db, userId, id, null)
+}
 
 export const usersDmsRoutes = new Hono<AppEnv>()
   .get("/me/dms/following-bots", requireHumanAuth(), async (c) => {
@@ -121,37 +149,15 @@ export const usersDmsRoutes = new Hono<AppEnv>()
   .put("/me/dms/:id/pin", requireHumanAuth(), async (c) => {
     const id = c.req.param("id")
     if (!id) return c.json({ error: "channel id required" }, 400)
-    const auth = c.get("humanAuth")!
-
+    const { userId } = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
-    const result = await queries.communityDmPin.pinDmConversation(db, auth.userId, id)
+    const result = await queries.communityDmPin.pinDmConversation(db, userId, id)
     if (!result.pinned || !result.pinnedAt) {
       return c.json({ error: "direct message conversation not found" }, 404)
     }
-
-    await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
-      channelId: id,
-      pinnedAt: result.pinnedAt,
-    })
-
-    return c.json({ channelId: id, pinnedAt: result.pinnedAt }, 200)
+    return broadcastPinChanged(c, db, userId, id, result.pinnedAt)
   })
-  .delete("/me/dms/:id/pin", requireHumanAuth(), async (c) => {
-    const id = c.req.param("id")
-    if (!id) return c.json({ error: "channel id required" }, 400)
-    const auth = c.get("humanAuth")!
-
-    const db = getPrimaryDb(c.env.DB)
-    await queries.communityDmPin.unpinDmConversation(db, auth.userId, id)
-    await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
-      channelId: id,
-      pinnedAt: null,
-    })
-
-    return c.json({ channelId: id, pinnedAt: null }, 200)
-  })
+  .delete("/me/dms/:id/pin", requireHumanAuth(), (c) => handleUnpinConversation(c, "dm"))
   .post("/me/group-dms", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const rejected = rejectBotResponse(actor)
@@ -259,26 +265,6 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       return c.json({ error: `You can pin up to ${result.limit} threads per channel` }, 409)
     }
 
-    await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
-      channelId: id,
-      pinnedAt: result.pinnedAt,
-    })
-
-    return c.json({ channelId: id, pinnedAt: result.pinnedAt }, 200)
+    return broadcastPinChanged(c, db, auth.userId, id, result.pinnedAt)
   })
-  .delete("/me/threads/:id/pin", requireHumanAuth(), async (c) => {
-    const id = c.req.param("id")
-    if (!id) return c.json({ error: "channel id required" }, 400)
-    const auth = c.get("humanAuth")!
-
-    const db = getPrimaryDb(c.env.DB)
-    await queries.communityThreadPin.unpinThreadConversation(db, auth.userId, id)
-    await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
-      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
-      channelId: id,
-      pinnedAt: null,
-    })
-
-    return c.json({ channelId: id, pinnedAt: null }, 200)
-  })
+  .delete("/me/threads/:id/pin", requireHumanAuth(), (c) => handleUnpinConversation(c, "thread"))
