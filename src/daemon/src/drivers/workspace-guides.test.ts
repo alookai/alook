@@ -74,6 +74,10 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("--backend");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("--model");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("platform machine --backends");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("Inherit your own backend & model by default");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("omit `--backend` and `--model` on `clone create`");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("Only pass `--backend` or `--model` when your owner explicitly asks");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain('"Second-opinion review" --backend');
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("72h");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("(up to 5 active)");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("Hand off the cloud ref, local paths, and gathered context");

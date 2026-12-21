@@ -350,7 +350,11 @@ describe("alook clone CLI commands (black-box)", () => {
     for (const [args, expected] of [
       [["clone", "-h"], "72h"],
       [["clone", "-h"], "--backend"],
+      [["clone", "-h"], "omit --backend and --model by default to inherit your own runtime/model"],
+      [["clone", "-h"], "Only pass --backend <id> or --model <id> when your owner explicitly asks"],
       [["clone", "create", "-h"], "--model"],
+      [["clone", "create", "-h"], "override agent backend ID ONLY when your owner explicitly asks (omit by default to inherit host bot's backend"],
+      [["clone", "create", "-h"], "override full model ID ONLY when your owner explicitly asks (omit by default to inherit host bot's model, or use the selected backend's default when --backend is set)"],
       [["clone", "delete", "-h"], "soft-delete"],
       [["clone", "recover", "-h"], "prior session context"],
       [["clone", "list", "-h"], "--deleted"],
@@ -359,7 +363,7 @@ describe("alook clone CLI commands (black-box)", () => {
       const helpProg = new Command().exitOverride().configureOutput({ writeOut: (s) => { helpOut += s; }, writeErr: () => {} });
       registerCloneCommands(helpProg, () => {});
       await expect(helpProg.parseAsync(["node", "alook", ...args])).rejects.toThrow();
-      expect(helpOut).toContain(expected);
+      expect(helpOut.replace(/\s+/g, " ")).toContain(expected);
     }
   });
 

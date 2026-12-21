@@ -182,7 +182,7 @@ function guidesAndCapabilitiesSection(): string {
     "|---|---|",
     "| Inline HTML snippet, decision card (`--ask`), living/shareable Page, Slides, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Refs, visibility, `/c/invite/...` join, UI/feedback, or external alerts (GitHub/Sentry/Stripe/CI) & IM (Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
-    "| Multi-agent / multi-backend parallel work under one bot, or tasks needing another online machine's OS/GPU/local repo (cross-machine) | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
+    "| Parallel background work under one bot, owner-requested backend/model switch, or tasks on another online machine (cross-machine) | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
     "| Hands-off Workbench thread supervision (act as owner proxy until done) | Suggest `@mention` in `/.work/<id>` (`setting notification -h`) |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
