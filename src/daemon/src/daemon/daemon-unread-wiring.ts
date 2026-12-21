@@ -2,6 +2,7 @@ import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
+import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -55,6 +56,7 @@ export interface DaemonLocalServicesDeps {
   localSelfUploadCache: LocalSelfUploadCache;
   inboxAckBeacons: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
+  peerKeyPinStore?: PeerKeyPinStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
@@ -80,6 +82,10 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
       filterBatchWithResult: (botId, texts, options) => deps.localPiiStore.filterBatchWithResult(botId, texts, options),
       local: (botId, input) => deps.localPiiStore.local(botId, input),
+      exportForSync: (botId) => deps.localPiiStore.exportForSync(botId),
+      applySyncedPipeline: (botId, synced) => deps.localPiiStore.applySyncedPipeline(botId, synced),
+      hasSyncedPipeline: (botId) => deps.localPiiStore.hasSyncedPipeline(botId),
+      clearSyncedPipeline: (botId) => deps.localPiiStore.clearSyncedPipeline(botId),
     },
     im: {
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
@@ -125,6 +131,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     selfUploads: deps.localSelfUploadCache,
     ackBeacons: deps.inboxAckBeacons,
     ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
+    ...(deps.peerKeyPinStore ? { peerKeyPinStore: deps.peerKeyPinStore } : {}),
     wakeIngress: (frame) => {
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");
@@ -145,6 +152,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getChannel: () => WsControlChannel | null;
   getWorkThreads?: () => WorkThreadManager | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveWorkThreadPiiAlertTarget?: CredentialProxyOptions["resolveWorkThreadPiiAlertTarget"];
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -154,6 +162,16 @@ export function createDaemonCredentialProxyOptions(
   return {
     localServices: deps.localServices,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
+    ...(deps.resolveWorkThreadPiiAlertTarget
+      ? { resolveWorkThreadPiiAlertTarget: deps.resolveWorkThreadPiiAlertTarget }
+      : {}),
+    onBrokenPiiFilter: ({ subjectId, workThread, error }) => {
+      if (!workThread) return;
+      deps.log.warn("work thread blocked by broken PII filter", {
+        subjectId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    },
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,

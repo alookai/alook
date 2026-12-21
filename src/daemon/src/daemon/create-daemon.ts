@@ -5,6 +5,8 @@ import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
+import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
+import { PiiError } from "../pii/evaluator.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
@@ -286,10 +288,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef?.runtime ?? null,
   });
 
+  const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
+  const localClonesStateDir = join(localClonesStateRoot, "local-clones");
+  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateDir, "peer-key-pins.json"));
+  const tunnelReplayGuard = new TunnelReplayGuard(join(localClonesStateDir, "tunnel-replay-cache.json"));
+
   const localClones = createDaemonLocalCloneRuntime({
-    stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    stateRootDir: localClonesStateRoot,
     selfMachineId: opts.machineId,
     e2eeKey,
+    peerKeyPinStore,
+    replayGuard: tunnelReplayGuard,
     selfUploads: localSelfUploadCache,
     broker,
     machineService: localMachineService,
@@ -385,6 +394,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localSelfUploadCache,
     inboxAckBeacons,
     e2eeKey,
+    peerKeyPinStore,
     timeline,
     memoryTurnTracker,
     workdirFor,
@@ -411,6 +421,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       resolveOwnerHandle: (agentId) => {
         const bot = botSync.getBot(agentId);
         return bot?.ownerName && bot?.ownerDiscriminator ? `${bot.ownerName}#${bot.ownerDiscriminator}` : undefined;
+      },
+      resolveWorkThreadPiiAlertTarget: (error) => {
+        if (!(error instanceof PiiError) || !error.sourceBotId) return undefined;
+        const botId = error.sourceBotId;
+        const runnerKey = botSync.getEnrolledKey(botId);
+        const bot = botSync.getBot(botId);
+        if (!runnerKey || !bot) return undefined;
+        const ownerHandle =
+          bot.ownerName && bot.ownerDiscriminator ? `${bot.ownerName}#${bot.ownerDiscriminator}` : undefined;
+        return { botId, runnerKey, ...(ownerHandle ? { ownerHandle } : {}) };
       },
       emitBotAuditEvent,
     }),
@@ -596,6 +616,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     selfMachineId: opts.machineId,
     e2eeKey,
+    peerKeyPinStore,
+    replayGuard: tunnelReplayGuard,
     selfSleepScheduler,
     botSync,
     recovery,

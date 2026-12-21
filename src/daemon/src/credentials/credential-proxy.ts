@@ -1,7 +1,9 @@
 import * as http from "http";
 import * as https from "https";
+import * as path from "node:path";
 import { URL } from "url";
 import { parseRef, WORK_SERVER } from "@alook/shared/community-cli-contract";
+import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import {
   CredentialBroker,
   type Capability,
@@ -12,7 +14,8 @@ import {
   type VoucherRegistration,
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
-import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
+import { isBrokenPiiFilterError, notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
@@ -116,12 +119,17 @@ export async function startCredentialProxy(
   const selfUploads = localServices?.selfUploads;
   const fetchUpstream = createUpstreamFetch(upstream, upstreamClient, upstreamAgent);
   const ackBeacons = localServices?.ackBeacons ?? options.ackBeacons;
+  const peerKeyPinStore =
+    localServices?.peerKeyPinStore
+    ?? (clonesService ? new PeerKeyPinStore(path.join(clonesService.stateDir, "peer-key-pins.json")) : undefined);
   const remoteTunnel = createRemoteTunnelClient({
     fetchUpstream,
     broker,
     selfMachineId,
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
+    peerKeyPinStore,
+    piiProxy,
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
   });
   const wakeIngress = localServices?.wakeIngress;
@@ -341,7 +349,32 @@ export async function startCredentialProxy(
         piiProxy,
         ackBeacons,
         onPiiError: (error) => {
-          if (reg.workThread) return;
+          if (isBrokenPiiFilterError(error)) {
+            options.onBrokenPiiFilter?.({
+              subjectId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId,
+              workThread: Boolean(reg.workThread),
+              error,
+            });
+          }
+          if (reg.workThread) {
+            const target = options.resolveWorkThreadPiiAlertTarget?.(error);
+            if (!target) return;
+            notifyOwnerOnBrokenPiiFilter({
+              botId: target.botId,
+              upstreamBaseUrl: broker.upstreamBaseUrl,
+              upstreamToken: target.runnerKey,
+              extraHeaders: {
+                [broker.headerNames.agentId]: target.botId,
+                [broker.headerNames.client]: broker.clientLabel,
+                [broker.headerNames.capabilities]: "send",
+              },
+              ownerHandle: target.ownerHandle,
+              error,
+              cooldowns: piiAlertCooldowns,
+              cooldownMs: options.piiErrorAlertCooldownMs,
+            });
+            return;
+          }
           notifyOwnerOnBrokenPiiFilter({
             botId: reg.agentId,
             upstreamBaseUrl: broker.upstreamBaseUrl,

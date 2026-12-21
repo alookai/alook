@@ -16,6 +16,9 @@ import {
   RemoteLocalCloneWireMessageSchema,
 } from "@alook/shared";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import { registerDaemonWsHandlers } from "../daemon/daemon-ws-handlers.js";
+import { createRemoteTunnelClient } from "../credentials/proxy-remote-tunnel.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import {
   loadOrCreateMachineE2eeKey,
@@ -24,6 +27,7 @@ import {
   sealTunnelReq,
   sealTunnelRes,
 } from "./e2ee.js";
+import { E2EE_MAX_CLOCK_SKEW_MS, PeerKeyPinStore, TunnelReplayGuard } from "./e2ee-trust.js";
 
 const tmpDirs: string[] = [];
 function mkTmp(): string {
@@ -591,6 +595,417 @@ describe("Machine B handleTunnelReq, per-agent serialization, stale teardown, PI
     } finally {
       await proxy.close();
       await lcWithKey.runtime.closeAll();
+    }
+  });
+});
+
+describe("E2EE TOFU peer key pinning, 409 downgrade prevention, freshness & durable replay protection", () => {
+  it("binds issuedAt in AAD & encrypted envelope, enforces ±120s skew window, and rejects tampering", () => {
+    const kA = loadOrCreateMachineE2eeKey();
+    const kB = loadOrCreateMachineE2eeKey();
+    const baseNow = 1_750_000_000_000;
+    const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_fresh", kind: "rpc" as const };
+    const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, { ok: 1 }, () => baseNow);
+    expect(envelope.issuedAt).toBe(baseNow);
+
+    // Within ±120s succeeds
+    expect(openTunnelReq(kB, kA.pubKeyB64Url, aad, envelope, () => baseNow + E2EE_MAX_CLOCK_SKEW_MS - 1_000).payload).toEqual({ ok: 1 });
+    expect(openTunnelReq(kB, kA.pubKeyB64Url, aad, envelope, () => baseNow - E2EE_MAX_CLOCK_SKEW_MS + 1_000).payload).toEqual({ ok: 1 });
+
+    // Stale (> +120s) or far-future (< -120s) or missing issuedAt throws
+    expect(() => openTunnelReq(kB, kA.pubKeyB64Url, aad, envelope, () => baseNow + E2EE_MAX_CLOCK_SKEW_MS + 1)).toThrow(/expired|skew/);
+    expect(() => openTunnelReq(kB, kA.pubKeyB64Url, aad, envelope, () => baseNow - E2EE_MAX_CLOCK_SKEW_MS - 1)).toThrow(/expired|skew/);
+    const { issuedAt: _stripped, ...noTs } = envelope;
+    expect(() => openTunnelReq(kB, kA.pubKeyB64Url, aad, noTs, () => baseNow)).toThrow(/issuedAt/);
+
+    // Mutating issuedAt in wire envelope fails GCM AAD authentication
+    expect(() => openTunnelReq(kB, kA.pubKeyB64Url, aad, { ...envelope, issuedAt: baseNow + 1 }, () => baseNow + 1)).toThrow();
+
+    // Response envelope also enforces issuedAt freshness & AAD binding
+    const resEnv = sealTunnelRes(resKey, kB.pubKeyB64Url, aad, { ok: 2 }, () => baseNow);
+    expect(openTunnelRes(resKey, aad, resEnv, () => baseNow)).toEqual({ ok: 2 });
+    expect(() => openTunnelRes(resKey, aad, resEnv, () => baseNow + E2EE_MAX_CLOCK_SKEW_MS + 1)).toThrow(/expired|skew/);
+    expect(() => openTunnelRes(resKey, aad, { ...resEnv, issuedAt: baseNow + 1 }, () => baseNow + 1)).toThrow();
+  });
+
+  it("enforces TOFU key pinning on Machine B RPC and Machine A wake/outbound, rejects key substitution 403, and prevents 409 silent key overwrite/retransmit", async () => {
+    const dirA = mkTmp();
+    const dirB = mkTmp();
+    const kA = loadOrCreateMachineE2eeKey();
+    const kB = loadOrCreateMachineE2eeKey();
+    const kEvil = loadOrCreateMachineE2eeKey();
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const machineService = {
+      getRuntime: () => ({ id: "claude-code", status: "healthy" as const }),
+      listRuntimes: () => [{ id: "claude-code", status: "healthy" as const }],
+    };
+
+    const wakeSentFrames: Array<{ requestId: string; sourcePubKey: string }> = [];
+    const lcB = createDaemonLocalCloneRuntime({
+      stateRootDir: dirB,
+      selfMachineId: "cm_B",
+      e2eeKey: kB,
+      broker,
+      machineService,
+      capabilities: ["read", "send"],
+      agentCliPath: undefined,
+      workdirFor: () => dirB,
+      daemonSessionFactory: async () => {
+        let endStream!: () => void;
+        const done = new Promise<void>((r) => { endStream = r; });
+        return {
+          events: (async function* () { await done; })(),
+          start: async () => ({ status: "accepted" }),
+          send: async () => ({ status: "accepted" }),
+          stop: async () => { endStream(); },
+          snapshot: () => ({ status: "idle" as const, sessionId: null }),
+        } as any;
+      },
+      getBot: () => undefined,
+      getEnrolledKey: () => undefined,
+      deliverLocalMessage: async () => false,
+      sendMachineTunnelReq: async (frame) => {
+        wakeSentFrames.push({ requestId: frame.requestId, sourcePubKey: frame.sourcePubKey });
+        // Simulate hostile/legacy relay returning 409 E2EE_KEY_MISMATCH + unauthenticated targetPubKey override
+        return {
+          type: "machine:tunnel_res",
+          requestId: frame.requestId,
+          status: 409,
+          code: "E2EE_KEY_MISMATCH",
+          error: "mismatch",
+          targetPubKey: kEvil.pubKeyB64Url,
+        };
+      },
+      getManager: () => null,
+      log: createLogger({ header: "pin-B" }),
+    });
+
+    try {
+      // 1. Initial valid RPC from Machine A pins (bot_1, cm_A) -> kA in .remote.json & peer-key-pins.json
+      const aad1 = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "pin_rpc_1", kind: "rpc" as const };
+      const { envelope: env1 } = sealTunnelReq(kA, kB.pubKeyB64Url, aad1, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+      });
+      const r1 = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "pin_rpc_1",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: env1,
+        mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 1000 },
+      });
+      expect(r1.status).toBe(200);
+      const remoteMetaPath = path.join(dirB, "local-clones", "bot_1.remote.json");
+      expect((JSON.parse(fs.readFileSync(remoteMetaPath, "utf8")) as { sourcePubKey: string }).sourcePubKey).toBe(kA.pubKeyB64Url);
+
+      // 2. Hostile RPC substituting kEvil (validly encrypted to kB!) is rejected 403 E2EE_KEY_PIN_MISMATCH BEFORE decrypting; .remote.json untouched
+      const aadEvil = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "pin_rpc_evil", kind: "rpc" as const };
+      const { envelope: envEvil } = sealTunnelReq(kEvil, kB.pubKeyB64Url, aadEvil, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+      });
+      const rEvil = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "pin_rpc_evil",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kEvil.pubKeyB64Url,
+        envelope: envEvil,
+        mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 2000 },
+      });
+      expect(rEvil).toMatchObject({ status: 403, code: "E2EE_KEY_PIN_MISMATCH" });
+      expect((JSON.parse(fs.readFileSync(remoteMetaPath, "utf8")) as { sourcePubKey: string }).sourcePubKey).toBe(kA.pubKeyB64Url);
+
+      // Spoofed sourceMachineId for already-pinned bot_1 is also rejected 403 E2EE_KEY_PIN_MISMATCH
+      const aadOther = { src: "cm_EVIL", dst: "cm_B", agentId: "bot_1", requestId: "pin_rpc_other", kind: "rpc" as const };
+      const { envelope: envOther } = sealTunnelReq(kEvil, kB.pubKeyB64Url, aadOther, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+      });
+      const rOther = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "pin_rpc_other",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_EVIL",
+        sourcePubKey: kEvil.pubKeyB64Url,
+        envelope: envOther,
+        mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 2000 },
+      });
+      expect(rOther).toMatchObject({ status: 403, code: "E2EE_KEY_PIN_MISMATCH" });
+
+      // 3. Machine B outbound wake receiving 409 + targetPubKey=kEvil makes ONLY 1 request and NEVER overwrites .remote.json
+      const cloneRec = await lcB.runtime.createClone("bot_1", "wake test");
+      lcB.runtime.sendMessage("bot_1", { isMain: false, cloneHandle: cloneRec.handle }, { threadSeq: null, text: "hello" });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(wakeSentFrames).toHaveLength(1);
+      expect((JSON.parse(fs.readFileSync(remoteMetaPath, "utf8")) as { sourcePubKey: string }).sourcePubKey).toBe(kA.pubKeyB64Url);
+
+      // 4. Machine A outbound RPC: 409 E2EE_KEY_MISMATCH makes ONLY 1 tunnel POST (no retry, no cache clear/re-encrypt)
+      const pinStoreA = new PeerKeyPinStore(path.join(dirA, "local-clones", "peer-key-pins.json"));
+      let machineInfoFetches = 0;
+      let tunnelPosts = 0;
+      let servedPubKey = kB.pubKeyB64Url;
+      let tunnelMode: "ok" | "409" = "409";
+      const regA = broker.mint("bot_1", "l1", ["read", "send"], "crk_1");
+      const internalReg = broker.check(`Bearer ${regA.voucher}`);
+      if (!internalReg.ok) throw new Error("expected valid voucher");
+
+      const makeClient = () =>
+        createRemoteTunnelClient({
+          broker,
+          selfMachineId: "cm_A",
+          selfHostFingerprint: "a".repeat(64),
+          e2eeKey: kA,
+          peerKeyPinStore: new PeerKeyPinStore(path.join(dirA, "local-clones", "peer-key-pins.json")),
+          fetchUpstream: async (pathname, init) => {
+            if (pathname === "/api/community/machines/cm_B") {
+              machineInfoFetches += 1;
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ e2eePubKey: servedPubKey, hostFingerprint: "b".repeat(64) }),
+              } as any;
+            }
+            tunnelPosts += 1;
+            if (tunnelMode === "409") {
+              return {
+                ok: false,
+                status: 409,
+                json: async () => ({ type: "machine:tunnel_res", requestId: "x", status: 409, code: "E2EE_KEY_MISMATCH", error: "mismatch" }),
+              } as any;
+            }
+            const parsed = JSON.parse(String(init.body)) as { requestId: string; envelope: any };
+            const res = await lcB.handleTunnelReq({
+              type: "machine:tunnel_req",
+              requestId: parsed.requestId,
+              kind: "rpc",
+              agentId: "bot_1",
+              sourceMachineId: "cm_A",
+              sourcePubKey: kA.pubKeyB64Url,
+              envelope: parsed.envelope,
+              mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 1000 },
+            });
+            return { ok: res.status === 200, status: res.status, json: async () => res } as any;
+          },
+        });
+
+      const client1 = makeClient();
+      const mismatchOut = await client1.sendTunnelRpc("cm_B", internalReg.reg, { method: "GET", pathname: "/__alook/local/clones" });
+      expect(mismatchOut).toMatchObject({
+        status: 409,
+        body: { code: "E2EE_KEY_MISMATCH", error: expect.stringContaining("re-trust or reset pin to resume") },
+      });
+      expect(tunnelPosts).toBe(1);
+      expect(machineInfoFetches).toBe(1);
+
+      // 5. Machine A successful RPC pins (bot_1, cm_B) -> kB on disk; after restart, cloud substituting kEvil is rejected 403 E2EE_KEY_PIN_MISMATCH!
+      tunnelMode = "ok";
+      const okOut = await client1.sendTunnelRpc("cm_B", internalReg.reg, { method: "GET", pathname: "/__alook/local/clones" });
+      expect(okOut.status).toBe(200);
+      expect(pinStoreA.get("bot_1", "cm_B")).toBe(kB.pubKeyB64Url);
+
+      servedPubKey = kEvil.pubKeyB64Url;
+      const postsBeforeSub = tunnelPosts;
+      const restartedClient = makeClient();
+      const subOut = await restartedClient.sendTunnelRpc("cm_B", internalReg.reg, { method: "GET", pathname: "/__alook/local/clones" });
+      expect(subOut).toMatchObject({ status: 403, body: { code: "E2EE_KEY_PIN_MISMATCH" } });
+      expect(tunnelPosts).toBe(postsBeforeSub);
+
+      // 6. Machine A inbound wake (daemon-ws-handlers) rejects mismatched sourcePubKey with 403 E2EE_KEY_PIN_MISMATCH before decrypting
+      const wakeResponses: any[] = [];
+      const deliveredWakes: any[] = [];
+      const listeners: Array<(cmd: any) => unknown> = [];
+      const replayGuardA = new TunnelReplayGuard(path.join(dirA, "local-clones", "tunnel-replay-cache.json"));
+      const wireWsA = () => {
+        listeners.length = 0;
+        registerDaemonWsHandlers({
+          opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_A" },
+          channel: {
+            onCommand: (cb: any) => { listeners.push(cb); },
+            onWakeDesiredAdvance: () => {},
+            onOpen: () => {},
+            reportMachineTunnelRes: (f: any) => { wakeResponses.push(f); return true; },
+          } as any,
+          imConnectorManager: {} as any,
+          workThreads: {} as any,
+          localPiiStore: {} as any,
+          inboxAckBeacons: new InboxAckBeaconStore(),
+          selfMachineId: "cm_A",
+          e2eeKey: kA,
+          peerKeyPinStore: new PeerKeyPinStore(path.join(dirA, "local-clones", "peer-key-pins.json")),
+          replayGuard: new TunnelReplayGuard(path.join(dirA, "local-clones", "tunnel-replay-cache.json")),
+          selfSleepScheduler: null,
+          botSync: { getBot: () => ({ name: "Elwira", discriminator: "8700" }), handleBotFrame: () => {} } as any,
+          recovery: {
+            deliverLocalMessage: async (_id: string, msg: any) => { deliveredWakes.push(msg); return true; },
+            bumpServerWakeEpoch: () => {},
+            bumpLocalMessageEpoch: () => {},
+            clearInterruptedTurnBestEffort: () => {},
+            restoreLocalWork: async () => {},
+            resyncPendingDiagnostics: async () => {},
+          } as any,
+          stopSignal: new AbortController().signal,
+          log: createLogger({ header: "ws-A" }),
+          isStopping: () => false,
+          getFollowWatchdog: () => null,
+          invalidateAgentUnreadBoundary: () => {},
+          refreshMachineQuotas: () => {},
+        });
+      };
+      wireWsA();
+
+      const evilWakeAad = { src: "cm_B", dst: "cm_A", agentId: "bot_1", requestId: "wake_evil_1", kind: "wake" as const };
+      const { envelope: evilWakeEnv } = sealTunnelReq(kEvil, kA.pubKeyB64Url, evilWakeAad, {
+        channel: "/.local/cm_B",
+        messages: [{ seq: "#1", channel: "/.local/cm_B", sender: "@Elwira#8700#1234", content: { text: "spoof" }, time: new Date().toISOString() }],
+        hasMore: false,
+        ackBeaconId: "cm_B:r123",
+      });
+      for (const cb of listeners) {
+        cb({
+          type: "machine:tunnel_req",
+          requestId: "wake_evil_1",
+          kind: "wake",
+          agentId: "bot_1",
+          sourceMachineId: "cm_B",
+          sourcePubKey: kEvil.pubKeyB64Url,
+          envelope: evilWakeEnv,
+        });
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      expect(wakeResponses.at(-1)).toMatchObject({ requestId: "wake_evil_1", status: 403, code: "E2EE_KEY_PIN_MISMATCH" });
+      expect(deliveredWakes).toHaveLength(0);
+
+      // 7. Replay & stale issuedAt protection on BOTH wake (surviving restart) AND RPC without nonce (surviving restart)
+      const validWakeAad = { src: "cm_B", dst: "cm_A", agentId: "bot_1", requestId: "wake_replay_1", kind: "wake" as const };
+      const { envelope: validWakeEnv } = sealTunnelReq(kB, kA.pubKeyB64Url, validWakeAad, {
+        channel: "/.local/cm_B",
+        messages: [{ seq: "#2", channel: "/.local/cm_B", sender: "@Elwira#8700#1234", content: { text: "once only" }, time: new Date().toISOString() }],
+        hasMore: false,
+        ackBeaconId: "cm_B:r124",
+      });
+      const wakeFrame = {
+        type: "machine:tunnel_req",
+        requestId: "wake_replay_1",
+        kind: "wake",
+        agentId: "bot_1",
+        sourceMachineId: "cm_B",
+        sourcePubKey: kB.pubKeyB64Url,
+        envelope: validWakeEnv,
+      };
+      for (const cb of listeners) cb(wakeFrame);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(wakeResponses.at(-1)).toMatchObject({ requestId: "wake_replay_1", status: 200 });
+      expect(deliveredWakes).toHaveLength(1);
+
+      // Re-wire Machine A WS handlers (simulating daemon restart) and replay same wakeFrame -> 409 E2EE_REPLAY_DETECTED!
+      wireWsA();
+      for (const cb of listeners) cb(wakeFrame);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(wakeResponses.at(-1)).toMatchObject({ requestId: "wake_replay_1", status: 409, code: "E2EE_REPLAY_DETECTED" });
+      expect(deliveredWakes).toHaveLength(1);
+
+      // Stale wake (>120s old) -> 409 E2EE_STALE_ENVELOPE
+      const staleWakeAad = { src: "cm_B", dst: "cm_A", agentId: "bot_1", requestId: "wake_stale_1", kind: "wake" as const };
+      const { envelope: staleWakeEnv } = sealTunnelReq(
+        kB,
+        kA.pubKeyB64Url,
+        staleWakeAad,
+        {
+          channel: "/.local/cm_B",
+          messages: [{ seq: "#3", channel: "/.local/cm_B", sender: "@Elwira#8700#1234", content: { text: "old" }, time: new Date().toISOString() }],
+          hasMore: false,
+          ackBeaconId: "cm_B:r125",
+        },
+        () => Date.now() - E2EE_MAX_CLOCK_SKEW_MS - 5_000,
+      );
+      for (const cb of listeners) {
+        cb({
+          type: "machine:tunnel_req",
+          requestId: "wake_stale_1",
+          kind: "wake",
+          agentId: "bot_1",
+          sourceMachineId: "cm_B",
+          sourcePubKey: kB.pubKeyB64Url,
+          envelope: staleWakeEnv,
+        });
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      expect(wakeResponses.at(-1)).toMatchObject({ requestId: "wake_stale_1", status: 409, code: "E2EE_STALE_ENVELOPE" });
+      expect(deliveredWakes).toHaveLength(1);
+      expect(replayGuardA.isDuplicate(`wake\0cm_B\0bot_1\0wake_replay_1`)).toBe(true);
+
+      // Machine B RPC replay without inner.body.nonce (both live and after restart) -> 409 E2EE_REPLAY_DETECTED
+      const noNonceAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "rpc_no_nonce_1", kind: "rpc" as const };
+      const { envelope: noNonceEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, noNonceAad, {
+        method: "POST",
+        pathname: "/__alook/local/clones/messages",
+        body: { channel: "/.local/cm_B", content: { text: "no nonce payload" } },
+      });
+      const noNonceFrame = {
+        type: "machine:tunnel_req" as const,
+        requestId: "rpc_no_nonce_1",
+        kind: "rpc" as const,
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: noNonceEnv,
+        mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 1000 },
+      };
+      expect((await lcB.handleTunnelReq(noNonceFrame)).status).toBe(200);
+      expect(await lcB.handleTunnelReq(noNonceFrame)).toMatchObject({ status: 409, code: "E2EE_REPLAY_DETECTED" });
+
+      // Restart Machine B runtime on same dirB -> STILL rejects replayed requestId from disk!
+      const lcBRestarted = createDaemonLocalCloneRuntime({
+        stateRootDir: dirB,
+        selfMachineId: "cm_B",
+        e2eeKey: kB,
+        broker,
+        machineService,
+        capabilities: ["read", "send"],
+        agentCliPath: undefined,
+        workdirFor: () => dirB,
+        daemonSessionFactory: async () => ({} as any),
+        getBot: () => undefined,
+        getEnrolledKey: () => undefined,
+        deliverLocalMessage: async () => false,
+        getManager: () => null,
+        log: createLogger({ header: "pin-B-restarted" }),
+      });
+      try {
+        expect(await lcBRestarted.handleTunnelReq(noNonceFrame)).toMatchObject({ status: 409, code: "E2EE_REPLAY_DETECTED" });
+
+        // Stale RPC (>120s old) -> 409 E2EE_STALE_ENVELOPE
+        const staleRpcAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "rpc_stale_1", kind: "rpc" as const };
+        const { envelope: staleRpcEnv } = sealTunnelReq(
+          kA,
+          kB.pubKeyB64Url,
+          staleRpcAad,
+          { method: "GET", pathname: "/__alook/local/clones" },
+          () => Date.now() - E2EE_MAX_CLOCK_SKEW_MS - 5_000,
+        );
+        expect(
+          await lcBRestarted.handleTunnelReq({
+            type: "machine:tunnel_req",
+            requestId: "rpc_stale_1",
+            kind: "rpc",
+            agentId: "bot_1",
+            sourceMachineId: "cm_A",
+            sourcePubKey: kA.pubKeyB64Url,
+            envelope: staleRpcEnv,
+            mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", authorizedAt: 1000 },
+          }),
+        ).toMatchObject({ status: 409, code: "E2EE_STALE_ENVELOPE" });
+      } finally {
+        await lcBRestarted.runtime.closeAll();
+      }
+    } finally {
+      await lcB.runtime.closeAll();
     }
   });
 });

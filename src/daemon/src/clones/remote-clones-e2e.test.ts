@@ -10,10 +10,12 @@ import { registerDaemonWsHandlers } from "../daemon/daemon-ws-handlers.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { createLogger } from "../logger.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { PiiStore } from "../pii/store.js";
 import type { HostCommand, MachineTunnelReqFrame, MachineTunnelResFrame, ServerApi } from "../server/contract.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { loadOrCreateMachineE2eeKey, sealTunnelReq } from "./e2ee.js";
+import { PeerKeyPinStore, TunnelReplayGuard } from "./e2ee-trust.js";
 
 const SAME_HOST_HINT =
   "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead.";
@@ -555,23 +557,44 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       expect(wakeDeliveriesA.at(-1)!.text).toContain("[ack:cm_B:ra3f]");
       expect(wakeDeliveriesA.at(-1)!.text).not.toContain("[ack:\n");
 
-      // 8b. Machine A key rotation -> Machine B wake gets 409 E2EE_KEY_MISMATCH + targetPubKey -> refreshes & retries once!
+      // 8b. Machine A key rotation WITHOUT teardown/re-trust -> Machine B wake FAILS CLOSED (no 409 silent key overwrite / retry!)
       const rotatedKeyA = loadOrCreateMachineE2eeKey();
       keyA = rotatedKeyA;
       machineMeta.cm_A!.pub = rotatedKeyA.pubKeyB64Url;
       wireHostA(rotatedKeyA);
       await proxyA.close();
       proxyA = await startProxy(brokerA, "cm_A", fpA, lcA, rotatedKeyA, selfUploadsA, piiA);
+      const remoteMetaPathB = path.join(dirB, "local-clones", "bot_main_1.remote.json");
+      const metaBeforeRotate = JSON.parse(fs.readFileSync(remoteMetaPathB, "utf8")) as { sourcePubKey: string };
       const countBeforeRotate = wakeDeliveriesA.length;
-      await sessB.api.send({ agentId: "bot_main_1", channel: "/.local/cm_B", content: { text: "AFTER_KEY_ROTATION" } });
+      await sessB.api.send({ agentId: "bot_main_1", channel: "/.local/cm_B", content: { text: "AFTER_KEY_ROTATION_BLOCKED" } });
       await new Promise((r) => setTimeout(r, 120));
-      expect(wakeDeliveriesA.length).toBeGreaterThan(countBeforeRotate);
-      expect(wakeDeliveriesA.at(-1)!.text).toContain("AFTER_KEY_ROTATION");
+      expect(wakeDeliveriesA.length).toBe(countBeforeRotate);
+      const metaAfterRotate = JSON.parse(fs.readFileSync(remoteMetaPathB, "utf8")) as { sourcePubKey: string };
+      expect(metaAfterRotate.sourcePubKey).toBe(metaBeforeRotate.sourcePubKey);
+
+      // Inbound RPC from rotated Machine A while Machine B still pins old key -> rejected 403 E2EE_KEY_PIN_MISMATCH
+      const pinnedRpcRes = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
+        headers: { authorization: `Bearer ${vMain1.voucher}` },
+      });
+      expect(pinnedRpcRes.status).toBe(403);
+      await expect(pinnedRpcRes.json()).resolves.toMatchObject({ code: "E2EE_KEY_PIN_MISMATCH" });
+
+      // Explicit pin reset via teardownRemoteAgent allows clean re-trust with rotated Machine A key
+      expect(await nodeB.lc.teardownRemoteAgent("bot_main_1")).toBe(true);
+      lcA.resetPeerPin("bot_main_1", "cm_B");
+      const reTrustCreate = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${vMain1.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ purpose: "RETRUSTED_AFTER_ROTATION" }),
+      });
+      expect(reTrustCreate.status).toBe(200);
+      const cB2 = (await reTrustCreate.json()) as { handle: string };
 
       // 9. Delete + Recover clone on Machine B
-      const delRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB.handle)}?machine=cm_B`, { method: "DELETE", headers: { authorization: `Bearer ${vMain1.voucher}` } });
+      const delRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB2.handle)}?machine=cm_B`, { method: "DELETE", headers: { authorization: `Bearer ${vMain1.voucher}` } });
       expect(delRes.status).toBe(200);
-      const recRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB.handle)}/recover?machine=cm_B`, { method: "POST", headers: { authorization: `Bearer ${vMain1.voucher}` } });
+      const recRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB2.handle)}/recover?machine=cm_B`, { method: "POST", headers: { authorization: `Bearer ${vMain1.voucher}` } });
       expect(recRes.status).toBe(200);
 
       // 10. Offline-machine reconnect convergence using serverTimeMs
@@ -591,6 +614,193 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
     } finally {
       await proxyA.close(); await proxyB.close(); await proxyC.close();
       await lcA.runtime.closeAll(); await nodeB.lc.runtime.closeAll(); await nodeC.lc.runtime.closeAll();
+      await new Promise<void>((r) => cloudServer.close(() => r()));
+    }
+  });
+
+  it("syncs owner custom PII rules E2EE-only from Machine A to Machine B and fails closed on unsynced remote agents", async () => {
+    const dirA = mkTmp(), dirB = mkTmp();
+    const keyA = loadOrCreateMachineE2eeKey(path.join(dirA, "e2ee-key-cm_A.json"));
+    const keyB = loadOrCreateMachineE2eeKey(path.join(dirB, "e2ee-key-cm_B.json"));
+    const piiStoreA = new PiiStore(path.join(dirA, "pii"));
+    const piiStoreB = new PiiStore(path.join(dirB, "pii"));
+    const pinStoreA = new PeerKeyPinStore(path.join(dirA, "local-clones", "peer-key-pins.json"));
+    const pinStoreB = new PeerKeyPinStore(path.join(dirB, "local-clones", "peer-key-pins.json"));
+    const replayB = new TunnelReplayGuard(path.join(dirB, "local-clones", "tunnel-replay-cache.json"));
+
+    const customSecret = "ACME_CUSTOM_REDLINE_9482";
+    await piiStoreA.local("bot_1", {
+      action: "add",
+      name: "AcmeRedline",
+      description: "Blocks internal Acme project secret",
+      source: `export default (text: string): boolean => text.includes("${customSecret}");`,
+    });
+
+    const wirePayloads: string[] = [];
+    const r2Uploads: string[] = [];
+    const machineMeta: Record<string, { pub: string; hostFingerprint: string }> = {
+      cm_A: { pub: keyA.pubKeyB64Url, hostFingerprint: "a".repeat(64) },
+      cm_B: { pub: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) },
+    };
+    let lcBRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
+
+    const cloudServer = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const rawBody = Buffer.concat(chunks);
+      const mInfo = url.pathname.match(/^\/api\/community\/machines\/(cm_[^/]+)$/);
+      if (mInfo && req.method === "GET") {
+        const meta = machineMeta[mInfo[1]!];
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          machineId: mInfo[1], status: "online", backends: [], e2eePubKey: meta!.pub, hostFingerprint: meta!.hostFingerprint,
+        }));
+        return;
+      }
+      if (url.pathname === "/api/community/machines/cm_B/local-clones/tunnel" && req.method === "POST") {
+        wirePayloads.push(rawBody.toString("utf8"));
+        const parsed = JSON.parse(rawBody.toString("utf8")) as { requestId: string; envelope: any };
+        const out = await lcBRef!.handleTunnelReq({
+          type: "machine:tunnel_req",
+          requestId: parsed.requestId,
+          kind: "rpc",
+          agentId: "bot_1",
+          sourceMachineId: "cm_A",
+          sourcePubKey: keyA.pubKeyB64Url,
+          envelope: parsed.envelope,
+          mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", ownerHandle: "gus#1813", authorizedAt: Date.now() },
+        });
+        res.writeHead(out.status, { "content-type": "application/json" }).end(JSON.stringify(out));
+        return;
+      }
+      if (url.pathname === "/api/community/machines/self/local-clones/attachments" && req.method === "POST") {
+        r2Uploads.push(rawBody.toString("utf8"));
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          id: `att_${r2Uploads.length}`, filename: "clean.txt", contentType: "text/plain", size: 5,
+        }));
+        return;
+      }
+      res.writeHead(404).end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((r) => cloudServer.listen(0, "127.0.0.1", () => r()));
+    const cloudUrl = `http://127.0.0.1:${(cloudServer.address() as { port: number }).port}`;
+
+    const brokerA = new CredentialBroker({ upstreamBaseUrl: cloudUrl });
+    const brokerB = new CredentialBroker({ upstreamBaseUrl: cloudUrl });
+    const machineRuntime = {
+      getRuntime: () => ({ id: "claude-code", status: "healthy" as const }),
+      listRuntimes: () => [{ id: "claude-code", status: "healthy" as const }],
+    };
+    const lcA = createDaemonLocalCloneRuntime({
+      stateRootDir: dirA, selfMachineId: "cm_A", e2eeKey: keyA, peerKeyPinStore: pinStoreA,
+      piiProxy: piiStoreA, broker: brokerA, machineService: machineRuntime,
+      capabilities: ["read", "send", "attach"], agentCliPath: undefined, workdirFor: () => dirA,
+      daemonSessionFactory: async () => makeFakeDaemonSession(),
+      getBot: (id) => id === "bot_1" ? { name: "Elwira", discriminator: "8700", runtime: "claude-code", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0 } : undefined,
+      getEnrolledKey: () => "crk_A", deliverLocalMessage: async () => true, getManager: () => null,
+      log: createLogger({ header: "pii-sync-A" }),
+    });
+    const lcB = createDaemonLocalCloneRuntime({
+      stateRootDir: dirB, selfMachineId: "cm_B", e2eeKey: keyB, peerKeyPinStore: pinStoreB, replayGuard: replayB,
+      piiProxy: piiStoreB, broker: brokerB, machineService: machineRuntime,
+      capabilities: ["read", "send", "attach"], agentCliPath: undefined, workdirFor: () => dirB,
+      daemonSessionFactory: async () => makeFakeDaemonSession(),
+      getBot: () => undefined, getEnrolledKey: () => undefined, deliverLocalMessage: async () => false,
+      getManager: () => null, log: createLogger({ header: "pii-sync-B" }),
+    });
+    lcBRef = lcB;
+    const proxyA = await startCredentialProxy(brokerA, {
+      localServices: {
+        machineId: "cm_A", hostFingerprint: "a".repeat(64), machineApiKey: "cmk_A",
+        clones: lcA.runtime, e2eeKey: keyA, peerKeyPinStore: pinStoreA, pii: piiStoreA,
+      } as any,
+    });
+    const proxyB = await startCredentialProxy(brokerB, {
+      localServices: {
+        machineId: "cm_B", hostFingerprint: "b".repeat(64), machineApiKey: "cmk_B",
+        clones: lcB.runtime, e2eeKey: keyB, peerKeyPinStore: pinStoreB, pii: piiStoreB,
+      } as any,
+    });
+    lcA.setProxyUrl(proxyA.url);
+    lcB.setProxyUrl(proxyB.url);
+
+    try {
+      // 1. Before any sync for bot_unsynced, Machine B remote clone FAILS CLOSED on uploads & cross-machine messages (422 PII_CONFIG_UNAVAILABLE)
+      const unsyncedVoucher = brokerB.mintClone("bot_unsynced", "Ghost#0001#1111", "", ["read", "send", "attach"], { remoteLocalOnly: true });
+      const unsyncedForm = new FormData();
+      unsyncedForm.append("file", new Blob(["totally clean content"], { type: "text/plain" }), "clean.txt");
+      const unsyncedUpload = await fetch(`${proxyB.url}/api/community/channels/resolve/attachments`, {
+        method: "POST", headers: { authorization: `Bearer ${unsyncedVoucher.voucher}` }, body: unsyncedForm,
+      });
+      expect(unsyncedUpload.status).toBe(422);
+      await expect(unsyncedUpload.json()).resolves.toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
+      expect(r2Uploads).toHaveLength(0);
+
+      const unsyncedMsg = await fetch(`${proxyB.url}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${unsyncedVoucher.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/.local/cm_B", content: { text: "clean message" } }),
+      });
+      expect(unsyncedMsg.status).toBe(422);
+      await expect(unsyncedMsg.json()).resolves.toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
+
+      // 2. Machine A creates clone on Machine B -> carries custom PII pipeline inside E2EE envelope (never plaintext on wire!)
+      const vMain = brokerA.mint("bot_1", "launch_pii", ["read", "send", "attach"], "crk_A");
+      const createdRes = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${vMain.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ purpose: "Run checks" }),
+      });
+      expect(createdRes.status).toBe(200);
+      const created = (await createdRes.json()) as { handle: string };
+      expect(wirePayloads.join("\n")).not.toContain(customSecret);
+      expect(wirePayloads.join("\n")).not.toContain("AcmeRedline");
+      expect(piiStoreB.hasSyncedPipeline("bot_1")).toBe(true);
+
+      // 3. Machine B enforces synced custom PII rule on both cross-machine messages and attachment uploads!
+      const cloneVoucher = brokerB.mintClone("bot_1", created.handle, "", ["read", "send", "attach"], { remoteLocalOnly: true });
+      const blockedMsg = await fetch(`${proxyB.url}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cloneVoucher.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/.local/cm_B", content: { text: `leak ${customSecret}` } }),
+      });
+      expect(blockedMsg.status).toBe(422);
+      await expect(blockedMsg.json()).resolves.toMatchObject({
+        code: "PII_BLOCKED",
+        triggeredFilters: [{ name: "AcmeRedline" }],
+      });
+
+      const blockedForm = new FormData();
+      blockedForm.append("file", new Blob([`report: ${customSecret}`], { type: "text/plain" }), "report.txt");
+      const blockedUpload = await fetch(`${proxyB.url}/api/community/channels/resolve/attachments`, {
+        method: "POST", headers: { authorization: `Bearer ${cloneVoucher.voucher}` }, body: blockedForm,
+      });
+      expect(blockedUpload.status).toBe(422);
+      await expect(blockedUpload.json()).resolves.toMatchObject({
+        code: "PII_BLOCKED",
+        triggeredFilters: [{ name: "AcmeRedline" }],
+      });
+      expect(r2Uploads).toHaveLength(0);
+
+      // Clean upload & clean message succeed
+      const okForm = new FormData();
+      okForm.append("file", new Blob(["all clear"], { type: "text/plain" }), "ok.txt");
+      const okUpload = await fetch(`${proxyB.url}/api/community/channels/resolve/attachments`, {
+        method: "POST", headers: { authorization: `Bearer ${cloneVoucher.voucher}` }, body: okForm,
+      });
+      expect(okUpload.status).toBe(200);
+      expect(r2Uploads).toHaveLength(1);
+
+      // 4. Teardown clears synced PII snapshot on Machine B so subsequent uploads fail closed again
+      expect(await lcB.teardownRemoteAgent("bot_1")).toBe(true);
+      expect(piiStoreB.hasSyncedPipeline("bot_1")).toBe(false);
+    } finally {
+      await proxyA.close();
+      await proxyB.close();
+      await lcA.runtime.closeAll();
+      await lcB.runtime.closeAll();
+      await piiStoreA.close();
+      await piiStoreB.close();
       await new Promise<void>((r) => cloudServer.close(() => r()));
     }
   });

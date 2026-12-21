@@ -516,7 +516,7 @@ function tunnelErr(
   status: number,
   error: string,
   code: string,
-  extra?: { hint?: string; targetPubKey?: string },
+  extra?: { hint?: string },
 ): MachineTunnelResFrame {
   return {
     type: "machine:tunnel_res",
@@ -525,7 +525,6 @@ function tunnelErr(
     error,
     code,
     ...(extra?.hint ? { hint: extra.hint } : {}),
-    ...(extra?.targetPubKey ? { targetPubKey: extra.targetPubKey } : {}),
   }
 }
 
@@ -724,7 +723,6 @@ export async function handleMachineTunnelUplinkFrame(
     return
   }
 
-  const targetPubKey = extractMachineE2eePubKey(targetMachine?.metadata)
   const body = JSON.stringify({
     type: "machine:tunnel_req" as const,
     requestId: req.data.requestId,
@@ -741,9 +739,6 @@ export async function handleMachineTunnelUplinkFrame(
       send({
         ...valid.data,
         requestId: req.data.requestId,
-        ...(valid.data.status === 409 && valid.data.code === "E2EE_KEY_MISMATCH" && targetPubKey
-          ? { targetPubKey }
-          : {}),
       })
       return
     }

@@ -217,11 +217,12 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
       hint: "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead.",
     })
 
-    // Machine A 409 E2EE_KEY_MISMATCH enriches response with fresh targetPubKey
+    // Machine A 409 E2EE_KEY_MISMATCH must NOT attach unauthenticated targetPubKey auto-overrides
     ws.sent.length = 0
     const mismatchStub = vi.fn(async () => Response.json({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH", error: "mismatch" }))
     await handleMachineTunnelUplinkFrame(makeContext([ws], mismatchStub), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(ws.sent[0]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH", targetPubKey: PUB_A })
+    expect(ws.sent[0]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH" })
+    expect(ws.sent[0]).not.toHaveProperty("targetPubKey")
 
     // Happy path forwards to Machine A DO /tunnel and returns response to Machine B
     ws.sent.length = 0

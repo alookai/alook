@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { openTunnelRes, sealTunnelReq, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
+  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
+  E2EE_KEY_PIN_MISMATCH_CODE,
+  E2EE_KEY_PIN_MISMATCH_ERROR,
+  PeerKeyPinStore,
+} from "../clones/e2ee-trust.js";
+import { PiiError } from "../pii/evaluator.js";
+import type { PiiProxy } from "../pii/proxy.js";
+import type { SyncedPiiPipeline } from "../pii/store.js";
+import {
   E2EE_PUBKEY_RE,
   REMOTE_TUNNEL_TIMEOUT_MS,
   isSamePhysicalHost,
@@ -16,6 +25,7 @@ export interface LocalClonesInnerRequest {
   pathname: string;
   query?: Record<string, string>;
   body?: Record<string, unknown>;
+  piiSync?: SyncedPiiPipeline;
 }
 
 export interface RemoteTunnelClient {
@@ -24,6 +34,7 @@ export interface RemoteTunnelClient {
     reg: InternalRegistration,
     inner: LocalClonesInnerRequest,
   ): Promise<{ status: number; body: unknown }>;
+  resetPeerPin(agentId: string, machineId?: string): void;
 }
 
 interface CachedPeerInfo {
@@ -70,9 +81,13 @@ export function createRemoteTunnelClient(deps: {
   selfMachineId?: string;
   selfHostFingerprint?: string;
   e2eeKey?: MachineE2eeKeyPair;
+  peerKeyPinStore?: PeerKeyPinStore;
+  piiProxy?: PiiProxy;
   timeoutMs?: number;
 }): RemoteTunnelClient {
   const peerCache = new Map<string, CachedPeerInfo>();
+  const peerKeyPinStore = deps.peerKeyPinStore ?? new PeerKeyPinStore();
+  let lastPinRevision = -1;
   const timeoutMs = deps.timeoutMs ?? (REMOTE_TUNNEL_TIMEOUT_MS + 2_000);
 
   const botHeaders = (reg: InternalRegistration, extra?: Record<string, string>) => ({
@@ -97,8 +112,30 @@ export function createRemoteTunnelClient(deps: {
     targetMachineId: string,
     reg: InternalRegistration,
   ): Promise<{ ok: true; peer: CachedPeerInfo } | { ok: false; status: number; body: unknown }> => {
+    let pinned: string | undefined;
+    try {
+      const rev = peerKeyPinStore.revision();
+      if (lastPinRevision !== -1 && rev !== lastPinRevision) {
+        peerCache.clear();
+      }
+      lastPinRevision = rev;
+      pinned = peerKeyPinStore.get(reg.agentId, targetMachineId);
+    } catch {
+      return {
+        ok: false,
+        ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR),
+      };
+    }
     const cached = peerCache.get(targetMachineId);
-    if (cached) return { ok: true, peer: cached };
+    if (cached) {
+      if (pinned && cached.pubKey !== pinned) {
+        return {
+          ok: false,
+          ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR),
+        };
+      }
+      return { ok: true, peer: cached };
+    }
     const r = await deps.fetchUpstream(
       `/api/community/machines/${encodeURIComponent(targetMachineId)}`,
       { method: "GET", headers: botHeaders(reg), signal: AbortSignal.timeout(timeoutMs) },
@@ -122,6 +159,12 @@ export function createRemoteTunnelClient(deps: {
         ...tunnelErr(409, "UPGRADE_REQUIRED", "target machine daemon requires upgrade for E2EE remote clones"),
       };
     }
+    if (pinned && json.e2eePubKey !== pinned) {
+      return {
+        ok: false,
+        ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR),
+      };
+    }
     const peer: CachedPeerInfo = {
       pubKey: json.e2eePubKey,
       ...(typeof json.hostFingerprint === "string" && json.hostFingerprint
@@ -133,75 +176,93 @@ export function createRemoteTunnelClient(deps: {
   };
 
   return {
+    resetPeerPin(agentId: string, machineId?: string) {
+      peerKeyPinStore.clear(agentId, machineId);
+      if (machineId !== undefined) {
+        peerCache.delete(machineId);
+      } else {
+        peerCache.clear();
+      }
+    },
     async sendTunnelRpc(targetMachineId, reg, inner) {
       if (!deps.selfMachineId || !deps.e2eeKey) {
         return tunnelErr(503, "clones_unavailable", "remote local clones E2EE unavailable");
       }
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      let sealedInner = inner;
+      if (deps.piiProxy?.exportForSync) {
         try {
-          const resolved = await resolvePeerInfo(targetMachineId, reg);
-          if (!resolved.ok) return { status: resolved.status, body: resolved.body };
-          if (
-            isSamePhysicalHost(
-              { hostFingerprint: deps.selfHostFingerprint },
-              { hostFingerprint: resolved.peer.hostFingerprint },
-            )
-          ) {
-            return { status: 400, body: sameHostForbiddenBody() };
-          }
-          const requestId = randomUUID();
-          const aadCtx = {
-            src: deps.selfMachineId,
-            dst: targetMachineId,
-            agentId: reg.agentId,
-            requestId,
-            kind: "rpc" as const,
-          };
-          const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, inner);
-          const up = await deps.fetchUpstream(
-            `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`,
-            {
-              method: "POST",
-              headers: botHeaders(reg, { "content-type": "application/json" }),
-              body: JSON.stringify({ requestId, envelope }),
-              signal: AbortSignal.timeout(timeoutMs),
-            },
-          );
-          const wire = (await up.json().catch(() => null)) as Partial<MachineTunnelResFrame> | null;
-          if (!wire || typeof wire !== "object") {
-            return tunnelErr(502, "invalid_upstream_response", "remote tunnel returned non-JSON response");
-          }
-          if (up.status === 409 && wire.code === "E2EE_KEY_MISMATCH" && attempt === 0) {
-            peerCache.delete(targetMachineId);
-            continue;
-          }
-          if (up.status !== 200 || !wire.envelope) {
-            return tunnelErr(
-              up.status || 502,
-              wire.code ?? "rpc_failed",
-              wire.error ?? "remote tunnel failed",
-              typeof wire.hint === "string" && wire.hint ? wire.hint : undefined,
-            );
-          }
-          const decrypted = openTunnelRes<{ status: number; body: unknown }>(resKey, aadCtx, wire.envelope);
-          if (!validateRemoteChannels(inner.pathname, inner.method, decrypted.status, decrypted.body, targetMachineId)) {
-            return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid channel payload");
-          }
-          return { status: decrypted.status, body: decrypted.body };
+          const piiSync = deps.piiProxy.exportForSync(reg.agentId);
+          sealedInner = { ...inner, piiSync };
         } catch (err) {
-          const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-          return tunnelErr(
-            timeout ? 504 : 502,
-            timeout ? "RPC_TIMEOUT" : "rpc_failed",
-            timeout
-              ? "remote tunnel timed out"
-              : err instanceof Error
-                ? err.message
-                : "remote tunnel failed",
-          );
+          const safe = err instanceof PiiError ? err : new PiiError("PII_CONFIG_UNAVAILABLE");
+          return tunnelErr(422, safe.code, safe.message, safe.hint);
         }
       }
-      return tunnelErr(409, "E2EE_KEY_MISMATCH", "E2EE key mismatch");
+      try {
+        const resolved = await resolvePeerInfo(targetMachineId, reg);
+        if (!resolved.ok) return { status: resolved.status, body: resolved.body };
+        if (
+          isSamePhysicalHost(
+            { hostFingerprint: deps.selfHostFingerprint },
+            { hostFingerprint: resolved.peer.hostFingerprint },
+          )
+        ) {
+          return { status: 400, body: sameHostForbiddenBody() };
+        }
+        const requestId = randomUUID();
+        const aadCtx = {
+          src: deps.selfMachineId,
+          dst: targetMachineId,
+          agentId: reg.agentId,
+          requestId,
+          kind: "rpc" as const,
+        };
+        const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, sealedInner);
+        const up = await deps.fetchUpstream(
+          `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`,
+          {
+            method: "POST",
+            headers: botHeaders(reg, { "content-type": "application/json" }),
+            body: JSON.stringify({ requestId, envelope }),
+            signal: AbortSignal.timeout(timeoutMs),
+          },
+        );
+        const wire = (await up.json().catch(() => null)) as Partial<MachineTunnelResFrame> | null;
+        if (!wire || typeof wire !== "object") {
+          return tunnelErr(502, "invalid_upstream_response", "remote tunnel returned non-JSON response");
+        }
+        if (up.status === 409 && wire.code === "E2EE_KEY_MISMATCH") {
+          return tunnelErr(409, "E2EE_KEY_MISMATCH", E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+        }
+        if (up.status === 403 && wire.code === E2EE_KEY_PIN_MISMATCH_CODE) {
+          return tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_PIN_MISMATCH_ERROR);
+        }
+        if (up.status !== 200 || !wire.envelope) {
+          return tunnelErr(
+            up.status || 502,
+            wire.code ?? "rpc_failed",
+            wire.error ?? "remote tunnel failed",
+            typeof wire.hint === "string" && wire.hint ? wire.hint : undefined,
+          );
+        }
+        const decrypted = openTunnelRes<{ status: number; body: unknown }>(resKey, aadCtx, wire.envelope);
+        if (!validateRemoteChannels(inner.pathname, inner.method, decrypted.status, decrypted.body, targetMachineId)) {
+          return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid channel payload");
+        }
+        peerKeyPinStore.pin(reg.agentId, targetMachineId, resolved.peer.pubKey);
+        return { status: decrypted.status, body: decrypted.body };
+      } catch (err) {
+        const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+        return tunnelErr(
+          timeout ? 504 : 502,
+          timeout ? "RPC_TIMEOUT" : "rpc_failed",
+          timeout
+            ? "remote tunnel timed out"
+            : err instanceof Error
+              ? err.message
+              : "remote tunnel failed",
+        );
+      }
     },
   };
 }

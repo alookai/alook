@@ -1,5 +1,7 @@
 import type * as http from "http";
 import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
+import { PiiError } from "../pii/evaluator.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
@@ -79,7 +81,7 @@ export async function prepareRequestBodyAndAckState(params: {
   const isWorkThreadPageArchive = Boolean(
     reg.workThread && isWorkThreadPageArchiveWrite(matched?.spec.id, req.method),
   );
-  const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
+  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
       ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
@@ -111,6 +113,23 @@ export async function prepareRequestBodyAndAckState(params: {
       requestHasAckCursors = true;
     }
   };
+
+  if (reg.clone?.remoteLocalOnly && matched?.requestTransform?.startsWith("pii")) {
+    try {
+      if (!piiProxy || (piiProxy.hasSyncedPipeline && !piiProxy.hasSyncedPipeline(piiSubjectId))) {
+        req.resume();
+        return failPii(
+          new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
+            message: "Remote clone PII policy has not been synced from the host machine.",
+            hint: "Wait for or retry an RPC from the host machine so custom PII rules are synced before sending messages or uploads.",
+          }),
+        );
+      }
+    } catch (error) {
+      req.resume();
+      return failPii(error);
+    }
+  }
 
   if (matched?.requestTransform === "piiExternalSend") {
     try {

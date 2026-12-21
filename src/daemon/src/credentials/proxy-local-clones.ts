@@ -4,6 +4,7 @@ import type { URL } from "url";
 import { serializeClonesError } from "../clones/beacons.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
+import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, writePiiError, type PiiProxy } from "../pii/proxy.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
@@ -159,7 +160,25 @@ async function checkCrossMachinePii(
   piiProxy: PiiProxy | undefined,
   agentId: string,
   texts: readonly string[],
+  remoteLocalOnly = false,
 ): Promise<boolean> {
+  if (remoteLocalOnly) {
+    try {
+      if (!piiProxy || (piiProxy.hasSyncedPipeline && !piiProxy.hasSyncedPipeline(agentId))) {
+        writePiiError(
+          res,
+          new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
+            message: "Remote clone PII policy has not been synced from the host machine.",
+            hint: "Wait for or retry an RPC from the host machine so custom PII rules are synced before sending messages or uploads.",
+          }),
+        );
+        return false;
+      }
+    } catch (err) {
+      writePiiError(res, err);
+      return false;
+    }
+  }
   if (!piiProxy) return true;
   const nonEmpty = texts.filter((t) => t.length > 0);
   if (nonEmpty.length === 0) return true;
@@ -654,7 +673,7 @@ export async function handleClonesChatRoute(params: {
     }
     if (isCrossMachine) {
       const piiTexts = [text, ...(resolvedAtts?.map((att) => att.filename) ?? [])];
-      if (!(await checkCrossMachinePii(res, piiProxy, reg.agentId, piiTexts))) return;
+      if (!(await checkCrossMachinePii(res, piiProxy, reg.agentId, piiTexts, Boolean(reg.clone?.remoteLocalOnly)))) return;
     }
     const actorKey = localAlignmentActorKey(reg);
     const base = remoteId

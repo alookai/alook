@@ -531,4 +531,134 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
+
+  it("enforces host owned-bot custom PII rules on work thread sends & uploads and alerts owner on broken inherited filters", async () => {
+    const ownerAlerts: Array<{ channel?: string; text?: string; auth?: string }> = [];
+    let uploadHits = 0;
+    const upstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+            channel?: string;
+            content?: { text?: string };
+          };
+          if (parsed.channel === "/.dm/gus#1813") {
+            ownerAlerts.push({
+              channel: parsed.channel,
+              text: parsed.content?.text,
+              auth: req.headers.authorization,
+            });
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "sent", message: { seq: "#1" } }));
+          return;
+        }
+        if (req.url === "/api/community/channels/wt_owner_3/attachments" && req.method === "POST") {
+          uploadHits += 1;
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "att_1" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const port = (upstream.address() as { port: number }).port;
+    const baseDir = makeTempDir("alook-wt-custom-pii-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: `http://127.0.0.1:${port}`,
+      voucherDir: path.join(baseDir, "vouchers"),
+    });
+    const piiStore = new PiiStore(path.join(baseDir, "pii"));
+    await piiStore.local("bot_owner_1", {
+      action: "add",
+      name: "OwnerCodename",
+      description: "Blocks internal codename",
+      source: 'export default (text: string): boolean => text.includes("PROJECT_HYPERION_77");',
+    });
+    await piiStore.local("bot_owner_1", {
+      action: "add",
+      name: "BrokenCustomRule",
+      description: "Throws on BROKEN_TRIGGER",
+      source: 'export default (text: string): boolean => { if (text.includes("BROKEN_TRIGGER")) throw new Error("boom"); return false; };',
+    });
+
+    const brokenCallbackCalls: Array<{ subjectId: string; workThread: boolean }> = [];
+    const proxy = await startCredentialProxy(broker, {
+      pii: piiStore,
+      onBrokenPiiFilter: ({ subjectId, workThread }) => {
+        brokenCallbackCalls.push({ subjectId, workThread });
+      },
+      resolveWorkThreadPiiAlertTarget: (error) => {
+        const sourceBotId = (error as { sourceBotId?: string })?.sourceBotId;
+        if (sourceBotId !== "bot_owner_1") return undefined;
+        return { botId: "bot_owner_1", runnerKey: "crk_owner_bot_1", ownerHandle: "gus#1813" };
+      },
+    });
+
+    try {
+      const wtReg = broker.mintWorkThread("wt_owner_3", "cmk_owner_key");
+      const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: wtReg.voucher });
+
+      // 1. Work Thread outbound send blocked by owner's custom bot PII rule (422 PII_BLOCKED)
+      await expect(
+        api.send({
+          agentId: wtReg.agentId,
+          channel: "/Alook#5620/general",
+          content: { text: "Shipping PROJECT_HYPERION_77 today" },
+        }),
+      ).rejects.toMatchObject({ status: 422, code: "PII_BLOCKED" });
+      expect(brokenCallbackCalls).toHaveLength(0);
+
+      // 2. Work Thread attachment upload blocked by owner's custom bot PII rule (422 PII_BLOCKED)
+      const boundary = "----AlookWtCustomPiiBoundary";
+      const multipart = [
+        `--${boundary}`,
+        'Content-Disposition: form-data; name="file"; filename="spec.md"',
+        "Content-Type: text/markdown",
+        "",
+        "Codename: PROJECT_HYPERION_77\n",
+        `--${boundary}--`,
+        "",
+      ].join("\r\n");
+      const uploadRes = await fetch(`${proxy.url}/api/community/channels/wt_owner_3/attachments`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${wtReg.voucher}`,
+          "content-type": `multipart/form-data; boundary=${boundary}`,
+        },
+        body: multipart,
+      });
+      expect(uploadRes.status).toBe(422);
+      await expect(uploadRes.json()).resolves.toMatchObject({
+        code: "PII_BLOCKED",
+        triggeredFilters: [{ name: "OwnerCodename" }],
+      });
+      expect(uploadHits).toBe(0);
+
+      // 3. Broken inherited filter on Work Thread triggers onBrokenPiiFilter AND alerts owner via owning bot
+      await expect(
+        api.send({
+          agentId: wtReg.agentId,
+          channel: "/Alook#5620/general",
+          content: { text: "trigger BROKEN_TRIGGER now" },
+        }),
+      ).rejects.toMatchObject({ status: 422, code: "PII_PLUGIN_FAILED" });
+      expect(brokenCallbackCalls).toEqual([{ subjectId: "work_threads", workThread: true }]);
+      await new Promise((r) => setTimeout(r, 80));
+      expect(ownerAlerts).toHaveLength(1);
+      expect(ownerAlerts[0]).toMatchObject({
+        channel: "/.dm/gus#1813",
+        auth: "Bearer crk_owner_bot_1",
+        text: expect.stringContaining("BrokenCustomRule"),
+      });
+    } finally {
+      await piiStore.close();
+      await proxy.close();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
 });

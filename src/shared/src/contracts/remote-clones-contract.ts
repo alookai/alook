@@ -90,6 +90,7 @@ export const E2eeEnvelopeSchema = z.object({
   iv: z.string().regex(E2EE_IV_RE),
   tag: z.string().regex(E2EE_TAG_RE),
   ct: z.string().max(REMOTE_TUNNEL_MAX_BYTES).regex(E2EE_CT_RE),
+  issuedAt: z.number().int().positive().optional(),
 });
 export type E2eeEnvelope = z.infer<typeof E2eeEnvelopeSchema>;
 

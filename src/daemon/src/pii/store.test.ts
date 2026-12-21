@@ -494,3 +494,124 @@ describe("default filter categories", () => {
     expect(await store.filter("a", "aaaa4111-1111-1111-9007-123456789012")).toBe(false);
   });
 });
+
+describe("work_threads custom PII inheritance and remote sync", () => {
+  it("inherits the union of enabled custom PII rules from owned bots, ignores disabled and remote-synced rules, and attributes broken filters", async () => {
+    const { store, path } = create();
+    await store.local("bot_alpha", {
+      action: "add",
+      name: "AlphaSecret",
+      description: "Blocks ALPHA_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("ALPHA_TOKEN");',
+    });
+    const betaSnap = await store.local("bot_beta", {
+      action: "add",
+      name: "BetaSecret",
+      description: "Blocks BETA_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("BETA_TOKEN");',
+    });
+    const betaDisabledSnap = await store.local("bot_beta", {
+      action: "add",
+      name: "BetaDisabled",
+      description: "Blocks DISABLED_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("DISABLED_TOKEN");',
+    });
+    const disabledPlugin = betaDisabledSnap.plugins.find((p) => p.name === "BetaDisabled")!;
+    await store.manage("bot_beta", {
+      action: "setEnabled",
+      pluginId: disabledPlugin.id,
+      enabled: false,
+      expectedRevision: betaDisabledSnap.revision,
+    });
+    // Remote-synced bot pipeline on this host must NOT be merged into work_threads
+    store.applySyncedPipeline("bot_remote", {
+      version: 1,
+      revision: 1,
+      plugins: [
+        { id: "remote-only", name: "RemoteOnly", description: "Remote rule", enabled: true, source: 'export default (text: string): boolean => text.includes("REMOTE_ONLY_TOKEN");' },
+      ],
+    });
+    expect(store.hasSyncedPipeline("bot_remote")).toBe(true);
+    expect(store.hasSyncedPipeline("bot_alpha")).toBe(false);
+
+    // work_threads enforces defaults + bot_alpha + bot_beta enabled custom rules
+    expect(await store.filterWithResult("work_threads", "send ALPHA_TOKEN now")).toMatchObject({
+      triggeredFilters: [{ name: "AlphaSecret" }],
+    });
+    expect(await store.filterWithResult("work_threads", "send BETA_TOKEN now")).toMatchObject({
+      triggeredFilters: [{ name: "BetaSecret" }],
+    });
+    expect(await store.filterWithResult("work_threads", "contact alice@example.com")).toMatchObject({
+      triggeredFilters: [{ id: "builtin.emails" }],
+    });
+    expect(await store.filter("work_threads", "send DISABLED_TOKEN now")).toBe(false);
+    expect(await store.filter("work_threads", "send REMOTE_ONLY_TOKEN now")).toBe(false);
+
+    // Disabling BetaSecret on bot_beta immediately updates work_threads
+    const betaPlugin = betaSnap.plugins.find((p) => p.name === "BetaSecret")!;
+    const currentBeta = store.list("bot_beta");
+    await store.manage("bot_beta", {
+      action: "setEnabled",
+      pluginId: betaPlugin.id,
+      enabled: false,
+      expectedRevision: currentBeta.revision,
+    });
+    expect(await store.filter("work_threads", "send BETA_TOKEN now")).toBe(false);
+
+    // Local work_threads custom rules are preserved alongside inherited owned-bot rules
+    await store.local("work_threads", {
+      action: "add",
+      name: "WtLocal",
+      description: "Blocks WT_LOCAL_SECRET",
+      source: 'export default (text: string): boolean => text.includes("WT_LOCAL_SECRET");',
+    });
+    expect(await store.filter("work_threads", "WT_LOCAL_SECRET")).toBe(true);
+    expect(await store.filter("work_threads", "ALPHA_TOKEN")).toBe(true);
+
+    // Fresh store instance on same disk inherits identically
+    const restarted = storeAt(path);
+    expect(await restarted.filter("work_threads", "ALPHA_TOKEN")).toBe(true);
+    expect(await restarted.filter("work_threads", "WT_LOCAL_SECRET")).toBe(true);
+
+    // Broken inherited custom filter annotates sourceBotId for owner alerting
+    await store.local("bot_alpha", {
+      action: "add",
+      name: "FlakyFilter",
+      description: "Throws on CRASH_ME",
+      source: 'export default (text: string): boolean => { if (text.includes("CRASH_ME")) throw new Error("boom"); return false; };',
+    });
+    await expect(store.filterWithResult("work_threads", "please CRASH_ME")).rejects.toMatchObject({
+      code: "PII_PLUGIN_FAILED",
+      pluginName: "FlakyFilter",
+      sourceBotId: "bot_alpha",
+      hint: expect.stringContaining("bot_alpha"),
+    });
+  });
+
+  it("exports compact synced pipelines (builtin refs + custom source), applies/restarts cleanly, and clears remote sync without touching local bots", async () => {
+    const src = create();
+    const dst = create();
+    await src.store.local("bot_1", {
+      action: "add",
+      name: "CorpSecret",
+      description: "Blocks CORP_KEY",
+      source: 'export default (text: string): boolean => text.includes("CORP_KEY");',
+    });
+    const exported = src.store.exportForSync("bot_1");
+    expect(exported.plugins.some((p) => "builtin" in p && p.id === "builtin.emails")).toBe(true);
+    expect(exported.plugins.some((p) => !("builtin" in p) && p.name === "CorpSecret")).toBe(true);
+
+    expect(dst.store.hasSyncedPipeline("bot_1")).toBe(false);
+    dst.store.applySyncedPipeline("bot_1", exported);
+    expect(dst.store.hasSyncedPipeline("bot_1")).toBe(true);
+    expect(await dst.store.filter("bot_1", "CORP_KEY")).toBe(true);
+    expect(await storeAt(dst.path).hasSyncedPipeline("bot_1")).toBe(true);
+    expect(await storeAt(dst.path).filter("bot_1", "CORP_KEY")).toBe(true);
+
+    // clearSyncedPipeline removes remote-synced config, never local config
+    dst.store.clearSyncedPipeline("bot_1");
+    expect(dst.store.hasSyncedPipeline("bot_1")).toBe(false);
+    src.store.clearSyncedPipeline("bot_1");
+    expect(await src.store.filter("bot_1", "CORP_KEY")).toBe(true);
+  });
+});
