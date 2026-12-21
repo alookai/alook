@@ -9,8 +9,6 @@ export const MESSAGE_ROW_INDEX_SELECTOR = "[data-index]"
 export const MESSAGE_ID_ATTR = "data-msg-id"
 export const MESSAGE_ID_SELECTOR = "[data-msg-id]"
 const MESSAGE_ROW_KEY_ATTR = "data-message-row-key"
-const MESSAGE_DIVIDER_FOR_ATTR = "data-message-divider-for"
-const NEW_DIVIDER_SELECTOR = "[data-new-divider]"
 
 export const COMPOSER_OCCLUSION_ATTR = "data-composer-occlusion"
 
@@ -53,12 +51,6 @@ export function queryMessageBodyById(
 
 export function queryRowByKey(root: Pick<HTMLElement, "querySelector">, key: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[${MESSAGE_ROW_KEY_ATTR}="${escapeAttrValue(key)}"]`)
-}
-
-export function queryNewDivider(root: Pick<HTMLElement, "querySelector">, messageId: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(
-    `[${MESSAGE_DIVIDER_FOR_ATTR}="${escapeAttrValue(messageId)}"] ${NEW_DIVIDER_SELECTOR}`,
-  )
 }
 
 export function findMessageRowsContainer(

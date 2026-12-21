@@ -60,44 +60,28 @@ type ReadingCase = Awaited<ReturnType<typeof prepare>>
 type ReadingPositions = Array<{ time: number; top: number; height: number; total: number; admission: string | undefined }>
 
 export async function enterDmMiddle(actors: CaseActors, value: ReadingCase) {
-  const { page, path, endpoint, channelId, ids, checkpointSeq } = value
+  const { page, path, endpoint, channelId, ids, checkpointSeq, middle } = value
   if (checkpointSeq === null) throw new Error("A qualified DM checkpoint is required")
+  const middleSeq = middle.messages.find((message) => message.id === ids[150])?.seq ?? (checkpointSeq + 1)
   const entryResponse = confirmCommunityFixtureApiResponse(page.waitForResponse(response => {
     const url = new URL(response.url())
     return response.request().method() === "GET" && url.pathname === endpoint
-      && url.searchParams.get("entry") === "1" && url.searchParams.get("window") === "tail"
+      && url.searchParams.get("entry") === "1" && url.searchParams.get("anchorSeq") === String(middleSeq)
   }))
   void entryResponse.catch(() => undefined)
-  await gotoAfterUserWsAuth(page, path)
+  await gotoAfterUserWsAuth(page, `${path}?seq=${middleSeq}`)
   const entryRead = await entryResponse
   expect(entryRead.status()).toBe(200)
   const entry = CommunityConversationEntryReadSchema.parse(await entryRead.json())
   expect(entry.channelId).toBe(channelId)
   expect(entry.viewerId).toBe(actors.userId("alice"))
-  expect(entry.selection).toEqual({ reason: "tail", anchorMessageId: null })
-  expect(entry.newBoundary.afterSeq).toBe(checkpointSeq)
-  expect(entry.newBoundary.target?.id).toBe(ids[150])
+  expect(entry.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: ids[150] })
+  expect(entry.messages.some(message => message.id === ids[150])).toBe(true)
+  expect(entry.page.hasMoreOlder).toBe(true)
+  expect(entry.page.hasMoreNewer).toBe(true)
+  expect(entry.page.olderCursor).toEqual(expect.any(String))
+  expect(entry.page.newerCursor).toEqual(expect.any(String))
   const root = page.getByTestId(tid.messageScroller)
-  await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
-  const button = page.getByTestId(tid.scrollToNew)
-  await expect(button).toBeVisible()
-  await expect(button).toBeEnabled()
-  const anchorResponse = confirmCommunityFixtureApiResponse(page.waitForResponse(response => {
-    const url = new URL(response.url())
-    return response.request().method() === "GET" && url.pathname === endpoint
-      && !url.searchParams.has("entry") && url.searchParams.get("anchor") === ids[150]
-  }))
-  void anchorResponse.catch(() => undefined)
-  await button.click()
-  const anchorRead = await anchorResponse
-  expect(anchorRead.status()).toBe(200)
-  const middle = CommunityMessagesReadSchema.parse(await anchorRead.json())
-  expect(middle.channelId).toBe(channelId)
-  expect(middle.messages.some(message => message.id === ids[150])).toBe(true)
-  expect(middle.page.hasMoreOlder).toBe(true)
-  expect(middle.page.hasMoreNewer).toBe(true)
-  expect(middle.page.olderCursor).toEqual(expect.any(String))
-  expect(middle.page.newerCursor).toEqual(expect.any(String))
   await expect(page.getByTestId(tid.message(ids[150]))).toBeInViewport()
   await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
   await waitForCommittedGeometry(root)

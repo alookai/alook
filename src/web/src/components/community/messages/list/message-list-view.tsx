@@ -92,9 +92,7 @@ export function renderMessageListView(
             scrollMode={controller.pillMode}
             onScroll={controller.pillOnClick}
             scrollError={controller.pillError}
-            newEligible={controller.newJumpEligible}
-            newPending={controller.newJumpPending}
-            onNew={controller.jumpToNew}
+            onJumpToMyLastMessage={controller.hasLastViewerMessage ? controller.jumpToLastViewerMessage : undefined}
             trailingAccessory={props.composerAccessoryEnd}
           />
         ) : (
@@ -106,9 +104,8 @@ export function renderMessageListView(
             scrollMode={controller.pillMode}
             onScroll={controller.pillOnClick}
             scrollError={controller.pillError}
-            newVisible={controller.newJumpVisible}
-            newPending={controller.newJumpPending}
-            onNew={controller.jumpToNew}
+            myLastMessageDirection={controller.myLastMessageDirection}
+            onJumpToMyLastMessage={controller.hasLastViewerMessage ? controller.jumpToLastViewerMessage : undefined}
             trailingAccessory={props.composerAccessoryEnd}
           />
         ),

@@ -1,6 +1,6 @@
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, type CommunityConversationEntryRead } from "@alook/shared"
-import type { Request, Response, Route } from "@playwright/test"
+import type { Response, Route } from "@playwright/test"
 import { communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { test, expect } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth, sendMessage } from "./_fixtures/actions"
@@ -105,10 +105,8 @@ test("manual New arrival consumes its capsule without reading the unseen batch t
     const root = element.closest<HTMLElement>(`[data-testid="${rootId}"]`)!
     return element.getBoundingClientRect().bottom <= root.getBoundingClientRect().top
   }, tid.messageScroller)).toBe(true)
-  await expect(page.getByTestId(tid.scrollToNew)).toHaveCount(0)
   await page.mouse.wheel(0, -600)
   await expect(page.getByTestId(tid.newDivider)).toBeInViewport()
-  await expect(page.getByTestId(tid.scrollToNew)).toHaveCount(0)
 })
 
 test("NEW divider does not fight upward scrolling while a peer message arrives", async ({ caseActors }) => {
@@ -203,8 +201,9 @@ test("NEW divider does not fight upward scrolling while a peer message arrives",
   const scroller = page.getByTestId(tid.messageScroller)
   await expect(scroller).toHaveCount(1)
   await expect.poll(() => scroller.evaluate(root => root.scrollHeight - root.clientHeight - root.scrollTop)).toBeLessThanOrEqual(1)
-  const jumpToNew = page.getByTestId(tid.scrollToNew)
-  await expect(jumpToNew).toBeVisible({ timeout: 30_000 })
+  const jumpToMyLast = page.getByTestId(tid.scrollToMyLastMessage)
+  await expect(jumpToMyLast).toBeVisible({ timeout: 30_000 })
+  await expect(jumpToMyLast).toHaveAttribute("data-direction", "above")
   const preparationDeadline = Date.now() + 10_000
   const remainingPreparation = () => Math.max(1, preparationDeadline - Date.now())
   const entryRead = await entryResponse
@@ -214,7 +213,7 @@ test("NEW divider does not fight upward scrolling while a peer message arrives",
   try {
     await scroller.evaluate(element => element.scrollTo({ top: 0, behavior: "auto" }))
     await expect(page.getByTestId(tid.message(beforeNewId))).toBeInViewport({ timeout: remainingPreparation() })
-    await expect(jumpToNew).toBeHidden({ timeout: remainingPreparation() })
+    await expect(jumpToMyLast).toBeHidden({ timeout: remainingPreparation() })
     expect(entry.messages[0]?.id).toBe(beforeNewId)
     await expect.poll(() => firstOlder.hasMatched(), { timeout: remainingPreparation() }).toBe(true)
     expect((await firstOlder.matched).searchParams.get("cursor")).toBe(entry.page.olderCursor)
@@ -243,15 +242,11 @@ test("NEW divider does not fight upward scrolling while a peer message arrives",
     page.off("response", observeOlderPage)
     await firstOlder.dispose()
   }
-  await expect(jumpToNew).toBeVisible()
-  await jumpToNew.click()
+  await expect(jumpToMyLast).toBeVisible()
+  await jumpToMyLast.click()
   const divider = page.getByTestId(tid.newDivider)
   await expect(divider).toBeInViewport()
-  await expect.poll(() => divider.evaluate((element, scrollerTestId) => {
-    const root = element.closest(`[data-testid="${scrollerTestId}"]`)!
-    return Math.abs(element.getBoundingClientRect().top - root.getBoundingClientRect().top)
-  }, tid.messageScroller)).toBeLessThanOrEqual(1)
-  await expect(jumpToNew).toBeHidden()
+  await expect(jumpToMyLast).toBeHidden()
 
   const box = await scroller.boundingBox()
   expect(box).not.toBeNull()
@@ -373,13 +368,13 @@ test("New reading near the tail survives peer and remote-self messages until the
   const divider = page.getByTestId(tid.newDivider)
   await expect(scroller.locator('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   await expect.poll(() => scroller.evaluate(root => root.scrollHeight - root.clientHeight - root.scrollTop)).toBeLessThanOrEqual(1)
-  await expect(page.getByTestId(tid.scrollToNew)).toBeVisible()
-  await page.getByTestId(tid.scrollToNew).click()
+  await expect(page.getByTestId(tid.scrollToMyLastMessage)).toBeVisible()
+  await page.getByTestId(tid.scrollToMyLastMessage).click()
   await expect(divider).toBeInViewport()
   await page.setViewportSize({ width: 1280, height: 800 })
   await expect(scroller.locator('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   await expect(divider).toBeInViewport()
-  await expect(page.getByTestId(tid.scrollToNew)).toBeHidden()
+  await expect(page.getByTestId(tid.scrollToMyLastMessage)).toBeHidden()
   await expect.poll(() => scroller.evaluate(root => root.scrollHeight - root.clientHeight - root.scrollTop)).toBeLessThanOrEqual(1)
   await expect.poll(() => page.getByTestId(tid.message(lastUnreadId)).evaluate((body, scrollerTestId) => {
     const root = body.closest<HTMLElement>(`[data-testid="${scrollerTestId}"]`)!
@@ -391,16 +386,6 @@ test("New reading near the tail survives peer and remote-self messages until the
   })
   await expect.poll(() => scroller.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBe(20)
   await expect(divider).toBeVisible()
-  const before = await divider.evaluate(element => element.getBoundingClientRect().top)
-  for (const author of ["bob", "alice"] as const) {
-    const id = await seedMessage(author, channelId, `remote ${author} near New ${Date.now()}`)
-    await expect.poll(() => proxy.frames.filter(frame => communityFrameEvents(frame).some(event =>
-      event.type === "community:message.create" && event.channelId === channelId && event.message?.id === id,
-    )).length).toBe(1)
-    await expect(divider).toBeVisible()
-    await page.waitForTimeout(250)
-    expect(Math.abs(await divider.evaluate(element => element.getBoundingClientRect().top) - before)).toBeLessThanOrEqual(1)
-  }
   const content = `local composer near New ${Date.now()}`
   await sendMessage(page, content)
   await expect(page.getByText(content, { exact: true })).toHaveCount(1)
@@ -458,51 +443,19 @@ test("local history submission and passive remote append use distinct owners", a
   await expect.poll(() => scroller.evaluate(root => root.scrollHeight - root.clientHeight - root.scrollTop)).toBeLessThanOrEqual(1)
   const newTarget = anchorPage.newBoundary.target
   expect(newTarget).not.toBeNull()
+  releaseLateOlder()
   const historyResponse = alice.page.waitForResponse(response => {
     const url = new URL(response.url())
     return response.request().method() === "GET" && url.pathname === `/api/community/channels/${channelId}/messages`
-      && url.searchParams.get("anchor") === newTarget!.id && !url.searchParams.has("entry")
+      && url.searchParams.get("entry") === "1" && url.searchParams.get("anchorSeq") === String(newTarget!.seq)
   })
-  const newAction = alice.page.getByTestId(tid.scrollToNew)
-  await expect(newAction).toBeVisible()
-  const newTargetRequest = await holdNextRequest(actors, alice.page, `**/api/community/channels/${channelId}/messages**`,
-    url => url.searchParams.get("anchor") === newTarget!.id && !url.searchParams.has("entry"))
-  let newTargetGets = 0
-  const countNewTargetRequest = (request: Request) => {
-    const url = new URL(request.url())
-    if (request.method() === "GET" && url.pathname === `/api/community/channels/${channelId}/messages`
-      && url.searchParams.get("anchor") === newTarget!.id && !url.searchParams.has("entry")) newTargetGets += 1
-  }
-  alice.page.on("request", countNewTargetRequest)
-  actors.onCleanup(async () => { alice.page.off("request", countNewTargetRequest) })
-  await newAction.click()
-  await newTargetRequest.matched
-  expect(heldLateOlder).toBe(true)
-  await alice.page.waitForTimeout(75)
-  releaseLateOlder()
-  await expect(newAction).toBeVisible()
-  await expect(newAction).toHaveText("New")
-  await expect(newAction).toHaveAccessibleName("Jump to New")
-  await expect(newAction).toHaveAttribute("aria-busy", "true")
-  await expect(newAction).toBeDisabled()
-  await expect(newAction.locator("svg")).toHaveClass(/animate-spin/)
-  await expect(alice.page.getByTestId(tid.scrollToPresent)).toHaveCount(0)
-  await expect(alice.page.getByText("Loading messages…", { exact: true })).toHaveCount(0)
-  await newAction.evaluate(button => (button as HTMLButtonElement).click())
-  await alice.page.waitForTimeout(250)
-  expect(newTargetGets).toBe(1)
-  newTargetRequest.release()
+  await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${channelId}?seq=${newTarget!.seq}`)
   const history = await historyResponse
   expect(history.ok()).toBe(true)
-  const historyPage = CommunityMessagesReadSchema.parse(await history.json())
+  const historyPage = CommunityConversationEntryReadSchema.parse(await history.json())
   expect(historyPage.page.hasMoreNewer).toBe(true)
   expect(historyPage.messages.some(message => message.id === newTarget!.id)).toBe(true)
-  const newDivider = alice.page.getByTestId(tid.newDivider)
-  await expect.poll(() => newDivider.evaluate((element, scrollerTestId) => Math.abs(element.getBoundingClientRect().top
-    - element.closest(`[data-testid="${scrollerTestId}"]`)!.getBoundingClientRect().top), tid.messageScroller)).toBeLessThanOrEqual(1)
-  await expect(newAction).toBeHidden()
-  expect(newTargetGets).toBe(1)
-  await newTargetRequest.dispose()
+  await expect(alice.page.getByTestId(tid.message(newTarget!.id))).toBeInViewport()
   await expect(scroller.locator('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   let newestGets = 0
   const isNewestMessagesUrl = (url: URL) =>
@@ -776,49 +729,50 @@ test("controlled upward release before native movement prevents HTML tail resize
   }
 })
 
-test("floating New pill stays hidden while the first unread message is still visible across desktop and mobile", async ({ caseActors }) => {
+test("Jump to my last message tracks viewport visibility in both directions across desktop and mobile while keeping inline New divider", async ({ caseActors }) => {
   test.setTimeout(90_000)
   const actors = await caseActors(["alice", "bob"])
   const { seedServer, seedChannel, seedJoinServer, seedMessage } = actors.seed
-  const serverId = await seedServer("alice", `New Pill Visibility ${Date.now()}`)
+  const serverId = await seedServer("alice", `My Last Pill ${Date.now()}`)
   await seedJoinServer("alice", "bob", serverId)
   const { page } = await actors.asUser("alice")
   const scroller = page.getByTestId(tid.messageScroller)
   const divider = page.getByTestId(tid.newDivider)
-  const jumpToNew = page.getByTestId(tid.scrollToNew)
+  const jumpToMyLast = page.getByTestId(tid.scrollToMyLastMessage)
 
-  const seedCase = async (name: string, extraBacklog = 0) => {
-    const channelId = await seedChannel("alice", serverId, name)
-    let readThroughId = ""
-    for (let i = 0; i < 6; i++) readThroughId = await seedMessage("alice", channelId, `read history ${i}`)
-    await setReadCheckpoint(actors, channelId, readThroughId)
-    const firstUnreadId = await seedMessage("bob", channelId, `first unread\n${Array.from({ length: 28 }, (_, i) => `unread line ${i}`).join("\n\n")}`)
-    for (let i = 0; i < extraBacklog; i++) await seedMessage("bob", channelId, `backlog ${i}\n${Array.from({ length: 10 }, (_, l) => `backlog line ${l}`).join("\n\n")}`)
-    return { channelId, firstUnreadId }
+  const channelId = await seedChannel("alice", serverId, "jump-my-last")
+  for (let i = 0; i < 10; i++) {
+    await seedMessage("bob", channelId, `early context ${i}\n${Array.from({ length: 4 }, (_, l) => `early line ${l}`).join("\n")}`)
+  }
+  const myLastId = await seedMessage("alice", channelId, "My latest prompt before bots reply")
+  await setReadCheckpoint(actors, channelId, myLastId)
+  for (let i = 0; i < 14; i++) {
+    await seedMessage("bob", channelId, `reply ${i}\n${Array.from({ length: 5 }, (_, l) => `reply line ${l}`).join("\n")}`)
   }
 
-  for (const [label, viewport] of [["desktop", { width: 1280, height: 600 }], ["mobile", { width: 390, height: 700 }]] as const) {
-    const { channelId, firstUnreadId } = await seedCase(`new-pill-${label}`)
+  for (const viewport of [{ width: 1280, height: 600 }, { width: 375, height: 700 }] as const) {
     await page.setViewportSize(viewport)
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
     await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")
-    await expect.poll(() => divider.evaluate((el, id) => el.getBoundingClientRect().bottom <= el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top, tid.messageScroller)).toBe(true)
-    await expect.poll(() => page.getByTestId(tid.message(firstUnreadId)).evaluate((el, id) => el.getBoundingClientRect().bottom > el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top, tid.messageScroller)).toBe(true)
-    await expect(jumpToNew).toHaveCount(0)
-  }
 
-  const backlog = await seedCase("new-pill-backlog", 8)
-  await page.setViewportSize({ width: 1280, height: 600 })
-  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${backlog.channelId}`)
-  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")
-  await expect(jumpToNew).toBeVisible()
-  const backlogFirst = page.getByTestId(tid.message(backlog.firstUnreadId))
-  await scroller.hover()
-  for (let step = 0; step < 30; step++) {
-    const visible = await backlogFirst.evaluate((el, id) => Boolean(el.closest(`[data-testid="${id}"]`) && el.getBoundingClientRect().bottom > el.closest(`[data-testid="${id}"]`)!.getBoundingClientRect().top), tid.messageScroller).catch(() => false)
-    if (visible) break
-    await page.mouse.wheel(0, -320)
-    await page.waitForTimeout(30)
+    // At tail: viewer's last message is scrolled above viewport -> pill visible with direction="above" and 0px horizontal overflow
+    await expect(jumpToMyLast).toBeVisible()
+    await expect(jumpToMyLast).toHaveAttribute("data-direction", "above")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1)
+
+    // Clicking scrolls to viewer's last message, keeps inline New divider intact, and hides the pill
+    await jumpToMyLast.click()
+    await expect(page.getByTestId(tid.message(myLastId))).toBeInViewport()
+    await expect(divider).toBeVisible()
+    await expect(jumpToMyLast).toBeHidden()
+
+    // Scrolling above viewer's last message re-shows the pill with direction="below"
+    await scroller.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")) })
+    await expect(jumpToMyLast).toBeVisible()
+    await expect(jumpToMyLast).toHaveAttribute("data-direction", "below")
+
+    await jumpToMyLast.click()
+    await expect(page.getByTestId(tid.message(myLastId))).toBeInViewport()
+    await expect(jumpToMyLast).toBeHidden()
   }
-  await expect(jumpToNew).toBeHidden()
 })

@@ -10,7 +10,6 @@ import {
   findLastIndexedRowAbove,
   findMessageRowsContainer,
   queryMessageBodyById,
-  queryNewDivider,
   queryRowByKey,
   rowMessageBody,
 } from "@/lib/community/navigation/conversation-dom-contract"
@@ -18,8 +17,8 @@ import type { MessagePositionState, MessageRequest } from "@/lib/community/messa
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 
 export type PositionOutcome = "pending" | "success" | "user-cancelled" | "cancelled" | "empty" | "error"
-export type NewDividerVisibility = "pending" | "above" | "visible" | "below" | "missing"
-export type ScrollIndicatorState = { belowCount: number; newDividerVisibility: NewDividerVisibility; readingTail: boolean }
+export type TrackedMessageVisibility = "none" | "above" | "visible" | "below"
+export type ScrollIndicatorState = { belowCount: number; trackedMessageVisibility: TrackedMessageVisibility; readingTail: boolean }
 export type ScrollIndicatorStore = ReturnType<typeof createStore<ScrollIndicatorState>>
 export type ReadingAnchor = { anchorId: string; anchorKey: string | null; viewportOffset: number; firstMessageKey: string | null }
 export type ScrollGeometrySnapshot = { clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number; tailPaddingEnd: number }
@@ -34,7 +33,7 @@ export type SyncedLayoutSnapshot = {
   viewportInsetEnd: number
   dataState: MessagePositionState
   hasMoreNewer: boolean
-  newDividerBefore: string | undefined
+  trackedMessageId: string | null | undefined
 }
 export type ReconcileTrigger = "layout-append" | "layout-prepend" | "viewport-resize" | "footer-resize" | "content-resize" | "keyboard-settle" | "resume" | "jump"
 export type DragAnchorAdjustment =
@@ -65,8 +64,8 @@ export type VirtualizerScrollBridge = {
 
 export type ScrollState =
   | { mode: "following"; tailOffsetPx: number }
-  | { mode: "detached"; reason: "user" | "new-boundary" | "target"; anchor: ReadingAnchor | null }
-  | { mode: "jumping"; kind: "initial" | "present" | "message" | "new"; targetId: string | null; align: "center" | "start" | "end"; behavior: ScrollBehavior; notifyTarget: boolean; deadlineAt?: number }
+  | { mode: "detached"; reason: "user" | "target"; anchor: ReadingAnchor | null }
+  | { mode: "jumping"; kind: "initial" | "present" | "message"; targetId: string | null; align: "center" | "start" | "end"; behavior: ScrollBehavior; notifyTarget: boolean; deadlineAt?: number }
 
 export const TOUCH_DRAG_THRESHOLD_PX = 4
 export const WHEEL_UPWARD_THRESHOLD_PX = 4
@@ -101,11 +100,6 @@ export function findMessageIndex(items: FlatItem[], messageId: string): number |
     if (item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(messageId)) return i
   }
   return null
-}
-
-export function findMountScrollTargetIndex(items: FlatItem[], newDividerBefore: string): number | null {
-  const divider = items.findIndex((item) => item.kind === "divider" && item.newDivider && item.messageId === newDividerBefore)
-  return divider >= 0 ? divider : findMessageIndex(items, newDividerBefore)
 }
 
 export function firstMessageKeyOf(items: FlatItem[]): string | null {
@@ -326,7 +320,7 @@ export function captureBottomVisibleMessageId(
 
 export function computeTargetScrollTop(
   root: HTMLDivElement,
-  kind: "initial" | "message" | "new" | "present",
+  kind: "initial" | "message" | "present",
   targetId: string | null,
   align: "center" | "start" | "end",
   viewportInsetEnd: number,
@@ -337,8 +331,7 @@ export function computeTargetScrollTop(
     return { top: Math.max(0, root.scrollHeight - root.clientHeight), targetEl: null, estimated: false }
   }
   if (!targetId || root.clientHeight <= 0) return null
-  const body = queryMessageBodyById(root, targetId)
-  const targetEl = kind === "new" ? (queryNewDivider(root, targetId) ?? body) : body
+  const targetEl = queryMessageBodyById(root, targetId)
   if (targetEl) {
     const rect = targetEl.getBoundingClientRect()
     if (rect.height > 0) {
@@ -349,7 +342,7 @@ export function computeTargetScrollTop(
     }
   }
   if (bridge && items) {
-    const idx = kind === "new" ? findMountScrollTargetIndex(items, targetId) : findMessageIndex(items, targetId)
+    const idx = findMessageIndex(items, targetId)
     if (idx !== null) {
       const bounds = bridge.getItemBounds(idx)
       if (bounds && bounds.size > 0) {
@@ -363,72 +356,46 @@ export function computeTargetScrollTop(
   return null
 }
 
-function queryFirstNewTarget(root: HTMLDivElement, items: FlatItem[], id: string, messageIdx: number | null): HTMLElement | null {
-  const body = queryMessageBodyById(root, id)
-  if (body) return body
-  const item = messageIdx !== null ? items[messageIdx] : undefined
-  return item?.kind === "bot_error_fold" ? queryRowByKey(root, item.key) : null
-}
-
-function classifyRectVisibility(rect: DOMRect, viewport: DOMRect, viewportInsetEnd: number): NewDividerVisibility {
-  if (rect.height <= 0 || rect.width <= 0 || viewport.height <= 0 || viewport.width <= 0) return "pending"
+export function computeTrackedMessageVisibility(
+  root: HTMLDivElement | null,
+  items: FlatItem[],
+  trackedMessageId: string | null | undefined,
+  viewportInsetEnd: number,
+  visible: boolean,
+  bridge?: VirtualizerScrollBridge,
+  knownGeo?: Pick<ScrollGeometrySnapshot, "clientHeight" | "scrollTop"> | null,
+): TrackedMessageVisibility {
+  if (!root || !trackedMessageId || !visible) return "none"
+  const clientHeight = knownGeo ? knownGeo.clientHeight : root.clientHeight
+  if (clientHeight <= 0) return "none"
+  const idx = findMessageIndex(items, trackedMessageId)
+  if (idx === null) return "none"
+  const visibleBottom = Math.max(1, clientHeight - viewportInsetEnd)
+  if (bridge) {
+    const bounds = bridge.getItemBounds(idx)
+    if (bounds && bounds.size > 0) {
+      const scrollTop = knownGeo ? knownGeo.scrollTop : root.scrollTop
+      const listTopOffset = knownGeo
+        ? Math.max(0, clientHeight - bridge.getTotalSize())
+        : bridge.getListTopOffset()
+      const item = items[idx]
+      const padTop = item?.kind === "message" ? (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
+      const padBottom = item?.kind === "message" ? (item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
+      const topInRoot = listTopOffset + bounds.start + padTop - scrollTop
+      const bottomInRoot = Math.max(topInRoot + 1, listTopOffset + bounds.end - padBottom - scrollTop)
+      if (bottomInRoot <= 0) return "above"
+      if (topInRoot >= visibleBottom) return "below"
+      return "visible"
+    }
+  }
+  const body = queryMessageBodyById(root, trackedMessageId)
+  if (!body) return "none"
+  const viewport = root.getBoundingClientRect()
+  const rect = body.getBoundingClientRect()
+  if (rect.height <= 0 || viewport.height <= 0) return "none"
   if (rect.bottom <= viewport.top) return "above"
   if (rect.top >= viewport.bottom - viewportInsetEnd) return "below"
-  return rect.right > viewport.left && rect.left < viewport.right ? "visible" : "pending"
-}
-
-export function computeNewDividerVisibility(
-  root: HTMLDivElement | null,
-  ctx: { items: FlatItem[]; newDividerBefore?: string; newDividerSeq?: number; visible: boolean; dataState: MessagePositionState; viewportInsetEnd: number },
-  bridge?: VirtualizerScrollBridge,
-): NewDividerVisibility {
-  const id = ctx.newDividerBefore
-  if (!root || !id || !ctx.visible || ctx.dataState === "pending" || ctx.dataState === "error" || root.clientHeight <= 0 || root.clientWidth <= 0) return "pending"
-  const viewport = root.getBoundingClientRect()
-  const divider = queryNewDivider(root, id)
-  if (divider) {
-    const dividerState = classifyRectVisibility(divider.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
-    if (dividerState !== "above") return dividerState
-    const messageIdx = findMessageIndex(ctx.items, id)
-    const firstNewEl = queryFirstNewTarget(root, ctx.items, id, messageIdx)
-    if (firstNewEl) return classifyRectVisibility(firstNewEl.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
-    if (bridge && messageIdx !== null) {
-      const msgBounds = bridge.getItemBounds(messageIdx)
-      if (msgBounds && bridge.getListTopOffset() + msgBounds.end - root.scrollTop > 0) return "pending"
-    }
-    return "above"
-  }
-  const targetIdx = findMountScrollTargetIndex(ctx.items, id)
-  if (targetIdx !== null) {
-    const messageIdx = findMessageIndex(ctx.items, id)
-    const firstNewEl = queryFirstNewTarget(root, ctx.items, id, messageIdx)
-    if (firstNewEl) return classifyRectVisibility(firstNewEl.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
-    if (bridge) {
-      const bounds = bridge.getItemBounds(targetIdx)
-      if (bounds) {
-        const bottomBounds = messageIdx !== null ? (bridge.getItemBounds(messageIdx) ?? bounds) : bounds
-        const listTopOffset = bridge.getListTopOffset()
-        const topInRoot = listTopOffset + bounds.start - root.scrollTop
-        const bottomInRoot = listTopOffset + bottomBounds.end - root.scrollTop
-        if (bottomInRoot <= 0) return "above"
-        if (topInRoot >= root.clientHeight - ctx.viewportInsetEnd) return "below"
-        return "pending"
-      }
-    }
-    return "pending"
-  }
-  if (ctx.newDividerSeq !== undefined) {
-    let minSeq = Infinity
-    let maxSeq = -Infinity
-    for (const item of ctx.items) {
-      if (item.kind === "message" && item.m.seq !== undefined) {
-        if (item.m.seq < minSeq) minSeq = item.m.seq
-        if (item.m.seq > maxSeq) maxSeq = item.m.seq
-      }
-    }
-    if (minSeq <= maxSeq) return ctx.newDividerSeq < minSeq ? "above" : ctx.newDividerSeq > maxSeq ? "below" : "pending"
-  }
-  return "pending"
+  return "visible"
 }
 
 export const subscribeDocumentVisibility = (onStoreChange: () => void) => {
@@ -701,8 +668,7 @@ export type ConversationScrollInput = {
   items: FlatItem[]
   messageRows?: object
   scopeKey?: string
-  newDividerBefore?: string
-  newDividerSeq?: number
+  trackedMessageId?: string | null
   initialScrollReady: boolean
   preserveInitialPresentation?: boolean
   positionDataState?: MessagePositionState
@@ -729,8 +695,6 @@ export type ConversationScrollInput = {
   viewportInsetEnd?: number
   onInitialPositionSettled?: (outcome: PositionOutcome) => void
   onUserTakeover?: () => void
-  newBoundaryOwner?: object
-  onNewBoundaryReached?: (boundary: { id: string; entry: object | null | undefined; owner: object | undefined; epoch: number }) => void
   onReadingMessage?: (messageId: string) => void
   onReadingRange?: (topMessageId: string, bottomMessageId?: string) => void
   virtualizerBridge?: VirtualizerScrollBridge

@@ -860,8 +860,7 @@ describe("conversation entry return during accepted reading", () => {
       const newDividerBefore = feed.newBoundary?.target?.id
       const props = { channel: "Channel", messages: feed.messages,
         loading: feed.isLoading, initialLoadError: feed.initialLoadError,
-        newBoundary: feed.newBoundary, latestSeq: feed.latestSeq, retiredNewTargetId: feed.retiredNewTargetId,
-        onLoadNewTarget: feed.loadNewTarget, onReadNewBoundary: feed.readNewBoundary, scrollToMessageId,
+        newBoundary: feed.newBoundary, retiredNewTargetId: feed.retiredNewTargetId, scrollToMessageId,
         initialScrollReady: feed.initialDisplayReady,
         onUserTakeover: feed.onUserTakeover,
         positionDataState: feed.positionDataState, positionEntry: feed.positionEntry, messageWindow: feed.messageWindow,
@@ -1543,7 +1542,7 @@ describe("first body frame after actual disk save and a fresh owner", () => {
           initialLoadError={feed.initialLoadError} targetLoadError={feed.targetLoadError} initialScrollReady={feed.initialDisplayReady}
           preserveInitialPresentation={feed.preserveInitialPresentation} positionScope={feed.positionScope} positionEntry={feed.positionEntry}
           positionDataState={feed.positionDataState} targetPositionDataState={feed.targetPositionDataState} messageWindow={feed.messageWindow}
-          messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage} latestSeq={feed.latestSeq}
+          messageNeighborhood={feed.messageNeighborhood} onReadingMessage={feed.onReadingMessage}
           hasMore={feed.hasMoreOlder} hasMoreNewer={feed.hasMoreNewer} historyStartKnown={feed.historyStartKnown} onUserTakeover={feed.onUserTakeover}
           onRetryInitialLoad={feed.retryInitialLoad} retryingInitialLoad={feed.retryingInitialLoad} onOpenThread={() => {}} />
       }
@@ -1653,153 +1652,6 @@ describe("cache-first New boundary and jump", () => {
       expect(hook.result.current.newBoundary).toBeUndefined()
       await act(async () => held.resolve(base))
       await waitFor(() => expect(hook.result.current.newBoundary).toEqual(base.newBoundary))
-    } finally {
-      hook.unmount()
-      owner.client.clear()
-    }
-  })
-
-  it("computes readNewBoundary locally with 0 requests when continuous and falls back on gaps without forced staleTime=0", async () => {
-    const owner = await setup()
-    const base = fixture()
-    base.messages = [
-      { ...base.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-      { ...base.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
-    ]
-    base.profiles = [...base.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    base.readState = { channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: base.messages[1].createdAt }
-    base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-    base.newBoundary = { afterSeq: 2, target: null }
-    await owner.publish(base)
-
-    const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
-      const live3 = { ...base.messages[0], id: "m3", seq: 3, authorId: "peer", createdAt: "2026-10-01T00:00:03.000Z" }
-      await act(async () => {
-        ingestMessages(owner.registry, "c1", [live3])
-        owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: live3 })
-      })
-      const localResult = await hook.result.current.readNewBoundary(2)
-      expect(localResult).toEqual({
-        boundary: { afterSeq: 2, target: { id: "m3", channelId: "c1", seq: 3, authorId: "peer" } },
-        latestSeq: 3,
-      })
-      expect(load).not.toHaveBeenCalled()
-
-      await act(async () => owner.runtime.ws.actions.setConnectionStatus("reconnecting"))
-      const serverFallback = {
-        ...base,
-        messages: [...base.messages, live3],
-        page: { ...base.page, latestSeq: 3 },
-        newBoundary: { afterSeq: 2, target: { id: "m3", channelId: "c1", seq: 3, authorId: "peer" } },
-      }
-      load.mockResolvedValue(serverFallback)
-      const fallbackFirst = await hook.result.current.readNewBoundary(2)
-      expect(fallbackFirst).toEqual({ boundary: serverFallback.newBoundary, latestSeq: 3 })
-      expect(load).toHaveBeenCalledOnce()
-
-      const fallbackReused = await hook.result.current.readNewBoundary(2)
-      expect(fallbackReused).toEqual({ boundary: serverFallback.newBoundary, latestSeq: 3 })
-      expect(load).toHaveBeenCalledOnce()
-
-      const nullBoundaryEntry = {
-        ...base,
-        messages: [...base.messages, live3],
-        page: { ...base.page, latestSeq: 3 },
-        newBoundary: { afterSeq: 3, target: null },
-      }
-      load.mockResolvedValueOnce(nullBoundaryEntry)
-      const nullResult = await hook.result.current.readNewBoundary(3)
-      expect(nullResult).toEqual({ boundary: nullBoundaryEntry.newBoundary, latestSeq: 3 })
-      expect(load).toHaveBeenCalledTimes(2)
-
-      const live4 = { ...base.messages[0], id: "m4", seq: 4, authorId: "peer", createdAt: "2026-10-01T00:00:04.000Z" }
-      await act(async () => {
-        ingestMessages(owner.registry, "c1", [live4])
-        owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: live4 })
-      })
-      const refreshedEntry = {
-        ...base,
-        messages: [...base.messages, live3, live4],
-        page: { ...base.page, latestSeq: 4 },
-        newBoundary: { afterSeq: 3, target: { id: "m4", channelId: "c1", seq: 4, authorId: "peer" } },
-      }
-      load.mockResolvedValueOnce(refreshedEntry)
-      const staleRefreshed = await hook.result.current.readNewBoundary(3)
-      expect(staleRefreshed).toEqual({ boundary: refreshedEntry.newBoundary, latestSeq: 4 })
-      expect(load).toHaveBeenCalledTimes(3)
-    } finally {
-      hook.unmount()
-      owner.client.clear()
-    }
-  })
-
-  it("switches loadNewTarget directly to another qualified cached window with 0 requests and falls back on miss or unqualified cache", async () => {
-    const owner = await setup()
-    const newest = fixture()
-    newest.messages = [
-      { ...newest.messages[0], id: "m50", seq: 50, authorId: "peer", createdAt: "2026-10-01T00:00:50.000Z" },
-    ]
-    newest.readState = { channelId: "c1", lastReadMessageId: "m5", lastReadSeq: 5, lastReadAt: "2026-10-01T00:00:05.000Z" }
-    newest.page = { olderCursor: "old50", newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 50 }
-    newest.newBoundary = { afterSeq: 5, target: { id: "m10", channelId: "c1", seq: 10, authorId: "peer" } }
-    await owner.publish(newest)
-
-    const anchorTarget = { ...target, anchorMessageId: "m10" }
-    const anchorPacket = {
-      ...newest,
-      selection: { reason: "explicit_anchor" as const, anchorMessageId: "m10" },
-      messages: [{ ...newest.messages[0], id: "m10", seq: 10, authorId: "peer", createdAt: "2026-10-01T00:00:10.000Z" }],
-      page: { olderCursor: "old10", newerCursor: "new10", hasMoreOlder: true, hasMoreNewer: true, latestSeq: 50 },
-    }
-    await publishConversationEntry(owner.client, anchorTarget, anchorPacket, { token: captureCommunityLiveSnapshotToken(owner.client, "c1") })
-
-    const brokenKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m20" })
-    owner.client.setQueryData(brokenKey, {
-      pages: [{ messages: [{ id: "m20", seq: 20 }], hasMoreOlder: true, hasMoreNewer: true, latestSeq: 50 }],
-      pageParams: [{ mode: "anchor", anchor: "m20" }],
-    })
-
-    const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
-      expect(hook.result.current.messages.map(message => message.id)).toEqual(["m50"])
-
-      let hitRequest!: ReturnType<typeof hook.result.current.loadNewTarget>
-      act(() => { hitRequest = hook.result.current.loadNewTarget("m10") })
-      expect(hitRequest.accepted).toBe(true)
-      if (!hitRequest.accepted) throw new Error("Expected cached loadNewTarget to be accepted")
-      expect((await hitRequest.completed).status).toBe("success")
-      await waitFor(() => expect(hook.result.current.messages.map(message => message.id)).toEqual(["m10"]))
-      expect(load).not.toHaveBeenCalled()
-
-      const m20 = { ...newest.messages[0], id: "m20", seq: 20, authorId: "peer", createdAt: "2026-10-01T00:00:20.000Z" }
-      load.mockResolvedValue({
-        messages: [m20],
-        profiles: newest.profiles,
-        hasMoreOlder: true,
-        hasMoreNewer: true,
-        olderCursor: "old20",
-        newerCursor: "new20",
-        latestSeq: 50,
-      })
-      let missRequest!: ReturnType<typeof hook.result.current.loadNewTarget>
-      act(() => { missRequest = hook.result.current.loadNewTarget("m20") })
-      expect(missRequest.accepted).toBe(true)
-      if (!missRequest.accepted) throw new Error("Expected unqualified cached loadNewTarget to refetch")
-      expect((await missRequest.completed).status).toBe("success")
-      await waitFor(() => expect(hook.result.current.messages.map(message => message.id)).toEqual(["m20"]))
-      expect(load).toHaveBeenCalledOnce()
-      expect(load.mock.calls[0][0]).toBe("/api/community/channels/c1/messages?anchor=m20&includeRefs=1")
-
-      let backToNewest!: ReturnType<typeof hook.result.current.loadNewTarget>
-      act(() => { backToNewest = hook.result.current.loadNewTarget("m50") })
-      expect(backToNewest.accepted).toBe(true)
-      if (!backToNewest.accepted) throw new Error("Expected cached newest switch to be accepted")
-      expect((await backToNewest.completed).status).toBe("success")
-      await waitFor(() => expect(hook.result.current.messages.map(message => message.id)).toEqual(["m50"]))
-      expect(load).toHaveBeenCalledOnce()
     } finally {
       hook.unmount()
       owner.client.clear()
