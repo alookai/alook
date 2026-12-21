@@ -3,8 +3,11 @@ const MAX_CSS_UNESCAPE_PASSES = 8
 const SAFE_SVG_FRAGMENT_RE = /^#[A-Za-z0-9_.:-]+$/
 const SAFE_CSS_FRAGMENT_URL_RE = /url\s*\(\s*(?:"(#[A-Za-z0-9_.:-]+)"|'(#[A-Za-z0-9_.:-]+)'|(#[A-Za-z0-9_.:-]+))\s*\)/gi
 const UNSAFE_CSS_FUNC_RE = /(?:expression|(?:-webkit-)?image-set|cross-fade)\s*\(/i
-const DANGEROUS_ATTR_VALUE_RE = /(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)|(?:https?:)?\/\//i
+const DANGEROUS_ATTR_VALUE_RE = /(?:javascript|vbscript|data)\s*:|(?:https?:)?\/\//i
 const CSS_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+const HAS_CSS_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+const CSS_AT_RULE_RE = /@(?:import|charset|namespace)\b[^;{}]*;?/gi
+const CSS_FAIL_CLOSED_RE = /@(?:import|charset|namespace)\b|\b(?:url|expression|(?:-webkit-)?image-set|cross-fade)\s*\(|(?<![a-z0-9-])(?:javascript|vbscript|data)\s*:/i
 
 const ALLOWED_SVG_ELEMENTS = new Set([
   "svg",
@@ -105,9 +108,15 @@ function normalizeCssText(raw: string): string {
 
 function sanitizeSvgCss(rawCss: string): string {
   const placeholders: string[] = []
-  let css = normalizeCssText(rawCss)
-    .replaceAll("<", "")
-    .replace(/@(?:import|charset|namespace)\b[^;{}]*;?/gi, "")
+  let css = normalizeCssText(rawCss).replaceAll("<", " ")
+  for (let pass = 0; pass < MAX_CSS_UNESCAPE_PASSES; pass += 1) {
+    const next = css
+      .replace(CSS_AT_RULE_RE, " ")
+      .replace(/(?:behavior|-moz-binding)\s*:[^;{}]*/gi, " ")
+    if (next === css) break
+    css = next
+  }
+  css = css
     .replace(SAFE_CSS_FRAGMENT_URL_RE, (_, q1?: string, q2?: string, bare?: string) => {
       const id = q1 ?? q2 ?? bare ?? ""
       const idx = placeholders.push(`url(${id})`) - 1
@@ -115,8 +124,9 @@ function sanitizeSvgCss(rawCss: string): string {
     })
     .replace(/url\s*\([^;{}]*/gi, "none")
     .replace(/(?:expression|(?:-webkit-)?image-set|cross-fade)\s*\([^;{}]*/gi, "none")
-    .replace(/(?:behavior|-moz-binding)\s*:[^;{}]*/gi, "")
-    .replace(/(?:(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)|(?:https?:)?\/\/)[^;{}'"\s)]*/gi, "")
+    .replace(/(?:(?:javascript|vbscript|data)\s*:|(?:https?:)?\/\/)[^;{}'"\s)]*/gi, " ")
+
+  if (CSS_FAIL_CLOSED_RE.test(css)) return ""
 
   for (let i = 0; i < placeholders.length; i += 1) {
     css = css.replaceAll(`\u0001${i}\u0002`, placeholders[i]!)
@@ -169,7 +179,7 @@ function sanitizeSvgAttributes(el: Element): void {
       el.removeAttribute(attr.name)
       continue
     }
-    if (attr.value.includes("\\") || CSS_CONTROL_CHAR_RE.test(attr.value)) {
+    if (attr.value.includes("\\") || HAS_CSS_CONTROL_CHAR_RE.test(attr.value)) {
       if (normalized) el.setAttribute(attr.name, normalized)
       else el.removeAttribute(attr.name)
     }

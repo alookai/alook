@@ -396,6 +396,39 @@ describe("sanitizeMermaidSvg", () => {
     expect(pathEl?.getAttribute("fill")).toBeNull()
   })
 
+  it("blocks @import/@charset/url() splice reconstruction, all data: URLs, and repeated control-char attributes", async () => {
+    const { sanitizeMermaidSvg } = await import("./mermaid-svg-sanitizer")
+    const payload = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">',
+      '<style>',
+      '@im@import;port "data:text/css;base64,Ym9keXtiYWNrZ3JvdW5kOnJlZH0=";',
+      '@im@import;port "/api/v1/me";',
+      '@ch@charset;arset "utf-8";',
+      '.u { background: u@import;rl("/api/v1/me"); }',
+      '.d { content: "data:text/css;base64,Ym9keXt9"; }',
+      '.ok { fill: #2d2a26; }',
+      '</style>',
+      '<rect id="r2" width="10" height="10" data-first="a\u0007b" data-second="c\u0007d" fill="data:text/css;base64,Ym9keXt9" style="fill: #fff; content: \'data:text/css;base64,Ym9keXt9\'" />',
+      '</svg>',
+    ].join("")
+
+    const cleaned = sanitizeMermaidSvg(payload)
+    const doc = new DOMParser().parseFromString(cleaned, "text/html")
+    const svg = doc.body.querySelector("svg")
+    const styleText = svg?.querySelector("style")?.textContent ?? ""
+    const rect = svg?.querySelector("#r2")
+
+    expect(styleText.toLowerCase()).not.toContain("@import")
+    expect(styleText.toLowerCase()).not.toContain("@charset")
+    expect(styleText.toLowerCase()).not.toContain("url(")
+    expect(styleText.toLowerCase()).not.toContain("data:")
+    expect(styleText).toContain(".ok { fill: #2d2a26; }")
+    expect(rect?.getAttribute("fill")).toBeNull()
+    expect(rect?.getAttribute("style")?.toLowerCase() ?? "").not.toContain("data:")
+    expect(rect?.getAttribute("data-first")).toBe("ab")
+    expect(rect?.getAttribute("data-second")).toBe("cd")
+  })
+
   it("enforces explicit SVG element allowlist and http://www.w3.org/2000/svg namespace in Stage 2", async () => {
     const { sanitizeMermaidSvg } = await import("./mermaid-svg-sanitizer")
     const payload = [
