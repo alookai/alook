@@ -90,11 +90,11 @@ export function ServiceWorkerRegistration() {
       }
     }
 
-    const ensureRegistered = (forceRegister = false) => {
+    const ensureRegistered = () => {
       if (disposed || registrationPromise) return
       const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
-      const shouldForceRegister = forceRegister || pendingForceRegisterRef.current
+      const shouldForceRegister = pendingForceRegisterRef.current
       const pending = (async () => {
         if (!shouldForceRegister && typeof container.getRegistration === "function") {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)

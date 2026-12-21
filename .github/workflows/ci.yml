@@ -1193,7 +1193,6 @@ jobs:
     needs: scope
     outputs:
       artifact_name: ${{ steps.artifact_identity.outputs.artifact_name }}
-      artifact_attempt: ${{ steps.artifact_identity.outputs.artifact_attempt }}
     if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'
     runs-on: ubuntu-latest
     defaults:
@@ -1224,7 +1223,6 @@ jobs:
         id: artifact_identity
         run: |
           printf 'artifact_name=desktop-web-bundles-%s\n' "${{ github.run_id }}" >> "$GITHUB_OUTPUT"
-          printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:

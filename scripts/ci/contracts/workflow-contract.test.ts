@@ -2839,4 +2839,79 @@ describe("Release upgrade gate contract", () => {
       expect(text, filename).not.toMatch(/echo\s+["'][^"']*<<EOF["'][\s\S]{0,400}>>\s*"?\$GITHUB_OUTPUT"?/)
     }
   })
+
+  it("executes smoke-cache-reset probe scripts cleanly without ReferenceError and surfaces timeout/rejection sentinels", async () => {
+    const vm = await import("node:vm")
+    const probes = await import("../../../src/desktop/scripts/smoke-cache-reset-probes.mjs")
+    const runProbe = async (overrides: { swReject?: boolean; cachesReject?: boolean } = {}) => {
+      const reports: Array<Record<string, unknown>> = []
+      const ctx = {
+        setTimeout,
+        clearTimeout,
+        Promise,
+        Array,
+        Boolean,
+        Error,
+        String,
+        JSON,
+        MessageChannel,
+        navigator: {
+          serviceWorker: {
+            controller: null,
+            getRegistrations: async () => {
+              if (overrides.swReject) throw new Error("sw-down")
+              return [{ scope: "http://127.0.0.1/" }]
+            },
+            getRegistration: async () => {
+              if (overrides.swReject) throw new Error("sw-down")
+              return { installing: null, waiting: null, active: { state: "activated", postMessage: () => {} } }
+            },
+          },
+        },
+        caches: {
+          keys: async () => {
+            if (overrides.cachesReject) throw new Error("caches-down")
+            return ["alook-public-precache-v1"]
+          },
+        },
+        document: {
+          body: { innerText: "" },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+        },
+        localStorage: { getItem: () => null },
+        location: { href: "http://127.0.0.1/c" },
+        fetch: async (_url: string, init?: { body?: string }) => {
+          reports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+          return { ok: true }
+        },
+      } as Record<string, unknown>
+      ctx.window = ctx
+      await vm.runInNewContext(probes.buildProbeScript("probe-unit"), ctx)
+      return reports
+    }
+
+    const okReports = await runProbe()
+    expect(okReports).toHaveLength(1)
+    expect(okReports[0]).toMatchObject({
+      event: "probe",
+      probeId: "probe-unit",
+      swProbeTimedOut: false,
+      cachesTimedOut: false,
+      cacheKeys: ["alook-public-precache-v1"],
+    })
+
+    const errReports = await runProbe({ swReject: true, cachesReject: true })
+    expect(errReports).toHaveLength(1)
+    expect(errReports[0]).toMatchObject({
+      event: "probe",
+      probeId: "probe-unit",
+      swProbeTimedOut: true,
+      cachesTimedOut: true,
+      cacheKeys: null,
+    })
+
+    expect(() => new vm.Script(probes.buildSeedLsScript())).not.toThrow()
+    expect(() => new vm.Script(probes.buildArmTrapFragmentScript())).not.toThrow()
+  })
 })

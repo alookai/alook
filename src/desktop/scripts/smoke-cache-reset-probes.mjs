@@ -46,7 +46,7 @@ export function buildProbeScript(probeId) {
     try {
       const regsRes = await withTimeout(navigator.serviceWorker.getRegistrations());
       if (regsRes.ok) regCount = regsRes.value.length;
-      else if (regsRes.timedOut) swProbeTimedOut = true;
+      else swProbeTimedOut = true;
       const ctrl = navigator.serviceWorker.controller;
       hasController = Boolean(ctrl);
       controllerScriptURL = ctrl ? ctrl.scriptURL : null;
@@ -62,10 +62,12 @@ export function buildProbeScript(probeId) {
             activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
           }
         }
-      } else if (regRes.timedOut) {
+      } else {
         swProbeTimedOut = true;
       }
-    } catch {}
+    } catch {
+      swProbeTimedOut = true;
+    }
   }
   let cacheKeys = null;
   let cachesTimedOut = false;
@@ -73,12 +75,13 @@ export function buildProbeScript(probeId) {
     try {
       const keysRes = await withTimeout(caches.keys());
       if (keysRes.ok) cacheKeys = keysRes.value;
-      else if (keysRes.timedOut) cachesTimedOut = true;
-    } catch {}
+      else cachesTimedOut = true;
+    } catch {
+      cachesTimedOut = true;
+    }
   } else {
     cacheKeys = [];
   }
-  void TIMED_OUT;
   const meta = document.querySelector('meta[name="alook-web-build"]');
   const bodyText = (document.body && document.body.innerText) || "";
   const overlayEl = document.querySelector('[data-testid="business-schema-update"]');

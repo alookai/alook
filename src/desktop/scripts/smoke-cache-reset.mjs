@@ -411,6 +411,7 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
         probe.activeWorkerVersion?.buildId === releases.PrevRelease.mainBuildId &&
+        Array.isArray(probe.cacheKeys) &&
         probe.cacheKeys.length > 0,
       LAUNCH_TIMEOUT_MS,
     );
