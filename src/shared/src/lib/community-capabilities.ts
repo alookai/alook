@@ -305,3 +305,40 @@ export function evaluateChannelCapability(
     }
   }
 }
+
+export interface SurfaceAccessRowInput<TChannel extends { serverId: string | null; creatorId: string | null }> {
+  channel: TChannel
+  parentChannel?: TChannel | null
+  serverMemberId: string | null; serverMemberRole: string | null
+  parentId?: string | null; parentServerId?: string | null; parentCreatorId?: string | null
+  parentPostingPolicy?: string | null; parentBotDefaultPermission?: string | null
+  anchorCategoryPrivate: number | boolean | null | undefined
+  selfAccessId: string | null; permissionOverride: ChannelPermissionOverrideRelation | null
+  selfIsBot: number | boolean | null | undefined; selfOwnerUserId: string | null
+  botOwnerHideMyBots: number | boolean | null | undefined
+  botOwnerAllowInPrivate: number | boolean | null | undefined
+  botOwnerAccessId: string | null
+  dmOtherUserId?: string | null; dmBlocked?: number | boolean | null; dmAreFriends?: boolean
+}
+
+export function buildMessageSurfaceAccessContext<TChannel extends { serverId: string | null; creatorId: string | null }>(
+  input: SurfaceAccessRowInput<TChannel>,
+) {
+  const isBotFlag = input.selfIsBot === true || input.selfIsBot === 1
+  const parentExists = (input.parentId ?? null) !== null
+  const anchorCategoryPrivate = input.anchorCategoryPrivate === true || input.anchorCategoryPrivate === 1
+  const anchorCreatorId = parentExists ? (input.parentCreatorId ?? null) : input.channel.creatorId
+  const isUnattendedPrivateBot = isBotFlag && Boolean(input.channel.serverId) && anchorCategoryPrivate
+    && Boolean(input.selfOwnerUserId) && !(input.botOwnerAllowInPrivate === true || input.botOwnerAllowInPrivate === 1)
+    && anchorCreatorId !== input.selfOwnerUserId && input.botOwnerAccessId === null
+  return {
+    channel: input.channel, parentChannel: parentExists ? (input.parentChannel ?? null) : null,
+    serverMemberId: input.serverMemberId, serverMemberRole: input.serverMemberRole,
+    parentExists, parentServerId: input.parentServerId ?? null, parentCreatorId: input.parentCreatorId ?? null,
+    parentPostingPolicy: input.parentPostingPolicy ?? null, parentBotDefaultPermission: input.parentBotDefaultPermission ?? null,
+    anchorCategoryPrivate, hasAnchorAccess: input.selfAccessId !== null && !isUnattendedPrivateBot,
+    isAllowedPoster: input.permissionOverride === "poster", permissionOverride: input.permissionOverride,
+    isBot: isBotFlag && (!input.channel.serverId || input.botOwnerHideMyBots === false || input.botOwnerHideMyBots === 0),
+    dmOtherUserId: input.dmOtherUserId ?? null, dmBlocked: Boolean(input.dmBlocked), dmAreFriends: input.dmAreFriends ?? false,
+  }
+}

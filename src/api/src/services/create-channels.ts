@@ -1,5 +1,5 @@
 import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
-import { queries } from "@alook/shared/db"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
 import { broadcastDeliveriesSafe, buildBotFollowUpdateEvent, fanOutToChannel, fanOutToServerMembers, trackLifetime, type ApiFanoutDeps } from "./fanout"
@@ -11,6 +11,7 @@ import {
 import type { ApiDispatchDeps } from "./message-dispatcher"
 import {
   canCommunicateInServerChannel,
+  evaluatePrefetchedMessageSurfaceAccess,
   requireChannelMember,
   requireMessageSurfaceAccess,
   requireServerMember,
@@ -280,11 +281,26 @@ export async function createThreadForUser(
   const { db } = deps
   const { messageId, actorUserId } = params
 
-  const message = await queries.communityMessage.getMessage(db, messageId)
+  const canPreflightBatch =
+    typeof db.batch === "function"
+    && typeof queries.communityThreadCreate?.batchReadThreadCreatePreflight === "function"
+
+  const preflight = canPreflightBatch
+    ? await withD1Retry(
+        () => queries.communityThreadCreate.batchReadThreadCreatePreflight(db, messageId, actorUserId),
+        { route: "createThreadForUser.preflight" },
+      )
+    : null
+
+  const message = preflight ? preflight.message : await queries.communityMessage.getMessage(db, messageId)
   if (!message || message.deletedAt) return { ok: false, status: 404, error: "message not found" }
   if (!message.channelId) return { ok: false, status: 400, error: "message is not in a channel" }
 
-  const auth = await requireMessageSurfaceAccess(db, message.channelId, actorUserId)
+  const auth = preflight
+    ? evaluatePrefetchedMessageSurfaceAccess(preflight.surfaceContext, actorUserId, {
+        isActiveOwnerBot: preflight.actorIsActiveOwnerBot,
+      })
+    : await requireMessageSurfaceAccess(db, message.channelId, actorUserId)
   if (!auth.ok) {
     return {
       ok: false,
@@ -309,7 +325,10 @@ export async function createThreadForUser(
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }
 
   if (channel.serverId) {
-    const canPost = await canCommunicateInServerChannel(db, channel, actorUserId)
+    const canPost =
+      auth.value.canSend !== undefined
+        ? auth.value.canSend
+        : await canCommunicateInServerChannel(db, channel, actorUserId)
     if (!canPost) return { ok: false, status: 403, error: "This channel is read-only" }
   }
 
@@ -331,11 +350,13 @@ export async function createThreadForUser(
     }
   }
 
-  const existingThread = await queries.communityChannel.getThreadChannelByParentMessage(
-    db,
-    message.channelId,
-    messageId,
-  )
+  const existingThread = preflight
+    ? preflight.existingThread
+    : await queries.communityChannel.getThreadChannelByParentMessage(
+        db,
+        message.channelId,
+        messageId,
+      )
   if (existingThread) return { ok: true, value: existingThread }
 
   const seedRows: {
@@ -343,8 +364,10 @@ export async function createThreadForUser(
     source: typeof PARTICIPANT_SOURCE.SPOKE | typeof PARTICIPANT_SOURCE.ADDED
   }[] = [{ userId: actorUserId, source: PARTICIPANT_SOURCE.SPOKE }]
   if (message.authorId !== actorUserId) {
-    const authorStillMember = await requireChannelMember(db, message.channelId, message.authorId)
-    if (authorStillMember.ok) {
+    const authorStillMember = preflight
+      ? evaluatePrefetchedMessageSurfaceAccess(preflight.authorSurfaceContext, message.authorId).ok
+      : (await requireChannelMember(db, message.channelId, message.authorId)).ok
+    if (authorStillMember) {
       seedRows.push({ userId: message.authorId, source: PARTICIPANT_SOURCE.ADDED })
     }
   }

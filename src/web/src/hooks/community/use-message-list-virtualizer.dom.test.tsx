@@ -208,8 +208,10 @@ type VirtualListHarnessProps = {
   tailPaddingEnd?: number
   heightCache?: HeightCacheAdapter
   hasInitialPositionTarget?: boolean
+  hasExplicitJumpTarget?: boolean
   bridgeProxy?: ReturnType<typeof createVirtualizerBridgeProxy>
   deferWarmScrollAttach?: boolean
+  deferInitialRowRead?: boolean
   pinnedMessageIds?: readonly string[]
   compactOverscan?: boolean
   scrollElement?: HTMLDivElement | null
@@ -229,8 +231,10 @@ function VirtualListHarness({
   tailPaddingEnd = 0,
   heightCache = HEIGHT_CACHE,
   hasInitialPositionTarget,
+  hasExplicitJumpTarget,
   bridgeProxy,
   deferWarmScrollAttach,
+  deferInitialRowRead,
   pinnedMessageIds,
   compactOverscan,
   scrollElement,
@@ -256,8 +260,10 @@ function VirtualListHarness({
     heightCache,
     scrollBridgeControl,
     hasInitialPositionTarget,
+    hasExplicitJumpTarget,
     bridgeProxy,
     deferWarmScrollAttach,
+    deferInitialRowRead,
     pinnedMessageIds,
     compactOverscan,
   })
@@ -1964,6 +1970,75 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       collapsedView.unmount()
     } finally {
       restoreOffsetHeight()
+    }
+  })
+
+  it("defers synchronous offsetHeight reads and scroll attach on Commit #1 for cold desktop switches (deferInitialRowRead) without affecting default/WorkThread/mobile mounts", () => {
+    const prevInnerWidth = window.innerWidth
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
+    let offsetHeightReads = 0
+    const restoreOffsetHeight = mockRowOffsetHeight(() => {
+      offsetHeightReads += 1
+      return 84
+    })
+    try {
+      // 1) Cold desktop switch with known fallback viewport (e.g. cold thread open or Inbox jump to unvisited text channel):
+      // defers scrollElement attach, caps Commit #1 to <= 5 rows, and performs 0 sync offsetHeight reads.
+      recordObservedScrollRect("test:other-desktop-channel", 900, 700)
+      const coldThreadScope = "test:cold-desktop-thread-no-sync-read"
+      const threadItems = makeMessageItems("cold-thread", 30)
+      const coldVirtualizer: { current: VirtualizerInstance | null } = { current: null }
+      const threadView = render(
+        <VirtualListHarness
+          items={threadItems}
+          scopeKey={coldThreadScope}
+          deferInitialRowRead
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          setupScroller={installScrollerMetrics}
+          onVirtualizer={(instance) => { coldVirtualizer.current = instance }}
+        />,
+      )
+      expect(offsetHeightReads).toBe(0)
+      expect(coldVirtualizer.current?.scrollElement).toBeNull()
+      expect(threadView.container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(5)
+      threadView.unmount()
+
+      // 2) Default cold mount (e.g. WorkThreadView / mobile, deferInitialRowRead=false):
+      // preserves synchronous Commit #1 measurement so exact row heights are available immediately.
+      offsetHeightReads = 0
+      const coldDefaultScope = "test:cold-default-sync-read"
+      const defaultItems = makeMessageItems("cold-default", 5)
+      const defaultView = render(
+        <VirtualListHarness
+          items={defaultItems}
+          scopeKey={coldDefaultScope}
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          setupScroller={installScrollerMetrics}
+        />,
+      )
+      expect(offsetHeightReads).toBeGreaterThan(0)
+      defaultView.unmount()
+
+      // 3) P1-4: Cold desktop switch with an explicit jump target (?seq= / scrollToMessageId):
+      // MUST still read actual DOM offsetHeight on Commit #1 so anchor positioning does not drift.
+      offsetHeightReads = 0
+      const coldJumpScope = "test:cold-desktop-explicit-jump-sync-read"
+      const jumpItems = makeMessageItems("cold-jump", 10)
+      const jumpView = render(
+        <VirtualListHarness
+          items={jumpItems}
+          scopeKey={coldJumpScope}
+          deferInitialRowRead
+          hasExplicitJumpTarget
+          scrollBridgeControl={createMockScrollBridgeControl()}
+          setupScroller={installScrollerMetrics}
+        />,
+      )
+      expect(offsetHeightReads).toBeGreaterThan(0)
+      jumpView.unmount()
+    } finally {
+      restoreOffsetHeight()
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
     }
   })
 })

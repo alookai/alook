@@ -7,7 +7,7 @@ import { messageProfilePatches } from "@/lib/community/social/profile-seed"
 import { channelRefAccessQualification, type ChannelRefTarget } from "@/lib/community/messages/channel-ref"
 import { upsertChannelRefPointers } from "@/lib/community/messages/channel-ref-pointers"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { canonicalChannelRow, canonicalServerRow, messageSchema, serverMembershipKey, type CommunityCollectionRows, type MessageRow } from "./schema"
+import { canonicalChannelMembershipRow, canonicalChannelRow, canonicalServerRow, channelMembershipKey, messageSchema, serverMembershipKey, type CommunityCollectionRows, type MessageRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import { canonicalMessageResources } from "./resources"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshotToken, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, canonicalWriteContexts, collectionRows, ingestResourceProfiles, patchRows, publishConfirmedFields, recordEventPatches, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
@@ -137,20 +137,67 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
   })
   void afterCanonicalWrites(registry, () => {
   const threads = new Map<string, CommunityCollectionRows["channels"]>()
+  const memberships = new Map<string, CommunityCollectionRows["channelMemberships"]>()
+  const accountId = registry.accountId
   for (const resource of resources) {
     if (retainedThreadResources.has(resource)) continue
     const thread = resource.thread
-    const previous = thread && (threads.get(thread.id) ?? readCommunityCollectionRow(registry, "channels", thread.id))
-    if (!thread || !previous || !StrippedCommunityChannelResourceSchema.safeParse(previous).success) continue
-    threads.set(thread.id, canonicalChannelRow({ ...previous,
-      name: thread.name, messageCount: thread.messageCount,
-      ...(thread.lastReplyAt === undefined ? {} : { lastMessageAt: thread.lastReplyAt }),
+    if (!thread) continue
+    const previous = threads.get(thread.id) ?? readCommunityCollectionRow(registry, "channels", thread.id)
+    if (previous && StrippedCommunityChannelResourceSchema.safeParse(previous).success) {
+      const incomingOlder = Boolean(
+        previous.lastMessageAt && thread.lastReplyAt && thread.lastReplyAt < previous.lastMessageAt,
+      ) || (
+        thread.messageCount < previous.messageCount
+        && (!thread.lastReplyAt || !previous.lastMessageAt || thread.lastReplyAt <= previous.lastMessageAt)
+      )
+      threads.set(thread.id, canonicalChannelRow({ ...previous,
+        name: thread.name,
+        messageCount: incomingOlder ? previous.messageCount : thread.messageCount,
+        ...(incomingOlder || thread.lastReplyAt === undefined ? {} : { lastMessageAt: thread.lastReplyAt }),
+        ...(thread.creatorId === undefined ? {} : { creatorId: thread.creatorId }),
+        ...(thread.createdAt === undefined ? {} : { createdAt: thread.createdAt }),
+        ...(thread.archived === undefined ? {} : { archived: previous.archived || thread.archived }),
+        ...(thread.tags === undefined ? {} : { tags: thread.tags }),
+        ...(thread.firstMessageId === undefined ? {} : { firstMessageId: thread.firstMessageId }),
+        ...(thread.participantCount === undefined ? {} : { participantCount: thread.participantCount }),
+      }))
+      continue
+    }
+    const parent = readCommunityCollectionRow(registry, "channels", resource.channelId)
+    if (!parent || parent.pending || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm")) continue
+    if (registry.runtime.ws.actions.isChannelAccessRevoked(thread.id, parent.serverId, parent.id)) continue
+    threads.set(thread.id, canonicalChannelRow({
+      id: thread.id,
+      serverId: parent.serverId,
+      categoryId: null,
+      name: thread.name,
+      type: "thread",
+      topic: "",
+      position: 0,
+      parentChannelId: parent.id,
+      parentMessageId: resource.id,
+      creatorId: thread.creatorId ?? null,
+      messageCount: thread.messageCount,
+      archived: thread.archived ?? false,
+      lastMessageAt: thread.lastReplyAt ?? null,
+      createdAt: thread.createdAt ?? resource.createdAt,
       ...(thread.tags === undefined ? {} : { tags: thread.tags }),
       ...(thread.firstMessageId === undefined ? {} : { firstMessageId: thread.firstMessageId }),
       ...(thread.participantCount === undefined ? {} : { participantCount: thread.participantCount }),
-    }))
+      pending: false,
+    }, previous))
+    if (
+      accountId
+      && readCommunityCollectionRow(registry, "channelMemberships", channelMembershipKey(parent.id, accountId, "access"))
+      && !readCommunityCollectionRow(registry, "channelMemberships", channelMembershipKey(thread.id, accountId, "access"))
+    ) {
+      const membership = canonicalChannelMembershipRow(thread.id, accountId, "access", { source: "inherited" })
+      memberships.set(membership.id, membership)
+    }
   }
   if (threads.size) upsertRows(registry, "channels", [...threads.values()])
+  if (memberships.size) upsertRows(registry, "channelMemberships", [...memberships.values()])
   })
   const publishProfiles = () => writeCanonicalProfilePatches(registry, messageProfilePatches(resources).filter(patch => {
     const previous = registry.collections.profiles.get(patch.id)

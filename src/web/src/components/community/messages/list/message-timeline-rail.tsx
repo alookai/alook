@@ -1,8 +1,11 @@
 "use client"
 
-import { memo, useRef, type KeyboardEvent } from "react"
+import { memo, useRef, type KeyboardEvent, type RefObject } from "react"
 import { messagePreviewText } from "@alook/shared"
-import type { MessageTimelineState } from "@/hooks/community/use-message-timeline"
+import { useBreakpoint } from "@/hooks/use-mobile"
+import { useMessageTimeline, type MessageTimelineState } from "@/hooks/community/use-message-timeline"
+import type { VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll-geometry"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import { formatTimelineReplyCount, type TimelineAnchor, type TimelineParticipant } from "@/lib/community/messages/message-timeline"
 import type { Msg, RenderMsg } from "@/lib/community/models/message"
 import { Avatar } from "@/components/community/community-avatar"
@@ -169,6 +172,55 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
       </div>
       {previewAnchor && (
         <TimelinePreviewCard anchor={previewAnchor} topPx={previewTopPx} viewerUserId={viewerUserId} resolveUserName={resolveUserName} />
+      )}
+    </div>
+  )
+})
+
+export const MessageTimelineSlot = memo(function MessageTimelineSlot({
+  messages, items, viewerUserId, resolveUserName, scrollRef, containerRef, virtualizerBridge,
+  capsuleHeight, scopeKey, embedded, ready, defaultWide, onJump,
+}: {
+  messages: readonly Msg[]
+  items: readonly FlatItem[]
+  viewerUserId?: string
+  resolveUserName?: (userId: string) => string
+  scrollRef: RefObject<HTMLDivElement | null>
+  containerRef: RefObject<HTMLDivElement | null>
+  virtualizerBridge?: VirtualizerScrollBridge
+  capsuleHeight: number
+  scopeKey: string
+  embedded?: boolean
+  ready: boolean
+  defaultWide: boolean
+  onJump: (id: string, seq?: number) => void
+}) {
+  const breakpoint = useBreakpoint()
+  const timeline = useMessageTimeline({
+    messages,
+    items,
+    viewerUserId,
+    resolveUserName,
+    scrollRef,
+    containerRef,
+    virtualizerBridge,
+    capsuleHeight,
+    scopeKey,
+    enabled: breakpoint === "desktop" && !embedded,
+    ready,
+    defaultWide,
+    onJump,
+  })
+  if (!timeline.reserveSlot && !timeline.visible) return null
+  return (
+    <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 contain-[size_layout_style] sm:flex">
+      {timeline.visible && (
+        <MessageTimelineRail
+          timeline={timeline}
+          capsuleHeight={capsuleHeight}
+          viewerUserId={viewerUserId}
+          resolveUserName={resolveUserName}
+        />
       )}
     </div>
   )

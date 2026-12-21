@@ -31,6 +31,8 @@ import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bot
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 import { EmojiPickerPopover } from "./emoji-picker"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
 import {
@@ -319,6 +321,8 @@ function useMessageRowView({
     disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
   } = props
 
+  const preview = useCommunityPreviewNavigation()
+  const registry = useOptionalCommunityDbRegistry()
   const isWorkAgentApprovalCard = isWorkAgentApprovalCardMessage(m)
   const isWorkAgentRow = Boolean(m.workTurn || isWorkAgentApprovalCard)
   const resolvedWorkAgentRuntime = m.workTurn?.runtime ?? (isWorkAgentApprovalCard ? (workAgentRuntime ?? null) : null)
@@ -711,6 +715,7 @@ function useMessageRowView({
                 <button
                   type="button"
                   data-testid={tid.threadIndicator(m.id)}
+                  {...threadWarmProps(registry, m.thread.id, preview)}
                   onClick={() => onOpenThread(m.thread!.id)}
                   className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
                 >
@@ -861,6 +866,8 @@ function DeletedMessageRow({
   hideAvatar = false,
   onOpenThread,
 }: Pick<MessageProps, "m" | "compact" | "avatarSize" | "hideAvatar" | "onOpenThread">) {
+  const preview = useCommunityPreviewNavigation()
+  const registry = useOptionalCommunityDbRegistry()
   return (
     <div
       data-msg-deleted="true"
@@ -885,6 +892,7 @@ function DeletedMessageRow({
             <button
               type="button"
               data-testid={tid.threadIndicator(m.id)}
+              {...threadWarmProps(registry, m.thread.id, preview)}
               onClick={() => onOpenThread(m.thread!.id)}
               className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
             >

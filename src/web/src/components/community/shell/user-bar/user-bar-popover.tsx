@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
+import { isClosingPopoverForNavigation } from "@/hooks/community/use-inbox-auto-collapse"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import {
   hasOpenInboxChildOverlay,
@@ -73,6 +74,10 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return
         if (dismissSuspended) {
+          details.cancel()
+          return
+        }
+        if (details.reason === "focus-out" && isClosingPopoverForNavigation()) {
           details.cancel()
           return
         }

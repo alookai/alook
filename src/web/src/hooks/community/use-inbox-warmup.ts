@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react"
 import type { QueryClient } from "@tanstack/react-query"
+import type { CommunityChannelResource } from "@alook/shared"
 import { isDataSaverEnabled, scheduleIdleTask } from "@/hooks/use-service-worker-entry-warm"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
+import { prefetchStaleForumFeed } from "@/hooks/community/use-forum-feed"
+import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 
@@ -60,4 +64,40 @@ export function useInboxWarmup(
     preloadChunk()
     prefetchInboxUnreadTargets(queryClient, targetsRef.current)
   }, [preloadChunk, queryClient])
+}
+
+export function warmInboxJumpTarget(
+  queryClient: QueryClient,
+  target: {
+    href: string
+    channelId: string
+    serverId?: string | null
+    channelType?: CommunityChannelResource["type"]
+    anchorSeq?: number
+  },
+  preloadForumBundle?: () => void,
+): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry?.accountId || !registry.runtime.lifecycle.get().active) return
+  if (target.channelType === "forum") {
+    preloadForumBundle?.()
+    prefetchStaleForumFeed(queryClient, target.channelId)
+  }
+  if (target.serverId && queryClient.getQueryData(communityKeys.server(target.serverId)) === undefined) {
+    void queryClient.query({
+      queryKey: communityKeys.server(target.serverId),
+      queryFn: serverProjectedQueryFn(queryClient, target.serverId),
+      staleTime: 60_000,
+    }).catch(() => undefined)
+  }
+  void startConversationNavigationWarmup(queryClient, {
+    href: target.href,
+    viewerId: registry.accountId,
+    channelId: target.channelId,
+    ...(target.serverId ? { serverId: target.serverId } : {}),
+    scopeKind: target.serverId ? "channel" : "dm",
+    ...(target.channelType === "forum" ? { expectedSurfaceKind: "forum" as const }
+      : target.channelType === "thread" ? { expectedSurfaceKind: "thread" as const } : {}),
+    ...(target.anchorSeq != null ? { anchorSeq: target.anchorSeq } : {}),
+  })
 }

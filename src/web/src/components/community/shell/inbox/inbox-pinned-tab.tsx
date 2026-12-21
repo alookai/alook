@@ -10,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
+import { CommunityNavigationLink } from "../community-navigation-link"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import type { InboxPinnedDm } from "@/lib/community/models/inbox"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -250,9 +252,9 @@ export function InboxPinnedTab({
                         data-testid={tid.inboxPinnedRow(item.channelId)}
                         className="group/pinned-row relative flex items-center gap-2 rounded-2xl px-2 py-2 transition-colors duration-150 hover:bg-foreground/5 focus-within:bg-foreground/5 dark:hover:bg-white/6 dark:focus-within:bg-white/6"
                       >
-                        <button
-                          type="button"
-                          onClick={() => onOpenPinnedDm?.(item)}
+                        <CommunityNavigationLink
+                          href={dmHref(item.channelId)}
+                          onActivate={() => onOpenPinnedDm?.(item)}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                         >
                           <span className="grid size-9 shrink-0 place-items-center">
@@ -324,7 +326,7 @@ export function InboxPinnedTab({
                               {timeLabel}
                             </span>
                           )}
-                        </button>
+                        </CommunityNavigationLink>
                         {onUnpinDm && (
                           <IconButton
                             variant="ghost"

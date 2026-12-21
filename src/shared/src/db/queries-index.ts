@@ -45,6 +45,7 @@ export * as communityBatchForumReads from "./queries/community/batch-forum-reads
 export * as communityBatchRefReads from "./queries/community/batch-ref-reads";
 export * as communityBatchSidebarReads from "./queries/community/batch-sidebar-reads";
 export * as communityBatchResync from "./queries/community/batch-resync";
+export * as communityThreadCreate from "./queries/community/thread-create-preflight";
 export * as communityRefResolve from "./queries/community/ref-resolve";
 export * as communityMachine from "./queries/community/machine";
 export * as communityMachineSession from "./queries/community/machine-session-epoch";

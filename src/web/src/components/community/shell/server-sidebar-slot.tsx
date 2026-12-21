@@ -125,17 +125,18 @@ type ServerSidebarProps = {
 
 const MemoServerSidebar = memo(ServerSidebar)
 
-export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string; href?: string; routeCommitted?: boolean }) {
+export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string | null; href?: string; routeCommitted?: boolean }) {
   const { frame, navigation, ownerDeleteRouteScope, breakpoint } = useCommunityRouteFrame()
   const { pathname, searchParams } = useCommunityApplicationLocation()
   const target = normalizeCommunityHref(href ?? frame.href)
-  const effectiveRouteCommitted = routeCommitted
+  const effectiveRouteCommitted = serverId !== null
+    && routeCommitted
     && frame.scope.kind === "server"
     && frame.scope.serverId === serverId
     && ownerDeleteRouteScope?.serverId === serverId
-  const targetMatchesServer = target.scope.kind === "server" && target.scope.serverId === serverId
+  const targetMatchesServer = serverId !== null && target.scope.kind === "server" && target.scope.serverId === serverId
   const targetProps = useMemo<ServerSidebarProps | null>(
-    () => (targetMatchesServer
+    () => (targetMatchesServer && serverId !== null
       ? {
           serverId,
           href: target.href,
@@ -158,13 +159,12 @@ export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { s
     ],
   )
   const deferredProps = useDeferredValue(targetProps)
-  // On desktop server switches, keep ServerSidebar on the previous server for
-  // frame 0 so the main channel surface paints inside the click frame, then
-  // swap ServerSidebar on the immediate concurrent transition commit.
+  // On desktop server switches (including /c/me -> Server), keep ServerSidebar
+  // on the previous slot for frame 0 so the main channel surface paints inside
+  // the click frame, then swap ServerSidebar on the concurrent transition commit.
   const displayed = breakpoint === "desktop"
     && targetProps !== null
-    && deferredProps !== null
-    && deferredProps.serverId !== targetProps.serverId
+    && deferredProps?.serverId !== targetProps.serverId
     ? deferredProps
     : targetProps
   if (!displayed) return null

@@ -308,7 +308,7 @@ export async function runChannelInteractionProbes({
       const onMentionReq = req => {
         try {
           const parsed = new URL(req.url())
-          if (parsed.pathname.startsWith('/api/')) {
+          if (parsed.pathname.startsWith('/api/') && parsed.pathname !== '/api/analytics/events') {
             mentionNetworkRequests.push(`${req.method()} ${parsed.pathname}${parsed.search}`)
           }
         } catch {}

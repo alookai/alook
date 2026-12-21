@@ -41,6 +41,7 @@ import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunityNavigationController } from "@/contexts/community/route-frame"
 import { useCommunityRouteFrame } from "@/components/community/shell/community-route-context"
+import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { useThreadOpenerRouteGate } from "@/hooks/community/thread-opener-read-handoff"
 import { resolveConversationSubtype } from "@/lib/community/navigation/conversation-subtype"
 import { MobilePage } from "@/components/community/shell/mobile-page"
@@ -353,6 +354,7 @@ function ChannelTargetPane({
     onSetBotDefaultPermission: isChildChannel ? undefined : handleSetBotDefaultPermission,
     botDefaultPermissionPending: Boolean(renameChannel.isPending),
   })
+  const preview = useCommunityPreviewNavigation()
   const composerMembers = useMemo(
     () => (noAccessUserIds.size === 0
       ? rawComposerMembers
@@ -474,6 +476,7 @@ function ChannelTargetPane({
               onOpenProfile={openProfile}
               resolveUserName={resolveUserName}
               embedded
+              deferColdSwitchMount={!preview}
             />,
           )}
         </PendingSkeletonHost>
@@ -568,6 +571,7 @@ function ChannelTargetPane({
             onOpenProfile={openProfile}
             resolveUserName={resolveUserName}
             breakpoint={breakpoint}
+            deferColdSwitchMount={!preview}
           />,
         )}
       </PendingSkeletonHost>

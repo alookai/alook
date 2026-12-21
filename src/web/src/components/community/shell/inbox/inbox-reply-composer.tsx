@@ -1,6 +1,7 @@
 "use client"
 
 import { forwardRef, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
+import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -77,6 +78,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     },
     ref,
   ) {
+    const deferEditorMount = useContext(InboxDeckStaggerContext)
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
     const registry = useOptionalCommunityDbRegistry()
     const resolveMembers = !disabled && Boolean(registry) && context !== "dm" && members === undefined
@@ -264,6 +266,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             onCancelReply={replyingTo ? handleCancelReply : undefined}
             onDraftChange={handleDraftChange}
             onAcceptSend={handleAcceptSend}
+            deferEditorMount={deferEditorMount}
             inputTestId={inputTestId}
             sendTestId={sendTestId}
             attachTestId={attachTestId}

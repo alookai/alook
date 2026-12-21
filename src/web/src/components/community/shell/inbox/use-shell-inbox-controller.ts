@@ -65,11 +65,14 @@ import {
 import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
 import type { ConversationNavigationTarget } from "@/lib/community/navigation/conversation-navigation-warmup"
 import { publishCommunityDmSummary } from "@/lib/community-db/sync"
+import { useDeferredPostPaintJump } from "@/hooks/community/use-deferred-post-paint-jump"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
 
 const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
+const NOOP = () => {}
 
 type Options = {
   router: ShellRouter
@@ -80,6 +83,8 @@ type Options = {
   pendingHref: string | null
   viewerId: string
   dismissNativeConversation?: RequestNativeConversationDismissal
+  onCloseExtension?: () => void
+  deferJumpNavigation?: boolean
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
@@ -145,6 +150,8 @@ export function useShellInboxController({
   pendingHref,
   viewerId,
   dismissNativeConversation,
+  onCloseExtension,
+  deferJumpNavigation = false,
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
@@ -155,6 +162,12 @@ export function useShellInboxController({
     if (router.pushImmediate) router.pushImmediate(href, prepare)
     else { prepare?.(); router.push(href) }
   }, [activeHref, router])
+  const deferredJump = useDeferredPostPaintJump({
+    queryClient,
+    publishedHref,
+    navigationPending,
+    pendingHref,
+  })
   const attention = useInboxAttention()
   const unreadFeed = attention.servers
   const unreadDms = attention.dms
@@ -203,6 +216,7 @@ export function useShellInboxController({
     publishedHref,
     navigationPending,
     pendingHref,
+    onClose: onCloseExtension,
   })
   const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
   const triage = useInboxTriageController({
@@ -239,6 +253,77 @@ export function useShellInboxController({
     onReject: rejectRequest,
   })
 
+  const inboxRef = useLatestRef(inbox)
+  const cleanupDeferredJumpMeta = useCallback((
+    meta: { epoch?: number; handoffNonce?: string | null },
+    rollback: boolean,
+  ) => {
+    if (meta.handoffNonce) {
+      terminateThreadOpenerReservationHandoff(queryClient, meta.handoffNonce)
+    }
+    if (rollback && meta.epoch !== undefined && inboxRef.current.isLatestProjection(meta.epoch)) {
+      inboxRef.current.rollbackProjection(meta.epoch, false)
+    }
+  }, [inboxRef, queryClient])
+  const cancelDeferredJump = useCallback((options?: { rollback?: boolean }) => {
+    deferredJump.cancel(Boolean(options?.rollback))
+  }, [deferredJump])
+
+  const dispatchInboxJump = useCallback((options: {
+    href: string
+    warmup?: () => void
+    epoch?: number
+    previousOpen?: boolean
+    afterPush?: () => void
+  }) => {
+    const { href, warmup, epoch, previousOpen, afterPush } = options
+    const handoffNonce = new URLSearchParams(href.split("?")[1] ?? "").get("inboxThreadOpener")
+    const handleFailure = (error: unknown, rethrow: boolean) => {
+      if (handoffNonce) terminateThreadOpenerReservationHandoff(queryClient, handoffNonce)
+      if (epoch !== undefined) {
+        if (inboxRef.current.isLatestProjection(epoch)) {
+          cancelPendingNavigation()
+          inboxRef.current.rollbackProjection(epoch, true)
+        }
+      } else {
+        cancelPendingNavigation()
+        if (previousOpen !== undefined) inboxRef.current.onOpenChange(previousOpen)
+      }
+      if (rethrow) throw error
+    }
+
+    if (!deferJumpNavigation || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      try {
+        pushInboxHref(href, warmup)
+        if (epoch !== undefined && inboxRef.current.markProjectionSubmitted(epoch)) afterPush?.()
+      } catch (error) {
+        handleFailure(error, true)
+      }
+      return
+    }
+
+    // Frame 1 (click): warm target immediately while Popover unmounts synchronously
+    // (0 blur(18px) overlap), then commit route switch on Frame 2 after paint so
+    // neither frame breaches the 136ms LoAF budget.
+    warmup?.()
+    deferredJump.schedule(
+      { epoch, handoffNonce },
+      cleanupDeferredJumpMeta,
+      (meta) => {
+        if (meta.epoch !== undefined && !inboxRef.current.isLatestProjection(meta.epoch)) {
+          if (meta.handoffNonce) terminateThreadOpenerReservationHandoff(queryClient, meta.handoffNonce)
+          return
+        }
+        try {
+          pushInboxHref(href, warmup ? NOOP : undefined)
+          if (meta.epoch !== undefined && inboxRef.current.markProjectionSubmitted(meta.epoch)) afterPush?.()
+        } catch (error) {
+          handleFailure(error, false)
+        }
+      },
+    )
+  }, [cancelPendingNavigation, cleanupDeferredJumpMeta, deferJumpNavigation, deferredJump, inboxRef, pushInboxHref, queryClient])
+
   const pushProjected = useCallback((
     target: InboxRowTarget,
     destinationHref: string,
@@ -246,6 +331,7 @@ export function useShellInboxController({
     prepare?: () => string | void,
     afterPush?: () => void,
   ) => {
+    cancelDeferredJump({ rollback: false })
     replyJumpGuard.invalidate()
     const epoch = inbox.beginProjection(target, destinationHref)
     cancelPendingNavigation()
@@ -253,63 +339,58 @@ export function useShellInboxController({
     let pushedHref = destinationHref
     try {
       pushedHref = prepare?.() ?? destinationHref
-      pushInboxHref(pushedHref, () => {
-        void startConversationNavigationWarmup(queryClient, {
-          ...warmup, href: destinationHref, viewerId,
-        })
-      })
-      if (inbox.markProjectionSubmitted(epoch)) afterPush?.()
     } catch (error) {
-      const nonce = new URLSearchParams(pushedHref.split("?")[1] ?? "")
-        .get("inboxThreadOpener")
-      if (nonce) terminateThreadOpenerReservationHandoff(queryClient, nonce)
       if (inbox.isLatestProjection(epoch)) {
         cancelPendingNavigation()
         inbox.rollbackProjection(epoch, true)
       }
       throw error
     }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+    dispatchInboxJump({
+      href: pushedHref,
+      epoch,
+      afterPush,
+      warmup: () => {
+        void startConversationNavigationWarmup(queryClient, {
+          ...warmup, href: destinationHref, viewerId,
+        })
+      },
+    })
+  }, [cancelDeferredJump, cancelPendingNavigation, dispatchInboxJump, inbox, queryClient, replyJumpGuard, viewerId])
+
+  const pushDirectJump = useCallback((
+    href: string,
+    warmup?: Omit<ConversationNavigationTarget, "href" | "viewerId">,
+    clearOpener = true,
+  ) => {
+    cancelDeferredJump({ rollback: false })
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    if (clearOpener) clearThreadOpenerReadHandoff(queryClient)
+    dispatchInboxJump({
+      href,
+      previousOpen,
+      ...(warmup ? { warmup: () => { void startConversationNavigationWarmup(queryClient, { ...warmup, href, viewerId }) } } : {}),
+    })
+  }, [cancelDeferredJump, cancelPendingNavigation, dispatchInboxJump, inbox, queryClient, replyJumpGuard, viewerId])
 
   const openServerChannel = useCallback((
     server: UnreadServer,
     channel: UnreadChannel,
     directUnreadVisible: boolean,
   ) => {
-    replyJumpGuard.invalidate()
     const href = channelHref(server.serverId, channel.channelId)
-    const target = directUnreadVisible
-      ? inboxChannelRowTarget(server, channel)
-      : null
-    if (!target) {
-      const previousOpen = inbox.closeWithoutProjection()
-      cancelPendingNavigation()
-      clearThreadOpenerReadHandoff(queryClient)
-        try {
-        pushInboxHref(href, () => {
-          void startConversationNavigationWarmup(queryClient, {
-            href,
-            viewerId,
-            channelId: channel.channelId,
-            serverId: server.serverId,
-            scopeKind: "channel",
-            expectedSurfaceKind: channel.type === "forum" ? "forum" : "channel",
-          })
-        })
-      } catch (error) {
-          cancelPendingNavigation()
-        inbox.onOpenChange(previousOpen)
-        throw error
-      }
-      return
-    }
-    pushProjected(target, href, {
+    const warmup = {
       channelId: channel.channelId,
       serverId: server.serverId,
-      scopeKind: "channel",
-      expectedSurfaceKind: channel.type === "forum" ? "forum" : "channel",
-    })
-  }, [cancelPendingNavigation, inbox, pushInboxHref, pushProjected, queryClient, replyJumpGuard, viewerId])
+      scopeKind: "channel" as const,
+      expectedSurfaceKind: channel.type === "forum" ? ("forum" as const) : ("channel" as const),
+    }
+    const target = directUnreadVisible ? inboxChannelRowTarget(server, channel) : null
+    if (!target) { pushDirectJump(href, warmup); return }
+    pushProjected(target, href, warmup)
+  }, [pushDirectJump, pushProjected])
 
   const openThread = useCallback((
     server: UnreadServer,
@@ -339,45 +420,30 @@ export function useShellInboxController({
   }, [pushProjected, queryClient])
 
   const openMarked = useCallback((marked: Marked) => {
-    replyJumpGuard.invalidate()
-    const previousOpen = inbox.closeWithoutProjection()
-    cancelPendingNavigation()
-    clearThreadOpenerReadHandoff(queryClient)
     const seq = marked.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
-    const href = marked.serverId
-      ? `${channelHref(marked.serverId, marked.channelId)}${seqQuery}`
-      : `/c/me/${marked.channelId}${seqQuery}`
-    try {
-      pushInboxHref(href, () => {
-        void startConversationNavigationWarmup(queryClient, {
-          href,
-          viewerId,
-          channelId: marked.channelId,
-          ...(marked.serverId ? { serverId: marked.serverId } : {}),
-          scopeKind: marked.serverId ? "channel" : "dm",
-          ...(seq != null ? { anchorSeq: seq } : {}),
-          ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
-        })
-      })
-    } catch (error) {
-      cancelPendingNavigation()
-      inbox.onOpenChange(previousOpen)
-      throw error
-    }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+    const href = marked.serverId ? `${channelHref(marked.serverId, marked.channelId)}${seqQuery}` : `/c/me/${marked.channelId}${seqQuery}`
+    pushDirectJump(href, {
+      channelId: marked.channelId,
+      ...(marked.serverId ? { serverId: marked.serverId } : {}),
+      scopeKind: marked.serverId ? "channel" : "dm",
+      ...(seq != null ? { anchorSeq: seq } : {}),
+      ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+    })
+  }, [pushDirectJump])
 
   const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
+    cancelDeferredJump({ rollback: false })
     replyJumpGuard.invalidate()
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
-    const navigateToSeq = (seq?: number) => {
+    const buildSeqJump = (seq?: number) => {
       const seqQuery = seq != null ? `?seq=${seq}` : ""
       const href = target.serverId
         ? `${channelHref(target.serverId, target.channelId)}${seqQuery}`
         : `/c/me/${target.channelId}${seqQuery}`
-      pushInboxHref(href, () => {
+      const warmup = () => {
         void startConversationNavigationWarmup(queryClient, {
           href,
           viewerId,
@@ -387,17 +453,13 @@ export function useShellInboxController({
           ...(seq != null ? { anchorSeq: seq } : {}),
           ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
         })
-      })
+      }
+      return { href, warmup }
     }
     const cachedSeq = getCommunityDbRegistry(queryClient)?.collections.messages.get(target.messageId)?.seq
     if (cachedSeq != null) {
-      try {
-        navigateToSeq(cachedSeq)
-      } catch (error) {
-        cancelPendingNavigation()
-        inbox.onOpenChange(previousOpen)
-        throw error
-      }
+      const { href, warmup } = buildSeqJump(cachedSeq)
+      dispatchInboxJump({ href, previousOpen, warmup })
       return
     }
     const attempt = replyJumpGuard.begin()
@@ -426,18 +488,20 @@ export function useShellInboxController({
         const seq = typeof read.message?.seq === "number" && Number.isSafeInteger(read.message.seq) && read.message.seq > 0
           ? read.message.seq
           : undefined
-        navigateToSeq(seq)
+        const { href, warmup } = buildSeqJump(seq)
+        pushInboxHref(href, warmup)
       })
       .catch((error) => {
         if (!isAttemptAlive() || isAbortError(error)) return
         try {
-          navigateToSeq()
+          const { href, warmup } = buildSeqJump()
+          pushInboxHref(href, warmup)
         } catch {
           cancelPendingNavigation()
           inbox.onOpenChange(previousOpen)
         }
       })
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+  }, [cancelDeferredJump, cancelPendingNavigation, dispatchInboxJump, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
 
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId
@@ -460,27 +524,12 @@ export function useShellInboxController({
   }, [pushProjected, queryClient])
 
   const openWorkThread = useCallback((workThread: UnreadWorkThread) => {
-    replyJumpGuard.invalidate()
-    const previousOpen = inbox.closeWithoutProjection()
-    cancelPendingNavigation()
-    clearThreadOpenerReadHandoff(queryClient)
-    const href = workThreadHref(workThread.channelId)
-    try {
-      pushInboxHref(href, () => {
-        void startConversationNavigationWarmup(queryClient, {
-          href,
-          viewerId,
-          channelId: workThread.channelId,
-          scopeKind: "dm",
-          expectedSurfaceKind: "work_thread",
-        })
-      })
-    } catch (error) {
-      cancelPendingNavigation()
-      inbox.onOpenChange(previousOpen)
-      throw error
-    }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+    pushDirectJump(workThreadHref(workThread.channelId), {
+      channelId: workThread.channelId,
+      scopeKind: "dm",
+      expectedSurfaceKind: "work_thread",
+    })
+  }, [pushDirectJump])
 
   const sendWorkThreadReply = useCallback(async (channelId: string, content: string, nonce: string) => {
     const [{ sendWorkTurnLocalFirst }, { patchWorkThreadCacheSafe }] = await Promise.all([
@@ -551,33 +600,17 @@ export function useShellInboxController({
   }, [queryClient, viewerId])
 
   const openTodo = useCallback((todo: InboxTodo) => {
-    replyJumpGuard.invalidate()
-    const previousOpen = inbox.closeWithoutProjection()
-    cancelPendingNavigation()
-    clearThreadOpenerReadHandoff(queryClient)
     const seq = todo.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
-    const href = todo.serverId
-      ? `${channelHref(todo.serverId, todo.channelId)}${seqQuery}`
-      : `/c/me/${todo.channelId}${seqQuery}`
-    try {
-      pushInboxHref(href, () => {
-        void startConversationNavigationWarmup(queryClient, {
-          href,
-          viewerId,
-          channelId: todo.channelId,
-          ...(todo.serverId ? { serverId: todo.serverId } : {}),
-          scopeKind: todo.serverId ? "channel" : "dm",
-          ...(seq != null ? { anchorSeq: seq } : {}),
-          ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
-        })
-      })
-    } catch (error) {
-      cancelPendingNavigation()
-      inbox.onOpenChange(previousOpen)
-      throw error
-    }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+    const href = todo.serverId ? `${channelHref(todo.serverId, todo.channelId)}${seqQuery}` : `/c/me/${todo.channelId}${seqQuery}`
+    pushDirectJump(href, {
+      channelId: todo.channelId,
+      ...(todo.serverId ? { serverId: todo.serverId } : {}),
+      scopeKind: todo.serverId ? "channel" : "dm",
+      ...(seq != null ? { anchorSeq: seq } : {}),
+      ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+    })
+  }, [pushDirectJump])
 
   const submitTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
     submitInboxDecisionCard.mutateAsync({
@@ -654,17 +687,8 @@ export function useShellInboxController({
   }, [dismissInboxTodo])
 
   const openFriendRequests = useCallback(() => {
-    replyJumpGuard.invalidate()
-    const previousOpen = inbox.closeWithoutProjection()
-    cancelPendingNavigation()
-    try {
-      pushInboxHref("/c/me/friends?tab=new")
-    } catch (error) {
-      cancelPendingNavigation()
-      inbox.onOpenChange(previousOpen)
-      throw error
-    }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, replyJumpGuard])
+    pushDirectJump("/c/me/friends?tab=new", undefined, false)
+  }, [pushDirectJump])
 
   const refetchMarked = inboxMarked.refetch
   const onRetryMarked = useCallback(() => { void refetchMarked() }, [refetchMarked])
@@ -689,27 +713,12 @@ export function useShellInboxController({
   const onMarkedTabSelected = useCallback(() => setMarkedTabOpened(true), [setMarkedTabOpened])
   const onPinnedTabSelected = useCallback(() => setPinnedTabOpened(true), [setPinnedTabOpened])
   const openPinnedDm = useCallback((item: InboxPinnedDm) => {
-    replyJumpGuard.invalidate()
-    const previousOpen = inbox.closeWithoutProjection()
-    cancelPendingNavigation()
-    clearThreadOpenerReadHandoff(queryClient)
-    const href = dmHref(item.channelId)
-    try {
-      pushInboxHref(href, () => {
-        void startConversationNavigationWarmup(queryClient, {
-          href,
-          viewerId,
-          channelId: item.channelId,
-          scopeKind: "dm",
-          expectedSurfaceKind: "dm",
-        })
-      })
-    } catch (error) {
-      cancelPendingNavigation()
-      inbox.onOpenChange(previousOpen)
-      throw error
-    }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+    pushDirectJump(dmHref(item.channelId), {
+      channelId: item.channelId,
+      scopeKind: "dm",
+      expectedSurfaceKind: "dm",
+    })
+  }, [pushDirectJump])
   const pinDmMutate = pinDm.mutate
   const onUnpinDm = useCallback((channelId: string) => {
     pinDmMutate({ channelId, pinned: false })
@@ -852,9 +861,12 @@ export function useShellInboxController({
   const unreadCount = attention.exactAttentionCount
   const inboxOnOpenChange = inbox.onOpenChange
   const handleOpenChange = useCallback((open: boolean) => {
-    if (open) setActiveTab("unreads")
+    if (open) {
+      cancelDeferredJump({ rollback: true })
+      setActiveTab("unreads")
+    }
     inboxOnOpenChange(open)
-  }, [inboxOnOpenChange, setActiveTab])
+  }, [cancelDeferredJump, inboxOnOpenChange, setActiveTab])
 
   const warmupTargets = useMemo(
     () => selectInboxWarmupTargets({ workThreads: unreadWorkThreads, todos, dms: unreadDms, servers: unreadFeed }),

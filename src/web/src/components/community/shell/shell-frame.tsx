@@ -194,6 +194,13 @@ export function ShellFrame(props: ShellFrameProps) {
     view,
     activeServerId,
   })
+  const [userBarExtension, setUserBarExtension] = useAtom(useCreateAtom(initialUserBarExtensionState))
+  const dispatchUserBarExtension = useCallback((action: Parameters<typeof userBarExtensionReducer>[1]) => {
+    setUserBarExtension((state) => userBarExtensionReducer(state, action))
+  }, [setUserBarExtension])
+  const closeInboxExtension = useCallback(() => {
+    dispatchUserBarExtension({ type: "extension.close", extension: "inbox" })
+  }, [dispatchUserBarExtension])
   const dismissNativeConversation = useNativeSystemNotifications(currentUser.id, committedFrame, navigation, notificationConsumer)
   const inbox = useShellInboxController({
     router: navigation,
@@ -204,14 +211,12 @@ export function ShellFrame(props: ShellFrameProps) {
     pendingHref: navigation.pendingHref,
     viewerId: currentUser.id,
     dismissNativeConversation,
+    onCloseExtension: closeInboxExtension,
+    deferJumpNavigation: breakpoint !== "mobile",
     onPreviewImage: profile.previewImage,
     onPreviewAttachment: profile.previewAttachment,
     onOpenPage: profile.openPage,
   })
-  const [userBarExtension, setUserBarExtension] = useAtom(useCreateAtom(initialUserBarExtensionState))
-  const dispatchUserBarExtension = useCallback((action: Parameters<typeof userBarExtensionReducer>[1]) => {
-    setUserBarExtension((state) => userBarExtensionReducer(state, action))
-  }, [setUserBarExtension])
   const hasDocumentUpdate = useHasDocumentUpdate()
   const daemonUpdate = useShellDaemonUpdateController({
     userId: currentUser.id,

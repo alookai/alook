@@ -26,6 +26,7 @@ import {
   runServerRailFolderProbe,
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
+import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
 import { runWorkThreadsProbe } from './probes/work-threads-probe.mjs'
 
 export {
@@ -117,6 +118,22 @@ export async function runRuntimeProbe({ root, webUrl }) {
     communityBootBundle = boot.communityBootBundle
     communityBootApis = boot.communityBootApis
     cssomAnalysis = boot.cssomAnalysis
+
+    await runThreadFirstOpenAndCreateProbe({
+      page,
+      cdp,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+    })
+
+    await runInboxChannelJumpProbe({
+      page,
+      cdp,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+    })
 
     await runChannelInteractionProbes({
       page,

@@ -1,7 +1,7 @@
 "use client"
 
 import { createStore, useSelector, useAtom, useCreateAtom, type Store } from "@tanstack/react-store"
-import { useCallback, useEffect } from "react"
+import { startTransition, useCallback, useEffect } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import {
   activateInboxProjectionTicket,
@@ -28,10 +28,12 @@ type Options = {
   publishedHref: string
   navigationPending: boolean
   pendingHref: string | null
+  onClose?: () => void
 }
 
 type ProjectionStore = {
-  value: Store<{ lease: ProjectionLease | null; nextEpoch: number }>
+  value: Store<{ lease: ProjectionLease | null }>
+  nextEpoch: number
 }
 
 const projectionStores = new WeakMap<QueryClient, ProjectionStore>()
@@ -39,19 +41,19 @@ const projectionStores = new WeakMap<QueryClient, ProjectionStore>()
 function projectionStoreFor(queryClient: QueryClient) {
   let store = projectionStores.get(queryClient)
   if (!store) {
-    store = { value: createStore<{ lease: ProjectionLease | null; nextEpoch: number }>({ lease: null, nextEpoch: 0 }) }
+    store = { value: createStore<{ lease: ProjectionLease | null }>({ lease: null }), nextEpoch: 0 }
     projectionStores.set(queryClient, store)
   }
   return store
 }
 
 function publishProjection(store: ProjectionStore, lease: ProjectionLease | null) {
-  store.value.setState((state) => ({ ...state, lease }))
+  store.value.setState((state) => (state.lease === lease ? state : { lease }))
 }
 
 function allocateProjectionEpoch(store: ProjectionStore) {
-  store.value.setState((state) => ({ ...state, nextEpoch: state.nextEpoch + 1 }))
-  return store.value.get().nextEpoch
+  store.nextEpoch += 1
+  return store.nextEpoch
 }
 
 function destinationMatches(observed: string | null, expected: string) {
@@ -67,23 +69,47 @@ function destinationMatches(observed: string | null, expected: string) {
   return removeHandoff(observed) === removeHandoff(expected)
 }
 
+let closingPopoverForNav = false
+
+export function isClosingPopoverForNavigation(): boolean {
+  return closingPopoverForNav
+}
+
+function blurActivePopoverControl() {
+  if (typeof document === "undefined") return
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return
+  if (!active.closest("[data-alook-userbar-popover]")) return
+  closingPopoverForNav = true
+  try {
+    active.blur()
+  } finally {
+    closingPopoverForNav = false
+  }
+}
+
 export function useInboxAutoCollapse({
   queryClient,
   publishedHref,
   navigationPending,
   pendingHref,
+  onClose,
 }: Options) {
   const openAtom = useCreateAtom(false)
   const [open, setOpen] = useAtom(openAtom)
   const store = projectionStoreFor(queryClient)
-  const projection = useSelector(store.value, (state) => state.lease)
+  const submittedEpoch = useSelector(store.value, (state) => (
+    state.lease && state.lease.submitted && state.lease.phase === "submitting" ? state.lease.epoch : 0
+  ))
   const previousPublishedHref = useCreateAtom(publishedHref)
 
   const commitLease = useCallback((lease: ProjectionLease) => {
     if (store.value.get().lease?.epoch !== lease.epoch) return
     const committed = { ...lease, phase: "committed" as const }
     publishProjection(store, committed)
-    activateInboxProjectionTicket(lease.ticket)
+    startTransition(() => {
+      activateInboxProjectionTicket(lease.ticket)
+    })
   }, [store])
 
   const rollbackProjection = useCallback((epoch: number, reopen = false) => {
@@ -127,9 +153,11 @@ export function useInboxAutoCollapse({
       ticket,
     }
     publishProjection(store, lease)
+    blurActivePopoverControl()
     setOpen(false)
+    onClose?.()
     return epoch
-  }, [store, openAtom, queryClient, publishedHref, setOpen])
+  }, [store, openAtom, queryClient, publishedHref, setOpen, onClose])
 
   const markProjectionSubmitted = useCallback((epoch: number) => {
     const lease = store.value.get().lease
@@ -147,9 +175,11 @@ export function useInboxAutoCollapse({
     if (lease) cancelInboxProjectionTicket(lease.ticket)
     publishProjection(store, null)
     const previousOpen = openAtom.get()
+    blurActivePopoverControl()
     setOpen(false)
+    onClose?.()
     return previousOpen
-  }, [store, openAtom, setOpen])
+  }, [store, openAtom, setOpen, onClose])
 
   const onOpenChange = useCallback((next: boolean) => {
     setOpen(next)
@@ -181,7 +211,7 @@ export function useInboxAutoCollapse({
       || publishedHref !== lease.originHref
       || (navigationPending && pendingHref !== null)
     ) rollbackProjection(lease.epoch)
-  }, [commitLease, navigationPending, pendingHref, projection, publishedHref, rollbackProjection, store])
+  }, [commitLease, navigationPending, pendingHref, publishedHref, rollbackProjection, store, submittedEpoch])
 
   useEffect(() => {
     const previousHref = previousPublishedHref.get()

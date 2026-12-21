@@ -27,6 +27,10 @@ import {
   analyzeWarmSwitchFloor,
 } from '../probes/shell-and-channel-probes.mjs'
 import {
+  analyzeInboxJumpFloor,
+  analyzeThreadOpenFloor,
+} from '../probes/journey-floor-analyzers.mjs'
+import {
   analyzeSurfaceCoverage,
   LEGACY_BACKLOG_HARD_CEILING,
   PRIMITIVE_WRAPPER_HARD_CEILING,
@@ -300,6 +304,45 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
     'runtime-inbox-skeleton-flash',
     'runtime-inbox-cached-reopen-attention-fetch',
     'runtime-inbox-messages-waterfall',
+  ])
+
+  const jumpClean = analyzeInboxJumpFloor({
+    skeletonCount: 0,
+    blockingMessageRequests: [],
+    backdropStillMountedOnCommit: false,
+  })
+  assert.equal(jumpClean.hazards.length, 0)
+  const jumpBad = analyzeInboxJumpFloor({
+    skeletonCount: 1,
+    blockingMessageRequests: ['/api/community/channels/ch2/messages?entry=1'],
+    backdropStillMountedOnCommit: true,
+  })
+  assert.deepEqual(jumpBad.hazards.map(h => h.ruleId), [
+    'runtime-inbox-jump-skeleton-flash',
+    'runtime-inbox-jump-blocking-messages',
+    'runtime-inbox-jump-backdrop-overlap',
+  ])
+
+  const threadClean = analyzeThreadOpenFloor({
+    unknownSkeletonCount: 0,
+    createdThreadId: 'thr_created',
+    requireCreatedThread: true,
+    newThreadMessageRequests: [],
+    redundantOpenerRequests: [],
+  })
+  assert.equal(threadClean.hazards.length, 0)
+  const threadBad = analyzeThreadOpenFloor({
+    unknownSkeletonCount: 1,
+    createdThreadId: null,
+    requireCreatedThread: true,
+    newThreadMessageRequests: ['/api/community/channels/thr1/messages?entry=1'],
+    redundantOpenerRequests: ['/api/community/messages/m1'],
+  })
+  assert.deepEqual(threadBad.hazards.map(h => h.ruleId), [
+    'runtime-thread-unknown-skeleton-flash',
+    'runtime-thread-create-not-exercised',
+    'runtime-thread-create-followup-messages',
+    'runtime-thread-redundant-opener-fetch',
   ])
 })
 

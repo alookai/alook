@@ -593,6 +593,9 @@ async function enrichMessages(
             name: c.name,
             messageCount: CommunityChannelResourceSchema.shape.messageCount.parse(c.messageCount),
             lastReplyAt: c.lastMessageAt,
+            ...(c.creatorId !== undefined ? { creatorId: c.creatorId } : {}),
+            ...(c.createdAt !== undefined ? { createdAt: c.createdAt } : {}),
+            ...(c.archived !== undefined ? { archived: Boolean(c.archived) } : {}),
             ...(scope.isForum
               ? {
                   tags: forumTagsWithArchive,
