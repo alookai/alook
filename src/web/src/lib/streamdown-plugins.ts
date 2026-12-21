@@ -71,6 +71,235 @@ function toMermaidColor(raw: string, fallback: string): string {
   }
 }
 
+const FLOWCHART_SECURITY_OVERRIDE: NonNullable<MermaidConfig["flowchart"]> = {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- Mermaid 11 runtime still reads flowchart.htmlLabels
+  htmlLabels: false,
+}
+
+const MERMAID_SECURITY_CONFIG = {
+  securityLevel: "strict",
+  htmlLabels: false,
+  flowchart: FLOWCHART_SECURITY_OVERRIDE,
+} as const satisfies MermaidConfig
+
+function withPinnedMermaidSecurity(config: MermaidConfig): MermaidConfig {
+  return {
+    ...config,
+    securityLevel: "strict",
+    htmlLabels: false,
+    flowchart: {
+      ...config.flowchart,
+      ...FLOWCHART_SECURITY_OVERRIDE,
+    },
+  }
+}
+
+const SAFE_SVG_FRAGMENT_RE = /^#[A-Za-z0-9_.:-]+$/
+const SAFE_CSS_FRAGMENT_URL_RE = /url\s*\(\s*(?:"(#[A-Za-z0-9_.:-]+)"|'(#[A-Za-z0-9_.:-]+)'|(#[A-Za-z0-9_.:-]+))\s*\)/gi
+const BLOCKED_SVG_ELEMENTS = new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "img",
+  "object",
+  "embed",
+  "link",
+  "meta",
+  "base",
+  "applet",
+  "audio",
+  "video",
+  "source",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+  "template",
+  "noscript",
+  "portal",
+  "frame",
+  "frameset",
+  "handler",
+  "listener",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "mpath",
+])
+const URL_ATTR_NAMES = new Set([
+  "href",
+  "xlink:href",
+  "src",
+  "action",
+  "formaction",
+  "poster",
+  "data",
+  "srcdoc",
+  "cite",
+  "background",
+  "ping",
+  "dynsrc",
+  "lowsrc",
+])
+const SAFE_SVG_XMLNS = new Map([
+  ["xmlns", "http://www.w3.org/2000/svg"],
+  ["xmlns:xlink", "http://www.w3.org/1999/xlink"],
+])
+const DANGEROUS_ATTR_VALUE_RE = /(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)|(?:https?:)?\/\//i
+const CSS_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+
+function stripCssComments(css: string): string {
+  let out = ""
+  for (let i = 0; i < css.length; ) {
+    const start = css.indexOf("/*", i)
+    if (start < 0) {
+      out += css.slice(i)
+      break
+    }
+    out += css.slice(i, start)
+    const end = css.indexOf("*/", start + 2)
+    if (end < 0) break
+    i = end + 2
+  }
+  return out
+}
+
+function unescapeCss(value: string): string {
+  return value
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\([0-9a-fA-F]{1,6}[ \t\r\n\f]?|[\s\S])/g, (_, esc: string) => {
+      if (!/^[0-9a-fA-F]/.test(esc)) return esc
+      const code = Number.parseInt(esc.trim(), 16)
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
+    })
+}
+
+function sanitizeSvgCss(rawCss: string): string {
+  const placeholders: string[] = []
+  let css = unescapeCss(stripCssComments(rawCss).replace(CSS_CONTROL_CHAR_RE, ""))
+    .replaceAll("<", "")
+    .replace(/@(?:import|charset|namespace)\b[^;{}]*(?:;|$)/gi, "")
+    .replace(SAFE_CSS_FRAGMENT_URL_RE, (_, q1?: string, q2?: string, bare?: string) => {
+      const id = q1 ?? q2 ?? bare ?? ""
+      const idx = placeholders.push(`url(${id})`) - 1
+      return `\u0001${idx}\u0002`
+    })
+    .replace(/url\s*\([^;{}]*/gi, "none")
+    .replace(/(?:expression|(?:-webkit-)?image-set|cross-fade)\s*\([^;{}]*/gi, "none")
+    .replace(/(?:behavior|-moz-binding)\s*:[^;{}]*/gi, "")
+    .replace(/(?:(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)|(?:https?:)?\/\/)[^;{}'"\s)]*/gi, "")
+
+  for (let i = 0; i < placeholders.length; i += 1) {
+    css = css.replaceAll(`\u0001${i}\u0002`, placeholders[i]!)
+  }
+  return css.trim()
+}
+
+function sanitizeSvgAttributes(el: Element): void {
+  for (const attr of Array.from(el.attributes)) {
+    const name = attr.name.toLowerCase()
+    const local = attr.localName.toLowerCase()
+    if (name.startsWith("on") || local.startsWith("on")) {
+      el.removeAttribute(attr.name)
+      continue
+    }
+    const allowedXmlns = SAFE_SVG_XMLNS.get(name)
+    if (allowedXmlns !== undefined) {
+      if (attr.value.trim() !== allowedXmlns) el.removeAttribute(attr.name)
+      continue
+    }
+    if (name === "style") {
+      const cleanedStyle = sanitizeSvgCss(attr.value)
+      if (cleanedStyle) el.setAttribute("style", cleanedStyle)
+      else el.removeAttribute(attr.name)
+      continue
+    }
+    if (URL_ATTR_NAMES.has(name) || local === "href") {
+      const trimmed = attr.value.trim()
+      if ((name === "href" || name === "xlink:href" || local === "href") && SAFE_SVG_FRAGMENT_RE.test(trimmed)) {
+        el.setAttribute(attr.name, trimmed)
+      } else {
+        el.removeAttribute(attr.name)
+      }
+      continue
+    }
+    const normalized = attr.value.replace(CSS_CONTROL_CHAR_RE, "")
+    if (/url\s*\(/i.test(normalized)) {
+      const withoutSafeFragments = normalized.replace(SAFE_CSS_FRAGMENT_URL_RE, "")
+      if (/url\s*\(/i.test(withoutSafeFragments) || DANGEROUS_ATTR_VALUE_RE.test(withoutSafeFragments)) {
+        el.removeAttribute(attr.name)
+        continue
+      }
+    } else if (DANGEROUS_ATTR_VALUE_RE.test(normalized)) {
+      el.removeAttribute(attr.name)
+    }
+  }
+}
+
+function sanitizeSvgSubtree(parent: Element): void {
+  for (const node of Array.from(parent.childNodes)) {
+    if (node.nodeType === 8 || node.nodeType === 7) {
+      node.parentNode?.removeChild(node)
+      continue
+    }
+    if (node.nodeType !== 1) continue
+    const el = node as Element
+    const tag = el.localName.toLowerCase()
+    if (BLOCKED_SVG_ELEMENTS.has(tag)) {
+      el.remove()
+      continue
+    }
+    if (tag === "style") {
+      const cleanedCss = sanitizeSvgCss(el.textContent ?? "")
+      if (cleanedCss) {
+        sanitizeSvgAttributes(el)
+        el.textContent = cleanedCss
+      } else {
+        el.remove()
+      }
+      continue
+    }
+    if (tag === "title" || tag === "desc") {
+      sanitizeSvgAttributes(el)
+      let plainText = ""
+      for (const child of Array.from(el.childNodes)) {
+        if (child.nodeType === 3) plainText += child.textContent ?? ""
+      }
+      el.textContent = plainText.replace(/[<>]/g, "")
+      continue
+    }
+    sanitizeSvgAttributes(el)
+    sanitizeSvgSubtree(el)
+  }
+}
+
+export function sanitizeMermaidSvg(rawSvg: string): string {
+  if (!rawSvg || typeof DOMParser === "undefined") return ""
+  const parser = new DOMParser()
+  let candidate = rawSvg
+  if (typeof XMLSerializer !== "undefined") {
+    const xmlDoc = parser.parseFromString(rawSvg, "image/svg+xml")
+    const xmlRoot = xmlDoc.documentElement
+    if (
+      xmlRoot
+      && xmlRoot.localName.toLowerCase() === "svg"
+      && !xmlDoc.querySelector("parsererror")
+    ) {
+      sanitizeSvgAttributes(xmlRoot)
+      sanitizeSvgSubtree(xmlRoot)
+      candidate = new XMLSerializer().serializeToString(xmlRoot)
+    }
+  }
+  const htmlDoc = parser.parseFromString(candidate, "text/html")
+  const svg = htmlDoc.body.querySelector("svg")
+  if (!svg) return ""
+  sanitizeSvgAttributes(svg)
+  sanitizeSvgSubtree(svg)
+  return svg.outerHTML
+}
+
 function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   const isBrowser = typeof document !== "undefined" && typeof getComputedStyle === "function"
   const dark = isBrowser && (
@@ -79,12 +308,12 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   )
   const fallback = dark ? DARK_MERMAID_VARS : LIGHT_MERMAID_VARS
   if (!isBrowser) {
-    return {
+    return withPinnedMermaidSecurity({
       theme: "base",
       themeVariables: { ...fallback },
       fontFamily: "ui-sans-serif, system-ui, sans-serif",
       ...override,
-    }
+    })
   }
   const style = getComputedStyle(document.body ?? document.documentElement)
   const pick = (name: string, fb: string) => style.getPropertyValue(name).trim() || fb
@@ -94,7 +323,7 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
   const border = pickColor("--diagram-border", fallback.nodeBorder)
   const text = pickColor("--diagram-text", fallback.textColor)
   const line = pickColor("--diagram-line", fallback.lineColor)
-  return {
+  return withPinnedMermaidSecurity({
     theme: "base",
     themeVariables: {
       primaryColor: surface,
@@ -116,7 +345,7 @@ function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
     },
     fontFamily: pick("--font-sans", "ui-sans-serif, system-ui, sans-serif"),
     ...override,
-  }
+  })
 }
 
 const options: MermaidPluginOptions = {
@@ -124,6 +353,7 @@ const options: MermaidPluginOptions = {
     theme: "base",
     themeVariables: { ...LIGHT_MERMAID_VARS },
     fontFamily: "ui-sans-serif, system-ui, sans-serif",
+    ...MERMAID_SECURITY_CONFIG,
   },
 };
 
@@ -210,7 +440,7 @@ const instance: MermaidInstance = {
     const renderer = plugin.getMermaid();
     if (renderConfiguration) {
       if (appliedRevision !== renderRevision) {
-        renderer.initialize(renderConfiguration);
+        renderer.initialize(withPinnedMermaidSecurity(renderConfiguration));
         appliedRevision = renderRevision;
         appliedLiveSignature = "";
       }
@@ -222,7 +452,10 @@ const instance: MermaidInstance = {
         appliedLiveSignature = signature;
       }
     }
-    return withOffFlowMermaidRender(id, () => renderer.render(id, source));
+    const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source));
+    return typeof DOMParser === "undefined"
+      ? rendered
+      : { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) };
   },
 };
 
@@ -235,14 +468,13 @@ export async function renderMermaidForShare(id: string, source: string) {
     })
   const plugin = await engine
   const renderer = plugin.getMermaid()
-  renderer.initialize(
-    readLiveMermaidConfig({
-      htmlLabels: false,
-    }),
-  )
+  renderer.initialize(readLiveMermaidConfig())
   appliedRevision = -1
   appliedLiveSignature = ""
-  return withOffFlowMermaidRender(id, () => renderer.render(id, source))
+  const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source))
+  return typeof DOMParser === "undefined"
+    ? rendered
+    : { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) }
 }
 
 export const mermaid: DiagramPlugin = {

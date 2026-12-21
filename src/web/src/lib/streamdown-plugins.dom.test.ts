@@ -178,4 +178,128 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
     document.body.style.removeProperty("--diagram-bg")
     getContextSpy.mockRestore()
   })
+
+  it("pins securityLevel strict and htmlLabels false on live browser Mermaid renders and sanitizes rendered SVG", async () => {
+    mocks.render.mockResolvedValueOnce({
+      svg: '<svg id="m1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" onload="alert(1)"><script>alert(2)</script><foreignObject width="20" height="20"><div>bad</div></foreignObject><g><text>Safe</text></g></svg>',
+    })
+    const { mermaid } = await import("./streamdown-plugins")
+
+    const rendered = await mermaid.getMermaid().render("live-sec", "graph TD; A-->B")
+
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({
+      securityLevel: "strict",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+    }))
+    expect(rendered.svg).not.toContain("<script")
+    expect(rendered.svg.toLowerCase()).not.toContain("foreignobject")
+    expect(rendered.svg).not.toContain("onload")
+    expect(rendered.svg).toContain("<text>Safe</text>")
+  })
+})
+
+describe("sanitizeMermaidSvg", () => {
+  it("strips active elements, event handlers, unsafe URLs, and external CSS while preserving valid Mermaid SVG", async () => {
+    const { sanitizeMermaidSvg } = await import("./streamdown-plugins")
+    const malicious = [
+      '<svg id="alook-mermaid-1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 320 120" onload="alert(1)">',
+      '<style>',
+      '@import url("https://evil.example/a.css");',
+      "@import 'https://evil.example/b.css';",
+      '#alook-mermaid-1 .node > rect { fill: #eceae6; stroke: #e0ddd9; }',
+      '#alook-mermaid-1 path.edge { marker-end: url(#alook-mermaid-1_flowchart-v2-pointEnd); }',
+      '.leak1 { background-image: url("https://evil.example/pixel.png"); }',
+      '.leak2 { background: \\75\\72\\6c(http://evil.example/esc.png); }',
+      '.leak3 { fill: url(javascript:alert(1)); }',
+      '.leak4 { fill: url(data:text/html,alert(1)); }',
+      '.leak5 { width: expression(alert(1)); }',
+      '</style>',
+      '<defs><marker id="alook-mermaid-1_flowchart-v2-pointEnd" markerWidth="8" markerHeight="8" refX="5" refY="5"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs>',
+      '<script>window.__pwned = true</script>',
+      '<foreignObject width="100" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="alert(1)" /></div></foreignObject>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<object data="https://evil.example/x.swf"></object>',
+      '<embed src="https://evil.example/x.swf" />',
+      '<link rel="stylesheet" href="https://evil.example/x.css" />',
+      '<meta http-equiv="refresh" content="0;url=https://evil.example" />',
+      '<base href="https://evil.example/" />',
+      '<set attributeName="href" to="javascript:alert(1)" />',
+      '<title><img src="x" onerror="alert(1)" />Flow Title</title>',
+      '<g class="node" onclick="alert(1)" onmouseover="alert(2)">',
+      '<a href="javascript:alert(1)" xlink:href="vbscript:msgbox(1)"><rect width="80" height="40" style="fill: #fff; background: url(https://evil.example/s.png)" /></a>',
+      '<a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"><text><tspan>Node A</tspan></text></a>',
+      '<a href="https://evil.example/phish"><text>External</text></a>',
+      '<image href="https://evil.example/track.png" xlink:href="http://evil.example/track2.png" src="https://evil.example/track3.png" />',
+      '<use href="#alook-mermaid-1_flowchart-v2-pointEnd" xlink:href="#alook-mermaid-1_flowchart-v2-pointEnd" />',
+      '<path d="M0 0 L100 50" marker-end="url(#alook-mermaid-1_flowchart-v2-pointEnd)" filter="url(https://evil.example/f.svg#x)" />',
+      '</g>',
+      '</svg>',
+    ].join("")
+
+    const cleaned = sanitizeMermaidSvg(malicious)
+    const doc = new DOMParser().parseFromString(cleaned, "text/html")
+    const svg = doc.body.querySelector("svg")
+
+    expect(svg).not.toBeNull()
+    expect(doc.body.querySelectorAll("script, foreignObject, foreignobject, iframe, object, embed, link, meta, base, set, img")).toHaveLength(0)
+    expect(svg?.getAttribute("onload")).toBeNull()
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 320 120")
+
+    const group = svg?.querySelector("g.node")
+    expect(group).not.toBeNull()
+    expect(group?.getAttribute("onclick")).toBeNull()
+    expect(group?.getAttribute("onmouseover")).toBeNull()
+
+    const links = Array.from(svg?.querySelectorAll("a") ?? [])
+    for (const link of links) {
+      expect(link.getAttribute("href")).toBeNull()
+      expect(link.getAttribute("xlink:href")).toBeNull()
+    }
+
+    const image = svg?.querySelector("image")
+    expect(image?.getAttribute("href")).toBeNull()
+    expect(image?.getAttribute("xlink:href")).toBeNull()
+    expect(image?.getAttribute("src")).toBeNull()
+
+    const useEl = svg?.querySelector("use")
+    expect(useEl?.getAttribute("href")).toBe("#alook-mermaid-1_flowchart-v2-pointEnd")
+
+    const edgePath = svg?.querySelector('path[d="M0 0 L100 50"]')
+    expect(edgePath?.getAttribute("marker-end")).toBe("url(#alook-mermaid-1_flowchart-v2-pointEnd)")
+    expect(edgePath?.getAttribute("filter")).toBeNull()
+
+    const rect = svg?.querySelector("rect")
+    expect(rect?.getAttribute("style")).toContain("fill: #fff")
+    expect(rect?.getAttribute("style")).not.toContain("evil.example")
+
+    const styleText = svg?.querySelector("style")?.textContent ?? ""
+    expect(styleText).toContain("#alook-mermaid-1 .node > rect")
+    expect(styleText).toContain("url(#alook-mermaid-1_flowchart-v2-pointEnd)")
+    expect(styleText.toLowerCase()).not.toContain("@import")
+    expect(styleText).not.toContain("evil.example")
+    expect(styleText.toLowerCase()).not.toContain("javascript:")
+    expect(styleText.toLowerCase()).not.toContain("data:text/html")
+    expect(styleText.toLowerCase()).not.toContain("expression(")
+
+    expect(svg?.querySelector("defs marker#alook-mermaid-1_flowchart-v2-pointEnd")).not.toBeNull()
+    expect(svg?.querySelector("text tspan")?.textContent).toBe("Node A")
+    expect(svg?.querySelector("title")?.textContent).toBe("Flow Title")
+  })
+
+  it("neutralizes malformed HTML-breakout payloads and trailing scripts outside svg", async () => {
+    const { sanitizeMermaidSvg } = await import("./streamdown-plugins")
+    const breakout = '<svg><style>.a{fill:url(data:text/html,<script>alert(1)</script>)}</style><text>Safe</text></svg><script>alert("trailing")</script>'
+    const cleaned = sanitizeMermaidSvg(breakout)
+    const doc = new DOMParser().parseFromString(cleaned, "text/html")
+    expect(doc.body.querySelectorAll("script")).toHaveLength(0)
+    expect(cleaned).not.toContain("trailing")
+    expect(cleaned).not.toContain("alert(")
+    expect(doc.body.querySelector("svg text")?.textContent).toBe("Safe")
+  })
+
+  it("returns empty string when input contains no svg root", async () => {
+    const { sanitizeMermaidSvg } = await import("./streamdown-plugins")
+    expect(sanitizeMermaidSvg("<script>alert(1)</script><div>nope</div>")).toBe("")
+  })
 })

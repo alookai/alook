@@ -767,7 +767,10 @@ async function handleContentHost(request, url, env, ctx, origins) {
     "x-alook-cache": isPublic ? "MISS" : "BYPASS",
   });
   if (isHtml) {
-    headers.set("content-security-policy", `frame-ancestors ${origins.join(" ")}`);
+    headers.set(
+      "content-security-policy",
+      `connect-src 'self'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${origins.join(" ")}`,
+    );
   } else if (isSvg) {
     headers.set("content-security-policy", `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${origins.join(" ")}`);
   } else if (isXml) {

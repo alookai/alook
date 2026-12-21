@@ -773,6 +773,42 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(canvas).toHaveAttribute("data-zoom-scale", "1")
   })
 
+  it("sanitizes Mermaid SVG returned by a plugin before caching and injecting into the DOM", async () => {
+    const mockMermaidPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: () => {},
+        render: async () => ({
+          svg: '<svg viewBox="0 0 200 100" onload="alert(1)"><style>@import url("https://evil.example/x.css"); .edge { marker-end: url(#arrowhead); }</style><defs><marker id="arrowhead"><path d="M0 0 L10 5 L0 10 z" /></marker></defs><script>alert(2)</script><foreignObject width="50" height="20"><div>bad</div></foreignObject><g onclick="alert(3)"><a href="javascript:alert(4)"><path d="M0 0 L80 40" marker-end="url(#arrowhead)" /></a><text>Clean Label</text></g></svg>',
+        }),
+      }),
+    }
+
+    const view = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={"```mermaid\nflowchart LR\n  A --> B\n```"} />
+      </MessageBlockActionsContext>,
+    )
+
+    const svg = await waitFor(() => {
+      const el = view.container.querySelector('[data-streamdown="mermaid"] svg')
+      expect(el).not.toBeNull()
+      return el!
+    })
+
+    expect(svg.getAttribute("onload")).toBeNull()
+    expect(svg.querySelector("script")).toBeNull()
+    expect(svg.querySelector("foreignObject, foreignobject")).toBeNull()
+    expect(svg.querySelector("g")?.getAttribute("onclick")).toBeNull()
+    expect(svg.querySelector("a")?.getAttribute("href")).toBeNull()
+    expect(svg.querySelector("style")?.textContent).not.toContain("@import")
+    expect(svg.querySelector("style")?.textContent).toContain("url(#arrowhead)")
+    expect(svg.querySelector("path[marker-end]")?.getAttribute("marker-end")).toBe("url(#arrowhead)")
+    expect(svg.querySelector("text")?.textContent).toBe("Clean Label")
+  })
+
   it("persists collapsed overrides for default-expanded blocks and expanded overrides for default-collapsed blocks across remount with a 200-entry LRU cap", async () => {
     installControlledResizeObserver()
     const seed = Array.from({ length: 200 }, (_, i) => `seed:code:o${i}`)
@@ -1046,7 +1082,9 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(viewport.className).toContain("max-h-none")
     expect(viewport.className).not.toContain("max-h-96")
     expect(getMermaidSpy).toHaveBeenCalledWith({
+      securityLevel: "strict",
       htmlLabels: false,
+      flowchart: { htmlLabels: false },
     })
 
     await act(async () => {

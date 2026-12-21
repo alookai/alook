@@ -212,7 +212,9 @@ describe("static HTML page host", () => {
     );
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(htmlRes.headers.get("content-security-policy")).toBe("frame-ancestors https://alook.ai https://alook.page");
+    expect(htmlRes.headers.get("content-security-policy")).toBe(
+      "connect-src 'self'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors https://alook.ai https://alook.page",
+    );
     expect(await htmlRes.text()).toContain("<h1>Hi</h1>");
 
     const jsUrl = openData.directUrl.replace(/index\.html$/, "app.js");
@@ -764,7 +766,12 @@ describe("static HTML page host", () => {
     );
 
     const shellHtml = await (await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env)).text();
-    expect(shellHtml).toContain('allow="clipboard-write; fullscreen"');
+    expect(shellHtml).toContain('sandbox="allow-scripts allow-same-origin"');
+    expect(shellHtml).not.toContain("allow-forms");
+    expect(shellHtml).not.toContain("allow-downloads");
+    expect(shellHtml).not.toContain("allow-popups");
+    expect(shellHtml).toContain('allow="fullscreen"');
+    expect(shellHtml).not.toContain("clipboard-write");
     expect(shellHtml).not.toContain("clipboard-read");
 
     const deleteLog = [];
