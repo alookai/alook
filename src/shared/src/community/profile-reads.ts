@@ -1,11 +1,14 @@
 import { z } from "zod"
+import { ATTRIBUTION_ENTRY_SOURCES } from "../lib/attribution-validation"
 import { CommunityResourceProfileSchema, CommunityServerMembershipResourceSchema } from "./resources"
 import { ROLES } from "../lib/community-roles"
 
 export const CommunitySelfProfileReadSchema = CommunityResourceProfileSchema.pick({
   id: true, name: true, discriminator: true, avatar: true, avatarVersion: true,
   aboutMe: true, bannerColor: true, statusEmoji: true, statusText: true,
-}).required()
+}).required().extend({
+  pendingFirstHumanMessage: z.enum(ATTRIBUTION_ENTRY_SOURCES).optional(),
+})
 
 export function parseCommunitySelfProfileRead(value: unknown, viewerId: string) {
   const profile = CommunitySelfProfileReadSchema.parse(value)
@@ -13,7 +16,7 @@ export function parseCommunitySelfProfileRead(value: unknown, viewerId: string) 
   return profile
 }
 
-const card = CommunitySelfProfileReadSchema.omit({ avatar: true }).extend({
+const card = CommunitySelfProfileReadSchema.omit({ avatar: true, pendingFirstHumanMessage: true }).extend({
   image: CommunityResourceProfileSchema.shape.avatar,
   mutualServers: CommunityResourceProfileSchema.shape.mutualServers.unwrap(),
 })

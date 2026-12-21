@@ -31,6 +31,7 @@ import {
 } from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"
 import { scheduleAccountAttentionReconcile } from "../use-account-attention"
 
@@ -72,6 +73,7 @@ export function useCreateForumThread() {
         },
       )
       assert()
+      captureFirstHumanMessage(token.viewerId, "thread", () => origin.assert(token))
       const parent = origin.registry!.collections.channels.get(channelId)
       if (parent?.serverId) refreshForumPostCounts(queryClient, parent.serverId)
       if (parent && structure.message) {

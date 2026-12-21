@@ -141,6 +141,22 @@ describe("Native forum creation", () => {
     expect(view.client.getQueryState(communityKeys.channelMessages("forum_1"))?.isInvalidated).toBe(true)
     expect(view.client.getQueryState(communityKeys.forumFeed("forum_1", null))?.isInvalidated).toBe(true)
   })
+  it("records first_human_message activation with thread surface when creating a forum post", async () => {
+    const analytics = await import("@/lib/product-analytics")
+    const capture = vi.spyOn(analytics, "captureFirstHumanMessage").mockImplementation(() => {})
+    try {
+      const view = await setup()
+      mockForumCreation("command_fhm", "First forum post", "Hello forum")
+      await act(async () => { await view.view.result.current.create.mutateAsync({ nonce: "command_fhm", channelId: "forum_1", name: "First forum post", content: "Hello forum" }) })
+      expect(capture).toHaveBeenCalledExactlyOnceWith("viewer", "thread", expect.any(Function))
+      const guard = capture.mock.calls[0]![2]!
+      expect(() => guard()).not.toThrow()
+      await view.registry.cleanup()
+      expect(() => guard()).toThrow()
+    } finally {
+      capture.mockRestore()
+    }
+  })
 })
 
 describe("Native forum tag transactions", () => {

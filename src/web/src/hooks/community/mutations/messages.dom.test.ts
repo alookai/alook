@@ -1385,6 +1385,20 @@ it("tracks first_human_message with dm and thread conversation types for DM and 
     mountHook(() => mod.useSendMessage())
     await runMutation({ serverId: "s1", channelId: "th_1", forumParentChannelId: "forum_1", content: "Thread reply", nonce: "th-nonce", author: { id: "u_me", name: "me", avatar: "M" } })
     expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "thread", expect.any(Function))
+
+    capture.mockClear()
+    const { useForwardMessages } = await import("./forward")
+    const { channelResourceFixture } = await import("@/test/community-resource-fixtures")
+    canonicalRegistry.collections.channels.utils.writeUpsert({
+      ...channelResourceFixture({ id: "ch_fwd_srv", serverId: "s1", name: "general", type: "text" }),
+      muted: false,
+      tags: [],
+      pending: false,
+    })
+    apiFetchMock.mockResolvedValueOnce({ channelId: "ch_fwd_srv", message: postedMessage("fwd_msg_1", 10, "ch_fwd_srv", { authorId: "u_me" }) })
+    mountHook(() => useForwardMessages())
+    await runMutation({ sourceChannelId: "dm_butler", messageIds: ["dm_msg_1"], targetChannelId: "ch_fwd_srv" })
+    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "channel", expect.any(Function))
   } finally { capture.mockRestore() }
 })
 

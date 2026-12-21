@@ -8,7 +8,7 @@ import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFun
 const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
-import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
+import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, hydratePendingFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
 import { takeLandingSignInCta } from "./landing-sign-in-cta"
@@ -669,6 +669,25 @@ describe("Desktop product analytics", () => {
     clearUnboundFirstHumanMessageActivation()
     captureFirstHumanMessage("acct-3", "thread")
     expect(send).toHaveBeenCalledOnce()
+
+    // Cross-device hydration arms fresh localStorage, preserves existing same-account entrySource, and replaces stale foreign markers
+    hydratePendingFirstHumanMessageActivation({ accountId: "acct-4", entrySource: "web_landing" })
+    hydratePendingFirstHumanMessageActivation({ accountId: "acct-4", entrySource: "web_direct" })
+    expect(JSON.parse(localStorage.getItem("alook:first-human-message-pending")!)).toMatchObject({
+      accountId: "acct-4",
+      entrySource: "web_landing",
+    })
+    hydratePendingFirstHumanMessageActivation({ accountId: "acct-5", entrySource: "mobile" })
+    const mobilePending = JSON.parse(localStorage.getItem("alook:first-human-message-pending")!) as Record<string, unknown>
+    expect(mobilePending).toMatchObject({ accountId: "acct-5" })
+    expect(mobilePending.entrySource).toBeUndefined()
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ recorded: true }), { status: 200 }))
+    captureFirstHumanMessage("acct-5", "dm")
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/community/analytics/first-human-message",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ conversationType: "dm" }) }),
+    )
+    expect(send).toHaveBeenLastCalledWith({ event: "first_human_message", params: { client_type: "web", conversation_type: "dm" } })
     localStorage.clear()
   })
 

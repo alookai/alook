@@ -98,6 +98,18 @@ export async function enrichUserAttribution(
   return { updated: rows.length === 1 };
 }
 
+export async function getPendingFirstHumanMessage(
+  db: Database,
+  userId: string,
+): Promise<{ entrySource: UserAttributionEntrySource } | null> {
+  const rows = await db
+    .select({ entrySource: userAttribution.entrySource })
+    .from(userAttribution)
+    .where(and(eq(userAttribution.userId, userId), isNull(userAttribution.firstHumanMessageAt)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 export async function recordFirstHumanMessage(
   db: Database,
   input: { userId: string; conversationType: ProductFunnelConversationType; appVersion: string; now?: string },

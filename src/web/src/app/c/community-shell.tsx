@@ -2,6 +2,7 @@
 
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
+import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { apiFetch } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -133,6 +134,12 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         )
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
+        if (profile.pendingFirstHumanMessage) {
+          hydratePendingFirstHumanMessageActivation({
+            accountId: profile.id,
+            entrySource: profile.pendingFirstHumanMessage,
+          })
+        }
         return { id: profile.id }
       } catch (error) {
         if (timedOut) throw new DOMException("Timed out loading your profile", "TimeoutError")
