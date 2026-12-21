@@ -710,4 +710,67 @@ describe("ws-do machine-live-preview relay", () => {
     expect(sent.at(-1)).toMatchObject({ type: "live_preview:register_result", previewId: idNoDb, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE" })
     expect(bareCtx.livePreviewState?.previews.has(idNoDb)).toBe(false)
   })
+
+  it("blocks disconnect resurrection, caps concurrent registers and DO storage count, and rolls back on persist failure", async () => {
+    const { storage } = makeStorageBacking()
+    const ctx = makeContext(storage)
+    const sent: Array<Record<string, unknown>> = []
+    const ws = { readyState: 1, send: (raw: string) => { sent.push(JSON.parse(raw)) } } as unknown as WebSocket
+
+    // 1. Disconnect during await getPageCapacitySummary must NOT resurrect a zombie preview
+    let releaseCap!: () => void
+    const capEntered = new Promise<void>((resolve) => {
+      capacitySpy.mockImplementationOnce(() => {
+        resolve()
+        return new Promise((r) => {
+          releaseCap = () => r({ plan: { id: "free", displayName: "Free" }, isFounder: false, ownedCount: 0, limit: 8 })
+        })
+      })
+    })
+    const zombieId = "lp_777777777777777777777777"
+    const pendingReg = handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: zombieId, port: 6001, title: "Zombie", expiresAt: Date.now() + 60_000 }, identity, ws)
+    await capEntered
+    await clearLivePreviewsOnMachineOffline(ctx)
+    releaseCap()
+    await pendingReg
+    expect(ctx.livePreviewState?.previews.size).toBe(0)
+    expect(sent).toHaveLength(0)
+
+    // 2. Concurrent live_preview:register burst > 8 is rejected with 429 TOO_MANY_REGISTERS
+    const releases: Array<() => void> = []
+    capacitySpy.mockImplementation(() => new Promise((r) => {
+      releases.push(() => r({ plan: { id: "pro", displayName: "Pro" }, isFounder: false, ownedCount: 0, limit: 100 }))
+    }))
+    const burst = Array.from({ length: 9 }, (_, i) =>
+      handleLivePreviewUplinkFrame(ctx, {
+        type: "live_preview:register",
+        previewId: `lp_${String(i).padStart(24, "b")}`,
+        port: 6100 + i,
+        title: `Burst ${i}`,
+        expiresAt: Date.now() + 60_000,
+      }, identity, ws),
+    )
+    for (let i = 0; i < 20 && releases.length < 8; i += 1) await Promise.resolve()
+    for (const r of releases) r()
+    await Promise.all(burst)
+    expect(sent.some((m) => m.code === "TOO_MANY_REGISTERS" && m.status === 429)).toBe(true)
+
+    // 3. persist() failure rolls back state.previews and replies 503 LIVE_PREVIEW_STORAGE_UNAVAILABLE
+    capacitySpy.mockResolvedValue({ plan: { id: "pro", displayName: "Pro" }, isFounder: false, ownedCount: 0, limit: 100 })
+    storage.put.mockRejectedValueOnce(new Error("DO storage quota exceeded"))
+    const failPersistId = "lp_888888888888888888888888"
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: failPersistId, port: 6200, title: "PersistFail", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent.at(-1)).toMatchObject({ type: "live_preview:register_result", previewId: failPersistId, ok: false, status: 503, code: "LIVE_PREVIEW_STORAGE_UNAVAILABLE" })
+    expect(ctx.livePreviewState?.previews.has(failPersistId)).toBe(false)
+
+    // 4. Hard DO single-KV safety cap (64) rejects the 65th distinct port cleanly
+    await clearLivePreviewsOnMachineOffline(ctx)
+    for (let i = 0; i < 64; i += 1) {
+      await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: `lp_${String(i).padStart(24, "c")}`, port: 7000 + i, title: `Cap ${i}`, expiresAt: Date.now() + 60_000 }, identity, ws)
+    }
+    const overflowId = "lp_999999999999999999999999"
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: overflowId, port: 7100, title: "Cap 65", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent.at(-1)).toMatchObject({ type: "live_preview:register_result", previewId: overflowId, ok: false, status: 429, code: "LIVE_PREVIEW_STORAGE_LIMIT" })
+    expect(ctx.livePreviewState?.previews.size).toBe(64)
+  })
 })

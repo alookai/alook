@@ -85,6 +85,7 @@ export class LivePreviewHost {
   private readonly previews = new Map<string, LocalPreviewEntry>();
   private readonly activeRequests = new Map<string, ActiveUpstreamRequest>();
   private readonly pendingRegisters = new Map<string, Set<(res: RegisterResultFrame | LivePreviewError) => void>>();
+  private readonly inFlightOpens = new Map<number, Promise<LivePreviewSessionSummary>>();
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
   private livenessChecking = false;
   constructor(private readonly opts: LivePreviewHostOptions) {}
@@ -145,7 +146,10 @@ export class LivePreviewHost {
         else if (res.ok) resolve();
         else reject(previewError(res.code ?? "LIVE_PREVIEW_REJECTED", res.error ?? "Live Preview rejected", res.status ?? 409));
       };
-      const timer = setTimeout(() => { settle(previewError("LIVE_PREVIEW_REGISTER_TIMEOUT", "Timed out registering Live Preview", 504)); }, timeoutMs);
+      const timer = setTimeout(() => {
+        this.opts.sendFrame({ type: "live_preview:close", previewId: frame.previewId });
+        settle(previewError("LIVE_PREVIEW_REGISTER_TIMEOUT", "Timed out registering Live Preview", 504));
+      }, timeoutMs);
       timer.unref?.();
       const set = this.pendingRegisters.get(frame.previewId) ?? new Set();
       set.add(settle);
@@ -172,22 +176,28 @@ export class LivePreviewHost {
     if (!checked.ok) throw previewError(checked.code, checked.error, checked.code === "BLOCKED_PORT" ? 403 : 400);
     let ttlMs: number;
     try { ttlMs = parseLivePreviewTtlMs(input.ttlMs ?? input.ttl); } catch (err) { throw previewError("INVALID_TTL", err instanceof Error ? err.message : String(err), 400); }
-    const existing = [...this.previews.values()].find((e) => e.port === checked.port);
-    const previewId = existing?.previewId ?? `lp_${randomBytes(12).toString("hex")}`;
-    const title = (input.title?.trim() || existing?.title || `Local Preview :${checked.port}`).slice(0, 256);
-    const expiresAt = this.now() + ttlMs;
-    await this.awaitRegister({ type: "live_preview:register", previewId, port: checked.port, title, expiresAt });
-    const current = this.previews.get(previewId);
-    if (current) clearTimeout(current.timer);
-    const timer = setTimeout(() => { this.close(previewId); }, Math.max(1, expiresAt - this.now()));
-    timer.unref?.();
-    const entry: LocalPreviewEntry = {
-      previewId, port: checked.port, title, expiresAt, lastActivityAt: this.now(),
-      loopbackHost: current?.loopbackHost ?? "127.0.0.1", timer, missedProbes: 0,
-    };
-    this.previews.set(previewId, entry);
-    this.ensureLivenessTimer();
-    return this.toSummary(entry);
+    const inflight = this.inFlightOpens.get(checked.port);
+    if (inflight) return inflight;
+    const run = (async () => {
+      const existing = [...this.previews.values()].find((e) => e.port === checked.port);
+      const previewId = existing?.previewId ?? `lp_${randomBytes(12).toString("hex")}`;
+      const title = (input.title?.trim() || existing?.title || `Local Preview :${checked.port}`).slice(0, 256);
+      const expiresAt = this.now() + ttlMs;
+      await this.awaitRegister({ type: "live_preview:register", previewId, port: checked.port, title, expiresAt });
+      const current = this.previews.get(previewId);
+      if (current) clearTimeout(current.timer);
+      const timer = setTimeout(() => { this.close(previewId); }, Math.max(1, expiresAt - this.now()));
+      timer.unref?.();
+      const entry: LocalPreviewEntry = {
+        previewId, port: checked.port, title, expiresAt, lastActivityAt: this.now(),
+        loopbackHost: current?.loopbackHost ?? "127.0.0.1", timer, missedProbes: 0,
+      };
+      this.previews.set(previewId, entry);
+      this.ensureLivenessTimer();
+      return this.toSummary(entry);
+    })().finally(() => { if (this.inFlightOpens.get(checked.port) === run) this.inFlightOpens.delete(checked.port); });
+    this.inFlightOpens.set(checked.port, run);
+    return run;
   }
   list(): LivePreviewSessionSummary[] {
     this.pruneExpired();

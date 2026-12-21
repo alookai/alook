@@ -12,6 +12,8 @@ import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 const STORAGE_KEY = "live-preview-state"
 const DO_NAME_RE = /^[a-f0-9]{16,64}$/
 const CLOSED_ID_TTL_MS = 24 * 60 * 60_000
+const MAX_DO_PREVIEWS = 64
+const MAX_INFLIGHT_REGISTERS = 8
 const PROXY_BODY_LIMIT = Math.ceil((LIVE_PREVIEW_MAX_REQ_BYTES * 4) / 3) + 32 * 1024
 const NO_STORE = { "cache-control": "no-store" }
 
@@ -23,7 +25,8 @@ interface PendingPreviewHttp {
 }
 export interface LivePreviewMachineState {
   hydrated: boolean; hydratePromise?: Promise<void>; previews: Map<string, ActiveLivePreview>
-  closedIds: Map<string, number>; jtis: Map<string, number>; pending: Map<string, PendingPreviewHttp>; inFlightBytes: number
+  closedIds: Map<string, number>; jtis: Map<string, number>; pending: Map<string, PendingPreviewHttp>
+  inFlightBytes: number; offlineEpoch: number; inFlightRegisters: number
 }
 export interface LivePreviewForwardResult { sent: number; unsupported: number; failed?: number; partial?: boolean }
 
@@ -33,7 +36,7 @@ const overBudget = (s: LivePreviewMachineState, e: PendingPreviewHttp, len: numb
   e.receivedBytes + len > LIVE_PREVIEW_MAX_RES_BYTES || s.inFlightBytes + len > LIVE_PREVIEW_MAX_DO_INFLIGHT_BYTES
 
 export function createLivePreviewMachineState(): LivePreviewMachineState {
-  return { hydrated: false, previews: new Map(), closedIds: new Map(), jtis: new Map(), pending: new Map(), inFlightBytes: 0 }
+  return { hydrated: false, previews: new Map(), closedIds: new Map(), jtis: new Map(), pending: new Map(), inFlightBytes: 0, offlineEpoch: 0, inFlightRegisters: 0 }
 }
 
 function pruneClosedIds(state: LivePreviewMachineState, now: number): boolean {
@@ -110,6 +113,7 @@ function closePreview(state: LivePreviewMachineState, previewId: string, reason:
 export async function clearLivePreviewsOnMachineOffline(context: WsDurableContext): Promise<void> {
   const state = await hydrate(context)
   if (!state) return
+  state.offlineEpoch += 1
   const now = Date.now()
   const had = state.previews.size > 0
   for (const id of state.previews.keys()) recordClosedId(state, id, now)
@@ -137,46 +141,53 @@ export async function handleLivePreviewUplinkFrame(
     if (!frame.success) return
     const target = validateLivePreviewTarget({ port: frame.data.port })
     if (!target.ok) return reply({ previewId: frame.data.previewId, ok: false, status: target.code === "BLOCKED_PORT" ? 403 : 400, code: target.code, error: target.error })
-    const findSamePortId = () => {
-      for (const [id, item] of state.previews) {
-        if (item.port === target.port && id !== frame.data.previewId) return id
-      }
-      return undefined
+    if (state.inFlightRegisters >= MAX_INFLIGHT_REGISTERS) {
+      return reply({ previewId: frame.data.previewId, ok: false, status: 429, code: "TOO_MANY_REGISTERS", error: "Too many concurrent Live Preview registrations" })
     }
-    const pruneExpired = (nowMs: number) => {
-      for (const [id, item] of state.previews) {
-        if (item.expiresAt <= nowMs) closePreview(state, id, "Live Preview expired", nowMs)
-      }
-    }
+    const findSamePortId = () => [...state.previews].find(([id, item]) => item.port === target.port && id !== frame.data.previewId)?.[0]
+    const pruneExpired = (nowMs: number) => { for (const [id, item] of state.previews) if (item.expiresAt <= nowMs) closePreview(state, id, "Live Preview expired", nowMs) }
     const now = Date.now()
+    const epoch = state.offlineEpoch
     pruneExpired(now)
     const expiresAt = Math.min(frame.data.expiresAt, now + LIVE_PREVIEW_MAX_TTL_MS)
     if (expiresAt <= now) return reply({ previewId: frame.data.previewId, ok: false, status: 400, code: "INVALID_TTL", error: "Live Preview expired" })
     let samePortId = findSamePortId()
+    const overStorageCap = () => !state.previews.has(frame.data.previewId) && !samePortId && state.previews.size >= MAX_DO_PREVIEWS
     if (!state.previews.has(frame.data.previewId) && !samePortId) {
+      if (overStorageCap()) return reply({ previewId: frame.data.previewId, ok: false, status: 429, code: "LIVE_PREVIEW_STORAGE_LIMIT", error: "Maximum per-machine Live Preview storage capacity reached" })
       if (!context.env?.DB) return reply({ previewId: frame.data.previewId, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE", error: "Page limit unavailable" })
       let capacity: { ownedCount: number; limit: number }
+      state.inFlightRegisters += 1
       try {
         capacity = await queries.productPlan.getPageCapacitySummary(createDb(context.env.DB), identity.userId)
       } catch {
         return reply({ previewId: frame.data.previewId, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE", error: "Page limit unavailable" })
-      }
+      } finally { state.inFlightRegisters -= 1 }
+      if (state.offlineEpoch !== epoch || (ws && typeof ws.readyState === "number" && ws.readyState !== 1)) return
       pruneExpired(Date.now())
       samePortId = findSamePortId()
+      if (overStorageCap()) return reply({ previewId: frame.data.previewId, ok: false, status: 429, code: "LIVE_PREVIEW_STORAGE_LIMIT", error: "Maximum per-machine Live Preview storage capacity reached" })
       if (!state.previews.has(frame.data.previewId) && !samePortId) {
         const used = capacity.ownedCount + state.previews.size
-        if (used >= capacity.limit) {
-          return reply({
-            previewId: frame.data.previewId, ok: false, status: 409, code: "PAGE_LIMIT_REACHED",
-            error: `Page limit reached (${used}/${capacity.limit}). Close an active Live Preview or delete an existing Page first.`,
-          })
-        }
+        if (used >= capacity.limit) return reply({ previewId: frame.data.previewId, ok: false, status: 409, code: "PAGE_LIMIT_REACHED", error: `Page limit reached (${used}/${capacity.limit}). Close an active Live Preview or delete an existing Page first.` })
       }
     }
+    const prevEntry = state.previews.get(frame.data.previewId)
+    const prevClosed = state.closedIds.get(frame.data.previewId)
+    const replacedEntry = samePortId ? state.previews.get(samePortId) : undefined
     if (samePortId) closePreview(state, samePortId, "Live Preview replaced", Date.now())
     state.closedIds.delete(frame.data.previewId)
     state.previews.set(frame.data.previewId, { ownerUserId: identity.userId, port: target.port, title: frame.data.title, expiresAt })
-    await persist(context, state)
+    try {
+      await persist(context, state)
+    } catch {
+      if (prevEntry) state.previews.set(frame.data.previewId, prevEntry)
+      else state.previews.delete(frame.data.previewId)
+      if (prevClosed !== undefined) state.closedIds.set(frame.data.previewId, prevClosed)
+      if (samePortId && replacedEntry) state.closedIds.delete(samePortId)
+      if (samePortId && replacedEntry) state.previews.set(samePortId, replacedEntry)
+      return reply({ previewId: frame.data.previewId, ok: false, status: 503, code: "LIVE_PREVIEW_STORAGE_UNAVAILABLE", error: "Failed to persist Live Preview state" })
+    }
     reply({ previewId: frame.data.previewId, ok: true })
     return
   }

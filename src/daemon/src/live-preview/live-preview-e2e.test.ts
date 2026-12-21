@@ -1039,9 +1039,21 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
       h.pageHostEnv,
     )).status).toBe(410);
 
-    // Unacknowledged registration times out cleanly with 504 LIVE_PREVIEW_REGISTER_TIMEOUT and leaves no entry
+    // Unacknowledged registration times out cleanly with 504 LIVE_PREVIEW_REGISTER_TIMEOUT, emits live_preview:close cleanup, and leaves no entry
     const hTimeout = await setupHarness({ registerTimeoutMs: 50, suppressRegisterAck: true });
     await expect(hTimeout.cliA.livePreviewOpen!({ port: hTimeout.appPort })).rejects.toThrow(/Timed out registering/i);
     expect(hTimeout.daemonHost.list()).toHaveLength(0);
+    const timedOutReg = hTimeout.observedUplinkFrames.find((f) => f.type === "live_preview:register");
+    expect(timedOutReg).toBeDefined();
+    expect(hTimeout.observedUplinkFrames.some((f) => f.type === "live_preview:close" && f.previewId === timedOutReg?.previewId)).toBe(true);
+
+    // Concurrent open() calls on the same port coalesce into one single previewId & 1 register frame
+    const hCoalesce = await setupHarness();
+    const [coA, coB] = await Promise.all([
+      hCoalesce.daemonHost.open({ port: hCoalesce.appPort, title: "Coalesce" }),
+      hCoalesce.daemonHost.open({ port: hCoalesce.appPort, title: "Coalesce" }),
+    ]);
+    expect(coA.previewId).toBe(coB.previewId);
+    expect(hCoalesce.observedUplinkFrames.filter((f) => f.type === "live_preview:register")).toHaveLength(1);
   });
 });
