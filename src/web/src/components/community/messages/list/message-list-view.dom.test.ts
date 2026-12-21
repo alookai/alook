@@ -586,4 +586,12 @@ describe("renderMessageListView", () => {
     expect(skeletonViewport).not.toHaveClass("scroll-fade-b", "supports-[animation-timeline:scroll()]:scroll-fade-b")
   })
 
+  it("marks message-stream-row as a named inline-size container for synchronous CSS timeline slot reservation", () => {
+    const view = render(renderMessageListView(props(), controller(), () => React.createElement("virtual-rows")))
+    const streamRow = view.container.querySelector<HTMLElement>('[data-slot="message-stream-row"]')
+    expect(streamRow).not.toBeNull()
+    expect(streamRow).toHaveClass("@container/message-stream", "relative", "flex", "min-h-0", "min-w-0", "flex-1")
+    view.unmount()
+  })
+
 })

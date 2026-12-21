@@ -9,7 +9,7 @@ import type { VirtualizerScrollBridge } from "@/hooks/community/use-conversation
 import * as timelineModel from "@/lib/community/messages/message-timeline"
 import { useMessageTimeline } from "@/hooks/community/use-message-timeline"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
-import { MessageTimelineRail } from "./message-timeline-rail"
+import { MessageTimelineRail, MessageTimelineSlot } from "./message-timeline-rail"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
@@ -456,5 +456,64 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     act(() => { vi.advanceTimersByTime(150) })
     expect(ticks[0]).toHaveAttribute("data-active", "true")
     view.unmount()
+  })
+
+  it("resets stale narrow width across desktop -> narrow -> mobile -> desktop restore and uses CSS container-query slot reservation", () => {
+    const view = renderCommunity(<Harness enabled initialWidth={880} />)
+    expect(view.container.querySelector('[data-reserve-slot="true"]')).not.toBeNull()
+
+    // Narrow desktop pane (< 512px) drops reserveSlot to false
+    act(() => { triggerContainerResize(500, 800) })
+    expect(view.container.querySelector('[data-reserve-slot="false"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
+
+    // Mobile breakpoint disables timeline and disconnects ResizeObserver (clearing stale 500px width)
+    view.rerender(<Harness enabled={false} initialWidth={70} />)
+    expect(view.container.querySelector('[data-reserve-slot="false"]')).not.toBeNull()
+
+    // Restoring desktop breakpoint must NOT stay stuck on stale 500px (< 512px) width
+    view.rerender(<Harness enabled initialWidth={880} />)
+    expect(view.container.querySelector('[data-reserve-slot="true"]')).not.toBeNull()
+    view.unmount()
+
+    function SlotHarness({ embedded = false }: { embedded?: boolean }) {
+      const scrollRef = useRef<HTMLDivElement | null>(null)
+      const containerRef = useRef<HTMLDivElement | null>(null)
+      const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+      return (
+        <QueryClientProvider client={queryClient}>
+          <MessageOverlayHostProvider scrollRef={scrollRef}>
+            <div ref={containerRef} className="@container/message-stream">
+              <div ref={scrollRef} />
+              <MessageTimelineSlot
+                messages={SAMPLE_MESSAGES}
+                items={toFlatItems(SAMPLE_MESSAGES)}
+                viewerUserId="u-me"
+                scrollRef={scrollRef}
+                containerRef={containerRef}
+                capsuleHeight={0}
+                scopeKey="channel:slot"
+                embedded={embedded}
+                ready
+                defaultWide
+                onJump={vi.fn()}
+              />
+            </div>
+          </MessageOverlayHostProvider>
+        </QueryClientProvider>
+      )
+    }
+
+    const slotView = renderCommunity(<SlotHarness />)
+    const slot = slotView.container.querySelector<HTMLElement>('[data-slot="message-timeline-slot"]')
+    expect(slot).not.toBeNull()
+    expect(slot).toHaveClass("hidden", "w-7", "shrink-0", "sm:@[512px]/message-stream:flex")
+    // Before ResizeObserver reports >= 512px, rail ticks stay unmounted while CSS reserves slot width synchronously
+    expect(slotView.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
+    slotView.unmount()
+
+    const embeddedView = renderCommunity(<SlotHarness embedded />)
+    expect(embeddedView.container.querySelector('[data-slot="message-timeline-slot"]')).toBeNull()
+    embeddedView.unmount()
   })
 })

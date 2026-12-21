@@ -25,7 +25,7 @@ const LIST_OVERHEAD_PX = 24
 const LIST_ITEM_GAP_PX = 8
 const CODE_LINE_HEIGHT_PX = 20
 const CODE_BLOCK_OVERHEAD_PX = 64
-const HEADER_HEIGHT_PX = 25
+const HEADER_HEIGHT_PX = 28
 const REPLY_PREVIEW_HEIGHT_PX = 24
 const IMAGE_STACK_HEIGHT_PX = 260
 const DEFAULT_SINGLE_IMAGE_HEIGHT_PX = 220
@@ -279,10 +279,10 @@ export function estimateFlatItemSize(
   if (item.kind === "leading") {
     const state = resolveLeadingItemState(item)
     if (state === "hidden") return 0
-    return state === "loading" ? 64 : 120
+    return state === "loading" ? 64 : 174
   }
   if (item.kind === "trailing") return 56
-  if (item.kind === "divider") return item.dateLabel ? 32 : 24
+  if (item.kind === "divider") return item.dateLabel ? 34 : 24
   if (item.kind === "private_event" || item.kind === "private_event_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX

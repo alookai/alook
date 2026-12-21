@@ -114,7 +114,10 @@ export function useMessageTimeline({
     if (typeof ResizeObserver === "undefined") { update(el.clientWidth, el.clientHeight); return }
     const ro = new ResizeObserver((entries) => { const r = entries[0]?.contentRect; if (r) update(r.width, r.height) })
     ro.observe(el)
-    return () => ro.disconnect()
+    return () => {
+      ro.disconnect()
+      setSize((prev) => (prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 }))
+    }
   }, [enabled, externalContainerRef])
 
   const reserveSlot = enabled && (size.width > 0 ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
