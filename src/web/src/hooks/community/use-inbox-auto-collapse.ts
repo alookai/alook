@@ -1,7 +1,7 @@
 "use client"
 
 import { createStore, useSelector, useAtom, useCreateAtom, type Store } from "@tanstack/react-store"
-import { useCallback, useEffect } from "react"
+import { startTransition, useCallback, useEffect } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import {
   activateInboxProjectionTicket,
@@ -28,6 +28,7 @@ type Options = {
   publishedHref: string
   navigationPending: boolean
   pendingHref: string | null
+  onClose?: () => void
 }
 
 type ProjectionStore = {
@@ -72,18 +73,23 @@ export function useInboxAutoCollapse({
   publishedHref,
   navigationPending,
   pendingHref,
+  onClose,
 }: Options) {
   const openAtom = useCreateAtom(false)
   const [open, setOpen] = useAtom(openAtom)
   const store = projectionStoreFor(queryClient)
-  const projection = useSelector(store.value, (state) => state.lease)
+  const submittedEpoch = useSelector(store.value, (state) => (
+    state.lease && state.lease.submitted && state.lease.phase === "submitting" ? state.lease.epoch : 0
+  ))
   const previousPublishedHref = useCreateAtom(publishedHref)
 
   const commitLease = useCallback((lease: ProjectionLease) => {
     if (store.value.get().lease?.epoch !== lease.epoch) return
     const committed = { ...lease, phase: "committed" as const }
     publishProjection(store, committed)
-    activateInboxProjectionTicket(lease.ticket)
+    startTransition(() => {
+      activateInboxProjectionTicket(lease.ticket)
+    })
   }, [store])
 
   const rollbackProjection = useCallback((epoch: number, reopen = false) => {
@@ -128,8 +134,9 @@ export function useInboxAutoCollapse({
     }
     publishProjection(store, lease)
     setOpen(false)
+    onClose?.()
     return epoch
-  }, [store, openAtom, queryClient, publishedHref, setOpen])
+  }, [store, openAtom, queryClient, publishedHref, setOpen, onClose])
 
   const markProjectionSubmitted = useCallback((epoch: number) => {
     const lease = store.value.get().lease
@@ -148,8 +155,9 @@ export function useInboxAutoCollapse({
     publishProjection(store, null)
     const previousOpen = openAtom.get()
     setOpen(false)
+    onClose?.()
     return previousOpen
-  }, [store, openAtom, setOpen])
+  }, [store, openAtom, setOpen, onClose])
 
   const onOpenChange = useCallback((next: boolean) => {
     setOpen(next)
@@ -181,7 +189,7 @@ export function useInboxAutoCollapse({
       || publishedHref !== lease.originHref
       || (navigationPending && pendingHref !== null)
     ) rollbackProjection(lease.epoch)
-  }, [commitLease, navigationPending, pendingHref, projection, publishedHref, rollbackProjection, store])
+  }, [commitLease, navigationPending, pendingHref, publishedHref, rollbackProjection, store, submittedEpoch])
 
   useEffect(() => {
     const previousHref = previousPublishedHref.get()

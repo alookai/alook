@@ -178,7 +178,16 @@ export function renderMessageListView(
               <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
                 onRetry={props.onRetryInitialLoad ?? (() => {})} />
             ) : controller.initialPosition.phase === "skeleton" ? (
-              suppressSkeleton ? null : <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
+              suppressSkeleton ? null : (
+                props.kind === "thread" && props.hero ? (
+                  <>
+                    <div className="mb-6 pt-8">{renderMessageListHero(props)}</div>
+                    <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
+                  </>
+                ) : (
+                  <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
+                )
+              )
             ) : (
               <>
                 {isEmpty

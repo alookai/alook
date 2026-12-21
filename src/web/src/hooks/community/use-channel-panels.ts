@@ -148,13 +148,13 @@ export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
     return { pins: data.pins.map((message) => ({ id: message.id })), observed: true }
   }
 
-export function usePins(channelId: string | null): UseQueryResult<PinsWindowResponse> & {
+export function usePins(channelId: string | null, requested = true): UseQueryResult<PinsWindowResponse> & {
   pins: Msg[]
   canonicalPending: boolean
 } {
   const queryClient = useQueryClient()
   const presented = useConversationPresentation()
-  const enabled = !!channelId
+  const enabled = !!channelId && requested
   const query = useQuery({
     queryKey: enabled ? communityKeys.pins(channelId!) : communityKeys.pins("__none__"),
     queryFn: enabled

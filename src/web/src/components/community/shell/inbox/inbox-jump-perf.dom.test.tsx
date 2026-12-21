@@ -1,0 +1,330 @@
+import "fake-indexeddb/auto"
+import React, { useCallback, useRef, useState } from "react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { QueryClientProvider } from "@tanstack/react-query"
+import type { ApiRequestOptions } from "@/lib/api/client"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { conversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { CommunityRuntimeProvider } from "@/stores/community/runtime"
+import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
+import { UserBarPopover } from "@/components/community/shell/user-bar/user-bar-popover"
+import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
+import { initialUserBarExtensionState, userBarExtensionReducer } from "@/components/community/shell/user-bar/user-bar-extension-state"
+import { tid } from "@/lib/community/testids"
+import type { InboxPinnedDm, InboxTodo, Marked, UnreadServer } from "@/lib/community/models/inbox"
+
+const apiFetchMock = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api/client", async (original) => ({
+  ...(await original<typeof import("@/lib/api/client")>()),
+  apiFetch: async (path: string, options?: ApiRequestOptions) => {
+    options?.assertActive?.()
+    return apiFetchMock(path, options)
+  },
+}))
+
+vi.mock("./inbox-reply-composer", () => ({
+  InboxReplyComposer: () => React.createElement("div", { "data-testid": "mock-inbox-reply-composer" }),
+}))
+
+beforeEach(() => {
+  apiFetchMock.mockReset()
+})
+
+const unreadServer: UnreadServer = {
+  serverId: "s1",
+  serverName: "Alpha",
+  channels: [
+    {
+      channelId: "c1",
+      channelName: "general",
+      type: "text",
+      lastMessageAt: "2026-10-02T00:00:00.000Z",
+      lastUnreadSeq: 5,
+      unreadCount: 2,
+      mentionCount: 0,
+      hasDirectUnread: true,
+      children: [
+        {
+          channelId: "thr_1",
+          channelName: "side-thread",
+          type: "thread",
+          parentChannelId: "c1",
+          lastMessageAt: "2026-10-02T00:01:00.000Z",
+          lastUnreadSeq: 2,
+          unreadCount: 1,
+          mentionCount: 0,
+        },
+      ],
+    },
+  ],
+}
+
+const sampleTodo: InboxTodo = {
+  id: "todo:q1",
+  messageId: "q1",
+  serverId: "s1",
+  server: "Alpha",
+  channelId: "c1",
+  channel: "general",
+  parentChannelId: null,
+  createdAt: "2026-10-02T00:00:00.000Z",
+  m: {
+    id: "q1",
+    seq: 4,
+    authorId: "u_bot",
+    authorName: "Bot",
+    authorAvatar: "B",
+    content: "Ship?",
+    createdAt: "2026-10-02T00:00:00.000Z",
+    type: "chat",
+    decisionCard: {
+      kind: "decision_card",
+      version: 1,
+      assignees: [],
+      summary: "Ship now?",
+      questions: [{ id: "q_1", question: "Proceed?", multiSelect: false, allowOther: false, options: [{ id: "yes", label: "Yes" }] }],
+    },
+  },
+}
+
+const sampleMarked: Marked = {
+  id: "mk_1",
+  serverId: "s1",
+  server: "Alpha",
+  channelId: "c1",
+  channel: "general",
+  m: {
+    id: "m_mark",
+    seq: 3,
+    authorId: "u_peer",
+    authorName: "Peer",
+    authorAvatar: "P",
+    content: "Marked note",
+    createdAt: "2026-10-02T00:00:00.000Z",
+    type: "chat",
+  },
+}
+
+const samplePinnedDm: InboxPinnedDm = {
+  channelId: "dm_pinned_1",
+  kind: "dm",
+  name: "Bob",
+  userId: "u_bob",
+  avatar: "B",
+  unread: false,
+}
+
+describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 vs #14)", () => {
+  it("unmounts UserBarPopover and its blur backdrop synchronously on Commit #1 when jumping from Inbox", async () => {
+    const owner = await createCommunityQueryOwner()
+    const observedCommits: Array<{ route: string; backdropPresent: boolean; extensionActive: string }> = []
+
+    function Harness() {
+      const anchorRef = useRef<HTMLDivElement>(null)
+      const [route, setRoute] = useState("/c/channels/s1/origin")
+      const [ext, setExt] = useState(initialUserBarExtensionState)
+      const closeInboxExt = useCallback(() => {
+        setExt((state) => userBarExtensionReducer(state, { type: "extension.close", extension: "inbox" }))
+      }, [])
+      const inbox = useInboxAutoCollapse({
+        queryClient: owner.client,
+        publishedHref: route,
+        navigationPending: false,
+        pendingHref: null,
+        onClose: closeInboxExt,
+      })
+
+      const inboxActive = ext.active === "inbox" && inbox.open
+      const openInbox = () => {
+        inbox.onOpenChange(true)
+        setExt((state) => userBarExtensionReducer(state, { type: "extension.open", extension: "inbox" }))
+      }
+      const jumpToChannel = () => {
+        inbox.beginProjection(
+          {
+            kind: "channel-direct",
+            identity: JSON.stringify(["channel-direct", "s1", "c1"]),
+            fingerprint: "fp1",
+            confirmationChannelId: "c1",
+            serverId: "s1",
+            channelId: "c1",
+          },
+          "/c/channels/s1/c1",
+        )
+        setRoute("/c/channels/s1/c1")
+      }
+
+      React.useLayoutEffect(() => {
+        if (route === "/c/channels/s1/c1") {
+          observedCommits.push({
+            route,
+            backdropPresent: Boolean(document.querySelector('[data-slot="inbox-backdrop"]')),
+            extensionActive: ext.active,
+          })
+        }
+      }, [route, ext.active])
+
+      return (
+        <div>
+          <div ref={anchorRef} data-testid={tid.userBar}>
+            <button type="button" data-testid="open-inbox" onClick={openInbox}>Open</button>
+          </div>
+          <div data-testid="active-route">{route}</div>
+          <UserBarPopover
+            open={inboxActive}
+            anchor={anchorRef}
+            inbox
+            modeKey="inbox"
+            onDismiss={closeInboxExt}
+            onEscape={closeInboxExt}
+          >
+            {inboxActive ? (
+              <div data-testid={tid.userBarExtension}>
+                <button type="button" data-testid="inbox-jump-btn" onClick={jumpToChannel}>
+                  Jump to c1
+                </button>
+              </div>
+            ) : null}
+          </UserBarPopover>
+        </div>
+      )
+    }
+
+    render(
+      <QueryClientProvider client={owner.client}>
+        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+          <CommunityDbProvider registry={owner.registry}>
+            <Harness />
+          </CommunityDbProvider>
+        </CommunityRuntimeProvider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByTestId("open-inbox"))
+    await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
+
+    fireEvent.click(screen.getByTestId("inbox-jump-btn"))
+
+    expect(screen.getByTestId("active-route").textContent).toBe("/c/channels/s1/c1")
+    expect(observedCommits.length).toBeGreaterThanOrEqual(1)
+    // Hard gate: on the VERY FIRST commit where destination route mounts, the Inbox
+    // popover + backdrop blur MUST already be unmounted (0 frame overlap).
+    expect(observedCommits[0]).toEqual({
+      route: "/c/channels/s1/c1",
+      backdropPresent: false,
+      extensionActive: "none",
+    })
+  })
+
+  it("renders CommunityNavigationLink anchors and triggers hover prefetch on non-DM Inbox cards (channel, thread, todo, marked, pinned)", async () => {
+    const owner = await createCommunityQueryOwner()
+    await seedConversationEntry(owner.client, conversationEntryFixture())
+    apiFetchMock.mockReturnValue(new Promise(() => {}))
+
+    const view = render(
+      <QueryClientProvider client={owner.client}>
+        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+          <CommunityDbProvider registry={owner.registry}>
+            <InboxPopover
+              unreads={[unreadServer]}
+              unreadDms={[]}
+              mentions={[]}
+              todos={[sampleTodo]}
+              marked={[sampleMarked]}
+              pinnedDms={[samplePinnedDm]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              activeTab="unreads"
+              onOpenChannel={vi.fn()}
+              onOpenThread={vi.fn()}
+              onOpenTodo={vi.fn()}
+              onOpenMarked={vi.fn()}
+              onOpenPinnedDm={vi.fn()}
+              renderUnreadMessages={() => <div />}
+            />
+          </CommunityDbProvider>
+        </CommunityRuntimeProvider>
+      </QueryClientProvider>,
+    )
+
+    // Todo card uses anchor link with ?seq=4
+    const todoLink = screen.getByTestId(tid.inboxTodoOpen("q1"))
+    expect(todoLink.tagName).toBe("A")
+    expect(todoLink.getAttribute("href")).toBe("/c/channels/s1/c1?seq=4")
+
+    // Server channel & child thread cards render anchor links (CommunityNavigationLink)
+    const channelLink = screen.getByTestId(tid.inboxUnreadChannel("c1"))
+    expect(channelLink.tagName).toBe("A")
+    expect(channelLink.getAttribute("href")).toBe("/c/channels/s1/c1")
+
+    const childLink = screen.getByTestId(tid.inboxUnreadChild("thr_1"))
+    expect(childLink.tagName).toBe("A")
+    expect(childLink.getAttribute("href")).toBe("/c/channels/s1/thr_1")
+
+    // Hovering an unvisited cross-server/thread card warms entry + server metadata before click
+    fireEvent.pointerEnter(childLink)
+    await waitFor(() => {
+      const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
+      expect(urls.some((u) => u.includes("/api/community/channels/thr_1/messages?entry=1"))).toBe(true)
+    })
+
+    // Marked tab uses anchor link with ?seq=3
+    view.rerender(
+      <QueryClientProvider client={owner.client}>
+        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+          <CommunityDbProvider registry={owner.registry}>
+            <InboxPopover
+              unreads={[unreadServer]}
+              unreadDms={[]}
+              mentions={[]}
+              todos={[]}
+              marked={[sampleMarked]}
+              pinnedDms={[samplePinnedDm]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              activeTab="marked"
+              onOpenChannel={vi.fn()}
+              onOpenThread={vi.fn()}
+              onOpenMarked={vi.fn()}
+              onOpenPinnedDm={vi.fn()}
+              renderUnreadMessages={() => <div />}
+            />
+          </CommunityDbProvider>
+        </CommunityRuntimeProvider>
+      </QueryClientProvider>,
+    )
+    const markedCard = screen.getByTestId(tid.inboxMarkedCard("mk_1"))
+    const markedLink = markedCard.querySelector("a[href='/c/channels/s1/c1?seq=3']")
+    expect(markedLink).not.toBeNull()
+
+    // Pinned tab uses anchor link for DM
+    view.rerender(
+      <QueryClientProvider client={owner.client}>
+        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+          <CommunityDbProvider registry={owner.registry}>
+            <InboxPopover
+              unreads={[unreadServer]}
+              unreadDms={[]}
+              mentions={[]}
+              todos={[]}
+              marked={[]}
+              pinnedDms={[samplePinnedDm]}
+              hasProjectedUnreads
+              hasProjectedMentions={false}
+              activeTab="pinned"
+              onOpenChannel={vi.fn()}
+              onOpenThread={vi.fn()}
+              onOpenMarked={vi.fn()}
+              onOpenPinnedDm={vi.fn()}
+              renderUnreadMessages={() => <div />}
+            />
+          </CommunityDbProvider>
+        </CommunityRuntimeProvider>
+      </QueryClientProvider>,
+    )
+    const pinnedRow = screen.getByTestId(tid.inboxPinnedRow("dm_pinned_1"))
+    expect(pinnedRow.querySelector("a[href='/c/me/dm_pinned_1']")).not.toBeNull()
+  })
+})

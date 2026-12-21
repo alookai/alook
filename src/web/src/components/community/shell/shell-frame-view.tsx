@@ -269,7 +269,7 @@ export function ShellFrameView({
     enabled: breakpoint === "desktop" && mainKind !== "target-skeleton",
   })
   const { runningBots } = useRunningOwnedBots()
-  const inboxActive = userBarExtension.active === "inbox"
+  const inboxActive = userBarExtension.active === "inbox" && inbox.open
   const inboxElement = useMemo(() => (
     inboxActive
       ? <LazyInboxPopover loadControl={{ dismiss: () => onUserBarInboxOpenChange(false) }} {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
@@ -352,9 +352,11 @@ export function ShellFrameView({
   }, [daemonUpdateHandlersRef])
   const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
   const userBarActiveExtension: "none" | "inbox" | "profile" =
-    userBarExtension.active === "inbox" || userBarExtension.active === "profile"
-      ? userBarExtension.active
-      : "none"
+    inboxActive
+      ? "inbox"
+      : userBarExtension.active === "profile"
+        ? "profile"
+        : "none"
   const userBarExtensionProp = useMemo(() => ({
     active: userBarActiveExtension,
     inbox: inboxElement,
@@ -457,8 +459,8 @@ export function ShellFrameView({
           className="flex min-h-0 flex-1 flex-col"
         >
           <DmSidebarSlot key={`dm-sidebar:${profile.currentUser.id}`} visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
-          {targetSidebar.kind === "server" && <ServerSidebarSlot key={`server-sidebar:${profile.currentUser.id}`}
-            serverId={targetSidebar.serverId} href={contentHref} routeCommitted={routeCommitted} />}
+          <ServerSidebarSlot key={`server-sidebar:${profile.currentUser.id}`}
+            serverId={targetSidebar.kind === "server" ? targetSidebar.serverId : null} href={contentHref} routeCommitted={routeCommitted} />
           {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}
         </div>
         {checkpoint.sidebar.kind === "server-skeleton"

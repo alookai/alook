@@ -186,8 +186,8 @@ export function useCommunityNavigationController(
 
   const pushImmediate = useCallback((href: string, prepare?: () => void) => {
     if (captureEntryIntent(href)) { settledIntentRef.current = null; prepare?.(); return }
-    prepare?.()
-    void prepareNavigationMetadata(queryClient, href)
+    if (prepare) prepare()
+    else void prepareNavigationMetadata(queryClient, href)
     supersedeNavigationIntent(gateRef.current)
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrame.revision

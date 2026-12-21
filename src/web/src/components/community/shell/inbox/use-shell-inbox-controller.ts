@@ -79,6 +79,7 @@ type Options = {
   pendingHref: string | null
   viewerId: string
   dismissNativeConversation?: RequestNativeConversationDismissal
+  onCloseExtension?: () => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
@@ -144,6 +145,7 @@ export function useShellInboxController({
   pendingHref,
   viewerId,
   dismissNativeConversation,
+  onCloseExtension,
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
@@ -200,6 +202,7 @@ export function useShellInboxController({
     publishedHref,
     navigationPending,
     pendingHref,
+    onClose: onCloseExtension,
   })
   const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
   const triage = useInboxTriageController({

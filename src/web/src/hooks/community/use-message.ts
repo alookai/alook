@@ -18,6 +18,7 @@ import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { strippedProfileResourceSchema } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
 import type { MessagesReadPage, Msg } from "@/lib/community/models/message"
+import type { MessageWindowData } from "@/lib/community/messages/message-window-contract"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import {
@@ -184,7 +185,22 @@ export function useMessage(
     if (!messageId || !accessScope || !accessAllowed) return
     rememberMessageAccessScope(queryClient, messageId, accessScope)
   }, [accessAllowed, accessScope, messageId, queryClient])
-  const placeholderData = messageId && accessAllowed ? findCachedMessage(queryClient, messageId)?.id : undefined
+  const cachedId = messageId && accessAllowed ? findCachedMessage(queryClient, messageId)?.id : undefined
+  const parentWindowUpdatedAt = (() => {
+    if (!cachedId || !profilesReady || !accessScope?.channelId) return undefined
+    let latest = 0
+    for (const entry of queryClient.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(accessScope.channelId) })) {
+      const data = entry.state.data as MessageWindowData | undefined
+      if (
+        entry.state.dataUpdatedAt > latest
+        && Array.isArray(data?.pages)
+        && data.pages.some(page => Array.isArray(page?.messages) && page.messages.some(item => item?.id === cachedId))
+      ) {
+        latest = entry.state.dataUpdatedAt
+      }
+    }
+    return latest > 0 ? latest : undefined
+  })()
 
   const query = useQuery({
     ...messageQueryOptions(queryClient, enabled ? messageId! : "__none__", accessScope?.channelId),
@@ -192,7 +208,9 @@ export function useMessage(
       ? messageQueryFn(messageId!, queryClient, accessScope?.channelId)
       : (() => Promise.reject(new Error("disabled"))),
     enabled,
-    placeholderData,
+    ...(parentWindowUpdatedAt !== undefined
+      ? { initialData: cachedId, initialDataUpdatedAt: parentWindowUpdatedAt }
+      : { placeholderData: cachedId }),
   })
   const refetch = query.refetch
   useEffect(() => {

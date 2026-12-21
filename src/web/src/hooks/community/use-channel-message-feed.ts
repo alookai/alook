@@ -60,7 +60,7 @@ export function useChannelMessageFeed({
     ready: !!readSnapshot && !messagesQuery.readSnapshotFetching && !messagesQuery.isPending && !messagesQuery.isError,
   })
   const threadsQuery = useThreads(channelId, threadsEnabled)
-  const pinsQuery = usePins(channelId)
+  const pinsQuery = usePins(channelId, serverId !== null)
   return {
     ...messagesQuery,
     readSnapshot,

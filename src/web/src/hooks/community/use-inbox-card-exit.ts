@@ -37,11 +37,13 @@ export function useInboxCardExit<T>({
   items,
   getKey,
   activeKey,
+  suppressExitRef,
 }: {
   hostRef: RefObject<HTMLElement | null>
   items: readonly T[]
   getKey: (item: T) => string
   activeKey: string | null
+  suppressExitRef?: RefObject<boolean>
 }) {
   const activeNodeRef = useRef<HTMLElement | null>(null)
   const cachedBoxRef = useRef<CachedCardBox | null>(null)
@@ -101,7 +103,8 @@ export function useInboxCardExit<T>({
     const prev = prevRef.current
 
     if (
-      prev.activeKey !== null
+      !suppressExitRef?.current
+      && prev.activeKey !== null
       && prev.keys.has(prev.activeKey)
       && !currentKeys.has(prev.activeKey)
       && prev.node
@@ -168,7 +171,7 @@ export function useInboxCardExit<T>({
       box: cachedBoxRef.current,
     }
     if (activeNodeRef.current) scheduleMeasure()
-  }, [activeKey, getKey, hostRef, items, scheduleMeasure])
+  }, [activeKey, getKey, hostRef, items, scheduleMeasure, suppressExitRef])
 
   useEffect(() => {
     const ghosts = activeGhostsRef.current

@@ -2,11 +2,106 @@ import { INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
 
 export const WARM_SWITCH_SKELETON_SELECTOR =
   '[data-message-list-skeleton], [data-slot="community-conversation-surface"] [data-slot="skeleton"]'
+export const UNKNOWN_SUBTYPE_SKELETON_SELECTOR =
+  '[data-community-conversation-subtype="unknown"]'
+export const INBOX_BACKDROP_SELECTOR =
+  '[data-slot="inbox-backdrop"]'
 export const INBOX_ERROR_SELECTOR =
   '[role="dialog"][aria-label="Inbox"] [role="alert"]'
 export const INBOX_SKELETON_SELECTOR =
   '[data-slot="inbox-pinned-skeleton"], [data-slot="inbox-work-thread-card-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
 export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-"]'
+
+export function analyzeInboxJumpFloor({
+  scenario = 'inbox_channel_jump',
+  skeletonCount = 0,
+  blockingMessageRequests = [],
+  backdropStillMountedOnCommit = false,
+}) {
+  const hazards = []
+  if (skeletonCount > 0) {
+    hazards.push({
+      ruleId: 'runtime-inbox-jump-skeleton-flash',
+      category: 'inbox-jump-floor',
+      severity: 'error',
+      scenario,
+      skeletonCount,
+      reason: `Inbox channel jump "${scenario}" flashed ${skeletonCount} skeleton node(s) (budget: 0).`,
+    })
+  }
+  if (blockingMessageRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-inbox-jump-blocking-messages',
+      category: 'inbox-jump-floor',
+      severity: 'error',
+      scenario,
+      blockingMessageRequests,
+      reason: `Inbox channel jump "${scenario}" fired ${blockingMessageRequests.length} blocking /messages request(s) after hover warmup (budget: 0): ${blockingMessageRequests.join(', ')}.`,
+    })
+  }
+  if (backdropStillMountedOnCommit) {
+    hazards.push({
+      ruleId: 'runtime-inbox-jump-backdrop-overlap',
+      category: 'inbox-jump-floor',
+      severity: 'error',
+      scenario,
+      reason: `Inbox channel jump "${scenario}" left [data-slot="inbox-backdrop"] mounted while destination channel painted.`,
+    })
+  }
+  return {
+    scenario,
+    skeletonCount,
+    blockingMessageRequests,
+    backdropStillMountedOnCommit,
+    hazards,
+  }
+}
+
+export function analyzeThreadOpenFloor({
+  scenario = 'thread_first_open_and_create',
+  unknownSkeletonCount = 0,
+  newThreadMessageRequests = [],
+  redundantOpenerRequests = [],
+}) {
+  const hazards = []
+  if (unknownSkeletonCount > 0) {
+    hazards.push({
+      ruleId: 'runtime-thread-unknown-skeleton-flash',
+      category: 'thread-open-floor',
+      severity: 'error',
+      scenario,
+      unknownSkeletonCount,
+      reason: `Thread open "${scenario}" fell back to unknown-subtype skeleton ${unknownSkeletonCount} time(s) (budget: 0).`,
+    })
+  }
+  if (newThreadMessageRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-thread-create-followup-messages',
+      category: 'thread-open-floor',
+      severity: 'error',
+      scenario,
+      newThreadMessageRequests,
+      reason: `Newly created 0-message thread in "${scenario}" fired ${newThreadMessageRequests.length} redundant GET /messages request(s) (budget: 0): ${newThreadMessageRequests.join(', ')}.`,
+    })
+  }
+  if (redundantOpenerRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-thread-redundant-opener-fetch',
+      category: 'thread-open-floor',
+      severity: 'error',
+      scenario,
+      redundantOpenerRequests,
+      reason: `Thread open "${scenario}" fired ${redundantOpenerRequests.length} redundant GET /messages/:openerId request(s) (budget: 0): ${redundantOpenerRequests.join(', ')}.`,
+    })
+  }
+  return {
+    scenario,
+    unknownSkeletonCount,
+    newThreadMessageRequests,
+    redundantOpenerRequests,
+    hazards,
+  }
+}
 
 export function analyzeWarmSwitchFloor({
   scenario,

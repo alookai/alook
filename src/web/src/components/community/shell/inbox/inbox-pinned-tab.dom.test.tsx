@@ -89,7 +89,7 @@ describe("InboxPinnedTab", () => {
     expect(onUnpinDm).toHaveBeenCalledWith(pinnedDmFixture.channelId)
     expect(onOpenPinnedDm).not.toHaveBeenCalled()
 
-    fireEvent.click(row.querySelector("button")!)
+    fireEvent.click(row.querySelector("a, button")!)
     expect(onOpenPinnedDm).toHaveBeenCalledWith(pinnedDmFixture)
     view.unmount()
   })

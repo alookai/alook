@@ -3,7 +3,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -185,6 +185,85 @@ function publishConversationEntryResult(
   })
   return publication
   }, () => assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal))
+}
+
+export async function seedEmptyCreatedThreadEntry(
+  client: QueryClient,
+  channel: CommunityChannelResource,
+  openerMessageId: string,
+  proof: CommunityFreshQueryProof,
+): Promise<void> {
+  if (channel.type !== "thread" || channel.messageCount !== 0) return
+  assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
+  const registry = proof.token.registry
+  if (!registry?.accountId) return
+  const readState: CommunityReadStateResource = {
+    channelId: channel.id,
+    lastReadMessageId: null,
+    lastReadAt: null,
+    lastReadSeq: 0,
+  }
+  const clockRevision = Math.max(0, registry.collections.readStateClock.get("account")?.revision ?? 0)
+  await completeCommunityPublication(client, () => (
+    publishCommunityConversationReadState(client, readState, clockRevision, proof)
+  ))
+  assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
+  const parentEntry = channel.parentChannelId ? getQualifiedConversationEntry(client, channel.parentChannelId) : undefined
+  const parentRow = channel.parentChannelId ? registry.collections.channels.get(channel.parentChannelId) : undefined
+  const categoryPrivate = parentRow?.categoryId ? Boolean(registry.collections.categories.get(parentRow.categoryId)?.private) : false
+  registry.runtime.ws.actions.rememberChannelAccess(channel.serverId, channel.id, channel.parentChannelId ?? undefined)
+  const freshToken = captureCommunityLiveSnapshotToken(client, channel.id)
+  const qualifiedProof = { ...freshToken, channelLineage: { parentChannelId: channel.parentChannelId ?? null } }
+  const initialWindow: InitialMessageWindow = { mode: "newest" }
+  const windowKey = communityKeys.channelMessagesWindow(channel.id, initialWindow, null)
+  const emptyPage = messageWindowPage({
+    messages: [],
+    profiles: [],
+    hasMore: false,
+    hasMoreOlder: false,
+    hasMoreNewer: false,
+    latestSeq: 0,
+  })
+  const entryResource: ConversationEntryResource = {
+    channelId: channel.id,
+    source: "network",
+    initialWindow,
+    windowKey,
+    readStateAtEntry: readState,
+    readStateRevision: clockRevision,
+    latestSeqAtEntry: 0,
+    newBoundaryAtEntry: { afterSeq: 0, target: null },
+    selection: { reason: "tail", anchorMessageId: null },
+    access: {
+      channelId: channel.id,
+      canRead: true,
+      canSend: true,
+      canCreateDiscussion: false,
+      isPrivate: parentEntry?.access.isPrivate ?? categoryPrivate,
+    },
+    proof: qualifiedProof,
+  }
+  const qualification = {
+    accountEpoch: freshToken.accountEpoch,
+    accessEpoch: freshToken.accessEpoch,
+    channelGeneration: freshToken.channelScopes.get(channel.id)?.generation ?? 0,
+  }
+  const entryKey = communityKeys.conversationEntry(channel.id, {
+    serverId: channel.serverId,
+    anchorMessageId: null,
+    anchorSeq: null,
+    tag: null,
+    preferTail: true,
+    newAfterSeq: 0,
+  }, qualification)
+  notifyManager.batch(() => {
+    client.setQueryData<MessageWindowData>(windowKey, { pages: [emptyPage], pageParams: [initialWindow as MessagesPageParam] })
+    client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
+    client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
+    if (registry.collections.messages.get(openerMessageId)) {
+      client.setQueryData(communityKeys.message(openerMessageId), openerMessageId)
+    }
+  })
 }
 
 export function getQualifiedConversationEntry(client: QueryClient, channelId: string) {
@@ -456,12 +535,20 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       ? { mode: "anchorSeq", anchorSeq: target.anchorSeq }
       : { mode: "newest" }
   const expectedWindow = communityKeys.channelMessagesWindow(target.channelId, expectedInitial, target.tag)
-  const reusable = target.newAfterSeq == null || target.anchorSeq != null || !assessConversationScope(client, target).scope ? undefined : client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
+  const scope = assessConversationScope(client, target).scope
+  const reusable = !scope ? undefined : client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
     .filter(query => {
       const resource = query.state.data as ConversationEntryResource | undefined
-      return query.state.status === "success" && query.state.fetchStatus === "idle"
-        && hashKey([query.queryKey.at(-1)]) === hashKey([queryKey.at(-1)])
-        && resource && isChannelMetadataTokenCurrent(resource.proof) && resource.channelId === target.channelId
+      if (
+        query.state.status !== "success" || query.state.fetchStatus !== "idle"
+        || hashKey([query.queryKey.at(-1)]) !== hashKey([queryKey.at(-1)])
+        || !resource || !isChannelMetadataTokenCurrent(resource.proof) || resource.channelId !== target.channelId
+      ) return false
+      if (target.anchorSeq != null) {
+        const cachedData = client.getQueryData<MessageWindowData>(resource.windowKey)
+        return Boolean(cachedData?.pages.some(page => page.messages.some(message => message.seq === target.anchorSeq)))
+      }
+      return target.newAfterSeq != null
         && resource.newBoundaryAtEntry.afterSeq === target.newAfterSeq
         && hashKey(resource.windowKey) === hashKey(expectedWindow)
         && (target.preferTail === false || target.anchorMessageId || resource.selection.reason === "tail")

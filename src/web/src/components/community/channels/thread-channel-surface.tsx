@@ -220,7 +220,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       header={header}
       hero={opener}
       autoFocusComposer={breakpoint === "desktop"}
-      deferEditorMount={breakpoint === "mobile"}
+      deferEditorMount={breakpoint !== "unknown" || Boolean(props.embedded)}
       draftKey={`${serverId ?? "dm"}/${channelId}`}
       passContextSheetType
     />

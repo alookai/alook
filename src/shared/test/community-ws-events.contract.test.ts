@@ -336,10 +336,12 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any breaking wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 // Purely additive standalone events (e.g. community:machine.update_status) are harmlessly dropped
-// by older v25 browsers without affecting any existing event or WS connection.
+// by older v25 browsers, and purely additive optional fields inside non-strict z.object sub-schemas
+// (e.g. m.thread.{creatorId, createdAt, archived}) are cleanly stripped by N-1 v26 browsers without
+// forcing a fleet-wide HTTP 426 hard reload or IndexedDB wipe.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "93527478ef2e75593ee2b591f680c06b3159d3942ec1c9fecfce9b26e4cb3329",
+  fingerprint: "6a4c0a4bbdd383bacc04a72baf435a3c9d4a21d8e5fe7f1c302d25cc8f55a9aa",
 } as const
 
 function assertCommunityWsContractLock(
@@ -523,4 +525,37 @@ it("keeps community:machine.update_status standalone and outside message-deliver
     unreadMentionUserIds: [],
     mentionUserIds: [],
   })).toEqual({ ok: false, reason: "invalid-payload" })
+})
+
+it("keeps m.thread optional enrichment fields N-1 rolling-compatible under v26", () => {
+  const baseMsgEvent = clone(communityWsEventFixtures[WS_EVENTS.MESSAGE_CREATE]) as CommunityMessageCreate
+  const legacyThread = { id: "th_1", name: "Bug", messageCount: 2, lastReplyAt: "2026-12-21T00:00:01.000Z" }
+  const enrichedThread = {
+    ...legacyThread,
+    creatorId: "u_1",
+    createdAt: "2026-12-21T00:00:00.000Z",
+    archived: false,
+    futureAdditiveField: "ignored-by-non-strict-z-object",
+  }
+
+  const legacyRes = validateCommunityWsEvent({
+    ...baseMsgEvent,
+    message: { ...baseMsgEvent.message, thread: legacyThread },
+  })
+  expect(legacyRes.ok).toBe(true)
+
+  const enrichedRes = validateCommunityWsEvent({
+    ...baseMsgEvent,
+    message: { ...baseMsgEvent.message, thread: enrichedThread },
+  })
+  expect(enrichedRes.ok).toBe(true)
+  if (enrichedRes.ok && enrichedRes.event.type === WS_EVENTS.MESSAGE_CREATE) {
+    expect(enrichedRes.event.message.thread).toEqual({
+      ...legacyThread,
+      creatorId: "u_1",
+      createdAt: "2026-12-21T00:00:00.000Z",
+      archived: false,
+    })
+    expect("futureAdditiveField" in (enrichedRes.event.message.thread ?? {})).toBe(false)
+  }
 })

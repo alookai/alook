@@ -79,3 +79,11 @@ export function prepareNavigationMetadata(queryClient: QueryClient, href: string
   const unsubscribe = observer.subscribe(noop)
   return queryClient.query({ ...options, select: undefined }).catch(noop).finally(unsubscribe)
 }
+
+export function warmThreadNavigation(queryClient: QueryClient, threadId: string) {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry?.accountId) return
+  const href = cachedConversationNavigationHref(queryClient, registry.accountId, threadId)
+  if (!href) return
+  return prepareNavigationMetadata(queryClient, href)
+}

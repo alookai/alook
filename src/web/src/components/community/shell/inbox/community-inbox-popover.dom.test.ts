@@ -232,7 +232,7 @@ describe("InboxPopover thread opener rows", () => {
     const onOpenThread = vi.fn()
     const renderer = render(popover(onOpenChannel, onOpenThread))
 
-    const row = Array.from(renderer.container.querySelectorAll("button"))
+    const row = Array.from(renderer.container.querySelectorAll("a, button"))
       .find((button) => textOf(button).includes("Full authoritative opener content"))
     expect(row).toBeDefined()
     fireEvent.click(row!)
@@ -294,7 +294,7 @@ describe("InboxPopover thread opener rows", () => {
     const onOpenThread = vi.fn()
     const renderer = render(popover(onOpenChannel, onOpenThread))
 
-    const row = Array.from(renderer.container.querySelectorAll("button"))
+    const row = Array.from(renderer.container.querySelectorAll("a, button"))
       .find((button) => textOf(button).includes("Reply-only thread"))
     expect(row).toBeDefined()
     fireEvent.click(row!)

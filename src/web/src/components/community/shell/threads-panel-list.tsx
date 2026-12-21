@@ -6,6 +6,8 @@ import { formatRelativeTime } from "@/lib/community/format-time"
 import type { Thread } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { warmThreadNavigation } from "@/lib/community/navigation/navigation-metadata"
 import { tid } from "@/lib/community/testids"
 
 export function ThreadsPanelList({
@@ -19,6 +21,7 @@ export function ThreadsPanelList({
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   onOpenThread: (threadId: string) => void
 }) {
+  const registry = useOptionalCommunityDbRegistry()
   return (
     <>
       {threadsKnown ? threads.length === 0 ? <EmptyState icon={MessagesSquare} label="No threads yet" /> : <div className="mb-2 text-xs text-muted-foreground">{threads.length} threads</div> : null}
@@ -33,6 +36,9 @@ export function ThreadsPanelList({
           return (
             <button
               key={thread.id}
+              onPointerEnter={() => { if (registry) void warmThreadNavigation(registry.queryClient, thread.id) }}
+              onFocus={() => { if (registry) void warmThreadNavigation(registry.queryClient, thread.id) }}
+              onPointerDown={(event) => { if (registry && event.pointerType === "touch") void warmThreadNavigation(registry.queryClient, thread.id) }}
               onClick={() => onOpenThread(thread.id)}
               className="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
