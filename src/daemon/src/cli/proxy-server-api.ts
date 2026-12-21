@@ -74,7 +74,7 @@ import type {
   ChannelRenameResult,
   LeaveServerResult,
 } from "../server/contract.js";
-import { isLocalRef, parseRef } from "../server/contract.js";
+import { isLocalRef, parseLocalClonesTarget, parseRef } from "../server/contract.js";
 import { formatHandle, parseNameAndTag } from "@alook/shared/lib/discriminator";
 
 export interface ProxyServerApiConfig {
@@ -173,7 +173,15 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     if (req.height !== undefined) form.append("height", String(req.height));
     if (req.displayMode) form.append("displayMode", req.displayMode);
     // Keep the existing API path and optional target query for legacy callers.
-    const query = req.target === undefined ? "" : `?target=${encodeURIComponent(req.target)}`;
+    // Remote clone targets (`/.local/<machineId>`) map to `?remoteMachineId=` so
+    // the server tags the upload with `upload_scope='remote_clone'` and the target machine.
+    let query = "";
+    if (req.target !== undefined) {
+      const localTarget = isLocalRef(req.target) ? parseLocalClonesTarget(req.target) : null;
+      query = localTarget?.machineId
+        ? `?remoteMachineId=${encodeURIComponent(localTarget.machineId)}`
+        : `?target=${encodeURIComponent(req.target)}`;
+    }
     const url = `${base}/api/community/channels/${REF_PLACEHOLDER_ID}/attachments${query}`;
     const res = await fetchImpl(url, {
       method: "POST",

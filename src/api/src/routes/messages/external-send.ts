@@ -2,7 +2,6 @@ import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, isFeishuFami
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
-import { authorizeAttachment } from "../../services/attachment-media"
 import {
   sendFeishuAttachments,
   sendFeishuMessage,
@@ -13,6 +12,7 @@ import {
   type ApiCloudImReplyTarget,
   type ApiImOutboundAttachment,
 } from "../../services/bot-external-send"
+import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { decryptOutboundImCreds } from "../../services/bot-im-control"
 import { getPrimaryDb } from "../../services/db"
 import type { AppEnv } from "../../types"
@@ -90,11 +90,22 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Attachment storage unavailable" }, 503)
       }
       for (const attachmentId of attachmentIds) {
-        const authz = await authorizeAttachment(actor, db, attachmentId)
-        if (!authz.ok) {
-          return c.json({ error: `Attachment not found: ${attachmentId}` }, 404)
+        const row = await queries.communityAttachment.getBotAttachableAttachmentById(
+          db,
+          attachmentId,
+          botUserId,
+          { ownUploadScope: "bot" },
+        )
+        if (!row || row.uploadScope === "remote_clone") {
+          return c.json(
+            {
+              error: `Attachment cannot be forwarded outward: ${attachmentId}`,
+              code: "ATTACHMENT_FORWARD_FORBIDDEN",
+              hint: ATTACHMENT_REUPLOAD_HINT,
+            },
+            403,
+          )
         }
-        const row = authz.row
         if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
           return c.json({ error: `Attachment exceeds max size: ${row.filename}` }, 413)
         }

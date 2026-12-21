@@ -1,3 +1,4 @@
+import { queries, withD1Retry } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
@@ -11,6 +12,7 @@ import {
   parseByteRange,
   resolveMediaContentType,
 } from "../services/attachment-media"
+import { ATTACHMENT_REUPLOAD_HINT } from "../services/attachment-upload"
 import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 import { getPrimaryDb } from "../services/db"
 import {
@@ -55,11 +57,39 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     }
     try {
       const db = getPrimaryDb(c.env.DB)
-      const authz = await authorizeAttachment(actor, db, attachmentId)
-      if (!authz.ok) {
-        return c.json({ error: "attachment not found" }, 404)
+      let row
+      if (c.req.query("purpose") === "external_send") {
+        if (actor.kind !== "bot") {
+          return c.json(
+            { error: "forbidden: bot actor required", code: "BOT_ACTOR_REQUIRED" },
+            403,
+          )
+        }
+        const attachable = await withD1Retry(
+          () =>
+            queries.communityAttachment.getBotAttachableAttachmentById(db, attachmentId, actor.userId, {
+              ownUploadScope: "bot",
+            }),
+          { route: "community/attachment-media:external-send" },
+        )
+        if (!attachable || attachable.uploadScope === "remote_clone") {
+          return c.json(
+            {
+              error: `Attachment cannot be forwarded outward: ${attachmentId}`,
+              code: "ATTACHMENT_FORWARD_FORBIDDEN",
+              hint: ATTACHMENT_REUPLOAD_HINT,
+            },
+            403,
+          )
+        }
+        row = attachable
+      } else {
+        const authz = await authorizeAttachment(actor, db, attachmentId)
+        if (!authz.ok) {
+          return c.json({ error: "attachment not found" }, 404)
+        }
+        row = authz.row
       }
-      const row = authz.row
       if (signal?.aborted) {
         return new Response(null, { status: 499 })
       }

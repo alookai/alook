@@ -498,6 +498,7 @@ export async function completeWorkTurn(
         id: assistantMessageId,
         authorId: existing.ownerUserId,
         authorKind: "bot",
+        attachmentUploadScope: "work_thread",
         channelId: input.channelId,
         content: sanitized.finalText,
         type: "default",

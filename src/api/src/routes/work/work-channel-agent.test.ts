@@ -737,7 +737,11 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       },
       { requireAlignment: false },
     )
-    expect(failedBotSend.status).toBe(400)
+    expect(failedBotSend.status).toBe(403)
+    await expect(failedBotSend.json()).resolves.toMatchObject({
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+    })
     expect(await queries.communityChannel.isChannelMember(db, thread.channelId, "bot_second", "access")).toBe(false)
 
     // P1-2: Clearing notification override on /.work/<id> keeps default = "mentions" so non-mention owner msg does NOT cause 409 deadlock

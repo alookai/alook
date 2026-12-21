@@ -447,7 +447,7 @@ export type ApiCreateMessageWithThreadResult =
       thread: Awaited<ReturnType<typeof queries.communityChannel.createChannel>>
       deduped?: boolean
     }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: number; error: string; code?: string; hint?: string }
 
 export async function createMessageWithThread(
   deps: ApiDispatchDeps,
@@ -506,7 +506,15 @@ export async function createMessageWithThread(
       name: threadName,
     },
   })
-  if (!created.ok) return { ok: false, status: created.status, error: created.error }
+  if (!created.ok) {
+    return {
+      ok: false,
+      status: created.status,
+      error: created.error,
+      ...(created.code ? { code: created.code } : {}),
+      ...(created.hint ? { hint: created.hint } : {}),
+    }
+  }
   const childChannel = await queries.communityChannel.getThreadChannelByParentMessage(
     db,
     parentChannelId,

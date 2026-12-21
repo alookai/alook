@@ -12,6 +12,7 @@ export {
   communityBotActivityEvent,
   communityPushDevice,
   communityUserMeme,
+  type AttachmentUploadScope,
   type CommunityUserMemeRow,
 } from "./community-schema";
 export {

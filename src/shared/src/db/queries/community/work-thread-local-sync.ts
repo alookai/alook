@@ -26,10 +26,13 @@ import {
   type WorkThreadSummary,
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
+import { createLogger } from "../../../logger";
 import { listByMessageIds, listOwnedAttachmentsByIds } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql, buildRecordSettledTurnSql, parseLastSettledTurnId, parseTotalUsage } from "./work-thread-usage";
+
+const workLog = createLogger({ service: "community-work-thread" });
 
 export async function resolveOwnedWorkAttachmentIds(
   db: Database,
@@ -38,8 +41,17 @@ export async function resolveOwnedWorkAttachmentIds(
 ): Promise<string[]> {
   const uniqueIds = [...new Set((rawAttachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
   if (uniqueIds.length === 0) return [];
-  const rows = await listOwnedAttachmentsByIds(db, uniqueIds, ownerUserId);
-  return rows.map((row) => row.id);
+  const rows = await listOwnedAttachmentsByIds(db, uniqueIds, ownerUserId, { uploadScope: "work_thread" });
+  const validIds = rows.map((row) => row.id);
+  if (validIds.length < uniqueIds.length) {
+    const validSet = new Set(validIds);
+    workLog.warn("work_turn_attachments_dropped", {
+      ownerUserId,
+      requestedCount: uniqueIds.length,
+      droppedIds: uniqueIds.filter((id) => !validSet.has(id)),
+    });
+  }
+  return validIds;
 }
 
 export async function createAssistantWorkMessageWithAttachmentFallback(
@@ -408,9 +420,20 @@ export async function reconcileUnsyncedLocalWorkTurn(
     getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce),
     getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce),
     uniqueAttachmentIds.length > 0
-      ? listOwnedAttachmentsByIds(db, uniqueAttachmentIds, existing.ownerUserId)
+      ? listOwnedAttachmentsByIds(db, uniqueAttachmentIds, existing.ownerUserId, {
+          excludeUploadScope: "remote_clone",
+          disallowOtherChannelId: input.channelId,
+        })
       : Promise.resolve([]),
   ]);
+  if (ownedRows.length < uniqueAttachmentIds.length) {
+    const validSet = new Set(ownedRows.map((row) => row.id));
+    workLog.warn("work_local_origin_attachments_dropped", {
+      channelId: input.channelId,
+      ownerUserId: existing.ownerUserId,
+      droppedIds: uniqueAttachmentIds.filter((id) => !validSet.has(id)),
+    });
+  }
   if (priorAssistant) {
     return {
       alreadyPersisted: true,
@@ -548,6 +571,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         id: assistantMessageId,
         authorId: existing.ownerUserId,
         authorKind: "bot",
+        attachmentUploadScope: "work_thread",
         channelId: input.channelId,
         content: sanitized.finalText,
         type: "default",

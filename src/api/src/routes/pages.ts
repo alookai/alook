@@ -252,6 +252,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, createPageBodySchema, "Invalid Page archive")
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
+    const requiredUploadScope = agent.kind === "work_thread_machine" ? "work_thread" : "bot"
     const register = body.type === "slides"
       ? registerSlidesAttachment
       : body.type === "docs"
@@ -263,7 +264,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       agent.ownerUserId,
       agent.userId,
       body.archiveAttachmentId,
-      ...(body.title !== undefined ? [body.title] as const : [] as const),
+      body.title,
+      { requiredUploadScope },
     )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
@@ -296,6 +298,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, updatePageBodySchema, "Invalid Page archive", PRIVATE_NO_STORE_HEADERS)
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
+    const requiredUploadScope = agent.kind === "work_thread_machine" ? "work_thread" : "bot"
     const result = await updatePageArchive(
       db,
       c.env,
@@ -304,12 +307,19 @@ export const pagesRoutes = new Hono<AppEnv>()
       c.req.param("id"),
       body.archiveAttachmentId,
       body.title,
+      { requiredUploadScope },
     )
     if (result.ok) {
       await emitPageReceipt(c, db, agent, `Updated Page "${result.page.title}"`)
     }
     return Response.json(
-      result.ok ? result.page : { error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) },
+      result.ok
+        ? result.page
+        : {
+            error: result.error,
+            ...("code" in result && result.code ? { code: result.code } : {}),
+            ...("hint" in result && result.hint ? { hint: result.hint } : {}),
+          },
       { status: result.ok ? 200 : result.status, headers: PRIVATE_NO_STORE_HEADERS },
     )
   })

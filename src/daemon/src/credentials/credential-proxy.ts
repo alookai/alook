@@ -432,6 +432,7 @@ export async function startCredentialProxy(
           selfMachineId,
           machineService,
           selfUploads,
+          piiProxy,
           localExternalSend,
           extFiltered,
           piiTriggeredFilters,

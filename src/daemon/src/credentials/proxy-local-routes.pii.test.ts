@@ -1,0 +1,275 @@
+import * as http from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CredentialBroker, startCredentialProxy, type LocalExternalSendAttachment } from "./credential-proxy.js";
+import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import { PiiError } from "../pii/evaluator.js";
+import type { PiiProxy } from "../pii/proxy.js";
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+async function startAttachmentUpstream(
+  files: Record<
+    string,
+    {
+      body: Buffer;
+      filename: string;
+      contentType: string;
+      uploadScope?: "bot" | "human" | "remote_clone" | "work_thread";
+      uploaderId?: string;
+      sourceChannelType?: "dm" | "text" | "group_dm" | "work_thread";
+    }
+  >,
+): Promise<{ url: string; requestedUrls: string[] }> {
+  const requestedUrls: string[] = [];
+  const server = http.createServer((req, res) => {
+    const rawUrl = req.url ?? "";
+    requestedUrls.push(rawUrl);
+    const parsed = new URL(rawUrl, "http://127.0.0.1");
+    const match = /^\/api\/community\/channels\/resolve\/attachments\/([^/]+)$/.exec(parsed.pathname);
+    const id = match ? decodeURIComponent(match[1]!) : "";
+    const entry = id ? files[id] : undefined;
+    if (!entry) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+      return;
+    }
+    const purpose = parsed.searchParams.get("purpose");
+    const authMatch = /^Bearer crk_(.+)$/.exec(String(req.headers.authorization ?? ""));
+    const callerBot = authMatch?.[1] ?? "";
+    const scope = entry.uploadScope ?? "bot";
+    const owner = entry.uploaderId ?? callerBot;
+    const isOwnBotUpload = scope === "bot" && owner === callerBot;
+    const isReadableNonDm = entry.sourceChannelType !== undefined && entry.sourceChannelType !== "dm";
+    if (purpose === "external_send" && (scope === "remote_clone" || (!isOwnBotUpload && !isReadableNonDm))) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: `Attachment cannot be forwarded outward: ${id}`,
+          code: "ATTACHMENT_FORWARD_FORBIDDEN",
+          hint: "1:1 DM attachments cannot be forwarded outward by reference; download and re-upload through the local PII filter if intended.",
+        }),
+      );
+      return;
+    }
+    res.writeHead(200, {
+      "content-type": entry.contentType,
+      "x-alook-filename": encodeURIComponent(entry.filename),
+      "content-length": String(entry.body.byteLength),
+    });
+    res.end(entry.body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as { port: number }).port;
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${port}`, requestedUrls };
+}
+
+function makePiiProxy(secret: string, throwRuntimeError?: boolean): PiiProxy {
+  const check = (value: string) => {
+    if (throwRuntimeError) {
+      throw new PiiError("PII_PLUGIN_FAILED", "p_broken", { message: "broken filter" });
+    }
+    return value.includes(secret) ? [{ id: "f_secret", name: "OwnerSecret" }] : [];
+  };
+  return {
+    filterWithResult: async (_botId, text) => ({ text, triggeredFilters: check(text) }),
+    filterBatchWithResult: async (_botId, texts) => {
+      for (const text of texts) {
+        const hit = check(text);
+        if (hit.length > 0) return { texts: [...texts], triggeredFilters: hit };
+      }
+      return { texts: [...texts], triggeredFilters: [] };
+    },
+    local: async () => ({ revision: 0, plugins: [] }),
+  };
+}
+
+describe("localExternalSend upstream-fetch PII attachment scanning", () => {
+  it("scans fetched attachment bytes and filename on selfUploads miss and blocks PII_BLOCKED before localExternalSend", async () => {
+    const upstream = await startAttachmentUpstream({
+      att_secret_body: {
+        body: Buffer.from("Owner private key: SECRET_TOKEN_42"),
+        filename: "notes.txt",
+        contentType: "text/plain",
+      },
+      att_secret_name: {
+        body: Buffer.from("harmless body"),
+        filename: "SECRET_TOKEN_42-report.txt",
+        contentType: "text/plain",
+      },
+      att_clean: {
+        body: Buffer.from("public summary"),
+        filename: "summary.txt",
+        contentType: "text/plain",
+      },
+    });
+
+    const delivered: Array<{ externalRef: string; text: string; attachments?: LocalExternalSendAttachment[] }> = [];
+    const localExternalSend = vi.fn(async (input: {
+      agentId: string;
+      externalRef: string;
+      text: string;
+      attachments?: LocalExternalSendAttachment[];
+    }) => {
+      delivered.push({ externalRef: input.externalRef, text: input.text, attachments: input.attachments });
+      return {
+        ok: true as const,
+        response: { state: "sent" as const, externalRef: input.externalRef, platform: "wechat", messageId: "wx_1" },
+      };
+    });
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii: makePiiProxy("SECRET_TOKEN_42"),
+      localServices: {
+        selfUploads: new LocalSelfUploadCache(),
+        im: { sendExternalReply: localExternalSend },
+      } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    const postExternal = (attachments: string[]) =>
+      fetch(`${proxy.url}/api/community/messages/external-send`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${reg.voucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ externalRef: "ext_wx_123", text: "forwarding file", attachments }),
+      });
+
+    // 1. Upstream attachment body contains PII -> 422 PII_BLOCKED, localExternalSend never invoked
+    const bodyBlocked = await postExternal(["att_secret_body"]);
+    expect(bodyBlocked.status).toBe(422);
+    await expect(bodyBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(localExternalSend).not.toHaveBeenCalled();
+
+    // 2. Upstream attachment filename contains PII -> 422 PII_BLOCKED, localExternalSend never invoked
+    const nameBlocked = await postExternal(["att_secret_name"]);
+    expect(nameBlocked.status).toBe(422);
+    await expect(nameBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(localExternalSend).not.toHaveBeenCalled();
+
+    // 3. Clean upstream attachment passes PII scan and reaches localExternalSend
+    const cleanRes = await postExternal(["att_clean"]);
+    expect(cleanRes.status).toBe(200);
+    expect(localExternalSend).toHaveBeenCalledTimes(1);
+    expect(delivered[0]?.attachments).toHaveLength(1);
+    expect(delivered[0]?.attachments?.[0]?.filename).toBe("summary.txt");
+    expect(Buffer.from(delivered[0]!.attachments![0]!.bytes).toString("utf8")).toBe("public summary");
+  });
+
+  it("fails closed with 422 when the PII scanner throws a runtime error on an upstream-fetched attachment", async () => {
+    const upstream = await startAttachmentUpstream({
+      att_any: {
+        body: Buffer.from("normal content"),
+        filename: "doc.txt",
+        contentType: "text/plain",
+      },
+    });
+    const localExternalSend = vi.fn();
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii: makePiiProxy("UNUSED", true),
+      localServices: {
+        selfUploads: new LocalSelfUploadCache(),
+        im: { sendExternalReply: localExternalSend },
+      } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    const res = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${reg.voucher}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ externalRef: "ext_wx_999", text: "", attachments: ["att_any"] }),
+    });
+    expect(res.status).toBe(422);
+    await expect(res.json()).resolves.toMatchObject({ code: "PII_PLUGIN_FAILED" });
+    expect(localExternalSend).not.toHaveBeenCalled();
+  });
+
+  it("sends ?purpose=external_send and rejects 1:1 DM and remote_clone attachments on WeChat localExternalSend even with ZERO PII filters while allowing server-channel and bot uploads", async () => {
+    const upstream = await startAttachmentUpstream({
+      att_owner_dm_image: {
+        body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        filename: "private-id-card.png",
+        contentType: "image/png",
+        uploadScope: "human",
+        uploaderId: "owner_1",
+        sourceChannelType: "dm",
+      },
+      att_remote_clone: {
+        body: Buffer.from("remote clone artifact"),
+        filename: "remote.txt",
+        contentType: "text/plain",
+        uploadScope: "remote_clone",
+        uploaderId: "bot_1",
+      },
+      att_server_channel_human: {
+        body: Buffer.from("server channel spec"),
+        filename: "spec.txt",
+        contentType: "text/plain",
+        uploadScope: "human",
+        uploaderId: "owner_1",
+        sourceChannelType: "text",
+      },
+      att_own_bot: {
+        body: Buffer.from("bot own report"),
+        filename: "report.txt",
+        contentType: "text/plain",
+        uploadScope: "bot",
+        uploaderId: "bot_1",
+      },
+    });
+    const localExternalSend = vi.fn(async (input: { externalRef: string }) => ({
+      ok: true as const,
+      response: { state: "sent" as const, externalRef: input.externalRef, platform: "wechat", messageId: "wx_ok" },
+    }));
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    // Explicitly NO pii proxy configured (zero PII filters).
+    const proxy = await startCredentialProxy(broker, {
+      localServices: {
+        selfUploads: new LocalSelfUploadCache(),
+        im: { sendExternalReply: localExternalSend },
+      } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    const postWx = (attachments: string[]) =>
+      fetch(`${proxy.url}/api/community/messages/external-send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ externalRef: "ext_wx_no_pii", text: "see file", attachments }),
+      });
+
+    for (const badId of ["att_owner_dm_image", "att_remote_clone"]) {
+      const denied = await postWx([badId]);
+      expect(denied.status, badId).toBe(403);
+      await expect(denied.json()).resolves.toMatchObject({
+        code: "ATTACHMENT_FORWARD_FORBIDDEN",
+        hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+      });
+    }
+    expect(localExternalSend).not.toHaveBeenCalled();
+    expect(upstream.requestedUrls).toEqual([
+      "/api/community/channels/resolve/attachments/att_owner_dm_image?purpose=external_send",
+      "/api/community/channels/resolve/attachments/att_remote_clone?purpose=external_send",
+    ]);
+
+    expect((await postWx(["att_server_channel_human"])).status).toBe(200);
+    expect((await postWx(["att_own_bot"])).status).toBe(200);
+    expect(localExternalSend).toHaveBeenCalledTimes(2);
+  });
+});

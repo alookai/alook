@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   r2Get: vi.fn(),
   r2Head: vi.fn(),
   getReadableAttachmentById: vi.fn(),
+  getBotAttachableAttachmentById: vi.fn(),
   getSessionWithUserByToken: vi.fn(),
   findActiveAgentRunnerKeyByBearer: vi.fn(),
   findActiveCredentialByBearer: vi.fn(),
@@ -25,7 +26,10 @@ vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
     session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
-    communityAttachment: { getReadableAttachmentById: m.getReadableAttachmentById },
+    communityAttachment: {
+      getReadableAttachmentById: m.getReadableAttachmentById,
+      getBotAttachableAttachmentById: m.getBotAttachableAttachmentById,
+    },
     communityMachine: {
       findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
       findActiveCredentialByBearer: m.findActiveCredentialByBearer,
@@ -360,5 +364,77 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(sanitizedThumb.status).toBe(200)
     expect(sanitizedThumb.headers.get("Content-Type")).toBe("image/jpeg")
     expect(sanitizedThumb.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
+  })
+
+  it("enforces 1:1 DM non-forwarding and remote_clone isolation when ?purpose=external_send is requested while allowing server-channel and bot uploads", async () => {
+    const botBytes = new TextEncoder().encode("safe bot report")
+    m.getBotAttachableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_bot_own",
+        uploaderId: "bot_1",
+        filename: "report.txt",
+        contentType: "text/plain",
+        size: botBytes.byteLength,
+        uploadScope: "bot",
+      }),
+    )
+    m.r2Get.mockResolvedValueOnce(r2Object({}, botBytes))
+
+    const okRes = await reqAttachment("resolve/attachments/att_bot_own?purpose=external_send", {
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(okRes.status).toBe(200)
+    expect(await okRes.text()).toBe("safe bot report")
+    expect(m.getBotAttachableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_bot_own", "bot_1", {
+      ownUploadScope: "bot",
+    })
+    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
+
+    // Readable server-channel human attachment (returned by getBotAttachableAttachmentById) succeeds
+    m.getBotAttachableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_server_human",
+        uploaderId: "owner_1",
+        filename: "channel.txt",
+        contentType: "text/plain",
+        size: botBytes.byteLength,
+        uploadScope: "human",
+      }),
+    )
+    m.r2Get.mockResolvedValueOnce(r2Object({}, botBytes))
+    const srvRes = await reqAttachment("resolve/attachments/att_server_human?purpose=external_send", {
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(srvRes.status).toBe(200)
+
+    // 1:1 DM attachment (getBotAttachableAttachmentById returns null) -> 403 ATTACHMENT_FORWARD_FORBIDDEN + DM hint
+    m.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
+    const deniedDm = await reqAttachment("resolve/attachments/att_owner_dm?purpose=external_send", {
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(deniedDm.status).toBe(403)
+    await expect(deniedDm.json()).resolves.toMatchObject({
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+    })
+
+    // remote_clone scope -> 403 ATTACHMENT_FORWARD_FORBIDDEN
+    m.getBotAttachableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ id: "att_remote_clone", uploaderId: "bot_1", uploadScope: "remote_clone" }),
+    )
+    const deniedRemote = await reqAttachment("resolve/attachments/att_remote_clone?purpose=external_send", {
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(deniedRemote.status).toBe(403)
+    await expect(deniedRemote.json()).resolves.toMatchObject({
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+    })
+
+    // Non-bot caller cannot invoke ?purpose=external_send
+    const humanRes = await humanGet("resolve/attachments/att_bot_own?purpose=external_send")
+    expect(humanRes.status).toBe(403)
+    await expect(humanRes.json()).resolves.toMatchObject({ code: "BOT_ACTOR_REQUIRED" })
+    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
+    expect(m.r2Get).toHaveBeenCalledTimes(2)
   })
 })

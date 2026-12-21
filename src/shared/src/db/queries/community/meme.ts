@@ -103,6 +103,7 @@ export async function createUserMemeWithAttachment(
     ...row,
     id: attachmentId,
     uploaderId: input.ownerUserId,
+    uploadScope: "human",
     createdAt: input.attachmentCreatedAt ?? new Date(createdAt).toISOString(),
   }).returning({ id: communityAttachment.id });
 

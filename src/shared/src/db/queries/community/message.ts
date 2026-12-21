@@ -79,6 +79,7 @@ export type CreateMessageData = {
   clientNonce?: string;
   extraStatements?: unknown[];
   attachmentIds?: string[];
+  attachmentUploadScope?: "bot" | "work_thread";
   mentions?: { userId: string; kind: string }[];
   participants?: { userId: string; source: string }[];
   forumThread?: {
@@ -147,11 +148,21 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
     throw new Error("too many message attachments");
   }
+  const requiredUploadScope =
+    data.attachmentUploadScope ?? (data.authorKind === "bot" ? "bot" : undefined);
   const eligibleAttachments = (ids: string[]) => db.select({ value: count() })
     .from(communityAttachment)
     .where(and(
       inArray(communityAttachment.id, ids),
-      attachmentReadableSql(db, data.authorId),
+      requiredUploadScope
+        ? attachmentReadableSql(db, data.authorId, {
+            excludeDmExceptChannelId: data.channelId,
+            ownUploadScope: requiredUploadScope,
+          })
+        : and(
+            attachmentReadableSql(db, data.authorId),
+            ne(communityAttachment.uploadScope, "remote_clone"),
+          )!,
     ));
   const attachmentChecks = [attachmentIds]
     .filter((ids) => ids.length > 0)

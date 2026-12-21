@@ -15,7 +15,10 @@ import { queries, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireDaemonAuth } from "../../middleware/auth"
-import { uploadAndPersistAttachment } from "../../services/attachment-upload"
+import {
+  authorizeRemoteCloneAttachmentAccess,
+  uploadAndPersistAttachment,
+} from "../../services/attachment-upload"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { getPrimaryDb } from "../../services/db"
 import { withR2Retry } from "../../services/r2-retry"
@@ -52,44 +55,13 @@ async function resolveRemoteCloneAttachmentBot(c: Context<AppEnv>, db: Database)
       response: jsonError(c, 400, "missing X-Alook-Remote-Bot-Id header", "INVALID_BOT_ID"),
     }
   }
-  const bot = await queries.communityBot.getBotOwnedBy(db, botId, daemon.userId)
-  if (!bot) {
-    return { ok: false as const, response: jsonError(c, 404, "bot not found", "BOT_NOT_FOUND") }
-  }
-  if (!bot.isActive) {
-    return { ok: false as const, response: jsonError(c, 403, "forbidden: bot is inactive", "BOT_INACTIVE") }
-  }
-  if (!bot.allowRemoteMachines) {
-    return {
-      ok: false as const,
-      response: jsonError(c, 403, "remote machine access is disabled for this bot", "REMOTE_MACHINES_DISABLED"),
-    }
-  }
-  if (!bot.machineId) {
-    return {
-      ok: false as const,
-      response: jsonError(c, 403, "forbidden: bot is not bound to a host machine", "BOT_UNBOUND"),
-    }
-  }
-  if (bot.machineId === daemon.machineId) {
-    return {
-      ok: false as const,
-      response: jsonError(
-        c,
-        400,
-        "cannot use remote clone attachment endpoint on bot's own machine",
-        "SELF_MACHINE_FORBIDDEN",
-      ),
-    }
-  }
-  const [botMachine, daemonMachine] = await Promise.all([
-    queries.communityMachine.getMachineByIdForUser(db, daemon.userId, bot.machineId),
-    queries.communityMachine.getMachineByIdForUser(db, daemon.userId, daemon.machineId),
-  ])
-  if (isSamePhysicalHost(botMachine, daemonMachine)) {
-    return { ok: false as const, response: c.json(sameHostForbiddenBody(), 400) }
-  }
-  return { ok: true as const, bot, daemon }
+  const authz = await authorizeRemoteCloneAttachmentAccess(db, {
+    ownerUserId: daemon.userId,
+    botId,
+    remoteMachineId: daemon.machineId,
+    selfMachineMessage: "cannot use remote clone attachment endpoint on bot's own machine",
+  })
+  return authz.ok ? { ok: true as const, bot: authz.bot, daemon } : authz
 }
 
 export const machineRemoteClonesRoutes = new Hono<AppEnv>()
@@ -111,6 +83,7 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       c.env.COMMUNITY_MEDIA,
       resolved.bot.id,
       "application/octet-stream",
+      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
     )
   })
   .get("/self/local-clones/attachments/:attachmentId", requireDaemonAuth(), async (c) => {
@@ -121,9 +94,24 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
     if (!REMOTE_CLONE_ATTACHMENT_ID_RE.test(attachmentId)) {
       return jsonError(c, 400, "invalid attachment id", "INVALID_ATTACHMENT_ID")
     }
-    const row = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, resolved.bot.id)
-    if (!row) {
-      return jsonError(c, 404, "attachment not found", "ATTACHMENT_NOT_FOUND")
+    const row = await queries.communityAttachment.getOwnedAttachmentById(
+      db,
+      attachmentId,
+      resolved.bot.id,
+      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
+    )
+    if (
+      !row
+      || row.uploadScope !== "remote_clone"
+      || row.remoteMachineId !== resolved.daemon.machineId
+    ) {
+      return jsonError(
+        c,
+        404,
+        "attachment not found",
+        "ATTACHMENT_NOT_FOUND",
+        "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
+      )
     }
     const obj = await withR2Retry(
       () => c.env.COMMUNITY_MEDIA.get(row.r2Key),

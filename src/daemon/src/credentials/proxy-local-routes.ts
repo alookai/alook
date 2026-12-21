@@ -3,8 +3,10 @@ import type * as https from "https";
 import type { URL } from "url";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
+import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import {
   handleLocalPii,
+  writePiiError,
   type filterPiiExternalSendRequest,
   type PiiProxy,
 } from "../pii/proxy.js";
@@ -207,6 +209,7 @@ export interface LocalFirstRouteContext {
   selfMachineId: string | undefined;
   machineService: DaemonLocalServices["machine"] | undefined;
   selfUploads: DaemonLocalServices["selfUploads"] | undefined;
+  piiProxy?: PiiProxy;
   localExternalSend: LocalExternalSendHandler | undefined;
   extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
@@ -235,6 +238,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     selfMachineId,
     machineService,
     selfUploads,
+    piiProxy,
     localExternalSend,
     extFiltered,
     piiTriggeredFilters,
@@ -268,6 +272,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       try {
         const resolvedAttachments: LocalExternalSendAttachment[] = [];
         const fetchTimeout = upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
+        const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
         for (const attachmentId of extFiltered.attachments) {
           const cached = selfUploads?.get(reg.agentId, attachmentId) ?? null;
           if (cached) {
@@ -282,10 +287,23 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
             reg,
             attachmentId,
             fetchTimeout,
+            { purpose: "external_send" },
           );
           if (!fetched.ok) {
-            writeJson(res, fetched.status, { error: fetched.error });
+            writeJson(res, fetched.status, {
+              error: fetched.error,
+              ...(fetched.code ? { code: fetched.code } : {}),
+              ...(fetched.hint ? { hint: fetched.hint } : {}),
+            });
             return true;
+          }
+          if (piiProxy) {
+            try {
+              await scanAttachmentForPii(piiProxy, piiSubjectId, fetched.attachment);
+            } catch (piiError) {
+              writePiiError(res, piiError);
+              return true;
+            }
           }
           resolvedAttachments.push(fetched.attachment);
         }

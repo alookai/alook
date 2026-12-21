@@ -38,6 +38,7 @@ const q = vi.hoisted(() => ({
   communityMachine: {
     findActiveAgentRunnerKeyByBearer: vi.fn(),
     findActiveCredentialByBearer: vi.fn(),
+    getMachineByIdForUser: vi.fn(),
   },
   communityWorkThread: {
     getWorkThreadByChannelId: vi.fn(),
@@ -47,6 +48,7 @@ const q = vi.hoisted(() => ({
   },
   communityBot: {
     getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
   },
   communityMember: {
     getMember: vi.fn(),
@@ -345,7 +347,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(q.communityAttachment.createAttachment).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ uploaderId: "human_1", filename: "demo.html" }),
+      expect.objectContaining({ uploaderId: "human_1", filename: "demo.html", uploadScope: "work_thread" }),
     )
 
     q.communityChannel.getChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "other_user", serverId: null })
@@ -507,5 +509,88 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       },
     )
     expect(r2Delete).not.toHaveBeenCalled()
+  })
+
+  it("tags bot uploads with uploadScope='bot' or 'remote_clone' + remoteMachineId when ?remoteMachineId is authorized", async () => {
+    const env = makeEnv()
+    q.communityAttachment.createAttachment.mockImplementation(async (_db: unknown, data: Record<string, unknown>) => ({
+      id: "att_bot_1",
+      ...data,
+      createdAt: "2026-12-22T00:00:00.000Z",
+    }))
+
+    // Standard bot upload -> uploadScope: 'bot'
+    const stdRes = await req.bot("POST", "/api/community/channels/resolve/attachments", {
+      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
+      env,
+    })
+    expect(stdRes.status).toBe(200)
+    expect(q.communityAttachment.createAttachment).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ uploaderId: "bot_1", uploadScope: "bot" }),
+    )
+
+    // Remote-machine-scoped bot upload -> uploadScope: 'remote_clone', remoteMachineId: 'cm_B'
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot_1",
+      isActive: true,
+      allowRemoteMachines: true,
+      machineId: "m_1",
+    })
+    q.communityMachine.getMachineByIdForUser.mockImplementation(
+      async (_db: unknown, _owner: string, id: string) =>
+        id === "cm_B"
+          ? { id: "cm_B", metadata: JSON.stringify({ hostFingerprint: "b".repeat(64) }) }
+          : id === "m_1"
+            ? { id: "m_1", metadata: JSON.stringify({ hostFingerprint: "a".repeat(64) }) }
+            : id === "cm_same"
+              ? { id: "cm_same", metadata: JSON.stringify({ hostFingerprint: "a".repeat(64) }) }
+              : null,
+    )
+    const remoteRes = await req.bot("POST", "/api/community/channels/resolve/attachments?remoteMachineId=cm_B", {
+      rawBody: makeFileForm("spec", "spec.txt", "text/plain"),
+      env,
+    })
+    expect(remoteRes.status).toBe(200)
+    expect(q.communityAttachment.createAttachment).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        uploaderId: "bot_1",
+        uploadScope: "remote_clone",
+        remoteMachineId: "cm_B",
+      }),
+    )
+
+    // Rejects combining target + remoteMachineId, self-machine, same-host, and disabled allowRemoteMachines
+    expect(
+      (await req.bot("POST", "/api/community/channels/resolve/attachments?target=/s/g&remoteMachineId=cm_B", {
+        rawBody: makeFileForm("x", "x.txt", "text/plain"),
+        env,
+      })).status,
+    ).toBe(400)
+    expect(
+      (await req.bot("POST", "/api/community/channels/resolve/attachments?remoteMachineId=m_1", {
+        rawBody: makeFileForm("x", "x.txt", "text/plain"),
+        env,
+      })).status,
+    ).toBe(400)
+    expect(
+      (await req.bot("POST", "/api/community/channels/resolve/attachments?remoteMachineId=cm_same", {
+        rawBody: makeFileForm("x", "x.txt", "text/plain"),
+        env,
+      })).status,
+    ).toBe(400)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
+      id: "bot_1",
+      isActive: true,
+      allowRemoteMachines: false,
+      machineId: "m_1",
+    })
+    expect(
+      (await req.bot("POST", "/api/community/channels/resolve/attachments?remoteMachineId=cm_B", {
+        rawBody: makeFileForm("x", "x.txt", "text/plain"),
+        env,
+      })).status,
+    ).toBe(403)
   })
 })

@@ -528,7 +528,11 @@ describe("Step 1.4: LocalSelfUploadCache + ext_wx_* zero-download + ACL isolatio
         );
         return;
       }
-      if (req.method === "GET" && req.url === "/api/community/channels/resolve/attachments/att_self_1") {
+      if (
+        req.method === "GET"
+        && (req.url === "/api/community/channels/resolve/attachments/att_self_1"
+          || req.url === "/api/community/channels/resolve/attachments/att_self_1?purpose=external_send")
+      ) {
         res.writeHead(200, {
           "content-type": "image/png",
           "x-alook-filename": encodeURIComponent("from-r2.png"),

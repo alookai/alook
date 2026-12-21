@@ -787,6 +787,32 @@ export interface AttachmentPiiFilterResult {
   triggeredFilters: { id: string; name: string }[];
 }
 
+export async function scanAttachmentForPii(
+  pii: PiiProxy,
+  botId: string,
+  attachment: {
+    bytes: Uint8Array;
+    filename?: string | null;
+    contentType?: string | null;
+  },
+  options?: Pick<AttachmentPiiFilterOptions, "scanTimeoutMs">,
+): Promise<void> {
+  if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
+  const deadlineMs = Date.now() + (options?.scanTimeoutMs ?? PII_ATTACHMENT_SCAN_TIMEOUT_MS);
+  const filename = attachment.filename?.trim();
+  if (filename) {
+    await scanTextForPii(pii, botId, filename, deadlineMs);
+  }
+  await scanBytesForPii(
+    pii,
+    botId,
+    attachment.bytes,
+    deadlineMs,
+    attachment.filename,
+    attachment.contentType,
+  );
+}
+
 export async function filterPiiAttachmentUploadRequest(
   request: IncomingMessage,
   botId: string,

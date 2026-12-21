@@ -1,5 +1,5 @@
-import { and, asc, eq, exists, getTableColumns, inArray, isNull, notExists, or, sql } from "drizzle-orm";
-import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../community-schema";
+import { and, asc, eq, exists, getTableColumns, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment, type AttachmentUploadScope } from "../../community-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -23,6 +23,10 @@ export function buildInsertAttachmentStatement(
     height: sql<number | null>`${data.height ?? null}`.as("height"),
     piiFilters: sql<string | null>`${data.piiFilters ?? null}`.as("pii_filters"),
     displayMode: sql<string | null>`${data.displayMode ?? null}`.as("display_mode"),
+    uploadScope: data.uploadScope
+      ? sql<AttachmentUploadScope>`${data.uploadScope}`.as("upload_scope")
+      : sql<AttachmentUploadScope>`CASE WHEN ${user.isBot} = 1 THEN 'bot' ELSE 'human' END`.as("upload_scope"),
+    remoteMachineId: sql<string | null>`${data.remoteMachineId ?? null}`.as("remote_machine_id"),
     createdAt: sql<string>`${data.createdAt ?? new Date().toISOString()}`.as("created_at"),
   }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt))));
 }
@@ -36,6 +40,8 @@ export async function createAttachment(db: Database, data: typeof communityAttac
 export interface ReadableAttachmentOptions {
   requireHuman?: boolean
   channelId?: string
+  excludeDmExceptChannelId?: string | null
+  ownUploadScope?: "bot" | "work_thread"
 }
 
 export function attachmentReadableSql(
@@ -44,12 +50,19 @@ export function attachmentReadableSql(
   options?: ReadableAttachmentOptions,
 ) {
   const channelId = options?.channelId;
+  const dmScopeFilter =
+    options?.excludeDmExceptChannelId === undefined
+      ? []
+      : options.excludeDmExceptChannelId === null
+        ? [ne(communityChannel.type, "dm")]
+        : [or(ne(communityChannel.type, "dm"), eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
   const readableMessage = db.select({ id: communityMessage.id }).from(communityMessageAttachment)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .where(and(
       eq(communityMessageAttachment.attachmentId, communityAttachment.id),
       ...(channelId ? [eq(communityMessage.channelId, channelId)] : []),
+      ...dmScopeFilter,
       messageChannelReadableSql(db, userId, { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId }),
     ));
   const activeActor = db.select({ id: user.id }).from(user)
@@ -58,16 +71,26 @@ export function attachmentReadableSql(
       isNull(user.deletedAt),
       ...(options?.requireHuman ? [eq(user.isBot, false)] : []),
     ));
+  const ownScopeFilter = options?.ownUploadScope
+    ? [eq(communityAttachment.uploadScope, options.ownUploadScope)]
+    : [];
   const uploaderReadable = channelId
     ? and(
         eq(communityAttachment.uploaderId, userId),
+        ...ownScopeFilter,
         notExists(
           db.select({ id: communityMessageAttachment.messageId }).from(communityMessageAttachment)
             .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
         ),
       )!
-    : eq(communityAttachment.uploaderId, userId);
-  return and(exists(activeActor), or(uploaderReadable, exists(readableMessage)))!;
+    : ownScopeFilter.length > 0
+      ? and(eq(communityAttachment.uploaderId, userId), ...ownScopeFilter)!
+      : eq(communityAttachment.uploaderId, userId);
+  return and(
+    exists(activeActor),
+    ...(options?.excludeDmExceptChannelId !== undefined ? [ne(communityAttachment.uploadScope, "remote_clone")] : []),
+    or(uploaderReadable, exists(readableMessage)),
+  )!;
 }
 
 export async function getReadableAttachmentById(
@@ -81,10 +104,43 @@ export async function getReadableAttachmentById(
   return row ?? null;
 }
 
-export async function getOwnedAttachmentById(db: Database, id: string, uploaderId: string) {
+export interface OwnedAttachmentOptions {
+  uploadScope?: AttachmentUploadScope
+  remoteMachineId?: string
+}
+
+export interface BotAttachableAttachmentOptions {
+  ownUploadScope?: "bot" | "work_thread"
+  targetChannelId?: string
+}
+
+export function getBotAttachableAttachmentById(
+  db: Database,
+  id: string,
+  actorUserId: string,
+  options?: BotAttachableAttachmentOptions,
+) {
+  return getReadableAttachmentById(db, id, actorUserId, {
+    excludeDmExceptChannelId: options?.targetChannelId ?? null,
+    ownUploadScope: options?.ownUploadScope ?? "bot",
+  });
+}
+
+export async function getOwnedAttachmentById(
+  db: Database,
+  id: string,
+  uploaderId: string,
+  options?: OwnedAttachmentOptions,
+) {
   const active = db.select({ id: user.id }).from(user).where(and(eq(user.id, uploaderId), isNull(user.deletedAt)));
   const [row] = await db.select().from(communityAttachment)
-    .where(and(eq(communityAttachment.id, id), eq(communityAttachment.uploaderId, uploaderId), exists(active))).limit(1);
+    .where(and(
+      eq(communityAttachment.id, id),
+      eq(communityAttachment.uploaderId, uploaderId),
+      ...(options?.uploadScope ? [eq(communityAttachment.uploadScope, options.uploadScope)] : []),
+      ...(options?.remoteMachineId !== undefined ? [eq(communityAttachment.remoteMachineId, options.remoteMachineId)] : []),
+      exists(active),
+    )).limit(1);
   return row ?? null;
 }
 
@@ -92,6 +148,10 @@ export async function listOwnedAttachmentsByIds(
   db: Database,
   ids: readonly string[],
   uploaderId: string,
+  options?: Pick<OwnedAttachmentOptions, "uploadScope"> & {
+    excludeUploadScope?: AttachmentUploadScope
+    disallowOtherChannelId?: string
+  },
 ) {
   const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];
@@ -101,7 +161,29 @@ export async function listOwnedAttachmentsByIds(
     .select(getTableColumns(communityAttachment))
     .from(attIds)
     .crossJoin(communityAttachment)
-    .where(and(eq(communityAttachment.id, attIds.value), eq(communityAttachment.uploaderId, uploaderId), exists(active)));
+    .where(and(
+      eq(communityAttachment.id, attIds.value),
+      eq(communityAttachment.uploaderId, uploaderId),
+      ...(options?.uploadScope ? [eq(communityAttachment.uploadScope, options.uploadScope)] : []),
+      ...(options?.excludeUploadScope ? [ne(communityAttachment.uploadScope, options.excludeUploadScope)] : []),
+      ...(options?.disallowOtherChannelId
+        ? [
+            notExists(
+              db
+                .select({ id: communityMessageAttachment.messageId })
+                .from(communityMessageAttachment)
+                .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
+                .where(
+                  and(
+                    eq(communityMessageAttachment.attachmentId, communityAttachment.id),
+                    ne(communityMessage.channelId, options.disallowOtherChannelId),
+                  ),
+                ),
+            ),
+          ]
+        : []),
+      exists(active),
+    ));
   const byId = new Map(rows.map((row) => [row.id, row]));
   return uniqueIds.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => row !== undefined);
 }

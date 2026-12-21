@@ -489,7 +489,14 @@ export async function handleBotSend(
           latestSeq: freshLatestSeq,
         })
       }
-      return Response.json({ error: created.error }, { status: created.status })
+      return Response.json(
+        {
+          error: created.error,
+          ...(created.code ? { code: created.code } : {}),
+          ...(created.hint ? { hint: created.hint } : {}),
+        },
+        { status: created.status },
+      )
     }
     const forumAgentMsgOpts = buildAgentMessageOpts(
       created.deduped ? undefined : created.authorResourceProfile,
@@ -596,6 +603,7 @@ export async function handleBotSend(
       : {}),
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
+    ...(workThreadActor ? { attachmentUploadScope: "work_thread" as const } : {}),
     clientNonce: body.nonce,
     skipNoncePrecheck: true,
     ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
@@ -624,7 +632,14 @@ export async function handleBotSend(
         latestSeq: freshLatestSeq,
       })
     }
-    return Response.json({ error: result.error }, { status: result.status })
+    return Response.json(
+      {
+        error: result.error,
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.hint ? { hint: result.hint } : {}),
+      },
+      { status: result.status },
+    )
   }
 
   if (

@@ -43,6 +43,7 @@ const q = vi.hoisted(() => ({
   },
   communityAttachment: {
     getOwnedAttachmentById: vi.fn(),
+    getBotAttachableAttachmentById: vi.fn(),
   },
 }))
 
@@ -389,6 +390,34 @@ describe("pages & public-pages routes", () => {
       env,
     )
     expect(forbiddenShare.status).toBe(403)
+
+    // work_thread_machine POST /pages enforces 1:1 DM non-forwarding (getBotAttachableAttachmentById returns null)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
+    const wtHumanCreate = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_human_dm_doc", type: "docs" }),
+      },
+      env,
+    )
+    expect(wtHumanCreate.status).toBe(403)
+    await expect(wtHumanCreate.json()).resolves.toMatchObject({
+      code: "ATTACHMENT_FORWARD_FORBIDDEN",
+      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+    })
+    expect(q.communityAttachment.getBotAttachableAttachmentById).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "att_human_dm_doc",
+      "owner_1",
+      { ownUploadScope: "work_thread" },
+    )
   })
 
   it("supports slides read/write preserving theme.css, page-scoped asset upload/immutable read, and R2 cascade delete", async () => {
@@ -775,12 +804,13 @@ describe("pages & public-pages routes", () => {
       createdAt: "2026-08-24T00:00:00.000Z",
     }
     q.communityPage.getOwnedPage.mockResolvedValueOnce(htmlPage)
-    q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
       id: "att_v2",
       r2Key: "att/v2.zip",
       filename: "page.zip",
       contentType: "application/zip",
       size: 64,
+      uploadScope: "bot",
     })
     await env.COMMUNITY_MEDIA.put("att/v2.zip", new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
     q.communityPage.updateOwnedStaticPage.mockResolvedValueOnce({

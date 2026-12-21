@@ -234,6 +234,7 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
     "%s concurrent first sends both acknowledge the same complete attached message",
     async (kind) => {
       actorKind = kind
+      fixture.sqlite.prepare("UPDATE community_attachment SET upload_scope = ? WHERE id = 'a'").run(kind)
       const responses = await Promise.all([postMessage(), postMessage()])
       const bodies = (await Promise.all(
         responses.map((response) => response.json()),
