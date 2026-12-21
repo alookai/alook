@@ -730,6 +730,7 @@ describe("Desktop product analytics", () => {
     await captureProductAnalytics({ event: "invitation_link_visit", token: "secret-invite-token" })
     await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: "web_landing" })
     await captureProductAnalytics({ event: "sign_in_failed", method: "email", failureStage: "verify_code", error: { status: 400, code: "INVALID_OTP" }, entrySource: "web_direct" })
+    await vi.dynamicImportSettled()
     flushAnalyticsEvents()
 
     const firstBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
@@ -748,11 +749,11 @@ describe("Desktop product analytics", () => {
     mocks.consent = "denied"
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/" })
     await captureProductAnalytics({ event: "sign_in_failed", method: "email", failureStage: "send_code", error: new Error("boom"), entrySource: "web_direct" })
+    await vi.dynamicImportSettled()
     flushAnalyticsEvents()
 
     const secondBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-    expect(secondBatch.events).toHaveLength(1)
-    expect(secondBatch.events[0]).toMatchObject({ kind: "operation", name: "auth.sign_in", outcome: "error" })
+    expect(secondBatch.events.map((e) => [e.kind, e.name, e.outcome])).toEqual([["operation", "auth.sign_in", "error"]])
     resetAnalyticsFoundationForTests()
   })
 })
