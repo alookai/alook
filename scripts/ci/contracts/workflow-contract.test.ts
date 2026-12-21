@@ -2911,7 +2911,137 @@ describe("Release upgrade gate contract", () => {
       cacheKeys: null,
     })
 
-    expect(() => new vm.Script(probes.buildSeedLsScript())).not.toThrow()
-    expect(() => new vm.Script(probes.buildArmTrapFragmentScript())).not.toThrow()
+    const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
+    const seedReports: Array<Record<string, unknown>> = []
+    const lsStore = new Map<string, string>()
+    vm.runInNewContext(probes.buildSeedLsScript(), {
+      JSON,
+      localStorage: {
+        setItem: (k: string, v: string) => lsStore.set(k, v),
+        getItem: (k: string) => lsStore.get(k) ?? null,
+      },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        seedReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(seedReports).toEqual([{ event: "probe", probeId: "action:seed-ls", ls: serverMod.LS_VALUE }])
+
+    const armReports: Array<Record<string, unknown>> = []
+    const cachedPaths: string[] = []
+    let registeredSw = ""
+    let assignedUrl = ""
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit"), {
+      Error,
+      JSON,
+      Promise,
+      Response,
+      String,
+      setTimeout,
+      navigator: {
+        serviceWorker: {
+          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+          ready: Promise.resolve(),
+          register: async (scriptUrl: string) => { registeredSw = scriptUrl },
+        },
+      },
+      caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
+      location: { assign: (url: string) => { assignedUrl = url } },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        armReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(registeredSw).toBe("/trap-sw.js")
+    expect(cachedPaths).toEqual(["/c/me/bots"])
+    expect(assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
+    expect(armReports).toEqual([{ event: "probe", probeId: "arm-unit" }])
+
+    const dispatched: string[] = []
+    class FakeEvent {
+      constructor(readonly type: string) {}
+    }
+    const onlineCtx = {
+      Event: FakeEvent,
+      window: { dispatchEvent: (event: FakeEvent) => { dispatched.push(event.type); return true } },
+    }
+    vm.runInNewContext(probes.REFETCH_ONLINE_SCRIPT, onlineCtx)
+    expect(dispatched).toEqual(["online", "focus"])
+
+    const clickReports: Array<Record<string, unknown>> = []
+    let popoverOpen = false
+    let reloadClicks = 0
+    const reloadBtn = { textContent: " Reload ", click: () => { reloadClicks += 1 } }
+    const badgeEl = {
+      textContent: "Update ready",
+      getAttribute: (name: string) => (name === "aria-label" ? "App update available" : null),
+      click: () => { popoverOpen = true },
+    }
+    await vm.runInNewContext(probes.buildClickAppUpdateReloadScript(), {
+      Array,
+      Error,
+      JSON,
+      Promise,
+      String,
+      setTimeout,
+      location: { href: "http://127.0.0.1/c" },
+      document: {
+        querySelector: (selector: string) => {
+          if (selector === '[data-testid="daemon-update-badge"]') return badgeEl
+          if (selector === '[data-testid="community-server-rail-daemon-update-popover"]') {
+            return popoverOpen ? { querySelectorAll: () => [reloadBtn] } : null
+          }
+          return null
+        },
+      },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        clickReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(reloadClicks).toBe(1)
+    expect(clickReports).toEqual([{
+      event: "probe",
+      probeId: "action:click-app-update-reload",
+      badgeLabel: "App update available",
+      reloadText: "Reload",
+    }])
+
+    let trapSwSource = ""
+    const controller = serverMod.createReleaseServerController({}, { push: () => {} })
+    await controller.handleRequest(
+      { method: "GET", url: "/trap-sw.js" },
+      { writeHead: () => {}, end: (body: string) => { trapSwSource = body } },
+    )
+    expect(() => new vm.Script(trapSwSource)).not.toThrow()
+    const swListeners = new Map<string, (event: Record<string, unknown>) => void>()
+    let skipped = false
+    let claimed = false
+    const swSelf = {
+      addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) => { swListeners.set(type, fn) },
+      skipWaiting: async () => { skipped = true },
+      clients: { claim: async () => { claimed = true } },
+    }
+    vm.runInNewContext(trapSwSource, {
+      self: swSelf,
+      URL,
+      Response,
+      caches: { open: async () => ({ match: async () => null }) },
+    })
+    const waitPromises: Promise<unknown>[] = []
+    swListeners.get("install")?.({ waitUntil: (p: Promise<unknown>) => waitPromises.push(p) })
+    swListeners.get("activate")?.({ waitUntil: (p: Promise<unknown>) => waitPromises.push(p) })
+    await Promise.all(waitPromises)
+    expect(skipped).toBe(true)
+    expect(claimed).toBe(true)
+    let fetchedResponse: Promise<Response> | null = null
+    swListeners.get("fetch")?.({
+      request: { method: "GET", url: "http://127.0.0.1/c/me/bots" },
+      respondWith: (p: Promise<Response>) => { fetchedResponse = p },
+    })
+    expect(fetchedResponse).not.toBeNull()
+    const trappedRes = await fetchedResponse!
+    expect(trappedRes.status).toBe(200)
+    expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
   })
 })

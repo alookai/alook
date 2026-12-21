@@ -11,6 +11,8 @@ const BASE_HTML_PREVIEW_CSP_DIRECTIVES = [
   "media-src data: blob:",
   "object-src 'none'",
   "frame-src 'none'",
+  "worker-src 'none'",
+  "child-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
 ] as const

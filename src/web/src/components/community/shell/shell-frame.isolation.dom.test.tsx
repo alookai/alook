@@ -21,7 +21,6 @@ import { tid } from "@/lib/community/testids"
 import { CommunityRouteContext } from "./community-route-context"
 import { ShellFrame } from "./shell-frame"
 import { ShellFrameView } from "./shell-frame-view"
-import { ServerRail } from "./rail/server-rail"
 
 const counters = vi.hoisted(() => ({
   runningOwnedBotsCalls: 0,
@@ -142,6 +141,9 @@ vi.mock("./shell-overlays-bundle", async () => {
     ProfileCard: mod.ProfileCard,
   }
 })
+
+import { ServerRail } from "./rail/server-rail"
+
 beforeAll(async () => {
   await import("./shell-overlays-bundle")
 })

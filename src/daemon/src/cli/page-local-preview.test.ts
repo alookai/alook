@@ -294,7 +294,7 @@ describe("Headless preview SSRF & static server hardening (RedTeam #11)", () => 
         const okRes = await fetch(`http://127.0.0.1:${port}/`);
         expect(okRes.status).toBe(200);
         expect(okRes.headers.get("content-security-policy")).toBe(
-          "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'",
+          "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'",
         );
         expect(okRes.headers.get("x-content-type-options")).toBe("nosniff");
 
@@ -481,7 +481,7 @@ describe("captureLocalSlidesPreview", () => {
         const htmlRes = await fetch(`http://127.0.0.1:${port}/`);
         expect(htmlRes.status).toBe(200);
         expect(htmlRes.headers.get("content-security-policy")).toBe(
-          "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'none'; frame-src 'none'",
+          "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'none'; frame-src 'none'; worker-src 'none'; child-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'",
         );
         expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
         expect(await htmlRes.text()).toContain("Slide 1");

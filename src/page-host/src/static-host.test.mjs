@@ -1,7 +1,9 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import vm from "node:vm";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import { renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
 import { handleStaticPageHostRequest, resetStaticHostMemoForTests } from "./static-host.mjs";
 import { StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
@@ -944,5 +946,67 @@ describe("static HTML page host", () => {
     } finally {
       Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
     }
+  });
+
+  it("parses and executes all inline public-shell scripts cleanly in node:vm without ReferenceError", async () => {
+    const extractScripts = (html) => [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+    const makeEl = (hidden = false) => {
+      const listeners = new Map();
+      const classes = new Set();
+      return {
+        hidden, disabled: false, src: "", dataset: {}, style: {},
+        classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), has: (c) => classes.has(c) },
+        setAttribute: () => {}, removeAttribute: () => {},
+        addEventListener: (t, fn) => listeners.set(t, [...(listeners.get(t) ?? []), fn]),
+        emit: (t, e = {}) => { for (const fn of listeners.get(t) ?? []) fn(e); },
+      };
+    };
+
+    const unavailableRes = renderPublicShareUnavailableResponse(404);
+    expect(unavailableRes.status).toBe(404);
+    const unavailableScripts = extractScripts(await unavailableRes.text());
+    expect(unavailableScripts).toHaveLength(1);
+    expect(() => new vm.Script(unavailableScripts[0])).not.toThrow();
+
+    const token = "V".repeat(43);
+    const shellRes = renderPublicSharePageResponse({
+      token, title: "VM Check",
+      contentOrigin: "https://art-vmcheck12345.alook.page",
+      directUrl: "https://art-vmcheck12345.alook.page/_pub/v1/sig/index.html",
+    });
+    expect(shellRes.status).toBe(200);
+    const shellScripts = extractScripts(await shellRes.text());
+    expect(shellScripts).toHaveLength(2);
+
+    const els = {
+      "alook-badge-anchor": makeEl(), "alook-badge": makeEl(), "alook-badge-dismiss": makeEl(),
+      "alook-public-frame": makeEl(), "alook-public-loading": makeEl(),
+      "alook-public-error": makeEl(true), "alook-public-retry": makeEl(),
+    };
+    const fetchCalls = [];
+    const ctx = {
+      Math, String, Error, encodeURIComponent, performance: { now: () => 100 },
+      setTimeout: () => 1, clearTimeout: () => {},
+      document: { getElementById: (id) => els[id] ?? null },
+      fetch: async (url) => {
+        fetchCalls.push(url);
+        return { ok: true, status: 200, json: async () => ({ contentOrigin: "https://art-vmcheck12345.alook.page", directUrl: "https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html" }) };
+      },
+    };
+    vm.runInNewContext(shellScripts[0], ctx);
+    els["alook-badge"].emit("pointerenter", { pointerType: "mouse" });
+    expect(els["alook-badge"].dataset.dismissVisible).toBe("true");
+    els["alook-badge-dismiss"].emit("click", { stopPropagation: () => {} });
+    expect(els["alook-badge-anchor"].hidden).toBe(true);
+
+    vm.runInNewContext(shellScripts[1], ctx);
+    els["alook-public-frame"].emit("load");
+    expect(els["alook-public-frame"].dataset.visible).toBe("true");
+    expect(els["alook-public-loading"].classList.has("fade-out")).toBe(true);
+    els["alook-public-retry"].emit("click");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchCalls).toEqual([`/api/public/pages/${token}/viewer-token`]);
+    expect(els["alook-public-frame"].src).toBe("https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html");
+    expect(els["alook-public-retry"].disabled).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import vm from "node:vm"
 import {
   OPEN_ARTIFACT_SANDBOX,
   PUBLIC_PAGE_TESTIDS,
@@ -445,5 +446,122 @@ describe("GET /p/:token public share route", () => {
 
     expect(mocks.byToken).not.toHaveBeenCalled()
     expect(mocks.rate).not.toHaveBeenCalled()
+  })
+
+  it("parses and executes all inline scripts for public doc, slides, page, and unavailable shells in node:vm", async () => {
+    const extractScript = async (res: Response, expectedStatus: number) => {
+      expect(res.status).toBe(expectedStatus)
+      const scripts = [...(await res.text()).matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]!)
+      expect(scripts).toHaveLength(1)
+      return scripts[0]!
+    }
+    const makeEl = (extra: Record<string, unknown> = {}) => {
+      const listeners = new Map<string, Array<(e?: Record<string, unknown>) => void>>()
+      const el: Record<string, unknown> = {
+        hidden: false, disabled: false, src: "", textContent: "", clientWidth: 960, clientHeight: 540,
+        dataset: {} as Record<string, string>, style: {} as Record<string, string>,
+        classList: { add: () => {}, remove: () => {} }, setAttribute: () => {}, removeAttribute: () => {},
+        querySelectorAll: () => [],
+        addEventListener: (t: string, fn: (e?: Record<string, unknown>) => void) => listeners.set(t, [...(listeners.get(t) ?? []), fn]),
+        emit: (t: string, e: Record<string, unknown> = {}) => { for (const fn of listeners.get(t) ?? []) fn(e) },
+        ...extra,
+      }
+      return el
+    }
+    const makeVmEnv = (ids: Record<string, Record<string, unknown>> = {}, all: Record<string, unknown[]> = {}, extraCtx: Record<string, unknown> = {}) => {
+      const anchor = makeEl()
+      const dismiss = makeEl()
+      const docListeners = new Map<string, Array<(e?: Record<string, unknown>) => void>>()
+      const byId: Record<string, Record<string, unknown>> = { "alook-badge-anchor": anchor, "alook-badge": makeEl(), "alook-badge-dismiss": dismiss, ...ids }
+      return {
+        anchor,
+        dismiss,
+        emitDoc: (t: string, e: Record<string, unknown> = {}) => { for (const fn of docListeners.get(t) ?? []) fn(e) },
+        ctx: {
+          Math, Number, String, Error, encodeURIComponent, performance: { now: () => 100 },
+          setTimeout: (fn: () => void) => { fn(); return 1 }, clearTimeout: () => {},
+          document: {
+            getElementById: (id: string) => byId[id] ?? null,
+            querySelectorAll: (sel: string) => all[sel] ?? [],
+            addEventListener: (t: string, fn: (e?: Record<string, unknown>) => void) => docListeners.set(t, [...(docListeners.get(t) ?? []), fn]),
+          },
+          window: { addEventListener: () => {} },
+          ...extraCtx,
+        },
+      }
+    }
+    const r2Env = (md: string) => {
+      const rec = { etag: "vm_etag", httpEtag: '"vm_etag"', customMetadata: {}, text: async () => md }
+      return makeEnv({
+        ALOOK_PAGE_HOST: undefined,
+        COMMUNITY_MEDIA: {
+          head: vi.fn(async (k: string) => (k.endsWith("content.md") ? rec : null)),
+          get: vi.fn(async (k: string) => (k.endsWith("content.md") ? rec : null)),
+        } as unknown as R2Bucket,
+      })
+    }
+
+    const badgeScript = await extractScript(await app.request("https://alook.page/p/short", {}, makeEnv()), 404)
+    const badgeEnv = makeVmEnv()
+    vm.runInNewContext(badgeScript, badgeEnv.ctx)
+    ;(badgeEnv.dismiss.emit as (t: string, e?: Record<string, unknown>) => void)("click", { stopPropagation: () => {} })
+    expect(badgeEnv.anchor.hidden).toBe(true)
+
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc_vm", artifactId: "doc_vm", ownerUserId: "owner", publicShareToken: validToken, type: "docs", title: "VM Doc",
+    })
+    const docScript = await extractScript(await app.request(`https://alook.page/p/${validToken}`, {}, r2Env("# VM Doc\n\n```ts\nconst ok = 1\n```")), 200)
+    const copied: string[] = []
+    const docEnv = makeVmEnv({}, {}, { navigator: { clipboard: { writeText: async (t: string) => { copied.push(t) } } } })
+    vm.runInNewContext(docScript, docEnv.ctx)
+    const copyBtn = makeEl({
+      textContent: "Copy",
+      closest: (s: string) => (s === "[data-copy-code]" ? copyBtn : s === ".doc-code-block" ? { querySelector: () => ({ textContent: "const ok = 1" }) } : null),
+    })
+    docEnv.emitDoc("click", { target: copyBtn })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(copied).toEqual(["const ok = 1"])
+
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_slides_vm", artifactId: "sld_vm", ownerUserId: "owner", publicShareToken: validToken, type: "slides", title: "VM Slides",
+    })
+    const slidesScript = await extractScript(await app.request(`https://alook.page/p/${validToken}`, {}, r2Env("# Slide 1\n\n---\n\n## Slide 2")), 200)
+    const prevBtn = makeEl()
+    const nextBtn = makeEl()
+    const countEl = makeEl()
+    const slidesEnv = makeVmEnv(
+      { "s-stage": makeEl(), "s-wrap": makeEl(), "s-prev": prevBtn, "s-next": nextBtn, "s-count": countEl },
+      { ".slide": [makeEl({ dataset: { clicks: "0" } }), makeEl({ dataset: { clicks: "0" } })], ".dot": [makeEl(), makeEl()] },
+    )
+    vm.runInNewContext(slidesScript, slidesEnv.ctx)
+    expect(countEl.textContent).toBe("01 / 02")
+    expect(prevBtn.disabled).toBe(true)
+    ;(nextBtn.emit as (t: string) => void)("click")
+    expect(countEl.textContent).toBe("02 / 02")
+    slidesEnv.emitDoc("keydown", { key: "ArrowLeft", preventDefault: () => {} })
+    expect(countEl.textContent).toBe("01 / 02")
+
+    const pageScript = await extractScript(await app.request(`https://alook.page/p/${validToken}`, {}, makeEnv()), 200)
+    const frame = makeEl()
+    const retryBtn = makeEl()
+    const fetchCalls: string[] = []
+    const pageEnv = makeVmEnv(
+      { "alook-public-frame": frame, "alook-public-loading": makeEl(), "alook-public-error": makeEl({ hidden: true }), "alook-public-retry": retryBtn },
+      {},
+      {
+        setTimeout: () => 1,
+        fetch: async (url: string) => {
+          fetchCalls.push(url)
+          return { ok: true, status: 200, json: async () => ({ directUrl: "https://art-public123456.alook.page/_pub/v2/refreshed/index.html" }) }
+        },
+      },
+    )
+    vm.runInNewContext(pageScript, pageEnv.ctx)
+    ;(frame.emit as (t: string) => void)("load")
+    expect((frame.dataset as Record<string, string>).visible).toBe("true")
+    ;(retryBtn.emit as (t: string) => void)("click")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetchCalls).toEqual([`/api/public/pages/${validToken}/viewer-token`])
+    expect(frame.src).toBe("https://art-public123456.alook.page/_pub/v2/refreshed/index.html")
   })
 })

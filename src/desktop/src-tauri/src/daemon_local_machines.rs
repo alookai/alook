@@ -55,7 +55,7 @@ struct PidFileRecord {
 #[cfg(unix)]
 pub(crate) fn is_process_alive(pid: u32) -> bool {
     let Ok(raw_pid) = i32::try_from(pid) else { return false };
-    if raw_pid <= 0 {
+    if raw_pid <= 1 {
         return false;
     }
     extern "C" {
@@ -72,7 +72,7 @@ pub(crate) fn is_process_alive(pid: u32) -> bool {
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     const STILL_ACTIVE: u32 = 259;
-    if pid == 0 {
+    if pid <= 1 {
         return false;
     }
     match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
@@ -367,6 +367,35 @@ mod tests {
             ]
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_process_alive_rejects_pid_zero_and_one() {
+        assert!(!is_process_alive(0));
+        assert!(!is_process_alive(1));
+        assert!(!is_process_alive(u32::MAX));
+        assert!(!is_process_alive((i32::MAX as u32) + 1));
+        assert!(is_process_alive(std::process::id()));
+
+        let root = make_temp_dir("pid-guard");
+        write_cred(
+            &root,
+            "cm_pidguard1",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_guard","machineId":"cm_pidguard1","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.105"}"#,
+        );
+        let machine_dir = root.join("daemons/cm_pidguard1");
+        std::fs::create_dir_all(&machine_dir).unwrap();
+        for invalid_pid in [0u32, 1u32] {
+            std::fs::write(
+                machine_dir.join("daemon.pid"),
+                format!(r#"{{"pid":{invalid_pid},"machineId":"cm_pidguard1"}}"#),
+            )
+            .unwrap();
+            let machines = inspect_local_daemon_machines_in(&root, PROD_SERVER, PROD_WS, false);
+            assert_eq!(machines.len(), 1);
+            assert!(!machines[0].running, "pid {invalid_pid} must not be treated as running");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1,9 +1,40 @@
-import { sep } from "node:path"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { relative, resolve, sep } from "node:path"
 import ts from "typescript"
 
 export const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 
+export const DEFAULT_SCAN_SKIP_DIRS = new Set([
+  "node_modules", "dist", "bundled", ".next", ".open-next", ".turbo", ".wrangler",
+  ".render-deps", "storybook-static", "coverage", ".git", "gen", "target", "out",
+])
+
 export const toPosix = (p: string): string => p.split(sep).join("/")
+
+export function walkRepoFiles(
+  rootDir: string,
+  roots: readonly string[],
+  predicate: (relPath: string, fileName: string) => boolean,
+  skipDirs: ReadonlySet<string> = DEFAULT_SCAN_SKIP_DIRS,
+): Array<{ file: string; source: string }> {
+  const out: Array<{ file: string; source: string }> = []
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(resolve(dir, entry.name))
+        continue
+      }
+      if (!entry.isFile()) continue
+      const fullPath = resolve(dir, entry.name)
+      const rel = toPosix(relative(rootDir, fullPath))
+      if (!predicate(rel, entry.name)) continue
+      out.push({ file: rel, source: readFileSync(fullPath, "utf8") })
+    }
+  }
+  for (const root of roots) walk(resolve(rootDir, root))
+  return out.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+}
 
 export function scriptKindFor(filePath: string): ts.ScriptKind {
   if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
