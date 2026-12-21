@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
-import { flushAnalyticsEvents } from "@/lib/analytics-foundation"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
 import {
@@ -909,5 +909,97 @@ describe("OpenArtifactSheet", () => {
     flushAnalyticsEvents()
     const retryBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
     expect(retryBatch.events.filter((e) => e.target === "page_preview")).toHaveLength(1)
+  })
+
+  it("emits page.open ok on iframe load and timeout on 6s reveal fallback", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig-open/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig-open/index.html",
+      staticDirect: true,
+      contentOrigin: "https://art-launch.alook.page",
+      allowedOrigins: ["https://art-launch.alook.page"],
+      expiresAt: "2026-11-27T13:00:00Z",
+    })
+
+    const view = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+    fireEvent.load(frame)
+    flushAnalyticsEvents()
+    const okBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(okBatch.events.find((e) => e.name === "page.open")).toMatchObject({
+      kind: "operation", name: "page.open", surface: "page", outcome: "ok", errorCode: "",
+    })
+
+    const slowPage = { ...samplePage, id: "pg_slow_timeout" }
+    view.rerender(<OpenArtifactSheet page={slowPage} open onOpenChange={vi.fn()} />)
+    await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+    vi.useFakeTimers()
+    try {
+      view.rerender(<OpenArtifactSheet page={{ ...slowPage, id: "pg_slow_timeout_2" }} open onOpenChange={vi.fn()} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    flushAnalyticsEvents()
+    const batches = await Promise.all(sendBeacon.mock.calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })))
+    const timeoutEvt = batches.flatMap((b) => b.events).find((e) => e.name === "page.open" && e.outcome === "timeout")
+    expect(timeoutEvt).toMatchObject({
+      kind: "operation", name: "page.open", surface: "page", outcome: "timeout", errorCode: "frame_reveal_timeout",
+    })
+    resetAnalyticsFoundationForTests()
+  })
+
+  it("re-emits page.open across A -> B(unloaded) -> A and close/reopen, and emits error on token failure", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
+      const id = String(url).includes("pg_b") ? "b" : "a"
+      return {
+        embedUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
+        directUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
+        staticDirect: true,
+        contentOrigin: "https://art-launch.alook.page",
+        allowedOrigins: ["https://art-launch.alook.page"],
+        expiresAt: "2026-11-27T13:00:00Z",
+      }
+    })
+
+    const pageA = { ...samplePage, id: "pg_a" }
+    const pageB = { ...samplePage, id: "pg_b" }
+    const view = renderCommunity(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
+
+    view.rerender(<OpenArtifactSheet page={pageB} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/b/"))
+
+    view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/a/"))
+    fireEvent.load(screen.getByTestId(tid.openArtifactFrame))
+
+    view.rerender(<OpenArtifactSheet page={pageA} open={false} onOpenChange={vi.fn()} />)
+    view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
+    fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
+
+    apiSpy.mockRejectedValueOnce(new ApiError("Down", 503))
+    view.rerender(<OpenArtifactSheet page={{ ...samplePage, id: "pg_err" }} open onOpenChange={vi.fn()} />)
+    await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
+
+    flushAnalyticsEvents()
+    const batches = await Promise.all(sendBeacon.mock.calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })))
+    const openEvents = batches.flatMap((b) => b.events).filter((e) => e.name === "page.open")
+    expect(openEvents.map((e) => [e.outcome, e.errorCode])).toEqual([
+      ["ok", ""],
+      ["ok", ""],
+      ["ok", ""],
+      ["error", "token_load_failed"],
+    ])
+    resetAnalyticsFoundationForTests()
   })
 })

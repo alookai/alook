@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react"
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react"
 import type { Msg } from "@/lib/community/models/message"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
@@ -86,29 +86,36 @@ function findActiveAnchor(
 }
 
 export function useMessageTimeline({
-  messages, items, viewerUserId, resolveUserName, scrollRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
+  messages, items, viewerUserId, resolveUserName, scrollRef, containerRef: externalContainerRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
 }: {
   messages: readonly Msg[]; items: readonly FlatItem[]; viewerUserId?: string; resolveUserName?: (userId: string) => string
-  scrollRef: RefObject<HTMLDivElement | null>; virtualizerBridge?: VirtualizerScrollBridge
+  scrollRef: RefObject<HTMLDivElement | null>; containerRef?: RefObject<HTMLDivElement | null>; virtualizerBridge?: VirtualizerScrollBridge
   capsuleHeight: number; scopeKey: string; enabled: boolean; ready?: boolean; defaultWide?: boolean
   onJump: (id: string, seq?: number) => void
 }): MessageTimelineState {
-  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
-  const containerRef = useCallback((node: HTMLDivElement | null) => setContainerEl(node), [])
+  const internalContainerRef = useRef<HTMLDivElement | null>(null)
+  const containerRef = useCallback((node: HTMLDivElement | null) => {
+    internalContainerRef.current = node
+  }, [])
   const [size, setSize] = useState({ width: 0, height: 0 })
 
   useEffect(() => {
-    if (!enabled || !containerEl) return
-    const update = (width: number, height: number) => setSize((prev) => (
-      (prev.width >= MIN_RAIL_WIDTH_PX) === (width >= MIN_RAIL_WIDTH_PX)
-      && computeTimelineMaxTicks(prev.height) === computeTimelineMaxTicks(height)
-      && Math.abs(prev.height - height) < 12 ? prev : { width, height }
-    ))
-    if (typeof ResizeObserver === "undefined") { update(containerEl.clientWidth, containerEl.clientHeight); return }
+    const el = externalContainerRef?.current ?? internalContainerRef.current
+    if (!enabled || !el) return
+    const update = (width: number, height: number) => {
+      startTransition(() => {
+        setSize((prev) => (
+          (prev.width >= MIN_RAIL_WIDTH_PX) === (width >= MIN_RAIL_WIDTH_PX)
+          && computeTimelineMaxTicks(prev.height) === computeTimelineMaxTicks(height)
+          && Math.abs(prev.height - height) < 12 ? prev : { width, height }
+        ))
+      })
+    }
+    if (typeof ResizeObserver === "undefined") { update(el.clientWidth, el.clientHeight); return }
     const ro = new ResizeObserver((entries) => { const r = entries[0]?.contentRect; if (r) update(r.width, r.height) })
-    ro.observe(containerEl)
+    ro.observe(el)
     return () => ro.disconnect()
-  }, [containerEl, enabled])
+  }, [enabled, externalContainerRef])
 
   const reserveSlot = enabled && (size.width > 0 ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
   const railEligible = enabled && ready && size.width >= MIN_RAIL_WIDTH_PX

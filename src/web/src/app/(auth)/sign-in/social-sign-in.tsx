@@ -1,6 +1,6 @@
 "use client"
 
-import { captureProductAnalytics } from "@/lib/product-analytics"
+import { captureProductAnalytics, markAuthSignInStart } from "@/lib/product-analytics"
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
@@ -91,6 +91,7 @@ export function SocialSignIn({
 
   const start = (provider: NativeOauthProvider) => {
     if (!isTauri() && browserState.get().provider) return
+    markAuthSignInStart()
     if (!nativeOauth) setLocalLastProvider(provider)
     if (!isTauri()) {
       onStart?.()

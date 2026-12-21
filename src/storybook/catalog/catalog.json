@@ -4496,6 +4496,7 @@
       "application": "Web",
       "candidates": [
         "MessageTimelineRail",
+        "MessageTimelineSlot",
         "TimelineParticipantAvatar",
         "TimelinePreviewCard"
       ],

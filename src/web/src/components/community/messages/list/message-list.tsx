@@ -8,8 +8,7 @@ import { isConversationAccessError } from "@/lib/community/navigation/conversati
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { useBreakpoint } from "@/hooks/use-mobile"
-import { useMessageTimeline } from "@/hooks/community/use-message-timeline"
+import { MessageTimelineSlot } from "./message-timeline-rail"
 import {
   MessageSelectionQuoteHostContext,
   useMessageSelectionQuote,
@@ -292,26 +291,28 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     onQuote: props.onQuote,
   })
   const reducedMotion = useReducedMotion()
-  const breakpoint = useBreakpoint()
-  const timelineEnabled = breakpoint === "desktop" && !resolvedProps.embedded
+  const streamRowRef = useRef<HTMLDivElement | null>(null)
   const timelineReady = !controller.selectMode
     && !controller.isLoading
     && !controller.initialPosition.showSkeleton
     && !(resolvedProps.messages.length === 0 && resolvedProps.initialLoadError)
-  const timeline = useMessageTimeline({
-    messages: visibleMessages,
-    items: controller.items,
-    viewerUserId: props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined,
-    resolveUserName,
-    scrollRef: controller.scrollRef,
-    virtualizerBridge: virtualizerBridgeProxy,
-    capsuleHeight,
-    scopeKey: controller.scopeKey,
-    enabled: timelineEnabled,
-    ready: timelineReady,
-    defaultWide: !resolvedProps.secondary,
-    onJump: controller.jumpTo,
-  })
+  const timelineSlot = (
+    <MessageTimelineSlot
+      messages={visibleMessages}
+      items={controller.items}
+      viewerUserId={props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined}
+      resolveUserName={resolveUserName}
+      scrollRef={controller.scrollRef}
+      containerRef={streamRowRef}
+      virtualizerBridge={virtualizerBridgeProxy}
+      capsuleHeight={capsuleHeight}
+      scopeKey={controller.scopeKey}
+      embedded={resolvedProps.embedded}
+      ready={timelineReady}
+      defaultWide={!resolvedProps.secondary}
+      onJump={controller.jumpTo}
+    />
+  )
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion
   const notifyArrivalRowMounted = useMessageArrivalMotion(controller.items, controller.scrollRef, {
     active: motionActive,
@@ -344,7 +345,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
             />
           </MessageSelectionQuoteHostContext.Provider>
         </MessageUpdateMotionContext.Provider>
-      ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, timeline)}
+      ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, streamRowRef, timelineSlot)}
     </MessageOverlayHostProvider>
   )
 }

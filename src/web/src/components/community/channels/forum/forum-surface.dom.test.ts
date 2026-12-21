@@ -2,6 +2,8 @@ import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { ApiError } from "@/lib/errors"
+import { ConversationPresentationContext } from "@/contexts/view-activity"
+import { finishAnalyticsTimer, flushAnalyticsEvents, resetAnalyticsFoundationForTests, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { ForumView } from "./forum-view"
 import { ForumSurface } from "./forum-surface"
 
@@ -170,4 +172,36 @@ it("passes native pending state to the forum view while restore has not started 
   mocks.feed.error = null
   render(React.createElement(ForumSurface, { serverId: "server", forumChannelId: "forum", members: [], onOpenPost: () => {} }))
   expect(ForumView).toHaveBeenLastCalledWith(expect.objectContaining({ loading: true }), undefined)
+})
+
+it("does not steal active nav timer while keep-alive hidden and finishes nav when presented becomes true", async () => {
+  resetAnalyticsFoundationForTests()
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 1 })
+  try {
+    mocks.feed.isPending = false
+    mocks.feed.isError = false
+    mocks.feed.selectionReady = true
+    startAnalyticsTimer("nav", "channel.switch", { surface: "forum" })
+    const props = { serverId: "server-1", forumChannelId: "forum-1", members: [], onOpenPost: vi.fn() }
+    const rendered = render(
+      React.createElement(ConversationPresentationContext, { value: false }, React.createElement(ForumSurface, props)),
+    )
+    flushAnalyticsEvents()
+    expect(sendBeacon).not.toHaveBeenCalled()
+
+    rendered.rerender(
+      React.createElement(ConversationPresentationContext, { value: true }, React.createElement(ForumSurface, props)),
+    )
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(payload.events).toEqual([expect.objectContaining({ kind: "operation", name: "channel.switch", surface: "forum", outcome: "ok" })])
+    expect(finishAnalyticsTimer("nav")).toBe(false)
+    rendered.unmount()
+  } finally {
+    rafSpy.mockRestore()
+    resetAnalyticsFoundationForTests()
+  }
 })

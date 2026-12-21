@@ -1,5 +1,5 @@
 import { overlayLoad } from "@/lib/overlay-load"
-import type { ReactNode } from "react"
+import type { ReactNode, RefObject } from "react"
 import { createPortal } from "react-dom"
 import { ConversationResolutionErrorFrame } from "../../channels/conversation-resolution-error-frame"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -17,8 +17,6 @@ import type { MessageSelectionQuoteHost, ResolvedMessageSelectionQuote } from "@
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
-import type { MessageTimelineState } from "@/hooks/community/use-message-timeline"
-import { MessageTimelineRail } from "./message-timeline-rail"
 
 const loadShellOverlaysBundle = () => import("../../shell/shell-overlays-bundle")
 
@@ -44,7 +42,8 @@ export function renderMessageListView(
   capsuleHeight = 0,
   selectionQuoteState?: SelectionQuoteViewState,
   suppressSkeleton = false,
-  timeline?: MessageTimelineState,
+  streamRowRef?: RefObject<HTMLDivElement | null>,
+  timelineSlot?: ReactNode,
 ) {
   const showError = props.messages.length === 0 && !!props.initialLoadError
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
@@ -149,7 +148,7 @@ export function renderMessageListView(
         />
       )}
       <div
-        ref={timeline?.containerRef}
+        ref={streamRowRef}
         data-slot="message-stream-row"
         className="relative flex min-h-0 min-w-0 flex-1"
       >
@@ -224,18 +223,7 @@ export function renderMessageListView(
           </div>
           <ScrollBar orientation="vertical" />
         </ScrollAreaRoot>
-        {(timeline?.reserveSlot || timeline?.visible) && (
-          <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 sm:flex">
-            {timeline.visible && (
-              <MessageTimelineRail
-                timeline={timeline}
-                capsuleHeight={capsuleHeight}
-                viewerUserId={props.viewerUserId}
-                resolveUserName={props.resolveUserName}
-              />
-            )}
-          </div>
-        )}
+        {timelineSlot}
       </div>
     </div>
   )

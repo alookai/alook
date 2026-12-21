@@ -1,7 +1,9 @@
 import { AuditLogCliInvocationPayloadSchema, AuditLogErrorPayloadSchema, AuditLogModelChangedPayloadSchema, AuditLogNapPayloadSchema, AuditLogProviderChangedPayloadSchema, AuditLogSessionResetPayloadSchema, AuditLogTextPayloadSchema, AuditLogThinkingPayloadSchema, AuditLogToolCallPayloadSchema, AuditLogTurnInterruptPayloadSchema, AuditLogWakeTriggerPayloadSchema, BOT_WEBHOOK_PROVIDER_META, BotCreationError, calendarDayKeyDaysAgo, canonicalCommunityUserImage, CommunityBotCreateRequestSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, dayKeyInTimeZone, DM_SERVER, formatHandle, formatRef, makeRuntimeConfig, parseCommunityBotsProfileRead, requiresExplicitModel, resolveBotCreationConfiguration, resolveModelConfig, tokenUsageCapability, utcDayKey, utcDayKeyDaysAgo, type BotTriggerRequestAction, type BotTriggerStoredResult, type DailyUsageBreakdownEntry, type DailyUsageMetric } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { recordAnalyticsEvent } from "./analytics"
 import { pushBotEventToMachine } from "./bot-push"
 import { generateApiId } from "./member-dto"
+import type { ApiEnv } from "../types"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
 type ApiBotUsageDay = {
@@ -231,13 +233,16 @@ function botLimitReachedResponse(
 }
 
 export async function createBotFromValidatedBody(
-  env: ApiWsDoEnv,
+  env: ApiWsDoEnv & Partial<Pick<ApiEnv, "ANALYTICS">>,
   db: Database,
   userId: string,
   body: ReturnType<typeof CommunityBotCreateRequestSchema.parse>,
 ): Promise<Response> {
   const capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
-  if (capacity.ownedCount >= capacity.limit) return botLimitReachedResponse(capacity)
+  if (capacity.ownedCount >= capacity.limit) {
+    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached" })
+    return botLimitReachedResponse(capacity)
+  }
 
   const machine = await queries.communityBot.getMachineForOwner(db, body.machineId, userId)
   if (!machine) return Response.json({ error: "machine not found" }, { status: 404 })
@@ -329,7 +334,7 @@ export async function createBotFromValidatedBody(
 }
 
 export async function createBotForUser(
-  env: ApiWsDoEnv,
+  env: ApiWsDoEnv & Partial<Pick<ApiEnv, "ANALYTICS">>,
   db: Database,
   userId: string,
   rawBody: unknown,

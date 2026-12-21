@@ -1,5 +1,6 @@
 "use client"
 import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
@@ -155,10 +156,12 @@ export function useShellInboxController({
   onPreviewAttachment,
   onOpenPage,
 }: Options) {
+  const activeHref = (navigationPending ? pendingHref : null) ?? publishedHref
   const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
+    if (!href.startsWith("/c/me/friends") && href !== activeHref) startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox" })
     if (router.pushImmediate) router.pushImmediate(href, prepare)
     else { prepare?.(); router.push(href) }
-  }, [router])
+  }, [activeHref, router])
   const deferredJump = useDeferredPostPaintJump({
     queryClient,
     publishedHref,
