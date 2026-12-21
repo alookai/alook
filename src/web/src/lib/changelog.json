@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.110",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Instant Thread & Inbox Jumps, Desktop Timeline Navigation, and Built-In Computer Control",
+    "highlights": [
+      "Shipped the v0.1.110 Desktop release (macOS, Windows, Linux) with native OS idle and screen-lock detection so mobile push notifications automatically defer and suppress while you are active on desktop, then deliver immediately when you lock your screen or step away.",
+      "Added desktop Timeline Navigation along the right edge of channels to preview and jump directly to discussions, replaced Jump to New with Jump to my last message while preserving the inline New divider, and cut Inbox-to-channel and Text-to-Thread jump latency by 60–93%.",
+      "Shipped built-in cross-platform computer control in the daemon with a prebuilt universal macOS helper, added 1:1 DM @mentions with instant group-chat prompts, projected bot follow status into side threads, and synced official model pricing (including Gemini Helium) with cleaner bot model labels.",
+      "Added unified analytics for slow-path latencies and plan-aware bot and machine upgrade prompts, uncapped self-hosted deployments with end-to-end onboarding fixes, and enforced fail-closed upgrade verification gates before every release tag and package publish."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.110"
+  },
+  {
     "version": "v0.1.109",
     "date": "2026-12-21",
     "summary": "Desktop Cache Recovery, Faster Stickers & Memes, Active Sessions Hierarchy, and Security Hardening",
