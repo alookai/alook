@@ -619,3 +619,157 @@ it("memoizes notification copy once per messageId across multi-recipient fan-out
   expect(new Set(receivedPayloads.map((p) => p.viewerUserId)).size).toBe(5)
   expect(receivedPayloads.every((p) => p.body === "Release ready with [Spoiler]")).toBe(true)
 })
+
+describe("desktop-active mobile push deferral and suppression", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  function makeEnvWithWsDo(wsFetch: ReturnType<typeof vi.fn>, token?: string): Env {
+    return {
+      ...env,
+      TASK_QUEUE: { sendBatch: vi.fn(async () => undefined) },
+      WS_DO_WORKER: { fetch: wsFetch },
+      ...(token ? { ALOOK_INTERNAL_TOKEN: token } : {}),
+    } as unknown as Env
+  }
+
+  it("defers first pass by 120s before multi-device fan-out when desktop is active", async () => {
+    const deps = dependencies()
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch, "secret-token")
+    const { installationId: _installationId, ...rootTask } = task
+
+    await expect(processMobilePush({} as never, runtimeEnv, rootTask, deps)).resolves.toEqual({
+      outcome: "deferred",
+      reason: "desktop_active",
+      delaySeconds: 120,
+    })
+
+    expect(wsFetch).toHaveBeenCalledWith(
+      "http://internal/presence/desktop-active",
+      expect.objectContaining({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer secret-token",
+        },
+        body: JSON.stringify({ ids: ["user-1"] }),
+      }),
+    )
+    expect(runtimeEnv.TASK_QUEUE.sendBatch).toHaveBeenCalledWith([{
+      body: { ...rootTask, deferredAfterDesktopActive: true },
+      delaySeconds: 120,
+    }])
+    expect(deps.getTarget).not.toHaveBeenCalled()
+    expect(deps.sendApns).not.toHaveBeenCalled()
+    expect(deps.sendFcm).not.toHaveBeenCalled()
+  })
+
+  it("suppresses deferred pass when desktop is still active without re-deferring", async () => {
+    const deps = dependencies()
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const deferredTask = { ...task, deferredAfterDesktopActive: true as const }
+
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual({
+      outcome: "skip",
+      reason: "desktop_active",
+    })
+    expect(runtimeEnv.TASK_QUEUE.sendBatch).not.toHaveBeenCalled()
+    expect(deps.getTarget).not.toHaveBeenCalled()
+    expect(deps.sendApns).not.toHaveBeenCalled()
+  })
+
+  it("delivers deferred pass normally when desktop became inactive", async () => {
+    const deps = dependencies()
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: [] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const deferredTask = { ...task, deferredAfterDesktopActive: true as const }
+
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual({
+      outcome: "processed",
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    })
+    expect(deps.sendApns).toHaveBeenCalledTimes(1)
+  })
+
+  it("skips as already_read without calling WS_DO_WORKER when user read message during deferral", async () => {
+    const deps = dependencies()
+    deps.resolveEligibility.mockResolvedValue(new Map([[task.userId, { ...eligible, isUnread: false }]]))
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+
+    await expect(processMobilePush(
+      {} as never,
+      runtimeEnv,
+      { ...task, deferredAfterDesktopActive: true as const },
+      deps,
+    )).resolves.toEqual({ outcome: "skip", reason: "already_read" })
+    expect(wsFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["throws", vi.fn(async () => { throw new DOMException("Timed out", "TimeoutError") })],
+    ["non-2xx", vi.fn(async () => new Response("unavailable", { status: 503 }))],
+    ["invalid json", vi.fn(async () => new Response("not-json", { status: 200 }))],
+    ["malformed body", vi.fn(async () => Response.json({ activeUserIds: [42] }))],
+  ])("fails open and delivers push when WS_DO_WORKER %s", async (_label, wsFetch) => {
+    const deps = dependencies()
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+
+    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual({
+      outcome: "processed",
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    })
+    expect(deps.sendApns).toHaveBeenCalledTimes(1)
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      "mobile_push_desktop_active_check_failed",
+      expect.objectContaining({ userCount: 1 }),
+    )
+  })
+
+  it("batches desktop-active lookup once per message only for eligible users with active devices", async () => {
+    const tasks = [
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-active-desk" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-inactive-desk" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-no-devices" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-already-read" },
+    ]
+    const oneDevice = [defaultDevices[0]!]
+    const deps = {
+      ...dependencies(),
+      resolveEligibility: vi.fn(async () => new Map<string, Eligibility>([
+        ["u-active-desk", eligible],
+        ["u-inactive-desk", eligible],
+        ["u-no-devices", eligible],
+        ["u-already-read", { ...eligible, isUnread: false }],
+      ])),
+      listDevicesForUsers: vi.fn(async () => new Map([
+        ["u-active-desk", oneDevice],
+        ["u-inactive-desk", oneDevice],
+        ["u-no-devices", []],
+      ])),
+    }
+    const wsFetch = vi.fn(async (_input: string, _init?: RequestInit) => Response.json({ activeUserIds: ["u-active-desk"] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const batchContext = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
+
+    const results = await Promise.all(
+      tasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, batchContext)),
+    )
+
+    expect(results).toEqual([
+      { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
+      { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+      { outcome: "skip", reason: "no_active_devices" },
+      { outcome: "skip", reason: "already_read" },
+    ])
+    expect(wsFetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(wsFetch.mock.calls[0]?.[1]?.body))).toEqual({
+      ids: ["u-active-desk", "u-inactive-desk"],
+    })
+  })
+})

@@ -6,9 +6,18 @@ export * from "./community/meme";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
 export {
+  DESKTOP_ACTIVE_TTL_MS,
+  isUserWsClientActivityFrame,
+  isUserWsClientKind,
   isUserWsConnectionPing,
   isUserWsConnectionPong,
+  MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+  USER_WS_CLIENT_ACTIVITY_EVENT,
   USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH,
+} from "./contracts/user-ws-validation";
+export type {
+  UserWsClientActivityFrame,
+  UserWsClientKind,
 } from "./contracts/user-ws-validation";
 
 export {

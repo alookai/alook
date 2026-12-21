@@ -1,4 +1,14 @@
 export const USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH = 64;
+export const USER_WS_CLIENT_ACTIVITY_EVENT = "client.activity";
+export const DESKTOP_ACTIVE_TTL_MS = 150_000;
+export const MOBILE_PUSH_DESKTOP_DEFER_SECONDS = 120;
+
+export type UserWsClientKind = "desktop" | "web" | "mobile";
+
+export type UserWsClientActivityFrame = {
+  type: typeof USER_WS_CLIENT_ACTIVITY_EVENT;
+  active: boolean;
+};
 
 export type UserWsConnectionPing = {
   type: "connection.ping";
@@ -30,4 +40,16 @@ export function isUserWsConnectionPing(value: unknown): value is UserWsConnectio
 
 export function isUserWsConnectionPong(value: unknown): value is UserWsConnectionPong {
   return isConnectionValidationFrame(value, "connection.pong");
+}
+
+export function isUserWsClientKind(value: unknown): value is UserWsClientKind {
+  return value === "desktop" || value === "web" || value === "mobile";
+}
+
+export function isUserWsClientActivityFrame(value: unknown): value is UserWsClientActivityFrame {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const frame = value as Record<string, unknown>;
+  return Object.keys(frame).length === 2
+    && frame.type === USER_WS_CLIENT_ACTIVITY_EVENT
+    && typeof frame.active === "boolean";
 }

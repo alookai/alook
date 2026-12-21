@@ -11,6 +11,7 @@ export type MobilePushQueueTaskV1 = {
   messageId: string
   userId: string
   installationId?: string
+  deferredAfterDesktopActive?: true
 }
 
 export type AlookQueueTask = BotWakeQueueTaskV1 | MobilePushQueueTaskV1
@@ -87,9 +88,18 @@ export function parseQueueTask(value: unknown): QueueTaskParseResult {
   }
 
   if (value.kind === "mobile-push") {
+    const expectedKeys = [
+      "version",
+      "kind",
+      "messageId",
+      "userId",
+      ...(hasOwn(value, "installationId") ? ["installationId"] : []),
+      ...(hasOwn(value, "deferredAfterDesktopActive") ? ["deferredAfterDesktopActive"] : []),
+    ]
     if (
-      !hasExactKeys(value, ["version", "kind", "messageId", "userId", ...(hasOwn(value, "installationId") ? ["installationId"] : [])])
+      !hasExactKeys(value, expectedKeys)
       || (hasOwn(value, "installationId") && !isNonEmptyId(value.installationId))
+      || (hasOwn(value, "deferredAfterDesktopActive") && value.deferredAfterDesktopActive !== true)
       || !isNonEmptyId(value.messageId)
       || !isNonEmptyId(value.userId)
     ) {
@@ -104,6 +114,7 @@ export function parseQueueTask(value: unknown): QueueTaskParseResult {
         messageId: value.messageId,
         userId: value.userId,
         ...(typeof value.installationId === "string" ? { installationId: value.installationId } : {}),
+        ...(value.deferredAfterDesktopActive === true ? { deferredAfterDesktopActive: true as const } : {}),
       },
     }
   }

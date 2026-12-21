@@ -1,6 +1,7 @@
 import { createDb, queries, readOrStale } from "@alook/shared/db"
 import { isValidCommunityUserTarget } from "@alook/shared"
 import type { RouterContext } from "../router-context"
+import { settleInBatches } from "../settle-in-batches"
 import { checkBatchPresenceTargetsWithRelay, serverRoomDoName } from "../ws-durable/scope-room"
 
 const presenceBatchSize = 40
@@ -78,6 +79,61 @@ async function handleOwnedBotRuntime({ request, env, traceId, log }: RouterConte
   }
 }
 
+async function handleDesktopActivePresence({ request, env, traceId, log }: RouterContext): Promise<Response> {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return new Response("invalid json", { status: 400 })
+  }
+  const ids = (body as { ids?: unknown })?.ids
+  if (!Array.isArray(ids)) return new Response("ids must be an array", { status: 400 })
+  if (ids.length > MAX_PRESENCE_IDS) return new Response("too many ids", { status: 400 })
+  if (!ids.every((id): id is string => typeof id === "string")) {
+    return new Response("ids must be strings", { status: 400 })
+  }
+
+  const uniqueIds = [...new Set(ids)]
+  if (uniqueIds.length === 0) return Response.json({ activeUserIds: [] })
+
+  const reqLog = log.child({ traceId, count: uniqueIds.length })
+  const results = await settleInBatches(uniqueIds, async (userId) => {
+    const stub = env.WS_DO.get(env.WS_DO.idFromName("user:" + userId))
+    const resp = await stub.fetch(
+      new Request(`http://internal/check-desktop-active?userId=${encodeURIComponent(userId)}`),
+    )
+    if (!resp.ok) {
+      void resp.body?.cancel?.().catch?.(() => {})
+      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "non-ok", status: resp.status })
+      return false
+    }
+    let data: unknown
+    try {
+      data = await resp.json()
+    } catch {
+      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "invalid-json" })
+      return false
+    }
+    if (typeof (data as { active?: unknown })?.active !== "boolean") {
+      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "invalid-body" })
+      return false
+    }
+    return (data as { active: boolean }).active
+  }, presenceBatchSize)
+
+  const activeUserIds: string[] = []
+  for (const [index, result] of results.entries()) {
+    const userId = uniqueIds[index]!
+    if (result.status === "rejected") {
+      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "throw" })
+      continue
+    }
+    if (result.value) activeUserIds.push(userId)
+  }
+  activeUserIds.sort()
+  return Response.json({ activeUserIds })
+}
+
 export async function handleBatchPresence(ctx: RouterContext): Promise<Response | null> {
   const { request, env, url, traceId, log } = ctx
   if (url.pathname === "/presence/server" && request.method === "POST") {
@@ -85,6 +141,9 @@ export async function handleBatchPresence(ctx: RouterContext): Promise<Response 
   }
   if (url.pathname === "/presence/owned-bot-runtime" && request.method === "POST") {
     return handleOwnedBotRuntime(ctx)
+  }
+  if (url.pathname === "/presence/desktop-active" && request.method === "POST") {
+    return handleDesktopActivePresence(ctx)
   }
   if (url.pathname !== "/presence/users" || request.method !== "POST") return null
 
