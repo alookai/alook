@@ -472,7 +472,7 @@ function ChannelTargetPane({
               onOpenProfile={openProfile}
               resolveUserName={resolveUserName}
               embedded
-              deferColdSwitchMount={!routeCommitted}
+              deferColdSwitchMount
             />,
           )}
         </PendingSkeletonHost>
@@ -567,7 +567,7 @@ function ChannelTargetPane({
             onOpenProfile={openProfile}
             resolveUserName={resolveUserName}
             breakpoint={breakpoint}
-            deferColdSwitchMount={!routeCommitted}
+            deferColdSwitchMount
           />,
         )}
       </PendingSkeletonHost>

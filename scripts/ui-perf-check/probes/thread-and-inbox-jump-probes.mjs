@@ -230,6 +230,21 @@ export async function runInboxChannelJumpProbe({
   }
   scenarioTraces.push(analysis)
 
+  // Let target channel finish settling its tail read ack before returning to serverA.largeCh
+  // so subsequent warm_channel_switch does not observe a mid-flight lastReadSeq flip.
+  const scrollToPresentBtn = page.locator('[data-testid="community-scroll-to-present"]').first()
+  const readAck = page
+    .waitForResponse(
+      res => res.request().method() === 'PUT' && res.url().includes(`/api/community/channels/${targetChannelId}/read`),
+      { timeout: 1500 },
+    )
+    .catch(() => null)
+  if (await scrollToPresentBtn.isVisible().catch(() => false)) {
+    await scrollToPresentBtn.click().catch(() => {})
+  }
+  await readAck
+  await settleFrames(page, 2)
+
   // Return cleanly to serverA.largeCh so subsequent probes start from expected channel
   const srvABtn = page.locator(`[data-testid="community-server-icon-${dataset.serverA.id}"]`).first()
   const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`)

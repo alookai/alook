@@ -160,7 +160,10 @@ export function useMessageListVirtualizer({
   const [coldDesktopSwitchOnMount] = useState(
     () => deferInitialRowRead && !compactOverscan && !scopeObserved.exact && scopeObserved.hasObserved && !hasInitialPositionTarget,
   )
-  const shouldDeferWarmOverscan = !compactOverscan && typeof window !== "undefined" && window.innerWidth > 0 && (window.innerWidth < 640 || hasWarmTailCache || coldDesktopSwitchOnMount)
+  const [coldDesktopOverscanDefer] = useState(
+    () => deferInitialRowRead && !compactOverscan && !scopeObserved.exact && scopeObserved.hasObserved,
+  )
+  const shouldDeferWarmOverscan = !compactOverscan && typeof window !== "undefined" && window.innerWidth > 0 && (window.innerWidth < 640 || hasWarmTailCache || coldDesktopOverscanDefer)
   // Defer scrollElement attach (0 -> 1 after 1 rAF+paint, else 2 rAFs), then expand overscan (1 -> 2) in rAF #2 (registered before parent ScrollArea, guarded on attach).
   const [scrollAttachDeferred] = useState(() => deferWarmScrollAttach && (scopeObserved.exact || coldDesktopSwitchOnMount) && !hasInitialPositionTarget && typeof ResizeObserver !== "undefined")
   const [deferOverscanOnAttach] = useState(() => shouldDeferWarmOverscan)
