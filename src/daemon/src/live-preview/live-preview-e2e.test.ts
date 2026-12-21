@@ -162,16 +162,37 @@ interface LocalRelayPending {
   settled: boolean;
 }
 
-function createInProcessRelay(ownerUserId: string) {
+function createInProcessRelay(ownerUserId: string, opts?: { quotaLimit?: number; ownedPages?: number; onCommand?: (cmd: LivePreviewHostCommand) => void }) {
   const previews = new Map<string, { ownerUserId: string; port: number; title: string; expiresAt: number }>();
   const closedIds = new Set<string>();
   const jtis = new Set<string>();
   const pending = new Map<string, LocalRelayPending>();
+  let onCommand = opts?.onCommand;
 
   const handleUplink = (frame: LivePreviewUplinkFrame) => {
     if (frame.type === "live_preview:register") {
+      const samePortId = [...previews.entries()].find(([id, p]) => p.port === frame.port && id !== frame.previewId)?.[0];
+      if (!previews.has(frame.previewId) && !samePortId && opts?.quotaLimit !== undefined) {
+        const used = (opts.ownedPages ?? 0) + previews.size;
+        if (used >= opts.quotaLimit) {
+          onCommand?.({
+            type: "live_preview:register_result",
+            previewId: frame.previewId,
+            ok: false,
+            status: 409,
+            code: "PAGE_LIMIT_REACHED",
+            error: `Page limit reached (${used}/${opts.quotaLimit}). Close an active Live Preview or delete an existing Page first.`,
+          });
+          return;
+        }
+      }
+      if (samePortId) {
+        previews.delete(samePortId);
+        closedIds.add(samePortId);
+      }
       closedIds.delete(frame.previewId);
       previews.set(frame.previewId, { ownerUserId, port: frame.port, title: frame.title, expiresAt: frame.expiresAt });
+      onCommand?.({ type: "live_preview:register_result", previewId: frame.previewId, ok: true });
       return;
     }
     if (frame.type === "live_preview:close") {
@@ -287,7 +308,7 @@ function createInProcessRelay(ownerUserId: string) {
     });
   };
 
-  return { previews, handleUplink, clearOffline, handleFetch };
+  return { previews, handleUplink, clearOffline, handleFetch, setOnCommand: (fn: (cmd: LivePreviewHostCommand) => void) => { onCommand = fn; } };
 }
 
 function makePageHostEnv(
@@ -351,12 +372,24 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     while (cleanups.length > 0) await cleanups.pop()?.();
   });
 
-  async function setupHarness() {
+  async function setupHarness(opts?: {
+    livenessIntervalMs?: number;
+    livenessFailureThreshold?: number;
+    idleTimeoutMs?: number;
+    registerTimeoutMs?: number;
+    probePort?: (port: number, host: "127.0.0.1" | "::1") => Promise<boolean>;
+    quotaLimit?: number;
+    ownedPages?: number;
+    suppressRegisterAck?: boolean;
+  }) {
     const localApp = createTestLocalApp("127.0.0.1");
     const appPort = await localApp.start();
     cleanups.push(() => localApp.close());
 
-    const relay = createInProcessRelay(OWNER_ID);
+    const relay = createInProcessRelay(OWNER_ID, {
+      ...(opts?.quotaLimit !== undefined ? { quotaLimit: opts.quotaLimit } : {}),
+      ...(opts?.ownedPages !== undefined ? { ownedPages: opts.ownedPages } : {}),
+    });
     let wsConnected = true;
     let nowMs = Date.now();
     const observedWsFrameSizes: number[] = [];
@@ -368,13 +401,23 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
         if (!wsConnected) return false;
         observedUplinkFrames.push(frame);
         observedWsFrameSizes.push(Buffer.byteLength(JSON.stringify(frame), "utf8"));
-        relay.handleUplink(frame);
+        if (!(opts?.suppressRegisterAck && frame.type === "live_preview:register")) {
+          relay.handleUplink(frame);
+        }
         return true;
       },
       getBlockedPorts: () => collectDynamicBlockedPorts([proxy?.port]),
       machineId: MACHINE_ID,
       openUrlOrigin: "https://alook.ai///",
       now: () => nowMs,
+      ...(opts?.livenessIntervalMs !== undefined ? { livenessIntervalMs: opts.livenessIntervalMs } : {}),
+      ...(opts?.livenessFailureThreshold !== undefined ? { livenessFailureThreshold: opts.livenessFailureThreshold } : {}),
+      ...(opts?.idleTimeoutMs !== undefined ? { idleTimeoutMs: opts.idleTimeoutMs } : {}),
+      ...(opts?.registerTimeoutMs !== undefined ? { registerTimeoutMs: opts.registerTimeoutMs } : {}),
+      ...(opts?.probePort ? { probePort: opts.probePort } : {}),
+    });
+    relay.setOnCommand((cmd) => {
+      queueMicrotask(() => { void daemonHost.handleHostCommand(cmd); });
     });
     cleanups.push(() => daemonHost.closeAll());
 
@@ -424,20 +467,30 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     for (const badPort of [h.proxy.port, 6379, 11434, 22, 2379, 8795, 15672, 8789]) {
       await expect(h.cliA.livePreviewOpen!({ port: badPort })).rejects.toThrow(/reserved|blocked/i);
     }
-    expect(() => h.daemonHost.open({ host: "192.168.1.50", port: h.appPort })).toThrow();
-    try { h.daemonHost.open({ host: "192.168.1.50", port: h.appPort }); } catch (err) { expect(isLivePreviewError(err)).toBe(true); }
+    await expect(h.daemonHost.open({ host: "192.168.1.50", port: h.appPort })).rejects.toThrow();
+    try { await h.daemonHost.open({ host: "192.168.1.50", port: h.appPort }); } catch (err) { expect(isLivePreviewError(err)).toBe(true); }
   });
 
-  it("isolates previews per bot across Credential Proxy, trims trailing slashes on openUrlOrigin, and enforces owner-only /exchange + single-use jti", async () => {
-    const h = await setupHarness();
+  it("shares previews across bots of the same owner (list, per-port dedup reuse without extra quota slot, stop), trims trailing slashes on openUrlOrigin, and enforces owner-only /exchange + single-use jti", async () => {
+    const h = await setupHarness({ quotaLimit: 1, ownedPages: 0 });
     const sessionA = await h.cliA.livePreviewOpen!({ port: h.appPort, ttl: "60m", title: "Counter App" });
     expect(sessionA.previewId).toMatch(/^lp_[a-f0-9]{24}$/);
     expect(sessionA.liveUrl).toBe(`https://alook.ai/api/community/machines/${MACHINE_ID}/live-previews/${sessionA.previewId}/open`);
     expect(sessionA.contentOrigin).toBe(`https://${sessionA.previewId.replace("_", "-")}.alook.page`);
 
+    // Same-owner bots share list()
     expect((await h.cliA.livePreviewList!()).previews).toHaveLength(1);
-    expect((await h.cliB.livePreviewList!()).previews).toHaveLength(0);
-    await expect(h.cliB.livePreviewClose!({ previewId: sessionA.previewId })).rejects.toThrow(/403|another bot/i);
+    expect((await h.cliB.livePreviewList!()).previews).toHaveLength(1);
+
+    // Bot B opening the same port reuses previewId and refreshes title without consuming a 2nd quota slot (even at 1/1!)
+    const reusedByB = await h.cliB.livePreviewOpen!({ port: h.appPort, ttl: "2h", title: "Refreshed Counter" });
+    expect(reusedByB.previewId).toBe(sessionA.previewId);
+    expect(reusedByB.title).toBe("Refreshed Counter");
+    expect((await h.cliA.livePreviewList!()).previews).toHaveLength(1);
+
+    // Opening a DIFFERENT port when at 1/1 quota fails with 409 PAGE_LIMIT_REACHED and rolls back cleanly
+    await expect(h.cliB.livePreviewOpen!({ port: h.appPort === 4001 ? 4002 : 4001 })).rejects.toThrow(/Page limit reached/i);
+    expect((await h.cliA.livePreviewList!()).previews).toHaveLength(1);
 
     expect((await mintAndExchangeCookie(h.pageHostEnv, sessionA.previewId, NON_OWNER_ID)).status).toBe(403);
     expect((await handleStaticPageHostRequest(new Request(`${sessionA.contentOrigin}/`), h.pageHostEnv)).status).toBe(401);
@@ -447,6 +500,10 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     expect(auth.authHtml).toContain('content="0;url=/"');
     expect(auth.cookie).toContain("__Host-alook_lp=");
     expect((await handleStaticPageHostRequest(new Request(auth.authUrl), h.pageHostEnv)).status).toBe(403);
+
+    // Bot B can stop the shared owner preview
+    expect(await h.cliB.livePreviewClose!({ previewId: sessionA.previewId })).toEqual({ closed: true, previewId: sessionA.previewId });
+    expect((await h.cliA.livePreviewList!()).previews).toHaveLength(0);
   });
 
   it("blocks sibling *.alook.page CSRF & editor-launch RCE paths and sanitizes response headers/cookies", async () => {
@@ -578,7 +635,7 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     await new Promise<void>((r) => rawServer.listen(0, "127.0.0.1", r));
     cleanups.push(() => new Promise<void>((r) => rawServer.close(() => r())));
     const rawPort = (rawServer.address() as net.AddressInfo).port;
-    const rawSession = h.daemonHost.open({ port: rawPort, ttl: "5m" });
+    const rawSession = await h.daemonHost.open({ port: rawPort, ttl: "5m" });
     h.observedUplinkFrames.length = 0;
     await h.daemonHost.handleHostCommand({
       type: "live_preview:http_req",
@@ -704,8 +761,15 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
 
     const frames: LivePreviewUplinkFrame[] = [];
     let bufferedBytes = 0;
-    const host = new LivePreviewHost({
-      sendFrame: (f) => { frames.push(f); return true; },
+    let host!: LivePreviewHost;
+    host = new LivePreviewHost({
+      sendFrame: (f) => {
+        frames.push(f);
+        if (f.type === "live_preview:register") {
+          queueMicrotask(() => { void host.handleHostCommand({ type: "live_preview:register_result", previewId: f.previewId, ok: true }); });
+        }
+        return true;
+      },
       getBufferedAmount: () => bufferedBytes,
       maxConcurrent: 1,
       requestTimeoutMs: 250,
@@ -713,7 +777,7 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
       backpressureStallMs: 120,
     });
     cleanups.push(() => host.closeAll());
-    const session = host.open({ port: appPort, ttl: "5m" });
+    const session = await host.open({ port: appPort, ttl: "5m" });
 
     await host.handleHostCommand({
       type: "live_preview:http_req",
@@ -754,7 +818,7 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     let ipv6Port = 0;
     try { ipv6Port = await ipv6App.start(); } catch { return; }
     cleanups.push(() => ipv6App.close());
-    const v6Session = host.open({ port: ipv6Port, ttl: "5m" });
+    const v6Session = await host.open({ port: ipv6Port, ttl: "5m" });
     await host.handleHostCommand({
       type: "live_preview:http_req",
       requestId: "req_v6",
@@ -781,6 +845,9 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
 
     wss.on("connection", (ws) => {
       serverSocket = ws;
+      relay.setOnCommand((cmd) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(cmd));
+      });
       ws.on("message", (raw) => { relay.handleUplink(JSON.parse(String(raw)) as LivePreviewUplinkFrame); });
       ws.on("close", () => {
         if (serverSocket === ws) serverSocket = null;
@@ -799,14 +866,19 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
       getBufferedAmount: () => channel.getBufferedAmount(),
     });
     channel.onCommand((cmd) => {
-      if (cmd.type === "live_preview:http_req" || cmd.type === "live_preview:http_req_chunk" || cmd.type === "live_preview:http_cancel") {
+      if (
+        cmd.type === "live_preview:register_result"
+        || cmd.type === "live_preview:http_req"
+        || cmd.type === "live_preview:http_req_chunk"
+        || cmd.type === "live_preview:http_cancel"
+      ) {
         void daemonHost.handleHostCommand(cmd);
       }
     });
     cleanups.push(() => { daemonHost.closeAll(); channel.close(); });
 
     await new Promise<void>((resolve) => { channel.onOpen(() => resolve()); channel.connect(); });
-    const opened = daemonHost.open({ port: appPort, ttl: "10m", title: "Real WS App" });
+    const opened = await daemonHost.open({ port: appPort, ttl: "10m", title: "Real WS App" });
     await new Promise((r) => setTimeout(r, 30));
 
     const devContentOrigin = `http://${opened.previewId.replace("_", "-")}.localhost:8795`;
@@ -842,5 +914,134 @@ describe("Live Preview Page real loopback E2E (page-host -> Daemon -> 127.0.0.1/
     channel.close();
     await new Promise((r) => setTimeout(r, 30));
     expect((await handleStaticPageHostRequest(new Request(`${devContentOrigin}/`, { headers: { cookie: auth.cookie, "sec-fetch-site": "same-origin" } }), devEnv)).status).toBe(410);
+  });
+
+  it("auto-cancels stopped local servers after 3 missed TCP probes, tolerates transient restarts, stops idle timer, and supports IPv6 [::1]", async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    // 1. Stays alive (200) across multiple real TCP probes while server is listening
+    const h1 = await setupHarness({ livenessIntervalMs: 25, livenessFailureThreshold: 3 });
+    const s1 = await h1.cliA.livePreviewOpen!({ port: h1.appPort, ttl: "5m", title: "Alive App" });
+    const auth1 = await mintAndExchangeCookie(h1.pageHostEnv, s1.previewId);
+    await wait(110);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${s1.contentOrigin}/`, { headers: { cookie: auth1.cookie, "sec-fetch-site": "same-origin" } }),
+      h1.pageHostEnv,
+    )).status).toBe(200);
+    expect(h1.daemonHost.list()).toHaveLength(1);
+
+    // 2. Transient stop + restart within <3 missed probes resets missedProbes to 0 and does NOT falsely kill preview
+    // 3. Permanent stop triggers auto-close after 3 consecutive misses -> live_preview:close, list() empty, 410, and timer stops
+    let probeCalls = 0;
+    let tickIdx = 0;
+    const tickSchedule = [false, false, true, false, false, true, false, false, false];
+    let allowPermanentStop = false;
+    let recoveredCount = 0;
+    let currentTickAlive = true;
+    const h2 = await setupHarness({
+      livenessIntervalMs: 15,
+      livenessFailureThreshold: 3,
+      probePort: async (_port, host) => {
+        probeCalls += 1;
+        if (host === "127.0.0.1") {
+          if (tickIdx < 6) {
+            currentTickAlive = tickSchedule[tickIdx]!;
+            tickIdx += 1;
+            if (currentTickAlive) recoveredCount += 1;
+          } else {
+            currentTickAlive = !allowPermanentStop;
+          }
+        }
+        return currentTickAlive;
+      },
+    });
+    const s2 = await h2.cliA.livePreviewOpen!({ port: h2.appPort, ttl: "5m", title: "Restarting App" });
+    const auth2 = await mintAndExchangeCookie(h2.pageHostEnv, s2.previewId);
+
+    // Wait for two separate 2-miss-then-recover cycles (proves missedProbes reset to 0 on recovery)
+    for (let i = 0; i < 40 && recoveredCount < 2; i += 1) await wait(15);
+    expect(recoveredCount).toBe(2);
+    expect(h2.daemonHost.list()).toHaveLength(1);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${s2.contentOrigin}/`, { headers: { cookie: auth2.cookie, "sec-fetch-site": "same-origin" } }),
+      h2.pageHostEnv,
+    )).status).toBe(200);
+
+    // Permanent stop -> 3 consecutive misses auto-closes preview on the background tick
+    allowPermanentStop = true;
+    for (let i = 0; i < 40 && !h2.observedUplinkFrames.some((f) => f.type === "live_preview:close" && f.previewId === s2.previewId); i += 1) await wait(15);
+    expect(h2.observedUplinkFrames.some((f) => f.type === "live_preview:close" && f.previewId === s2.previewId)).toBe(true);
+    expect(h2.daemonHost.list()).toHaveLength(0);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${s2.contentOrigin}/`, { headers: { cookie: auth2.cookie, "sec-fetch-site": "same-origin" } }),
+      h2.pageHostEnv,
+    )).status).toBe(410);
+
+    // Verify shared interval timer stopped cleanly when previews.size === 0
+    const callsAfterClose = probeCalls;
+    await wait(70);
+    expect(probeCalls).toBe(callsAfterClose);
+
+    // 4. Real TCP liveness probe works for IPv6 [::1]-only server (alive while up, auto-closes when stopped)
+    const ipv6App = createTestLocalApp("::1");
+    let ipv6Port = 0;
+    try { ipv6Port = await ipv6App.start(); } catch { return; }
+    let ipv6Closed = false;
+    const closeIpv6 = async () => {
+      if (ipv6Closed) return;
+      ipv6Closed = true;
+      await ipv6App.close();
+    };
+    cleanups.push(closeIpv6);
+
+    const s6 = await h1.cliA.livePreviewOpen!({ port: ipv6Port, ttl: "5m", title: "IPv6 App" });
+    const auth6 = await mintAndExchangeCookie(h1.pageHostEnv, s6.previewId);
+    await wait(110);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${s6.contentOrigin}/`, { headers: { cookie: auth6.cookie, "sec-fetch-site": "same-origin" } }),
+      h1.pageHostEnv,
+    )).status).toBe(200);
+
+    await closeIpv6();
+    for (let i = 0; i < 25 && h1.daemonHost.list().some((p) => p.previewId === s6.previewId); i += 1) await wait(25);
+    expect(h1.daemonHost.list().some((p) => p.previewId === s6.previewId)).toBe(false);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${s6.contentOrigin}/`, { headers: { cookie: auth6.cookie, "sec-fetch-site": "same-origin" } }),
+      h1.pageHostEnv,
+    )).status).toBe(410);
+  });
+
+  it("auto-closes idle previews after idleTimeoutMs while active HTTP requests extend liveness, and times out unacked register", async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const h = await setupHarness({ livenessIntervalMs: 25, idleTimeoutMs: 200 });
+    const session = await h.cliA.livePreviewOpen!({ port: h.appPort, ttl: "10m", title: "Idle Test" });
+    const auth = await mintAndExchangeCookie(h.pageHostEnv, session.previewId);
+
+    // Active HTTP traffic extends past idleTimeoutMs
+    h.advanceClock(150);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${session.contentOrigin}/`, { headers: { cookie: auth.cookie, "sec-fetch-site": "same-origin" } }),
+      h.pageHostEnv,
+    )).status).toBe(200);
+    h.advanceClock(150);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${session.contentOrigin}/`, { headers: { cookie: auth.cookie, "sec-fetch-site": "same-origin" } }),
+      h.pageHostEnv,
+    )).status).toBe(200);
+
+    // Inactivity >= idleTimeoutMs triggers auto-close on next liveness tick (without calling list()) even while local server is still listening
+    h.advanceClock(250);
+    for (let i = 0; i < 30 && !h.observedUplinkFrames.some((f) => f.type === "live_preview:close" && f.previewId === session.previewId); i += 1) await wait(20);
+    expect(h.observedUplinkFrames.some((f) => f.type === "live_preview:close" && f.previewId === session.previewId)).toBe(true);
+    expect(h.daemonHost.list()).toHaveLength(0);
+    expect((await handleStaticPageHostRequest(
+      new Request(`${session.contentOrigin}/`, { headers: { cookie: auth.cookie, "sec-fetch-site": "same-origin" } }),
+      h.pageHostEnv,
+    )).status).toBe(410);
+
+    // Unacknowledged registration times out cleanly with 504 LIVE_PREVIEW_REGISTER_TIMEOUT and leaves no entry
+    const hTimeout = await setupHarness({ registerTimeoutMs: 50, suppressRegisterAck: true });
+    await expect(hTimeout.cliA.livePreviewOpen!({ port: hTimeout.appPort })).rejects.toThrow(/Timed out registering/i);
+    expect(hTimeout.daemonHost.list()).toHaveLength(0);
   });
 });

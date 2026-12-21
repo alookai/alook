@@ -1,5 +1,5 @@
 import {
-  LIVE_PREVIEW_MAX_CONCURRENT_REQUESTS, LIVE_PREVIEW_MAX_DO_INFLIGHT_BYTES, LIVE_PREVIEW_MAX_PER_MACHINE,
+  LIVE_PREVIEW_MAX_CONCURRENT_REQUESTS, LIVE_PREVIEW_MAX_DO_INFLIGHT_BYTES,
   LIVE_PREVIEW_MAX_REQ_BYTES, LIVE_PREVIEW_MAX_RES_BYTES, LIVE_PREVIEW_MAX_TTL_MS, LIVE_PREVIEW_REQ_TIMEOUT_MS,
   LIVE_PREVIEW_WS_CHUNK_B64_CHARS, LivePreviewCloseFrameSchema, LivePreviewHttpReqFrameSchema,
   LivePreviewHttpResChunkFrameSchema, LivePreviewHttpResFrameSchema, LivePreviewRegisterFrameSchema,
@@ -46,13 +46,11 @@ function pruneClosedIds(state: LivePreviewMachineState, now: number): boolean {
   }
   return changed
 }
-
 function recordClosedId(state: LivePreviewMachineState, previewId: string, now: number): void {
   pruneClosedIds(state, now)
   state.closedIds.set(previewId, now + CLOSED_ID_TTL_MS)
   if (state.closedIds.size > 64) state.closedIds.delete(state.closedIds.keys().next().value!)
 }
-
 async function hydrate(context: WsDurableContext): Promise<LivePreviewMachineState | null> {
   const state = context.livePreviewState
   if (!state || state.hydrated) return state ?? null
@@ -61,19 +59,13 @@ async function hydrate(context: WsDurableContext): Promise<LivePreviewMachineSta
       const stored = await context.ctx?.storage?.get<PersistedState>(STORAGE_KEY)
       if (stored && typeof stored === "object") {
         const now = Date.now()
-        for (const [id, exp] of Object.entries(stored.closedIds ?? {})) {
-          if (typeof exp === "number" && exp > now) state.closedIds.set(id, exp)
-        }
+        for (const [id, exp] of Object.entries(stored.closedIds ?? {})) { if (typeof exp === "number" && exp > now) state.closedIds.set(id, exp) }
         for (const [id, item] of Object.entries(stored.previews ?? {})) {
           if (item && typeof item.expiresAt === "number" && item.expiresAt > now) state.previews.set(id, item)
           else recordClosedId(state, id, now)
         }
-        for (const [jti, exp] of Object.entries(stored.jtis ?? {})) {
-          if (typeof exp === "number" && exp > now) state.jtis.set(jti, exp)
-        }
-        if (state.previews.size === 0 && state.closedIds.size === 0 && state.jtis.size === 0) {
-          await context.ctx?.storage?.delete(STORAGE_KEY)
-        }
+        for (const [jti, exp] of Object.entries(stored.jtis ?? {})) { if (typeof exp === "number" && exp > now) state.jtis.set(jti, exp) }
+        if (state.previews.size === 0 && state.closedIds.size === 0 && state.jtis.size === 0) await context.ctx?.storage?.delete(STORAGE_KEY)
       }
       state.hydrated = true
     })().finally(() => { state.hydratePromise = undefined })
@@ -81,33 +73,24 @@ async function hydrate(context: WsDurableContext): Promise<LivePreviewMachineSta
   await state.hydratePromise
   return state
 }
-
 async function persist(context: WsDurableContext, state: LivePreviewMachineState): Promise<void> {
   const storage = context.ctx?.storage
   if (!storage) return
   const now = Date.now()
   pruneClosedIds(state, now)
-  for (const [jti, exp] of state.jtis) {
-    if (exp <= now) state.jtis.delete(jti)
-  }
+  for (const [jti, exp] of state.jtis) { if (exp <= now) state.jtis.delete(jti) }
   if (state.previews.size === 0 && state.closedIds.size === 0 && state.jtis.size === 0) {
     await storage.delete(STORAGE_KEY)
     return
   }
-  await storage.put<PersistedState>(STORAGE_KEY, {
-    previews: Object.fromEntries(state.previews),
-    closedIds: Object.fromEntries(state.closedIds),
-    jtis: Object.fromEntries(state.jtis),
-  })
+  await storage.put<PersistedState>(STORAGE_KEY, { previews: Object.fromEntries(state.previews), closedIds: Object.fromEntries(state.closedIds), jtis: Object.fromEntries(state.jtis) })
 }
-
 function cleanupPending(state: LivePreviewMachineState, reqId: string, entry: PendingPreviewHttp): void {
   clearTimeout(entry.timer)
   if (state.pending.get(reqId) !== entry) return
   state.pending.delete(reqId)
   state.inFlightBytes = Math.max(0, state.inFlightBytes - entry.receivedBytes)
 }
-
 function failPending(state: LivePreviewMachineState, reqId: string, entry: PendingPreviewHttp, status: number, error: string, cancel = false): void {
   cleanupPending(state, reqId, entry)
   if (cancel) entry.cancelRemote()
@@ -118,16 +101,12 @@ function failPending(state: LivePreviewMachineState, reqId: string, entry: Pendi
   }
   try { entry.controller?.error(new Error(error)) } catch {}
 }
-
 function closePreview(state: LivePreviewMachineState, previewId: string, reason: string, now = Date.now()): boolean {
   const existed = state.previews.delete(previewId)
   if (existed) recordClosedId(state, previewId, now)
-  for (const [reqId, entry] of state.pending) {
-    if (entry.previewId === previewId) failPending(state, reqId, entry, 410, reason)
-  }
+  for (const [reqId, entry] of state.pending) { if (entry.previewId === previewId) failPending(state, reqId, entry, 410, reason) }
   return existed
 }
-
 export async function clearLivePreviewsOnMachineOffline(context: WsDurableContext): Promise<void> {
   const state = await hydrate(context)
   if (!state) return
@@ -139,25 +118,66 @@ export async function clearLivePreviewsOnMachineOffline(context: WsDurableContex
   if (had) await persist(context, state)
 }
 
-export async function handleLivePreviewUplinkFrame(context: WsDurableContext, parsed: unknown, identity: CommunityMachineIdentity): Promise<void> {
+export async function handleLivePreviewUplinkFrame(
+  context: WsDurableContext,
+  parsed: unknown,
+  identity: CommunityMachineIdentity,
+  ws?: WebSocket,
+): Promise<void> {
   if (!parsed || typeof parsed !== "object") return
   const state = await hydrate(context)
   if (!state) return
   const type = (parsed as { type?: unknown }).type
 
   if (type === "live_preview:register") {
-    const frame = LivePreviewRegisterFrameSchema.safeParse(parsed)
-    const target = frame.success ? validateLivePreviewTarget({ port: frame.data.port }) : null
-    if (!frame.success || !target?.ok) return
-    const now = Date.now()
-    for (const [id, item] of state.previews) {
-      if (item.expiresAt <= now) closePreview(state, id, "Live Preview expired", now)
+    const reply = (payload: { previewId: string; ok: boolean; status?: number; code?: string; error?: string }) => {
+      try { ws?.send(JSON.stringify({ type: "live_preview:register_result", ...payload })) } catch {}
     }
+    const frame = LivePreviewRegisterFrameSchema.safeParse(parsed)
+    if (!frame.success) return
+    const target = validateLivePreviewTarget({ port: frame.data.port })
+    if (!target.ok) return reply({ previewId: frame.data.previewId, ok: false, status: target.code === "BLOCKED_PORT" ? 403 : 400, code: target.code, error: target.error })
+    const findSamePortId = () => {
+      for (const [id, item] of state.previews) {
+        if (item.port === target.port && id !== frame.data.previewId) return id
+      }
+      return undefined
+    }
+    const pruneExpired = (nowMs: number) => {
+      for (const [id, item] of state.previews) {
+        if (item.expiresAt <= nowMs) closePreview(state, id, "Live Preview expired", nowMs)
+      }
+    }
+    const now = Date.now()
+    pruneExpired(now)
     const expiresAt = Math.min(frame.data.expiresAt, now + LIVE_PREVIEW_MAX_TTL_MS)
-    if ((!state.previews.has(frame.data.previewId) && state.previews.size >= LIVE_PREVIEW_MAX_PER_MACHINE) || expiresAt <= now) return
+    if (expiresAt <= now) return reply({ previewId: frame.data.previewId, ok: false, status: 400, code: "INVALID_TTL", error: "Live Preview expired" })
+    let samePortId = findSamePortId()
+    if (!state.previews.has(frame.data.previewId) && !samePortId) {
+      if (!context.env?.DB) return reply({ previewId: frame.data.previewId, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE", error: "Page limit unavailable" })
+      let capacity: { ownedCount: number; limit: number }
+      try {
+        capacity = await queries.productPlan.getPageCapacitySummary(createDb(context.env.DB), identity.userId)
+      } catch {
+        return reply({ previewId: frame.data.previewId, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE", error: "Page limit unavailable" })
+      }
+      pruneExpired(Date.now())
+      samePortId = findSamePortId()
+      if (!state.previews.has(frame.data.previewId) && !samePortId) {
+        const used = capacity.ownedCount + state.previews.size
+        if (used >= capacity.limit) {
+          return reply({
+            previewId: frame.data.previewId, ok: false, status: 409, code: "PAGE_LIMIT_REACHED",
+            error: `Page limit reached (${used}/${capacity.limit}). Close an active Live Preview or delete an existing Page first.`,
+          })
+        }
+      }
+    }
+    if (samePortId) closePreview(state, samePortId, "Live Preview replaced", Date.now())
     state.closedIds.delete(frame.data.previewId)
     state.previews.set(frame.data.previewId, { ownerUserId: identity.userId, port: target.port, title: frame.data.title, expiresAt })
     await persist(context, state)
+    reply({ previewId: frame.data.previewId, ok: true })
     return
   }
   if (type === "live_preview:close") {
@@ -334,12 +354,7 @@ export async function handleMachineLivePreviewFetch(
   })
 }
 
-export async function relayLivePreviewToMachine(
-  env: { DB: D1Database; WS_DO: DurableObjectNamespace },
-  machineId: string,
-  subpath: string,
-  request: Request,
-): Promise<Response> {
+export async function relayLivePreviewToMachine(env: { DB: D1Database; WS_DO: DurableObjectNamespace }, machineId: string, subpath: string, request: Request): Promise<Response> {
   const headers = new Headers()
   for (const key of ["x-alook-owner-id", "content-type"]) {
     const value = request.headers.get(key)
@@ -367,7 +382,6 @@ export async function relayLivePreviewToMachine(
     outHeaders.set("x-alook-do-name", doName)
     return new Response(res.body, { status: res.status, headers: outHeaders })
   }
-
   const hinted = request.headers.get("x-alook-do-name")?.trim()
   if (hinted && DO_NAME_RE.test(hinted)) {
     const directRes = await tryDo(hinted)

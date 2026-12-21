@@ -183,29 +183,24 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         req.resume();
         return;
       }
-      const agentId = localVerdict.reg.agentId;
       try {
         if (method === "GET" || method === "DELETE") {
-          writeJson(res, 200, method === "GET" ? { previews: livePreview.list(agentId) } : livePreview.close(matched.params.previewId ?? "", agentId));
+          writeJson(res, 200, method === "GET" ? { previews: livePreview.list() } : livePreview.close(matched.params.previewId ?? ""));
           req.resume();
           return;
         }
         const raw = await readBoundedJsonBody(req, 4096);
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) return writeJson(res, 400, { error: "invalid live preview payload", code: "invalid_request" });
         const body = raw as { port?: unknown; host?: unknown; ttl?: unknown; title?: unknown };
-        writeJson(res, 201, livePreview.open({
+        writeJson(res, 201, await livePreview.open({
           port: Number(body.port),
-          agentId,
           ...(typeof body.host === "string" ? { host: body.host } : {}),
           ...(typeof body.ttl === "string" ? { ttl: body.ttl } : {}),
           ...(typeof body.title === "string" ? { title: body.title } : {}),
         }));
       } catch (err) {
-        if (isLivePreviewError(err)) {
-          writeJson(res, err.status, { error: err.message, code: err.code });
-        } else {
-          writeJson(res, 400, { error: "invalid live preview request", code: "invalid_request" });
-        }
+        const lp = isLivePreviewError(err) ? err : null;
+        writeJson(res, lp?.status ?? 400, { error: lp?.message ?? "invalid live preview request", code: lp?.code ?? "invalid_request" });
       }
       return;
     }

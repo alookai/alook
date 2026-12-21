@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import * as http from "node:http";
+import * as net from "node:net";
 import {
   LIVE_PREVIEW_MAX_CONCURRENT_REQUESTS, LIVE_PREVIEW_MAX_HEADER_BYTES, LIVE_PREVIEW_MAX_HEADER_PAIRS,
-  LIVE_PREVIEW_MAX_PER_BOT, LIVE_PREVIEW_MAX_PER_MACHINE, LIVE_PREVIEW_MAX_REQ_BYTES,
-  LIVE_PREVIEW_MAX_RES_BYTES, LIVE_PREVIEW_MAX_WS_FRAME_BYTES, LIVE_PREVIEW_REQ_TIMEOUT_MS,
-  LIVE_PREVIEW_WS_CHUNK_BYTES, isBlockedLivePreviewPath, parseLivePreviewTtlMs, previewSubdomainLabel,
-  validateLivePreviewTarget, type LivePreviewHostCommand, type LivePreviewHttpReqFrame,
+  LIVE_PREVIEW_MAX_REQ_BYTES, LIVE_PREVIEW_MAX_RES_BYTES, LIVE_PREVIEW_MAX_WS_FRAME_BYTES,
+  LIVE_PREVIEW_REQ_TIMEOUT_MS, LIVE_PREVIEW_WS_CHUNK_BYTES, isBlockedLivePreviewPath, parseLivePreviewTtlMs,
+  previewSubdomainLabel, validateLivePreviewTarget, type LivePreviewHostCommand, type LivePreviewHttpReqFrame,
   type LivePreviewSessionSummary, type LivePreviewUplinkFrame,
 } from "@alook/shared";
 
@@ -27,9 +27,29 @@ export function collectDynamicBlockedPorts(explicitPorts: Iterable<number | unde
   return blocked;
 }
 
+function defaultProbePort(port: number, host: "127.0.0.1" | "::1", timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    const socket = net.createConnection({ host, port });
+    socket.unref?.();
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => done(true));
+    socket.once("timeout", () => done(false));
+    socket.once("error", () => done(false));
+  });
+}
+
+type RegisterResultFrame = Extract<LivePreviewHostCommand, { type: "live_preview:register_result" }>;
+
 interface LocalPreviewEntry {
-  previewId: string; port: number; title: string; expiresAt: number; agentId?: string;
-  loopbackHost: "127.0.0.1" | "::1"; timer: ReturnType<typeof setTimeout>;
+  previewId: string; port: number; title: string; expiresAt: number; lastActivityAt: number;
+  loopbackHost: "127.0.0.1" | "::1"; timer: ReturnType<typeof setTimeout>; missedProbes: number;
 }
 interface ActiveUpstreamRequest {
   previewId: string; req: http.ClientRequest; nextReqSeq: number; reqBytes: number;
@@ -39,13 +59,11 @@ export interface LivePreviewHostOptions {
   sendFrame: (frame: LivePreviewUplinkFrame) => boolean;
   getBufferedAmount?: () => number;
   getBlockedPorts?: () => Iterable<number>;
-  machineId?: string;
-  openUrlOrigin?: string;
-  maxConcurrent?: number;
-  requestTimeoutMs?: number;
-  backpressureHighWaterBytes?: number;
-  backpressureStallMs?: number;
-  now?: () => number;
+  machineId?: string; openUrlOrigin?: string; maxConcurrent?: number; requestTimeoutMs?: number;
+  backpressureHighWaterBytes?: number; backpressureStallMs?: number; now?: () => number;
+  livenessIntervalMs?: number; livenessFailureThreshold?: number; livenessProbeTimeoutMs?: number;
+  idleTimeoutMs?: number; registerTimeoutMs?: number;
+  probePort?: (port: number, host: "127.0.0.1" | "::1") => Promise<boolean>;
 }
 
 function stripTrailingSlashes(value: string): string {
@@ -53,95 +71,145 @@ function stripTrailingSlashes(value: string): string {
   while (s.endsWith("/")) s = s.slice(0, -1);
   return s;
 }
-
 function rewritePreviewOrigin(value: string, expectedHostname: string, previewLabel: string, localOrigin: string): string {
   try {
     const parsed = new URL(value);
     const host = parsed.hostname.toLowerCase();
-    const matchesExpected =
-      (parsed.protocol === "https:" && host === expectedHostname)
-      || (parsed.protocol === "http:" && host === `${previewLabel}.localhost`);
-    if (matchesExpected) {
+    if ((parsed.protocol === "https:" && host === expectedHostname) || (parsed.protocol === "http:" && host === `${previewLabel}.localhost`)) {
       return value === parsed.origin ? localOrigin : `${localOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
     }
   } catch {}
   return value;
 }
-
 export class LivePreviewHost {
   private readonly previews = new Map<string, LocalPreviewEntry>();
   private readonly activeRequests = new Map<string, ActiveUpstreamRequest>();
-
+  private readonly pendingRegisters = new Map<string, Set<(res: RegisterResultFrame | LivePreviewError) => void>>();
+  private livenessTimer: ReturnType<typeof setInterval> | null = null;
+  private livenessChecking = false;
   constructor(private readonly opts: LivePreviewHostOptions) {}
-
   private now(): number { return this.opts.now ? this.opts.now() : Date.now(); }
-
+  private ensureLivenessTimer(): void {
+    const intervalMs = this.opts.livenessIntervalMs ?? 15_000;
+    if (this.livenessTimer || this.previews.size === 0 || intervalMs <= 0) return;
+    this.livenessTimer = setInterval(() => { void this.runLivenessCheck(); }, intervalMs);
+    this.livenessTimer.unref?.();
+  }
+  private stopLivenessTimer(): void {
+    if (!this.livenessTimer) return;
+    clearInterval(this.livenessTimer);
+    this.livenessTimer = null;
+  }
+  private async probeEntry(entry: LocalPreviewEntry): Promise<boolean> {
+    const probe = this.opts.probePort ?? ((port, host) => defaultProbePort(port, host, this.opts.livenessProbeTimeoutMs ?? 1_500));
+    if (await probe(entry.port, entry.loopbackHost)) return true;
+    const alt: "127.0.0.1" | "::1" = entry.loopbackHost === "127.0.0.1" ? "::1" : "127.0.0.1";
+    if (await probe(entry.port, alt)) {
+      entry.loopbackHost = alt;
+      return true;
+    }
+    return false;
+  }
+  private async runLivenessCheck(): Promise<void> {
+    if (this.livenessChecking || this.previews.size === 0) return;
+    this.livenessChecking = true;
+    try {
+      this.pruneExpired();
+      const threshold = this.opts.livenessFailureThreshold ?? 3;
+      await Promise.all([...this.previews.values()].map(async (entry) => {
+        const alive = await this.probeEntry(entry);
+        if (this.previews.get(entry.previewId) !== entry) return;
+        if (alive) {
+          entry.missedProbes = 0;
+          return;
+        }
+        entry.missedProbes += 1;
+        if (entry.missedProbes >= threshold) this.close(entry.previewId);
+      }));
+    } finally { this.livenessChecking = false; }
+  }
+  private notifyRegisterWaiters(previewId: string, result: RegisterResultFrame | LivePreviewError): void {
+    const waiters = this.pendingRegisters.get(previewId);
+    if (!waiters) return;
+    for (const notify of [...waiters]) notify(result);
+  }
+  private awaitRegister(frame: Extract<LivePreviewUplinkFrame, { type: "live_preview:register" }>): Promise<void> {
+    const timeoutMs = this.opts.registerTimeoutMs ?? 5_000;
+    return new Promise<void>((resolve, reject) => {
+      const settle = (res: RegisterResultFrame | LivePreviewError) => {
+        clearTimeout(timer);
+        const set = this.pendingRegisters.get(frame.previewId);
+        set?.delete(settle);
+        if (set?.size === 0) this.pendingRegisters.delete(frame.previewId);
+        if (res instanceof Error) reject(res);
+        else if (res.ok) resolve();
+        else reject(previewError(res.code ?? "LIVE_PREVIEW_REJECTED", res.error ?? "Live Preview rejected", res.status ?? 409));
+      };
+      const timer = setTimeout(() => { settle(previewError("LIVE_PREVIEW_REGISTER_TIMEOUT", "Timed out registering Live Preview", 504)); }, timeoutMs);
+      timer.unref?.();
+      const set = this.pendingRegisters.get(frame.previewId) ?? new Set();
+      set.add(settle);
+      this.pendingRegisters.set(frame.previewId, set);
+      if (!this.opts.sendFrame(frame)) settle(previewError("MACHINE_OFFLINE", "Control channel is offline; cannot register Live Preview", 503));
+    });
+  }
   private toSummary(entry: LocalPreviewEntry): LivePreviewSessionSummary {
     const contentOrigin = `https://${previewSubdomainLabel(entry.previewId)}.alook.page`;
     const openOrigin = this.opts.openUrlOrigin ? stripTrailingSlashes(this.opts.openUrlOrigin.trim()) : "";
-    const liveUrl = openOrigin && this.opts.machineId
-      ? `${openOrigin}/api/community/machines/${encodeURIComponent(this.opts.machineId)}/live-previews/${entry.previewId}/open`
-      : contentOrigin;
+    const liveUrl = openOrigin && this.opts.machineId ? `${openOrigin}/api/community/machines/${encodeURIComponent(this.opts.machineId)}/live-previews/${entry.previewId}/open` : contentOrigin;
     return { previewId: entry.previewId, port: entry.port, title: entry.title, expiresAt: new Date(entry.expiresAt).toISOString(), liveUrl, contentOrigin };
   }
-
   private pruneExpired(): void {
     const now = this.now();
+    const idleMs = this.opts.idleTimeoutMs ?? 15 * 60_000;
     for (const [id, entry] of this.previews) {
-      if (entry.expiresAt <= now) this.close(id);
+      if (entry.expiresAt <= now || (idleMs > 0 && now - entry.lastActivityAt >= idleMs)) this.close(id);
     }
   }
-
-  open(input: { port: number; host?: string; ttl?: string; ttlMs?: number; title?: string; agentId?: string }): LivePreviewSessionSummary {
+  async open(input: { port: number; host?: string; ttl?: string; ttlMs?: number; title?: string }): Promise<LivePreviewSessionSummary> {
     this.pruneExpired();
     const checked = validateLivePreviewTarget({ host: input.host, port: input.port, dynamicBlockedPorts: this.opts.getBlockedPorts?.() });
     if (!checked.ok) throw previewError(checked.code, checked.error, checked.code === "BLOCKED_PORT" ? 403 : 400);
-    if (this.previews.size >= LIVE_PREVIEW_MAX_PER_MACHINE) throw previewError("TOO_MANY_PREVIEWS", `Maximum ${LIVE_PREVIEW_MAX_PER_MACHINE} active Live Previews reached`, 429);
-    if (input.agentId && [...this.previews.values()].filter((e) => e.agentId === input.agentId).length >= LIVE_PREVIEW_MAX_PER_BOT) {
-      throw previewError("TOO_MANY_BOT_PREVIEWS", `Maximum ${LIVE_PREVIEW_MAX_PER_BOT} active Live Previews per bot reached`, 429);
-    }
     let ttlMs: number;
-    try { ttlMs = parseLivePreviewTtlMs(input.ttlMs ?? input.ttl); } catch (err) {
-      throw previewError("INVALID_TTL", err instanceof Error ? err.message : String(err), 400);
-    }
-    const previewId = `lp_${randomBytes(12).toString("hex")}`;
-    const title = (input.title?.trim() || `Local Preview :${checked.port}`).slice(0, 256);
+    try { ttlMs = parseLivePreviewTtlMs(input.ttlMs ?? input.ttl); } catch (err) { throw previewError("INVALID_TTL", err instanceof Error ? err.message : String(err), 400); }
+    const existing = [...this.previews.values()].find((e) => e.port === checked.port);
+    const previewId = existing?.previewId ?? `lp_${randomBytes(12).toString("hex")}`;
+    const title = (input.title?.trim() || existing?.title || `Local Preview :${checked.port}`).slice(0, 256);
     const expiresAt = this.now() + ttlMs;
-    const timer = setTimeout(() => { this.close(previewId); }, ttlMs);
+    await this.awaitRegister({ type: "live_preview:register", previewId, port: checked.port, title, expiresAt });
+    const current = this.previews.get(previewId);
+    if (current) clearTimeout(current.timer);
+    const timer = setTimeout(() => { this.close(previewId); }, Math.max(1, expiresAt - this.now()));
     timer.unref?.();
-    const entry: LocalPreviewEntry = { previewId, port: checked.port, title, expiresAt, ...(input.agentId ? { agentId: input.agentId } : {}), loopbackHost: "127.0.0.1", timer };
+    const entry: LocalPreviewEntry = {
+      previewId, port: checked.port, title, expiresAt, lastActivityAt: this.now(),
+      loopbackHost: current?.loopbackHost ?? "127.0.0.1", timer, missedProbes: 0,
+    };
     this.previews.set(previewId, entry);
-    if (!this.opts.sendFrame({ type: "live_preview:register", previewId, port: checked.port, title, expiresAt })) {
-      clearTimeout(timer);
-      this.previews.delete(previewId);
-      throw previewError("MACHINE_OFFLINE", "Control channel is offline; cannot register Live Preview", 503);
-    }
+    this.ensureLivenessTimer();
     return this.toSummary(entry);
   }
-
-  list(agentId?: string): LivePreviewSessionSummary[] {
+  list(): LivePreviewSessionSummary[] {
     this.pruneExpired();
-    return [...this.previews.values()].filter((e) => !agentId || e.agentId === agentId).map((e) => this.toSummary(e));
+    return [...this.previews.values()].map((e) => this.toSummary(e));
   }
-
-  close(previewId: string, agentId?: string): { closed: boolean; previewId: string } {
+  close(previewId: string): { closed: boolean; previewId: string } {
     const entry = this.previews.get(previewId);
     if (!entry) return { closed: false, previewId };
-    if (agentId && entry.agentId && entry.agentId !== agentId) throw previewError("FORBIDDEN", "Cannot close another bot's Live Preview", 403);
     clearTimeout(entry.timer);
     this.previews.delete(previewId);
-    for (const active of [...this.activeRequests.values()]) {
-      if (active.previewId === previewId) active.cancel();
-    }
+    if (this.previews.size === 0) this.stopLivenessTimer();
+    this.notifyRegisterWaiters(previewId, previewError("LIVE_PREVIEW_CLOSED", "Live Preview closed", 410));
+    for (const active of [...this.activeRequests.values()]) { if (active.previewId === previewId) active.cancel(); }
     this.opts.sendFrame({ type: "live_preview:close", previewId });
     return { closed: true, previewId };
   }
-
   closeAll(): void {
+    for (const id of [...this.pendingRegisters.keys()]) this.notifyRegisterWaiters(id, previewError("MACHINE_OFFLINE", "Control channel is offline; cannot register Live Preview", 503));
     for (const id of [...this.previews.keys()]) this.close(id);
+    this.stopLivenessTimer();
     for (const active of [...this.activeRequests.values()]) active.cancel();
   }
-
   private sendErrorResponse(requestId: string, status: number, error: string): void {
     this.opts.sendFrame({
       type: "live_preview:http_res", requestId, status, headers: [["content-type", "application/json; charset=utf-8"]],
@@ -150,6 +218,10 @@ export class LivePreviewHost {
   }
 
   async handleHostCommand(command: LivePreviewHostCommand): Promise<void> {
+    if (command.type === "live_preview:register_result") {
+      this.notifyRegisterWaiters(command.previewId, command);
+      return;
+    }
     if (command.type === "live_preview:http_cancel") {
       this.activeRequests.get(command.requestId)?.cancel();
       return;
@@ -194,6 +266,7 @@ export class LivePreviewHost {
   }
 
   private proxyToLoopback(frame: LivePreviewHttpReqFrame, entry: LocalPreviewEntry): Promise<void> {
+    entry.lastActivityAt = this.now();
     const port = entry.port;
     const headers: Record<string, string | string[]> = {};
     for (const [key, value] of frame.headers) {
@@ -254,15 +327,11 @@ export class LivePreviewHost {
 
       const attempt = (targetHost: "127.0.0.1" | "::1") => {
         const req = http.request({
-          host: targetHost,
-          port,
-          method: frame.method,
-          path: frame.path,
-          headers,
-          timeout: timeoutMs,
-          maxHeaderSize: LIVE_PREVIEW_MAX_HEADER_BYTES + 16 * 1024,
+          host: targetHost, port, method: frame.method, path: frame.path, headers,
+          timeout: timeoutMs, maxHeaderSize: LIVE_PREVIEW_MAX_HEADER_BYTES + 16 * 1024,
         }, (res) => {
           entry.loopbackHost = targetHost;
+          entry.missedProbes = 0;
           currentRes = res;
           const status = res.statusCode ?? 502;
           if (status < 200 || status > 599) return cancel(502, `Unsupported upstream HTTP status ${status}`);

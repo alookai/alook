@@ -174,7 +174,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   });
   channel.onCommand((command) => {
     if (
-      command.type !== "live_preview:http_req"
+      command.type !== "live_preview:register_result"
+      && command.type !== "live_preview:http_req"
       && command.type !== "live_preview:http_req_chunk"
       && command.type !== "live_preview:http_cancel"
     ) return;

@@ -8,8 +8,6 @@ export const LIVE_PREVIEW_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const LIVE_PREVIEW_DEFAULT_TTL_MS = 60 * 60_000;
 export const LIVE_PREVIEW_MIN_TTL_MS = 60_000;
 export const LIVE_PREVIEW_MAX_TTL_MS = 4 * 60 * 60_000;
-export const LIVE_PREVIEW_MAX_PER_MACHINE = 8;
-export const LIVE_PREVIEW_MAX_PER_BOT = 4;
 export const LIVE_PREVIEW_MAX_CONCURRENT_REQUESTS = 8;
 export const LIVE_PREVIEW_MAX_REQ_BYTES = 2 * 1024 * 1024;
 export const LIVE_PREVIEW_MAX_RES_BYTES = 4 * 1024 * 1024;
@@ -51,62 +49,43 @@ export function isBlockedLivePreviewPath(rawPath: string): boolean {
   }
   return LIVE_PREVIEW_BLOCKED_PATH_RE.test(candidate.replace(/\\/g, "/").replace(/\/{2,}/g, "/"));
 }
-
-export function previewSubdomainLabel(previewId: string): string {
-  return previewId.replace("_", "-");
-}
-
+export function previewSubdomainLabel(previewId: string): string { return previewId.replace("_", "-"); }
 export function parseLivePreviewTtlMs(raw?: string | number): number {
   if (raw === undefined || raw === null || raw === "") return LIVE_PREVIEW_DEFAULT_TTL_MS;
   let ms = typeof raw === "number" ? raw : NaN;
   if (typeof raw === "string") {
     if (raw.length > 32) throw new Error(`Invalid live preview TTL "${raw.slice(0, 32)}" (expected e.g. 15m, 60m, 2h)`);
-    const trimmed = raw.trim();
-    const match = /^(\d+)\s?(ms|s|m|h)?$/i.exec(trimmed);
+    const match = /^(\d+)\s?(ms|s|m|h)?$/i.exec(raw.trim());
     if (!match) throw new Error(`Invalid live preview TTL "${raw}" (expected e.g. 15m, 60m, 2h)`);
     const unit = (match[2] ?? "m").toLowerCase();
     ms = Number(match[1]) * (unit === "ms" ? 1 : unit === "s" ? 1_000 : unit === "h" ? 3_600_000 : 60_000);
   }
-  if (!Number.isFinite(ms) || ms < LIVE_PREVIEW_MIN_TTL_MS || ms > LIVE_PREVIEW_MAX_TTL_MS) {
-    throw new Error("Live preview TTL must be between 1m and 4h");
-  }
+  if (!Number.isFinite(ms) || ms < LIVE_PREVIEW_MIN_TTL_MS || ms > LIVE_PREVIEW_MAX_TTL_MS) throw new Error("Live preview TTL must be between 1m and 4h");
   return Math.floor(ms);
 }
-
 export type LivePreviewTargetValidation =
   | { ok: true; host: "127.0.0.1"; port: number }
   | { ok: false; code: "NON_LOOPBACK_HOST" | "INVALID_PORT" | "BLOCKED_PORT"; error: string };
-
 export function validateLivePreviewTarget(input: { host?: string; port: number; dynamicBlockedPorts?: Iterable<number> }): LivePreviewTargetValidation {
-  if (input.host !== undefined && input.host !== "127.0.0.1") {
-    return { ok: false, code: "NON_LOOPBACK_HOST", error: `Live Preview Page only allows loopback 127.0.0.1 (got "${input.host}")` };
-  }
+  if (input.host !== undefined && input.host !== "127.0.0.1") return { ok: false, code: "NON_LOOPBACK_HOST", error: `Live Preview Page only allows loopback 127.0.0.1 (got "${input.host}")` };
   const { port } = input;
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    return { ok: false, code: "INVALID_PORT", error: `Invalid port: ${String(port)}` };
-  }
-  if (port < 1024 || LIVE_PREVIEW_BLOCKED_PORTS.has(port)) {
-    return { ok: false, code: "BLOCKED_PORT", error: `Port ${port} is blocked for Live Preview Page security` };
-  }
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return { ok: false, code: "INVALID_PORT", error: `Invalid port: ${String(port)}` };
+  if (port < 1024 || LIVE_PREVIEW_BLOCKED_PORTS.has(port)) return { ok: false, code: "BLOCKED_PORT", error: `Port ${port} is blocked for Live Preview Page security` };
   for (const blocked of input.dynamicBlockedPorts ?? []) {
     if (blocked === port) return { ok: false, code: "BLOCKED_PORT", error: `Port ${port} is reserved by Alook local services and cannot be exposed` };
   }
   return { ok: true, host: "127.0.0.1", port };
 }
-
 let headerEncoder: InstanceType<typeof TextEncoder> | undefined;
-const headerPairs = z
-  .array(z.tuple([z.string().min(1).max(128), z.string().max(8192)]))
-  .max(LIVE_PREVIEW_MAX_HEADER_PAIRS)
-  .refine((pairs) => {
-    const encoder = (headerEncoder ??= new TextEncoder());
-    let total = 0;
-    for (const [key, value] of pairs) {
-      total += encoder.encode(key).byteLength + encoder.encode(value).byteLength;
-      if (total > LIVE_PREVIEW_MAX_HEADER_BYTES) return false;
-    }
-    return true;
-  }, "Headers exceed 64 KiB total size limit");
+const headerPairs = z.array(z.tuple([z.string().min(1).max(128), z.string().max(8192)])).max(LIVE_PREVIEW_MAX_HEADER_PAIRS).refine((pairs) => {
+  const encoder = (headerEncoder ??= new TextEncoder());
+  let total = 0;
+  for (const [key, value] of pairs) {
+    total += encoder.encode(key).byteLength + encoder.encode(value).byteLength;
+    if (total > LIVE_PREVIEW_MAX_HEADER_BYTES) return false;
+  }
+  return true;
+}, "Headers exceed 64 KiB total size limit");
 const chunkBase64 = z.string().max(LIVE_PREVIEW_WS_CHUNK_B64_CHARS + 16);
 const previewIdField = z.string().regex(LIVE_PREVIEW_ID_RE);
 const requestIdField = z.string().regex(LIVE_PREVIEW_REQUEST_ID_RE);
@@ -128,27 +107,20 @@ export const LivePreviewHttpResFrameSchema = z.strictObject({
 export const LivePreviewHttpResChunkFrameSchema = z.strictObject({
   type: z.literal("live_preview:http_res_chunk"), requestId: requestIdField, seq: z.number().int().min(1).max(256), bodyBase64: chunkBase64, done: z.boolean(), error: z.string().max(512).optional(),
 });
+export const LivePreviewRegisterResultFrameSchema = z.strictObject({
+  type: z.literal("live_preview:register_result"), previewId: previewIdField, ok: z.boolean(),
+  status: z.number().int().min(400).max(599).optional(), code: z.string().min(1).max(64).optional(), error: z.string().min(1).max(512).optional(),
+});
 export const LivePreviewHostCommandSchema = z.discriminatedUnion("type", [
-  LivePreviewHttpReqFrameSchema, LivePreviewHttpReqChunkFrameSchema, LivePreviewHttpCancelFrameSchema,
+  LivePreviewRegisterResultFrameSchema, LivePreviewHttpReqFrameSchema, LivePreviewHttpReqChunkFrameSchema, LivePreviewHttpCancelFrameSchema,
 ]);
 
 export type LivePreviewHttpReqFrame = z.infer<typeof LivePreviewHttpReqFrameSchema>;
 export type LivePreviewHostCommand = z.infer<typeof LivePreviewHostCommandSchema>;
 export type LivePreviewUplinkFrame =
-  | z.infer<typeof LivePreviewRegisterFrameSchema>
-  | z.infer<typeof LivePreviewCloseFrameSchema>
-  | z.infer<typeof LivePreviewHttpResFrameSchema>
-  | z.infer<typeof LivePreviewHttpResChunkFrameSchema>;
-
-export interface LivePreviewSessionSummary {
-  previewId: string;
-  port: number;
-  title: string;
-  expiresAt: string;
-  liveUrl?: string;
-  contentOrigin?: string;
-}
-
+  | z.infer<typeof LivePreviewRegisterFrameSchema> | z.infer<typeof LivePreviewCloseFrameSchema>
+  | z.infer<typeof LivePreviewHttpResFrameSchema> | z.infer<typeof LivePreviewHttpResChunkFrameSchema>;
+export interface LivePreviewSessionSummary { previewId: string; port: number; title: string; expiresAt: string; liveUrl?: string; contentOrigin?: string; }
 export interface LivePreviewServerApi {
   livePreviewOpen?(req: { port: number; ttl?: string; title?: string }): Promise<LivePreviewSessionSummary>;
   livePreviewList?(): Promise<{ previews: LivePreviewSessionSummary[] }>;

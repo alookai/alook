@@ -127,6 +127,25 @@ describe("live-preview shared guards", () => {
       requestId: "lpr_1",
     }).success).toBe(true);
     expect(LivePreviewHostCommandSchema.safeParse({
+      type: "live_preview:register_result",
+      previewId: "lp_0123456789abcdef01234567",
+      ok: true,
+    }).success).toBe(true);
+    expect(LivePreviewHostCommandSchema.safeParse({
+      type: "live_preview:register_result",
+      previewId: "lp_0123456789abcdef01234567",
+      ok: false,
+      status: 409,
+      code: "PAGE_LIMIT_REACHED",
+      error: "Page limit reached (8/8).",
+    }).success).toBe(true);
+    expect(LivePreviewHostCommandSchema.safeParse({
+      type: "live_preview:register_result",
+      previewId: "lp_0123456789abcdef01234567",
+      ok: false,
+      status: 200,
+    }).success).toBe(false);
+    expect(LivePreviewHostCommandSchema.safeParse({
       type: "live_preview:http_req",
       requestId: "lpr_1",
       previewId: "lp_0123456789abcdef01234567",

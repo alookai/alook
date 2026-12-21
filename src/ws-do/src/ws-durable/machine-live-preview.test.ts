@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { LIVE_PREVIEW_WS_CHUNK_BYTES, guardInternalWorkerHttpRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { handleStaticPageHostRequest } from "../../../page-host/src/static-host.mjs"
 import {
   clearLivePreviewsOnMachineOffline,
@@ -25,15 +26,36 @@ function makeStorageBacking() {
   return { store, storage }
 }
 
-function makeContext(storage = makeStorageBacking().storage) {
+function makeContext(storage = makeStorageBacking().storage, withDb = true) {
   return {
     livePreviewState: createLivePreviewMachineState(),
     ctx: { storage },
+    ...(withDb ? { env: { DB: {} as D1Database } } : {}),
   } as unknown as WsDurableContext
+}
+
+function makeWsMock() {
+  const sent: Array<Record<string, unknown>> = []
+  const ws = { send: vi.fn((raw: string) => { sent.push(JSON.parse(raw) as Record<string, unknown>) }) } as unknown as WebSocket
+  return { ws, sent }
 }
 
 describe("ws-do machine-live-preview relay", () => {
   const identity: CommunityMachineIdentity = { userId: OWNER, machineId: "mach_1", credentialHash: "h" }
+  let capacitySpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    capacitySpy = vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({
+      plan: { id: "free", displayName: "Free" },
+      isFounder: false,
+      ownedCount: 0,
+      limit: 8,
+    })
+  })
+
+  afterEach(() => {
+    capacitySpy.mockRestore()
+  })
 
   it("persists previews and burned ticket jtis across DO hibernation", async () => {
     const { storage } = makeStorageBacking()
@@ -385,6 +407,7 @@ describe("ws-do machine-live-preview relay", () => {
     const ctx = {
       livePreviewState: createLivePreviewMachineState(),
       ctx: { storage, getWebSockets: () => sockets },
+      env: { DB: {} as D1Database },
     } as unknown as WsDurableContext
     const respondOnSend = (bucket: string[]) => (raw: string) => {
       bucket.push(raw)
@@ -614,5 +637,77 @@ describe("ws-do machine-live-preview relay", () => {
     )
     expect(liveRes.status).toBe(200)
     expect(await liveRes.text()).toBe("<h1>Hibernation OK</h1>")
+  })
+
+  it("enforces native Alook Page quota SSOT (pages.max), supports per-port in-place dedup, and fails closed on entitlement/DB errors", async () => {
+    const ctx = makeContext()
+    const { ws, sent } = makeWsMock()
+
+    // Owned 6 static pages + 2 live previews = 8/8 (Free limit)
+    capacitySpy.mockResolvedValue({ plan: { id: "free", displayName: "Free" }, isFounder: false, ownedCount: 6, limit: 8 })
+
+    const id1 = "lp_111111111111111111111111"
+    const id2 = "lp_222222222222222222222222"
+    const id3 = "lp_333333333333333333333333"
+    const id2Replacement = "lp_444444444444444444444444"
+
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id1, port: 3001, title: "App 1", expiresAt: Date.now() + 60_000 }, identity, ws)
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id2, port: 3002, title: "App 2", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent.slice(0, 2)).toEqual([
+      { type: "live_preview:register_result", previewId: id1, ok: true },
+      { type: "live_preview:register_result", previewId: id2, ok: true },
+    ])
+
+    // 3rd distinct port hits 8/8 limit -> rejected with 409 PAGE_LIMIT_REACHED
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id3, port: 3003, title: "App 3", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent[2]).toEqual({
+      type: "live_preview:register_result",
+      previewId: id3,
+      ok: false,
+      status: 409,
+      code: "PAGE_LIMIT_REACHED",
+      error: "Page limit reached (8/8). Close an active Live Preview or delete an existing Page first.",
+    })
+    expect(ctx.livePreviewState?.previews.has(id3)).toBe(false)
+
+    // Same previewId refresh at 8/8 succeeds without consuming another slot
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id1, port: 3001, title: "App 1 Updated", expiresAt: Date.now() + 120_000 }, identity, ws)
+    expect(sent[3]).toEqual({ type: "live_preview:register_result", previewId: id1, ok: true })
+    expect(ctx.livePreviewState?.previews.get(id1)?.title).toBe("App 1 Updated")
+
+    // Different previewId on SAME port 3002 at 8/8 replaces in-place without consuming another slot
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id2Replacement, port: 3002, title: "App 2 Replaced", expiresAt: Date.now() + 120_000 }, identity, ws)
+    expect(sent[4]).toEqual({ type: "live_preview:register_result", previewId: id2Replacement, ok: true })
+    expect(ctx.livePreviewState?.previews.has(id2)).toBe(false)
+    expect(ctx.livePreviewState?.previews.has(id2Replacement)).toBe(true)
+    expect(ctx.livePreviewState?.previews.size).toBe(2)
+
+    // Closing one frees a slot so port 3003 now succeeds
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:close", previewId: id1 }, identity, ws)
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: id3, port: 3003, title: "App 3", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent[5]).toEqual({ type: "live_preview:register_result", previewId: id3, ok: true })
+
+    // Higher plan entitlement allows >8 concurrent previews (no hardcoded 8 cap)
+    capacitySpy.mockResolvedValue({ plan: { id: "pro", displayName: "Pro" }, isFounder: false, ownedCount: 0, limit: 20 })
+    for (let i = 0; i < 10; i += 1) {
+      const pid = `lp_${String(i).padStart(24, "a")}`
+      await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: pid, port: 4100 + i, title: `Pro ${i}`, expiresAt: Date.now() + 60_000 }, identity, ws)
+      expect(sent.at(-1)).toEqual({ type: "live_preview:register_result", previewId: pid, ok: true })
+    }
+    expect(ctx.livePreviewState?.previews.size).toBe(12)
+
+    // ProductEntitlementUnavailableError fails closed with 503 PAGE_LIMIT_UNAVAILABLE
+    capacitySpy.mockRejectedValueOnce(new queries.productPlan.ProductEntitlementUnavailableError("pages.max", "plan_unavailable"))
+    const idUnavail = "lp_555555555555555555555555"
+    await handleLivePreviewUplinkFrame(ctx, { type: "live_preview:register", previewId: idUnavail, port: 5001, title: "Unavail", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent.at(-1)).toMatchObject({ type: "live_preview:register_result", previewId: idUnavail, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE" })
+    expect(ctx.livePreviewState?.previews.has(idUnavail)).toBe(false)
+
+    // Missing DB on context also fails closed with 503 PAGE_LIMIT_UNAVAILABLE
+    const bareCtx = makeContext(undefined, false)
+    const idNoDb = "lp_666666666666666666666666"
+    await handleLivePreviewUplinkFrame(bareCtx, { type: "live_preview:register", previewId: idNoDb, port: 5002, title: "NoDB", expiresAt: Date.now() + 60_000 }, identity, ws)
+    expect(sent.at(-1)).toMatchObject({ type: "live_preview:register_result", previewId: idNoDb, ok: false, status: 503, code: "PAGE_LIMIT_UNAVAILABLE" })
+    expect(bareCtx.livePreviewState?.previews.has(idNoDb)).toBe(false)
   })
 })

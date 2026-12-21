@@ -108,7 +108,7 @@ export async function handleCommunityMachineMessage(
     case "live_preview:close":
     case "live_preview:http_res":
     case "live_preview:http_res_chunk":
-      await handleLivePreviewUplinkFrame(context, parsed, identity)
+      await handleLivePreviewUplinkFrame(context, parsed, identity, ws)
       return
     case "ready":
       await handleReadyFrame(context, parsed, identity, ws)

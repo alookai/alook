@@ -38,13 +38,10 @@ function isBlockedPreviewPath(pathname) {
       const decoded = decodeURIComponent(candidate);
       if (decoded === candidate) break;
       candidate = decoded.split(/[?#]/, 1)[0] ?? "";
-    } catch {
-      return true;
-    }
+    } catch { return true; }
   }
   return BLOCKED_PATH_RE.test(candidate.replace(/\\/g, "/").replace(/\/{2,}/g, "/"));
 }
-
 function firstCookie(headerValue, targetName) {
   for (const part of (headerValue ?? "").split(";")) {
     const eq = part.indexOf("=");
@@ -52,7 +49,6 @@ function firstCookie(headerValue, targetName) {
   }
   return null;
 }
-
 function stripAuthCookies(headerValue) {
   const kept = (headerValue ?? "").split(";").map((p) => p.trim()).filter((part) => {
     const eq = part.indexOf("=");
@@ -60,7 +56,6 @@ function stripAuthCookies(headerValue) {
   });
   return kept.length > 0 ? kept.join("; ") : null;
 }
-
 function sanitizeSetCookie(rawValue, isHttps) {
   const parts = rawValue.split(";").map((p) => p.trim()).filter(Boolean);
   const eq = parts[0]?.indexOf("=") ?? -1;
@@ -70,7 +65,6 @@ function sanitizeSetCookie(rawValue, isHttps) {
   if (isHttps && !attrs.some((attr) => /^secure$/i.test(attr))) attrs.push("Secure");
   return [parts[0], ...attrs].join("; ");
 }
-
 function isPrivateOrLoopbackHost(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "::" || host === "0.0.0.0" || /^(?:fc|fd|fe[89ab])[0-9a-f]*:|^::ffff:/i.test(host)) return true;
@@ -79,16 +73,11 @@ function isPrivateOrLoopbackHost(hostname) {
   const [a, b] = [Number(m[1]), Number(m[2])];
   return a === 0 || a === 10 || (a === 100 && b >= 64 && b <= 127) || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
-
 function sanitizeUpstreamLocation(rawLocation, baseOrigin, upstreamPort) {
   if (/[\u0000-\u001f\u007f]/.test(rawLocation)) return null;
   if (rawLocation.startsWith("/") && !rawLocation.startsWith("//") && !rawLocation.startsWith("/\\")) return rawLocation;
   let target;
-  try {
-    target = new URL(rawLocation, baseOrigin);
-  } catch {
-    return null;
-  }
+  try { target = new URL(rawLocation, baseOrigin); } catch { return null; }
   if (target.protocol !== "http:" && target.protocol !== "https:") return null;
   const host = target.hostname.toLowerCase();
   if (host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1") {
@@ -99,7 +88,6 @@ function sanitizeUpstreamLocation(rawLocation, baseOrigin, upstreamPort) {
   }
   return isPrivateOrLoopbackHost(host) ? null : target.href;
 }
-
 async function wsDoFetch(env, path, init, helpers) {
   const headers = new Headers(init.headers);
   const token = typeof env?.ALOOK_INTERNAL_TOKEN === "string" ? env.ALOOK_INTERNAL_TOKEN.trim() : "";
@@ -113,82 +101,51 @@ async function wsDoFetch(env, path, init, helpers) {
   } catch {}
   return helpers.json({ error: "Live Preview relay unavailable" }, 503);
 }
-
 export async function handleLivePreviewTicketMint(request, env, helpers) {
   const body = await helpers.readBodyJson(request, 4096);
   const previewId = typeof body?.previewId === "string" ? body.previewId.trim() : "";
   const machineId = typeof body?.machineId === "string" ? body.machineId.trim() : "";
   const ownerUserId = typeof body?.ownerUserId === "string" ? body.ownerUserId.trim() : "";
-  if (!LIVE_PREVIEW_ID_RE.test(previewId) || !MACHINE_ID_RE.test(machineId) || !ownerUserId || ownerUserId.length > 128) {
-    return helpers.json({ error: "Invalid Live Preview ticket request" }, 400);
-  }
-  if (ownerUserId.startsWith("public:")) {
-    return helpers.json({ error: "Public sharing is forbidden for Live Preview Pages", code: "LIVE_PREVIEW_PUBLIC_SHARE_FORBIDDEN" }, 403);
-  }
+  if (!LIVE_PREVIEW_ID_RE.test(previewId) || !MACHINE_ID_RE.test(machineId) || !ownerUserId || ownerUserId.length > 128) return helpers.json({ error: "Invalid Live Preview ticket request" }, 400);
+  if (ownerUserId.startsWith("public:")) return helpers.json({ error: "Public sharing is forbidden for Live Preview Pages", code: "LIVE_PREVIEW_PUBLIC_SHARE_FORBIDDEN" }, 403);
   const exp = Date.now() + TICKET_TTL_MS;
   const ticket = helpers.signToken(env.ALOOK_PAGE_SERVICE_KEY, { t: "lp_ticket", pid: previewId, mid: machineId, uid: ownerUserId, jti: randomBytes(16).toString("base64url"), exp }, "lp_ticket");
   const contentOrigin = helpers.contentOriginForArtifact(env, previewId);
-  return helpers.json({
-    authUrl: `${contentOrigin}/_lp/auth?ticket=${encodeURIComponent(ticket)}`,
-    contentOrigin,
-    previewId,
-    expiresAt: new Date(exp).toISOString(),
-  });
+  return helpers.json({ authUrl: `${contentOrigin}/_lp/auth?ticket=${encodeURIComponent(ticket)}`, contentOrigin, previewId, expiresAt: new Date(exp).toISOString() });
 }
-
 export async function handleLivePreviewHostRequest(request, url, env, previewId, helpers) {
   const isHttps = url.protocol === "https:";
   if (!isHttps && !helpers.isLoopbackHost(url.hostname)) return helpers.json({ error: "HTTPS required for Live Preview Page" }, 403);
   const cookieName = isHttps ? HTTPS_COOKIE : DEV_COOKIE;
-
   if (url.pathname === "/_lp/auth" && request.method === "GET") {
     const now = Date.now();
     const ticket = helpers.verifyToken(env.ALOOK_PAGE_SERVICE_KEY, url.searchParams.get("ticket"), "lp_ticket", now);
-    if (!ticket || ticket.t !== "lp_ticket" || ticket.pid !== previewId || typeof ticket.jti !== "string" || typeof ticket.mid !== "string" || typeof ticket.uid !== "string") {
-      return helpers.json({ error: "Invalid or expired Live Preview ticket" }, 403);
-    }
-    const exchangeRes = await wsDoFetch(
-      env,
-      `/community-machine/by-id/${encodeURIComponent(ticket.mid)}/live-preview/${encodeURIComponent(previewId)}/exchange`,
-      { method: "POST", headers: { "content-type": "application/json", "x-alook-owner-id": ticket.uid }, body: JSON.stringify({ jti: ticket.jti, exp: ticket.exp }) },
-      helpers,
-    );
+    if (!ticket || ticket.t !== "lp_ticket" || ticket.pid !== previewId || typeof ticket.jti !== "string" || typeof ticket.mid !== "string" || typeof ticket.uid !== "string") return helpers.json({ error: "Invalid or expired Live Preview ticket" }, 403);
+    const exchangeRes = await wsDoFetch(env, `/community-machine/by-id/${encodeURIComponent(ticket.mid)}/live-preview/${encodeURIComponent(previewId)}/exchange`, {
+      method: "POST", headers: { "content-type": "application/json", "x-alook-owner-id": ticket.uid }, body: JSON.stringify({ jti: ticket.jti, exp: ticket.exp }),
+    }, helpers);
     if (!exchangeRes.ok) return helpers.json(await exchangeRes.json().catch(() => ({ error: "Live Preview unavailable" })), exchangeRes.status);
     const doName = exchangeRes.headers.get("x-alook-do-name")?.trim() || undefined;
     const sessionExp = Number((await exchangeRes.json()).expiresAt) || now + 60_000;
-    const sessionCookie = helpers.signToken(env.ALOOK_PAGE_SERVICE_KEY, {
-      t: "lp_session", pid: previewId, mid: ticket.mid, uid: ticket.uid, ...(doName ? { dn: doName } : {}), exp: sessionExp,
-    }, "lp_session");
+    const sessionCookie = helpers.signToken(env.ALOOK_PAGE_SERVICE_KEY, { t: "lp_session", pid: previewId, mid: ticket.mid, uid: ticket.uid, ...(doName ? { dn: doName } : {}), exp: sessionExp }, "lp_session");
     const cookieParts = [`${cookieName}=${sessionCookie}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${Math.max(1, Math.floor((sessionExp - now) / 1000))}`, ...(isHttps ? ["Secure"] : [])];
     return new Response('<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Continue</a>', {
-      status: 200,
-      headers: { ...SEC_HEADERS, "content-type": "text/html; charset=utf-8", "set-cookie": cookieParts.join("; "), "content-security-policy": "default-src 'none'; frame-ancestors 'none'" },
+      status: 200, headers: { ...SEC_HEADERS, "content-type": "text/html; charset=utf-8", "set-cookie": cookieParts.join("; "), "content-security-policy": "default-src 'none'; frame-ancestors 'none'" },
     });
   }
-
   if (!ALLOWED_METHODS.has(request.method)) return helpers.json({ error: "Method Not Allowed" }, 405);
   if (isBlockedPreviewPath(url.pathname)) return helpers.json({ error: "Forbidden Live Preview path" }, 403);
-
   const reqOrigin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site")?.toLowerCase() ?? "";
   const fetchMode = request.headers.get("sec-fetch-mode")?.toLowerCase() ?? "";
   const isRead = request.method === "GET" || request.method === "HEAD";
-  if (
-    (reqOrigin && reqOrigin !== url.origin)
-    || fetchSite === "same-site"
-    || (!isRead && ((fetchSite && fetchSite !== "same-origin") || (reqOrigin !== url.origin && fetchSite !== "same-origin")))
-    || (isRead && fetchSite === "cross-site" && fetchMode !== "navigate")
-  ) {
+  if ((reqOrigin && reqOrigin !== url.origin) || fetchSite === "same-site" || (!isRead && ((fetchSite && fetchSite !== "same-origin") || (reqOrigin !== url.origin && fetchSite !== "same-origin"))) || (isRead && fetchSite === "cross-site" && fetchMode !== "navigate")) {
     return helpers.json({ error: "Cross-origin Live Preview request forbidden" }, 403);
   }
-
   const rawSession = firstCookie(request.headers.get("cookie"), cookieName);
   if (!rawSession) return helpers.json({ error: "Owner authentication required for Live Preview Page" }, 401);
   const session = helpers.verifyToken(env.ALOOK_PAGE_SERVICE_KEY, rawSession, "lp_session");
-  if (!session || session.t !== "lp_session" || session.pid !== previewId || typeof session.mid !== "string" || typeof session.uid !== "string") {
-    return helpers.json({ error: "Forbidden: invalid or cross-preview session" }, 403);
-  }
-
+  if (!session || session.t !== "lp_session" || session.pid !== previewId || typeof session.mid !== "string" || typeof session.uid !== "string") return helpers.json({ error: "Forbidden: invalid or cross-preview session" }, 403);
   let bodyBase64;
   if (request.body && !isRead) {
     try {
@@ -199,7 +156,6 @@ export async function handleLivePreviewHostRequest(request, url, env, previewId,
       throw err;
     }
   }
-
   const forwardHeaders = [];
   for (const [key, value] of request.headers.entries()) {
     const lower = key.toLowerCase();
@@ -211,18 +167,11 @@ export async function handleLivePreviewHostRequest(request, url, env, previewId,
     }
     forwardHeaders.push([key, value]);
   }
-
-  const upstreamRes = await wsDoFetch(
-    env,
-    `/community-machine/by-id/${encodeURIComponent(session.mid)}/live-preview/${encodeURIComponent(previewId)}/proxy`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-alook-owner-id": session.uid, ...(typeof session.dn === "string" && session.dn ? { "x-alook-do-name": session.dn } : {}) },
-      body: JSON.stringify({ method: request.method, path: `${url.pathname}${url.search}`, headers: forwardHeaders, ...(bodyBase64 ? { bodyBase64 } : {}) }),
-    },
-    helpers,
-  );
-
+  const upstreamRes = await wsDoFetch(env, `/community-machine/by-id/${encodeURIComponent(session.mid)}/live-preview/${encodeURIComponent(previewId)}/proxy`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-alook-owner-id": session.uid, ...(typeof session.dn === "string" && session.dn ? { "x-alook-do-name": session.dn } : {}) },
+    body: JSON.stringify({ method: request.method, path: `${url.pathname}${url.search}`, headers: forwardHeaders, ...(bodyBase64 ? { bodyBase64 } : {}) }),
+  }, helpers);
   const outHeaders = new Headers({ ...SEC_HEADERS, "x-robots-tag": "noindex, nofollow", "content-security-policy": "frame-ancestors 'self'" });
   const rawLocation = upstreamRes.headers.get("location");
   if (rawLocation) {

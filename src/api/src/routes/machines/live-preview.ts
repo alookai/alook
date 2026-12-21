@@ -17,63 +17,41 @@ function parseOpenRef(c: Context<AppEnv>): { machineId: string; previewId: strin
   const machineId = c.req.param("id")?.trim() ?? ""
   const previewId = c.req.param("previewId")?.trim() ?? ""
   if (!isValidLocalMachineId(machineId) || !isLivePreviewId(previewId)) return null
-  return {
-    machineId,
-    previewId,
-    safeOpenPath: safeRedirectPath(`/api/community/machines/${encodeURIComponent(machineId)}/live-previews/${encodeURIComponent(previewId)}/open`, "/c/me"),
-  }
+  return { machineId, previewId, safeOpenPath: safeRedirectPath(`/api/community/machines/${encodeURIComponent(machineId)}/live-previews/${encodeURIComponent(previewId)}/open`, "/c/me") }
 }
 
-export const machineLivePreviewRoutes = new Hono<AppEnv>().get(
-  "/:id/live-previews/:previewId/open",
-  async (c, next) => {
-    if (/^bearer\s+cmk_/i.test(c.req.header("authorization")?.trim() ?? "")) {
-      return errJson("forbidden: not available to work threads", 403)
-    }
-    const fetchSite = c.req.header("sec-fetch-site")?.trim().toLowerCase()
-    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
-      if (!acceptsHtml(c)) return errJson("Cross-site Live Preview open forbidden", 403)
-      const ref = parseOpenRef(c)
-      if (!ref) return errJson("Invalid Live Preview reference", 400)
-      return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Open Live Preview</title></head><body><p><a href="${ref.safeOpenPath}">Open Live Preview</a></p></body></html>`,
-        { status: 200, headers: CONFIRM_PAGE_HEADERS },
-      )
-    }
-    await next()
-  },
-  optionalHumanAuth(),
-  async (c) => {
+export const machineLivePreviewRoutes = new Hono<AppEnv>().get("/:id/live-previews/:previewId/open", async (c, next) => {
+  if (/^bearer\s+cmk_/i.test(c.req.header("authorization")?.trim() ?? "")) return errJson("forbidden: not available to work threads", 403)
+  const fetchSite = c.req.header("sec-fetch-site")?.trim().toLowerCase()
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    if (!acceptsHtml(c)) return errJson("Cross-site Live Preview open forbidden", 403)
     const ref = parseOpenRef(c)
-    const human = c.get("humanAuth")
-    if (!human) {
-      if (!c.req.header("authorization") && acceptsHtml(c)) {
-        return new Response(null, { status: 302, headers: { ...REDIRECT_HEADERS, Location: `/sign-in?redirect=${encodeURIComponent(ref?.safeOpenPath ?? "/c/me")}` } })
-      }
-      return errJson("unauthorized", 401)
-    }
     if (!ref) return errJson("Invalid Live Preview reference", 400)
-    const rate = await checkRateLimit(c.env, "community:pageOpen", human.userId)
-    if (!rate.allowed) {
-      return Response.json({ error: "Too many Page opens" }, { status: 429, headers: { ...PRIVATE_NO_STORE, "Retry-After": String(rate.retryAfterSec) } })
-    }
-    if (!(await queries.communityMachine.getMachineByIdForUser(getDb(c.env.DB), human.userId, ref.machineId))) return errJson("Machine not found", 404)
-    const origin = pageHostOrigin(c.env.ALOOK_PAGE_ORIGIN)
-    const serviceKey = c.env.ALOOK_PAGE_SERVICE_KEY
-    if (!origin || !serviceKey || Buffer.byteLength(serviceKey) < 32) return errJson("Live Preview host unavailable", 503)
-    try {
-      const res = await fetchPageHost(c.env.ALOOK_PAGE_HOST, origin, "/alook/live-preview/ticket", {
-        method: "POST",
-        headers: { authorization: `Bearer ${serviceKey}`, "content-type": "application/json" },
-        body: JSON.stringify({ previewId: ref.previewId, machineId: ref.machineId, ownerUserId: human.userId }),
-        signal: AbortSignal.timeout(5_000),
-      }, c.env.NODE_ENV)
-      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-      if (!res.ok) return errJson(typeof body?.error === "string" ? body.error : "Live Preview unavailable", res.status)
-      if (typeof body?.authUrl !== "string" || typeof body?.contentOrigin !== "string") return errJson("Invalid Live Preview ticket response", 503)
-      return new Response(null, { status: 302, headers: { ...REDIRECT_HEADERS, Location: body.authUrl } })
-    } catch {
-      return errJson("Live Preview host unavailable", 503)
-    }
-  },
-)
+    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Open Live Preview</title></head><body><p><a href="${ref.safeOpenPath}">Open Live Preview</a></p></body></html>`, { status: 200, headers: CONFIRM_PAGE_HEADERS })
+  }
+  await next()
+}, optionalHumanAuth(), async (c) => {
+  const ref = parseOpenRef(c)
+  const human = c.get("humanAuth")
+  if (!human) {
+    if (!c.req.header("authorization") && acceptsHtml(c)) return new Response(null, { status: 302, headers: { ...REDIRECT_HEADERS, Location: `/sign-in?redirect=${encodeURIComponent(ref?.safeOpenPath ?? "/c/me")}` } })
+    return errJson("unauthorized", 401)
+  }
+  if (!ref) return errJson("Invalid Live Preview reference", 400)
+  const rate = await checkRateLimit(c.env, "community:pageOpen", human.userId)
+  if (!rate.allowed) return Response.json({ error: "Too many Page opens" }, { status: 429, headers: { ...PRIVATE_NO_STORE, "Retry-After": String(rate.retryAfterSec) } })
+  if (!(await queries.communityMachine.getMachineByIdForUser(getDb(c.env.DB), human.userId, ref.machineId))) return errJson("Machine not found", 404)
+  const origin = pageHostOrigin(c.env.ALOOK_PAGE_ORIGIN)
+  const serviceKey = c.env.ALOOK_PAGE_SERVICE_KEY
+  if (!origin || !serviceKey || Buffer.byteLength(serviceKey) < 32) return errJson("Live Preview host unavailable", 503)
+  try {
+    const res = await fetchPageHost(c.env.ALOOK_PAGE_HOST, origin, "/alook/live-preview/ticket", {
+      method: "POST", headers: { authorization: `Bearer ${serviceKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ previewId: ref.previewId, machineId: ref.machineId, ownerUserId: human.userId }), signal: AbortSignal.timeout(5_000),
+    }, c.env.NODE_ENV)
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    if (!res.ok) return errJson(typeof body?.error === "string" ? body.error : "Live Preview unavailable", res.status)
+    if (typeof body?.authUrl !== "string" || typeof body?.contentOrigin !== "string") return errJson("Invalid Live Preview ticket response", 503)
+    return new Response(null, { status: 302, headers: { ...REDIRECT_HEADERS, Location: body.authUrl } })
+  } catch { return errJson("Live Preview host unavailable", 503) }
+})
