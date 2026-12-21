@@ -145,19 +145,27 @@ export async function runInboxChannelJumpProbe({
     ? `[data-deck-active="true"] [data-testid="community-inbox-unread-channel-${dataset.serverA.betaCh}"]`
     : null
   const fallbackSel = '[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]'
-  const findChannelLink = async (sel) => {
+  const nextDot = page.locator('[data-testid="community-inbox-deck-dots"] button[aria-current="true"] + button').first()
+  const firstDot = page.locator('[data-testid="community-inbox-deck-dots"] button').first()
+  const stepToMatch = async (sel) => {
     const loc = page.locator(sel).first()
     if (await loc.count()) return loc
-    const deckDots = page.locator('[data-testid="community-inbox-deck-dots"] button')
-    const dotCount = Math.min(await deckDots.count(), 12)
-    for (let i = 0; i < dotCount; i++) {
-      await deckDots.nth(i).click()
+    for (let step = 0; step < 24; step++) {
+      if (!(await nextDot.count())) break
+      await nextDot.click()
       await waitForDeckSettled()
       if (await loc.count()) return loc
     }
     return null
   }
-  const channelLink = (preferredSel ? await findChannelLink(preferredSel) : null) ?? await findChannelLink(fallbackSel)
+  let channelLink = preferredSel ? await stepToMatch(preferredSel) : null
+  if (!channelLink) {
+    if (await firstDot.count()) {
+      await firstDot.click()
+      await waitForDeckSettled()
+    }
+    channelLink = await stepToMatch(fallbackSel)
+  }
   if (!channelLink) {
     await ensureClosed()
     return
