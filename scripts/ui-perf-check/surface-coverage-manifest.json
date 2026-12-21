@@ -4,6 +4,9 @@
   "maxLegacyBacklogCount": 46,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
+    "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": [
+      "dm_switch"
+    ],
     "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
       "forum_channel"
     ],

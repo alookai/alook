@@ -3135,6 +3135,29 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmMentionGroupDialog"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-dmmentiongroupprompt--desktop-light",
+          "region": "Open DmMentionGroupDialog with AvatarGroup and No/Yes/Don't remind me actions"
+        },
+        {
+          "story": "web-business-dmmentiongroupprompt--desktop-dark",
+          "region": "Open DmMentionGroupDialog dark theme verification"
+        },
+        {
+          "story": "web-business-dmmentiongroupprompt--overflow-and-pending",
+          "region": "DmMentionGroupDialog with +N AvatarGroupCount, Creating state, and inline error alert"
+        }
+      ],
+      "reason": "The authored story mounts DmMentionGroupDialog directly inside AccountFixtures across light, dark, and overflow/pending/error states."
+    },
+    {
       "source": "src/web/src/components/community/channels/dm/dm-route-error-frame.tsx",
       "application": "Web",
       "candidates": [
@@ -12603,6 +12626,24 @@
       "title": "Web/Business/Development diagnostic",
       "name": "Draggable",
       "source": "src/storybook/stories/business/diagnostic-pill.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--desktop-light",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Desktop Light",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--desktop-dark",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Desktop Dark",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmmentiongroupprompt--overflow-and-pending",
+      "title": "Web/Business/DmMentionGroupPrompt",
+      "name": "Overflow And Pending",
+      "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
     },
     {
       "id": "web-business-empty-states--shared-primitive",
