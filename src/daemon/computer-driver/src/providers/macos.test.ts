@@ -299,7 +299,7 @@ describe("macOS provider helper resolution & protocol", () => {
   });
 
   it("enables AXManualAccessibility, background /usr/bin/open -g launch, wrapper pruning, click evidence, and JSON hints in main.swift", () => {
-    const source = readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8");
+    const source = `${readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8")}\n${readFileSync(resolveNativeAssetPath("macos/primitives.swift"), "utf8")}`;
     expect(source).toContain('AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)');
     expect(source).not.toContain("AXEnhancedUserInterface");
     expect(source).toContain('"/usr/bin/open"');
@@ -433,6 +433,16 @@ describe("macOS live Swift helper integration", () => {
       });
       await expect(provider.listWindows({ app: "Passwords" })).rejects.toMatchObject({
         code: "app_blocked",
+      });
+      // Hardened launchApp rejects path separators and traversal segments
+      await expect(provider.launchApp({ app: "../tmp/Evil" })).rejects.toMatchObject({
+        code: "invalid_argument",
+      });
+      await expect(provider.launchApp({ app: "/System/Applications/Calculator.app" })).rejects.toMatchObject({
+        code: "invalid_argument",
+      });
+      await expect(provider.launchApp({ app: "Sub\\Evil" })).rejects.toMatchObject({
+        code: "invalid_argument",
       });
 
       // Read-only listWindows on Finder (or first running app); succeeds if AX granted, or returns clean permission_denied
@@ -716,6 +726,197 @@ try {
     } finally {
       await provider.dispose();
     }
+  });
+
+  it("enforces macOS Swift hit-test, launchApp bundle isolation, and captureDisplay guards via compiled Swift execution", { timeout: 90_000 }, () => {
+    const swiftc = findInstalledSwiftc();
+    expect(swiftc).toBeTruthy();
+    const scratch = makeTempDir("macos-sec-harness-");
+    const mainSrc = readFileSync(resolveNativeAssetPath("macos/main.swift"), "utf8");
+    const entryMarker = "signal(SIGPIPE, SIG_IGN)";
+    const markerIdx = mainSrc.indexOf(entryMarker);
+    expect(markerIdx).toBeGreaterThan(0);
+    const helperLibPath = join(scratch, "helper_main.swift");
+    writeFileSync(helperLibPath, mainSrc.slice(0, markerIdx), "utf8");
+
+    // Create temp allowed root & outside dir with real/fake .app bundles and symlinks
+    const allowedRoot = join(scratch, "AllowedApps");
+    const outsideRoot = join(scratch, "OutsideApps");
+    mkdirSync(allowedRoot, { recursive: true });
+    mkdirSync(outsideRoot, { recursive: true });
+
+    const makeFakeApp = (rootDir: string, appName: string, bundleId: string): string => {
+      const appPath = join(rootDir, `${appName}.app`);
+      mkdirSync(join(appPath, "Contents"), { recursive: true });
+      writeFileSync(
+        join(appPath, "Contents", "Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>${bundleId}</string>
+<key>CFBundleName</key><string>${appName}</string>
+</dict></plist>\n`,
+        "utf8",
+      );
+      return appPath;
+    };
+
+    const safeApp = makeFakeApp(allowedRoot, "SafeEditor", "com.example.safe-editor");
+    const blockedApp = makeFakeApp(allowedRoot, "1Password", "com.1password.1password");
+    const spoofedApp = makeFakeApp(allowedRoot, "TotallySafe", "com.1password.1password");
+    const outsideApp = makeFakeApp(outsideRoot, "EscapedTool", "com.example.escaped");
+    const symEscape = join(allowedRoot, "EscapeLink.app");
+    symlinkSync(outsideApp, symEscape, "dir");
+    const symBlocked = join(allowedRoot, "InnocentAlias.app");
+    symlinkSync(blockedApp, symBlocked, "dir");
+    const plainFile = join(allowedRoot, "not-an-app.sh");
+    writeFileSync(plainFile, "#!/bin/sh\n", "utf8");
+
+    const driverPath = join(scratch, "main.swift");
+    writeFileSync(
+      driverPath,
+      `
+import CoreGraphics
+import Foundation
+
+func codeOf(_ block: () throws -> Void) -> String {
+  do { try block(); return "ok" }
+  catch let e as HelperError { return e.code }
+  catch { return "other:\\(error)" }
+}
+
+let args = CommandLine.arguments
+let allowedRoot = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath().standardizedFileURL.path
+let safeApp = URL(fileURLWithPath: args[2])
+let symEscape = URL(fileURLWithPath: args[3])
+let symBlocked = URL(fileURLWithPath: args[4])
+let spoofedApp = URL(fileURLWithPath: args[5])
+let plainFile = URL(fileURLWithPath: args[6])
+
+let winBounds = CGRect(x: 100, y: 200, width: 400, height: 300)
+let targetEntry = OnScreenWindowEntry(windowId: 42, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: winBounds)
+let samePidPopupIn = OnScreenWindowEntry(windowId: 44, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 101, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 150, height: 100))
+let samePidMenuOut = OnScreenWindowEntry(windowId: 45, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 101, alpha: 1.0, bounds: CGRect(x: 200, y: 480, width: 180, height: 120))
+let blockedOverlay = OnScreenWindowEntry(windowId: 99, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 3, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let blockedOutOfBounds = OnScreenWindowEntry(windowId: 94, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 3, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
+let secOverlay = OnScreenWindowEntry(windowId: 98, pid: 2001, ownerName: "SecurityAgent", bundleId: "com.apple.SecurityAgent", layer: 10, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let foreignOverlay = OnScreenWindowEntry(windowId: 97, pid: 2002, ownerName: "Terminal", bundleId: "com.apple.Terminal", layer: 0, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let foreignOut = OnScreenWindowEntry(windowId: 93, pid: 2002, ownerName: "Terminal", bundleId: "com.apple.Terminal", layer: 0, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
+let siblingWin = OnScreenWindowEntry(windowId: 43, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: CGRect(x: 150, y: 250, width: 200, height: 200))
+let siblingWinOut = OnScreenWindowEntry(windowId: 46, pid: 1000, ownerName: "Notes", bundleId: "com.apple.Notes", layer: 0, alpha: 1.0, bounds: CGRect(x: 520, y: 250, width: 200, height: 200))
+let transparentOverlay = OnScreenWindowEntry(windowId: 96, pid: 2003, ownerName: "Overlay", bundleId: "com.example.overlay", layer: 5, alpha: 0.0, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+let invisibleBlockedHelper = OnScreenWindowEntry(windowId: 92, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 0, alpha: 0.0, bounds: CGRect(x: 0, y: 0, width: 400, height: 300))
+let blockedOtherDisplay = OnScreenWindowEntry(windowId: 95, pid: 2000, ownerName: "1Password", bundleId: "com.1password.1password", layer: 0, alpha: 1.0, bounds: CGRect(x: 2000, y: 0, width: 400, height: 300))
+
+let shotBlocked1p = checkWindowCaptureOwner(name: "1Password", bundleId: "com.1password.1password", format: "png")
+let shotBlockedSec = checkWindowCaptureOwner(name: "SecurityAgent", bundleId: "com.apple.SecurityAgent", format: "png")
+
+let results: [String: String] = [
+  "oobLow": codeOf { try validatePointerHitTest(at: CGPoint(x: 99, y: 250), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
+  "oobHigh": codeOf { try validatePointerHitTest(at: CGPoint(x: 500, y: 250), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
+  "noBounds": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: nil, entries: [targetEntry]) },
+  "nilEntries": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: nil) },
+  "blocked1p": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [blockedOverlay, targetEntry]) },
+  "blockedOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [blockedOutOfBounds, targetEntry]) },
+  "secPrompt": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [secOverlay, targetEntry]) },
+  "foreignWin": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [foreignOverlay, targetEntry]) },
+  "foreignOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [foreignOut, targetEntry]) },
+  "wrongSibling": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [siblingWin, targetEntry]) },
+  "wrongSiblingOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 550, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [siblingWinOut, targetEntry]) },
+  "samePidPopupIn": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [samePidPopupIn, targetEntry]) },
+  "samePidMenuOut": codeOf { try validatePointerHitTest(at: CGPoint(x: 250, y: 550), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [samePidMenuOut, targetEntry]) },
+  "transparentSkip": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [transparentOverlay, targetEntry]) },
+  "exactMatch": codeOf { try validatePointerHitTest(at: CGPoint(x: 200, y: 300), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
+  "badSlash": codeOf { _ = try validateLaunchAppName("Sub/Evil") },
+  "badBackslash": codeOf { _ = try validateLaunchAppName("Sub\\\\Evil") },
+  "badTraversal": codeOf { _ = try validateLaunchAppName("../Evil") },
+  "badNul": codeOf { _ = try validateLaunchAppName("Notes\\u{0000}x") },
+  "badNewline": codeOf { _ = try validateLaunchAppName("Notes\\nCalc") },
+  "badHidden": codeOf { _ = try validateLaunchAppName(".Hidden") },
+  "validBundle": codeOf { _ = try validateResolvedAppBundle(safeApp, allowedRoots: [allowedRoot]) },
+  "symlinkOutside": codeOf { _ = try validateResolvedAppBundle(symEscape, allowedRoots: [allowedRoot]) },
+  "symlinkToBlocked": codeOf { _ = try validateResolvedAppBundle(symBlocked, allowedRoots: [allowedRoot]) },
+  "spoofedBundleId": codeOf { _ = try validateResolvedAppBundle(spoofedApp, allowedRoots: [allowedRoot]) },
+  "nonAppFile": codeOf { _ = try validateResolvedAppBundle(plainFile, allowedRoots: [allowedRoot]) },
+  "capNilEntries": codeOf { try assertWindowEntriesAllowCapture(nil) },
+  "capBlockedOnDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, blockedOverlay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "capSecOnDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, secOverlay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "capBlockedOtherDisplay": codeOf { try assertWindowEntriesAllowCapture([targetEntry, blockedOtherDisplay], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "capInvisibleBlockedSkip": codeOf { try assertWindowEntriesAllowCapture([targetEntry, invisibleBlockedHelper], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "capNormalOnly": codeOf { try assertWindowEntriesAllowCapture([targetEntry], displayRect: CGRect(x: 0, y: 0, width: 1440, height: 900)) },
+  "shotBlocked1pCode": (shotBlocked1p?["code"] as? String) ?? "missing",
+  "shotBlockedSecCode": (shotBlockedSec?["code"] as? String) ?? "missing",
+  "shotBlocked1pPath": (shotBlocked1p?["path"] as? String) ?? "missing",
+]
+
+let data = try! JSONSerialization.data(withJSONObject: results, options: [])
+print(String(data: data, encoding: .utf8)!)
+`,
+      "utf8",
+    );
+
+    const outBin = join(scratch, "sec-harness");
+    const arch = process.arch === "x64" ? "x86_64" : "arm64";
+    const sdkPath = execFileSync("xcrun", ["--show-sdk-path"], { encoding: "utf8", timeout: 5_000 }).trim();
+    execFileSync(
+      swiftc!,
+      [
+        "-target", `${arch}-apple-macos13.4`,
+        ...(sdkPath ? ["-sdk", sdkPath] : []),
+        "-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "CoreGraphics",
+        "-framework", "CoreImage", "-framework", "CoreMedia", "-framework", "CoreText",
+        "-framework", "ImageIO", "-framework", "ScreenCaptureKit", "-framework", "UniformTypeIdentifiers",
+        helperLibPath,
+        resolveNativeAssetPath("macos/primitives.swift"),
+        resolveNativeAssetPath("macos/uds.swift"),
+        driverPath,
+        "-o", outBin,
+      ],
+      { stdio: "pipe", timeout: 90_000 },
+    );
+
+    const out = execFileSync(
+      outBin,
+      [allowedRoot, safeApp, symEscape, symBlocked, spoofedApp, plainFile],
+      { encoding: "utf8", timeout: 15_000 },
+    ).trim();
+    expect(JSON.parse(out)).toEqual({
+      oobLow: "invalid_argument",
+      oobHigh: "invalid_argument",
+      noBounds: "window_not_focused",
+      nilEntries: "window_not_focused",
+      blocked1p: "app_blocked",
+      blockedOut: "app_blocked",
+      secPrompt: "security_prompt_blocked",
+      foreignWin: "window_not_focused",
+      foreignOut: "invalid_argument",
+      wrongSibling: "window_not_focused",
+      wrongSiblingOut: "invalid_argument",
+      samePidPopupIn: "ok",
+      samePidMenuOut: "ok",
+      transparentSkip: "ok",
+      exactMatch: "ok",
+      badSlash: "invalid_argument",
+      badBackslash: "invalid_argument",
+      badTraversal: "invalid_argument",
+      badNul: "invalid_argument",
+      badNewline: "invalid_argument",
+      badHidden: "invalid_argument",
+      validBundle: "ok",
+      symlinkOutside: "permission_denied",
+      symlinkToBlocked: "app_blocked",
+      spoofedBundleId: "app_blocked",
+      nonAppFile: "permission_denied",
+      capNilEntries: "accessibility_error",
+      capBlockedOnDisplay: "app_blocked",
+      capSecOnDisplay: "security_prompt_blocked",
+      capBlockedOtherDisplay: "ok",
+      capInvisibleBlockedSkip: "ok",
+      capNormalOnly: "ok",
+      shotBlocked1pCode: "app_blocked",
+      shotBlockedSecCode: "security_prompt_blocked",
+      shotBlocked1pPath: "",
+    });
   });
 });
 }

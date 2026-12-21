@@ -14,6 +14,9 @@ public static partial class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT pt);
+  [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
   [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr hWndNewOwner);
   [DllImport("user32.dll")] private static extern bool CloseClipboard();
   [DllImport("user32.dll")] private static extern bool EmptyClipboard();
@@ -24,11 +27,19 @@ public static partial class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
   [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] private static extern int RegOpenKeyEx(UIntPtr hKey, string subKey, uint options, int samDesired, out UIntPtr phkResult);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] private static extern int RegQueryValueEx(UIntPtr hKey, string valueName, IntPtr reserved, out uint type, StringBuilder data, ref uint cbData);
+  [DllImport("advapi32.dll")] private static extern int RegCloseKey(UIntPtr hKey);
   [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
   [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr hMem);
   [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr hMem);
   [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr hMem);
   [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr hMem);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern uint GetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+  [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
 
   private static readonly HashSet<string> SOM_INTERACTIVE_ROLES = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
     "Button", "Hyperlink", "Edit", "CheckBox", "RadioButton", "ComboBox",
@@ -109,15 +120,109 @@ public static partial class AlookWinComputerHelper {
     return false;
   }
 
-  private static Hashtable RunPointerOp(IntPtr hWnd, int selIdx, int pid, string appName, IntPtr fgBefore, bool restore, bool noShot, string kind, string evidence, bool restoreBeforeSnap, Func<bool> op) {
+  public static bool IsPointInsideRect(int x, int y, int left, int top, int right, int bottom) {
+    return right > left && bottom > top && x >= left && x < right && y >= top && y < bottom;
+  }
+
+  public static bool RectsIntersect(int ax1, int ay1, int ax2, int ay2, int bx1, int by1, int bx2, int by2) {
+    return ax2 > ax1 && ay2 > ay1 && bx2 > bx1 && by2 > by1
+      && ax1 < bx2 && ax2 > bx1 && ay1 < by2 && ay2 > by1;
+  }
+
+  public static bool IsSamePidPopupClass(string cls) {
+    return string.Equals(cls, "#32768", StringComparison.OrdinalIgnoreCase)
+      || string.Equals(cls, "ComboLBox", StringComparison.OrdinalIgnoreCase);
+  }
+
+  private static string ClassNameOf(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return "";
+    StringBuilder sb = new StringBuilder(128);
+    int n = GetClassName(hWnd, sb, sb.Capacity);
+    return n > 0 ? sb.ToString() : "";
+  }
+
+  public static bool IsAllowedSamePidPointerHit(long targetHwnd, long rootHwnd, long rootOwnerHwnd, int targetPid, int hitPid, int rootPid, string rootClass, string hitClass, bool insideMainBounds) {
+    if (rootHwnd == targetHwnd) return rootPid == targetPid && insideMainBounds;
+    if (hitPid != targetPid) return false;
+    return rootOwnerHwnd == targetHwnd || IsSamePidPopupClass(rootClass) || IsSamePidPopupClass(hitClass);
+  }
+
+  private static bool AssertPointerTargetAllowed(IntPtr hWnd, int targetPid, int cx, int cy, string label, out Hashtable err) {
+    err = null;
+    AssertNotSecurityForeground();
+    RECT wr = BoundsOf(hWnd);
+    if (wr.Right <= wr.Left || wr.Bottom <= wr.Top) {
+      err = Fail("window_not_focused", "Target window has no valid on-screen bounds for synthetic pointer input.", null);
+      return false;
+    }
+    bool insideMain = IsPointInsideRect(cx, cy, wr.Left, wr.Top, wr.Right, wr.Bottom);
+    POINT pt;
+    pt.X = cx;
+    pt.Y = cy;
+    IntPtr hit = WindowFromPoint(pt);
+    if (hit == IntPtr.Zero) {
+      if (!insideMain) {
+        err = Fail(
+          "invalid_argument",
+          label + " (" + cx + ", " + cy + ") is outside target window bounds (" + wr.Left + "," + wr.Top + " " + (wr.Right - wr.Left) + "x" + (wr.Bottom - wr.Top) + ").",
+          "Re-observe the window and choose coordinates strictly inside the target window."
+        );
+      } else {
+        err = Fail("window_not_focused", label + " (" + cx + ", " + cy + ") did not resolve to any visible window.", null);
+      }
+      return false;
+    }
+    IntPtr root = GetAncestor(hit, 2u);
+    if (root == IntPtr.Zero) root = hit;
+    IntPtr rootOwner = GetAncestor(hit, 3u);
+    if (rootOwner == IntPtr.Zero) rootOwner = root;
+    uint hitPid = 0, rootPid = 0;
+    GetWindowThreadProcessId(hit, out hitPid);
+    GetWindowThreadProcessId(root, out rootPid);
+    if (hitPid == 0) hitPid = rootPid;
+    string hitProc = hitPid > 0 ? ProcName((int)hitPid) : "";
+    string rootProc = rootPid > 0 ? ProcName((int)rootPid) : "";
+    if (!string.IsNullOrEmpty(hitProc)) AssertProcAllowed(hitProc);
+    if (!string.IsNullOrEmpty(rootProc) && !string.Equals(rootProc, hitProc, StringComparison.OrdinalIgnoreCase)) AssertProcAllowed(rootProc);
+    if (IsAllowedSamePidPointerHit(hWnd.ToInt64(), root.ToInt64(), rootOwner.ToInt64(), targetPid, (int)hitPid, (int)rootPid, ClassNameOf(root), ClassNameOf(hit), insideMain)) {
+      return true;
+    }
+    if (!insideMain) {
+      err = Fail(
+        "invalid_argument",
+        label + " (" + cx + ", " + cy + ") is outside target window bounds (" + wr.Left + "," + wr.Top + " " + (wr.Right - wr.Left) + "x" + (wr.Bottom - wr.Top) + ").",
+        "Re-observe the window and choose coordinates strictly inside the target window."
+      );
+      return false;
+    }
+    string blocker = !string.IsNullOrEmpty(hitProc) ? hitProc : rootProc;
+    err = Fail(
+      "window_not_focused",
+      label + " (" + cx + ", " + cy + ") is occluded by another window (" + (string.IsNullOrEmpty(blocker) ? "unknown" : blocker) + ").",
+      "Bring the target window to the front and ensure no other window covers the target point."
+    );
+    return false;
+  }
+
+  private static Hashtable RunPointerOp(IntPtr hWnd, int selIdx, int pid, string appName, IntPtr fgBefore, bool restore, bool noShot, string kind, string evidence, bool restoreBeforeSnap, int[] checkPoints, Func<bool> op) {
     if (!EnsureForeground(hWnd, restore)) {
       return Fail("window_not_focused", "Target window is not focused for synthetic input.", "Pass \"restoreWindow\": true to restore and focus.");
     }
-    POINT saved; bool hasSaved = GetCursorPos(out saved);
+    POINT saved;
+    bool hasSaved = GetCursorPos(out saved);
     try {
+      Hashtable hitErr = null;
+      if (checkPoints != null) {
+        for (int i = 0; i + 1 < checkPoints.Length; i += 2) {
+          if (!AssertPointerTargetAllowed(hWnd, pid, checkPoints[i], checkPoints[i + 1], kind + " coordinate", out hitErr)) {
+            hasSaved = false;
+            return hitErr;
+          }
+        }
+      }
       if (!op()) return UipiFail();
       if (restoreBeforeSnap && hasSaved) { Thread.Sleep(25); SetCursorPos(saved.X, saved.Y); hasSaved = false; }
-      Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false);
+      Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false, false);
       return Ok(Map("action", kind, "effect", "unverifiable", "delivery", "foreground", "route", "synthetic_events", "evidence", evidence, "verified", false, "snapshot", snap));
     } finally {
       if (hasSaved) SetCursorPos(saved.X, saved.Y);
@@ -175,18 +280,175 @@ public static partial class AlookWinComputerHelper {
     }
   }
 
-  private static void AssertScreenCaptureAllowed() {
+  private static void AssertNoBlockedWindowOverlapsRect(RECT targetRect, IntPtr excludeHwnd) {
     AssertNotSecurityForeground();
-    IntPtr fg; uint fgPid = ForegroundPid(out fg);
-    if (fgPid > 0) AssertProcAllowed(ProcName((int)fgPid));
     foreach (IntPtr hWnd in VisibleWindows()) {
-      uint pid; GetWindowThreadProcessId(hWnd, out pid);
+      if (hWnd == excludeHwnd || IsIconic(hWnd)) continue;
+      RECT other = BoundsOf(hWnd);
+      if (!RectsIntersect(targetRect.Left, targetRect.Top, targetRect.Right, targetRect.Bottom, other.Left, other.Top, other.Right, other.Bottom)) {
+        continue;
+      }
+      uint pid;
+      GetWindowThreadProcessId(hWnd, out pid);
       if (pid > 0) AssertProcAllowed(ProcName((int)pid));
     }
   }
 
+  public static string CanonicalizeWindowsPath(string path) {
+    if (string.IsNullOrEmpty(path)) return null;
+    IntPtr hFile = CreateFile(path, 0u, 7u, IntPtr.Zero, 3u, 0x02000000u, IntPtr.Zero);
+    if (hFile == IntPtr.Zero || hFile == new IntPtr(-1)) return null;
+    try {
+      StringBuilder sb = new StringBuilder(32768);
+      uint len = GetFinalPathNameByHandleW(hFile, sb, (uint)sb.Capacity, 0u);
+      if (len == 0 || len >= sb.Capacity) return null;
+      string resolved = sb.ToString();
+      if (resolved.StartsWith("\\\\?\\UNC\\", StringComparison.OrdinalIgnoreCase)) {
+        return "\\\\" + resolved.Substring(8);
+      }
+      if (resolved.StartsWith("\\\\?\\", StringComparison.Ordinal)) {
+        return resolved.Substring(4);
+      }
+      return resolved;
+    } finally {
+      CloseHandle(hFile);
+    }
+  }
+
+  public static string ValidateWindowsLaunchTarget(string raw) {
+    if (string.IsNullOrWhiteSpace(raw)) return "\"app\" must be a non-empty executable name or .exe path.";
+    for (int i = 0; i < raw.Length; i++) {
+      char c = raw[i];
+      if (char.IsControl(c)) return "Application target must not contain control characters or NUL bytes.";
+      if (c == '"' || c == '\'' || c == ';' || c == '|' || c == '&' || c == '<' || c == '>' || c == '`' || c == '$' || c == '%') {
+        return "Application target contains disallowed shell character.";
+      }
+    }
+    string trimmed = raw.Trim();
+    if (trimmed.StartsWith("\\\\") || trimmed.StartsWith("//")) return "UNC network paths are not permitted for launchApp.";
+    if (trimmed.Contains("..")) return "Path traversal segments are not permitted for launchApp.";
+    if (trimmed.EndsWith("\\") || trimmed.EndsWith("/")) return "Application target must reference an executable file.";
+    int colonIdx = trimmed.IndexOf(':');
+    if (colonIdx >= 0) {
+      bool validDrive = trimmed.Length >= 3 && char.IsLetter(trimmed[0]) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') && trimmed.IndexOf(':', 2) < 0;
+      if (!validDrive) return "URI schemes and protocol handlers are not permitted for launchApp.";
+    }
+    string ext = Path.GetExtension(trimmed);
+    if (!string.IsNullOrEmpty(ext) && !string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)) {
+      return "Only .exe executables are permitted for launchApp (rejected \"" + ext + "\").";
+    }
+    return null;
+  }
+
+  private static string ReadRegistryDefaultString(UIntPtr rootKey, string subKey) {
+    UIntPtr hKey;
+    if (RegOpenKeyEx(rootKey, subKey, 0u, 0x20019, out hKey) != 0) return null;
+    try {
+      uint type = 0;
+      StringBuilder sb = new StringBuilder(2048);
+      uint cbData = (uint)(sb.Capacity * 2);
+      if (RegQueryValueEx(hKey, "", IntPtr.Zero, out type, sb, ref cbData) != 0) return null;
+      if (type != 1u && type != 2u) return null;
+      string raw = sb.ToString().Trim();
+      if (type == 2u) raw = Environment.ExpandEnvironmentVariables(raw);
+      return raw.Length > 0 ? raw : null;
+    } finally {
+      RegCloseKey(hKey);
+    }
+  }
+
+  private static string ResolveWindowsExecutable(string appName) {
+    string trimmed = (appName ?? "").Trim();
+    if (trimmed.Length >= 3 && char.IsLetter(trimmed[0]) && trimmed[1] == ':') {
+      try {
+        string full = Path.GetFullPath(trimmed);
+        if (!full.StartsWith("\\\\") && full.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(full)) return full;
+      } catch { }
+      return null;
+    }
+    if (trimmed.IndexOf('\\') >= 0 || trimmed.IndexOf('/') >= 0) return null;
+    string exeName = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed : (trimmed + ".exe");
+    string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+    string[] dirs = pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+    for (int i = 0; i < dirs.Length; i++) {
+      string dir = dirs[i].Trim().Trim('"');
+      if (dir.Length < 3 || dir.StartsWith("\\\\") || !Path.IsPathRooted(dir)) continue;
+      string cand = Path.Combine(dir, exeName);
+      if (File.Exists(cand)) return Path.GetFullPath(cand);
+    }
+    string[] sysDirs = new string[] {
+      Environment.GetFolderPath(Environment.SpecialFolder.System),
+      Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+    };
+    for (int i = 0; i < sysDirs.Length; i++) {
+      if (string.IsNullOrEmpty(sysDirs[i])) continue;
+      string cand = Path.Combine(sysDirs[i], exeName);
+      if (File.Exists(cand)) return Path.GetFullPath(cand);
+    }
+    string regSub = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exeName;
+    UIntPtr[] roots = new UIntPtr[] { new UIntPtr(0x80000001u), new UIntPtr(0x80000002u) };
+    for (int i = 0; i < roots.Length; i++) {
+      string regVal = ReadRegistryDefaultString(roots[i], regSub);
+      if (string.IsNullOrEmpty(regVal)) continue;
+      string cleaned = regVal.Trim().Trim('"');
+      if (ValidateWindowsLaunchTarget(cleaned) != null) continue;
+      if (cleaned.Length >= 3 && char.IsLetter(cleaned[0]) && cleaned[1] == ':' && File.Exists(cleaned)) {
+        string full = Path.GetFullPath(cleaned);
+        if (!full.StartsWith("\\\\") && full.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return full;
+      }
+    }
+    return null;
+  }
+
+  private static Hashtable LaunchAppSafely(Hashtable p) {
+    string appName = Str(p, "app", "");
+    bool activate = Bool(p, "activate", true);
+    AssertProcAllowed(appName);
+    string invalidReason = ValidateWindowsLaunchTarget(appName);
+    if (invalidReason != null) return Fail("invalid_argument", invalidReason, null);
+    string resolvedExe = ResolveWindowsExecutable(appName);
+    if (string.IsNullOrEmpty(resolvedExe)) return Fail("app_not_found", "Executable not found: " + appName, null);
+    string canonicalExe = CanonicalizeWindowsPath(resolvedExe);
+    if (string.IsNullOrEmpty(canonicalExe)) return Fail("permission_denied", "Unable to canonicalize executable path: " + resolvedExe, null);
+    string invalidCanon = ValidateWindowsLaunchTarget(canonicalExe);
+    if (invalidCanon != null) return Fail("permission_denied", "Canonical executable target rejected: " + invalidCanon, null);
+    string resolvedBase = Path.GetFileNameWithoutExtension(canonicalExe);
+    AssertProcAllowed(resolvedExe);
+    AssertProcAllowed(canonicalExe);
+    AssertProcAllowed(resolvedBase);
+    try {
+      FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(canonicalExe);
+      if (!string.IsNullOrEmpty(fvi.ProductName)) AssertProcAllowed(fvi.ProductName);
+      if (!string.IsNullOrEmpty(fvi.InternalName)) AssertProcAllowed(fvi.InternalName);
+      if (!string.IsNullOrEmpty(fvi.OriginalFilename)) AssertProcAllowed(fvi.OriginalFilename);
+    } catch (InvalidOperationException ex) {
+      if (IsPolicyException(ex)) throw;
+    } catch { }
+    ProcessStartInfo psi = new ProcessStartInfo(canonicalExe);
+    psi.UseShellExecute = false;
+    psi.WorkingDirectory = Path.GetDirectoryName(canonicalExe) ?? Environment.CurrentDirectory;
+    Process proc = Process.Start(psi);
+    if (proc == null) return Fail("app_not_found", "Failed to launch: " + appName, null);
+    try { proc.WaitForInputIdle(3000); } catch { }
+    string resolvedName = resolvedBase;
+    int resolvedPid = 0;
+    try { resolvedPid = proc.Id; resolvedName = proc.ProcessName ?? resolvedBase; } catch { }
+    if (IsSecurityProc(resolvedName) || IsBlockedAppName(resolvedName)) {
+      try { if (!proc.HasExited) proc.Kill(); } catch { }
+      if (IsSecurityProc(resolvedName)) return Fail("security_prompt_blocked", "Blocked security prompt: " + resolvedName, null);
+      return Fail("app_blocked", "Blocked sensitive credential manager: " + resolvedName, null);
+    }
+    if (!activate) {
+      try {
+        proc.Refresh();
+        if (proc.MainWindowHandle != IntPtr.Zero) ShowWindow(proc.MainWindowHandle, 6);
+      } catch { }
+    }
+    return Ok(Map("id", resolvedName.ToLowerInvariant() + ":" + resolvedPid, "name", resolvedName, "pid", resolvedPid, "active", activate));
+  }
+
   private static Hashtable CaptureDisplay(Hashtable p) {
-    AssertScreenCaptureAllowed();
+    AssertNotSecurityForeground();
     List<MONITORINFOEX> monitors = new List<MONITORINFOEX>();
     EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) {
       MONITORINFOEX mi = new MONITORINFOEX();
@@ -205,6 +467,7 @@ public static partial class AlookWinComputerHelper {
       displayInfos[i] = Map("index", i, "id", monitors[i].szDevice ?? ("display-" + i), "width", Math.Max(1, r.Right - r.Left), "height", Math.Max(1, r.Bottom - r.Top), "scale", 1.0, "isPrimary", (monitors[i].dwFlags & 1) != 0);
     }
     RECT mr = monitors[reqIdx].rcMonitor;
+    AssertNoBlockedWindowOverlapsRect(mr, IntPtr.Zero);
     int mw = Math.Max(1, mr.Right - mr.Left), mh = Math.Max(1, mr.Bottom - mr.Top);
     string fmt = string.Equals(Str(p, "format", "png"), "jpeg", StringComparison.OrdinalIgnoreCase) ? "jpeg" : "png";
     int maxEdge = Int(p, "maxEdge", DEFAULT_MAX_EDGE);
@@ -224,12 +487,16 @@ public static partial class AlookWinComputerHelper {
           }
         }
         if (!blitted) return Fail("screenshot_failed", "BitBlt failed capturing display.", null);
+        AssertNoBlockedWindowOverlapsRect(mr, IntPtr.Zero);
         string outPath = Path.Combine(Path.GetTempPath(), "computer-driver-" + captureId + (fmt == "jpeg" ? ".jpg" : ".png"));
         int tw, th; double effScale;
         SaveScaledBitmap(raw, mw, mh, maxEdge, scale, fmt, outPath, null, 0, 0, out tw, out th, out effScale);
         Hashtable shot = Map("captureId", captureId, "path", outPath, "format", fmt, "width", tw, "height", th, "scale", effScale);
         return Ok(Map("ok", true, "displays", displayInfos, "displayIndex", reqIdx, "screenshot", shot));
       }
+    } catch (InvalidOperationException ex) {
+      if (IsPolicyException(ex)) throw;
+      return Fail("screenshot_failed", ex.Message, null);
     } catch (Exception ex) {
       return Fail("screenshot_failed", ex.Message, null);
     }
@@ -333,7 +600,7 @@ public static partial class AlookWinComputerHelper {
       return Ok(Map("action", "windowAction", "effect", closed ? "confirmed" : "unverifiable", "delivery", "background", "route", "win32", "evidence", "win32:close", "verified", closed, "snapshot", closedSnap));
     } else return Fail("invalid_argument", "Unsupported windowAction: " + act, null);
     Thread.Sleep(40);
-    Hashtable waSnap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false);
+    Hashtable waSnap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false, false);
     return Ok(Map("action", "windowAction", "effect", waEffect, "delivery", DeliveryAfter(fgBefore, hWnd), "route", "win32", "evidence", "win32:" + act, "verified", waEffect == "confirmed", "snapshot", waSnap));
   }
 }

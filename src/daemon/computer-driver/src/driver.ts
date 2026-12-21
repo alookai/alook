@@ -291,7 +291,12 @@ export function createComputerDriverWithProvider(
     params: ComputerProviderActionMap[K],
     target: ResolvedElementTarget = {},
   ): Promise<ComputerActionResult> => {
-    const meta = params as AppSelector & { fullTree?: boolean; captureId?: string; key?: string; allowSystemShortcut?: boolean };
+    const meta = params as AppSelector & {
+      fullTree?: boolean;
+      captureId?: string;
+      key?: string;
+      allowSystemShortcut?: boolean;
+    };
     assertAppTarget(meta.app);
     return enqueue(async () => {
       await assertPidSelectorAllowed(meta.app);
@@ -331,6 +336,7 @@ export function createComputerDriverWithProvider(
 
   const launchApp = async (params: LaunchAppParams): Promise<ComputerAppInfo> => {
     assertAppTarget(params.app);
+    assertArg(!/\p{Cc}/u.test(params.app), '"app" must not contain control characters or NUL bytes.');
     return enqueue(async () => {
       await authorize({ operation: "launchApp", app: params.app });
       const app = await provider.launchApp(params);
@@ -402,6 +408,7 @@ export function createComputerDriverWithProvider(
 
   const scroll = async (params: ScrollParams): Promise<ComputerActionResult> => {
     assertArg(VALID_SCROLL_DIRECTIONS.has(params.direction), `Invalid scroll direction "${String(params.direction)}".`);
+    if (params.x !== undefined || params.y !== undefined) assertCoordPair(params.x, params.y);
     assertArg(params.amount === undefined || (typeof params.amount === "number" && Number.isFinite(params.amount) && params.amount >= 1), "amount must be a finite number >= 1.");
     return runAction("scroll", params, resolveElementTarget(params));
   };
@@ -459,7 +466,9 @@ export function createComputerDriverWithProvider(
       await assertPidSelectorAllowed(params.app);
       if (fromTarget.snapshotId !== undefined) assertFreshness(params, fromTarget.snapshotId, undefined);
       if (toTarget.snapshotId !== undefined) assertFreshness(params, toTarget.snapshotId, undefined);
-      if (params.captureId !== undefined) assertFreshness(params, undefined, params.captureId);
+      if (params.captureId !== undefined) {
+        assertFreshness(params, undefined, params.captureId);
+      }
       await authorize({
         operation: "drag",
         app: params.app,

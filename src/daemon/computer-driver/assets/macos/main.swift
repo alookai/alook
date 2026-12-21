@@ -66,11 +66,13 @@ func assertNoActiveSecurityPrompt() throws {
   guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
   for item in list {
     let owner = item[kCGWindowOwnerName as String] as? String
-    if matchesTokens([owner], securityPromptTokens) {
+    let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+    let bundleId = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+    if matchesTokens([owner, bundleId], securityPromptTokens) {
       var rect = CGRect.zero
       if let b = item[kCGWindowBounds as String] as? NSDictionary { CGRectMakeWithDictionaryRepresentation(b, &rect) }
       if rect.width > 1 && rect.height > 1 {
-        throw HelperError("security_prompt_blocked", "Synthetic input blocked while OS security dialog \"\(owner ?? "SecurityPrompt")\" is visible.",
+        throw HelperError("security_prompt_blocked", "Synthetic input blocked while OS security dialog \"\(owner ?? bundleId ?? "SecurityPrompt")\" is visible.",
                           hint: "Security and permission dialogs require direct user interaction.")
       }
     }
@@ -119,7 +121,7 @@ private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
   return arr.map { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetType($0 as! AXValue) == .axError ? nil : $0 }
 }
 
-private func axBounds(_ el: AXUIElement) -> CGRect? {
+func axBounds(_ el: AXUIElement) -> CGRect? {
   guard let posRaw = axAttr(el, kAXPositionAttribute), let sizeRaw = axAttr(el, kAXSizeAttribute),
         CFGetTypeID(posRaw) == AXValueGetTypeID(), CFGetTypeID(sizeRaw) == AXValueGetTypeID() else { return nil }
   var pt = CGPoint.zero
@@ -175,7 +177,7 @@ func appInfoDict(_ app: NSRunningApplication) -> [String: Any] {
   return dict
 }
 
-private func freshRunningApps() -> [NSRunningApplication] {
+func freshRunningApps() -> [NSRunningApplication] {
   var ordered: [NSRunningApplication] = []
   var seenPids = Set<pid_t>()
   for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
@@ -284,14 +286,30 @@ final class SingleFrameReceiver: NSObject, SCStreamOutput {
   }
 }
 
+func makeScreenshotError(format: String, message: String, hint: String? = nil, code: String? = nil) -> [String: Any] {
+  var obj: [String: Any] = ["path": "", "format": format, "error": message]
+  if let code { obj["code"] = code }
+  if let hint { obj["hint"] = hint }
+  return obj
+}
+
+func checkWindowCaptureOwner(name: String?, bundleId: String?, format: String) -> [String: Any]? {
+  do {
+    try assertAppAllowed(name: name, bundleId: bundleId)
+    return nil
+  } catch let err as HelperError {
+    return makeScreenshotError(format: format, message: err.message, hint: err.hint, code: err.code)
+  } catch {
+    return makeScreenshotError(format: format, message: error.localizedDescription)
+  }
+}
+
 private func captureWindowScreenshot(
   cgWindowId: CGWindowID?, captureId: String, params: [String: Any], boxes: [AnnotatedBox] = [], windowBounds: CGRect? = nil
 ) -> [String: Any] {
   let format = ((params["screenshotFormat"] as? String)?.lowercased() == "jpeg") ? "jpeg" : "png"
   let shotError: (String, String?) -> [String: Any] = { msg, hint in
-    var obj: [String: Any] = ["format": format, "error": msg]
-    if let hint { obj["hint"] = hint }
-    return obj
+    makeScreenshotError(format: format, message: msg, hint: hint)
   }
   guard CGPreflightScreenCaptureAccess() else {
     return shotError("Screen Recording permission not granted.", "Grant Screen Recording permission in System Settings -> Privacy & Security -> Screen & System Audio Recording.")
@@ -311,6 +329,10 @@ private func captureWindowScreenshot(
   if let err = resolvedContentErr { return shotError(err.localizedDescription, nil) }
   guard let targetWin = resolvedWin, targetWin.frame.width > 1, targetWin.frame.height > 1 else {
     return shotError("Target window is minimized or unavailable to ScreenCaptureKit.", nil)
+  }
+  if let ownerApp = targetWin.owningApplication,
+     let blocked = checkWindowCaptureOwner(name: ownerApp.applicationName, bundleId: ownerApp.bundleIdentifier, format: format) {
+    return blocked
   }
 
   let requestedScale = max(0.25, min(2.0, (params["screenshotScale"] as? NSNumber)?.doubleValue ?? 1.0))
@@ -359,7 +381,7 @@ final class HelperState {
 }
 
 func observeWindow(
-  app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], subtreeIndex: Int?, state: HelperState
+  app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], subtreeIndex: Int?, state: HelperState, failOnShotPolicy: Bool = true
 ) throws -> [String: Any] {
   let windowKey = "\(app.processIdentifier):\(win.id)"
   var rootEl = win.axWindow
@@ -419,7 +441,11 @@ func observeWindow(
   var result: [String: Any] = ["id": snapId, "app": appInfoDict(app), "window": win.info, "treeText": lines.joined(separator: "\n"), "elementCount": nextIndex]
   if truncated { result["truncated"] = true }
   if wantsShot {
-    result["screenshot"] = captureWindowScreenshot(cgWindowId: win.cgWindowId, captureId: snapId, params: params, boxes: boxes, windowBounds: win.bounds)
+    let shot = captureWindowScreenshot(cgWindowId: win.cgWindowId, captureId: snapId, params: params, boxes: boxes, windowBounds: win.bounds)
+    if failOnShotPolicy, let code = shot["code"] as? String, (code == "app_blocked" || code == "security_prompt_blocked") {
+      throw HelperError(code, (shot["error"] as? String) ?? "Blocked screenshot capture.", hint: shot["hint"] as? String)
+    }
+    result["screenshot"] = shot
   }
   return result
 }
@@ -592,13 +618,18 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   }
   func fgClick(at pt: CGPoint, button: String, clicks: Int) throws {
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
+    try assertPointerTargetAllowed(at: pt, app: app, win: win, label: "Click coordinate")
     try postMouseClick(at: pt, button: button, clicks: clicks)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
     evidence = "cgevent:click(\(button)x\(clicks))"
   }
   func fgType(_ text: String, focusEl: AXUIElement? = nil) throws {
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
-    if let el = focusEl, let rect = axBounds(el) { try postMouseClick(at: CGPoint(x: rect.midX, y: rect.midY), button: "left", clicks: 1) }
+    if let el = focusEl, let rect = axBounds(el) {
+      let focusPt = CGPoint(x: rect.midX, y: rect.midY)
+      try assertPointerTargetAllowed(at: focusPt, app: app, win: win, label: "Element focus coordinate")
+      try postMouseClick(at: focusPt, button: "left", clicks: 1)
+    }
     try postUnicodeText(text)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"; committed = "unproven"
     evidence = "cgevent:typeText"
@@ -709,18 +740,23 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
       guard let r = axBounds(el) else { throw HelperError("element_not_clickable", "Element \(idx) has no screen bounds for scroll.") }
       pt = CGPoint(x: r.midX, y: r.midY)
     } else {
-      pt = win.bounds.map { CGPoint(x: $0.midX, y: $0.midY) }
+      pt = (axBounds(win.axWindow) ?? win.bounds).map { CGPoint(x: $0.midX, y: $0.midY) }
     }
-    try postScroll(at: pt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
+    guard let scrollPt = pt else {
+      throw HelperError("window_not_focused", "Target window has no valid on-screen bounds for scroll.")
+    }
+    try assertPointerTargetAllowed(at: scrollPt, app: app, win: win, label: "Scroll coordinate")
+    try postScroll(at: scrollPt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
 
   case "hover":
     let pt = try resolvePoint("elementIndex", "x", "y", label: "hover")
     return try withRestoredPointer(delayBeforeWarp: false) {
+      try assertPointerTargetAllowed(at: pt, app: app, win: win, label: "Hover coordinate")
       CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
       let waitMs = min(max(0, (params["waitMs"] as? NSNumber)?.intValue ?? 100), 3000)
       if waitMs > 0 { usleep(UInt32(waitMs) * 1000) }
-      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
+      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
       return ["action": kind, "effect": "unverifiable", "delivery": "foreground", "route": "cgevent", "evidence": "cgevent:hover(\(Int(pt.x)),\(Int(pt.y)))", "snapshot": snap]
     }
 
@@ -731,9 +767,11 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     let steps = min(max(2, (params["steps"] as? NSNumber)?.intValue ?? 10), 30)
     let durationMs = min(max(50, (params["durationMs"] as? NSNumber)?.intValue ?? 250), 3000)
     return try withRestoredPointer(delayBeforeWarp: true) {
+      try assertPointerTargetAllowed(at: fromPt, app: app, win: win, label: "Drag start coordinate")
+      try assertPointerTargetAllowed(at: toPt, app: app, win: win, label: "Drag end coordinate")
       try postDrag(from: fromPt, to: toPt, button: button, steps: steps, durationMs: durationMs)
       usleep(30_000)
-      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
+      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
       return ["action": kind, "effect": "unverifiable", "delivery": "foreground", "route": "cgevent", "evidence": "cgevent:drag(\(button),\(steps)steps)", "snapshot": snap]
     }
 
@@ -744,84 +782,10 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   }
 
   usleep(30_000)
-  let snapshot = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
+  let snapshot = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
   var res: [String: Any] = ["action": kind, "effect": effect, "delivery": delivery, "route": route, "snapshot": snapshot]
   if let evidence { res["evidence"] = evidence }; if let committed { res["committed"] = committed }; if let verified { res["verified"] = verified }
   return res
-}
-
-private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
-  guard let appName = params["app"] as? String, !appName.trimmingCharacters(in: .whitespaces).isEmpty else {
-    throw HelperError("invalid_argument", "\"app\" is required.")
-  }
-  try assertAppAllowed(name: appName, bundleId: appName)
-  var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
-    ?? freshRunningApps().first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
-  if appURL == nil {
-    let candidate = appName.hasSuffix(".app") ? appName : "\(appName).app"
-    for dir in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
-      let full = (dir as NSString).appendingPathComponent(candidate)
-      if FileManager.default.fileExists(atPath: full) { appURL = URL(fileURLWithPath: full); break }
-    }
-  }
-  guard let targetURL = appURL else { throw HelperError("app_not_found", "Could not locate application \"\(appName)\".") }
-  let expectedName = targetURL.deletingPathExtension().lastPathComponent
-  let expectedBundleId = Bundle(url: targetURL)?.bundleIdentifier
-  try assertAppAllowed(name: expectedName, bundleId: expectedBundleId)
-
-  let activate = (params["activate"] as? Bool) ?? false
-  let findRunning: () -> NSRunningApplication? = {
-    if let bid = expectedBundleId,
-       let live = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated }) {
-      return live
-    }
-    let apps = freshRunningApps()
-    if let byUrl = apps.first(where: { $0.bundleURL?.standardizedFileURL == targetURL.standardizedFileURL }) { return byUrl }
-    return apps.first { $0.localizedName?.lowercased() == expectedName.lowercased() || $0.localizedName?.lowercased() == appName.lowercased() }
-  }
-  let hasAXWindow: (NSRunningApplication) -> Bool = { running in
-    guard AXIsProcessTrusted() else { return true }
-    let appEl = AXUIElementCreateApplication(running.processIdentifier)
-    AXUIElementSetMessagingTimeout(appEl, 0.5)
-    AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    return ((axAttr(appEl, kAXWindowsAttribute) as? [AXUIElement])?.isEmpty == false)
-  }
-
-  var launched: NSRunningApplication?
-  var usedOpenBg = false
-  if !activate {
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    proc.arguments = ["-g", "-a", targetURL.path]
-    proc.standardOutput = FileHandle.nullDevice; proc.standardError = FileHandle.nullDevice
-    if (try? proc.run()) != nil {
-      let openDeadline = ProcessInfo.processInfo.systemUptime + 5.0
-      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline { usleep(50_000) }
-      if proc.isRunning { proc.terminate() } else { usedOpenBg = proc.terminationStatus == 0 }
-    }
-  }
-
-  if !usedOpenBg {
-    let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = activate
-    var openErr: Error?
-    let sema = DispatchSemaphore(value: 0)
-    NSWorkspace.shared.openApplication(at: targetURL, configuration: cfg) { app, err in launched = app; openErr = err; sema.signal() }
-    if sema.wait(timeout: .now() + 15.0) == .timedOut { throw HelperError("action_timeout", "Timed out launching \"\(appName)\".") }
-    if let err = openErr { throw HelperError("app_not_found", "Failed to launch \"\(appName)\": \(err.localizedDescription)") }
-  }
-
-  let waitDeadline = ProcessInfo.processInfo.systemUptime + 1.5
-  while ProcessInfo.processInfo.systemUptime < waitDeadline {
-    if launched == nil || launched?.isTerminated == true { launched = findRunning() }
-    if let running = launched, !running.isTerminated, hasAXWindow(running) { break }
-    usleep(100_000)
-  }
-  if launched == nil || launched?.isTerminated == true { launched = findRunning() }
-  guard let resultApp = launched, !resultApp.isTerminated else {
-    throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.")
-  }
-  try assertAppAllowed(name: resultApp.localizedName, bundleId: resultApp.bundleIdentifier)
-  return appInfoDict(resultApp)
 }
 
 private func handleOp(_ op: String, params: [String: Any], state: HelperState) throws -> Any {

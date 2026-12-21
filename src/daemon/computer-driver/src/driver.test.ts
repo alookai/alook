@@ -573,4 +573,52 @@ describe("ComputerDriver conformance", () => {
       expect(opSchema.returns.trim().length).toBeGreaterThan(0);
     }
   });
+
+  it("delegates live popup/menu coordinate containment to OS helper, validates coord pairs/launchApp control chars, and preserves post-action receipts on blocked screenshot", async () => {
+    const bounds = { x: 100, y: 200, width: 400, height: 300 };
+    let blockNextPostShot = false;
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: () => makeSnapshot("snap-b1", '0 Window "Notes"\n\t1 Button "Ok"', {
+          window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, bounds, focused: true },
+          screenshot: blockNextPostShot
+            ? { path: "", format: "png", code: "app_blocked", error: "Blocked sensitive credential manager: 1Password" }
+            : { captureId: "cap-b1", path: "/tmp/b1.png", format: "png", width: 400, height: 300 },
+        }),
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+    await driver.observe({ app: "Notes" });
+    const callsAfterObserve = provider.calls.length;
+
+    // Invalid partial / out-of-range coords & launchApp control chars are still rejected BEFORE provider
+    await expect(driver.scroll({ app: "Notes", direction: "down", x: 250 })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(driver.click({ app: "Notes", x: 99_999, y: 250, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(driver.launchApp({ app: "Notes\0evil" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.launchApp({ app: "Notes\ncalc" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.launchApp({ app: "1\u200BPassword" })).rejects.toMatchObject({ code: "app_blocked" });
+    expect(provider.calls).toHaveLength(callsAfterObserve);
+
+    // Coordinates extending outside main window bounds (e.g. same-PID dropdown/context menu) are forwarded to live OS-helper topmost-PID hit-test
+    await expect(driver.click({ app: "Notes", x: 250, y: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "click" });
+    await expect(driver.hover({ app: "Notes", x: 250, y: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "hover" });
+    await expect(driver.scroll({ app: "Notes", direction: "down", x: 499, y: 499, captureId: "cap-b1" })).resolves.toMatchObject({ action: "scroll" });
+    await expect(driver.drag({ app: "Notes", fromX: 120, fromY: 220, toX: 480, toY: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "drag" });
+
+    // Post-action receipt is preserved cleanly when screenshot capture is blocked by an overlapping blocked window
+    blockNextPostShot = true;
+    const receipt = await driver.click({ app: "Notes", x: 250, y: 300, captureId: "cap-b1" });
+    expect(receipt).toMatchObject({
+      action: "click",
+      effect: "confirmed",
+      snapshot: {
+        screenshot: { path: "", format: "png", code: "app_blocked" },
+      },
+    });
+    expect(receipt.snapshot.screenshot?.captureId).toBeUndefined();
+  });
 });

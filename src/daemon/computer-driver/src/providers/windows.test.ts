@@ -93,6 +93,30 @@ describe("Windows native provider", () => {
     expect(combinedSource).toContain("DrawSomBoxes");
     expect(combinedSource).toContain("SetWindowPos");
     expect(combinedSource).toContain("SendDrag");
+    expect(combinedSource).toContain("WindowFromPoint");
+    expect(combinedSource).toContain("GetAncestor");
+    expect(combinedSource).toContain("GetAncestor(hit, 3u)");
+    expect(combinedSource).toContain("IsAllowedSamePidPointerHit");
+    expect(primSource).toContain("if (rootHwnd == targetHwnd) return rootPid == targetPid && insideMainBounds;");
+    const hitProcIdx = primSource.indexOf("AssertProcAllowed(hitProc)");
+    const rootProcIdx = primSource.indexOf("AssertProcAllowed(rootProc)");
+    const allowedHitCallIdx = primSource.indexOf("if (IsAllowedSamePidPointerHit(");
+    expect(hitProcIdx).toBeGreaterThan(-1);
+    expect(rootProcIdx).toBeGreaterThan(hitProcIdx);
+    expect(allowedHitCallIdx).toBeGreaterThan(rootProcIdx);
+    expect(combinedSource).toContain("#32768");
+    expect(combinedSource).toContain("ComboLBox");
+    expect(combinedSource).toContain("IsWindowCloaked");
+    expect(combinedSource).toContain("GetFinalPathNameByHandleW");
+    expect(combinedSource).toContain("CanonicalizeWindowsPath");
+    expect(combinedSource).toContain("IsPolicyException");
+    expect(combinedSource).toContain("PolicyDetails");
+    expect(combinedSource).toContain("AssertPointerTargetAllowed");
+    expect(combinedSource).toContain("AssertNoBlockedWindowOverlapsRect");
+    expect(combinedSource).toContain("LaunchAppSafely");
+    expect(combinedSource).toContain("ValidateWindowsLaunchTarget");
+    expect(combinedSource).toContain("UseShellExecute = false");
+    expect(combinedSource).not.toContain("UseShellExecute = true");
     expect(combinedSource).toContain('{ "cmdorctrl", 0x11 }');
     expect(combinedSource).toContain('{ "forwarddelete", 0x2E }');
     expect(combinedSource).toContain('{ "-", 0xBD }');
@@ -285,6 +309,9 @@ if (process.platform === "win32") {
         JSON.stringify({ op: "listWindows", params: { app: "C:\\Windows\\System32\\ConsentUI.exe" } }),
         JSON.stringify({ op: "writeClipboard", params: { text: "alook-win-clip-test" } }),
         JSON.stringify({ op: "readClipboard", params: { maxChars: 10 } }),
+        JSON.stringify({ op: "launchApp", params: { app: "evil.lnk" } }),
+        JSON.stringify({ op: "launchApp", params: { app: "ms-settings:privacy" } }),
+        JSON.stringify({ op: "launchApp", params: { app: "1Password" } }),
       ].join("\n") + "\n";
 
       const serveOut = execFileSync(
@@ -298,7 +325,7 @@ if (process.platform === "win32") {
         .filter((line) => line.trim().length > 0)
         .map((line) => JSON.parse(line) as { ok: boolean; code?: string; result?: unknown });
 
-      expect(responses).toHaveLength(6);
+      expect(responses).toHaveLength(9);
       expect(responses[0]?.ok).toBe(true);
       expect(responses[1]).toMatchObject({ ok: false, code: "app_not_found" });
       expect(responses[2]).toMatchObject({ ok: false, code: "app_blocked" });
@@ -308,6 +335,9 @@ if (process.platform === "win32") {
         ok: true,
         result: { ok: true, text: "alook-win-", length: 19, truncated: true, empty: false },
       });
+      expect(responses[6]).toMatchObject({ ok: false, code: "invalid_argument" });
+      expect(responses[7]).toMatchObject({ ok: false, code: "invalid_argument" });
+      expect(responses[8]).toMatchObject({ ok: false, code: "app_blocked" });
 
       // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
       const probeScript = [
@@ -336,6 +366,27 @@ if (process.platform === "win32") {
         "  validCenter = @($cx, $cy)",
         "  blankBlack = $blankBlack",
         "  nonBlankFalse = $nonBlankFalse",
+        "  inRectTrue = [AlookWinComputerHelper]::IsPointInsideRect(150, 250, 100, 200, 500, 400)",
+        "  inRectEdgeFalse = [AlookWinComputerHelper]::IsPointInsideRect(500, 250, 100, 200, 500, 400)",
+        "  overlapTrue = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 50, 50, 150, 150)",
+        "  overlapFalse = [AlookWinComputerHelper]::RectsIntersect(0, 0, 100, 100, 100, 100, 200, 200)",
+        "  launchExeOk = ($null -eq [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('notepad.exe'))",
+        "  launchLnkBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('C:\\Users\\alice\\evil.lnk'))",
+        "  launchUrlBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('evil.url'))",
+        "  launchProtoBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('https://evil.example'))",
+        "  launchMsSettingsBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('ms-settings:privacy'))",
+        "  launchUncBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('\\\\attacker\\share\\x.exe'))",
+        "  launchTraversalBad = ($null -ne [AlookWinComputerHelper]::ValidateWindowsLaunchTarget('..\\evil.exe'))",
+        "  samePidMainInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 500, 'MainWin', 'MainWin', $true)",
+        "  samePidMainOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 500, 'MainWin', 'MainWin', $false)",
+        "  crossProcChildInside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 888, 500, 'MainWin', 'Chrome_RenderWidgetHostHWND', $true)",
+        "  crossProcChildOutside = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 888, 500, 'MainWin', 'Chrome_RenderWidgetHostHWND', $false)",
+        "  staleRootPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 100, 100, 500, 500, 999, 'MainWin', 'MainWin', $true)",
+        "  samePidOwnedPopupOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 500, 500, 'Popup', 'Popup', $false)",
+        "  samePidMenuOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 300, 300, 500, 500, 500, '#32768', '#32768', $false)",
+        "  samePidComboOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 301, 301, 500, 500, 500, 'ComboLBox', 'ComboLBox', $false)",
+        "  samePidSiblingRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 400, 400, 500, 500, 500, 'OtherWin', 'OtherWin', $true)",
+        "  foreignPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 999, 999, '#32768', '#32768', $true)",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
@@ -365,6 +416,27 @@ if (process.platform === "win32") {
         validCenter: [number, number];
         blankBlack: boolean;
         nonBlankFalse: boolean;
+        inRectTrue: boolean;
+        inRectEdgeFalse: boolean;
+        overlapTrue: boolean;
+        overlapFalse: boolean;
+        launchExeOk: boolean;
+        launchLnkBad: boolean;
+        launchUrlBad: boolean;
+        launchProtoBad: boolean;
+        launchMsSettingsBad: boolean;
+        launchUncBad: boolean;
+        launchTraversalBad: boolean;
+        samePidMainInside: boolean;
+        samePidMainOutside: boolean;
+        crossProcChildInside: boolean;
+        crossProcChildOutside: boolean;
+        staleRootPidRejected: boolean;
+        samePidOwnedPopupOut: boolean;
+        samePidMenuOut: boolean;
+        samePidComboOut: boolean;
+        samePidSiblingRejected: boolean;
+        foreignPidRejected: boolean;
       };
       expect(parsed).toEqual({
         splitMinus: ["ctrl", "-"],
@@ -381,6 +453,27 @@ if (process.platform === "win32") {
         validCenter: [120, 210],
         blankBlack: true,
         nonBlankFalse: false,
+        inRectTrue: true,
+        inRectEdgeFalse: false,
+        overlapTrue: true,
+        overlapFalse: false,
+        launchExeOk: true,
+        launchLnkBad: true,
+        launchUrlBad: true,
+        launchProtoBad: true,
+        launchMsSettingsBad: true,
+        launchUncBad: true,
+        launchTraversalBad: true,
+        samePidMainInside: true,
+        samePidMainOutside: false,
+        crossProcChildInside: true,
+        crossProcChildOutside: false,
+        staleRootPidRejected: false,
+        samePidOwnedPopupOut: true,
+        samePidMenuOut: true,
+        samePidComboOut: true,
+        samePidSiblingRejected: false,
+        foreignPidRejected: false,
       });
     });
   });

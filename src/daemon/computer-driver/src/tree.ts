@@ -179,7 +179,8 @@ export class ComputerTreeBaselines {
     const previous = existing && nowMs - existing.updatedAt <= ttlMs ? existing.treeText : undefined;
 
     this.entries.delete(windowKey);
-    const preservedCaptureId = options.captureId ?? (existing && nowMs - existing.updatedAt <= ttlMs ? existing.captureId : undefined);
+    const isFreshExisting = Boolean(existing && nowMs - existing.updatedAt <= ttlMs);
+    const preservedCaptureId = options.captureId ?? (isFreshExisting ? existing?.captureId : undefined);
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,

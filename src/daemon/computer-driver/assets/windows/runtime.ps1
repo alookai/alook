@@ -93,6 +93,7 @@ public static partial class AlookWinComputerHelper {
   [DllImport("user32.dll")] private static extern int GetSystemMetrics(int idx);
   [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
   [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
+  [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
   [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 
   private static string Str(Hashtable p, string key, string fallback) { return (p != null && p[key] != null) ? p[key].ToString() : fallback; }
@@ -131,6 +132,18 @@ public static partial class AlookWinComputerHelper {
     if (IsSecurityProc(pname)) throw new InvalidOperationException("SECURITY_PROMPT:" + pname);
     if (IsBlockedAppName(pname)) throw new InvalidOperationException("APP_BLOCKED:" + pname);
   }
+  private static bool IsPolicyException(InvalidOperationException ex) {
+    return ex != null && ex.Message != null && (ex.Message.StartsWith("SECURITY_PROMPT:") || ex.Message.StartsWith("APP_BLOCKED:"));
+  }
+  private static void PolicyDetails(InvalidOperationException ex, out string code, out string msg) {
+    if (ex.Message.StartsWith("SECURITY_PROMPT:")) {
+      code = "security_prompt_blocked";
+      msg = "Blocked security prompt: " + ex.Message.Substring(16);
+    } else {
+      code = "app_blocked";
+      msg = "Blocked sensitive credential manager: " + ex.Message.Substring(12);
+    }
+  }
   private static uint ForegroundPid(out IntPtr fg) {
     fg = GetForegroundWindow();
     uint pid = 0;
@@ -161,10 +174,14 @@ public static partial class AlookWinComputerHelper {
     GetWindowRect(hWnd, out r);
     return r;
   }
+  private static bool IsWindowCloaked(IntPtr hWnd) {
+    int cloaked = 0;
+    return DwmGetWindowAttribute(hWnd, 14, out cloaked, Marshal.SizeOf(typeof(int))) == 0 && cloaked != 0;
+  }
   private static List<IntPtr> VisibleWindows() {
     List<IntPtr> list = new List<IntPtr>();
     EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      if (!IsWindowVisible(hWnd)) return true;
+      if (!IsWindowVisible(hWnd) || IsWindowCloaked(hWnd)) return true;
       RECT r = BoundsOf(hWnd);
       if (r.Right - r.Left > 1 && r.Bottom - r.Top > 1) list.Add(hWnd);
       return true;
@@ -340,7 +357,7 @@ public static partial class AlookWinComputerHelper {
     return true;
   }
 
-  private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format, List<SomBox> somBoxes) {
+  private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format, List<SomBox> somBoxes, bool failOnShotPolicy) {
     string fmt = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase) ? "jpeg" : "png";
     if (IsIconic(hWnd)) return Map("path", "", "format", fmt, "error", "Window is minimized.");
     RECT r;
@@ -353,7 +370,10 @@ public static partial class AlookWinComputerHelper {
           IntPtr dst = g.GetHdc();
           try { printed = PrintWindow(hWnd, dst, 2); }
           finally { g.ReleaseHdc(dst); }
+          bool usedBitBlt = false;
           if (!printed || IsLikelyBlank(raw)) {
+            AssertNoBlockedWindowOverlapsRect(r, hWnd);
+            usedBitBlt = true;
             IntPtr dst2 = g.GetHdc();
             try {
               IntPtr src = GetWindowDC(hWnd);
@@ -365,6 +385,7 @@ public static partial class AlookWinComputerHelper {
               g.ReleaseHdc(dst2);
             }
           }
+          if (usedBitBlt) AssertNoBlockedWindowOverlapsRect(r, hWnd);
         }
         string outPath = Path.Combine(Path.GetTempPath(), "computer-driver-" + Guid.NewGuid().ToString("N") + (fmt == "jpeg" ? ".jpg" : ".png"));
         int tw, th; double effScale;
@@ -372,6 +393,14 @@ public static partial class AlookWinComputerHelper {
         bool annotated = somBoxes != null && somBoxes.Count > 0;
         return Map("path", outPath, "format", fmt, "width", tw, "height", th, "annotated", somBoxes != null ? (object)annotated : null);
       }
+    } catch (InvalidOperationException ex) {
+      if (IsPolicyException(ex)) {
+        if (failOnShotPolicy) throw;
+        string code, msg;
+        PolicyDetails(ex, out code, out msg);
+        return Map("path", "", "format", fmt, "code", code, "error", msg);
+      }
+      return Map("path", "", "format", fmt, "error", ex.Message);
     } catch (Exception ex) {
       return Map("path", "", "format", fmt, "error", ex.Message);
     }
@@ -388,7 +417,7 @@ public static partial class AlookWinComputerHelper {
     }
   }
 
-  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt, bool annotate) {
+  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt, bool annotate, bool failOnShotPolicy) {
     List<AutomationElement> list = new List<AutomationElement>();
     List<string> lines = new List<string>();
     List<SomBox> somBoxes = (!noShot && annotate) ? new List<SomBox>() : null;
@@ -403,8 +432,8 @@ public static partial class AlookWinComputerHelper {
     IntPtr fg;
     uint fgPid = ForegroundPid(out fg);
     string snapId = "win-" + Interlocked.Increment(ref _snapshotSeq);
-    Hashtable shot = noShot ? null : CaptureShot(hWnd, maxEdge, fmt, somBoxes);
-    if (shot != null) shot["captureId"] = snapId;
+    Hashtable shot = noShot ? null : CaptureShot(hWnd, maxEdge, fmt, somBoxes, failOnShotPolicy);
+    if (shot != null && shot["error"] == null) shot["captureId"] = snapId;
     return Map(
       "id", snapId,
       "app", Map("id", appName.ToLowerInvariant() + ":" + pid, "name", appName, "pid", pid, "active", (int)fgPid == pid),
@@ -563,7 +592,7 @@ public static partial class AlookWinComputerHelper {
     string key = pid + ":0x" + hWnd.ToInt64().ToString("x");
     List<AutomationElement> list;
     if (!_elements.TryGetValue(key, out list) || idx >= list.Count) {
-      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png", false);
+      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png", false, false);
       _elements.TryGetValue(key, out list);
     }
     if (list == null || idx < 0 || idx >= list.Count) { err = Fail("element_not_found", "Element " + idx + " not found.", null); return null; }
@@ -605,7 +634,7 @@ public static partial class AlookWinComputerHelper {
       int hx, hy;
       if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "elementIndex", "x", "y", "hover", out hx, out hy, out err)) return err;
       int waitMs = Math.Max(0, Math.Min(3000, Int(p, "waitMs", 100)));
-      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:hover:" + hx + "," + hy, false, () => {
+      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:hover:" + hx + "," + hy, false, new int[] { hx, hy }, () => {
         if (!SendMove(hx, hy)) return false;
         if (waitMs > 0) Thread.Sleep(waitMs);
         return true;
@@ -616,7 +645,7 @@ public static partial class AlookWinComputerHelper {
       if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "toElementIndex", "toX", "toY", "drag end", out tx, out ty, out err)) return err;
       string btn = Str(p, "button", "left");
       int steps = Math.Max(2, Math.Min(30, Int(p, "steps", 10))), dur = Math.Max(50, Math.Min(3000, Int(p, "durationMs", 250)));
-      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:drag:" + btn, true, () => SendDrag(fx, fy, tx, ty, btn, steps, dur));
+      return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:drag:" + btn, true, new int[] { fx, fy, tx, ty }, () => SendDrag(fx, fy, tx, ty, btn, steps, dur));
     } else if (kind == "click" && elIdx >= 0) {
       AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
       if (err != null) return err;
@@ -640,6 +669,7 @@ public static partial class AlookWinComputerHelper {
         if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element action requires foreground synthetic click.", "Pass \"restoreWindow\": true for foreground click.");
         int ex, ey;
         if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
+        if (!AssertPointerTargetAllowed(hWnd, pid, ex, ey, "Click coordinate", out err)) return err;
         if (!SendClick(ex, ey, btn, clicks)) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:element_center:" + btn;
       }
@@ -689,6 +719,7 @@ public static partial class AlookWinComputerHelper {
         if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass \"restoreWindow\": true.");
         int ex, ey;
         if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
+        if (!AssertPointerTargetAllowed(hWnd, pid, ex, ey, "Scroll coordinate", out err)) return err;
         if (!SendWheel(ex, ey, dir, Int(p, "amount", 3))) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:wheel:" + dir;
       }
@@ -699,6 +730,7 @@ public static partial class AlookWinComputerHelper {
       int cx = Int(p, "x", wr.Left + (wr.Right - wr.Left) / 2), cy = Int(p, "y", wr.Top + (wr.Bottom - wr.Top) / 2);
       if (kind == "click") {
         string btn = Str(p, "button", "left");
+        if (!AssertPointerTargetAllowed(hWnd, pid, cx, cy, "Click coordinate", out err)) return err;
         if (!SendClick(cx, cy, btn, Int(p, "clicks", 1))) return UipiFail();
         evidence = "SendInput:click:" + btn;
       } else if (kind == "typeText") {
@@ -712,12 +744,13 @@ public static partial class AlookWinComputerHelper {
         evidence = "SendInput:key:" + key;
       } else if (kind == "scroll") {
         string dir = Str(p, "direction", "down");
+        if (!AssertPointerTargetAllowed(hWnd, pid, cx, cy, "Scroll coordinate", out err)) return err;
         if (!SendWheel(cx, cy, dir, Int(p, "amount", 3))) return UipiFail();
         evidence = "SendInput:wheel:" + dir;
       } else return Fail("action_not_supported", "Unsupported action: " + kind, null);
     }
 
-    Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false);
+    Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false, false);
     return Ok(Map(
       "action", kind, "effect", effect, "delivery", delivery, "route", route,
       "evidence", evidence, "committed", committed, "verified", effect == "confirmed", "snapshot", snap
@@ -750,21 +783,8 @@ public static partial class AlookWinComputerHelper {
           }
           return Ok(new List<Hashtable>(apps.Values).ToArray());
         }
-        case "launchApp": {
-          string appName = Str(p, "app", "");
-          bool activate = Bool(p, "activate", true);
-          AssertProcAllowed(appName);
-          ProcessStartInfo psi = new ProcessStartInfo(appName);
-          psi.UseShellExecute = true;
-          if (!activate) psi.WindowStyle = ProcessWindowStyle.Minimized;
-          Process proc = Process.Start(psi);
-          if (proc == null) return Fail("app_not_found", "Failed to launch: " + appName, null);
-          try { proc.WaitForInputIdle(3000); } catch { }
-          string resolvedName = appName;
-          int resolvedPid = 0;
-          try { resolvedPid = proc.Id; resolvedName = proc.ProcessName ?? appName; } catch { }
-          return Ok(Map("id", resolvedName.ToLowerInvariant() + ":" + resolvedPid, "name", resolvedName, "pid", resolvedPid, "active", activate));
-        }
+        case "launchApp":
+          return LaunchAppSafely(p);
         case "listWindows": {
           int pid; string name;
           List<IntPtr> wins = FindWindows(Str(p, "app", ""), out pid, out name);
@@ -781,7 +801,7 @@ public static partial class AlookWinComputerHelper {
           if (err != null) return err;
           bool noShot = Bool(p, "noScreenshot", false) || Bool(p, "textOnly", false);
           bool annotate = Bool(p, "annotate", false);
-          return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png"), annotate));
+          return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png"), annotate, true));
         }
         case "readClipboard":
           return ReadClipboard(p);
@@ -795,8 +815,11 @@ public static partial class AlookWinComputerHelper {
           return Fail("invalid_argument", "Unknown helper operation: " + op, null);
       }
     } catch (InvalidOperationException ex) {
-      if (ex.Message.StartsWith("SECURITY_PROMPT:")) return Fail("security_prompt_blocked", "Blocked security prompt: " + ex.Message.Substring(16), null);
-      if (ex.Message.StartsWith("APP_BLOCKED:")) return Fail("app_blocked", "Blocked sensitive credential manager: " + ex.Message.Substring(12), null);
+      if (IsPolicyException(ex)) {
+        string code, msg;
+        PolicyDetails(ex, out code, out msg);
+        return Fail(code, msg, null);
+      }
       return Fail("accessibility_error", ex.Message, null);
     } catch (Exception ex) {
       return Fail("accessibility_error", ex.Message, null);
