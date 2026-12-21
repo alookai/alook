@@ -66,6 +66,7 @@ export function ServiceWorkerRegistration() {
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const lastSwUpdateAtRef = useRef(Number.NEGATIVE_INFINITY)
   const didInitialCheckRef = useRef(false)
+  const pendingForceRegisterRef = useRef(false)
   const isBusinessRoute = pathname !== null ? isBusinessDocumentPath(pathname) : isCurrentBusinessDocument()
   const overlayVisible = phase !== "current"
     && isCurrentBusinessDocument()
@@ -75,7 +76,7 @@ export function ServiceWorkerRegistration() {
   useBusinessRouteEntryCheck(pathname)
 
   useEffect(() => {
-    rememberBusinessUpdateAttempt()
+    if (rememberBusinessUpdateAttempt()) pendingForceRegisterRef.current = true
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
     let registrationPromise: Promise<void> | null = null
@@ -93,8 +94,9 @@ export function ServiceWorkerRegistration() {
       if (disposed || registrationPromise) return
       const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
+      const shouldForceRegister = pendingForceRegisterRef.current
       const pending = (async () => {
-        if (typeof container.getRegistration === "function") {
+        if (!shouldForceRegister && typeof container.getRegistration === "function") {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
           if (disposed) return
           if (existing) {
@@ -115,6 +117,8 @@ export function ServiceWorkerRegistration() {
           }
         }
         if (disposed) return
+        pendingForceRegisterRef.current = false
+        lastSwUpdateAtRef.current = Date.now()
         await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       })()
         .catch(() => { console.warn("Public asset service worker registration unavailable") })

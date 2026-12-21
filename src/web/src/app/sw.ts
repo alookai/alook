@@ -120,6 +120,10 @@ navigation.match = options => isCommunityShellNavigation(options.request, self.l
 serwist.registerRoute(navigation)
 serwist.addEventListeners()
 
+self.addEventListener("install", event => {
+  event.waitUntil(self.skipWaiting())
+})
+
 self.addEventListener("activate", event => event.waitUntil((async () => {
   await clearOutdatedPublicWorkerCaches()
   if (!await serwist.matchPrecache(shellUrl)) throw new Error("Current community shell unavailable")

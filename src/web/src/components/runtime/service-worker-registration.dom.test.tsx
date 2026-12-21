@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { BusinessSchemaUpdateOverlay } from "./business-schema-update-overlay"
+
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: vi.fn(),
+}))
 import { ServiceWorkerRegistration } from "./service-worker-registration"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { WEB_BUILD_ID } from "@/lib/web-build"
@@ -380,6 +384,45 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(register).toHaveBeenCalledTimes(1)
     } finally {
       view.unmount()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    }
+  })
+
+  it("forces container.register(/sw.js) directly on upgrade-marker reload even when hidden or a prior registration lingers", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "hidden"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3A${WEB_BUILD_ID}`
+    stubLocation(upgradeUrl)
+    const update = vi.fn(async () => undefined)
+    const existing = { scope: "https://alook.test/", update }
+    const getRegistration = vi.fn(async () => existing)
+    const register = vi.fn(async () => existing)
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+
+    const hiddenView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(register).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+      expect(update).not.toHaveBeenCalled()
+    } finally {
+      hiddenView.unmount()
+    }
+
+    visibility = "visible"
+    stubLocation(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3A${WEB_BUILD_ID}`)
+    const visibleView = render(<ServiceWorkerRegistration />)
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(register).toHaveBeenCalledTimes(2)
+      expect(update).not.toHaveBeenCalled()
+    } finally {
+      visibleView.unmount()
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
@@ -907,6 +950,60 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       })
     } finally {
       view.unmount()
+      if (originalReadyState) Object.defineProperty(document, "readyState", originalReadyState)
+      else delete (document as { readyState?: DocumentReadyState }).readyState
+    }
+  })
+
+  it("latches arrivedFromUpgrade force-register across effect re-runs before register completes", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    const originalReadyState = Object.getOwnPropertyDescriptor(document, "readyState")
+    Object.defineProperty(document, "readyState", { configurable: true, get: () => "loading" })
+    const marker = `${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`
+    let currentPath = "/"
+    let currentHref = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}`
+    const replace = vi.fn()
+    const baseWindow = window
+    vi.stubGlobal("window", new Proxy(baseWindow, {
+      get(target, key) {
+        if (key === "location") {
+          const parsed = new URL(currentHref)
+          return { href: currentHref, origin: parsed.origin, pathname: parsed.pathname, search: parsed.search, replace }
+        }
+        const value = Reflect.get(target, key, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    }))
+    const update = vi.fn(async () => undefined)
+    const getRegistration = vi.fn(async () => ({ update }))
+    const register = vi.fn(async () => ({}))
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    vi.resetModules()
+    vi.doMock("next/navigation", () => ({ usePathname: () => currentPath }))
+
+    try {
+      const { ServiceWorkerRegistration: IsolatedRegistration } = await import("./service-worker-registration")
+      const view = render(<IsolatedRegistration />)
+      try {
+        // First effect sees isBusinessRoute=false (pathname="/") while location is /c/me?__alook_schema_update=...:
+        // rememberBusinessUpdateAttempt() strips the query param and latches pendingForceRegisterRef before waiting for load.
+        expect(register).not.toHaveBeenCalled()
+        // Effect re-runs when transitioning onto isBusinessRoute=true before window load fires.
+        currentPath = "/c/me"
+        currentHref = "https://alook.test/c/me"
+        view.rerender(<IsolatedRegistration />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(register).toHaveBeenCalledExactlyOnceWith("/sw.js", { scope: "/", updateViaCache: "none" })
+        expect(getRegistration).not.toHaveBeenCalled()
+        expect(update).not.toHaveBeenCalled()
+      } finally {
+        view.unmount()
+      }
+    } finally {
+      vi.doUnmock("next/navigation")
+      vi.resetModules()
       if (originalReadyState) Object.defineProperty(document, "readyState", originalReadyState)
       else delete (document as { readyState?: DocumentReadyState }).readyState
     }

@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url"
 
 export const REQUIRED_RELEASE_UPGRADE_CHECKS = [
-  "Update N to N+1 dual-build gate",
+  "Update N to N+1 dual-build gate (chromium)",
+  "Update N to N+1 dual-build gate (webkit)",
   "UI Mobile WebKit Stability",
   "Desktop Rust & iOS (macos-latest)",
   "Desktop Rust (windows-latest)",

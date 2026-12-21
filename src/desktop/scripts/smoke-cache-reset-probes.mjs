@@ -1,0 +1,174 @@
+import {
+  FRAGMENT,
+  LS_VALUE,
+  TRAPPED_SHELL_HTML,
+  TRAP_CACHE,
+} from "./smoke-cache-reset-server.mjs";
+
+export const REFETCH_ONLINE_SCRIPT =
+  "window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'));";
+
+export function buildProbeScript(probeId) {
+  const encodedId = JSON.stringify(probeId);
+  return `(async () => {
+  const probeId = ${encodedId};
+  const withTimeout = (promise, ms = 1500) => Promise.race([
+    Promise.resolve(promise).then((value) => ({ ok: true, value }), () => ({ ok: false, timedOut: false })),
+    new Promise((resolve) => setTimeout(() => resolve({ ok: false, timedOut: true }), ms)),
+  ]);
+  const askWorker = async (worker) => {
+    if (!worker) return null;
+    return await new Promise((resolve) => {
+      const ch = new MessageChannel();
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ch.port1.close(); ch.port2.close(); } catch {}
+        resolve(val);
+      };
+      const timer = setTimeout(() => done(null), 500);
+      ch.port1.onmessage = (e) => done(e.data ?? null);
+      try { worker.postMessage({ type: "alook:worker-version" }, [ch.port2]); } catch { done(null); }
+    });
+  };
+  let regCount = 0;
+  let controllerVersion = null;
+  let controllerScriptURL = null;
+  let activeWorkerVersion = null;
+  let installingState = null;
+  let waitingState = null;
+  let activeState = null;
+  let hasController = false;
+  let swProbeTimedOut = false;
+  if ("serviceWorker" in navigator) {
+    try {
+      const regsRes = await withTimeout(navigator.serviceWorker.getRegistrations());
+      if (regsRes.ok) regCount = regsRes.value.length;
+      else swProbeTimedOut = true;
+      const ctrl = navigator.serviceWorker.controller;
+      hasController = Boolean(ctrl);
+      controllerScriptURL = ctrl ? ctrl.scriptURL : null;
+      controllerVersion = await askWorker(ctrl);
+      const regRes = await withTimeout(navigator.serviceWorker.getRegistration("/"));
+      if (regRes.ok) {
+        const rootReg = regRes.value;
+        if (rootReg) {
+          installingState = rootReg.installing ? rootReg.installing.state : null;
+          waitingState = rootReg.waiting ? rootReg.waiting.state : null;
+          activeState = rootReg.active ? rootReg.active.state : null;
+          if (rootReg.active) {
+            activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
+          }
+        }
+      } else {
+        swProbeTimedOut = true;
+      }
+    } catch {
+      swProbeTimedOut = true;
+    }
+  }
+  let cacheKeys = null;
+  let cachesTimedOut = false;
+  if ("caches" in window) {
+    try {
+      const keysRes = await withTimeout(caches.keys());
+      if (keysRes.ok) cacheKeys = keysRes.value;
+      else cachesTimedOut = true;
+    } catch {
+      cachesTimedOut = true;
+    }
+  } else {
+    cacheKeys = [];
+  }
+  const meta = document.querySelector('meta[name="alook-web-build"]');
+  const bodyText = (document.body && document.body.innerText) || "";
+  const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
+  const tryAgainVisible = Boolean(
+    overlayEl && Array.from(overlayEl.querySelectorAll("button")).some((btn) =>
+      /try again|retry/i.test(btn.textContent || ""),
+    ),
+  ) || Array.from(document.querySelectorAll("button")).some((btn) =>
+    /try again/i.test(btn.textContent || ""),
+  );
+  let ls = null;
+  try { ls = localStorage.getItem("alook_ls"); } catch {}
+  await fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "probe",
+      probeId,
+      buildId: meta ? meta.getAttribute("content") : null,
+      controllerVersion,
+      controllerScriptURL,
+      activeWorkerVersion,
+      installingState,
+      waitingState,
+      activeState,
+      hasController,
+      regCount,
+      swProbeTimedOut,
+      cacheKeys,
+      cachesTimedOut,
+      cookie: document.cookie,
+      ls,
+      overlayVisible: Boolean(overlayEl),
+      failedTextVisible: bodyText.includes("Couldn't finish updating") || bodyText.includes("Couldn't update this page"),
+      tryAgainVisible,
+      href: location.href,
+      hash: location.hash,
+      visibilityState: document.visibilityState,
+    }),
+  });
+})().catch((err) => {
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
+  }).catch(() => {});
+});`;
+}
+
+export function buildSeedLsScript() {
+  return `(() => {
+  localStorage.setItem("alook_ls", ${JSON.stringify(LS_VALUE)});
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe", probeId: "action:seed-ls", ls: localStorage.getItem("alook_ls") }),
+  }).catch(() => {});
+})();`;
+}
+
+export function buildArmTrapFragmentScript(reportId) {
+  const encodedId = JSON.stringify(reportId);
+  return `(async () => {
+  if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
+  await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
+  await navigator.serviceWorker.ready;
+  for (let i = 0; i < 100; i += 1) {
+    const ctrl = navigator.serviceWorker.controller;
+    if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
+  await cache.put("/c/me/bots", new Response(${JSON.stringify(TRAPPED_SHELL_HTML)}, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  }));
+  await fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe", probeId: ${encodedId} }),
+  }).catch(() => {});
+  location.assign("/c/me/bots?trap=1${FRAGMENT}");
+})().catch((err) => {
+  fetch("/__smoke/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
+  }).catch(() => {});
+});`;
+}

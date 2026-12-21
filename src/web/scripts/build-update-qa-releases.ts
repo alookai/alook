@@ -14,13 +14,13 @@ const REQUIRED_INPUTS = ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true, recursive: true }).filter(entry => entry.isFile()).map(entry => resolve(entry.parentPath, entry.name))
 
-export function overlayRelease(repo: string, target: string, path = "") {
+export function overlayRelease(repo: string, target: string, path = "", skipSealed?: ReadonlySet<string>) {
   mkdirSync(resolve(target, path), { recursive: true })
   for (const entry of readdirSync(resolve(repo, path))) {
     const child = path ? `${path}/${entry}` : entry
-    if (UNSHARED.has(entry)) continue
+    if (UNSHARED.has(entry) || skipSealed?.has(child)) continue
     if (SEALED.includes(child)) cpSync(resolve(repo, child), resolve(target, child), { recursive: true })
-    else if (SEALED.some(sealed => sealed.startsWith(`${child}/`))) overlayRelease(repo, target, child)
+    else if (SEALED.some(sealed => sealed.startsWith(`${child}/`))) overlayRelease(repo, target, child, skipSealed)
     else symlinkSync(resolve(repo, child), resolve(target, child))
   }
 }
@@ -48,14 +48,114 @@ export function describeRelease(root: string, git: { head: string; tree: string 
     blogBuildId: readFileSync(resolve(web, "blog/.open-next/assets/BUILD_ID"), "utf8").trim() }
 }
 
-const WEB_ONLY_ENTRIES = ["c.html", "c.txt", "c", "sw.js", "version.json", "favicon.ico", "community-shell", "_next/static"]
+const PREV_IDENTITY_FILE = ".prev-identity.json"
+const REQUIRED_WEB_OUT_FILES = ["index.html", "c.html", "sw.js", "version.json"] as const
+const SKIP_WEB_OUT = new Set(["src/web/out"])
 
-function copyWebOnlyOut(srcOut: string, dstOut: string) {
+function copyWebOut(srcOut: string, dstOut: string) {
+  rmSync(dstOut, { recursive: true, force: true })
   mkdirSync(dstOut, { recursive: true })
-  for (const entry of WEB_ONLY_ENTRIES) {
-    const src = resolve(srcOut, entry)
-    if (existsSync(src)) cpSync(src, resolve(dstOut, entry), { recursive: true })
+  for (const entry of readdirSync(srcOut)) {
+    if (entry === PREV_IDENTITY_FILE) continue
+    cpSync(resolve(srcOut, entry), resolve(dstOut, entry), { recursive: true })
   }
+}
+
+export function readCachedPrevReleaseOut(
+  cacheDir: string,
+  expected: { tag: string; head: string; tree: string },
+): string | null {
+  const identityPath = resolve(cacheDir, PREV_IDENTITY_FILE)
+  if (!existsSync(identityPath)) return null
+  try {
+    const stored = JSON.parse(readFileSync(identityPath, "utf8")) as { tag?: string; head?: string; tree?: string }
+    if (stored.tag !== expected.tag || stored.head !== expected.head || stored.tree !== expected.tree) return null
+    if (!REQUIRED_WEB_OUT_FILES.every(file => existsSync(resolve(cacheDir, file)))) return null
+    return cacheDir
+  } catch {
+    return null
+  }
+}
+
+export function writeCachedPrevReleaseOut(
+  srcOut: string,
+  cacheDir: string,
+  identity: { tag: string; head: string; tree: string },
+) {
+  copyWebOut(srcOut, cacheDir)
+  writeFileSync(resolve(cacheDir, PREV_IDENTITY_FILE), `${JSON.stringify(identity)}\n`)
+}
+
+type WebBundleEntry = {
+  dir: string
+  head: string
+  tree: string
+  tag?: string
+  swSha256: string
+  mainBuildId: string
+  schemaVersion?: number
+}
+
+function materializeOverlayRelease(
+  repo: string,
+  target: string,
+  srcOut: string,
+  git: { head: string; tree: string },
+  meta: { tag?: string } = {},
+) {
+  overlayRelease(repo, target, "", SKIP_WEB_OUT)
+  copyWebOut(srcOut, resolve(target, "src/web/out"))
+  return describeRelease(target, git, meta)
+}
+
+export function materializeFromWebBundles(
+  repo: string,
+  bundlesDir: string,
+  out: string,
+  expectedHead: { head: string; tree: string },
+) {
+  const bundleManifestPath = resolve(bundlesDir, "manifest.json")
+  if (!existsSync(bundleManifestPath)) throw new Error(`Web bundle manifest not found: ${bundleManifestPath}`)
+  const bundleManifest = JSON.parse(readFileSync(bundleManifestPath, "utf8")) as {
+    schema?: number
+    mode?: string
+    releases?: Record<"PrevRelease" | "N" | "Nplus1", WebBundleEntry>
+  }
+  if (bundleManifest.schema !== 1 || bundleManifest.mode !== "web-only" || !bundleManifest.releases) {
+    throw new Error(`Invalid web-only bundle manifest: ${bundleManifestPath}`)
+  }
+
+  const materialize = (name: "PrevRelease" | "N" | "Nplus1") => {
+    const entry = bundleManifest.releases![name]
+    if (!entry?.dir) throw new Error(`Missing release ${name} in ${bundleManifestPath}`)
+    if (name !== "PrevRelease" && (entry.head !== expectedHead.head || entry.tree !== expectedHead.tree)) {
+      throw new Error(`Bundle ${name} identity mismatch: expected ${expectedHead.head}/${expectedHead.tree}, got ${entry.head}/${entry.tree}`)
+    }
+    const srcOut = resolve(bundlesDir, entry.dir)
+    for (const file of REQUIRED_WEB_OUT_FILES) {
+      if (!existsSync(resolve(srcOut, file))) throw new Error(`Bundle ${name} missing ${file} in ${srcOut}`)
+    }
+    const swHash = sha256(readFileSync(resolve(srcOut, "sw.js")))
+    if (swHash !== entry.swSha256) {
+      throw new Error(`Bundle ${name} sw.js sha256 mismatch: expected ${entry.swSha256}, got ${swHash}`)
+    }
+    const target = resolve(out, name)
+    return materializeOverlayRelease(repo, target, srcOut, { head: entry.head, tree: entry.tree }, entry.tag ? { tag: entry.tag } : {})
+  }
+
+  const manifest = {
+    schema: 1,
+    runId: `update-qa-${Date.now()}`,
+    controlDirectory: "update-qa-phase",
+    defaultRelease: "Nplus1",
+    releases: {
+      PrevRelease: materialize("PrevRelease"),
+      N: materialize("N"),
+      Nplus1: materialize("Nplus1"),
+    },
+  }
+  writeFileSync(resolve(out, "manifest.json"), `${JSON.stringify(manifest)}\n`)
+  return manifest
 }
 
 export function describeWebOnlyRelease(
@@ -100,45 +200,72 @@ export function resolvePrevReleaseTag(repo: string, explicitTag?: string): strin
   throw new Error("No previous v*.*.* release tag found; pass --prev-tag <tag> or fetch release tags")
 }
 
+function readFlagValue(flag: string): string | undefined {
+  const index = process.argv.indexOf(flag)
+  if (index === -1) return undefined
+  const value = process.argv[index + 1]
+  if (!value) throw new Error(`${flag} requires a value`)
+  return value
+}
+
 function main() {
-  const outFlag = process.argv.indexOf("--out")
-  if (outFlag === -1 || !process.argv[outFlag + 1]) throw new Error("Usage: build-update-qa-releases --out <scratch directory> [--prev-tag <tag>] [--web-only]")
-  const prevTagFlag = process.argv.indexOf("--prev-tag")
-  const explicitPrevTag = prevTagFlag !== -1 ? process.argv[prevTagFlag + 1] : undefined
-  if (prevTagFlag !== -1 && !explicitPrevTag) throw new Error("--prev-tag requires a tag value")
+  const outArg = readFlagValue("--out")
+  if (!outArg) throw new Error("Usage: build-update-qa-releases --out <scratch directory> [--prev-tag <tag>] [--prev-out <dir>] [--from-web-bundles <dir>] [--web-only]")
+  const explicitPrevTag = readFlagValue("--prev-tag")
+  const prevOutArg = readFlagValue("--prev-out")
+  const fromBundlesArg = readFlagValue("--from-web-bundles")
   const webOnly = process.argv.includes("--web-only")
-  const out = resolve(process.argv[outFlag + 1]!)
+  const out = resolve(outArg)
   const repo = fileURLToPath(new URL("../../../", import.meta.url))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
   const build = (script: string, cwd = repo) => execFileSync("pnpm", ["--filter", "@alook/web", "run", script], { cwd, stdio: "inherit" })
-  if (git("status", "--porcelain", "--", LAZY_CHUNK_SOURCE)) throw new Error(`${LAZY_CHUNK_SOURCE} must be clean`)
+  const identity = { head: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}") }
+
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
+
+  if (fromBundlesArg) {
+    if (!existsSync(resolve(repo, "src/web/blog/.open-next/worker.js"))) build("build:blog")
+    materializeFromWebBundles(repo, resolve(fromBundlesArg), out, identity)
+    console.log(resolve(out, "manifest.json"))
+    return
+  }
+
+  if (git("status", "--porcelain", "--", LAZY_CHUNK_SOURCE)) throw new Error(`${LAZY_CHUNK_SOURCE} must be clean`)
   if (!webOnly && !existsSync(resolve(repo, "src/web/blog/.open-next/worker.js"))) build("build:blog")
 
   const prevTag = resolvePrevReleaseTag(repo, explicitPrevTag)
-  const prevSrc = resolve(out, "prev-src")
+  const prevIdentity = { head: git("rev-parse", `${prevTag}^{commit}`), tree: git("rev-parse", `${prevTag}^{tree}`) }
   const prevOut = resolve(out, "PrevRelease")
-  let prevRelease: ReturnType<typeof describeRelease> | ReturnType<typeof describeWebOnlyRelease>
-  try {
-    execFileSync("git", ["worktree", "add", "--detach", prevSrc, prevTag], { cwd: repo, stdio: "inherit" })
-    execFileSync("pnpm", ["install", "--filter", ".", "--filter", "@alook/web...", "--prefer-offline", "--frozen-lockfile", "--ignore-scripts"], { cwd: prevSrc, stdio: "inherit" })
-    build("build", prevSrc)
-    const prevIdentity = { head: git("rev-parse", `${prevTag}^{commit}`), tree: git("rev-parse", `${prevTag}^{tree}`) }
+  const prevCacheDir = prevOutArg ? resolve(prevOutArg) : undefined
+  const cachedPrevOut = prevCacheDir ? readCachedPrevReleaseOut(prevCacheDir, { tag: prevTag, ...prevIdentity }) : null
+  const finalizePrevRelease = (srcOut: string) => {
     if (webOnly) {
       const targetDir = resolve(prevOut, "out")
-      copyWebOnlyOut(resolve(prevSrc, "src/web/out"), targetDir)
-      prevRelease = describeWebOnlyRelease(targetDir, "PrevRelease/out", prevIdentity, { tag: prevTag })
-    } else {
-      overlayRelease(repo, prevOut)
-      rmSync(resolve(prevOut, "src/web/out"), { recursive: true, force: true })
-      cpSync(resolve(prevSrc, "src/web/out"), resolve(prevOut, "src/web/out"), { recursive: true })
-      prevRelease = describeRelease(prevOut, prevIdentity, { tag: prevTag })
+      copyWebOut(srcOut, targetDir)
+      return describeWebOnlyRelease(targetDir, "PrevRelease/out", prevIdentity, { tag: prevTag })
     }
-  } finally {
-    try { execFileSync("git", ["worktree", "remove", "--force", prevSrc], { cwd: repo, stdio: "ignore" }) } catch {}
-    rmSync(prevSrc, { recursive: true, force: true })
-    try { execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "ignore" }) } catch {}
+    return materializeOverlayRelease(repo, prevOut, srcOut, prevIdentity, { tag: prevTag })
+  }
+  let prevRelease: ReturnType<typeof finalizePrevRelease>
+
+  if (cachedPrevOut) {
+    console.log(`Reusing cached PrevRelease (${prevTag} / ${prevIdentity.head.slice(0, 9)}) from ${cachedPrevOut}`)
+    prevRelease = finalizePrevRelease(cachedPrevOut)
+  } else {
+    const prevSrc = resolve(out, "prev-src")
+    try {
+      execFileSync("git", ["worktree", "add", "--detach", prevSrc, prevTag], { cwd: repo, stdio: "inherit" })
+      execFileSync("pnpm", ["install", "--filter", ".", "--filter", "@alook/web...", "--prefer-offline", "--frozen-lockfile", "--ignore-scripts"], { cwd: prevSrc, stdio: "inherit" })
+      build("build", prevSrc)
+      const builtPrevOut = resolve(prevSrc, "src/web/out")
+      if (prevCacheDir) writeCachedPrevReleaseOut(builtPrevOut, prevCacheDir, { tag: prevTag, ...prevIdentity })
+      prevRelease = finalizePrevRelease(builtPrevOut)
+    } finally {
+      try { execFileSync("git", ["worktree", "remove", "--force", prevSrc], { cwd: repo, stdio: "ignore" }) } catch {}
+      rmSync(prevSrc, { recursive: true, force: true })
+      try { execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "ignore" }) } catch {}
+    }
   }
 
   const source = resolve(repo, LAZY_CHUNK_SOURCE), original = readFileSync(source)
@@ -146,13 +273,12 @@ function main() {
     writeFileSync(source, `${original}\nReflect.set(globalThis, "__alookUpdateQaRelease", "N")\n`)
     build("build")
   } finally { writeFileSync(source, original) }
-  const identity = { head: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}") }
   if (webOnly) {
     const nOut = resolve(out, "N/out")
     const nplus1Out = resolve(out, "Nplus1/out")
-    copyWebOnlyOut(resolve(repo, "src/web/out"), nOut)
+    copyWebOut(resolve(repo, "src/web/out"), nOut)
     build("build")
-    copyWebOnlyOut(resolve(repo, "src/web/out"), nplus1Out)
+    copyWebOut(resolve(repo, "src/web/out"), nplus1Out)
     const manifest = {
       schema: 1,
       mode: "web-only",

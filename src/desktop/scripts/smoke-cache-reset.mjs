@@ -11,13 +11,18 @@ import {
   HTTP_ONLY_COOKIE,
   JS_COOKIE,
   LS_VALUE,
-  TRAPPED_SHELL_HTML,
   TRAP_CACHE,
   createReleaseServerController,
   log,
   parseBundlesArg,
   startDualStackServer,
 } from "./smoke-cache-reset-server.mjs";
+import {
+  REFETCH_ONLINE_SCRIPT,
+  buildArmTrapFragmentScript,
+  buildProbeScript,
+  buildSeedLsScript,
+} from "./smoke-cache-reset-probes.mjs";
 
 const LAUNCH_TIMEOUT_MS = Number(process.env.ALOOK_SMOKE_TIMEOUT_MS || 45_000);
 const ACTION_TIMEOUT_MS = 35_000;
@@ -34,146 +39,19 @@ let probeSeq = 0;
 function writeTriggerAtomic(filePath, content) {
   const tmp = `${filePath}.${process.pid}.${++triggerSeq}.tmp`;
   fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, filePath);
-}
-
-function buildProbeScript(probeId) {
-  const encodedId = JSON.stringify(probeId);
-  return `(async () => {
-  const probeId = ${encodedId};
-  const askWorker = async (worker) => {
-    if (!worker) return null;
-    return await new Promise((resolve) => {
-      const ch = new MessageChannel();
-      let settled = false;
-      const done = (val) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try { ch.port1.close(); ch.port2.close(); } catch {}
-        resolve(val);
-      };
-      const timer = setTimeout(() => done(null), 500);
-      ch.port1.onmessage = (e) => done(e.data ?? null);
-      try { worker.postMessage({ type: "alook:worker-version" }, [ch.port2]); } catch { done(null); }
-    });
-  };
-  let regCount = 0;
-  let controllerVersion = null;
-  let controllerScriptURL = null;
-  let activeWorkerVersion = null;
-  let installingState = null;
-  let waitingState = null;
-  let activeState = null;
-  let hasController = false;
-  if ("serviceWorker" in navigator) {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      regCount = regs.length;
-      const ctrl = navigator.serviceWorker.controller;
-      hasController = Boolean(ctrl);
-      controllerScriptURL = ctrl ? ctrl.scriptURL : null;
-      controllerVersion = await askWorker(ctrl);
-      const rootReg = await navigator.serviceWorker.getRegistration("/");
-      if (rootReg) {
-        installingState = rootReg.installing ? rootReg.installing.state : null;
-        waitingState = rootReg.waiting ? rootReg.waiting.state : null;
-        activeState = rootReg.active ? rootReg.active.state : null;
-        if (rootReg.active) {
-          activeWorkerVersion = rootReg.active === ctrl ? controllerVersion : await askWorker(rootReg.active);
-        }
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch (error) {
+      if ((error?.code !== "EPERM" && error?.code !== "EBUSY") || attempt === 5) {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        throw error;
       }
-    } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+    }
   }
-  let cacheKeys = [];
-  if ("caches" in window) {
-    try { cacheKeys = await caches.keys(); } catch {}
-  }
-  const meta = document.querySelector('meta[name="alook-web-build"]');
-  const bodyText = (document.body && document.body.innerText) || "";
-  const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
-  const tryAgainVisible = Boolean(
-    overlayEl && Array.from(overlayEl.querySelectorAll("button")).some((btn) =>
-      /try again|retry/i.test(btn.textContent || ""),
-    ),
-  ) || Array.from(document.querySelectorAll("button")).some((btn) =>
-    /try again/i.test(btn.textContent || ""),
-  );
-  let ls = null;
-  try { ls = localStorage.getItem("alook_ls"); } catch {}
-  await fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      event: "probe",
-      probeId,
-      buildId: meta ? meta.getAttribute("content") : null,
-      controllerVersion,
-      controllerScriptURL,
-      activeWorkerVersion,
-      installingState,
-      waitingState,
-      activeState,
-      hasController,
-      regCount,
-      cacheKeys,
-      cookie: document.cookie,
-      ls,
-      overlayVisible: Boolean(overlayEl),
-      failedTextVisible: bodyText.includes("Couldn't finish updating") || bodyText.includes("Couldn't update this page"),
-      tryAgainVisible,
-      href: location.href,
-      hash: location.hash,
-      visibilityState: document.visibilityState,
-    }),
-  });
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
-  }).catch(() => {});
-});`;
 }
-
-function buildSeedLsScript() {
-  return `(() => {
-  localStorage.setItem("alook_ls", ${JSON.stringify(LS_VALUE)});
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe", probeId: "action:seed-ls", ls: localStorage.getItem("alook_ls") }),
-  }).catch(() => {});
-})();`;
-}
-
-function buildArmTrapFragmentScript() {
-  return `(async () => {
-  if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
-  await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
-  await navigator.serviceWorker.ready;
-  for (let i = 0; i < 100; i += 1) {
-    const ctrl = navigator.serviceWorker.controller;
-    if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
-  await cache.put("/c/me/bots", new Response(${JSON.stringify(TRAPPED_SHELL_HTML)}, {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  }));
-  location.assign("/c/me/bots?trap=1${FRAGMENT}");
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe-error", probeId: "action:arm-trap", message: String(err) }),
-  }).catch(() => {});
-});`;
-}
-
-const REFETCH_ONLINE_SCRIPT =
-  "window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'));";
 
 function buildClickAppUpdateReloadScript() {
   return `(async () => {
@@ -533,6 +411,7 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
         probe.activeWorkerVersion?.buildId === releases.PrevRelease.mainBuildId &&
+        Array.isArray(probe.cacheKeys) &&
         probe.cacheKeys.length > 0,
       LAUNCH_TIMEOUT_MS,
     );
@@ -808,7 +687,27 @@ async function main() {
     );
 
     // Case 3: Manual Reset Cache & Reload escape hatch from 200-OK trapped SW shell at /c/me/bots?trap=1#room-42 -> real Build N+1.
-    await sendEval(run1Dir, buildArmTrapFragmentScript());
+    await waitForCondition(
+      run1Dir, bus, activeProcess, "Case 3 pre-trap Build N+1 SW settled",
+      (probe) => !probe.swProbeTimedOut && probe.installingState === null && probe.waitingState === null, 10_000,
+    );
+    let lastArmAck = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const reportId = `action:arm-trap-${attempt}`;
+      const ackWait = bus.waitReport(reportId, 10_000);
+      await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
+      const ack = await Promise.race([
+        ackWait.then((report) => ({ kind: "report", report })),
+        activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
+      ]).catch(() => ({ kind: "timeout" }));
+      lastArmAck = ack;
+      if (ack.kind === "exit") throw new Error(`Desktop exited while arming Case 3 trap (${JSON.stringify(ack.exit)})`);
+      if (ack.kind === "report" && ack.report.event === "probe") break;
+      log(`Case 3 arm-trap attempt ${attempt} did not confirm (${JSON.stringify(ack)}); retrying`);
+    }
+    if (lastArmAck?.kind !== "report" || lastArmAck.report.event !== "probe") {
+      throw new Error(`Case 3 arm-trap did not confirm after 3 attempts: ${JSON.stringify(lastArmAck)}`);
+    }
     const trapped = await waitForCondition(
       run1Dir,
       bus,
@@ -819,6 +718,7 @@ async function main() {
         probe.hash === FRAGMENT &&
         probe.hasController &&
         Boolean(probe.controllerScriptURL?.endsWith("/trap-sw.js")) &&
+        Array.isArray(probe.cacheKeys) &&
         probe.cacheKeys.includes(TRAP_CACHE),
       ACTION_TIMEOUT_MS,
     );
@@ -834,6 +734,8 @@ async function main() {
       "Case 3 escape from trapped SW shell to real Build N+1",
       (probe) =>
         probe.buildId === releases.Nplus1.mainBuildId &&
+        !probe.cachesTimedOut &&
+        Array.isArray(probe.cacheKeys) &&
         !probe.cacheKeys.includes(TRAP_CACHE) &&
         !probe.controllerScriptURL?.endsWith("/trap-sw.js"),
       ACTION_TIMEOUT_MS,

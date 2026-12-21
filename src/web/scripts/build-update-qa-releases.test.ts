@@ -3,7 +3,15 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { describeRelease, describeWebOnlyRelease, overlayRelease, resolvePrevReleaseTag } from "./build-update-qa-releases"
+import {
+  describeRelease,
+  describeWebOnlyRelease,
+  materializeFromWebBundles,
+  overlayRelease,
+  readCachedPrevReleaseOut,
+  resolvePrevReleaseTag,
+  writeCachedPrevReleaseOut,
+} from "./build-update-qa-releases"
 import { assertPublicStaticInputs, validatePublicStaticManifest } from "./dev-zone-processes.mjs"
 
 const roots: string[] = []
@@ -83,5 +91,65 @@ describe("dual-build update QA release materialization", () => {
       schemaVersion: 26,
     })
     expect(entry.swSha256).toMatch(/^[a-f0-9]{64}$/)
+  })
+
+  it("reuses cached PrevRelease static export only when tag, head, tree, and required files match", () => {
+    const { root, repo } = fixtureRepo()
+    writeFileSync(resolve(repo, "src/web/out/c.html"), "<html></html>")
+    const cacheDir = resolve(root, "prev-cache")
+    const identity = { tag: "v0.1.109", head: "a".repeat(40), tree: "b".repeat(40) }
+    writeCachedPrevReleaseOut(resolve(repo, "src/web/out"), cacheDir, identity)
+
+    expect(readCachedPrevReleaseOut(cacheDir, identity)).toBe(cacheDir)
+    expect(readCachedPrevReleaseOut(cacheDir, { ...identity, tag: "v0.1.110" })).toBeNull()
+    expect(readCachedPrevReleaseOut(cacheDir, { ...identity, head: "f".repeat(40) })).toBeNull()
+    rmSync(resolve(cacheDir, "index.html"))
+    expect(readCachedPrevReleaseOut(cacheDir, identity)).toBeNull()
+  })
+
+  it("materializes verified update-qa manifest from shared web-only bundles and rejects tampered bytes or stale HEAD", () => {
+    const { root, repo } = fixtureRepo()
+    writeFileSync(resolve(repo, "src/web/out/c.html"), "<html></html>")
+    const headIdentity = { head: "a".repeat(40), tree: "b".repeat(40) }
+    const prevIdentity = { head: "c".repeat(40), tree: "d".repeat(40) }
+    const bundlesDir = resolve(root, "bundles")
+    for (const rel of ["PrevRelease", "N", "Nplus1"] as const) {
+      const dst = resolve(bundlesDir, rel, "out")
+      mkdirSync(resolve(dst, "_next/static/main-build"), { recursive: true })
+      writeFileSync(resolve(dst, "index.html"), `<html>${rel}</html>`)
+      writeFileSync(resolve(dst, "c.html"), `<html>${rel}</html>`)
+      writeFileSync(resolve(dst, "version.json"), JSON.stringify({ buildId: "main-build", schemaVersion: 26 }))
+      writeFileSync(resolve(dst, "sw.js"), `new Serwist({ precacheEntries: [{ url: "/_next/static/main-build/_buildManifest.js", revision: null }] }) // ${rel}`)
+      for (const helper of ["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"]) {
+        writeFileSync(resolve(dst, "_next/static/main-build", helper), helper)
+      }
+    }
+    const bundleManifest = {
+      schema: 1,
+      mode: "web-only",
+      runId: "desktop-web-bundles-fixture",
+      releases: {
+        PrevRelease: describeWebOnlyRelease(resolve(bundlesDir, "PrevRelease/out"), "PrevRelease/out", prevIdentity, { tag: "v0.1.109" }),
+        N: describeWebOnlyRelease(resolve(bundlesDir, "N/out"), "N/out", headIdentity),
+        Nplus1: describeWebOnlyRelease(resolve(bundlesDir, "Nplus1/out"), "Nplus1/out", headIdentity),
+      },
+    }
+    writeFileSync(resolve(bundlesDir, "manifest.json"), `${JSON.stringify(bundleManifest)}\n`)
+
+    const out = resolve(root, "update-qa")
+    mkdirSync(out, { recursive: true })
+    const materialized = materializeFromWebBundles(repo, bundlesDir, out, headIdentity)
+    const owner = resolve(root, "owner")
+    mkdirSync(owner)
+    const validated = validatePublicStaticManifest(materialized, owner)
+    expect(() => assertPublicStaticInputs(validated)).not.toThrow()
+    expect(materialized.releases.PrevRelease.tag).toBe("v0.1.109")
+
+    expect(() =>
+      materializeFromWebBundles(repo, bundlesDir, resolve(root, "bad-head"), { head: "e".repeat(40), tree: headIdentity.tree }),
+    ).toThrow("identity mismatch")
+
+    writeFileSync(resolve(bundlesDir, "N/out/sw.js"), "tampered")
+    expect(() => materializeFromWebBundles(repo, bundlesDir, resolve(root, "bad-sw"), headIdentity)).toThrow("sw.js sha256 mismatch")
   })
 })
