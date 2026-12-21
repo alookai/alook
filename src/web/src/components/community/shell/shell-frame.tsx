@@ -24,6 +24,7 @@ import { ThemeScopeProvider, useShellThemeScope } from "@/lib/theme/theme-scope"
 import { cn } from "@/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 
 import {
   advanceCommunityCommittedFrame,
@@ -186,6 +187,7 @@ export function ShellFrame(props: ShellFrameProps) {
     onOpenActiveServerInvite,
     onOpenActiveServerNotifications,
     accountId: currentUser.id,
+    subscribeRailHrefs: false,
   })
   const profile = useShellProfileController({
     router: navigation,
@@ -439,6 +441,11 @@ export function ShellFrame(props: ShellFrameProps) {
     onForwardedPreviewOpenChange,
   ])
 
+  const goBackMobileRef = useLatestRef(goBackMobile)
+  const stableGoBackMobile = useCallback((target?: string) => {
+    goBackMobileRef.current(target)
+  }, [goBackMobileRef])
+
   useEffect(() => {
     getCommunityRuntime(queryClient).ui.actions.registerUiHandlers({
       previewImage: profile.previewImage,
@@ -446,13 +453,13 @@ export function ShellFrame(props: ShellFrameProps) {
       previewForwardedMessages: profile.previewForwardedMessages,
       openPage: profile.openPage,
       openProfile: profile.openProfile,
-      goBackMobile,
+      goBackMobile: stableGoBackMobile,
       navigatePath,
       replacePath: navigation.replace,
       navigate: rail.navigate,
       cancelPendingNavigation: navigation.cancelPendingNavigation,
     })
-  }, [goBackMobile, navigatePath, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
+  }, [stableGoBackMobile, navigatePath, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
 
   const routeContextValue = useMemo(
     () => ({ breakpoint, frame: committedFrame, navigation, ownerDeleteRouteScope, openInbox, notificationConsumer }),

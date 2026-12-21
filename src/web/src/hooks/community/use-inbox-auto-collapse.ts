@@ -57,7 +57,7 @@ function allocateProjectionEpoch(store: ProjectionStore) {
   return store.nextEpoch
 }
 
-function destinationMatches(observed: string | null, expected: string) {
+export function inboxDestinationMatches(observed: string | null, expected: string) {
   if (observed === expected) return true
   if (!observed) return false
   const removeHandoff = (href: string) => {
@@ -69,6 +69,7 @@ function destinationMatches(observed: string | null, expected: string) {
   }
   return removeHandoff(observed) === removeHandoff(expected)
 }
+const destinationMatches = inboxDestinationMatches
 
 let closingPopoverForNav = false
 

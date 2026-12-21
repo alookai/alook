@@ -765,11 +765,8 @@ function UnreadsTab({
         ? `${channelHref(todo.serverId, todo.channelId)}${todoSeqQuery}`
         : `${dmHref(todo.channelId)}${todoSeqQuery}`
       const warmTodo = () => warmInboxLinkTarget(registry, {
-        href: todoHref,
-        channelId: todo.channelId,
-        serverId: todo.serverId,
-        channelType: channel?.type,
-        ...(todo.m.seq != null ? { anchorSeq: todo.m.seq } : {}),
+        href: todoHref, channelId: todo.channelId, serverId: todo.serverId, parentChannelId: todo.parentChannelId,
+        channelType: channel?.type, ...(todo.m.seq != null ? { anchorSeq: todo.m.seq } : {}),
       })
       const channelKind = channel?.type === "dm" || channel?.type === "group_dm" || channel?.type === "work_thread" ? undefined : channel?.type
       return (
@@ -1035,10 +1032,8 @@ function UnreadsTab({
           identityTestId={tid.inboxUnreadChild(child.channelId)}
           identityHref={childHref}
           onIntent={() => warmInboxLinkTarget(registry, {
-            href: childHref,
-            channelId: child.channelId,
-            serverId: server.serverId,
-            channelType: "thread",
+            href: childHref, channelId: child.channelId, serverId: server.serverId,
+            parentChannelId: parentId, channelType: "thread",
           })}
           onOpen={() => { suppressExitRef.current = true; onOpenThread(server, channel, child) }}
           mentions={mentionsByChannel.get(child.channelId) ?? EMPTY_MENTIONS}

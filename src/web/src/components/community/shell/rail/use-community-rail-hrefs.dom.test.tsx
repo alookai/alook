@@ -223,4 +223,17 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
     view.unmount()
     await registry.cleanup()
   })
+
+  it("does not subscribe or re-render host when enabled=false on setLastChannel updates", () => {
+    let renders = 0
+    const view = renderHook(() => {
+      renders += 1
+      return useCommunityRailHrefs([{ id: "s" }], "desktop", false)
+    })
+    const rendersBefore = renders
+    act(() => { setLastChannel("s", "c-new") })
+    expect(renders).toBe(rendersBefore)
+    expect(view.result.current.serverHrefs.s).toBe("/c/channels/s")
+    view.unmount()
+  })
 })

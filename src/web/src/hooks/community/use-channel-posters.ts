@@ -59,13 +59,20 @@ type ChannelPermissionsResponse = {
 const EMPTY_IDS: ReadonlySet<string> = new Set()
 const EMPTY_OVERRIDES: ReadonlyMap<string, ChannelPermission> = new Map()
 
-function useChannelPermissionsQuery(channelId: string | null, enabled: boolean) {
-  const query = useQuery<ChannelPermissionsResponse>({
-    queryKey: communityKeys.channelPermissions(channelId ?? "__none__"),
-    enabled: Boolean(channelId) && enabled,
-    queryFn: ({ signal }) =>
+export function channelPermissionsQueryOptions(channelId: string) {
+  return {
+    queryKey: communityKeys.channelPermissions(channelId),
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
       apiFetch<ChannelPermissionsResponse>(`/api/community/channels/${channelId}/permissions`, { signal }),
     staleTime: 30_000,
+  }
+}
+
+function useChannelPermissionsQuery(channelId: string | null, enabled: boolean) {
+  const query = useQuery<ChannelPermissionsResponse>({
+    ...channelPermissionsQueryOptions(channelId ?? "__none__"),
+    enabled: Boolean(channelId) && enabled,
+    subscribed: Boolean(channelId) && enabled,
   })
 
   const data = query.data

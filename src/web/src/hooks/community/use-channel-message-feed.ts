@@ -1,7 +1,8 @@
 "use client"
 
+import { useCallback } from "react"
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { useCreateAtom } from "@tanstack/react-store"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { useMessageUnreadCount } from "./use-message-unread-count"
 import { useTimelineReadObserver } from "./use-read-observer"
@@ -32,12 +33,15 @@ export function useChannelMessageFeed({
   })
   const readSnapshot = messagesQuery.readSnapshot
   const newDividerBefore = messagesQuery.newBoundary?.target?.id
-  const [scrollRootEl, setScrollRootEl] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
+  const scrollRootAtom = useCreateAtom<HTMLDivElement | null>(null)
+  const setScrollRootEl = useCallback((el: HTMLDivElement | null) => {
+    scrollRootAtom.set(el)
+  }, [scrollRootAtom])
   /* istanbul ignore next -- retained Chromium covers the mounted observer integration */
   useTimelineReadObserver({
     channelId: active ? channelId : null,
     messages: messagesQuery.messages,
-    scrollRootEl,
+    scrollRootEl: scrollRootAtom,
     snapshotStatus: messagesQuery.entryDenied || isConversationAccessError(messagesQuery.initialLoadError)
       ? "error"
       : messagesQuery.readSnapshotFetching || messagesQuery.entryBoundaryPending
@@ -66,7 +70,6 @@ export function useChannelMessageFeed({
     readSnapshot,
     newDividerBefore,
     unreadCount,
-    scrollRootEl,
     setScrollRootEl,
     threads: threadsQuery.threads,
     threadsKnown: threadsQuery.data !== undefined,

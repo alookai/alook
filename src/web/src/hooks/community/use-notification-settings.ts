@@ -110,6 +110,7 @@ export function useNotificationSettings(enabled = true): UseQueryResult<Notifica
     queryKey: communityKeys.notificationSettings(),
     queryFn: notificationSettingsQueryFn,
     enabled,
+    subscribed: enabled,
   })
   return {
     ...query,

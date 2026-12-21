@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import React, { useCallback, useRef, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -9,6 +9,8 @@ import { conversationEntryFixture, seedConversationEntry } from "@/test/conversa
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
+import { useDeferredPostPaintJump } from "@/hooks/community/use-deferred-post-paint-jump"
+import { communityKeys } from "@/lib/query-keys"
 import { UserBarPopover } from "@/components/community/shell/user-bar/user-bar-popover"
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
 import { useShellInboxController } from "@/components/community/shell/inbox/use-shell-inbox-controller"
@@ -276,16 +278,25 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     expect(childLink.tagName).toBe("A")
     expect(childLink.getAttribute("href")).toBe("/c/channels/s1/thr_1")
 
-    // Hovering BOTH an already-known channel (c1) and an unvisited thread (thr_1) warms entry before click
+    // Hovering BOTH an already-known channel (c1) and a cold child thread (thr_1) warms entry + pins + permissions before click
+    // Seed a non-observed persisted pins snapshot for thr_1 so we also verify the observed !== true guard refetches pins!
+    owner.client.setQueryData(communityKeys.pins("thr_1"), { pins: [], observed: false })
     fireEvent.pointerEnter(channelLink)
     await waitFor(() => {
       const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
       expect(urls.some((u) => u.includes("/api/community/channels/c1/messages?entry=1"))).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/c1/pins")).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/c1/permissions")).toBe(true)
     })
+    apiFetchMock.mockClear()
+    owner.client.removeQueries({ queryKey: communityKeys.channelPermissions("c1"), exact: true })
     fireEvent.pointerEnter(childLink)
     await waitFor(() => {
       const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
       expect(urls.some((u) => u.includes("/api/community/channels/thr_1/messages?entry=1"))).toBe(true)
+      // P2-1: cold child thread resolves parentChannelId ("c1") for permissions and refetches pins when observed !== true
+      expect(urls.some((u) => u === "/api/community/channels/c1/permissions")).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/thr_1/pins")).toBe(true)
     })
 
     // Marked tab uses anchor link with ?seq=3
@@ -464,6 +475,13 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       expect(pushImmediate).toHaveBeenCalledTimes(1)
       expect(pushedEvents).toEqual([{ href: "/c/channels/s1/c1", backdropPresent: false }])
       expect(screen.getByTestId("split-route").textContent).toBe("/c/channels/s1/c1")
+      // Post-commit projection activation is scheduled after Frame 2 paint (not synchronous with pushImmediate)
+      expect(rafCallbacks.length).toBeGreaterThanOrEqual(1)
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
 
       // 2) Reopening Inbox before Frame 2 cancels the stale scheduled jump
       fireEvent.click(screen.getByTestId("open-inbox-split"))
@@ -492,6 +510,172 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
         await new Promise((resolve) => setTimeout(resolve, 10))
       })
       expect(pushImmediate).toHaveBeenCalledTimes(2)
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+    }
+  })
+
+  it("rolls back uncommitted deferred projection on fast A -> B -> A rollback, snapshotToken invalidation, and queryClient swap between Frame 2 and Frame 3", async () => {
+    const owner = await createCommunityQueryOwner()
+    await seedConversationEntry(owner.client, conversationEntryFixture())
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = vi.fn()
+
+    const flushFrame = async () => {
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    }
+
+    try {
+      const afterPush = vi.fn()
+      const onCancel = vi.fn()
+      const onCommit = vi.fn()
+      let setRouteExtern!: (next: string) => void
+      let setClientExtern!: (next: QueryClient) => void
+      let collapseRef!: ReturnType<typeof useInboxAutoCollapse>
+      let jumpRef!: ReturnType<typeof useDeferredPostPaintJump>
+
+      function RollbackHarness() {
+        const [route, setRoute] = useState("/c/channels/s1/c0")
+        const [client, setClient] = useState<QueryClient>(owner.client)
+        setRouteExtern = setRoute
+        setClientExtern = setClient
+        const collapse = useInboxAutoCollapse({
+          queryClient: client,
+          publishedHref: route,
+          navigationPending: false,
+          pendingHref: null,
+        })
+        const jump = useDeferredPostPaintJump({
+          queryClient: client,
+          publishedHref: route,
+          navigationPending: false,
+          pendingHref: null,
+        })
+        collapseRef = collapse
+        jumpRef = jump
+        return <div data-testid="rollback-route">{route}</div>
+      }
+
+      const view = render(
+        <QueryClientProvider client={owner.client}>
+          <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+            <CommunityDbProvider registry={owner.registry}>
+              <RollbackHarness />
+            </CommunityDbProvider>
+          </CommunityRuntimeProvider>
+        </QueryClientProvider>,
+      )
+
+      // 1) Fast A -> B -> A rollback between Frame 2 and Frame 3:
+      // Frame 1 begins projection on A -> B; Frame 2 pushes B and schedules Frame 3.
+      let epoch = -1
+      act(() => {
+        collapseRef.onOpenChange(true)
+        epoch = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
+        jumpRef.schedule(
+          { epoch },
+          (_meta, rollback) => {
+            if (rollback && collapseRef.isLatestProjection(epoch)) collapseRef.rollbackProjection(epoch, false)
+          },
+          (_meta, originHref) => {
+            setRouteExtern("/c/channels/s1/c1")
+            jumpRef.scheduleAfterPaint({
+              expectedHref: "/c/channels/s1/c1",
+              originHref,
+              onCancel: (rollback) => {
+                onCancel(rollback)
+                if (rollback && collapseRef.isLatestProjection(epoch)) collapseRef.rollbackProjection(epoch, false)
+              },
+              onCommit: () => {
+                onCommit()
+                if (collapseRef.isLatestProjection(epoch) && collapseRef.markProjectionSubmitted(epoch)) {
+                  afterPush()
+                }
+              },
+            })
+          },
+        )
+      })
+      // Advance Frame 1 -> Frame 2 (route moves to B, Frame 3 queued)
+      await flushFrame()
+      expect(screen.getByTestId("rollback-route").textContent).toBe("/c/channels/s1/c1")
+      expect(collapseRef.isLatestProjection(epoch)).toBe(true)
+      expect(afterPush).not.toHaveBeenCalled()
+
+      // Before Frame 3 fires, user navigates rapidly back to A (/c/channels/s1/c0)
+      act(() => setRouteExtern("/c/channels/s1/c0"))
+      // Lease must be rolled back immediately (not stuck in submitting) and Frame 3 must NOT fire afterPush!
+      expect(onCancel).toHaveBeenCalledWith(true)
+      expect(collapseRef.isLatestProjection(epoch)).toBe(false)
+      await flushFrame()
+      expect(onCommit).not.toHaveBeenCalled()
+      expect(afterPush).not.toHaveBeenCalled()
+
+      // 2) queryClient swap between Frame 2 and Frame 3 aborts cleanly and rolls back
+      onCancel.mockClear()
+      onCommit.mockClear()
+      let epoch2 = -1
+      act(() => {
+        collapseRef.onOpenChange(true)
+        epoch2 = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
+        jumpRef.scheduleAfterPaint({
+          expectedHref: "/c/channels/s1/c1",
+          originHref: "/c/channels/s1/c0",
+          onCancel: (rollback) => {
+            onCancel(rollback)
+            if (rollback && collapseRef.isLatestProjection(epoch2)) collapseRef.rollbackProjection(epoch2, false)
+          },
+          onCommit: () => { onCommit(); afterPush() },
+        })
+      })
+      const nextClient = new QueryClient()
+      act(() => setClientExtern(nextClient))
+      expect(onCancel).toHaveBeenCalledWith(true)
+      await flushFrame()
+      expect(onCommit).not.toHaveBeenCalled()
+      expect(afterPush).not.toHaveBeenCalled()
+
+      // 3) snapshotToken invalidation (account owner reset) between Frame 2 and Frame 3 aborts cleanly
+      onCancel.mockClear()
+      onCommit.mockClear()
+      act(() => setClientExtern(owner.client))
+      act(() => {
+        setRouteExtern("/c/channels/s1/c1")
+      })
+      let epoch3 = -1
+      act(() => {
+        epoch3 = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
+        jumpRef.scheduleAfterPaint({
+          expectedHref: "/c/channels/s1/c1",
+          originHref: "/c/channels/s1/c0",
+          onCancel: (rollback) => {
+            onCancel(rollback)
+            if (rollback && collapseRef.isLatestProjection(epoch3)) collapseRef.rollbackProjection(epoch3, false)
+          },
+          onCommit: () => { onCommit(); afterPush() },
+        })
+      })
+      // Invalidate live snapshot owner before Frame 3 runs
+      await act(async () => { await owner.registry.cleanup() })
+      await flushFrame()
+      expect(onCancel).toHaveBeenCalledWith(true)
+      expect(collapseRef.isLatestProjection(epoch3)).toBe(false)
+      expect(onCommit).not.toHaveBeenCalled()
+      expect(afterPush).not.toHaveBeenCalled()
+
+      view.unmount()
     } finally {
       window.requestAnimationFrame = origRaf
       window.cancelAnimationFrame = origCancelRaf

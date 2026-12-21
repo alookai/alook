@@ -52,6 +52,7 @@ type Options = Pick<
   projectedView?: View
   projectedActiveServerId: string | undefined
   accountId?: string
+  subscribeRailHrefs?: boolean
 }
 
 export function useShellRailController({
@@ -66,6 +67,7 @@ export function useShellRailController({
   onOpenActiveServerInvite,
   onOpenActiveServerNotifications,
   accountId,
+  subscribeRailHrefs = true,
 }: Options) {
   const communityDb = useOptionalCommunityDbRegistry()
   const origin = useCommunityMutationOrigin()
@@ -111,7 +113,7 @@ export function useShellRailController({
     [projectedActiveServerId, servers],
   )
 
-  const { homeHref, threadsHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint)
+  const { homeHref, threadsHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint, subscribeRailHrefs)
   const serverDestination = useCallback((id: string) => {
     return communityServerLandingHref(communityDb, id, getLastChannel(id), breakpoint)
   }, [breakpoint, communityDb])

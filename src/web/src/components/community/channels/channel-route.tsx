@@ -241,6 +241,27 @@ type ChannelTargetPaneProps = RouteTarget & {
   onOpenChild: (id: string) => void
 }
 
+function ChannelRouteReadyEffects({
+  userId,
+  serverId,
+  channelId,
+  readyWithoutChannelMatch,
+}: {
+  userId: string
+  serverId: string
+  channelId: string
+  readyWithoutChannelMatch: boolean
+}) {
+  const currentChannelId = useCurrentChannelId()
+  const clientReady = readyWithoutChannelMatch && currentChannelId === channelId
+  useNativeSystemNotificationConversationDismissal(userId, { kind: "server", serverId, channelId }, clientReady)
+  useEffect(() => {
+    if (!clientReady) return
+    commitCommunityChannelRoute(userId, serverId, channelId)
+  }, [clientReady, channelId, userId, serverId])
+  return null
+}
+
 function ChannelTargetPane({
   serverId, serverParam, channelId, searchParams, routeCommitted,
   routeModel, anchorSeq, silentAnchorRestore = false, currentUser, breakpoint, navigationRef, onOpenChild,
@@ -248,7 +269,6 @@ function ChannelTargetPane({
   const active = useConversationActivity()
   const presented = useConversationPresentation()
   const uiHandlers = useUiHandlers()
-  const currentChannelId = useCurrentChannelId()
   const currentServer = routeModel.server
   const channelInServer = routeModel.channel
   const currentChannelMeta = routeModel.currentChannelMeta
@@ -407,12 +427,7 @@ function ChannelTargetPane({
   }, [uiHandlers])
 
   const channelHydrated = routeModel.routeLifecycle === "ready" && routeModel.routeHydrated
-  const clientReady = active && routeCommitted && channelHydrated && routeModel.windowReady && currentChannelId === channelId
-  useNativeSystemNotificationConversationDismissal(currentUser.id, { kind: "server", serverId, channelId }, clientReady)
-  useEffect(() => {
-    if (!clientReady) return
-    commitCommunityChannelRoute(currentUser.id, serverId, channelId)
-  }, [clientReady, channelId, currentUser.id, serverId])
+  const readyWithoutChannelMatch = active && routeCommitted && channelHydrated && routeModel.windowReady
 
   const subtype = resolveConversationSubtype({
     routeLifecycle: routeModel.routeLifecycle,
@@ -580,6 +595,12 @@ function ChannelTargetPane({
 
   return (
     <ConversationResourceProvider value={routeModel.sharedResource}>
+      <ChannelRouteReadyEffects
+        userId={currentUser.id}
+        serverId={serverId}
+        channelId={channelId}
+        readyWithoutChannelMatch={readyWithoutChannelMatch}
+      />
       {content}
     </ConversationResourceProvider>
   )

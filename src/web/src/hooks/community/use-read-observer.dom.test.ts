@@ -1190,4 +1190,181 @@ describe("useTimelineReadObserver", () => {
       globalThis.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it("attaches and detaches IntersectionObserver from a reactive scrollRootEl atom with zero host re-renders", async () => {
+    const listeners = new Set<() => void>()
+    let currentRoot: HTMLElement | null = null
+    const scrollRootAtom = {
+      get: () => currentRoot,
+      set: (next: HTMLElement | null) => {
+        currentRoot = next
+        for (const l of listeners) l()
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return { unsubscribe: () => { listeners.delete(listener) } }
+      },
+    }
+    const row = makeRow("message-4")
+    const boundary = makeContentBoundary(true)
+    const root = makeRoot([row], boundary)
+    let hostRenders = 0
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
+
+    const view = renderHook(
+      () => {
+        hostRenders += 1
+        useTimelineReadObserver({
+          channelId: "channel-1",
+          messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
+          scrollRootEl: scrollRootAtom,
+          snapshotStatus: "ready",
+          feedStatus: "ready",
+          tailAttached: true,
+          confirmedSeq: 0,
+          catchUp: async () => {},
+        })
+      },
+      { wrapper },
+    )
+    const rendersAfterMount = hostRenders
+    expect(observers).toHaveLength(0)
+
+    await act(async () => {
+      scrollRootAtom.set(root)
+      await Promise.resolve()
+    })
+    expect(hostRenders).toBe(rendersAfterMount)
+    expect(observers).toHaveLength(1)
+    expect(observers[0]!.observed.has(row)).toBe(true)
+    expect(coordinator.resume).toHaveBeenCalled()
+
+    await act(async () => {
+      scrollRootAtom.set(null)
+      await Promise.resolve()
+    })
+    expect(hostRenders).toBe(rendersAfterMount)
+    expect(observers[0]!.disconnected).toBe(true)
+
+    view.unmount()
+  })
+
+  it("defers scrollRootEl atom sync via cancellable microtask so child ref callbacks never evaluate stale messages, double-attach, or leak on unmount", async () => {
+    let setCandidate: ((candidate: InboxReadCandidate | null) => void) | undefined
+    reservation.register.mockImplementation((_client, _channelId, _scope, callbacks) => {
+      setCandidate = callbacks.setCandidate
+      return { dispose: vi.fn() }
+    })
+
+    const listeners = new Set<() => void>()
+    let currentRoot: HTMLElement | null = null
+    const scrollRootAtom = {
+      get: () => currentRoot,
+      set: (next: HTMLElement | null) => {
+        currentRoot = next
+        for (const l of listeners) l()
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return { unsubscribe: () => { listeners.delete(listener) } }
+      },
+    }
+
+    const row4 = makeRow("message-4")
+    const boundary = makeContentBoundary(true)
+    const root1 = makeRoot([row4], boundary)
+    const root2 = makeRoot([makeRow("message-5")], makeContentBoundary(true))
+
+    function Child({ root }: { root: HTMLElement | null }) {
+      // Simulates React child ref callback firing synchronously BEFORE parent useLayoutEffect updates messages/protocol
+      return createElement("div", {
+        ref: (el: HTMLDivElement | null) => {
+          if (el && root) scrollRootAtom.set(root)
+        },
+      })
+    }
+
+    function Parent({
+      messages,
+      snapshotStatus,
+      childRoot,
+    }: {
+      messages: Array<{ id: string; seq: number; authorId: string; createdAt: string }>
+      snapshotStatus: "pending" | "ready" | "error"
+      childRoot: HTMLElement | null
+    }) {
+      useTimelineReadObserver({
+        channelId: "channel-1",
+        messages,
+        scrollRootEl: scrollRootAtom,
+        snapshotStatus,
+        feedStatus: "ready",
+        tailAttached: true,
+        confirmedSeq: 0,
+        catchUp: async () => {},
+      })
+      return childRoot ? createElement(Child, { root: childRoot }) : null
+    }
+
+    const { render } = await import("@/test/react-dom-harness")
+    const view = render(
+      createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true },
+        createElement(Parent, { messages: [], snapshotStatus: "pending", childRoot: null }),
+      ),
+    )
+    expect(observers).toHaveLength(0)
+
+    // Arm read reservation candidate for message-4 BEFORE commit
+    act(() => {
+      setCandidate?.({
+        channelId: "channel-1",
+        lastMessageAt: "t4",
+        fingerprint: "bottom-t4",
+        openerUnread: false,
+      })
+    })
+
+    // Same commit delivers message-4 + flips snapshotStatus -> ready + mounts Child whose ref synchronously sets scrollRootAtom(root1)
+    await act(async () => {
+      view.rerender(
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true },
+          createElement(Parent, {
+            messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
+            snapshotStatus: "ready",
+            childRoot: root1,
+          }),
+        ),
+      )
+      await Promise.resolve()
+    })
+
+    // Must NOT roll back reservation against stale empty messages and must attach exactly ONCE
+    expect(reservation.negative).not.toHaveBeenCalled()
+    expect(observers).toHaveLength(1)
+    expect(observers[0]!.observed.has(row4)).toBe(true)
+
+    // Rapid swap before microtask flushes cancels intermediate root and attaches only final root2
+    const observersBeforeSwap = observers.length
+    await act(async () => {
+      scrollRootAtom.set(makeRoot([makeRow("intermediate")], makeContentBoundary(true)))
+      scrollRootAtom.set(root2)
+      await Promise.resolve()
+    })
+    expect(observers).toHaveLength(observersBeforeSwap + 1)
+
+    // Unmount before queued microtask flushes must cancel cleanly without attaching
+    const observersBeforeUnmount = observers.length
+    const root3 = makeRoot([makeRow("after-unmount")], makeContentBoundary(true))
+    await act(async () => {
+      scrollRootAtom.set(root3)
+      view.unmount()
+      await Promise.resolve()
+    })
+    expect(observers).toHaveLength(observersBeforeUnmount)
+  })
 })

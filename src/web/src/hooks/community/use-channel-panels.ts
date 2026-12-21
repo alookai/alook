@@ -91,6 +91,7 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
       ? threadsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: active,
+    subscribed: active,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const messageIds = useMemo(() => active ? (query.data?.threads.flatMap((thread) => [...(thread.openerMessageId ? [thread.openerMessageId] : []), ...(channels.get(thread.id)?.firstMessageId ? [channels.get(thread.id)!.firstMessageId!] : [])]) ?? []) : [], [active, query.data?.threads, channels])
@@ -151,6 +152,14 @@ export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
     return { pins: data.pins.map((message) => ({ id: message.id })), observed: true }
   }
 
+export function pinsQueryOptions(channelId: string, queryClient: QueryClient) {
+  return {
+    queryKey: communityKeys.pins(channelId),
+    queryFn: pinsQueryFn(channelId, queryClient),
+    staleTime: (cached: { state: { data?: PinsWindowResponse } }) => (cached.state.data?.observed !== true ? 0 : Infinity),
+  }
+}
+
 export function usePins(channelId: string | null, requested = true): UseQueryResult<PinsWindowResponse> & {
   pins: Msg[]
   canonicalPending: boolean
@@ -164,6 +173,7 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
       ? pinsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: enabled && presented,
+    subscribed: enabled && presented,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
