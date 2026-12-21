@@ -1084,6 +1084,7 @@ describe("MessageList virtualized scroll integration", () => {
     const renderList = (embedded = false, extraMessages = messages) => React.createElement(MessageList, {
       channelId: "chan-sync-noop",
       channel: "general",
+      viewerUserId: "u1",
       messages: extraMessages,
       positionDataState: "ready",
       initialScrollReady: true,

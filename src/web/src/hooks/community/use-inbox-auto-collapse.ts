@@ -3,6 +3,7 @@
 import { createStore, useSelector, useAtom, useCreateAtom, type Store } from "@tanstack/react-store"
 import { startTransition, useCallback, useEffect } from "react"
 import type { QueryClient } from "@tanstack/react-query"
+import { readCommunityApplicationHref } from "@/lib/community/navigation/application-location"
 import {
   activateInboxProjectionTicket,
   cancelInboxProjectionTicket,
@@ -163,10 +164,15 @@ export function useInboxAutoCollapse({
     const lease = store.value.get().lease
     if (!lease || lease.epoch !== epoch) return false
     const submitted = { ...lease, submitted: true }
-    publishProjection(store, submitted)
-    if (destinationMatches(publishedHref, lease.destinationHref)) {
+    const liveHref = readCommunityApplicationHref()
+    if (
+      destinationMatches(publishedHref, lease.destinationHref)
+      || (liveHref !== null && liveHref !== publishedHref && destinationMatches(liveHref, lease.destinationHref))
+    ) {
       commitLease(submitted)
+      return true
     }
+    publishProjection(store, submitted)
     return true
   }, [commitLease, publishedHref, store])
 

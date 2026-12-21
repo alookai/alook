@@ -481,13 +481,16 @@ export function useMessageListVirtualizer({
   const initialOffset = useCallback(() => {
     const currentTop = scrollElementReady ? (getScrollElement()?.scrollTop ?? 0) : 0
     const widthBucket = scopeObserved.widthBucket
-    if (currentTop > 0 || hasInitialPositionTarget || items.length === 0) return currentTop
-    if (widthBucket === undefined || !hasCachedTailMessage(items, heightCache, scopeKey, widthBucket)) return 0
-    // Mount warm scopes directly at the bottom; cold scopes keep mounting from 0.
+    if (currentTop > 0 || items.length === 0 || widthBucket === undefined) return currentTop
+    const mountAtTail = coldDesktopSwitchOnMount
+      ? !hasExplicitJumpTarget
+      : (!hasInitialPositionTarget && hasCachedTailMessage(items, heightCache, scopeKey, widthBucket))
+    if (!mountAtTail) return 0
+    // Mount warm scopes and cold desktop tail switches directly at the bottom.
     let total = tailPaddingEnd
     for (let i = 0; i < items.length; i += 1) total += heightCache.resolveItemSize(scopeKey, items[i]!, widthBucket)
     return Math.max(0, total - scopeObserved.rect.height)
-  }, [getScrollElement, hasInitialPositionTarget, heightCache, scopeObserved, items, scopeKey, scrollElementReady, tailPaddingEnd])
+  }, [coldDesktopSwitchOnMount, getScrollElement, hasExplicitJumpTarget, hasInitialPositionTarget, heightCache, scopeObserved, items, scopeKey, scrollElementReady, tailPaddingEnd])
 
   const observeOffset = useCallback(
     (
@@ -501,20 +504,28 @@ export function useMessageListVirtualizer({
       const isInitialTailPending = Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.())
       const wasDeferredScrollAttach = deferredScrollAttachRef.current
       if (scrollEl) deferredScrollAttachRef.current = false
+      const syncInitialOffset = (nextOffset: number) => {
+        if (instance.scrollOffset === null || Math.abs(instance.scrollOffset - nextOffset) > 0.5) {
+          cb(nextOffset, false)
+        }
+      }
       if (pendingOffset !== null) {
-        if (instance.scrollOffset === null || Math.abs(instance.scrollOffset - pendingOffset) > 0.5) {
-          cb(pendingOffset, false)
+        if (wasDeferredScrollAttach && coldDesktopSwitchOnMount) {
+          // Defer cold tail offset refinement out of _willUpdate so directDomUpdates
+          // does not dirty inline row styles right before _elementMaxScrollOffset().
+          queueMicrotask(() => {
+            if (syncOffsetCbRef.current === cb) syncInitialOffset(pendingOffset)
+          })
+        } else {
+          syncInitialOffset(pendingOffset)
         }
       } else if (scrollEl && !isInitialTailPending && (wasDeferredScrollAttach || instance.scrollOffset === null)) {
         const shouldSyncZeroFromDeferredAttach = wasDeferredScrollAttach
           && instance.scrollOffset !== null
           && instance.scrollOffset > 0.5
         const currentTop = scrollEl.scrollTop
-        if (
-          (currentTop > 0 || shouldSyncZeroFromDeferredAttach)
-          && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - currentTop) > 0.5)
-        ) {
-          cb(currentTop, false)
+        if (currentTop > 0 || shouldSyncZeroFromDeferredAttach) {
+          syncInitialOffset(currentTop)
         }
       }
       const unsub = observeElementOffset(instance, (offset, isScrolling) => {
@@ -526,7 +537,7 @@ export function useMessageListVirtualizer({
         unsub?.()
       }
     },
-    [],
+    [coldDesktopSwitchOnMount],
   )
 
   const scrollToFn = useCallback(
@@ -669,13 +680,12 @@ export function useMessageListVirtualizer({
       const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
       const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
-      const isColdExpansionBatch = coldDesktopSwitchOnMount
-        && warmSwitchOverscanReady
+      const isColdWarmupBatch = coldDesktopSwitchOnMount
         && !coldSwitchExpandedRef.current
         && isSameItemsMount
         && !isDetached
-      if (isColdExpansionBatch) coldSwitchExpandedRef.current = true
-      const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdExpansionBatch)
+      if (isColdWarmupBatch && warmSwitchOverscanReady) coldSwitchExpandedRef.current = true
+      const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdWarmupBatch)
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current || canDeferInitialRowRead)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()

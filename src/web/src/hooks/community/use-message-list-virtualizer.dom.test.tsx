@@ -1973,7 +1973,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("defers synchronous offsetHeight reads and scroll attach on Commit #1 for cold desktop switches (deferInitialRowRead) without affecting default/WorkThread/mobile mounts", () => {
+  it("defers synchronous offsetHeight reads and scroll attach on Commit #1 for cold desktop switches (deferInitialRowRead) without affecting default/WorkThread/mobile mounts", async () => {
     const prevInnerWidth = window.innerWidth
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 })
     let offsetHeightReads = 0
@@ -2036,6 +2036,71 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
       expect(offsetHeightReads).toBeGreaterThan(0)
       jumpView.unmount()
+
+      // 4) Cold desktop unread channel (inbox_channel_jump: fallback rect, hasInitialPositionTarget=true
+      // from unread divider, !hasExplicitJumpTarget): must mount directly at the estimated tail (not index 0),
+      // defer pending scrollOffset delivery out of _willUpdate before _elementMaxScrollOffset(), and keep
+      // synchronous offsetHeight reads at 0 through deferred attach + overscan expansion.
+      offsetHeightReads = 0
+      const coldUnreadScope = "test:cold-desktop-unread-tail-inbox-jump"
+      const unreadItems = makeMessageItems("cold-unread", 40)
+      const bridgeProxy = createVirtualizerBridgeProxy()
+      const unreadVirtualizer: { current: VirtualizerInstance | null } = { current: null }
+      const raf = installMockRaf()
+      let scrollHeightReadDuringAttach = false
+      let scrollOffsetWhenScrollHeightRead: number | null = null
+      try {
+        const unreadView = render(
+          <VirtualListHarness
+            items={unreadItems}
+            scopeKey={coldUnreadScope}
+            deferInitialRowRead
+            hasInitialPositionTarget
+            hasExplicitJumpTarget={false}
+            scrollBridgeControl={createMockScrollBridgeControl()}
+            bridgeProxy={bridgeProxy}
+            setupScroller={(node) => {
+              installScrollerMetrics(node)
+              Object.defineProperty(node, "scrollHeight", {
+                configurable: true,
+                get: () => {
+                  scrollHeightReadDuringAttach = true
+                  scrollOffsetWhenScrollHeightRead = unreadVirtualizer.current?.scrollOffset ?? null
+                  return 3600
+                },
+              })
+            }}
+            onVirtualizer={(instance) => { unreadVirtualizer.current = instance }}
+          />,
+        )
+        const mountedIndexes = Array.from(unreadView.container.querySelectorAll<HTMLElement>("[data-index]"))
+          .map((el) => Number(el.dataset.index))
+        expect(mountedIndexes.length).toBeLessThanOrEqual(5)
+        expect(Math.max(...mountedIndexes)).toBe(unreadItems.length - 1)
+        expect(mountedIndexes).not.toContain(0)
+        expect(offsetHeightReads).toBe(0)
+        expect(scrollHeightReadDuringAttach).toBe(false)
+
+        // Simulate resolveInitialTailEntry syncing a refined tail scrollTop before deferred attach.
+        const initialEstimatedOffset = unreadVirtualizer.current?.scrollOffset ?? 0
+        const refinedTailOffset = initialEstimatedOffset + 180
+        bridgeProxy.syncScrollOffset(refinedTailOffset)
+
+        raf.flushBatch()
+        await flushPostPaintTimer()
+        expect(scrollHeightReadDuringAttach).toBe(true)
+        // _elementMaxScrollOffset() must have run BEFORE pendingOffset mutated virtualizer state.
+        expect(scrollOffsetWhenScrollHeightRead).toBe(initialEstimatedOffset)
+        expect(unreadVirtualizer.current?.scrollOffset).toBe(refinedTailOffset)
+        expect(offsetHeightReads).toBe(0)
+
+        raf.flushBatch()
+        expect(unreadView.container.querySelectorAll("[data-index]").length).toBeGreaterThan(5)
+        expect(offsetHeightReads).toBe(0)
+        unreadView.unmount()
+      } finally {
+        raf.restore()
+      }
     } finally {
       restoreOffsetHeight()
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
