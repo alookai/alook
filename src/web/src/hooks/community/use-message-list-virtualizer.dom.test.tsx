@@ -1530,7 +1530,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       { kind: "divider", key: "date:msg:0", messageId: "narrow-0", dateLabel: "Today" },
       ...makeMessageItems("narrow", 20),
     ]
-    rowHeightByKey.set("date:msg:0", 34)
+    rowHeightByKey.set("date:msg:0", 38)
     for (let i = 1; i < items.length; i += 1) {
       rowHeightByKey.set(items[i]!.key, 120)
     }
@@ -1567,7 +1567,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const row1Before = view.container.querySelector<HTMLElement>('[data-index="1"]')
       expect(dividerBefore).not.toBeNull()
       expect(row1Before).not.toBeNull()
-      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(38)
 
       // Resizing desktop window below 640px must NOT regress warmSwitchOverscanReady to false
       // or drop overscan to 0 and unmount offscreen rows.
@@ -1580,7 +1580,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(virtualizer.options.overscan).toBe(8)
       expect(view.container.querySelector<HTMLElement>('[data-index="0"]')).toBe(dividerBefore)
       expect(view.container.querySelector<HTMLElement>('[data-index="1"]')).toBe(row1Before)
-      expect(parsePx(row1Before!.style.top)).toBeGreaterThanOrEqual(34)
+      expect(parsePx(row1Before!.style.top)).toBeGreaterThanOrEqual(38)
 
       // Scroll far enough down to unmount index 0, then scroll back until index 0 remounts
       // in far-offscreen overscan (while bucket 352 has no heightCache entry for date:msg:0).
@@ -1589,7 +1589,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         scroller.dispatchEvent(new Event("scroll"))
       })
       expect(view.container.querySelector<HTMLElement>('[data-index="0"]')).toBeNull()
-      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(38)
 
       act(() => {
         scroller.scrollTop = 620
@@ -1598,8 +1598,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const dividerRemounted = view.container.querySelector<HTMLElement>('[data-index="0"]')
       const row1After = view.container.querySelector<HTMLElement>('[data-index="1"]')
       expect(dividerRemounted).not.toBeNull()
-      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(34)
-      expect(parsePx(row1After!.style.top)).toBeGreaterThanOrEqual(34)
+      expect(virtualizer.itemSizeCache.get("date:msg:0")).toBe(38)
+      expect(parsePx(row1After!.style.top)).toBeGreaterThanOrEqual(38)
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
       view.unmount()

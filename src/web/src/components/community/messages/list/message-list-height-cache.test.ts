@@ -98,10 +98,10 @@ describe("message-list-height-cache", () => {
 
   it("estimates heights across all FlatItem kinds and rich message features", () => {
     expect(estimateFlatItemSize({ kind: "leading", key: "rail:leading", hidden: true })).toBe(0)
-    expect(estimateFlatItemSize({ kind: "leading", key: "rail:leading" })).toBeGreaterThan(0)
+    expect(estimateFlatItemSize({ kind: "leading", key: "rail:leading" })).toBe(174)
     expect(estimateFlatItemSize({ kind: "trailing", key: "rail:trailing" })).toBe(56)
     expect(estimateFlatItemSize({ kind: "divider", key: "new:1", messageId: "m1", newDivider: true })).toBe(24)
-    expect(estimateFlatItemSize({ kind: "divider", key: "date:1", messageId: "m1", dateLabel: "Today" })).toBe(32)
+    expect(estimateFlatItemSize({ kind: "divider", key: "date:1", messageId: "m1", dateLabel: "Today" })).toBe(34)
     expect(estimateFlatItemSize({
       kind: "private_event_fold",
       key: "fold:1",
@@ -239,7 +239,7 @@ describe("message-list-height-cache", () => {
     expect(resolveItemSize("chan-leading", heroLeading, 640)).toBe(184)
     expect(estimateFlatItemSize(hiddenLeading, 640)).toBe(0)
     expect(estimateFlatItemSize(loadingLeading, 640)).toBe(64)
-    expect(estimateFlatItemSize(heroLeading, 640)).toBe(120)
+    expect(estimateFlatItemSize(heroLeading, 640)).toBe(174)
   })
 
   it("invalidates stale cached heights across all structural mutations and replaces slots in place without LRU bloat", () => {
@@ -738,7 +738,7 @@ describe("message-list-height-cache", () => {
       content: "> Quoted note with details.\n\nFollow-up paragraph.",
     }, { paddingTop: 8, paddingBottom: 8 })
 
-    expect(estimateFlatItemSize(plain, 1066, 1)).toBe(65)
+    expect(estimateFlatItemSize(plain, 1066, 1)).toBe(68)
     expect(estimateFlatItemSize(bulletList, 1066, 1)).toBeGreaterThanOrEqual(180)
     expect(estimateFlatItemSize(codeBlock, 1066, 1)).toBe(estimateFlatItemSize(codeBlock, 390, 1))
     expect(estimateFlatItemSize(codeBlock, 1066, 1)).toBeGreaterThanOrEqual(185)
