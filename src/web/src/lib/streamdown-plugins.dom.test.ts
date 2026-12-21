@@ -201,9 +201,13 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
         "themeCSS",
         "htmlLabels",
         "flowchart",
+        "class",
+        "fontFamily",
+        "altFontFamily",
       ],
     }))
     expect(liveConfig).not.toHaveProperty("flowchart")
+    expect(liveConfig).not.toHaveProperty("class")
     expect(rendered.svg).not.toContain("<script")
     expect(rendered.svg.toLowerCase()).not.toContain("foreignobject")
     expect(rendered.svg).not.toContain("onload")
@@ -262,6 +266,18 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
       expect(rendered.svg).not.toContain("evil.example")
       expect(rendered.svg.toLowerCase()).not.toContain("foreignobject")
       expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("flowchart.htmlLabels is deprecated")
+
+      const classRendered = await realRenderer.render(
+        "init-class-font-check",
+        [
+          '%%{init:{"fontFamily":"sans-serif; background-image: url(https://evil.example/leak)","altFontFamily":"url(https://evil.example/alt)","class":{"htmlLabels":true}}}%%',
+          "classDiagram",
+          "  class Foo",
+        ].join("\n"),
+      )
+      expect(classRendered.svg).toContain("<svg")
+      expect(classRendered.svg).not.toContain("evil.example")
+      expect(classRendered.svg.toLowerCase()).not.toContain("foreignobject")
     } finally {
       if (prevGetBBox) svgProto.getBBox = prevGetBBox
       else delete svgProto.getBBox

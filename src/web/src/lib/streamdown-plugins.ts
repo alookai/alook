@@ -82,6 +82,9 @@ const MERMAID_SECURE_KEYS = [
   "themeCSS",
   "htmlLabels",
   "flowchart",
+  "class",
+  "fontFamily",
+  "altFontFamily",
 ] as const
 
 export const MERMAID_SECURITY_CONFIG = {
@@ -101,6 +104,12 @@ function withPinnedMermaidSecurity(config: MermaidConfig): MermaidConfig {
     pinned.flowchart = {
       ...config.flowchart,
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- pin legacy flowchart.htmlLabels override when caller passes flowchart config
+      htmlLabels: false,
+    }
+  }
+  if (config.class) {
+    pinned.class = {
+      ...config.class,
       htmlLabels: false,
     }
   }

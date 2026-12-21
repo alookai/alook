@@ -27,6 +27,9 @@ const EXPECTED_SECURE_KEYS = [
   "themeCSS",
   "htmlLabels",
   "flowchart",
+  "class",
+  "fontFamily",
+  "altFontFamily",
 ]
 
 describe("deferred diagram engine", () => {
@@ -42,6 +45,7 @@ describe("deferred diagram engine", () => {
       themeVariables: expect.objectContaining({ primaryColor: "#eceae6", primaryTextColor: "#2d2a26" }),
     }))
     expect(createdConfig).not.toHaveProperty("flowchart")
+    expect(createdConfig).not.toHaveProperty("class")
     await instance.render("two", "graph TD; C-->D")
     expect(mocks.create).toHaveBeenCalledTimes(1)
     expect(mocks.render).toHaveBeenLastCalledWith("two", "graph TD; C-->D")
@@ -57,8 +61,15 @@ describe("deferred diagram engine", () => {
       htmlLabels: false,
       secure: EXPECTED_SECURE_KEYS,
     })
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- verify deprecated flowchart.htmlLabels override is pinned false when provided
-    instance.initialize({ theme: "forest", securityLevel: "loose", htmlLabels: true, secure: [], flowchart: { htmlLabels: true, curve: "basis" } })
+    instance.initialize({
+      theme: "forest",
+      securityLevel: "loose",
+      htmlLabels: true,
+      secure: [],
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- verify deprecated flowchart.htmlLabels override is pinned false when provided
+      flowchart: { htmlLabels: true, curve: "basis" },
+      class: { htmlLabels: true, padding: 12 },
+    })
     const error = new Error("invalid diagram")
     mocks.render.mockRejectedValueOnce(error)
     await expect(instance.render("bad", "invalid")).rejects.toBe(error)
@@ -68,6 +79,7 @@ describe("deferred diagram engine", () => {
       htmlLabels: false,
       secure: EXPECTED_SECURE_KEYS,
       flowchart: { curve: "basis", htmlLabels: false },
+      class: { padding: 12, htmlLabels: false },
     })
     await expect(instance.render("next", "graph TD; A-->B")).resolves.toEqual({ svg: "" })
   })

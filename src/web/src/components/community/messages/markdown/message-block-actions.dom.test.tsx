@@ -1123,6 +1123,9 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
         "themeCSS",
         "htmlLabels",
         "flowchart",
+        "class",
+        "fontFamily",
+        "altFontFamily",
       ],
     })
 
