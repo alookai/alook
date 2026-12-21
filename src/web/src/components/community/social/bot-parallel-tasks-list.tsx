@@ -9,6 +9,7 @@ import { resolveTaskModelDisplay } from "@/lib/community/bots/model-logo-provide
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { BotTaskSpinner } from "../channels/dm/bot-task-spinner"
 import { EmptyState } from "../empty-state"
 
 export function sortParallelTasks(tasks: readonly BotCloneSummary[]): BotCloneSummary[] {
@@ -72,6 +73,10 @@ export function BotParallelTasksList({
                   fallbackModelLabel,
                 )
                 const hasModel = Boolean(modelProvider || displayModelLabel)
+                const showIdleLabel = !isWorking
+                const hasMetaLeft = hasModel || showIdleLabel || Boolean(elapsed)
+                const hasMetaRow = hasMetaLeft || Boolean(startedAtLabel)
+                const showElapsedSep = Boolean(elapsed) && (hasModel || showIdleLabel)
 
                 return (
                   <li
@@ -80,32 +85,13 @@ export function BotParallelTasksList({
                     data-status={task.status}
                     className="flex min-w-0 items-start gap-2.5 px-2 py-2.5 transition-colors duration-150 first:pt-2 hover:bg-accent/40"
                   >
-                    <span aria-hidden="true" className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                    <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
                       {isWorking ? (
-                        <svg
-                          data-slot="parallel-task-spinner"
-                          viewBox="0 0 14 14"
-                          fill="none"
-                          className="size-2.5 text-(--status-online) animate-spin motion-reduce:animate-none"
-                        >
-                          <circle
-                            cx="7"
-                            cy="7"
-                            r="5"
-                            stroke="currentColor"
-                            strokeOpacity="0.22"
-                            strokeWidth="1.9"
-                          />
-                          <path
-                            d="M7 2a5 5 0 0 1 4.33 7.5"
-                            stroke="currentColor"
-                            strokeWidth="1.9"
-                            strokeLinecap="round"
-                          />
-                        </svg>
+                        <BotTaskSpinner dataSlot="parallel-task-spinner" label="Working" />
                       ) : (
                         <span
                           data-slot="parallel-task-idle-dot"
+                          aria-hidden="true"
                           className="size-1.25 rounded-full bg-muted-foreground/55"
                         />
                       )}
@@ -121,64 +107,75 @@ export function BotParallelTasksList({
                       >
                         {task.purpose}
                       </p>
-                      <div className="flex min-w-0 items-center justify-between gap-2 text-xs leading-tight text-muted-foreground">
-                        <span className="flex min-w-0 items-center gap-1">
-                          {hasModel && (
-                            <span
-                              data-slot="parallel-task-model"
-                              title={modelTitle}
-                              className={cn(
-                                "inline-flex min-w-0 items-center gap-1 font-mono",
-                                !isWorking && "opacity-55",
-                              )}
-                            >
-                              {modelProvider && (
+                      {hasMetaRow && (
+                        <div
+                          data-slot="parallel-task-meta-row"
+                          className="flex min-w-0 items-center justify-between gap-2 text-xs leading-tight text-muted-foreground"
+                        >
+                          {hasMetaLeft && (
+                            <span data-slot="parallel-task-meta" className="flex min-w-0 items-center gap-1">
+                              {hasModel && (
                                 <span
-                                  data-slot="parallel-task-model-icon"
-                                  data-provider={modelProvider}
-                                  aria-hidden="true"
-                                  className="inline-flex size-3 shrink-0 items-center justify-center text-foreground/75"
+                                  data-slot="parallel-task-model"
+                                  title={modelTitle}
+                                  className={cn(
+                                    "inline-flex min-w-0 items-center gap-1 font-mono",
+                                    !isWorking && "opacity-55",
+                                  )}
                                 >
-                                  <ProviderLogo provider={modelProvider} className="size-3 shrink-0" />
+                                  {modelProvider && (
+                                    <span
+                                      data-slot="parallel-task-model-icon"
+                                      data-provider={modelProvider}
+                                      aria-hidden="true"
+                                      className="inline-flex size-3 shrink-0 items-center justify-center text-foreground/75"
+                                    >
+                                      <ProviderLogo provider={modelProvider} className="size-3 shrink-0" />
+                                    </span>
+                                  )}
+                                  {displayModelLabel && (
+                                    <span data-slot="parallel-task-model-label" className="min-w-0 truncate">
+                                      {displayModelLabel}
+                                    </span>
+                                  )}
                                 </span>
                               )}
-                              {displayModelLabel && (
-                                <span data-slot="parallel-task-model-label" className="min-w-0 truncate">
-                                  {displayModelLabel}
-                                </span>
+                              {showIdleLabel && (
+                                <>
+                                  {hasModel && (
+                                    <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                                  )}
+                                  <span className="shrink-0 text-muted-foreground/80">Idle</span>
+                                </>
+                              )}
+                              {elapsed && (
+                                <>
+                                  {showElapsedSep && (
+                                    <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                                  )}
+                                  <time
+                                    dateTime={timestamp}
+                                    data-slot="parallel-task-elapsed"
+                                    className="shrink-0 font-mono tabular-nums text-muted-foreground"
+                                  >
+                                    {elapsed}
+                                  </time>
+                                </>
                               )}
                             </span>
                           )}
-                          {hasModel && (
-                            <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                          {startedAtLabel && (
+                            <time
+                              dateTime={timestamp}
+                              data-slot="parallel-task-started-at"
+                              className="ml-auto shrink-0 tabular-nums text-muted-foreground/75"
+                              suppressHydrationWarning
+                            >
+                              {startedAtLabel}
+                            </time>
                           )}
-                          <span className={cn("shrink-0", isWorking ? "font-medium text-foreground/80" : "text-muted-foreground/80")}>
-                            {isWorking ? "Running" : "Idle"}
-                          </span>
-                          {elapsed && (
-                            <>
-                              <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
-                              <time
-                                dateTime={timestamp}
-                                data-slot="parallel-task-elapsed"
-                                className="shrink-0 font-mono tabular-nums text-muted-foreground"
-                              >
-                                {elapsed}
-                              </time>
-                            </>
-                          )}
-                        </span>
-                        {startedAtLabel && (
-                          <time
-                            dateTime={timestamp}
-                            data-slot="parallel-task-started-at"
-                            className="shrink-0 tabular-nums text-muted-foreground/75"
-                            suppressHydrationWarning
-                          >
-                            {startedAtLabel}
-                          </time>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </li>
                 )

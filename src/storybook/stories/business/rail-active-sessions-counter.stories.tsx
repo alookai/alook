@@ -35,21 +35,40 @@ async function assertPopoverBotTasksAlignment() {
   const idleGroup = document.querySelector<HTMLElement>(
     `[data-testid="${tid.serverRailActiveSessionsBotGroup("bot-claudette")}"]`,
   )
-  const workingRing = group?.querySelector<SVGElement>('[data-slot="active-sessions-bot-working-ring"]')
-  const idleRing = idleGroup?.querySelector<SVGElement>('[data-slot="active-sessions-bot-working-ring"]')
+  const idleFolder = document.querySelector<HTMLElement>(
+    `[data-testid="${tid.serverRailActiveSessionsBotTasksFolder("bot-claudette")}"]`,
+  )
+  const workingStatus = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-status"]')
+  const idleStatus = idleGroup?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-status"]')
   const name = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-row"] .truncate')
+  const modelIcon = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-meta"] [data-slot="active-sessions-model-icon"]')
   const list = folder.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-list"]')
   const childIndicator = folder.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')?.parentElement
+  const idleChildIndicator = idleFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')?.parentElement
   const purpose = folder.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-purpose"]')
-  await expect(workingRing).not.toBeNull()
-  await expect(idleRing).toBeNull()
+  await expect(document.querySelector('[data-slot="active-sessions-bot-working-ring"]')).toBeNull()
+  await expect(workingStatus).toHaveAttribute("data-status", "working")
+  await expect(workingStatus?.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+  await expect(idleStatus).toHaveAttribute("data-status", "idle")
+  await expect(idleStatus?.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).not.toBeNull()
   await expect(name).not.toBeNull()
+  await expect(modelIcon).not.toBeNull()
   await expect(list).not.toBeNull()
   await expect(childIndicator).not.toBeNull()
+  await expect(idleChildIndicator).not.toBeNull()
   await expect(purpose).not.toBeNull()
   await expect(parseFloat(getComputedStyle(list!).borderLeftWidth)).toBe(0)
   await expect(
+    Math.abs(workingStatus!.getBoundingClientRect().left - childIndicator!.getBoundingClientRect().left),
+  ).toBeLessThanOrEqual(0.5)
+  await expect(
+    Math.abs(idleStatus!.getBoundingClientRect().left - idleChildIndicator!.getBoundingClientRect().left),
+  ).toBeLessThanOrEqual(0.5)
+  await expect(
     Math.abs(childIndicator!.getBoundingClientRect().left - name!.getBoundingClientRect().left),
+  ).toBeLessThanOrEqual(0.5)
+  await expect(
+    Math.abs(modelIcon!.getBoundingClientRect().left - purpose!.getBoundingClientRect().left),
   ).toBeLessThanOrEqual(0.5)
   await expect(
     purpose!.getBoundingClientRect().left - name!.getBoundingClientRect().left,

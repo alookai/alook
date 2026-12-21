@@ -47,12 +47,6 @@
   justify-content: center;
 }
 
-.spinner {
-  width: 10px;
-  height: 10px;
-  color: var(--status-online);
-}
-
 .idleDot {
   width: 4.5px;
   height: 4.5px;

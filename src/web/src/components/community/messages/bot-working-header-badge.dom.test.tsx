@@ -1,7 +1,7 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, screen, within } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider, useDmProjection } from "@/lib/community-db/projections"
@@ -11,9 +11,11 @@ import { tid } from "@/lib/community/testids"
 import { communityKeys } from "@/lib/query-keys"
 import { Message } from "./message"
 import { BotWorkingBadgeView } from "../social/bot-working-badge"
+import { BotParallelTasksList } from "../social/bot-parallel-tasks-list"
 import { BotMarkSticker } from "../social/bot-mark-sticker"
 import { MemberList } from "../members/member-list"
 import { DmSidebar } from "../channels/dm/dm-sidebar"
+import { BotTaskSpinner } from "../channels/dm/bot-task-spinner"
 import { DmHeader } from "../channels/dm/dm-header"
 import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
 import type { RenderMsg } from "@/lib/community/models/message"
@@ -115,7 +117,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
   })
 
-  it("renders on DmHeader with live statusText, opens a Following-style Parallel tasks Popover (Running/Idle, no model names), and syncs live WS updates", () => {
+  it("renders on DmHeader with live statusText, opens a Parallel tasks Popover (omitting redundant Running label while keeping Idle/model/elapsed cleanly), and syncs live WS updates", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
@@ -174,7 +176,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
     expect(popover).toHaveTextContent("Parallel tasks")
     expect(popover).toHaveTextContent("Audit Following-style Popover")
-    expect(popover).toHaveTextContent("Running")
+    expect(popover).not.toHaveTextContent("Running")
     expect(popover).toHaveTextContent("Idle background clone")
     expect(popover).toHaveTextContent("Idle")
     // Full-width 2-line truncated descriptions without per-item card borders, unified leading spinner/dot + line-2 model icon/label, elapsed duration and start timestamp metadata
@@ -186,6 +188,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const secondRow = popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_fedcba9876543210")}"]`)
     expect(firstRow?.className).not.toContain("border")
     expect(firstRow?.querySelector('[data-slot="parallel-task-spinner"]')).not.toBeNull()
+    expect(firstRow?.textContent).not.toContain("Running")
     expect(secondRow?.querySelector('[data-slot="parallel-task-idle-dot"]')).not.toBeNull()
     expect(firstRow?.querySelector('[data-slot="parallel-task-model-label"]')).toHaveTextContent("gpt-5.4")
     expect(firstRow?.querySelector('[data-slot="parallel-task-model"]')).toHaveAttribute("title", "gpt-5.4")
@@ -215,7 +218,9 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badge).toHaveTextContent("2")
     expect(badge.textContent).not.toContain("·")
     expect(badge.getAttribute("aria-label")).not.toContain("·")
-    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
+    const updatedPopover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
+    expect(updatedPopover).toHaveTextContent("Polish Bot log layout")
+    expect(updatedPopover.textContent).not.toContain("Running")
 
     // Live WS transition to idle hides badge
     act(() => {
@@ -433,6 +438,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(initialRows).toHaveLength(5)
     expect(initialRows[0]).toHaveAttribute("data-task-status", "working")
     expect(initialRows[0]!.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(initialRows[0]!.textContent).not.toContain("Running")
     expect(initialRows[3]).toHaveAttribute("data-task-status", "idle")
     expect(initialRows[3]!.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
 
@@ -964,5 +970,153 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const botsFetches = fetchSpy.mock.calls.filter(([url]) => String(url).includes("/api/community/bots"))
     expect(botsFetches).toHaveLength(0)
     fetchSpy.mockRestore()
+  })
+
+  it("renders accessible Working spinner, omits redundant Running text, guards empty metadata rows, and formats separators across the full BotParallelTasksList matrix without model fallback", () => {
+    const nowMs = Date.parse("2026-12-13T10:10:00.000Z")
+    const renderer = renderDom(
+      <BotParallelTasksList
+        nowMs={nowMs}
+        fallbackModelProvider={null}
+        fallbackModelLabel={null}
+        tasks={[
+          {
+            id: "w_model_elapsed",
+            purpose: "Working with model and elapsed",
+            status: "working",
+            createdAt: "2026-12-13T10:00:00.000Z",
+            workingSince: "2026-12-13T10:06:00.000Z",
+            backend: "claude",
+            model: "claude-sonnet-4-5",
+          },
+          {
+            id: "w_elapsed_only",
+            purpose: "Working without model",
+            status: "working",
+            createdAt: "2026-12-13T10:06:00.000Z",
+            workingSince: "2026-12-13T10:06:00.000Z",
+            model: null,
+          },
+          {
+            id: "w_model_only",
+            purpose: "Working with model and no timestamp",
+            status: "working",
+            createdAt: "",
+            workingSince: null,
+            backend: "codex-cli",
+            model: "gpt-5.4",
+          },
+          {
+            id: "w_all_empty",
+            purpose: "Working with no model or timestamp",
+            status: "working",
+            createdAt: "",
+            workingSince: null,
+            model: null,
+          },
+          {
+            id: "w_started_only",
+            purpose: "Working with raw started-at label only",
+            status: "working",
+            createdAt: "just now",
+            workingSince: null,
+            model: null,
+          },
+          {
+            id: "i_model_elapsed",
+            purpose: "Idle with model and elapsed",
+            status: "idle",
+            createdAt: "2026-12-13T10:00:00.000Z",
+            workingSince: null,
+            backend: "claude",
+            model: "claude-sonnet-4-5",
+          },
+          {
+            id: "i_elapsed_only",
+            purpose: "Idle without model",
+            status: "idle",
+            createdAt: "2026-12-13T10:00:00.000Z",
+            workingSince: null,
+            model: null,
+          },
+          {
+            id: "i_label_only",
+            purpose: "Idle with no model or timestamp",
+            status: "idle",
+            createdAt: "",
+            workingSince: null,
+            model: null,
+          },
+        ]}
+      />,
+    )
+
+    const row = (id: string) => renderer.getByTestId(tid.botMarkStickerTaskRow(id))
+
+    // 1. Working + model + elapsed + startedAt
+    const wFull = row("w_model_elapsed")
+    expect(within(wFull).getByRole("img", { name: "Working" })).toHaveAttribute("data-slot", "parallel-task-spinner")
+    expect(wFull.textContent).not.toContain("Running")
+    expect(wFull.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("sonnet-4-5·4m")
+    expect(wFull.querySelector('[data-slot="parallel-task-started-at"]')).not.toBeNull()
+
+    // 2. Working + no model (genuine parallel-task-model === null) + elapsed -> zero leading middot
+    const wNoModel = row("w_elapsed_only")
+    expect(within(wNoModel).getByRole("img", { name: "Working" })).toBeInTheDocument()
+    expect(wNoModel.querySelector('[data-slot="parallel-task-model"]')).toBeNull()
+    expect(wNoModel.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("4m")
+    expect(wNoModel.querySelector('[data-slot="parallel-task-started-at"]')).not.toBeNull()
+
+    // 3. Working + model + no timestamps -> zero trailing middot
+    const wModelOnly = row("w_model_only")
+    expect(wModelOnly.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("gpt-5.4")
+    expect(wModelOnly.querySelector('[data-slot="parallel-task-elapsed"]')).toBeNull()
+    expect(wModelOnly.querySelector('[data-slot="parallel-task-started-at"]')).toBeNull()
+
+    // 4. Working + all-empty metadata -> omits empty metadata row placeholder entirely while keeping accessible spinner
+    const wEmpty = row("w_all_empty")
+    expect(within(wEmpty).getByRole("img", { name: "Working" })).toBeInTheDocument()
+    expect(wEmpty.querySelector('[data-slot="parallel-task-model"]')).toBeNull()
+    expect(wEmpty.querySelector('[data-slot="parallel-task-meta-row"]')).toBeNull()
+    expect(wEmpty.querySelector('[data-slot="parallel-task-meta"]')).toBeNull()
+
+    // 4b. Working + startedAt label only -> renders meta row with startedAt and omits empty left meta wrapper
+    const wStartedOnly = row("w_started_only")
+    expect(wStartedOnly.querySelector('[data-slot="parallel-task-meta-row"]')).not.toBeNull()
+    expect(wStartedOnly.querySelector('[data-slot="parallel-task-meta"]')).toBeNull()
+    expect(wStartedOnly.querySelector('[data-slot="parallel-task-started-at"]')).toHaveTextContent("just now")
+
+    // 5. Idle + model + elapsed -> keeps Idle between model and elapsed
+    const iFull = row("i_model_elapsed")
+    expect(iFull.querySelector('[data-slot="parallel-task-idle-dot"]')).toHaveAttribute("aria-hidden", "true")
+    expect(iFull.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("sonnet-4-5·Idle·10m")
+
+    // 6. Idle + no model + elapsed -> zero leading middot before Idle
+    const iNoModel = row("i_elapsed_only")
+    expect(iNoModel.querySelector('[data-slot="parallel-task-model"]')).toBeNull()
+    expect(iNoModel.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("Idle·10m")
+
+    // 7. Idle + no model + no timestamps -> bare Idle with zero middots
+    const iLabelOnly = row("i_label_only")
+    expect(iLabelOnly.querySelector('[data-slot="parallel-task-model"]')).toBeNull()
+    expect(iLabelOnly.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("Idle")
+
+    // Theme-independent BotTaskSpinner applies Tailwind spin + reduced-motion utilities outside .alook-tn
+    const standalone = renderDom(
+      <div data-theme-pack="shipmas">
+        <BotTaskSpinner />
+        <BotTaskSpinner dataSlot="parallel-task-spinner" label="Working" />
+      </div>,
+    )
+    const decorativeSpinner = standalone.container.querySelector('[data-slot="dm-bot-task-spinner"]')!
+    expect(decorativeSpinner).toHaveAttribute("aria-hidden", "true")
+    expect(decorativeSpinner).not.toHaveAttribute("role")
+    expect(decorativeSpinner.getAttribute("class")).toContain("animate-spin")
+    expect(decorativeSpinner.getAttribute("class")).toContain("motion-reduce:animate-none")
+    const labeledSpinner = within(standalone.container).getByRole("img", { name: "Working" })
+    expect(labeledSpinner).toHaveAttribute("data-slot", "parallel-task-spinner")
+    expect(labeledSpinner).not.toHaveAttribute("aria-hidden")
+    expect(labeledSpinner.getAttribute("class")).toContain("animate-spin")
+    expect(labeledSpinner.getAttribute("class")).toContain("motion-reduce:animate-none")
   })
 })

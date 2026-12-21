@@ -2,9 +2,10 @@
 
 import { useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChevronRight, X } from "@/components/icons/lucide"
+import { ChevronRight, Home, X } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
+import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-sidebar-bot-tasks"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
@@ -35,15 +36,6 @@ const SectionHeading = ({ title, showClose, onClose }: { title: string; showClos
     )}
   </div>
 )
-
-function BotWorkingAvatarRing() {
-  return (
-    <svg data-slot="active-sessions-bot-working-ring" aria-hidden="true" viewBox="0 0 38 38" fill="none">
-      <circle cx="19" cy="19" r="17.75" stroke="var(--status-online)" strokeOpacity="0.22" strokeWidth="1.6" />
-      <path d="M 19 1.25 A 17.75 17.75 0 0 1 35.09 26.5" stroke="var(--status-online)" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  )
-}
 
 function InlineModelIcon({ provider }: { provider?: string | null }) {
   if (!provider) return null
@@ -106,35 +98,52 @@ function ActiveSessionsPopoverBodyView({ snapshot, showClose = false, onClose, o
                             label={group.avatar || group.name}
                             seed={group.botId}
                             size={32}
-                            presence={group.isWorking ? undefined : "online"}
+                            presence="online"
                             ringColor="var(--tn-paper-raised,var(--popover))"
                           />
-                          {group.isWorking && <BotWorkingAvatarRing />}
-                          <span className="sr-only">{group.isWorking ? "Working" : "Idle"}</span>
                         </span>
                         <div className="pointer-events-none relative z-10 ml-3 min-w-0 flex-1 text-left">
                           <div className="truncate text-sm leading-tight font-semibold text-foreground">{group.name}</div>
-                          {showMetaLine && (
-                            <div
-                              data-slot="active-sessions-bot-meta"
-                              className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground/80"
+                          <div
+                            data-slot="active-sessions-bot-meta"
+                            className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-muted-foreground/80"
+                          >
+                            <span
+                              data-slot="active-sessions-bot-status"
+                              data-status={group.isWorking ? "working" : "idle"}
+                              aria-hidden="true"
+                              className="inline-flex h-4 w-3 shrink-0 items-center justify-center"
                             >
-                              <InlineModelIcon provider={group.modelProvider} />
-                              {displayModel && (
-                                <span data-slot="active-sessions-bot-model" className="min-w-0 truncate font-mono">
-                                  {displayModel}
-                                </span>
+                              {group.isWorking ? (
+                                <BotTaskSpinner />
+                              ) : (
+                                <Home
+                                  data-slot="active-sessions-bot-idle-icon"
+                                  className="size-3 text-muted-foreground/75"
+                                  strokeWidth={1.9}
+                                />
                               )}
-                              {(group.modelProvider || displayModel) && hasTasks && (
-                                <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">·</span>
-                              )}
-                              {hasTasks && (
-                                <span data-slot="active-sessions-bot-task-count" className="shrink-0 tabular-nums">
-                                  {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
-                                </span>
-                              )}
-                            </div>
-                          )}
+                            </span>
+                            <span className="sr-only">{group.isWorking ? "Working" : "Idle"}</span>
+                            {showMetaLine && (
+                              <span className="flex min-w-0 items-center gap-1">
+                                <InlineModelIcon provider={group.modelProvider} />
+                                {displayModel && (
+                                  <span data-slot="active-sessions-bot-model" className="min-w-0 truncate font-mono">
+                                    {displayModel}
+                                  </span>
+                                )}
+                                {(group.modelProvider || displayModel) && hasTasks && (
+                                  <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">·</span>
+                                )}
+                                {hasTasks && (
+                                  <span data-slot="active-sessions-bot-task-count" className="shrink-0 tabular-nums">
+                                    {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         {hasTasks && (
                           <IconButton

@@ -10,33 +10,14 @@ import {
 } from "@/lib/community/bots/model-logo-provider"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { BotTaskSpinner } from "./bot-task-spinner"
 import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
 function BotTaskStatusIndicator({ working }: { working: boolean }) {
   return working ? (
-    <svg
-      data-slot="dm-bot-task-spinner"
-      viewBox="0 0 14 14"
-      fill="none"
-      className={styles.spinner}
-    >
-      <circle
-        cx="7"
-        cy="7"
-        r="5"
-        stroke="currentColor"
-        strokeOpacity="0.22"
-        strokeWidth="1.9"
-      />
-      <path
-        d="M7 2a5 5 0 0 1 4.33 7.5"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-      />
-    </svg>
+    <BotTaskSpinner />
   ) : (
     <span
       data-slot="dm-bot-task-idle-dot"
