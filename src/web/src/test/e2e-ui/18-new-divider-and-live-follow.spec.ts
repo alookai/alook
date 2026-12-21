@@ -753,8 +753,12 @@ test("Jump to my last message tracks viewport visibility in both directions acro
     return { channelId, myLastId }
   }
 
-  for (const [label, viewport] of [["desktop", { width: 1280, height: 600 }], ["mobile", { width: 375, height: 700 }]] as const) {
-    const { channelId, myLastId } = await seedCase(label)
+  const cases = [
+    ["desktop", { width: 1280, height: 600 }, await seedCase("desktop")],
+    ["mobile", { width: 375, height: 700 }, await seedCase("mobile")],
+  ] as const
+
+  for (const [, viewport, { channelId, myLastId }] of cases) {
     await page.setViewportSize(viewport)
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
     await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")

@@ -213,7 +213,7 @@ export function renderMessageListView(
               </ScrollAreaContent>
             </ScrollAreaViewport>
           </div>
-          <ScrollBar orientation="vertical" />
+          <ScrollBar orientation="vertical" className={timeline?.visible ? "right-7" : undefined} />
         </ScrollAreaRoot>
         {timeline?.visible && (
           <MessageTimelineRail

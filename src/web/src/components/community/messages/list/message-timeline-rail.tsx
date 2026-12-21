@@ -100,7 +100,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
     <div
       data-slot="message-timeline-rail"
       data-rail-engaged={engaged ? "true" : undefined}
-      className="relative z-30 flex w-7 shrink-0 select-none flex-col items-center justify-center"
+      className="pointer-events-none absolute inset-y-0 right-0 z-30 flex w-7 select-none flex-col items-center justify-center"
       style={capsuleHeight > 0 ? { paddingBottom: capsuleHeight } : undefined}
       onWheel={onWheelRail}
     >
@@ -109,7 +109,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
         role="toolbar"
         aria-label="Conversation timeline"
         aria-orientation="vertical"
-        className="flex w-full flex-col items-end"
+        className="pointer-events-auto flex w-full flex-col items-end"
         onPointerLeave={onLeaveRail}
         onBlur={(e) => onBlurRail(Boolean(e.relatedTarget && toolbarRef.current?.contains(e.relatedTarget as Node)))}
         onKeyDown={handleKeyDown}
@@ -131,7 +131,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
               onPointerEnter={(e) => { if (e.pointerType !== "touch") onHoverAnchor(anchor.id, e.currentTarget) }}
               onFocus={(e) => onFocusAnchor(anchor.id, e.currentTarget, e.currentTarget.matches(":focus-visible"))}
               onClick={() => onSelectAnchor(anchor)}
-              className="timeline-tick-btn flex w-full shrink-0 cursor-pointer items-center justify-end pr-2 focus-visible:outline-none"
+              className="timeline-tick-btn flex w-full shrink-0 cursor-pointer items-center justify-end pr-1.5 focus-visible:outline-none"
             >
               <span aria-hidden="true" data-slot="timeline-tick-bar" className="timeline-tick-bar block h-0.5 w-5 rounded-full" />
             </button>
