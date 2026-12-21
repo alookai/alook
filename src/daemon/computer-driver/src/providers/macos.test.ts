@@ -299,7 +299,12 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(source).toContain('AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)');
     expect(source).not.toContain("AXEnhancedUserInterface");
     expect(source).toContain('"/usr/bin/open"');
-    expect(source).toContain('["-g", "-a", appName]');
+    expect(source).toContain('proc.arguments = ["-g", "-a", targetURL.path]');
+    expect(source).not.toContain('["-g", "-a", appName]');
+    expect(source).not.toContain('["-g", "-b", appName]');
+    expect(source).toContain("proc.terminate()");
+    expect(source).not.toContain("proc.waitUntilExit()");
+    expect(source).toContain("seenPids");
     expect(source).toContain("passthroughContainerRoles");
     expect(source).toContain('evidence = "ax:AXPress"');
     expect(source).toContain('evidence = "cgevent:click(');

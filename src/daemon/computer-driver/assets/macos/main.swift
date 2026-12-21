@@ -176,19 +176,22 @@ private func appInfoDict(_ app: NSRunningApplication) -> [String: Any] {
 }
 
 private func freshRunningApps() -> [NSRunningApplication] {
-  var byPid: [pid_t: NSRunningApplication] = [:]
+  var ordered: [NSRunningApplication] = []
+  var seenPids = Set<pid_t>()
   for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
-    byPid[app.processIdentifier] = app
+    if seenPids.insert(app.processIdentifier).inserted { ordered.append(app) }
   }
   if let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
     for item in list {
-      if let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, byPid[pid] == nil,
+      if let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+         !seenPids.contains(pid),
          let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
-        byPid[pid] = app
+        seenPids.insert(pid)
+        ordered.append(app)
       }
     }
   }
-  return Array(byPid.values)
+  return ordered
 }
 
 private func resolveRunningApp(_ selector: String) throws -> NSRunningApplication {
@@ -720,7 +723,7 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
   }
   try assertAppAllowed(name: appName, bundleId: appName)
   var appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
-    ?? NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
+    ?? freshRunningApps().first { $0.localizedName?.lowercased() == appName.lowercased() }?.bundleURL
   if appURL == nil {
     let candidate = appName.hasSuffix(".app") ? appName : "\(appName).app"
     for dir in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
@@ -740,7 +743,6 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
       return live
     }
     let apps = freshRunningApps()
-    if let bid = expectedBundleId, let byBid = apps.first(where: { $0.bundleIdentifier?.lowercased() == bid.lowercased() }) { return byBid }
     if let byUrl = apps.first(where: { $0.bundleURL?.standardizedFileURL == targetURL.standardizedFileURL }) { return byUrl }
     return apps.first { $0.localizedName?.lowercased() == expectedName.lowercased() || $0.localizedName?.lowercased() == appName.lowercased() }
   }
@@ -755,22 +757,21 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
   var launched: NSRunningApplication?
   var usedOpenBg = false
   if !activate {
-    let openArgs: [String]
-    if appName.contains(".") && !appName.contains("/") && !appName.hasSuffix(".app") {
-      openArgs = ["-g", "-b", appName]
-    } else if FileManager.default.fileExists(atPath: appName) {
-      openArgs = ["-g", appName]
-    } else {
-      openArgs = ["-g", "-a", appName]
-    }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    proc.arguments = openArgs
+    proc.arguments = ["-g", "-a", targetURL.path]
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = FileHandle.nullDevice
     if (try? proc.run()) != nil {
-      proc.waitUntilExit()
-      usedOpenBg = proc.terminationStatus == 0
+      let openDeadline = ProcessInfo.processInfo.systemUptime + 5.0
+      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline {
+        usleep(50_000)
+      }
+      if proc.isRunning {
+        proc.terminate()
+      } else {
+        usedOpenBg = proc.terminationStatus == 0
+      }
     }
   }
 
@@ -786,11 +787,13 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
   let waitDeadline = ProcessInfo.processInfo.systemUptime + 1.5
   while ProcessInfo.processInfo.systemUptime < waitDeadline {
     if launched == nil || launched?.isTerminated == true { launched = findRunning() }
-    if let running = launched, hasAXWindow(running) { break }
+    if let running = launched, !running.isTerminated, hasAXWindow(running) { break }
     usleep(100_000)
   }
-  if launched == nil { launched = findRunning() }
-  guard let resultApp = launched else { throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.") }
+  if launched == nil || launched?.isTerminated == true { launched = findRunning() }
+  guard let resultApp = launched, !resultApp.isTerminated else {
+    throw HelperError("app_not_found", "Application \"\(appName)\" did not return a handle.")
+  }
   try assertAppAllowed(name: resultApp.localizedName, bundleId: resultApp.bundleIdentifier)
   return appInfoDict(resultApp)
 }
