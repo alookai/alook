@@ -648,7 +648,7 @@ public static class AlookWinComputerHelper {
         if (ep.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) ep.Expand(); else ep.Collapse();
         evidence = "ExpandCollapsePattern:" + ep.Current.ExpandCollapseState;
       } else {
-        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element action requires foreground synthetic click.", "Pass restoreWindow: true for foreground click.");
+        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element action requires foreground synthetic click.", "Pass \"restoreWindow\": true for foreground click.");
         int ex, ey;
         if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
         if (!SendClick(ex, ey, btn, clicks)) return UipiFail();
@@ -682,7 +682,7 @@ public static class AlookWinComputerHelper {
         committed = ApplyValuePattern(el, vp, (vp.Current.Value ?? "") + text, out effect, out evidence);
         delivery = DeliveryAfter(fgBefore, hWnd);
       } else {
-        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", isPwd ? "Password field requires foreground typing to avoid overwriting existing secret." : "Element lacks ValuePattern for background typing.", "Pass restoreWindow: true to focus and type.");
+        if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", isPwd ? "Password field requires foreground typing to avoid overwriting existing secret." : "Element lacks ValuePattern for background typing.", "Pass \"restoreWindow\": true to focus and type.");
         el.SetFocus();
         if (!SendText(text)) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; committed = "unproven"; effect = "unverifiable"; evidence = "SendInput:unicode";
@@ -697,14 +697,14 @@ public static class AlookWinComputerHelper {
         ((ScrollPattern)pat).Scroll(ha, va);
         evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
       } else {
-        if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass restoreWindow: true.");
+        if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass \"restoreWindow\": true.");
         int ex, ey;
         if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
         if (!SendWheel(ex, ey, dir, Int(p, "amount", 3))) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:wheel:" + dir;
       }
     } else {
-      if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Target window is not focused for synthetic input.", "Pass restoreWindow: true to restore and focus.");
+      if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Target window is not focused for synthetic input.", "Pass \"restoreWindow\": true to restore and focus.");
       route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable";
       RECT wr = BoundsOf(hWnd);
       int cx = Int(p, "x", wr.Left + (wr.Right - wr.Left) / 2), cy = Int(p, "y", wr.Top + (wr.Bottom - wr.Top) / 2);

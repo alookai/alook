@@ -107,7 +107,7 @@ export interface ComputerSnapshot {
   id: string;
   app: ComputerAppInfo;
   window: ComputerWindowInfo;
-  treeText: string;
+  treeText?: string;
   elementCount: number;
   truncated?: boolean;
   treeDiff?: string;
@@ -213,9 +213,9 @@ export interface ComputerDriverOptions {
 }
 
 export interface ParsedElementToken { readonly snapshotId: string; readonly elementIndex: number }
-const ELEMENT_TOKEN_RE = /^s([^:\s]+):(\d+)$/;
+const ELEMENT_TOKEN_RE = /^([^:\s]+):(\d+)$/;
 export function formatElementToken(snapshotId: string, elementIndex: number): string {
-  return `s${snapshotId}:${elementIndex}`;
+  return `${snapshotId}:${elementIndex}`;
 }
 export function parseElementToken(token: string): ParsedElementToken | null {
   const match = ELEMENT_TOKEN_RE.exec(token.trim());

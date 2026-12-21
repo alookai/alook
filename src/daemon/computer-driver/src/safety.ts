@@ -199,7 +199,7 @@ export function assertKeyComboAllowed(
     throw new ComputerError(
       "system_shortcut_blocked",
       `System shortcut "${stripControlAndFormatChars(combo).trim()}" is blocked by safety policy.`,
-      "Pass allowSystemShortcut: true to explicitly permit this shortcut.",
+      'Pass "allowSystemShortcut": true to explicitly permit this shortcut.',
     );
   }
   return canonical;
