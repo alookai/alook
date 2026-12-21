@@ -9,7 +9,7 @@ import { resolveTaskModelDisplay } from "@/lib/community/bots/model-logo-provide
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { BotTaskSpinner } from "../channels/dm/dm-sidebar-bot-tasks"
+import { BotTaskSpinner } from "../channels/dm/bot-task-spinner"
 import { EmptyState } from "../empty-state"
 
 export function sortParallelTasks(tasks: readonly BotCloneSummary[]): BotCloneSummary[] {

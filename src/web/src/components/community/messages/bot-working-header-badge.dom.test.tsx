@@ -15,7 +15,7 @@ import { BotParallelTasksList } from "../social/bot-parallel-tasks-list"
 import { BotMarkSticker } from "../social/bot-mark-sticker"
 import { MemberList } from "../members/member-list"
 import { DmSidebar } from "../channels/dm/dm-sidebar"
-import { BotTaskSpinner } from "../channels/dm/dm-sidebar-bot-tasks"
+import { BotTaskSpinner } from "../channels/dm/bot-task-spinner"
 import { DmHeader } from "../channels/dm/dm-header"
 import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
 import type { RenderMsg } from "@/lib/community/models/message"
@@ -1101,7 +1101,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(iLabelOnly.querySelector('[data-slot="parallel-task-model"]')).toBeNull()
     expect(iLabelOnly.querySelector('[data-slot="parallel-task-meta"]')?.textContent).toBe("Idle")
 
-    // Theme-independent BotTaskSpinner applies its module spinner class even outside .alook-tn
+    // Theme-independent BotTaskSpinner applies Tailwind spin + reduced-motion utilities outside .alook-tn
     const standalone = renderDom(
       <div data-theme-pack="shipmas">
         <BotTaskSpinner />
@@ -1111,10 +1111,12 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const decorativeSpinner = standalone.container.querySelector('[data-slot="dm-bot-task-spinner"]')!
     expect(decorativeSpinner).toHaveAttribute("aria-hidden", "true")
     expect(decorativeSpinner).not.toHaveAttribute("role")
-    expect(decorativeSpinner.getAttribute("class")).toContain("spinner")
+    expect(decorativeSpinner.getAttribute("class")).toContain("animate-spin")
+    expect(decorativeSpinner.getAttribute("class")).toContain("motion-reduce:animate-none")
     const labeledSpinner = within(standalone.container).getByRole("img", { name: "Working" })
     expect(labeledSpinner).toHaveAttribute("data-slot", "parallel-task-spinner")
     expect(labeledSpinner).not.toHaveAttribute("aria-hidden")
-    expect(labeledSpinner.getAttribute("class")).toContain("spinner")
+    expect(labeledSpinner.getAttribute("class")).toContain("animate-spin")
+    expect(labeledSpinner.getAttribute("class")).toContain("motion-reduce:animate-none")
   })
 })
