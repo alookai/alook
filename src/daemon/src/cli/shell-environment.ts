@@ -91,3 +91,85 @@ export async function readShellEnvironment(options: { env?: NodeJS.ProcessEnv; p
     });
   });
 }
+
+function normalizePathEntryKey(entry: string, platform: NodeJS.Platform): string {
+  const unquoted = entry.trim().replace(/^"(.*)"$/, "$1");
+  if (platform !== "win32") {
+    return unquoted.length > 1 ? unquoted.replace(/\/+$/, "") : unquoted;
+  }
+  const lowered = unquoted.replace(/\//g, "\\").toLowerCase();
+  return /^[a-z]:\\+$/.test(lowered) ? lowered.slice(0, 3) : lowered.replace(/\\+$/, "");
+}
+
+function splitPathEntries(raw: string | undefined, delimiter: string): string[] {
+  return raw ? raw.split(delimiter).map((part) => part.trim()).filter(Boolean) : [];
+}
+
+export function mergeFreshPathIntoEnv(
+  targetEnv: NodeJS.ProcessEnv,
+  freshEnv: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const delimiter = platform === "win32" ? path.win32.delimiter : path.posix.delimiter;
+  const freshEntries = splitPathEntries(readPathEnv(freshEnv), delimiter);
+  if (freshEntries.length === 0) return false;
+
+  const existingEntries = splitPathEntries(readPathEnv(targetEnv), delimiter);
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const entry of existingEntries) {
+    const key = normalizePathEntryKey(entry, platform);
+    if (!key) continue;
+    seen.add(key);
+    merged.push(entry);
+  }
+  let added = 0;
+  for (const entry of freshEntries) {
+    const key = normalizePathEntryKey(entry, platform);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+    added += 1;
+  }
+  if (added === 0) return false;
+
+  const matchingKeys = Object.keys(targetEnv).filter((key) => key.toUpperCase() === "PATH");
+  const canonicalKey = matchingKeys.find((key) => (targetEnv[key]?.length ?? 0) > 0)
+    ?? matchingKeys[0]
+    ?? (platform === "win32" ? "Path" : "PATH");
+  for (const key of matchingKeys) {
+    delete targetEnv[key];
+  }
+  targetEnv[canonicalKey] = merged.join(delimiter);
+  return true;
+}
+
+interface RefreshPathFromShellOptions {
+  targetEnv?: NodeJS.ProcessEnv;
+  extraTargetEnv?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  timeoutMs?: number;
+  readEnvironment?: typeof readShellEnvironment;
+}
+
+export async function refreshProcessPathFromShell(
+  options: RefreshPathFromShellOptions = {},
+): Promise<boolean> {
+  const targetEnv = options.targetEnv ?? process.env;
+  const platform = options.platform ?? process.platform;
+  try {
+    const readEnv = options.readEnvironment ?? readShellEnvironment;
+    const freshEnv = await readEnv({
+      env: targetEnv,
+      platform,
+      timeoutMs: options.timeoutMs ?? 5_000,
+    });
+    const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
+    const mergedExtra = options.extraTargetEnv
+      ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, platform)
+      : false;
+    return mergedPrimary || mergedExtra;
+  } catch {
+    return false;
+  }
+}

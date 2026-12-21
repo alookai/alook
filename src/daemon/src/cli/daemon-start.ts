@@ -2,6 +2,7 @@ import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemo
 
 import { sameDaemonOwnership } from "./daemon-ownership.js";
 import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
+import { refreshProcessPathFromShell, type readShellEnvironment } from "./shell-environment.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -297,6 +298,10 @@ export interface DaemonStartOpts {
   onActivationAttempt?: () => void;
   /** Internal runner env override used by daemonResume to strip self-update env. */
   runnerEnv?: NodeJS.ProcessEnv;
+  /** Internal test/DI override for Windows startup Registry PATH refresh. */
+  readEnvironment?: typeof readShellEnvironment;
+  /** Internal test/DI platform override. */
+  platform?: NodeJS.Platform;
 }
 
 export interface DaemonReconnectOpts {
@@ -439,6 +444,7 @@ async function resolveMachineIdentity(
 interface PreparedStart {
   prepared: PreparedDaemon;
   launchLockPath: string;
+  runnerEnv?: NodeJS.ProcessEnv;
 }
 
 async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart> {
@@ -474,6 +480,16 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       if (opts.machineKey.startsWith("cmk_")) {
         reconcileLegacyMachineKeyOwnership(baseDir, opts.machineKey);
       }
+    }
+    const platform = opts.platform ?? process.platform;
+    const runnerEnv = opts.runnerEnv ? { ...opts.runnerEnv } : undefined;
+    if (platform === "win32" && (opts.readEnvironment || process.env.NODE_ENV !== "test")) {
+      await refreshProcessPathFromShell({
+        targetEnv: process.env,
+        extraTargetEnv: runnerEnv,
+        platform,
+        readEnvironment: opts.readEnvironment,
+      });
     }
     const runtimeReport: RuntimeInfo[] = await detectRuntimes();
     const deviceFingerprint = readDeviceFingerprint();
@@ -545,6 +561,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     const startedAt = new Date().toISOString();
     return {
       launchLockPath,
+      runnerEnv,
       prepared: {
         machineId,
         ...(ownerUserId ? { ownerUserId } : {}),
@@ -806,7 +823,7 @@ async function terminateRunnerAndWait(child: ChildProcess): Promise<void> {
 
 export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-  const { prepared, launchLockPath } = await prepareDaemonStart(opts);
+  const { prepared, launchLockPath, runnerEnv } = await prepareDaemonStart(opts);
   const finalPidfile = pidfilePathById(prepared.baseDir, prepared.machineId);
   if (opts.foreground) {
     scrubSensitiveProcessEnv(process.env);
@@ -823,7 +840,7 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
     }
   }
 
-  const child = spawnBlockedRunner(opts.runnerEnv);
+  const child = spawnBlockedRunner(runnerEnv);
   if (!child.pid) {
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
     throw new Error("failed to spawn daemon child");

@@ -283,6 +283,9 @@ export async function handleLocalBridgeWorkRequest(
       let authz: Awaited<ReturnType<typeof workThreads.authorizeLocalSend>>;
       try {
         authz = await workThreads.authorizeLocalSend(body.channelId, body.cwd);
+        if (authz.ok && !clientClosed && !req.socket.destroyed && !res.destroyed && !res.writableEnded) {
+          await workThreads.ensureRuntimeHealthy?.(body.runtime);
+        }
       } finally {
         res.off("close", onResClose);
       }

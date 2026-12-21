@@ -52,6 +52,7 @@ import { startLocalBridgeServer, type RunningLocalBridge } from "./local-bridge-
 import { LocalMachineService } from "./local-machine-service.js";
 import { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import { createRecentContextPromptAppender } from "./recent-context-prompt.js";
+import { createRuntimeSelfHeal } from "./runtime-self-heal.js";
 import { RuntimeUpdater } from "./runtime-updater.js";
 
 export {
@@ -504,6 +505,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     workVerifyBaseUrlEnd -= 1;
   }
   const workVerifyBaseUrl = opts.serverUrl.slice(0, workVerifyBaseUrlEnd);
+  const ensureRuntimeHealthy = process.env.NODE_ENV === "test" && !opts.runtimeSelfHeal
+    ? undefined
+    : createRuntimeSelfHeal({
+      isRuntimeHealthy: (id) => (router ? router.isRuntimeHealthy(id) : true),
+      applyRuntimeProbe: (runtime, options) => router?.applyRuntimeProbe(runtime, options) ?? false,
+      stopSignal: stopAbort.signal,
+      logger: log.child("runtime-self-heal"),
+      ...opts.runtimeSelfHeal,
+    });
+
   const workThreads = new WorkThreadManager({
     guidesDir: join(workingDirectoryBase, "guides"),
     cliCredential: {
@@ -540,6 +551,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       channelRef?.reportWorkFrame(frame);
     },
     isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
+    ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     openSession: opts.workThreadOpenSession,
     onActivityChange: (channelId, active, attribution) => {
       selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
@@ -559,6 +571,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry,
     botSync,
     ensureAgentWorkdir: (agentId) => ensureAgentWorkdir(workingDirectoryBase, agentId),
+    ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,

@@ -24,6 +24,7 @@ import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
 import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js";
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
+import type { RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 
 export type DaemonBot = {
   id: string;
@@ -191,6 +192,8 @@ export interface CreateDaemonOptions {
   onSelfSleep?: () => void;
   /** Injectable self-sleep clock; tests only, defaults to Node timers. */
   selfSleepClock?: DaemonSelfSleepClock;
+  /** Injectable runtime self-heal overrides; tests only. */
+  runtimeSelfHeal?: Pick<RuntimeSelfHealOptions, "refreshPath" | "probeRuntime" | "cooldownMs" | "now">;
   /**
    * Share the credential proxy's 180s keep-alive HTTP/HTTPS agent for daemon
    * JIT inbox pull and background ack calls so they reuse the same warm TLS

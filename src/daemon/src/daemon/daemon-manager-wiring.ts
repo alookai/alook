@@ -316,6 +316,7 @@ export function createDaemonRouter(args: {
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
   ensureAgentWorkdir?: (agentId: string) => void;
+  ensureRuntimeHealthy?: (runtimeId: string) => Promise<boolean>;
   e2eePubKey?: string;
   hostFingerprint?: string;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
@@ -343,6 +344,7 @@ export function createDaemonRouter(args: {
     resyncActivities: args.telemetry.resyncActivities,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
+    ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
     onBeforeAgent: async (agentId) => {
       await args.botSync.ensureBotEnrolled(agentId);
       args.ensureAgentWorkdir?.(agentId);

@@ -10,7 +10,9 @@ vi.mock("node:child_process", async (original) => ({ ...await original<typeof im
 vi.mock("../discovery.js", async (original) => ({ ...await original<typeof import("../discovery.js")>(),
   detectRuntimes: vi.fn(async () => []), resolveAlookCliPathWithFallback: vi.fn(() => undefined) }));
 import { daemonResume, daemonStart } from "./daemon-start";
+import { detectRuntimes } from "../discovery.js";
 import { readDaemonVersion } from "../version";
+import { readPathEnv } from "@alook/shared/child-env";
 
 let baseDir: string;
 beforeEach(() => { baseDir = mkdtempSync(join(tmpdir(), "alook-resume-spawn-")); boundary.spawn.mockReset(); });
@@ -169,4 +171,142 @@ it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives
   expect(outcome.ok).toBe(false);
   if (!outcome.ok) expect(outcome.error.message).toContain("daemon start timed out");
   expect(kill).toHaveBeenCalledWith("SIGTERM");
+});
+
+it("merges fresh Windows Registry Path before detectRuntimes and passes it to the spawned daemon runner", async () => {
+  const machineId = "cm_win_path_merge_1";
+  const machineDir = join(baseDir, "daemons", machineId);
+  mkdirSync(machineDir, { recursive: true });
+  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
+    schemaVersion: 1,
+    credential: "cmk_win_path_merge_1",
+    machineId,
+    ownerUserId: "u_win_path",
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    daemonVersion: readDaemonVersion(),
+  }), { mode: 0o600 });
+
+  const child = new EventEmitter() as ChildProcess;
+  Object.assign(child, {
+    pid: 424250,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill: vi.fn(),
+    send: vi.fn((message, callback) => {
+      callback();
+      queueMicrotask(() => child.emit("message", {
+        pid: child.pid,
+        machineId,
+        startedAt: message.prepared.startedAt,
+        logPath: "fixture.log",
+      }));
+    }),
+  });
+  boundary.spawn.mockReturnValue(child);
+
+  const originalEnvSnapshot = { ...process.env };
+  const addedDir = "C:\\Users\\user\\AppData\\Local\\agy\\bin";
+  for (const key of Object.keys(process.env)) {
+    if (key.toUpperCase() === "PATH") delete process.env[key];
+  }
+  process.env.Path = "C:\\Windows\\System32";
+
+  let pathSeenByDetectRuntimes: string | undefined;
+  vi.mocked(detectRuntimes).mockImplementationOnce(async () => {
+    pathSeenByDetectRuntimes = readPathEnv(process.env);
+    return [];
+  });
+
+  try {
+    const readEnvironment = vi.fn(async () => ({
+      PATH: `c:\\windows\\system32;${addedDir}`,
+    }));
+    const callerRunnerEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32", CUSTOM_FLAG: "keep" };
+    await daemonStart({
+      machineKey: "cmk_win_path_merge_1",
+      serverUrl: "http://fixture.invalid",
+      wsUrl: "ws://fixture.invalid",
+      baseDir,
+      platform: "win32",
+      runnerEnv: callerRunnerEnv,
+      readEnvironment,
+    });
+
+    expect(readEnvironment).toHaveBeenCalledTimes(1);
+    expect(pathSeenByDetectRuntimes).toBe(`C:\\Windows\\System32;${addedDir}`);
+    const spawnedEnv = (boundary.spawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
+    expect(readPathEnv(spawnedEnv)).toBe(`C:\\Windows\\System32;${addedDir}`);
+    expect(spawnedEnv?.CUSTOM_FLAG).toBe("keep");
+    expect(callerRunnerEnv.Path).toBe("C:\\Windows\\System32");
+  } finally {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in originalEnvSnapshot)) delete process.env[key];
+    }
+    Object.assign(process.env, originalEnvSnapshot);
+  }
+});
+
+it("fails open on Windows PATH refresh error and skips shell refresh on non-win32", async () => {
+  const machineId = "cm_win_path_failopen";
+  const machineDir = join(baseDir, "daemons", machineId);
+  mkdirSync(machineDir, { recursive: true });
+  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
+    schemaVersion: 1,
+    credential: "cmk_win_path_failopen",
+    machineId,
+    ownerUserId: "u_win_path",
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    daemonVersion: readDaemonVersion(),
+  }), { mode: 0o600 });
+
+  const makeChild = (pid: number) => {
+    const child = new EventEmitter() as ChildProcess;
+    Object.assign(child, {
+      pid,
+      exitCode: null,
+      signalCode: null,
+      unref: vi.fn(),
+      kill: vi.fn(),
+      send: vi.fn((message, callback) => {
+        callback();
+        queueMicrotask(() => child.emit("message", {
+          pid: child.pid,
+          machineId,
+          startedAt: message.prepared.startedAt,
+          logPath: "fixture.log",
+        }));
+      }),
+    });
+    return child;
+  };
+
+  boundary.spawn.mockReturnValueOnce(makeChild(424251)).mockReturnValueOnce(makeChild(424252));
+  const failingRead = vi.fn(async () => {
+    throw new Error("environment_unavailable", { cause: "timeout" });
+  });
+  await daemonStart({
+    machineKey: "cmk_win_path_failopen",
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    baseDir,
+    platform: "win32",
+    readEnvironment: failingRead,
+  });
+  expect(failingRead).toHaveBeenCalledTimes(1);
+  expect(boundary.spawn).toHaveBeenCalledTimes(1);
+
+  const posixRead = vi.fn(async () => ({ PATH: "/opt/extra" }));
+  await daemonStart({
+    machineKey: "cmk_win_path_failopen",
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    baseDir,
+    platform: "darwin",
+    readEnvironment: posixRead,
+  });
+  expect(posixRead).not.toHaveBeenCalled();
+  expect(boundary.spawn).toHaveBeenCalledTimes(2);
 });

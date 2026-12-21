@@ -238,13 +238,23 @@ export function extractWindowsShimTargets(
   return [...out];
 }
 
+function readEnvValueCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
+  }
+  return undefined;
+}
+
 export function resolveUserLocalCliFallback(
   binary: string,
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
 ): string | null {
   const env = deps.env ?? process.env;
-  const home = deps.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
+  const home = deps.homeDir
+    || (platform === "win32" ? readEnvValueCaseInsensitive(env, "USERPROFILE") || readEnvValueCaseInsensitive(env, "HOME") : env.HOME)
+    || homedir();
   const existsFn = deps.existsSync ?? fs.existsSync;
   const joinForBase = (base: string, ...segs: string[]) =>
     /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.posix.join(base, ...segs);
@@ -253,8 +263,16 @@ export function resolveUserLocalCliFallback(
       return firstExistingPath([joinForBase(home, ".local", "bin", "claude.exe")], existsFn);
     }
     if (binary === "agy") {
-      const localAppData = env.LOCALAPPDATA?.trim() || joinForBase(home, "AppData", "Local");
-      return firstExistingPath([joinForBase(localAppData, "agy", "bin", "agy.exe")], existsFn);
+      const localAppData = readEnvValueCaseInsensitive(env, "LOCALAPPDATA") || joinForBase(home, "AppData", "Local");
+      const appData = readEnvValueCaseInsensitive(env, "APPDATA") || joinForBase(home, "AppData", "Roaming");
+      return firstExistingPath([
+        joinForBase(localAppData, "agy", "bin", "agy.exe"),
+        joinForBase(localAppData, "Programs", "Antigravity", "bin", "agy.exe"),
+        joinForBase(localAppData, "Programs", "Antigravity", "bin", "agy.cmd"),
+        joinForBase(home, ".local", "bin", "agy.exe"),
+        joinForBase(appData, "npm", "agy.cmd"),
+        joinForBase(appData, "npm", "agy.exe"),
+      ], existsFn);
     }
     return null;
   }

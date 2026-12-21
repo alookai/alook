@@ -1650,4 +1650,82 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       await mgr.closeAll();
     }
   });
+
+  it("self-heals an initially unhealthy runtime on work:send and Local-Win ensureRuntimeHealthy, preserving error when still unhealthy", async () => {
+    const scratchRoot = makeTempDir("alook-wt-selfheal-");
+    const frames: WorkUplinkFrame[] = [];
+    const fakes: FakeSession[] = [];
+    let agyHealthy = false;
+    let shouldHeal = true;
+    const ensureRuntimeHealthy = vi.fn(async (backend: BuiltinBackendId) => {
+      if (backend === "agy" && shouldHeal) {
+        agyHealthy = true;
+        return true;
+      }
+      return false;
+    });
+
+    const mgr = new WorkThreadManager({
+      scratchRootDir: scratchRoot,
+      sendFrame: (f) => { frames.push(f); },
+      isRuntimeHealthy: (backend) => (backend === "agy" ? agyHealthy : false),
+      ensureRuntimeHealthy,
+      openSession: async (input) => {
+        const fake = new FakeSession();
+        fakes.push(fake);
+        return { ok: true, session: fake.asWorkSession(input.backend) };
+      },
+      streamFlushMs: 0,
+    });
+
+    try {
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_heal_1",
+        turnId: "turn_heal_1",
+        cwd: null,
+        runtime: "agy",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Ping agy after PATH heal",
+      });
+      expect(ensureRuntimeHealthy).toHaveBeenCalledExactlyOnceWith("agy");
+      expect(fakes).toHaveLength(1);
+      fakes[0]!.emit({ type: "assistant_message_completed", text: "healed" });
+      fakes[0]!.emit({ type: "turn_completed", turnId: "d1", commandIds: ["turn_heal_1"], result: { outcome: "success", backendSessionId: "sess_agy" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_heal_1" && f.status === "completed")).toBe(true));
+
+      // Local-Win preflight ensureRuntimeHealthy also heals before handleLocalSend
+      agyHealthy = false;
+      expect(await mgr.ensureRuntimeHealthy("agy")).toBe(true);
+      expect(agyHealthy).toBe(true);
+      expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(2);
+
+      // Still-unhealthy runtime preserves exact error message
+      agyHealthy = false;
+      shouldHeal = false;
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_heal_fail",
+        turnId: "turn_heal_fail",
+        cwd: null,
+        runtime: "agy",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Still missing",
+      });
+      expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(3);
+      expect(frames).toContainEqual(expect.objectContaining({
+        type: "work:turn_done",
+        channelId: "wt_heal_fail",
+        turnId: "turn_heal_fail",
+        status: "failed",
+        error: 'Runtime "agy" is not available on this machine',
+      }));
+    } finally {
+      await mgr.closeAll();
+    }
+  });
 });

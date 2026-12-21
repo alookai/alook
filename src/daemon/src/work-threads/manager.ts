@@ -63,7 +63,9 @@ export type { WorkThreadCliCredential } from "./session-helpers.js";
 export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
   scratchRootDir?: string; guidesDir?: string; cliCredential?: WorkThreadCliCredential;
-  isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
+  isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean;
+  ensureRuntimeHealthy?: (backend: BuiltinBackendId) => Promise<boolean>;
+  openSession?: OpenWorkSessionFn;
   verifyWorkThread?: (channelId: string) => Promise<WorkThreadAuthResult>;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
@@ -180,6 +182,12 @@ export class WorkThreadManager {
 
   handleLocalSend(req: LocalBridgeWorkSendRequest) {
     return executeLocalWorkSend(this.localHost(), this.localWin, req);
+  }
+
+  async ensureRuntimeHealthy(backend: string): Promise<boolean> {
+    if (!isBuiltinBackendId(backend)) return false;
+    if (this.isRuntimeHealthy(backend)) return true;
+    return this.opts.ensureRuntimeHealthy ? await this.opts.ensureRuntimeHealthy(backend) : false;
   }
 
   handleLocalSteer(req: LocalBridgeWorkSteerRequest) {
@@ -452,7 +460,14 @@ export class WorkThreadManager {
   private async handleSend(cmd: Extract<WorkHostCommand, { type: "work:send" }>, startMeta: PendingWorkStartMeta): Promise<void> {
     if (this.closing) return;
     const fail = (error: string) => this.sendEmptyDone(cmd.channelId, cmd.turnId, "failed", { error });
-    if (!isBuiltinBackendId(cmd.runtime) || !this.isRuntimeHealthy(cmd.runtime)) return fail(`Runtime "${cmd.runtime}" is not available on this machine`);
+    if (!isBuiltinBackendId(cmd.runtime)) return fail(`Runtime "${cmd.runtime}" is not available on this machine`);
+    if (!this.isRuntimeHealthy(cmd.runtime)) {
+      const healed = await this.ensureRuntimeHealthy(cmd.runtime);
+      if (this.closing) return;
+      if (!healed && !this.isRuntimeHealthy(cmd.runtime)) {
+        return fail(`Runtime "${cmd.runtime}" is not available on this machine`);
+      }
+    }
     let resolvedCwd: string; let gitBranch: string | null = null;
     if (cmd.cwd?.trim()) {
       const checked = await checkWorkCwd(cmd.cwd);
