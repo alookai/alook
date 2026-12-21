@@ -2803,8 +2803,16 @@ describe("useUserWs", () => {
       }
       expect(activityFrames(ws)).toEqual([true, false, true, false])
 
+      // Reconnecting while still unattended idle must not re-arm active: true.
+      ws.simulateClose(1006, "drop")
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flushPromises()
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.authenticate()
+      expect(activityFrames(ws2)).toEqual([])
+
       mockWindow.dispatch("pointerdown")
-      expect(activityFrames(ws)).toEqual([true, false, true, false, true])
+      expect(activityFrames(ws2)).toEqual([true])
     } finally {
       if (prevTauri === undefined) delete (mockWindow as Record<string, unknown>).__TAURI__
       else (mockWindow as Record<string, unknown>).__TAURI__ = prevTauri

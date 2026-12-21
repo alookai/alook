@@ -1,6 +1,6 @@
 export const USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH = 64;
 export const USER_WS_CLIENT_ACTIVITY_EVENT = "client.activity";
-export const DESKTOP_ACTIVE_TTL_MS = 150_000;
+export const DESKTOP_ACTIVE_TTL_MS = 180_000;
 export const MOBILE_PUSH_DESKTOP_DEFER_SECONDS = 120;
 
 export type UserWsClientKind = "desktop" | "web" | "mobile";

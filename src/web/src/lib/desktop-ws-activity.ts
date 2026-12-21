@@ -1,12 +1,7 @@
-import {
-  USER_WS_CLIENT_ACTIVITY_EVENT,
-  type UserWsClientActivityFrame,
-  type UserWsClientKind,
-} from "@alook/shared"
+import { USER_WS_CLIENT_ACTIVITY_EVENT, type UserWsClientActivityFrame, type UserWsClientKind } from "@alook/shared"
 import { isDesktop, isMobile } from "@alook/shared/mode"
-import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 
-export const DESKTOP_ACTIVITY_REFRESH_THROTTLE_MS = 45_000
+export const DESKTOP_ACTIVITY_REFRESH_THROTTLE_MS = 60_000
 export const DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS = 120_000
 
 const INTERACTION_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const
@@ -14,12 +9,14 @@ const INTERACTION_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const
 export type DesktopWsActivityReporter = {
   onAuthenticated: () => void
   onSocketClosed: () => void
+  setBackground: (background: boolean) => void
   dispose: () => void
 }
 
 const NOOP_REPORTER: DesktopWsActivityReporter = {
   onAuthenticated: () => {},
   onSocketClosed: () => {},
+  setBackground: () => {},
   dispose: () => {},
 }
 
@@ -29,38 +26,28 @@ export function resolveUserWsClientKind(): UserWsClientKind {
   return "web"
 }
 
-export type DesktopWsActivityReporterOptions = {
+export function createDesktopWsActivityReporter(options: {
   clientKind: UserWsClientKind
   getAuthenticatedSocket: () => Pick<WebSocket, "send"> | null
+  initialBackground?: boolean
   refreshThrottleMs?: number
   idleTimeoutMs?: number
-  listenNativeLifecycle?: typeof listenNativeWindowLifecycle
-}
-
-export function createDesktopWsActivityReporter(
-  options: DesktopWsActivityReporterOptions,
-): DesktopWsActivityReporter {
+}): DesktopWsActivityReporter {
   if (options.clientKind !== "desktop") return NOOP_REPORTER
 
   const refreshThrottleMs = options.refreshThrottleMs ?? DESKTOP_ACTIVITY_REFRESH_THROTTLE_MS
   const idleTimeoutMs = options.idleTimeoutMs ?? DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS
-  const listenNative = options.listenNativeLifecycle ?? listenNativeWindowLifecycle
-
   let disposed = false
-  let suspended = false
+  let background = Boolean(options.initialBackground)
   let activeReported = false
+  let lastInteractionAt = background ? -Infinity : Date.now()
   let lastActiveSentAt = -Infinity
   let idleTimer: ReturnType<typeof setTimeout> | null = null
-
-  const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden"
 
   const sendActivity = (active: boolean): boolean => {
     const ws = options.getAuthenticatedSocket()
     if (!ws) return false
-    const frame: UserWsClientActivityFrame = {
-      type: USER_WS_CLIENT_ACTIVITY_EVENT,
-      active,
-    }
+    const frame: UserWsClientActivityFrame = { type: USER_WS_CLIENT_ACTIVITY_EVENT, active }
     try {
       ws.send(JSON.stringify(frame))
       return true
@@ -69,95 +56,78 @@ export function createDesktopWsActivityReporter(
     }
   }
 
-  const clearIdleTimer = () => {
+  const resetReported = (notifyInactive: boolean) => {
     if (idleTimer !== null) {
       clearTimeout(idleTimer)
       idleTimer = null
     }
-  }
-
-  const scheduleIdleTimer = () => {
-    clearIdleTimer()
-    if (disposed || suspended || isHidden()) return
-    idleTimer = setTimeout(() => {
-      idleTimer = null
-      if (disposed || !activeReported) return
-      activeReported = false
-      lastActiveSentAt = -Infinity
-      sendActivity(false)
-    }, idleTimeoutMs)
-  }
-
-  const reportActive = (force = false) => {
-    if (disposed || suspended || isHidden()) return
-    const now = Date.now()
-    if (force || !activeReported || now - lastActiveSentAt >= refreshThrottleMs) {
-      if (sendActivity(true)) {
-        activeReported = true
-        lastActiveSentAt = now
-      }
-    }
-    if (activeReported) scheduleIdleTimer()
-  }
-
-  const reportInactive = () => {
-    clearIdleTimer()
-    if (disposed || !activeReported) return
+    const wasActive = activeReported
     activeReported = false
     lastActiveSentAt = -Infinity
-    sendActivity(false)
+    if (notifyInactive && !disposed && wasActive) sendActivity(false)
   }
 
-  const onInteraction = () => reportActive(false)
-  const onVisibilityChange = () => {
-    if (isHidden()) reportInactive()
-    else reportActive(true)
+  const scheduleIdleTimer = (delayMs: number) => {
+    if (idleTimer !== null || disposed || background) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (disposed || background || !activeReported) return
+      const remaining = idleTimeoutMs - (Date.now() - lastInteractionAt)
+      if (remaining > 0) scheduleIdleTimer(remaining)
+      else resetReported(true)
+    }, Math.max(1, delayMs))
   }
-  const onPageHide = () => reportInactive()
 
-  const unlistenNative = listenNative({
-    suspended: () => {
-      suspended = true
-      reportInactive()
-    },
-    resumed: () => {
-      suspended = false
-      reportActive(true)
-    },
-  })
+  const reportActive = (force: boolean) => {
+    if (disposed || background) return
+    const now = Date.now()
+    const remaining = idleTimeoutMs - (now - lastInteractionAt)
+    if (remaining <= 0) return
+    if ((force || !activeReported || now - lastActiveSentAt >= refreshThrottleMs) && sendActivity(true)) {
+      activeReported = true
+      lastActiveSentAt = now
+    }
+    if (activeReported) scheduleIdleTimer(remaining)
+  }
+
+  const onInteraction = () => {
+    if (disposed || background) return
+    lastInteractionAt = Date.now()
+    reportActive(false)
+  }
+  const onPageHide = () => resetReported(true)
 
   if (typeof window !== "undefined") {
-    for (const event of INTERACTION_EVENTS) {
-      window.addEventListener(event, onInteraction, { passive: true })
-    }
+    for (const event of INTERACTION_EVENTS) window.addEventListener(event, onInteraction, { passive: true })
     window.addEventListener("pagehide", onPageHide)
-  }
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange)
   }
 
   return {
-    onAuthenticated: () => reportActive(true),
-    onSocketClosed: () => {
-      clearIdleTimer()
-      activeReported = false
-      lastActiveSentAt = -Infinity
+    onAuthenticated: () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer)
+        idleTimer = null
+      }
+      reportActive(true)
+    },
+    onSocketClosed: () => resetReported(false),
+    setBackground: (nextBackground: boolean) => {
+      if (disposed || background === nextBackground) return
+      background = nextBackground
+      if (background) {
+        resetReported(true)
+        return
+      }
+      lastInteractionAt = Date.now()
+      reportActive(true)
     },
     dispose: () => {
       if (disposed) return
       disposed = true
-      clearIdleTimer()
-      activeReported = false
-      lastActiveSentAt = -Infinity
-      unlistenNative()
+      resetReported(false)
       if (typeof window !== "undefined") {
-        for (const event of INTERACTION_EVENTS) {
-          window.removeEventListener(event, onInteraction)
-        }
+        for (const event of INTERACTION_EVENTS) window.removeEventListener(event, onInteraction)
         window.removeEventListener("pagehide", onPageHide)
-      }
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange)
       }
     },
   }

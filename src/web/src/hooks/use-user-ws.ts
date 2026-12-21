@@ -970,26 +970,30 @@ export function useUserWs(
     const mountedAt = Date.now()
     lastSentinelTickAtRef.current = mountedAt
     if (isPageHidden()) suspendedAtRef.current ??= mountedAt
-    const unlistenNative = listenNativeWindowLifecycle({
-      suspended: () => {
-        nativeSuspendedRef.current = true
-        suspendConnection(false)
-      },
-      resumed: () => {
-        nativeSuspendedRef.current = false
-        requestForegroundRecovery("resume", true)
-      },
-    })
     const activityReporter = createDesktopWsActivityReporter({
       clientKind: resolveUserWsClientKind(),
+      initialBackground: isBackground(),
       getAuthenticatedSocket: () => {
         const ws = wsRef.current
         return ws && ownsAuthenticatedConnection(ws, connectionGenerationRef.current) && !isOffline() ? ws : null
       },
     })
     activityReporterRef.current = activityReporter
+    const unlistenNative = listenNativeWindowLifecycle({
+      suspended: () => {
+        nativeSuspendedRef.current = true
+        activityReporter.setBackground(true)
+        suspendConnection(false)
+      },
+      resumed: () => {
+        nativeSuspendedRef.current = false
+        activityReporter.setBackground(isBackground())
+        requestForegroundRecovery("resume", true)
+      },
+    })
     void connect()
     const onVisibilityChange = () => {
+      activityReporter.setBackground(isBackground())
       if (isBackground()) {
         suspendConnection(false)
         return

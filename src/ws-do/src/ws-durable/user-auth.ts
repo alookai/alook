@@ -1,17 +1,4 @@
-import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
-  type CommunityContract,
-  DESKTOP_ACTIVE_TTL_MS,
-  encodeCommunityBrowserEventBatchForContract,
-  encodeCommunityBrowserEvent,
-  isUserWsClientActivityFrame,
-  isUserWsClientKind,
-  isUserWsConnectionPing,
-  isValidCommunityUserTarget,
-  utf8ByteLength,
-  WS_EVENTS,
-} from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, DESKTOP_ACTIVE_TTL_MS, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsClientActivityFrame, isUserWsClientKind, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import {
   createCommunityDeliveryReceipt,
@@ -139,7 +126,7 @@ export async function handleUserFetch(
   url: URL,
 ): Promise<Response | null> {
   const unverifiedSockets = new Set<WebSocket>()
-  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/check-desktop-active", "/owned-bot-runtime"].includes(url.pathname)) {
+  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
     await refreshSockets(context, context.ctx.getWebSockets(), { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
   }
   if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
@@ -254,19 +241,24 @@ export async function handleUserFetch(
 
   if (url.pathname === "/check-desktop-active") {
     const targetUserId = url.searchParams.get("userId")
+    const isDesktopActive = (state: ConnectionState, at: number) =>
+      state?.type === "user" && state.authenticated && state.userId === targetUserId
+      && state.clientKind === "desktop" && typeof state.desktopActiveUntil === "number" && state.desktopActiveUntil > at
     const now = Date.now()
-    let active = false
+    const candidates: WebSocket[] = []
     for (const ws of context.ctx.getWebSockets()) {
       const state = ws.deserializeAttachment() as ConnectionState
       if (state?.type !== "user" || !state.authenticated) continue
-      if (targetUserId && state.userId === targetUserId) {
-        if (state.clientKind === "desktop" && typeof state.desktopActiveUntil === "number" && state.desktopActiveUntil > now) {
-          active = true
-        }
-      } else {
+      if (!targetUserId || state.userId !== targetUserId) {
         invalidateMismatchedUserSocket(context, ws, state, targetUserId, "online-check")
+      } else if (isDesktopActive(state, now)) {
+        candidates.push(ws)
       }
     }
+    if (candidates.length === 0) return Response.json({ active: false })
+    await refreshSockets(context, candidates, { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
+    const checkNow = Date.now()
+    const active = candidates.some((ws) => !unverifiedSockets.has(ws) && isDesktopActive(ws.deserializeAttachment() as ConnectionState, checkNow))
     return Response.json({ active })
   }
 
@@ -433,6 +425,15 @@ export async function handleWebSocketMessage(
   }
 
   if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
+  if (originalState?.type === "user" && originalState.authenticated && isUserWsClientActivityFrame(parsed)) {
+    if (originalState.clientKind === "desktop") {
+      const nextState: ConnectionState = { ...originalState }
+      if (parsed.active) nextState.desktopActiveUntil = Date.now() + DESKTOP_ACTIVE_TTL_MS
+      else delete nextState.desktopActiveUntil
+      ws.serializeAttachment(nextState)
+    }
+    return
+  }
   const sessionRefresh = await refreshSockets(context, [ws], { isCurrentBusinessSocket, deactivateUserSocket })
 
   const state = ws.deserializeAttachment() as ConnectionState
@@ -549,15 +550,6 @@ export async function handleWebSocketMessage(
   }
   if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed)) return
   if (state.type === "user") {
-    if (isUserWsClientActivityFrame(parsed)) {
-      if (state.clientKind === "desktop") {
-        const nextState: ConnectionState = { ...state }
-        if (parsed.active) nextState.desktopActiveUntil = Date.now() + DESKTOP_ACTIVE_TTL_MS
-        else delete nextState.desktopActiveUntil
-        ws.serializeAttachment(nextState)
-      }
-      return
-    }
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
       retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
       return

@@ -159,7 +159,7 @@ describe("user WS client kind & activity contract", () => {
 
   it("validates strict client.activity frames and exports TTL/defer constants", () => {
     expect(USER_WS_CLIENT_ACTIVITY_EVENT).toBe("client.activity")
-    expect(DESKTOP_ACTIVE_TTL_MS).toBe(150_000)
+    expect(DESKTOP_ACTIVE_TTL_MS).toBe(180_000)
     expect(MOBILE_PUSH_DESKTOP_DEFER_SECONDS).toBe(120)
     expect(isUserWsClientActivityFrame({ type: "client.activity", active: true })).toBe(true)
     expect(isUserWsClientActivityFrame({ type: "client.activity", active: false })).toBe(true)

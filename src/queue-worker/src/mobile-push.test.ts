@@ -711,7 +711,9 @@ describe("desktop-active mobile push deferral and suppression", () => {
 
   it.each([
     ["throws", vi.fn(async () => { throw new DOMException("Timed out", "TimeoutError") })],
-    ["non-2xx", vi.fn(async () => new Response("unavailable", { status: 503 }))],
+    ["non-2xx (503)", vi.fn(async () => new Response("unavailable", { status: 503 }))],
+    ["rolling-deploy 404", vi.fn(async () => new Response("not found", { status: 404 }))],
+    ["rolling-deploy 426", vi.fn(async () => new Response("Expected WebSocket", { status: 426 }))],
     ["invalid json", vi.fn(async () => new Response("not-json", { status: 200 }))],
     ["malformed body", vi.fn(async () => Response.json({ activeUserIds: [42] }))],
   ])("fails open and delivers push when WS_DO_WORKER %s", async (_label, wsFetch) => {
@@ -729,6 +731,51 @@ describe("desktop-active mobile push deferral and suppression", () => {
       "mobile_push_desktop_active_check_failed",
       expect.objectContaining({ userCount: 1 }),
     )
+  })
+
+  it("fails open and delivers push when WS_DO_WORKER binding is missing", async () => {
+    const deps = dependencies()
+    const envWithoutWs = { ...env, WS_DO_WORKER: undefined } as unknown as Env
+
+    await expect(processMobilePush({} as never, envWithoutWs, task, deps)).resolves.toEqual({
+      outcome: "processed",
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    })
+    expect(deps.sendApns).toHaveBeenCalledTimes(1)
+    expect(mockLogWarn).not.toHaveBeenCalled()
+  })
+
+  it("handles per-installationId tasks and retries deferred pushes after transient APNs failures without re-deferring", async () => {
+    const deps = dependencies()
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+
+    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual({
+      outcome: "deferred",
+      reason: "desktop_active",
+      delaySeconds: 120,
+    })
+    expect(runtimeEnv.TASK_QUEUE.sendBatch).toHaveBeenCalledWith([{
+      body: { ...task, deferredAfterDesktopActive: true },
+      delaySeconds: 120,
+    }])
+
+    wsFetch.mockResolvedValue(Response.json({ activeUserIds: [] }))
+    const deferredTask = { ...task, deferredAfterDesktopActive: true as const }
+    deps.sendApns.mockRejectedValueOnce(new PushProviderError("apns", "provider_send", 503, "transient"))
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).rejects.toThrow()
+
+    deps.sendApns.mockResolvedValueOnce({ outcome: "sent" })
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual({
+      outcome: "processed",
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    })
+    expect(runtimeEnv.TASK_QUEUE.sendBatch).toHaveBeenCalledTimes(1)
+    expect(deps.sendApns).toHaveBeenCalledTimes(2)
   })
 
   it("batches desktop-active lookup once per message only for eligible users with active devices", async () => {

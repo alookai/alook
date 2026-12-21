@@ -6,6 +6,30 @@ import { checkBatchPresenceTargetsWithRelay, serverRoomDoName } from "../ws-dura
 
 const presenceBatchSize = 40
 const MAX_PRESENCE_IDS = 1000
+const MAX_DESKTOP_ACTIVE_IDS = 200
+
+async function parsePresenceIds(
+  request: Request,
+  maxIds: number,
+  options?: { validateTargets?: boolean },
+): Promise<{ ok: true; ids: string[] } | { ok: false; response: Response }> {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return { ok: false, response: new Response("invalid json", { status: 400 }) }
+  }
+  const ids = (body as { ids?: unknown })?.ids
+  if (!Array.isArray(ids)) return { ok: false, response: new Response("ids must be an array", { status: 400 }) }
+  if (ids.length > maxIds) return { ok: false, response: new Response("too many ids", { status: 400 }) }
+  if (!ids.every((id): id is string => typeof id === "string")) {
+    return { ok: false, response: new Response("ids must be strings", { status: 400 }) }
+  }
+  if (options?.validateTargets && !ids.every((id) => isValidCommunityUserTarget(id))) {
+    return { ok: false, response: new Response("invalid user id", { status: 400 }) }
+  }
+  return { ok: true, ids: [...new Set(ids)] }
+}
 
 async function handleServerPresence({ request, env, traceId, log }: RouterContext): Promise<Response> {
   let body: unknown
@@ -80,20 +104,9 @@ async function handleOwnedBotRuntime({ request, env, traceId, log }: RouterConte
 }
 
 async function handleDesktopActivePresence({ request, env, traceId, log }: RouterContext): Promise<Response> {
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return new Response("invalid json", { status: 400 })
-  }
-  const ids = (body as { ids?: unknown })?.ids
-  if (!Array.isArray(ids)) return new Response("ids must be an array", { status: 400 })
-  if (ids.length > MAX_PRESENCE_IDS) return new Response("too many ids", { status: 400 })
-  if (!ids.every((id): id is string => typeof id === "string")) {
-    return new Response("ids must be strings", { status: 400 })
-  }
-
-  const uniqueIds = [...new Set(ids)]
+  const parsed = await parsePresenceIds(request, MAX_DESKTOP_ACTIVE_IDS, { validateTargets: true })
+  if (!parsed.ok) return parsed.response
+  const uniqueIds = parsed.ids
   if (uniqueIds.length === 0) return Response.json({ activeUserIds: [] })
 
   const reqLog = log.child({ traceId, count: uniqueIds.length })
@@ -107,18 +120,12 @@ async function handleDesktopActivePresence({ request, env, traceId, log }: Route
       reqLog.warn("desktop_active_target_failed", { userId, failureKind: "non-ok", status: resp.status })
       return false
     }
-    let data: unknown
-    try {
-      data = await resp.json()
-    } catch {
-      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "invalid-json" })
+    const data = await resp.json().catch(() => null) as { active?: unknown } | null
+    if (typeof data?.active !== "boolean") {
+      reqLog.warn("desktop_active_target_failed", { userId, failureKind: data === null ? "invalid-json" : "invalid-body" })
       return false
     }
-    if (typeof (data as { active?: unknown })?.active !== "boolean") {
-      reqLog.warn("desktop_active_target_failed", { userId, failureKind: "invalid-body" })
-      return false
-    }
-    return (data as { active: boolean }).active
+    return data.active
   }, presenceBatchSize)
 
   const activeUserIds: string[] = []
@@ -147,20 +154,9 @@ export async function handleBatchPresence(ctx: RouterContext): Promise<Response 
   }
   if (url.pathname !== "/presence/users" || request.method !== "POST") return null
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return new Response("invalid json", { status: 400 })
-  }
-  const ids = (body as { ids?: unknown })?.ids
-  if (!Array.isArray(ids)) return new Response("ids must be an array", { status: 400 })
-  if (ids.length > MAX_PRESENCE_IDS) return new Response("too many ids", { status: 400 })
-  if (!ids.every((id): id is string => typeof id === "string")) {
-    return new Response("ids must be strings", { status: 400 })
-  }
-
-  const uniqueIds = [...new Set(ids)]
+  const parsed = await parsePresenceIds(request, MAX_PRESENCE_IDS)
+  if (!parsed.ok) return parsed.response
+  const uniqueIds = parsed.ids
   const reqLog = log.child({ traceId, count: uniqueIds.length })
   reqLog.debug("bulk presence check")
 

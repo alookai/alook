@@ -554,7 +554,9 @@ describe("ws-do router", () => {
       ["missing ids", JSON.stringify({})],
       ["non-array ids", JSON.stringify({ ids: "u1" })],
       ["non-string entry", JSON.stringify({ ids: ["u1", 42] })],
-      ["too many ids", JSON.stringify({ ids: Array.from({ length: 1001 }, (_, i) => `u${i}`) })],
+      ["empty userId", JSON.stringify({ ids: [""] })],
+      ["oversized userId target", JSON.stringify({ ids: ["u1", "u".repeat(300)] })],
+      ["too many ids", JSON.stringify({ ids: Array.from({ length: 201 }, (_, i) => `u${i}`) })],
     ])("returns 400 on %s", async (_label, body) => {
       const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
         method: "POST",
