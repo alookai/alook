@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { BOT_WEBHOOK_PROVIDERS } from "@alook/shared";
+import { BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared";
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness";
-import { TriggerFlowDemo } from "./trigger-flow-demo";
+import { TriggerExternalSurface } from "./trigger-external-surface";
+import { TriggerFlowDemo, type TriggerFlowStage } from "./trigger-flow-demo";
 import { TriggerSetupDemo } from "./trigger-setup-demo";
 
 const motionState = { reduced: true };
@@ -226,6 +227,166 @@ describe("TriggerFlowDemo", () => {
     );
     expect(screen.getByTestId("trigger-flow-demo")).toHaveAttribute("data-provider", provider);
     expect(screen.getByLabelText("Alook workspace")).toBeVisible();
+  });
+});
+
+function buildStage(overrides: Partial<TriggerFlowStage["external"]> = {}): TriggerFlowStage {
+  return {
+    id: "stage-test",
+    tabLabel: "1. Trigger",
+    direction: "to-external",
+    signalLabel: "Event",
+    external: {
+      header: "acme / core",
+      workspace: "acme / core",
+      tab: "actions",
+      number: "#215",
+      labelTag: "ci-fail",
+      amount: "$420.00 USD",
+      status: "failing",
+      statusLabel: "CI Failed",
+      title: "Nested export path mismatch",
+      detail: "Runner exited with code 1 on windows-latest.",
+      meta: "https://preview.example.dev/pr-215",
+      checks: [
+        { name: "lint", status: "pass", duration: "4s" },
+        { name: "test / win", status: "fail", duration: "18s" },
+      ],
+      metrics: [
+        { label: "Events", value: "142" },
+        { label: "Users", value: "19" },
+      ],
+      tags: ["env:prod", "service:api"],
+      nodes: ["Webhook", "Alook", "Notion"],
+      logLines: ["$ curl -X POST https://alook.ai/hook", "FAIL export.test.ts"],
+      reply: { author: "Atlas", text: "Normalized path separators and pushed fix." },
+      ...overrides,
+    },
+    messages: [],
+  };
+}
+
+describe("TriggerExternalSurface", () => {
+  it.each(BOT_WEBHOOK_PROVIDERS)("renders accessible region, title, status, and writeback reply for %s", (provider) => {
+    const expectedLabel =
+      provider === "generic" ? "Custom app terminal" : `${BOT_WEBHOOK_PROVIDER_META[provider].label} workspace`;
+    render(<TriggerExternalSurface provider={provider} stage={buildStage()} isWritebackTarget />);
+
+    expect(screen.getByRole("region", { name: expectedLabel })).toBeVisible();
+    expect(screen.getByText("Nested export path mismatch")).toBeVisible();
+    expect(screen.getByText("CI Failed")).toBeVisible();
+    expect(screen.getByText("Runner exited with code 1 on windows-latest.")).toBeVisible();
+    if (provider !== "vercel") {
+      expect(screen.getByText(/Normalized path separators and pushed fix\./)).toBeVisible();
+    }
+  });
+
+  it("renders all 11 bespoke platform chromes, badges, controls, and fallbacks accurately", () => {
+    const cases: Array<{
+      provider: BotWebhookProvider;
+      stage: TriggerFlowStage;
+      isWritebackTarget?: boolean;
+      expectedText: readonly (string | RegExp)[];
+    }> = [
+      {
+        provider: "github",
+        stage: buildStage({ logLines: undefined, meta: "commit 8f2c1a4" }),
+        expectedText: ["Public", "Issues", "Pull requests", "Actions", "#215", "ci-fail", "test / win", "18s", "commit 8f2c1a4", "commented now"],
+      },
+      {
+        provider: "linear",
+        stage: buildStage({ workspace: undefined, labelTag: undefined, status: "passing", statusLabel: "Done" }),
+        isWritebackTarget: true,
+        expectedText: ["Mossnote", "Cycle 14", "Done", "https://preview.example.dev/pr-215", "Events", "142", "updated status & commented"],
+      },
+      {
+        provider: "sentry",
+        stage: buildStage({ workspace: undefined, number: undefined }),
+        expectedText: ["Sentry", "mossnote-web", "TypeError", "Events", "142", "FAIL export.test.ts"],
+      },
+      {
+        provider: "stripe",
+        stage: buildStage({ workspace: undefined, number: undefined, amount: undefined }),
+        expectedText: ["Stripe", "Payments", "Live", "$240.00 USD", "Users", "19"],
+      },
+      {
+        provider: "vercel",
+        stage: buildStage({ workspace: undefined, labelTag: undefined }),
+        expectedText: ["mossnote / web", "Preview", "#215", "FAIL export.test.ts", "https://preview.example.dev/pr-215"],
+      },
+      {
+        provider: "gitlab",
+        stage: buildStage({ workspace: undefined, number: undefined }),
+        expectedText: ["mossnote / core", "!142", "ci-fail", "lint", "→", "test / win"],
+      },
+      {
+        provider: "slack",
+        stage: buildStage({ workspace: undefined, number: undefined }),
+        expectedText: ["vip-acme", "Sam (Customer)", "10:14 AM", "APP", "Replied in thread"],
+      },
+      {
+        provider: "grafana",
+        stage: buildStage({ workspace: undefined, labelTag: undefined, amount: undefined, status: "passing", statusLabel: "Resolved" }),
+        isWritebackTarget: true,
+        expectedText: ["Grafana", "Alerting", "Resolved", "p95 latency (ms)", "118 ms"],
+      },
+      {
+        provider: "datadog",
+        stage: buildStage({ workspace: undefined }),
+        expectedText: ["Datadog", "Monitors", "env:prod", "service:api", "Events", "142"],
+      },
+      {
+        provider: "n8n",
+        stage: buildStage({ workspace: undefined, nodes: undefined }),
+        isWritebackTarget: true,
+        expectedText: ["n8n", "Workflow", "RSS", "Filter", "Alook", "Notion"],
+      },
+      {
+        provider: "generic",
+        stage: buildStage({ workspace: undefined }),
+        expectedText: ["zsh · gpu-train-01", "$ curl -X POST https://alook.ai/hook", "FAIL export.test.ts"],
+      },
+    ];
+
+    for (const item of cases) {
+      const view = render(
+        <TriggerExternalSurface
+          provider={item.provider}
+          stage={item.stage}
+          isWritebackTarget={Boolean(item.isWritebackTarget)}
+        />,
+      );
+      for (const expected of item.expectedText) {
+        expect(screen.getByText(expected)).toBeVisible();
+      }
+      view.unmount();
+    }
+  });
+
+  it("renders brand-styled IM and webhook surfaces with metrics, checks, and amount/labelTag precedence", () => {
+    const view = render(
+      <TriggerExternalSurface
+        provider="feishu"
+        stage={buildStage({ amount: undefined, labelTag: "im.message.receive_v1" })}
+        isWritebackTarget={false}
+      />,
+    );
+    expect(screen.getByText("Feishu")).toBeVisible();
+    expect(screen.getByText("im.message.receive_v1")).toBeVisible();
+    expect(screen.getByText("test / win")).toBeVisible();
+    expect(screen.getByText("18s")).toBeVisible();
+    view.unmount();
+
+    render(
+      <TriggerExternalSurface
+        provider="resend"
+        stage={buildStage({ amount: "$99.00", labelTag: "ignored-when-amount-present" })}
+        isWritebackTarget
+      />,
+    );
+    expect(screen.getByText("Resend")).toBeVisible();
+    expect(screen.getByText("$99.00")).toBeVisible();
+    expect(screen.queryByText("ignored-when-amount-present")).toBeNull();
   });
 });
 
