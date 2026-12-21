@@ -211,9 +211,9 @@ export const MessageTimelineSlot = memo(function MessageTimelineSlot({
     defaultWide,
     onJump,
   })
-  if (!timeline.reserveSlot && !timeline.visible) return null
+  if (embedded) return null
   return (
-    <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 contain-[size_layout_style] sm:flex">
+    <div data-slot="message-timeline-slot" className="relative z-30 hidden w-7 shrink-0 contain-[size_layout_style] sm:@[512px]/message-stream:flex">
       {timeline.visible && (
         <MessageTimelineRail
           timeline={timeline}

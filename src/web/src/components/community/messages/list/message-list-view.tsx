@@ -150,7 +150,7 @@ export function renderMessageListView(
       <div
         ref={streamRowRef}
         data-slot="message-stream-row"
-        className="relative flex min-h-0 min-w-0 flex-1"
+        className="@container/message-stream relative flex min-h-0 min-w-0 flex-1"
       >
         <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
           <div
