@@ -6068,6 +6068,27 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/settings/computer-use-permissions.tsx",
+      "application": "Web",
+      "candidates": [
+        "ComputerUsePermissions",
+        "GrantedTag",
+        "PermissionStepRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
+          "region": "UserSettings > Advanced > Computer Use step-by-step macOS permission checklist"
+        },
+        {
+          "story": "web-business-computer-use-permissions--advanced-computer-use-granted-dark",
+          "region": "UserSettings > Advanced > Computer Use all-granted state"
+        }
+      ],
+      "reason": "Mounted inside UserSettings Advanced sub-tabs on macOS Desktop; native OS System Settings deep-links and TCC status checks require desktop runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/settings/create-category-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -6270,6 +6291,7 @@
       "application": "Web",
       "candidates": [
         "AdvancedSettings",
+        "AdvancedVersionFooter",
         "UserSettings"
       ],
       "kind": "composition",
@@ -11828,6 +11850,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/step-number.tsx",
+      "application": "Web",
+      "candidates": [
+        "StepNumber"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
+          "region": "Done, active, and pending circular step badges in the Computer Use permission checklist"
+        },
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "PairMachineSheet step badges across pairing steps"
+        }
+      ],
+      "reason": "Shared numbered/check step indicator primitive mounted by ComputerUsePermissions and PairMachineSheet."
+    },
+    {
       "source": "src/web/src/components/ui/step-slide.tsx",
       "application": "Web",
       "candidates": [
@@ -11891,6 +11932,7 @@
         "TabsContent",
         "TabsCount",
         "TabsList",
+        "TabsOrientationContext",
         "TabsTrigger"
       ],
       "kind": "direct",
@@ -12539,6 +12581,36 @@
       "title": "Web/Business/Composer suggestions",
       "name": "Channel References Open",
       "source": "src/storybook/stories/business/composer-suggestions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--advanced-computer-use-not-granted-dark",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Advanced Computer Use Not Granted Dark",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Advanced Computer Use Mixed Dark",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--advanced-computer-use-granted-dark",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Advanced Computer Use Granted Dark",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--advanced-computer-use-mixed-light",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Advanced Computer Use Mixed Light",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--advanced-non-macos-dark",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Advanced Non Macos Dark",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
     },
     {
       "id": "web-business-conversation-headers--desktop-default",

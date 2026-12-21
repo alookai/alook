@@ -582,7 +582,7 @@ fn verify_no_symlink_segments(
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
-fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
     let contents_dir = current_exe.parent()?.parent()?;
     verify_no_symlink_segments(
         contents_dir,

@@ -22,6 +22,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { StepNumber } from "@/components/ui/step-number"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toastApiError } from "@/lib/api/client"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -658,22 +659,10 @@ function Marker({
   spinning?: boolean
 }) {
   return (
-    <span
-      data-slot="step-number"
-      data-state={done ? "done" : muted ? "pending" : "active"}
-      className={[
-        "relative grid size-6 place-items-center rounded-full text-xs font-medium",
-        done
-          ? "bg-status-online text-white"
-          : muted
-            ? "bg-muted text-muted-foreground"
-            : "bg-primary text-primary-foreground",
-      ].join(" ")}
-    >
-      {spinning && (
-        <span className="absolute -inset-0.75 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
-      )}
-      {n}
-    </span>
+    <StepNumber
+      step={n}
+      state={done ? "done" : muted ? "pending" : "active"}
+      spinning={spinning}
+    />
   )
 }

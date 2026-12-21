@@ -7444,5 +7444,33 @@
       }
     ],
     "reason": "Viewport-gated /demo iframe preview mounted directly by CompareHubView and CompareDetailView."
+  },
+  "src/web/src/components/community/settings/computer-use-permissions.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
+        "region": "UserSettings > Advanced > Computer Use step-by-step macOS permission checklist"
+      },
+      {
+        "story": "web-business-computer-use-permissions--advanced-computer-use-granted-dark",
+        "region": "UserSettings > Advanced > Computer Use all-granted state"
+      }
+    ],
+    "reason": "Mounted inside UserSettings Advanced sub-tabs on macOS Desktop; native OS System Settings deep-links and TCC status checks require desktop runtime evidence."
+  },
+  "src/web/src/components/ui/step-number.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
+        "region": "Done, active, and pending circular step badges in the Computer Use permission checklist"
+      },
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "PairMachineSheet step badges across pairing steps"
+      }
+    ],
+    "reason": "Shared numbered/check step indicator primitive mounted by ComputerUsePermissions and PairMachineSheet."
   }
 }
