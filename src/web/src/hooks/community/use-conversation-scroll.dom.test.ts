@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import {
   bodyTop,
   installMessageScrollFixture,
@@ -76,19 +76,13 @@ function makeSizedMessages(count: number, prefix: string, height = 184, startInd
 
 function mockNoReducedMotion(preserveOtherQueries = false) {
   const original = window.matchMedia.bind(window)
+  const fallback = createMatchMediaMock(false)
   return vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
     if (preserveOtherQueries) {
       const result = original(query)
       return query === "(prefers-reduced-motion: reduce)" ? { ...result, matches: false } : result
     }
-    return {
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    } as unknown as MediaQueryList
+    return fallback(query)
   })
 }
 

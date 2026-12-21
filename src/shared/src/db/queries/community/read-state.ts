@@ -771,6 +771,23 @@ export async function bumpReadCursor(
   return { id: message.id, createdAt: message.createdAt, seq };
 }
 
+export function channelReadStateBuilder(
+  db: Database,
+  userId: string,
+  channelId: string,
+) {
+  return db
+    .select({
+      channelId: communityReadState.channelId,
+      lastReadMessageId: communityReadState.lastReadMessageId,
+      lastReadAt: communityReadState.lastReadAt,
+      lastReadSeq: communityReadState.lastReadSeq,
+    })
+    .from(communityReadState)
+    .where(buildTargetFilter({ userId, channelId }))
+    .limit(1);
+}
+
 export async function getReadState(
   db: Database,
   data: {

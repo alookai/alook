@@ -117,7 +117,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("keeps the authenticated viewer and peer values while reconnect refreshes", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     const profiles = getCapturedRuntime().ws.get()
     getCapturedRuntime().ws.actions.setPresence("self", "online")
     getCapturedRuntime().ws.actions.setPresence("peer", "online")
@@ -214,7 +213,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("reconciles focused messages + canonical attention on reconnect, but not the read snapshot", async () => {
     vi.useFakeTimers()
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focus" })
 
     await mountHook()
@@ -277,7 +275,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it("reconciles both visible split panes and drops the hidden parent after owner cleanup", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     const store = getCapturedRuntime().ui.get()
     const owner = Symbol("split")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_focus" })
@@ -305,7 +302,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it("invalidates the focused thread opener's single-message query on reconnect", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.setCurrentChannelId("thread_focus")
     await seedCanonicalFocusedChannel({
       name: "thread",
@@ -331,7 +327,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     // during the socket gap would leave them stale, so reconnect must re-seed
     // both — else the cross-server dot fix silently rots after any disconnect.
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_open")
     capturedQueryClient.setQueryData(communityKeys.server("srv_open"), { id: "srv_open" })
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
@@ -368,7 +363,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("keeps inactive retained/meta/hint data painted while marking it stale", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_open")
     capturedQueryClient.setQueryData(
       communityKeys.forumSidebarRetained("srv_open", "post-a"),
@@ -390,7 +384,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it("reconciles the focused DM's messages on reconnect, without invalidating its entry resource", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_focus" })
 
     await mountHook()
@@ -429,7 +422,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it("only invalidates the focused scope — no channel invalidation when only a DM is focused", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_focus" })
 
     await mountHook()
@@ -590,7 +582,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("isolates a policy rejection and reports only the stable policy key", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     const invalidate = vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) =>
       JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.friends())
@@ -663,7 +654,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("preserves presence through authoritative invalidation and refreshes the friends snapshot", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     const store = getCapturedRuntime().ws.get()
     getCapturedRuntime().ws.actions.setPresence("peer", "online")
     const writes = vi.spyOn(getCapturedRuntime().ws.actions, "setPresence")
@@ -678,7 +668,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("waits for focused route reconciliation before starting background domains", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_priority" })
     let releaseMembers!: () => void
     let releaseAddable!: () => void
@@ -758,7 +747,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("refetches an active focused addable-members picker after a socket gap", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_picker" })
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },

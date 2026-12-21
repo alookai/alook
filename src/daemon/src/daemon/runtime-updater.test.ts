@@ -75,6 +75,33 @@ function healthyProbe(
   return { status: "healthy", version, capabilities: STUB_CAPS, installMethod, updateCapability };
 }
 
+function createTestUpdater(
+  overrides: Partial<ConstructorParameters<typeof RuntimeUpdater>[0]> & {
+    executablePath?: string;
+    probeVersion?: string;
+  } = {},
+): RuntimeUpdater {
+  const { executablePath, probeVersion, ...rest } = overrides;
+  return new RuntimeUpdater({
+    platform: "darwin",
+    env: { PATH: "/usr/local/bin" },
+    detectSystemProxy: NO_PROXY_DETECT,
+    onRuntimeUpdated: vi.fn(),
+    probeRuntime: async () => healthyProbe(probeVersion ?? "1.0.0", "native", "supported"),
+    detectInstall: (id) => ({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: executablePath ?? `/usr/local/bin/${id}`,
+    }),
+    spawnProcess: (() => {
+      const fake = createFakeChild();
+      queueMicrotask(() => fake.emitClose(0));
+      return fake.child;
+    }) as unknown as typeof spawn,
+    ...rest,
+  });
+}
+
 describe("RuntimeUpdater", () => {
   it("runs CLI self-update with shell: false, piped stdout/stderr, windowsHide: true, cwd: homedir(), and re-probes", async () => {
     const updatedRuntimes: HostReadyRuntime[] = [];
@@ -82,10 +109,7 @@ describe("RuntimeUpdater", () => {
     const detectVersions: Array<string | undefined> = [];
     const probes = [healthyProbe("0.126.0", "npm", "supported"), healthyProbe("0.127.0", "npm", "supported")];
 
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       onRuntimeUpdated: (runtime) => updatedRuntimes.push(runtime),
       probeRuntime: async () => probes.shift()!,
       detectInstall: (_id, version) => {
@@ -119,13 +143,10 @@ describe("RuntimeUpdater", () => {
   it("strips AGY_CLI_DISABLE_AUTO_UPDATE and Alook secret env vars from childEnv when running agy update", async () => {
     let capturedEnv: NodeJS.ProcessEnv | undefined;
     const secrets = ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN_FILE", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "npm_config_package"];
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
+    const updater = createTestUpdater({
       env: { PATH: "/usr/local/bin", AGY_CLI_DISABLE_AUTO_UPDATE: "1", agy_cli_disable_auto_update: "true", ...Object.fromEntries(secrets.map((k) => [k, `val_${k}`])) },
-      detectSystemProxy: NO_PROXY_DETECT,
-      onRuntimeUpdated: vi.fn(),
-      probeRuntime: async () => healthyProbe("1.5.31", "native", "supported"),
-      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/agy" }),
+      probeVersion: "1.5.31",
+      executablePath: "/Users/dev/.local/bin/agy",
       spawnProcess: ((_file: string, _args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
         capturedEnv = options.env;
         const fake = createFakeChild();
@@ -205,20 +226,12 @@ describe("RuntimeUpdater", () => {
     const updated: string[] = [];
     const activeChildren = new Map<string, ReturnType<typeof createFakeChild>>();
 
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       onRuntimeUpdated: (r) => {
         updated.push(r.id);
         events.push(`updated:${r.id}`);
       },
-      probeRuntime: async () => healthyProbe("2.0.0", "native", "supported"),
-      detectInstall: (id) => ({
-        installMethod: "native",
-        updateCapability: "supported",
-        executablePath: `/usr/local/bin/${id}`,
-      }),
+      probeVersion: "2.0.0",
       spawnProcess: ((file: string) => {
         const id = file.split("/").pop()!;
         events.push(`spawn:${id}`);
@@ -268,21 +281,13 @@ describe("RuntimeUpdater", () => {
     const logger = { info: vi.fn(), warn: vi.fn() };
     const spawnOrder: string[] = [];
 
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       logger,
       onRuntimeUpdated: (r) => updated.push(r.id),
       probeRuntime: async (id) => {
         if (id === "claude") throw new Error("probe boom");
         return healthyProbe("2.0.0", "native", "supported");
       },
-      detectInstall: (id) => ({
-        installMethod: "native",
-        updateCapability: "supported",
-        executablePath: `/usr/local/bin/${id}`,
-      }),
       spawnProcess: ((file: string) => {
         const id = file.split("/").pop()!;
         spawnOrder.push(id);
@@ -315,23 +320,14 @@ describe("RuntimeUpdater", () => {
     const probed: string[] = [];
     const firstChild = createFakeChild();
 
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       logger,
       stopSignal: abortController.signal,
       killGraceMs: 20,
-      onRuntimeUpdated: vi.fn(),
       probeRuntime: async (id) => {
         probed.push(id);
         return healthyProbe("1.0.0", "native", "supported");
       },
-      detectInstall: (id) => ({
-        installMethod: "native",
-        updateCapability: "supported",
-        executablePath: `/usr/local/bin/${id}`,
-      }),
       spawnProcess: ((file: string) => {
         spawned.push(file);
         return firstChild.child;
@@ -357,19 +353,10 @@ describe("RuntimeUpdater", () => {
     try {
       const logger = { info: vi.fn(), warn: vi.fn() };
       const fake = createFakeChild({ withPipes: true });
-      const updater = new RuntimeUpdater({
-        platform: "darwin",
-        env: { PATH: "/usr/local/bin" },
-        detectSystemProxy: NO_PROXY_DETECT,
+      const updater = createTestUpdater({
         logger,
         killGraceMs: 50,
-        onRuntimeUpdated: vi.fn(),
-        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-        detectInstall: () => ({
-          installMethod: "native",
-          updateCapability: "supported",
-          executablePath: "/Users/dev/.local/bin/claude",
-        }),
+        executablePath: "/Users/dev/.local/bin/claude",
         spawnProcess: (() => fake.child) as unknown as typeof spawn,
       });
 
@@ -401,18 +388,9 @@ describe("RuntimeUpdater", () => {
     const logger = { info: vi.fn(), warn: vi.fn() };
     let call = 0;
 
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       logger,
-      onRuntimeUpdated: vi.fn(),
-      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-      detectInstall: () => ({
-        installMethod: "native",
-        updateCapability: "supported",
-        executablePath: "/usr/local/bin/codex",
-      }),
+      executablePath: "/usr/local/bin/codex",
       spawnProcess: (() => {
         call += 1;
         const fake = createFakeChild({ withPipes: true });
@@ -479,17 +457,10 @@ describe("RuntimeUpdater", () => {
     }) as unknown as typeof spawn;
 
     const makeUpdater = (env: NodeJS.ProcessEnv, proxyFn: () => Promise<Record<string, string>> = detectProxy) =>
-      new RuntimeUpdater({
-        platform: "darwin",
+      createTestUpdater({
         env,
         detectSystemProxy: proxyFn,
-        onRuntimeUpdated: vi.fn(),
-        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-        detectInstall: () => ({
-          installMethod: "native",
-          updateCapability: "supported",
-          executablePath: "/Users/dev/.local/bin/claude",
-        }),
+        executablePath: "/Users/dev/.local/bin/claude",
         spawnProcess: spawnRecorder,
       });
 
@@ -535,19 +506,11 @@ describe("RuntimeUpdater", () => {
       healthyProbe("1.0.0", "native", "supported"),
       { status: "unhealthy", error: { category: "runtime_unavailable", code: "probe_failed", message: "bad", retryable: true }, capabilities: STUB_CAPS },
     ];
-    const updater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const updater = createTestUpdater({
       logger,
       onRuntimeUpdated: (r) => updated.push(r),
       probeRuntime: async () => probes.shift()!,
-      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" }),
-      spawnProcess: (() => {
-        const fake = createFakeChild();
-        queueMicrotask(() => fake.emitClose(0));
-        return fake.child;
-      }) as unknown as typeof spawn,
+      executablePath: "/Users/dev/.local/bin/claude",
     });
 
     await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
@@ -556,14 +519,10 @@ describe("RuntimeUpdater", () => {
     await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
     expect(updated[1]).toMatchObject({ id: "claude", status: "unhealthy", lastError: "probe_failed" });
 
-    const failUpdater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
+    const failUpdater = createTestUpdater({
       logger,
       onRuntimeUpdated: (r) => updated.push(r),
-      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" }),
+      executablePath: "/Users/dev/.local/bin/claude",
       spawnProcess: (() => {
         const fake = createFakeChild();
         queueMicrotask(() => fake.emitClose(1));
@@ -579,13 +538,8 @@ describe("RuntimeUpdater", () => {
     const abortController = new AbortController();
     const abortFake = createFakeChild();
     let abortSpawned = false;
-    const abortUpdater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
-      onRuntimeUpdated: vi.fn(),
-      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" }),
+    const abortUpdater = createTestUpdater({
+      executablePath: "/Users/dev/.local/bin/claude",
       spawnProcess: (() => {
         abortSpawned = true;
         return abortFake.child;
@@ -602,13 +556,8 @@ describe("RuntimeUpdater", () => {
     await vi.waitFor(() => expect(abortFake.killCalls).toEqual(["SIGTERM", "SIGKILL"]));
 
     const timeoutFake = createFakeChild();
-    const timeoutUpdater = new RuntimeUpdater({
-      platform: "darwin",
-      env: { PATH: "/usr/local/bin" },
-      detectSystemProxy: NO_PROXY_DETECT,
-      onRuntimeUpdated: vi.fn(),
-      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" }),
+    const timeoutUpdater = createTestUpdater({
+      executablePath: "/Users/dev/.local/bin/claude",
       spawnProcess: (() => timeoutFake.child) as unknown as typeof spawn,
       timeoutMs: 20,
       killGraceMs: 20,
@@ -628,14 +577,9 @@ describe("RuntimeUpdater", () => {
 
     for (const payload of payloads) {
       const logger = { info: vi.fn(), warn: vi.fn() };
-      const updater = new RuntimeUpdater({
-        platform: "darwin",
-        env: { PATH: "/usr/local/bin" },
-        detectSystemProxy: NO_PROXY_DETECT,
+      const updater = createTestUpdater({
         logger,
-        onRuntimeUpdated: vi.fn(),
-        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/codex" }),
+        executablePath: "/usr/local/bin/codex",
         spawnProcess: (() => {
           const fake = createFakeChild({ withPipes: true });
           queueMicrotask(() => {
@@ -675,13 +619,8 @@ describe("RuntimeUpdater", () => {
     const processKillSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
     try {
       const timeoutFake = createFakeChild({ withPipes: true, pid: 42424 });
-      const posixTimeoutUpdater = new RuntimeUpdater({
-        platform: "darwin",
-        env: { PATH: "/usr/local/bin" },
-        detectSystemProxy: NO_PROXY_DETECT,
-        onRuntimeUpdated: vi.fn(),
-        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/claude" }),
+      const posixTimeoutUpdater = createTestUpdater({
+        executablePath: "/usr/local/bin/claude",
         spawnProcess: (() => timeoutFake.child) as unknown as typeof spawn,
         timeoutMs: 15,
         killGraceMs: 15,
@@ -697,13 +636,8 @@ describe("RuntimeUpdater", () => {
       const abortController = new AbortController();
       const abortFake = createFakeChild({ withPipes: true, pid: 43434 });
       let abortSpawned = false;
-      const posixAbortUpdater = new RuntimeUpdater({
-        platform: "darwin",
-        env: { PATH: "/usr/local/bin" },
-        detectSystemProxy: NO_PROXY_DETECT,
-        onRuntimeUpdated: vi.fn(),
-        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/claude" }),
+      const posixAbortUpdater = createTestUpdater({
+        executablePath: "/usr/local/bin/claude",
         spawnProcess: (() => { abortSpawned = true; return abortFake.child; }) as unknown as typeof spawn,
         stopSignal: abortController.signal,
         killGraceMs: 15,
@@ -723,17 +657,10 @@ describe("RuntimeUpdater", () => {
     const winSpawns: Array<{ file: string; args: readonly string[]; options: Record<string, unknown> }> = [];
     const winFake = createFakeChild({ withPipes: true, pid: 5150 });
     const killerFake = createFakeChild();
-    const winUpdater = new RuntimeUpdater({
+    const winUpdater = createTestUpdater({
       platform: "win32",
       env: { PATH: "C:\\Windows\\System32" },
-      detectSystemProxy: NO_PROXY_DETECT,
-      onRuntimeUpdated: vi.fn(),
-      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
-      detectInstall: () => ({
-        installMethod: "native",
-        updateCapability: "supported",
-        executablePath: "C:\\Users\\dev\\.local\\bin\\claude.exe",
-      }),
+      executablePath: "C:\\Users\\dev\\.local\\bin\\claude.exe",
       spawnProcess: ((file: string, args: readonly string[], options: Record<string, unknown>) => {
         winSpawns.push({ file, args, options });
         if (file === "taskkill") {

@@ -63,15 +63,83 @@ function seedParent(serverId: string, parentId: string, type: "forum" | "text") 
   })
 }
 
+function emitEvent<T extends Parameters<typeof currentCommunityEventFixture>[0]>(event: T) {
+  capturedOnMessage!(currentCommunityEventFixture(event))
+}
+
+async function mountFocused(
+  scope: { channelId?: string; dmConversationId?: string; serverId?: string | null },
+  opts?: Parameters<typeof mountHook>[0],
+) {
+  if ("serverId" in scope) {
+    getCapturedRuntime().ui.actions.setCurrentServerId(scope.serverId ?? null)
+  }
+  if (scope.channelId) {
+    getCapturedRuntime().ui.actions.subscribe({ channelId: scope.channelId })
+  } else if (scope.dmConversationId) {
+    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: scope.dmConversationId })
+  }
+  resetHookMemoization()
+  await mountHook(opts)
+}
+
+function seedChannelMessagesCache(
+  channelId: string,
+  messages: unknown[] = [],
+  pageExtra: Record<string, unknown> = { hasMore: false },
+  pageParam: unknown = null,
+) {
+  capturedQueryClient.setQueryData(communityKeys.channelMessages(channelId), {
+    pages: [{ messages, ...pageExtra }],
+    pageParams: [pageParam],
+  })
+}
+
+function makeMessageCreateEvent(
+  channelId: string,
+  overrides: Parameters<typeof messageResourceFixture>[0],
+  extra?: Partial<Omit<CommunityMessageCreate, "type" | "channelId" | "message" | "profiles">>,
+): CommunityMessageCreate {
+  const message = messageResourceFixture({
+    authorAvatarVersion: 0,
+    channelId,
+    createdAt: "2026-07-03T00:00:00.000Z",
+    ...overrides,
+  })
+  return {
+    type: "community:message.create",
+    channelId,
+    profiles: messageProfilesFixture([message]),
+    message,
+    ...extra,
+  }
+}
+
+async function flushAttentionTimers(ms = 500) {
+  await vi.advanceTimersByTimeAsync(ms)
+  await vi.runAllTicks()
+  for (let index = 0; index < 8; index += 1) await Promise.resolve()
+}
+
+function makeApprovalFixture(withWaiting = false) {
+  const profile = { id: "u_other", name: "Other", discriminator: "0001", image: null, avatarVersion: 0 }
+  return {
+    friendshipId: "friendship_1",
+    status: "approved" as const,
+    waitingOn: null,
+    otherProfile: profile,
+    botProfile: { ...profile, id: "bot_1", name: "Bot" },
+    ...(withWaiting ? { waitingOnProfile: { ...profile, id: "waiting_1", name: "Waiting" } } : {}),
+  }
+}
+
 describe("useCommunityWs — message.create", () => {
   it("publishes the supplied complete author profile before its confirmed message", async () => {
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_once" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "ch_once" })
     const registry = getCommunityDbRegistry(capturedQueryClient)!
     const revision = beginCommunityProfileSeed(registry).revision
     const event = messageCreate("ch_once")
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
     expect(beginCommunityProfileSeed(registry).revision).toBe(revision)
     expect(registry.collections.messages.get(event.message.id)).toMatchObject({ content: event.message.content })
     expect(registry.collections.profiles.get(event.message.authorId)).toMatchObject(event.profiles[0])
@@ -80,10 +148,7 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("checks a focused channel gap before projecting the incoming overlay row", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_gap" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "ch_gap" })
     scheduleGapRepairMock.mockImplementationOnce(() => {
       expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_gap", serverId: "s1" }).liveIds.length).toBe(0)
       return null
@@ -91,7 +156,7 @@ describe("useCommunityWs — message.create", () => {
     const event = messageCreate("ch_gap")
     event.message.seq = 5
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
 
     expect(scheduleGapRepairMock).toHaveBeenCalledWith(
       capturedQueryClient,
@@ -101,15 +166,12 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("checks a focused DM gap and ignores an unrelated scope", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_gap" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ dmConversationId: "dm_gap" })
     const event = messageCreate("dm_gap")
     event.message.seq = 8
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("other")))
+    emitEvent(event)
+    emitEvent(messageCreate("other"))
 
     expect(scheduleGapRepairMock).toHaveBeenCalledTimes(1)
     expect(scheduleGapRepairMock).toHaveBeenCalledWith(
@@ -122,7 +184,6 @@ describe("useCommunityWs — message.create", () => {
   it("patches a loaded forum-sidebar child activity without a refetch", async () => {
     await mountHook()
     await seedCanonicalForumSidebar("srv_1")
-    const key = communityKeys.forumSidebarThreads("srv_1")
     const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
     const event = {
       ...messageCreate("post_1"),
@@ -130,7 +191,7 @@ describe("useCommunityWs — message.create", () => {
       parentChannelId: "forum_1",
     } satisfies CommunityMessageCreate
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
 
     const data = canonicalForumSidebar("srv_1")
     expect(data?.threads[0]).toMatchObject({
@@ -147,11 +208,11 @@ describe("useCommunityWs — message.create", () => {
     const key = communityKeys.forumSidebarThreads("srv_1")
     capturedQueryClient.setQueryData(key, forumSidebarFixture([]))
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       ...messageCreate("post_missing"),
       serverId: "srv_1",
       parentChannelId: "forum_1",
-    } satisfies CommunityMessageCreate))
+    } satisfies CommunityMessageCreate)
 
     await vi.waitFor(() => {
       expect(capturedQueryClient.getQueryState(key)?.isInvalidated).toBe(false)
@@ -183,11 +244,11 @@ describe("useCommunityWs — message.create", () => {
       throw new Error(`unexpected API fetch: ${url}`)
     })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       ...messageCreate("post_live"),
       serverId: "srv_1",
       parentChannelId: "forum_1",
-    } satisfies CommunityMessageCreate))
+    } satisfies CommunityMessageCreate)
 
     await vi.waitFor(() => expect(hasCanonicalChannel("post_live")).toBe(true))
     expect(getCanonicalCommunityChannels(capturedQueryClient)
@@ -199,11 +260,11 @@ describe("useCommunityWs — message.create", () => {
     )
 
     getCommunityApiFetchMock().mockRejectedValueOnce(new Error("metadata unavailable"))
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       ...messageCreate("post_unavailable"),
       serverId: "srv_1",
       parentChannelId: "forum_1",
-    } satisfies CommunityMessageCreate))
+    } satisfies CommunityMessageCreate)
     await vi.waitFor(() => expect(getCommunityApiFetchMock()).toHaveBeenCalledWith(
       "/api/community/channels/post_unavailable/messages?entry=1&window=tail&includeRefs=1",
       expect.objectContaining({ signal: expect.any(AbortSignal), assertActive: expect.any(Function), authenticationAccount: "u_me" }),
@@ -215,18 +276,17 @@ describe("useCommunityWs — message.create", () => {
     "patches retained content without promoting participation (active=%s)",
     async (active) => {
       if (active) {
-        const { useCommunityStore } = await import("@/stores/community")
         getCapturedRuntime().ui.actions.subscribe({ channelId: "post_retained" })
       }
       await mountHook()
       await seedCanonicalForumSidebar("srv_1", ["post_retained"])
       const key = communityKeys.forumSidebarThreads("srv_1")
 
-      capturedOnMessage!(currentCommunityEventFixture({
+      emitEvent({
         ...messageCreate("post_retained"),
         serverId: "srv_1",
         parentChannelId: "forum_1",
-      } satisfies CommunityMessageCreate))
+      } satisfies CommunityMessageCreate)
 
       expect(canonicalForumSidebar("srv_1").threads[0]).toMatchObject({
         activityAt: "2026-07-03T00:00:00.000Z",
@@ -253,12 +313,11 @@ describe("useCommunityWs — message.create", () => {
       capturedQueryClient.getQueryData(retainedKey),
     ]
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       ...messageCreate("text_thread"),
       serverId: "s1",
       parentChannelId: "text_parent",
-    } satisfies CommunityMessageCreate))
-
+    } satisfies CommunityMessageCreate)
 
     expect(capturedQueryClient.getQueryState(baseKey)?.isInvalidated).toBe(false)
     expect([
@@ -268,21 +327,10 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("writes the channel overlay and leaves the base cache untouched when focused", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
+    await mountFocused({ channelId: "ch_1" })
+    seedChannelMessagesCache("ch_1")
 
-    // Re-mount so the ref state picks up the subscription value.
-    resetHookMemoization()
-    await mountHook()
-
-    // Seed a page cache so setQueryData has something to patch.
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: [], hasMore: false }],
-      pageParams: [null],
-    })
-
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
+    emitEvent(messageCreate("ch_1"))
 
     const cache = capturedQueryClient.getQueryData<{ pages: { messages: { id: string; seq?: number }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
@@ -292,16 +340,11 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("projects a split-view parent into its own live overlay", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const store = getCapturedRuntime().ui.get()
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_1" })
     getCapturedRuntime().ui.actions.claimSecondaryChannel(Symbol("split"), "parent_1")
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "thread_1" })
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("parent_1", "parent_message")))
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("thread_1", "thread_message")))
+    emitEvent(messageCreate("parent_1", "parent_message"))
+    emitEvent(messageCreate("thread_1", "thread_message"))
 
     expect([
       ...getMessageStreamState(capturedQueryClient, { kind: "channel", id: "parent_1", serverId: "s1" }).liveIds,
@@ -312,17 +355,13 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("stops treating the parent as focused immediately after the split owner releases it", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
-    const store = getCapturedRuntime().ui.get()
     const owner = Symbol("split")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_1" })
     getCapturedRuntime().ui.actions.claimSecondaryChannel(owner, "parent_hidden")
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "thread_1" })
 
     getCapturedRuntime().ui.actions.releaseSecondaryChannel(owner)
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("parent_hidden", "hidden_parent_message")))
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("thread_1", "visible_thread_message")))
+    emitEvent(messageCreate("parent_hidden", "hidden_parent_message"))
+    emitEvent(messageCreate("thread_1", "visible_thread_message"))
 
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "parent_hidden", serverId: "s1" }).liveIds)
       .toHaveLength(0)
@@ -332,37 +371,28 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("heals a first-seen event replay once the focused serverId becomes available", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.setCurrentServerId(null)
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ serverId: null, channelId: "ch_1" })
 
     const event = messageCreate("ch_1")
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_1", serverId: "s1" }).liveIds).toHaveLength(0)
 
     getCapturedRuntime().ui.actions.setCurrentServerId("s1")
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_1", serverId: "s1" }).liveIds).toHaveLength(1)
   })
 
   it("resolves focused channel serverId from event.serverId or canonical channel metadata over ui.currentServerId", async () => {
-    await mountHook()
-    getCapturedRuntime().ui.actions.setCurrentServerId(null)
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_event_server" })
     const splitOwner = Symbol("split")
     getCapturedRuntime().ui.actions.claimSecondaryChannel(splitOwner, "ch_secondary_server")
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ serverId: null, channelId: "ch_event_server" })
 
     const withEventServer: CommunityMessageCreate = {
       ...messageCreate("ch_event_server", "m_ev"),
       serverId: "srv_event",
     }
     withEventServer.message.seq = 7
-    capturedOnMessage!(currentCommunityEventFixture(withEventServer))
+    emitEvent(withEventServer)
 
     expect(scheduleGapRepairMock).toHaveBeenCalledWith(
       capturedQueryClient,
@@ -382,7 +412,7 @@ describe("useCommunityWs — message.create", () => {
       serverId: "srv_secondary",
     }
     secondaryEvent.message.seq = 9
-    capturedOnMessage!(currentCommunityEventFixture(secondaryEvent))
+    emitEvent(secondaryEvent)
     expect(scheduleGapRepairMock).toHaveBeenCalledWith(
       capturedQueryClient,
       { kind: "channel", scopeId: "ch_secondary_server", serverId: "srv_secondary" },
@@ -396,14 +426,11 @@ describe("useCommunityWs — message.create", () => {
 
     getCapturedRuntime().ui.actions.releaseSecondaryChannel(splitOwner)
     await seedCanonicalFocusedChannel({ id: "ch_canonical_server", serverId: "srv_canonical", name: "canonical" })
-    getCapturedRuntime().ui.actions.setCurrentServerId(null)
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_canonical_server" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ serverId: null, channelId: "ch_canonical_server" })
 
     const canonicalFallback = messageCreate("ch_canonical_server", "m_canon")
     canonicalFallback.message.seq = 12
-    capturedOnMessage!(currentCommunityEventFixture(canonicalFallback))
+    emitEvent(canonicalFallback)
     expect(scheduleGapRepairMock).toHaveBeenCalledWith(
       capturedQueryClient,
       { kind: "channel", scopeId: "ch_canonical_server", serverId: "srv_canonical" },
@@ -417,18 +444,14 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("keeps forum query variants base-only and stages a new opener in the overlay", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "forum_1" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "forum_1" })
     const allKey = communityKeys.channelMessages("forum_1")
     const bugKey = [...allKey, "tag", "bug"] as const
     const empty = { pages: [{ messages: [], hasMore: false }], pageParams: [null] }
     capturedQueryClient.setQueryData(allKey, empty)
     capturedQueryClient.setQueryData(bugKey, empty)
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("forum_1")))
+    emitEvent(messageCreate("forum_1"))
 
     expect(capturedQueryClient.getQueryData<{ pages: { messages: { id: string }[] }[] }>(allKey)?.pages[0].messages).toHaveLength(0)
     expect(capturedQueryClient.getQueryData<{ pages: { messages: unknown[] }[] }>(bugKey)?.pages[0].messages).toHaveLength(0)
@@ -437,11 +460,8 @@ describe("useCommunityWs — message.create", () => {
 
   it("does NOT patch a channel we aren't focused on", async () => {
     await mountHook()
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_other"), {
-      pages: [{ messages: [], hasMore: false }],
-      pageParams: [null],
-    })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_other")))
+    seedChannelMessagesCache("ch_other")
+    emitEvent(messageCreate("ch_other"))
     const cache = capturedQueryClient.getQueryData<{ pages: { messages: { id: string }[] }[] }>(
       communityKeys.channelMessages("ch_other"),
     )
@@ -449,91 +469,62 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("does NOT invalidate channelMembers for a focused child channel on message.create", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const store = getCapturedRuntime().ui.get()
     getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1")
     await seedCanonicalFocusedChannel({ name: "thread", parentChannelId: "parent_1" })
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "ch_1" })
 
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
+    emitEvent(messageCreate("ch_1"))
 
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.channelMembers("ch_1") })
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.threadParticipants("ch_1") })
   })
 
   it("does NOT invalidate channelMembers for a focused top-level channel", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const store = getCapturedRuntime().ui.get()
     getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "ch_1" })
 
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
+    emitEvent(messageCreate("ch_1"))
 
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.channelMembers("ch_1") })
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.threadParticipants("ch_1") })
   })
 
   it("does NOT invalidate channelMembers for an unfocused channel", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    const store = getCapturedRuntime().ui.get()
     getCapturedRuntime().ui.actions.setCurrentChannelId("ch_1")
     await seedCanonicalFocusedChannel({ name: "thread", parentChannelId: "parent_1" })
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
+    await mountFocused({ channelId: "ch_1" })
 
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_other")))
+    emitEvent(messageCreate("ch_other"))
 
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.channelMembers("ch_other") })
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.threadParticipants("ch_other") })
   })
 
   it("dedupes by messageId — a repeat event is a no-op", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: [], hasMore: false }],
-      pageParams: [null],
-    })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1")))
+    await mountFocused({ channelId: "ch_1" })
+    seedChannelMessagesCache("ch_1")
+    emitEvent(messageCreate("ch_1"))
+    emitEvent(messageCreate("ch_1"))
+    emitEvent(messageCreate("ch_1"))
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_1", serverId: "s1" }).liveIds.length).toBe(1)
   })
 
-  it("caps the live page at MAX_LIVE_PAGE_MESSAGES, dropping the oldest entry", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    const MAX_LIVE_PAGE_MESSAGES = 500
-    const seeded = Array.from({ length: MAX_LIVE_PAGE_MESSAGES }, (_, i) => ({
+  const makeSeededMessages = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
       id: `seed_${i}`,
       content: "x",
       createdAt: "2026-07-03T00:00:00.000Z",
     }))
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: seeded, hasMore: false }],
-      pageParams: [null],
-    })
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1", "new_message")))
+  it("caps the live page at MAX_LIVE_PAGE_MESSAGES, dropping the oldest entry", async () => {
+    await mountFocused({ channelId: "ch_1" })
+    const MAX_LIVE_PAGE_MESSAGES = 500
+    seedChannelMessagesCache("ch_1", makeSeededMessages(MAX_LIVE_PAGE_MESSAGES))
+
+    emitEvent(messageCreate("ch_1", "new_message"))
 
     const cache = capturedQueryClient.getQueryData<{ pages: { messages: { id: string }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
@@ -546,25 +537,11 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("flips hasMore/hasMoreOlder to true when the head-slice discards history (legacy shape)", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    const MAX_LIVE_PAGE_MESSAGES = 500
-    const seeded = Array.from({ length: MAX_LIVE_PAGE_MESSAGES }, (_, i) => ({
-      id: `seed_${i}`,
-      content: "x",
-      createdAt: "2026-07-03T00:00:00.000Z",
-    }))
+    await mountFocused({ channelId: "ch_1" })
     // Legacy newest-mode envelope: only `hasMore` is defined.
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: seeded, hasMore: false }],
-      pageParams: [null],
-    })
+    seedChannelMessagesCache("ch_1", makeSeededMessages(500))
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1", "new_message")))
+    emitEvent(messageCreate("ch_1", "new_message"))
 
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { id: string }[]; hasMore?: boolean; hasMoreOlder?: boolean }[]
@@ -577,25 +554,16 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("flips hasMoreOlder to true on head-slice for anchor-mode envelopes", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    const MAX_LIVE_PAGE_MESSAGES = 500
-    const seeded = Array.from({ length: MAX_LIVE_PAGE_MESSAGES }, (_, i) => ({
-      id: `seed_${i}`,
-      content: "x",
-      createdAt: "2026-07-03T00:00:00.000Z",
-    }))
+    await mountFocused({ channelId: "ch_1" })
     // Anchor-mode envelope: hasMoreOlder + hasMoreNewer, no `hasMore`.
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: seeded, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 42 }],
-      pageParams: [{ mode: "anchor", anchor: "seed_0" }],
-    })
+    seedChannelMessagesCache(
+      "ch_1",
+      makeSeededMessages(500),
+      { hasMoreOlder: false, hasMoreNewer: false, latestSeq: 42 },
+      { mode: "anchor", anchor: "seed_0" },
+    )
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1", "new_message")))
+    emitEvent(messageCreate("ch_1", "new_message"))
 
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { id: string }[]; hasMore?: boolean; hasMoreOlder?: boolean; hasMoreNewer?: boolean }[]
@@ -609,24 +577,13 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("does not touch hasMore flags when the page hasn't been trimmed", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [
-        {
-          messages: [{ id: "seed_0", content: "x", createdAt: "t" }],
-          hasMoreOlder: false,
-          hasMoreNewer: false,
-          latestSeq: 1,
-        },
-      ],
-      pageParams: [null],
-    })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1", "m_new")))
+    await mountFocused({ channelId: "ch_1" })
+    seedChannelMessagesCache(
+      "ch_1",
+      [{ id: "seed_0", content: "x", createdAt: "t" }],
+      { hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 },
+    )
+    emitEvent(messageCreate("ch_1", "m_new"))
     const cache = capturedQueryClient.getQueryData<{
       pages: { hasMoreOlder?: boolean; hasMoreNewer?: boolean }[]
     }>(communityKeys.channelMessages("ch_1"))
@@ -635,17 +592,9 @@ describe("useCommunityWs — message.create", () => {
   })
 
   it("does not drop below the cap when the page isn't at capacity yet", async () => {
-    await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
-    resetHookMemoization()
-    await mountHook()
-
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [{ messages: [{ id: "seed_0", content: "x", createdAt: "t" }], hasMore: false }],
-      pageParams: [null],
-    })
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_1", "m_new")))
+    await mountFocused({ channelId: "ch_1" })
+    seedChannelMessagesCache("ch_1", [{ id: "seed_0", content: "x", createdAt: "t" }])
+    emitEvent(messageCreate("ch_1", "m_new"))
     const cache = capturedQueryClient.getQueryData<{ pages: { messages: { id: string }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
@@ -658,7 +607,7 @@ describe("useCommunityWs — message.create", () => {
     try {
       await mountHook({ viewerUserId: "u_author" })
       const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-      capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_random")))
+      emitEvent(messageCreate("ch_random"))
       vi.advanceTimersByTime(1_000)
       expect(invalidateSpy).not.toHaveBeenCalled()
     } finally {
@@ -672,16 +621,14 @@ describe("useCommunityWs — message.create", () => {
       await mountHook({ viewerUserId: "u_me" })
       const fetchAttention = vi.spyOn(capturedQueryClient, "query")
       for (let i = 0; i < 10; i++) {
-        capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_x", `m_${i}`)))
-        capturedOnMessage!(currentCommunityEventFixture({
+        emitEvent(messageCreate("ch_x", `m_${i}`))
+        emitEvent({
           type: "community:unread.bump", userId: "u_me", channelId: "ch_x",
           serverId: "s1", isMention: false,
-        }))
+        })
       }
       expect(fetchAttention).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(500)
-      await vi.runAllTicks()
-      for (let index = 0; index < 8; index += 1) await Promise.resolve()
+      await flushAttentionTimers(500)
       expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => (
         path === "/api/community/users/me/attention"
       ))).toHaveLength(1)
@@ -694,7 +641,6 @@ describe("useCommunityWs — message.create", () => {
     vi.useFakeTimers()
     try {
       await mountHook({ viewerUserId: "u_me" })
-      const { useCommunityStore } = await import("@/stores/community")
       getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
       const order: string[] = []
       const api = getCommunityApiFetchMock()
@@ -712,17 +658,15 @@ describe("useCommunityWs — message.create", () => {
       )
       const event = messageCreate("ch_focused", "m_focused")
 
-      capturedOnMessage!(currentCommunityEventFixture(event))
-      capturedOnMessage!(currentCommunityEventFixture({
+      emitEvent(event)
+      emitEvent({
         type: "community:unread.bump", userId: "u_me", channelId: event.channelId,
         serverId: "s1", isMention: false,
-      }))
-      capturedOnMessage!(currentCommunityEventFixture(event))
+      })
+      emitEvent(event)
       expect(order).toEqual(["candidate"])
 
-      await vi.advanceTimersByTimeAsync(500)
-      await vi.runAllTicks()
-      for (let index = 0; index < 8; index += 1) await Promise.resolve()
+      await flushAttentionTimers(500)
       await vi.waitFor(() => expect(order).toContain("attention-reconcile"))
       expect(order.indexOf("candidate")).toBeLessThan(order.indexOf("attention-reconcile"))
       releaseInboxReadReservationSurface(lease)
@@ -733,7 +677,6 @@ describe("useCommunityWs — message.create", () => {
 
   it("does not re-arm a committed candidate when reconnect replays the seen message", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
     const seen = vi.fn()
     const lease = registerInboxReadReservationSurface(
@@ -743,7 +686,7 @@ describe("useCommunityWs — message.create", () => {
     )
     const event = messageCreate("ch_focused", "m_committed")
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
     expect(promoteInboxReadReservation(lease, 20)).toBe(true)
     await settleInboxReadReservationGeneration(
       capturedQueryClient,
@@ -753,7 +696,7 @@ describe("useCommunityWs — message.create", () => {
     )
     seen.mockClear()
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
 
     expect(seen).not.toHaveBeenCalled()
     releaseInboxReadReservationSurface(lease)
@@ -761,7 +704,6 @@ describe("useCommunityWs — message.create", () => {
 
   it("does not arm self-authored or unfocused message candidates", async () => {
     await mountHook({ viewerUserId: "u_author" })
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
     const seen: string[] = []
     const lease = registerInboxReadReservationSurface(
@@ -772,11 +714,11 @@ describe("useCommunityWs — message.create", () => {
       },
     )
 
-    capturedOnMessage!(currentCommunityEventFixture(messageCreate("ch_focused", "m_self")))
+    emitEvent(messageCreate("ch_focused", "m_self"))
     const background = messageCreate("ch_background", "m_background")
     background.message.authorId = "u_other"
     background.profiles = messageProfilesFixture([background.message])
-    capturedOnMessage!(currentCommunityEventFixture(background))
+    emitEvent(background)
 
     expect(seen).toEqual([])
     releaseInboxReadReservationSurface(lease)
@@ -807,11 +749,7 @@ describe("useCommunityWs — message.create", () => {
         }
         throw new Error(`unexpected API fetch: ${String(url)}`)
       })
-      await mountHook({ viewerUserId: "u_me" })
-      const { useCommunityStore } = await import("@/stores/community")
-      getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
-      resetHookMemoization()
-      await mountHook({ viewerUserId: "u_me" })
+      await mountFocused({ channelId: "ch_focused" }, { viewerUserId: "u_me" })
       const api = getCommunityApiFetchMock()
       const originalFetch = api.getMockImplementation()!
       api.mockImplementation((...args) => {
@@ -825,20 +763,18 @@ describe("useCommunityWs — message.create", () => {
       )
       const event = messageCreate("ch_focused", "m_visible")
 
-      capturedOnMessage!(currentCommunityEventFixture(event))
-      capturedOnMessage!(currentCommunityEventFixture({
+      emitEvent(event)
+      emitEvent({
         type: "community:unread.bump", userId: "u_me", channelId: event.channelId,
         serverId: "s1", isMention: false,
-      }))
+      })
       expect(submitReadIntent(lease, {
         kind: "timeline",
         channelId: "ch_focused",
         messageId: "m_visible",
         seq: 1,
       })).toBe(true)
-      await vi.advanceTimersByTimeAsync(500)
-      await vi.runAllTicks()
-      for (let index = 0; index < 8; index += 1) await Promise.resolve()
+      await flushAttentionTimers(500)
       await vi.waitFor(() => expect(order).toContain("attention-reconcile"))
       expect(order.filter((entry) => entry === "attention-reconcile")).toHaveLength(1)
       expect(order.filter((entry) => entry === "read-put")).toHaveLength(1)
@@ -867,8 +803,8 @@ describe("useCommunityWs — reactions", () => {
       emoji: "👍",
     }
 
-    capturedOnMessage!(currentCommunityEventFixture(event))
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(event)
+    emitEvent(event)
 
     expect(canonicalMessage("m_opener")?.reactions).toEqual([
       { emoji: "👍", count: 1, me: true, userIds: ["u_me"] },
@@ -878,25 +814,14 @@ describe("useCommunityWs — reactions", () => {
   it("patches the message row's reactions in the channel cache", async () => {
     await mountHook({ viewerUserId: "u_me" })
     seedCanonicalMessages("ch_1", [{ id: "m_1", content: "x", reactions: [] }])
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_1"), {
-      pages: [
-        {
-          messages: [
-            { id: "m_1", content: "x", reactions: [] },
-          ],
-          hasMore: false,
-        },
-      ],
-      pageParams: [null],
-    })
-    const event: CommunityReactionAdd = {
+    seedChannelMessagesCache("ch_1", [{ id: "m_1", content: "x", reactions: [] }])
+    emitEvent({
       type: "community:reaction.add",
       channelId: "ch_1",
       messageId: "m_1",
       userId: "u_other",
       emoji: "👍",
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityReactionAdd)
     const cache = capturedQueryClient.getQueryData<{
       pages: { messages: { id: string; reactions: { emoji: string; count: number; me: boolean }[] }[] }[]
     }>(communityKeys.channelMessages("ch_1"))
@@ -907,17 +832,16 @@ describe("useCommunityWs — reactions", () => {
   })
 
   it("leaves a focused overlay unchanged when the reaction message is absent", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_empty" })
     await mountHook({ viewerUserId: "u_me" })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:reaction.add",
       channelId: "ch_empty",
       messageId: "m_missing",
       userId: "u_other",
       emoji: "👍",
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_empty", serverId: "s1" }).liveIds.length)
       .toBe(0)
@@ -939,13 +863,13 @@ describe("useCommunityWs — reactions", () => {
       communityKeys.messageContext("dm", "ch_1", 8),
       unresolvedContext,
     )
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:reaction.add",
       channelId: "ch_1",
       messageId: "m_1",
       userId: "u_other",
       emoji: "🔥",
-    }))
+    })
     expect(canonicalMessage("m_1")?.reactions).toEqual([
       { emoji: "🔥", count: 1, me: false, userIds: ["u_other"] },
     ])
@@ -957,7 +881,6 @@ describe("useCommunityWs — reactions", () => {
   })
 
   it("refreshes a focused DM row that exists only in the overlay", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
     await mountHook({ viewerUserId: "u_me" })
     seedCanonicalStream(
@@ -976,13 +899,13 @@ describe("useCommunityWs — reactions", () => {
       },
     )
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:reaction.add",
       channelId: "dm_1",
       messageId: "m_dm",
       userId: "u_me",
       emoji: "👍",
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, { kind: "dm", id: "dm_1" }).liveIds).toContain("m_dm")
     expect(canonicalMessage("m_dm")?.reactions).toEqual([
@@ -991,7 +914,6 @@ describe("useCommunityWs — reactions", () => {
   })
 
   it("refreshes a focused channel row that exists only in the overlay", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
     await mountHook({ viewerUserId: "u_me" })
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
@@ -1008,13 +930,13 @@ describe("useCommunityWs — reactions", () => {
       },
     })
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:reaction.add",
       channelId: "ch_1",
       messageId: "m_channel",
       userId: "u_me",
       emoji: "👍",
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, scope).liveIds).toContain("m_channel")
     expect(canonicalMessage("m_channel")?.reactions).toEqual([
@@ -1037,8 +959,8 @@ describe("useCommunityWs — message.updated", () => {
     seedCanonicalStream({ kind: "dm", id: "dm_1" }, { type: "wsMessage", message: { id: "delayed-approval", seq: 4, type: "chat", content: "", approval } })
     const delayed = currentCommunityEventFixture({ type: "community:message.updated", channelId: "dm_1", messageId: "delayed-approval", approval: { ...approval, status: "denied", waitingOn: null,
       otherProfile: { ...identities[0]!, avatarVersion: 2 }, botProfile: { ...identities[1]!, avatarVersion: 2 } } })
-    for (const [index, profile] of identities.entries()) capturedOnMessage!(currentCommunityEventFixture({ type: "community:profile.update", userId: profile.id,
-      name: `Renamed ${profile.id}`, discriminator: `009${index + 1}`, aboutMe: "Current bio", bannerColor: null, kind: index === 0 ? "human" : "bot", ownerUserId: index === 0 ? null : "owner" }))
+    for (const [index, profile] of identities.entries()) emitEvent({ type: "community:profile.update", userId: profile.id,
+      name: `Renamed ${profile.id}`, discriminator: `009${index + 1}`, aboutMe: "Current bio", bannerColor: null, kind: index === 0 ? "human" : "bot", ownerUserId: index === 0 ? null : "owner" })
     const revision = beginCommunityProfileSeed(registry).revision
     capturedOnMessage!(delayed)
     expect(canonicalMessage("delayed-approval")?.approval).toMatchObject({ status: "denied", waitingOn: null })
@@ -1059,16 +981,15 @@ describe("useCommunityWs — message.updated", () => {
     const request = botCreationFixture({ status: "approved" })
     request.bots[0]!.createdBot = { id: "new-bot", name: "Researcher", discriminator: "0042", image: null, avatarVersion: 0 }
     writeCommunityProfilePatches([{ id: "new-bot", avatar: { avatar: null, avatarVersion: 0 }, identityAbout: { discriminator: "0042", name: "Renamed Bot" } }], getCommunityDbRegistry(capturedQueryClient), { command: true })
-    capturedOnMessage!(currentCommunityEventFixture({ type: "community:message.updated", channelId: "dm_1", messageId: "gallery-message", botCreation: request }))
+    emitEvent({ type: "community:message.updated", channelId: "dm_1", messageId: "gallery-message", botCreation: request })
     expect(canonicalMessage("gallery-message")).toMatchObject({ approval, botCreation: request })
     expect(getCommunityDbRegistry(capturedQueryClient)!.collections.profiles.get("new-bot")).toMatchObject({ name: "Renamed Bot", discriminator: "0042" })
     expect(capturedQueryClient.getQueryState(communityKeys.bots())?.isInvalidated).toBe(true)
-    capturedOnMessage!(currentCommunityEventFixture({ type: "community:message.updated", channelId: "dm_1", messageId: "gallery-message", approval: { ...approval, status: "denied", waitingOn: null } }))
+    emitEvent({ type: "community:message.updated", channelId: "dm_1", messageId: "gallery-message", approval: { ...approval, status: "denied", waitingOn: null } })
     expect(canonicalMessage("gallery-message")?.botCreation).toEqual(request)
   })
 
   it("refreshes approval fields on a focused DM row that exists only in the overlay", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
     await mountHook()
     seedCanonicalStream(
@@ -1091,22 +1012,14 @@ describe("useCommunityWs — message.updated", () => {
       }],
       pageParams: [null],
     })
-    const profile = { id: "u_other", name: "Other", discriminator: "0001", image: null, avatarVersion: 0 }
-    const approval = {
-      friendshipId: "friendship_1",
-      status: "approved" as const,
-      waitingOn: null,
-      otherProfile: profile,
-      botProfile: { ...profile, id: "bot_1", name: "Bot" },
-      waitingOnProfile: { ...profile, id: "waiting_1", name: "Waiting" },
-    }
+    const approval = makeApprovalFixture(true)
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:message.updated",
       channelId: "dm_1",
       messageId: "m_dm",
       approval,
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, { kind: "dm", id: "dm_1" }).liveIds).toContain("m_dm")
     expect(canonicalMessage("m_dm")?.approval).toEqual(approval)
@@ -1118,12 +1031,10 @@ describe("useCommunityWs — message.updated", () => {
     })
     expect(cache?.pages[0].messages[0]).not.toHaveProperty("approval")
     expect(canonicalMessage("m_dm")).toMatchObject({ authorName: "Raw Author", approval })
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     expect(getCapturedRuntime().ws.get()).not.toHaveProperty("profilesByUserId")
   })
 
   it("refreshes approval fields on a focused channel row that exists only in the overlay", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
     await mountHook()
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
@@ -1131,28 +1042,20 @@ describe("useCommunityWs — message.updated", () => {
       type: "wsMessage",
       message: { id: "m_channel", seq: 4, type: "chat", content: "approval" },
     })
-    const profile = { id: "u_other", name: "Other", discriminator: "0001", image: null, avatarVersion: 0 }
-    const approval = {
-      friendshipId: "friendship_1",
-      status: "approved" as const,
-      waitingOn: null,
-      otherProfile: profile,
-      botProfile: { ...profile, id: "bot_1", name: "Bot" },
-    }
+    const approval = makeApprovalFixture()
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:message.updated",
       channelId: "ch_1",
       messageId: "m_channel",
       approval,
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, scope).liveIds).toContain("m_channel")
     expect(canonicalMessage("m_channel")?.approval).toEqual(approval)
   })
 
   it("refreshes approval fields on a secondary focused channel", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.claimSecondaryChannel(Symbol("split"), "ch_parent")
     await mountHook()
     const scope = { kind: "channel" as const, id: "ch_parent", serverId: "s1" }
@@ -1160,21 +1063,14 @@ describe("useCommunityWs — message.updated", () => {
       type: "wsMessage",
       message: { id: "m_parent", seq: 4, type: "chat", content: "approval" },
     })
-    const profile = { id: "u_other", name: "Other", discriminator: "0001", image: null, avatarVersion: 0 }
-    const approval = {
-      friendshipId: "friendship_1",
-      status: "approved" as const,
-      waitingOn: null,
-      otherProfile: profile,
-      botProfile: { ...profile, id: "bot_1", name: "Bot" },
-    }
+    const approval = makeApprovalFixture()
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:message.updated",
       channelId: "ch_parent",
       messageId: "m_parent",
       approval,
-    }))
+    })
 
     expect(getMessageStreamState(capturedQueryClient, scope).liveIds).toContain("m_parent")
     expect(canonicalMessage("m_parent")?.approval).toEqual(approval)
@@ -1185,12 +1081,11 @@ describe("useCommunityWs — pin.add", () => {
   it("invalidates the channel's pin list", async () => {
     await mountHook()
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-    const event: CommunityPinAdd = {
+    emitEvent({
       type: "community:pin.add",
       channelId: "ch_1",
       messageId: "m_1",
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    } satisfies CommunityPinAdd)
     const pinsCalls = spy.mock.calls.filter((c) =>
       JSON.stringify(c[0]?.queryKey ?? []).includes(`"pins"`) ||
       // pins() nests under channel + channelId + pins
@@ -1213,7 +1108,7 @@ describe("useCommunityWs — bot_follow.update", () => {
     capturedQueryClient.setQueryData(key, { channels: {} })
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
 
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:bot_follow.update",
       serverId: "s1",
       channelId: "ch_1",
@@ -1221,7 +1116,7 @@ describe("useCommunityWs — bot_follow.update", () => {
       state: "following",
       updatedAt: "2026-12-04T12:00:00.000Z",
       bot: { name: "Alli", discriminator: "6011", avatar: null },
-    }))
+    })
     expect(spy).not.toHaveBeenCalled()
     expect(capturedQueryClient.getQueryData(key)).toEqual({
       channels: {
@@ -1236,47 +1131,38 @@ describe("useCommunityWs — bot_follow.update", () => {
     })
 
     // Live message.create from following bot does not mutate relation caches.
-    const msg = messageResourceFixture({
+    emitEvent(makeMessageCreateEvent("ch_1", {
       id: "m_bot_follow_1",
-      channelId: "ch_1",
       authorId: "bot_alli",
       authorName: "Alli",
-      authorAvatarVersion: 0,
       seq: 1,
       content: "progress",
       createdAt: "2026-12-04T12:05:00.000Z",
-    })
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:message.create",
-      channelId: "ch_1",
-      serverId: "s1",
-      profiles: messageProfilesFixture([msg]),
-      message: msg,
-    }))
+    }, { serverId: "s1" }))
     expect(capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ lastActivityAt: string }>> }>(key)?.channels.ch_1?.[0]?.lastActivityAt)
       .toBe("2026-12-04T12:00:00.000Z")
 
     // Unfollow removes the bot in place with zero HTTP refetch.
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:bot_follow.update",
       serverId: "s1",
       channelId: "ch_1",
       botId: "bot_alli",
       state: "unfollowed",
       updatedAt: "2026-12-04T12:06:00.000Z",
-    }))
+    })
     expect(spy).not.toHaveBeenCalled()
     expect(capturedQueryClient.getQueryData(key)).toEqual({ channels: {} })
 
     // Missing bot payload for an uncached bot falls back to query invalidation.
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:bot_follow.update",
       serverId: "s1",
       channelId: "ch_1",
       botId: "bot_unknown",
       state: "following",
       updatedAt: "2026-12-04T12:07:00.000Z",
-    }))
+    })
     expect(
       spy.mock.calls.some((c) => {
         const qk = c[0]?.queryKey as unknown[] | undefined
@@ -1294,27 +1180,27 @@ describe("useCommunityWs — bot_follow.update", () => {
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
 
     // Server channel without open channel cache and without bot snapshot -> must invalidate serverFollowingBots.
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:bot_follow.update",
       channelId: "ch_unopened",
       serverId: "srv_bg",
       botId: "bot_new",
       state: "following",
       updatedAt: "2026-12-07T12:00:00.000Z",
-    }))
+    })
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: srvKey }))
 
     spy.mockClear()
 
     // DM channel without open channel cache and without bot snapshot -> must invalidate dmFollowingBots.
-    capturedOnMessage!(currentCommunityEventFixture({
+    emitEvent({
       type: "community:bot_follow.update",
       channelId: "dm_unopened",
       serverId: null,
       botId: "bot_dm",
       state: "following",
       updatedAt: "2026-12-07T12:01:00.000Z",
-    }))
+    })
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: dmKey }))
   })
 })
@@ -1323,60 +1209,34 @@ describe("useCommunityWs — DM message.create", () => {
   it("writes the focused DM overlay, leaves Query base-only, and reconciles attention", async () => {
     vi.useFakeTimers()
     try {
-      await mountHook({ viewerUserId: "u_me" })
-      const { useCommunityStore } = await import("@/stores/community")
-      getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
-      resetHookMemoization()
-      await mountHook({ viewerUserId: "u_me" })
+      await mountFocused({ dmConversationId: "dm_1" }, { viewerUserId: "u_me" })
 
       capturedQueryClient.setQueryData(communityKeys.dmMessages("dm_1"), {
         pages: [{ messages: [], hasMore: false }],
         pageParams: [null],
       })
-      const fetchAttention = vi.spyOn(capturedQueryClient, "query")
       // A DM is a channel now — its message arrives as `message.create` keyed by
       // the DM's channel id (which the subscription tracks in `dmConversationId`).
-      const event: CommunityMessageCreate = { profiles: messageProfilesFixture([messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-          id: "dm_m_1",
-          seq: 1,
-          authorId: "u_a",
-          authorName: "a",
-          authorAvatarVersion: 0,
-          content: "hi",
-          type: "chat",
-          seq: 1,
-          createdAt: "2026-07-03T00:00:00.000Z",
-        } })]),
-        type: "community:message.create",
-        channelId: "dm_1",
-        message: messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-          id: "dm_m_1",
-          seq: 1,
-          authorId: "u_a",
-          authorName: "a",
-          authorAvatarVersion: 0,
-          content: "hi",
-          type: "chat",
-          seq: 1,
-          createdAt: "2026-07-03T00:00:00.000Z",
-        } }),
-      }
-      capturedOnMessage!(currentCommunityEventFixture(event))
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:unread.bump", userId: "u_me", channelId: event.channelId,
-        isMention: false,
+      emitEvent(makeMessageCreateEvent("dm_1", {
+        id: "dm_m_1",
+        seq: 1,
+        authorId: "u_a",
+        authorName: "a",
+        content: "hi",
+        type: "chat",
       }))
+      emitEvent({
+        type: "community:unread.bump", userId: "u_me", channelId: "dm_1",
+        isMention: false,
+      })
       const cache = capturedQueryClient.getQueryData<{ pages: { messages: { id: string; seq?: number }[] }[] }>(
         communityKeys.dmMessages("dm_1"),
       )
       expect(cache?.pages[0].messages).toEqual([])
-      const { getMessageStreamState } = await import("@/test/community-query-owner")
       expect(
         getMessageStreamState(capturedQueryClient, { kind: "dm", id: "dm_1" }).liveIds,
       ).toEqual(["dm_m_1"])
-      await vi.advanceTimersByTimeAsync(600)
-      await vi.runAllTicks()
-      for (let index = 0; index < 8; index += 1) await Promise.resolve()
+      await flushAttentionTimers(600)
       expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => (
         path === "/api/community/users/me/attention"
       ))).toHaveLength(1)
@@ -1386,34 +1246,17 @@ describe("useCommunityWs — DM message.create", () => {
   })
 
   it("heals an already-seen DM event into the overlay before seen dedupe returns", async () => {
-    const { useCommunityStore } = await import("@/stores/community")
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
     getCapturedRuntime().ws.actions.markSeenMessage("dm_replay")
     await mountHook()
 
-    capturedOnMessage!(currentCommunityEventFixture({ profiles: messageProfilesFixture([messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-        id: "dm_replay",
-        seq: 12,
-        authorId: "u_a",
-        authorName: "a",
-        authorAvatarVersion: 0,
-        content: "replay",
-        type: "chat",
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } })]),
-      type: "community:message.create",
-      channelId: "dm_1",
-      message: messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-        id: "dm_replay",
-        seq: 12,
-        authorId: "u_a",
-        authorName: "a",
-        authorAvatarVersion: 0,
-        content: "replay",
-        type: "chat",
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
+    emitEvent(makeMessageCreateEvent("dm_1", {
+      id: "dm_replay",
+      seq: 12,
+      authorId: "u_a",
+      authorName: "a",
+      content: "replay",
+      type: "chat",
     }))
 
     expect(getMessageStreamState(capturedQueryClient, { kind: "dm", id: "dm_1" }).liveIds.includes("dm_replay")).toBe(true)
@@ -1429,7 +1272,7 @@ describe("canonical message refresh ownership", () => {
     await act(async () => {
       for (let seq = 1; seq <= 502; seq++) {
         const event = messageCreate(scope.id, `tail_${seq}`)
-        capturedOnMessage!(currentCommunityEventFixture({ ...event, message: { ...event.message, seq } }))
+        emitEvent({ ...event, message: { ...event.message, seq } })
       }
     })
     const live = getMessageStreamState(capturedQueryClient, scope).liveIds
@@ -1449,7 +1292,7 @@ describe("canonical message refresh ownership", () => {
       attachments: [{ id: "settled", name: "settled.txt", url: "/media/settled", thumbnailUrl: null, contentType: "text/plain", sizeBytes: 1024, width: null, height: null }],
       embeds: [{ title: "Prior" }],
     }])
-    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({ ...event, message: { ...event.message, attachments: [], embeds: [] } })) })
+    await act(async () => { emitEvent({ ...event, message: { ...event.message, attachments: [], embeds: [] } }) })
     expect(getCommunityDbRegistry(capturedQueryClient)!.collections.messages.get(event.message.id)).toMatchObject({ attachments: [], embeds: [] })
     expect(getMessageStreamState(capturedQueryClient, scope).liveIds).toContain(event.message.id)
     expect(canonicalMessage(event.message.id)).toMatchObject({ attachments: [], embeds: [] })
@@ -1472,101 +1315,45 @@ describe("canonical message refresh ownership", () => {
 
 describe("useCommunityWs — does NOT auto-mark-read on WS message.create", () => {
   it("does NOT call markRead when a foreign-authored message lands in the focused channel", async () => {
-    await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
-    resetHookMemoization()
-    await mountHook({ viewerUserId: "u_me" })
+    await mountFocused({ channelId: "ch_focused" }, { viewerUserId: "u_me" })
+    seedChannelMessagesCache("ch_focused")
 
-    capturedQueryClient.setQueryData(communityKeys.channelMessages("ch_focused"), {
-      pages: [{ messages: [], hasMore: false }],
-      pageParams: [null],
-    })
-
-    const event: CommunityMessageCreate = { profiles: messageProfilesFixture([messageResourceFixture({ authorAvatarVersion: 0, channelId: "ch_focused", ...{
-        id: "m_1",
-        authorId: "u_someone_else",
-        authorName: "them",
-        content: "hi",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } })]),
-      type: "community:message.create",
-      channelId: "ch_focused",
-      message: messageResourceFixture({ authorAvatarVersion: 0, channelId: "ch_focused", ...{
-        id: "m_1",
-        authorId: "u_someone_else",
-        authorName: "them",
-        content: "hi",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(makeMessageCreateEvent("ch_focused", {
+      id: "m_1",
+      authorId: "u_someone_else",
+      authorName: "them",
+      content: "hi",
+      seq: 1,
+    }))
 
     expect(markReadMutate).not.toHaveBeenCalled()
   })
 
   it("does NOT call markRead when the message is authored by the viewer", async () => {
-    await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focused" })
-    resetHookMemoization()
-    await mountHook({ viewerUserId: "u_me" })
+    await mountFocused({ channelId: "ch_focused" }, { viewerUserId: "u_me" })
 
-    const event: CommunityMessageCreate = { profiles: messageProfilesFixture([messageResourceFixture({ authorAvatarVersion: 0, channelId: "ch_focused", ...{
-        id: "m_1",
-        authorId: "u_me",
-        authorName: "me",
-        content: "hi",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } })]),
-      type: "community:message.create",
-      channelId: "ch_focused",
-      message: messageResourceFixture({ authorAvatarVersion: 0, channelId: "ch_focused", ...{
-        id: "m_1",
-        authorId: "u_me",
-        authorName: "me",
-        content: "hi",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(makeMessageCreateEvent("ch_focused", {
+      id: "m_1",
+      authorId: "u_me",
+      authorName: "me",
+      content: "hi",
+      seq: 1,
+    }))
 
     expect(markReadMutate).not.toHaveBeenCalled()
   })
 
   it("does NOT call markRead for a DM message.create either", async () => {
-    await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
-    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
-    resetHookMemoization()
-    await mountHook({ viewerUserId: "u_me" })
+    await mountFocused({ dmConversationId: "dm_1" }, { viewerUserId: "u_me" })
 
-    const event: CommunityMessageCreate = { profiles: messageProfilesFixture([messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-        id: "dm_m_1",
-        authorId: "u_a",
-        authorName: "a",
-        content: "hi",
-        type: "chat",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } })]),
-      type: "community:message.create",
-      channelId: "dm_1",
-      message: messageResourceFixture({ authorAvatarVersion: 0, channelId: "dm_1", ...{
-        id: "dm_m_1",
-        authorId: "u_a",
-        authorName: "a",
-        content: "hi",
-        type: "chat",
-        seq: 1,
-        createdAt: "2026-07-03T00:00:00.000Z",
-      } }),
-    }
-    capturedOnMessage!(currentCommunityEventFixture(event))
+    emitEvent(makeMessageCreateEvent("dm_1", {
+      id: "dm_m_1",
+      authorId: "u_a",
+      authorName: "a",
+      content: "hi",
+      type: "chat",
+      seq: 1,
+    }))
 
     expect(markReadMutate).not.toHaveBeenCalled()
   })
@@ -1600,25 +1387,15 @@ describe("assigned question card realtime attention sync (Inbox closed)", () => 
     getCommunityApiFetchMock().mockClear()
 
     const embeds = await buildCardEmbeds([{ userId: "u_me", handle: "gus#1813" }])
-    const message = messageResourceFixture({
+    emitEvent(makeMessageCreateEvent("ch_muted", {
       id: "q_muted_1",
-      channelId: "ch_muted",
       authorId: "u_bot",
       authorName: "Evan",
-      authorAvatarVersion: 0,
       content: "Confirm deploy timing",
       type: "question",
       embeds,
       seq: 5,
-      createdAt: "2026-07-03T00:00:00.000Z",
-    })
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:message.create",
-      serverId: "s1",
-      channelId: "ch_muted",
-      profiles: messageProfilesFixture([message]),
-      message,
-    }))
+    }, { serverId: "s1" }))
 
     await vi.waitFor(() => {
       expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
@@ -1634,25 +1411,16 @@ describe("assigned question card realtime attention sync (Inbox closed)", () => 
       ["q_open_poll", []],
     ] as const) {
       const embeds = await buildCardEmbeds([...assignees])
-      const message = messageResourceFixture({
+      emitEvent(makeMessageCreateEvent("ch_muted", {
         id,
-        channelId: "ch_muted",
         authorId: "u_bot",
         authorName: "Evan",
-        authorAvatarVersion: 0,
         content: "Not mine",
         type: "question",
         embeds,
         seq: 6,
         createdAt: "2026-07-03T00:01:00.000Z",
-      })
-      capturedOnMessage!(currentCommunityEventFixture({
-        type: "community:message.create",
-        serverId: "s1",
-        channelId: "ch_muted",
-        profiles: messageProfilesFixture([message]),
-        message,
-      }))
+      }, { serverId: "s1" }))
     }
     for (let index = 0; index < 8; index += 1) await Promise.resolve()
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(0)
@@ -1663,23 +1431,15 @@ describe("assigned question card realtime attention sync (Inbox closed)", () => 
     getCommunityApiFetchMock().mockClear()
 
     const embeds = await buildCardEmbeds([{ userId: "u_me", handle: "gus#1813" }])
-    const message = messageResourceFixture({
+    emitEvent(makeMessageCreateEvent("dm_muted", {
       id: "q_dm_1",
-      channelId: "dm_muted",
       authorId: "u_bot",
       authorName: "Evan",
-      authorAvatarVersion: 0,
       content: "Confirm deploy timing",
       type: "question",
       embeds,
       seq: 3,
       createdAt: "2026-07-03T00:02:00.000Z",
-    })
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:message.create",
-      channelId: "dm_muted",
-      profiles: messageProfilesFixture([message]),
-      message,
     }))
 
     await vi.waitFor(() => {

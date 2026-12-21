@@ -1,7 +1,11 @@
-import { createHmac } from "node:crypto"
 import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import {
+  makeMockDbServices,
+  makeSignedSessionCookie,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
 
 const mockCheckRateLimit = vi.fn()
 const mockSubscribeResendNewsletter = vi.fn()
@@ -10,45 +14,25 @@ const mockMaintainAccounts = vi.fn()
 const mockGetSessionWithUserByToken = vi.fn()
 const mockRecordAnalyticsConsent = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
-
 vi.mock("../services/resend-contacts", () => ({
   subscribeResendNewsletter: (...args: unknown[]) => mockSubscribeResendNewsletter(...args),
 }))
-
 vi.mock("../services/billing/catalog", () => ({
   getPublicPricing: (...args: unknown[]) => mockGetPublicPricing(...args),
 }))
-
 vi.mock("../services/account-maintenance/maintain", () => ({
   maintainAccounts: (...args: unknown[]) => mockMaintainAccounts(...args),
 }))
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      billing: {
-        ...actual.queries.billing,
-        recordAnalyticsConsent: (...args: unknown[]) => mockRecordAnalyticsConsent(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
+    billing: { recordAnalyticsConsent: (...args: unknown[]) => mockRecordAnalyticsConsent(...args) },
+  }),
+)
 
 import { app } from "../app"
 import {
@@ -69,11 +53,7 @@ import {
 import { RELEASE_MANIFEST_KV_KEY as API_RELEASE_MANIFEST_KV_KEY } from "@alook/shared/release-manifest"
 
 const SECRET = "misc-routes-test-secret"
-
-function humanCookie(token = "tok_misc"): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
+const humanCookie = (token = "tok_misc") => makeSignedSessionCookie(SECRET, token)
 
 function makeFakeKv(): KVNamespace {
   const store = new Map<string, string>()

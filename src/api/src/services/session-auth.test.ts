@@ -1,24 +1,22 @@
 import { createHmac } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Database } from "@alook/shared/db"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockDeleteSessionById = vi.fn()
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries(
+    {
       session: {
-        ...actual.queries.session,
         getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
         deleteSessionById: (...args: unknown[]) => mockDeleteSessionById(...args),
       },
     },
-  }
-})
+    { preserveD1Retry: true },
+  ),
+)
 
 import {
   API_SESSION_ACCOUNT_HEADER,

@@ -5,6 +5,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize } from "@/test/message-scroll-fixture"
+import { activeObserversFor, installTrackingIntersectionObserver, intersect } from "@/test/intersection-observer-fixture"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
@@ -52,50 +53,9 @@ vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: () => null,
 }))
 
-type TrackedIntersectionObserver = {
-  callback: IntersectionObserverCallback
-  observed: Set<Element>
-  disconnected: boolean
-}
-
-let intersectionObservers: TrackedIntersectionObserver[] = []
-
-class TrackingIntersectionObserver {
-  private readonly record: TrackedIntersectionObserver
-
-  constructor(callback: IntersectionObserverCallback) {
-    this.record = { callback, observed: new Set(), disconnected: false }
-    intersectionObservers.push(this.record)
-  }
-
-  observe(element: Element) { this.record.observed.add(element) }
-  unobserve(element: Element) { this.record.observed.delete(element) }
-  takeRecords() { return [] }
-  disconnect() {
-    this.record.disconnected = true
-    this.record.observed.clear()
-  }
-}
-
-function activeObserversFor(element: Element) {
-  return intersectionObservers.filter((observer) => !observer.disconnected && observer.observed.has(element))
-}
-
-function intersect(element: Element, ratio = 1) {
-  const active = activeObserversFor(element)
-  expect(active.length).toBeGreaterThan(0)
-  for (const observer of active) {
-    observer.callback(
-      [{ target: element, isIntersecting: true, intersectionRatio: ratio, time: performance.now() } as IntersectionObserverEntry],
-      {} as IntersectionObserver,
-    )
-  }
-}
-
 beforeEach(() => {
   installMessageScrollFixture()
-  intersectionObservers = []
-  vi.stubGlobal("IntersectionObserver", TrackingIntersectionObserver)
+  installTrackingIntersectionObserver()
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
   apiFetchMock.mockReset()
   localStorage.clear()

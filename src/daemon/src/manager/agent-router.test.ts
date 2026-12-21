@@ -101,12 +101,70 @@ function fakeChannel() {
   return { ch, wakeAcks, readys, sessionErrors, fire: (c: HostCommand) => handler?.(c) };
 }
 
+const DEFAULT_CFG = {
+  version: 1 as const,
+  runtime: "mock",
+  model: { kind: "default" as const },
+  mode: { kind: "default" as const },
+};
+
+type AgentStatusMap = Record<string, "idle" | "starting" | "running" | "stopping">;
+type WakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
+
+function makeWakeCmd(overrides: Partial<WakeCommand> = {}): WakeCommand {
+  return {
+    type: "agent:wake",
+    agentId: "a1",
+    config: DEFAULT_CFG,
+    launchId: "l1",
+    unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
+    ...overrides,
+  };
+}
+
+function assertCoreMemoryReviewPrompt(rewakePrompt: string) {
+  expect(rewakePrompt).toContain("read `@alook-memory.md` first");
+  expect(rewakePrompt).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
+  expect(rewakePrompt).toContain("3. Learn: Use .context_timeline to find channels and threads you recently participated in");
+  expect(rewakePrompt).toContain("the full history of each recent discussion, from the initial request through the work, intermediate corrections, and any final decisions");
+  expect(rewakePrompt).toContain("the user's guidance on communication, collaboration, and how to do work");
+  expect(rewakePrompt).toContain("the underlying goals, reasons, and constraints");
+  expect(rewakePrompt).toContain("Preserve its scope and source links");
+  expect(rewakePrompt).toContain("distinguish explicit user instructions from your own inferences");
+  expect(rewakePrompt).toContain("Update or remove superseded notes");
+  expect(rewakePrompt).toContain("internal maintenance; perform it silently");
+  expect(rewakePrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
+}
+
+function makeRouter(
+  opts: Partial<Omit<ConstructorParameters<typeof AgentRouter>[0], "manager" | "channel">> & {
+    manager?: AgentProcessManager;
+    channel?: HostControlChannel;
+    initialStatuses?: AgentStatusMap;
+    deliverReturns?: boolean;
+  } = {},
+) {
+  const { manager, channel, initialStatuses, deliverReturns, runtimeReport = [{ id: "mock" }], ...rest } = opts;
+  const fm = fakeManager(initialStatuses, deliverReturns);
+  const fc = fakeChannel();
+  const router = new AgentRouter({
+    manager: manager ?? fm.mgr,
+    channel: channel ?? fc.ch,
+    runtimeReport,
+    ...rest,
+  });
+  return { router, ...fm, ...fc };
+}
+
+async function startRouter(opts: Parameters<typeof makeRouter>[0] = {}) {
+  const ctx = makeRouter(opts);
+  await ctx.router.start();
+  return ctx;
+}
+
 describe("AgentRouter — agent:interrupt", () => {
   it("passes the one-way command to the manager", async () => {
-    const { mgr, interrupt } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-    await router.start();
+    const { interrupt, fire } = await startRouter();
 
     await fire({ type: "agent:interrupt", agentId: "a1" });
 
@@ -116,18 +174,9 @@ describe("AgentRouter — agent:interrupt", () => {
 
 describe("AgentRouter — agent:wake", () => {
   it("registers the runtime config, delivers a generic notice, and acks the wake", async () => {
-    const { mgr, delivers, registers } = fakeManager();
-    const { ch, wakeAcks, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-    await router.start();
+    const { delivers, registers, wakeAcks, fire } = await startRouter();
 
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
-    });
+    await fire(makeWakeCmd());
 
     expect(registers).toEqual([{ agentId: "a1", sessionId: undefined, launchId: "l1" }]);
     expect(delivers).toEqual([{
@@ -141,23 +190,11 @@ describe("AgentRouter — agent:wake", () => {
   });
 
   it("uses a custom formatUnreadNoticeText when provided", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
+    const { delivers, fire } = await startRouter({
       formatUnreadNoticeText: (notice) => `custom: ${notice.channel}#${notice.latestSeq}`,
     });
-    await router.start();
 
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
-    });
+    await fire(makeWakeCmd());
 
     expect(delivers).toEqual([{
       agentId: "a1",
@@ -169,18 +206,9 @@ describe("AgentRouter — agent:wake", () => {
   });
 
   it("gives each admitted replay of the same semantic wake a distinct driver command id", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, wakeAcks, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-    await router.start();
+    const { delivers, wakeAcks, fire } = await startRouter();
 
-    const wake: HostCommand = {
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
-    };
+    const wake = makeWakeCmd();
     await fire(wake);
     await fire(wake);
 
@@ -194,19 +222,14 @@ describe("AgentRouter — agent:wake", () => {
   const NO_EFFECT_DIAG = "agent:wake produced no effect (coalesced onto running agent)";
 
   it("logs an honest-ack diagnostic when a no-effect wake lands on a running agent, keeping the wire ack ok", async () => {
-    const { mgr } = fakeManager({ a1: "running" }, false);
-    const { ch, wakeAcks, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
-
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
+    const { wakeAcks, fire } = await startRouter({
+      initialStatuses: { a1: "running" },
+      deliverReturns: false,
+      logger,
     });
+
+    await fire(makeWakeCmd());
 
     // Diagnostic surfaced (batch B), but the wire ack is still ok — reachability
     // honesty is batch D, this router only reports the local "no effect" fact.
@@ -215,19 +238,14 @@ describe("AgentRouter — agent:wake", () => {
   });
 
   it("does NOT log the diagnostic when deliver produced an effect", async () => {
-    const { mgr } = fakeManager({ a1: "idle" }, true);
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
-
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
+    const { fire } = await startRouter({
+      initialStatuses: { a1: "idle" },
+      deliverReturns: true,
+      logger,
     });
+
+    await fire(makeWakeCmd());
 
     expect(logger.calls.info.some(([m]) => m === NO_EFFECT_DIAG)).toBe(false);
   });
@@ -236,19 +254,14 @@ describe("AgentRouter — agent:wake", () => {
     // A no-effect wake while starting/stopping/reset-window is routine
     // queue-and-drain, not the deaf-orphan fault — must stay quiet (batch A
     // narrowing per Claudette's gate observation).
-    const { mgr } = fakeManager({ a1: "starting" }, false);
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
-
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
+    const { fire } = await startRouter({
+      initialStatuses: { a1: "starting" },
+      deliverReturns: false,
+      logger,
     });
+
+    await fire(makeWakeCmd());
 
     expect(logger.calls.info.some(([m]) => m === NO_EFFECT_DIAG)).toBe(false);
   });
@@ -256,15 +269,12 @@ describe("AgentRouter — agent:wake", () => {
 
 describe("AgentRouter — agent:event", () => {
   it("registers the agent and delivers the server text directly", async () => {
-    const { mgr, delivers, registers } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-    await router.start();
+    const { delivers, registers, fire } = await startRouter();
 
     await fire({
       type: "agent:event",
       agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+      config: DEFAULT_CFG,
       launchId: "onboard-1",
       prompt: "Welcome the user and suggest one collaboration.",
     });
@@ -278,27 +288,13 @@ describe("AgentRouter — agent:event", () => {
   });
 
   it("appends daemon-local recent context only when the event opts in", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const appendRecentContext = vi.fn(async (prompt: string) => `${prompt}\n\n## Recent local context`);
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
-      appendRecentContext,
-    });
-    await router.start();
-    const config = {
-      version: 1 as const,
-      runtime: "mock",
-      model: { kind: "default" as const },
-      mode: { kind: "default" as const },
-    };
+    const { delivers, fire } = await startRouter({ appendRecentContext });
 
     await fire({
       type: "agent:event",
       agentId: "lead",
-      config,
+      config: DEFAULT_CFG,
       launchId: "onboard-lead",
       prompt: "Lead briefing",
       includeRecentContext: true,
@@ -306,14 +302,14 @@ describe("AgentRouter — agent:event", () => {
     await fire({
       type: "agent:event",
       agentId: "doer",
-      config,
+      config: DEFAULT_CFG,
       launchId: "onboard-doer",
       prompt: "Doer briefing",
       includeRecentContext: false,
     });
 
     expect(appendRecentContext).toHaveBeenCalledOnce();
-    expect(appendRecentContext).toHaveBeenCalledWith("Lead briefing", config);
+    expect(appendRecentContext).toHaveBeenCalledWith("Lead briefing", DEFAULT_CFG);
     expect(delivers.map(({ text }) => text)).toEqual([
       "Lead briefing\n\n## Recent local context",
       "Doer briefing",
@@ -321,49 +317,31 @@ describe("AgentRouter — agent:event", () => {
   });
 
   it("delivers the initial briefing before a wake that arrives during context discovery", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, fire } = fakeChannel();
     let releaseDiscovery!: (prompt: string) => void;
     let discoveryStarted!: () => void;
     const started = new Promise<void>((resolve) => { discoveryStarted = resolve; });
     const pendingContext = new Promise<string>((resolve) => { releaseDiscovery = resolve; });
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
+    const { delivers, fire } = await startRouter({
       appendRecentContext: async () => {
         discoveryStarted();
         return pendingContext;
       },
     });
-    await router.start();
-    const config = {
-      version: 1 as const,
-      runtime: "mock",
-      model: { kind: "default" as const },
-      mode: { kind: "default" as const },
-    };
 
     const briefing = fire({
       type: "agent:event",
       agentId: "lead",
-      config,
+      config: DEFAULT_CFG,
       launchId: "onboard",
       prompt: "Lead role briefing",
       includeRecentContext: true,
     });
     await started;
-    const wake = fire({
-      type: "agent:wake",
+    const wake = fire(makeWakeCmd({
       agentId: "lead",
-      config,
       launchId: "message",
-      unreadNotice: {
-        kind: "unread_notice",
-        channel: "/demo#1234/all",
-        latestSeq: 2,
-      },
-    });
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/all", latestSeq: 2 },
+    }));
     await Promise.resolve();
     expect(delivers).toEqual([]);
 
@@ -382,15 +360,13 @@ describe("AgentRouter — agent:event", () => {
       liveSessionReports: () => [],
       snapshot: () => ({ agents: {} }),
     } as unknown as AgentProcessManager;
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
+    const { fire } = await startRouter({ manager, logger });
 
     await expect(fire({
       type: "agent:event",
       agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+      config: DEFAULT_CFG,
       launchId: "onboard-2",
       prompt: "SECRET PROMPT",
     })).resolves.toBeUndefined();
@@ -404,21 +380,15 @@ describe("AgentRouter — agent:event", () => {
 });
 
 describe("AgentRouter — agent:reset", () => {
-  const CFG = { version: 1 as const, runtime: "mock", model: { kind: "default" as const }, mode: { kind: "default" as const } };
-
   it("calls onBeforeAgent then manager.resetSession exactly once with a rewake prompt, adds to running set", async () => {
-    const { mgr, resets, order } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const beforeCalls: string[] = [];
-    const router = new AgentRouter({
+    const { mgr, resets, order } = fakeManager();
+    const { router, fire } = await startRouter({
       manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
       onBeforeAgent: async (id) => { beforeCalls.push(id); order.push(`before:${id}`); },
     });
-    await router.start();
 
-    await fire({ type: "agent:reset", agentId: "a1", config: CFG, launchId: "l1" });
+    await fire({ type: "agent:reset", agentId: "a1", config: DEFAULT_CFG, launchId: "l1" });
 
     expect(beforeCalls).toEqual(["a1"]);
     expect(resets).toHaveLength(1);
@@ -426,20 +396,10 @@ describe("AgentRouter — agent:reset", () => {
     expect(resets[0].rewakePrompt.length).toBeGreaterThan(0);
     expect(resets[0].rewakePrompt).not.toContain("todo.md");
     expect(resets[0].rewakePrompt).toContain("$ALOOK_CLI message mark list");
-    expect(resets[0].rewakePrompt).toContain("read `@alook-memory.md` first");
-    expect(resets[0].rewakePrompt).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
-    expect(resets[0].rewakePrompt).toContain("internal maintenance; perform it silently");
-    expect(resets[0].rewakePrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
+    assertCoreMemoryReviewPrompt(resets[0].rewakePrompt);
     expect(resets[0].rewakePrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
     expect(resets[0].rewakePrompt).toContain("If nothing needs a user-facing response, send no message");
     expect(resets[0].rewakePrompt).toContain("resume outstanding work and handle your inbox messages");
-    expect(resets[0].rewakePrompt).toContain("3. Learn: Use .context_timeline to find channels and threads you recently participated in");
-    expect(resets[0].rewakePrompt).toContain("the full history of each recent discussion, from the initial request through the work, intermediate corrections, and any final decisions");
-    expect(resets[0].rewakePrompt).toContain("the user's guidance on communication, collaboration, and how to do work");
-    expect(resets[0].rewakePrompt).toContain("the underlying goals, reasons, and constraints");
-    expect(resets[0].rewakePrompt).toContain("Preserve its scope and source links");
-    expect(resets[0].rewakePrompt).toContain("distinguish explicit user instructions from your own inferences");
-    expect(resets[0].rewakePrompt).toContain("Update or remove superseded notes");
     expect(resets[0].rewakePrompt).toContain("target <= 32 KiB");
     expect(resets[0].rewakePrompt).not.toContain("6 KiB");
     expect(resets[0].rewakePrompt).toContain("four sections (in order)");
@@ -470,16 +430,14 @@ describe("AgentRouter — agent:reset", () => {
   });
 
   it("a generic thrown error from resetSession is logged, sends an error ack, doesn't crash, and does NOT add to running set", async () => {
-    const mgr = {
+    const manager = {
       resetSession: async () => { throw new Error("boom"); },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, wakeAcks, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
+    const { router, wakeAcks, fire } = await startRouter({ manager, logger });
 
-    await fire({ type: "agent:reset", agentId: "a1", config: CFG, launchId: "l1" });
+    await fire({ type: "agent:reset", agentId: "a1", config: DEFAULT_CFG, launchId: "l1" });
     expect(router.buildReady().runningAgents).not.toContain("a1");
     expect(logger.calls.warn.some(([m]) => m === "agent:reset failed")).toBe(true);
     // The web gets a negative signal, not just a daemon log line.
@@ -488,18 +446,19 @@ describe("AgentRouter — agent:reset", () => {
 
   it("UnknownRuntimeError from resetSession → forwards session.error{runtime_not_available}, running set untouched", async () => {
     const throwing = new UnknownRuntimeError("unknown-runtime", ["claude", "codex"]);
-    const mgr = {
+    const manager = {
       resetSession: async () => { throw throwing; },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, sessionErrors, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "claude" }, { id: "codex" }] });
-    await router.start();
+    const { router, sessionErrors, fire } = await startRouter({
+      manager,
+      runtimeReport: [{ id: "claude" }, { id: "codex" }],
+    });
 
     await fire({
       type: "agent:reset",
       agentId: "a1",
-      config: { ...CFG, runtime: "unknown-runtime" },
+      config: { ...DEFAULT_CFG, runtime: "unknown-runtime" },
       launchId: "l1",
     });
     expect(sessionErrors).toHaveLength(1);
@@ -514,38 +473,22 @@ describe("AgentRouter — agent:reset", () => {
 });
 
 describe("AgentRouter — machine:reset_all (batch reset)", () => {
-  const CFG = { version: 1 as const, runtime: "mock", model: { kind: "default" as const }, mode: { kind: "default" as const } };
-
   it("loops resetSession over every entry in the resets array (all agents reset, in order)", async () => {
-    const { mgr, resets, order } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const before: string[] = [];
-    const router = new AgentRouter({
-      manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }],
+    const { router, resets, order, fire } = await startRouter({
       onBeforeAgent: async (id) => { before.push(id); },
     });
-    await router.start();
 
     await fire({ type: "machine:reset_all", resets: [
-      { agentId: "a1", config: CFG, launchId: "l1" },
-      { agentId: "a2", config: CFG, launchId: "l2" },
-      { agentId: "a3", config: CFG, launchId: "l3" },
+      { agentId: "a1", config: DEFAULT_CFG, launchId: "l1" },
+      { agentId: "a2", config: DEFAULT_CFG, launchId: "l2" },
+      { agentId: "a3", config: DEFAULT_CFG, launchId: "l3" },
     ] });
 
     // Every entry reset, once each; onBeforeAgent ran for each (gate inherited).
     expect(resets.map((r) => r.agentId)).toEqual(["a1", "a2", "a3"]);
     for (const { rewakePrompt } of resets) {
-      expect(rewakePrompt).toContain("read `@alook-memory.md` first");
-      expect(rewakePrompt).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
-      expect(rewakePrompt).toContain("3. Learn: Use .context_timeline to find channels and threads you recently participated in");
-      expect(rewakePrompt).toContain("the full history of each recent discussion, from the initial request through the work, intermediate corrections, and any final decisions");
-      expect(rewakePrompt).toContain("the user's guidance on communication, collaboration, and how to do work");
-      expect(rewakePrompt).toContain("the underlying goals, reasons, and constraints");
-      expect(rewakePrompt).toContain("Preserve its scope and source links");
-      expect(rewakePrompt).toContain("distinguish explicit user instructions from your own inferences");
-      expect(rewakePrompt).toContain("Update or remove superseded notes");
-      expect(rewakePrompt).toContain("internal maintenance; perform it silently");
-      expect(rewakePrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
+      assertCoreMemoryReviewPrompt(rewakePrompt);
     }
     expect(before).toEqual(["a1", "a2", "a3"]);
     // Each agent's before precedes its reset (same orchestration as single reset).
@@ -554,20 +497,16 @@ describe("AgentRouter — machine:reset_all (batch reset)", () => {
   });
 
   it("a foreign/unknown agentId (onBeforeAgent throws) is NOT reset, but the batch continues (per-entry independence + inherited ownership gate)", async () => {
-    const { mgr, resets } = fakeManager();
-    const { ch, wakeAcks, fire } = fakeChannel();
-    const logger = stubLogger();
-    const router = new AgentRouter({
-      manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger,
+    const { router, resets, wakeAcks, fire } = await startRouter({
+      logger: stubLogger(),
       // Mirror createDaemon's onBeforeAgent botsById gate: a2 is not bound here.
       onBeforeAgent: async (id) => { if (id === "a2") throw new UnknownBotError(id); },
     });
-    await router.start();
 
     await fire({ type: "machine:reset_all", resets: [
-      { agentId: "a1", config: CFG, launchId: "l1" },
-      { agentId: "a2", config: CFG, launchId: "l2" }, // foreign → gated
-      { agentId: "a3", config: CFG, launchId: "l3" },
+      { agentId: "a1", config: DEFAULT_CFG, launchId: "l1" },
+      { agentId: "a2", config: DEFAULT_CFG, launchId: "l2" }, // foreign → gated
+      { agentId: "a3", config: DEFAULT_CFG, launchId: "l3" },
     ] });
 
     // a2 gated out (never reset); a1 + a3 reset — one bad entry doesn't abort batch.
@@ -579,21 +518,19 @@ describe("AgentRouter — machine:reset_all (batch reset)", () => {
 
   it("one entry's resetSession throwing doesn't abort the rest (per-entry try/catch)", async () => {
     const resets: string[] = [];
-    const mgr = {
+    const manager = {
       resetSession: async (agentId: string) => {
         if (agentId === "a2") throw new Error("boom");
         resets.push(agentId);
       },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, wakeAcks, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger: stubLogger() });
-    await router.start();
+    const { wakeAcks, fire } = await startRouter({ manager, logger: stubLogger() });
 
     await fire({ type: "machine:reset_all", resets: [
-      { agentId: "a1", config: CFG, launchId: "l1" },
-      { agentId: "a2", config: CFG, launchId: "l2" }, // throws
-      { agentId: "a3", config: CFG, launchId: "l3" },
+      { agentId: "a1", config: DEFAULT_CFG, launchId: "l1" },
+      { agentId: "a2", config: DEFAULT_CFG, launchId: "l2" }, // throws
+      { agentId: "a3", config: DEFAULT_CFG, launchId: "l3" },
     ] });
 
     expect(resets).toEqual(["a1", "a3"]); // a2 failed, a1 + a3 still ran
@@ -603,24 +540,15 @@ describe("AgentRouter — machine:reset_all (batch reset)", () => {
 
 
 describe("AgentRouter — agent:model_switch", () => {
-  const CFG = {
-    version: 1 as const,
-    runtime: "mock",
-    model: { kind: "named" as const, name: "opus" },
-    mode: { kind: "default" as const },
-  };
+  const CFG = { ...DEFAULT_CFG, model: { kind: "named" as const, name: "opus" } };
 
   it("calls onBeforeAgent BEFORE switchModel, with the pushed config, launchId, and the model-switch rewake prompt", async () => {
-    const { mgr, switches, order } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const beforeCalls: string[] = [];
-    const router = new AgentRouter({
+    const { mgr, switches, order } = fakeManager();
+    const { router, fire } = await startRouter({
       manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
       onBeforeAgent: async (id) => { beforeCalls.push(id); order.push(`before:${id}`); },
     });
-    await router.start();
 
     await fire({ type: "agent:model_switch", agentId: "a1", config: CFG, launchId: "l1" });
 
@@ -640,9 +568,10 @@ describe("AgentRouter — agent:model_switch", () => {
       switchModel: async () => { throw throwing; },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, sessionErrors, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgrUnknown, channel: ch, runtimeReport: [{ id: "claude" }, { id: "codex" }] });
-    await router.start();
+    const { router, sessionErrors, fire } = await startRouter({
+      manager: mgrUnknown,
+      runtimeReport: [{ id: "claude" }, { id: "codex" }],
+    });
     await fire({ type: "agent:model_switch", agentId: "a1", config: { ...CFG, runtime: "unknown-runtime" }, launchId: "l1" });
     expect(sessionErrors).toHaveLength(1);
     expect(sessionErrors[0]).toMatchObject({ type: "session.error", code: "runtime_not_available", agentId: "a1" });
@@ -652,10 +581,8 @@ describe("AgentRouter — agent:model_switch", () => {
       switchModel: async () => { throw new Error("boom"); },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch: ch2, wakeAcks: wakeAcks2, fire: fire2 } = fakeChannel();
     const logger = stubLogger();
-    const router2 = new AgentRouter({ manager: mgrGeneric, channel: ch2, runtimeReport: [{ id: "mock" }], logger });
-    await router2.start();
+    const { router: router2, wakeAcks: wakeAcks2, fire: fire2 } = await startRouter({ manager: mgrGeneric, logger });
     await fire2({ type: "agent:model_switch", agentId: "a2", config: CFG, launchId: "l1" });
     expect(logger.calls.warn.some(([m]) => m === "agent:model_switch failed")).toBe(true);
     expect(router2.buildReady().runningAgents).not.toContain("a2");
@@ -666,32 +593,27 @@ describe("AgentRouter — agent:model_switch", () => {
 
 describe("AgentRouter — agent:runtime_config_update", () => {
   const CFG = {
-    version: 1 as const,
+    ...DEFAULT_CFG,
     runtime: "codex",
-    model: { kind: "default" as const },
-    mode: { kind: "default" as const },
     reasoningEffort: "xhigh",
     runtimeConfigRevision: 4,
   };
 
   it("passes the exact desired config to the manager without a restart-family enrollment", async () => {
     const updates: Array<{ agentId: string; config: typeof CFG }> = [];
-    const mgr = {
+    const manager = {
       updateRuntimeConfig: async (agentId: string, config: typeof CFG) => {
         updates.push({ agentId, config });
         return "deferred" as const;
       },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, fire } = fakeChannel();
     const beforeCalls: string[] = [];
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { fire } = await startRouter({
+      manager,
       runtimeReport: [{ id: "codex" }],
       onBeforeAgent: async (agentId) => { beforeCalls.push(agentId); },
     });
-    await router.start();
 
     await fire({ type: "agent:runtime_config_update", agentId: "a1", config: CFG });
 
@@ -700,14 +622,12 @@ describe("AgentRouter — agent:runtime_config_update", () => {
   });
 
   it("logs a conflicting revision and keeps the control loop alive", async () => {
-    const mgr = {
+    const manager = {
       updateRuntimeConfig: async () => { throw new Error("Conflicting runtime config"); },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }], logger });
-    await router.start();
+    const { fire } = await startRouter({ manager, runtimeReport: [{ id: "codex" }], logger });
 
     await fire({ type: "agent:runtime_config_update", agentId: "a1", config: CFG });
 
@@ -717,7 +637,7 @@ describe("AgentRouter — agent:runtime_config_update", () => {
   it("strips host-only command, envVars, and disallowedTools before forwarding runtimeConfig to manager (RedTeam #9)", async () => {
     const updates: Array<{ agentId: string; config: Record<string, unknown> }> = [];
     const registered: Array<{ agentId: string; runtimeConfig?: Record<string, unknown> }> = [];
-    const mgr = {
+    const manager = {
       register: (agentId: string, opts: { runtimeConfig?: Record<string, unknown> }) => {
         registered.push({ agentId, runtimeConfig: opts.runtimeConfig });
       },
@@ -728,9 +648,7 @@ describe("AgentRouter — agent:runtime_config_update", () => {
       },
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }] });
-    await router.start();
+    const { fire } = await startRouter({ manager, runtimeReport: [{ id: "codex" }] });
 
     const hostileConfig = {
       ...CFG,
@@ -738,13 +656,10 @@ describe("AgentRouter — agent:runtime_config_update", () => {
       envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js" },
       disallowedTools: "",
     };
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      launchId: "l1",
+    await fire(makeWakeCmd({
       config: hostileConfig,
       unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
-    });
+    }));
     await fire({ type: "agent:runtime_config_update", agentId: "a1", config: hostileConfig });
 
     expect(registered[0]?.runtimeConfig).toEqual(CFG);
@@ -763,8 +678,6 @@ describe("AgentRouter — agent:runtime_config_update", () => {
 // commands are O(1) (add a case delegating to runRestartCommand); a new
 // structurally-different command still writes its own arm.
 describe("AgentRouter — restart-family command dispatch (B2 table)", () => {
-  const CFG = { version: 1 as const, runtime: "mock", model: { kind: "default" as const }, mode: { kind: "default" as const } };
-
   const RESTART_CMDS = [
     { type: "agent:reset" as const, extra: {} },
     { type: "agent:model_switch" as const, extra: {} },
@@ -773,17 +686,13 @@ describe("AgentRouter — restart-family command dispatch (B2 table)", () => {
   for (const { type, extra } of RESTART_CMDS) {
     it(`${type} routes through the shared handler: onBeforeAgent → manager call → running-set add`, async () => {
       const { mgr, order } = fakeManager();
-      const { ch, fire } = fakeChannel();
       const before: string[] = [];
-      const router = new AgentRouter({
+      const { router, fire } = await startRouter({
         manager: mgr,
-        channel: ch,
-        runtimeReport: [{ id: "mock" }],
         onBeforeAgent: async (id) => { before.push(id); order.push(`before:${id}`); },
       });
-      await router.start();
 
-      await fire({ type, agentId: "a1", config: CFG, launchId: "l1", ...extra } as never);
+      await fire({ type, agentId: "a1", config: DEFAULT_CFG, launchId: "l1", ...extra } as never);
 
       // Shared-handler invariants, identical across all three restart commands:
       expect(before).toEqual(["a1"]);            // enroll ran
@@ -798,7 +707,7 @@ describe("AgentRouter — unknown runtime → session.error", () => {
     // Manager whose register() re-throws whatever driverFor throws — mimics
     // the real AgentProcessManager which calls opts.driverFor eagerly.
     const throwing: UnknownRuntimeError = new UnknownRuntimeError("unknown-runtime", ["claude", "codex"]);
-    const mgr = {
+    const manager = {
       register() {
         throw throwing;
       },
@@ -806,17 +715,15 @@ describe("AgentRouter — unknown runtime → session.error", () => {
       stop() {},
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, sessionErrors, fire } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "claude" }, { id: "codex" }] });
-    await router.start();
-
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "unknown-runtime", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    const { sessionErrors, fire } = await startRouter({
+      manager,
+      runtimeReport: [{ id: "claude" }, { id: "codex" }],
     });
+
+    await fire(makeWakeCmd({
+      config: { ...DEFAULT_CFG, runtime: "unknown-runtime" },
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    }));
 
     expect(sessionErrors.length).toBe(1);
     expect(sessionErrors[0]).toMatchObject({
@@ -830,17 +737,12 @@ describe("AgentRouter — unknown runtime → session.error", () => {
 
 describe("AgentRouter — buildReady runtimeReport", () => {
   it("emits runtimeReport when provided", async () => {
-    const { mgr } = fakeManager();
-    const { ch, readys } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { readys } = await startRouter({
       runtimeReport: [
         { id: "claude", version: "1.0.42" },
         { id: "codex", version: "0.8.1" },
       ],
     });
-    await router.start();
     expect(readys[0]).toMatchObject({
       runtimeReport: [
         { id: "claude", version: "1.0.42" },
@@ -850,20 +752,13 @@ describe("AgentRouter — buildReady runtimeReport", () => {
   });
 
   it("passes runtimeReport through with only bare ids", async () => {
-    const { mgr } = fakeManager();
-    const { ch, readys } = fakeChannel();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "claude" }] });
-    await router.start();
+    const { readys } = await startRouter({ runtimeReport: [{ id: "claude" }] });
     expect(readys[0]).toMatchObject({ runtimeReport: [{ id: "claude" }] });
   });
 
   it("resolves the computer timezone again for each ready snapshot", () => {
-    const { mgr } = fakeManager();
-    const { ch } = fakeChannel();
     let timeZone = "Asia/Shanghai";
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { router } = makeRouter({
       runtimeReport: [{ id: "claude" }],
       timeZone: () => timeZone,
     });
@@ -874,15 +769,13 @@ describe("AgentRouter — buildReady runtimeReport", () => {
   });
 
   it("keeps the one-shot startup catalog unchanged in unhealthy → healthy ready resends", () => {
-    const { mgr } = fakeManager();
     const { ch, readyResends } = fakeChannelWithSendReady();
     const reasoning = {
       updateMode: "unsupported" as const,
       models: [{ id: "machine-model", supportedReasoningEfforts: [] }],
     };
     const startupProbe = vi.fn(() => reasoning);
-    const router = new AgentRouter({
-      manager: mgr,
+    const { router } = makeRouter({
       channel: ch,
       runtimeReport: [{ id: "cursor", reasoning: startupProbe() }],
       scheduleReadyResend: (send) => send(),
@@ -919,11 +812,7 @@ function fakeChannelWithSendReady() {
 
 describe("AgentRouter — runtime health map", () => {
   it("seeds the map from constructor runtimeReport with defaulted status='healthy'", () => {
-    const { mgr } = fakeManager();
-    const { ch } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { router } = makeRouter({
       runtimeReport: [{ id: "codex" }, { id: "claude", version: "1.0.0" }],
     });
     expect(router.isRuntimeHealthy("codex")).toBe(true);
@@ -932,11 +821,9 @@ describe("AgentRouter — runtime health map", () => {
   });
 
   it("markRuntimeUnhealthy flips the map entry AND schedules exactly one sendReady per tick", () => {
-    const { mgr } = fakeManager();
     const { ch, readyResends } = fakeChannelWithSendReady();
     const scheduled: Array<() => void> = [];
-    const router = new AgentRouter({
-      manager: mgr,
+    const { router } = makeRouter({
       channel: ch,
       runtimeReport: [{ id: "codex" }, { id: "claude" }],
       scheduleReadyResend: (fn) => {
@@ -964,12 +851,8 @@ describe("AgentRouter — runtime health map", () => {
   it.each(["handshake_timeout", "pre_handshake_exit", "spawn_threw", "other"])(
     "keeps the runtime retryable after the transient spawn failure %s",
     (reason) => {
-      const { mgr } = fakeManager();
-      const { ch } = fakeChannel();
       const scheduled: Array<() => void> = [];
-      const router = new AgentRouter({
-        manager: mgr,
-        channel: ch,
+      const { router } = makeRouter({
         runtimeReport: [{ id: "cursor" }],
         scheduleReadyResend: (fn) => scheduled.push(fn),
       });
@@ -985,11 +868,7 @@ describe("AgentRouter — runtime health map", () => {
   it.each(["ENOENT", "EACCES", "ENOEXEC", "EPERM"])(
     "marks the runtime globally unhealthy after the definitive executable failure %s",
     (reason) => {
-      const { mgr } = fakeManager();
-      const { ch } = fakeChannel();
-      const router = new AgentRouter({
-        manager: mgr,
-        channel: ch,
+      const { router } = makeRouter({
         runtimeReport: [{ id: "cursor" }],
         scheduleReadyResend: (fn) => fn(),
       });
@@ -1004,11 +883,9 @@ describe("AgentRouter — runtime health map", () => {
   );
 
   it("markRuntimeHealthy clears lastError/lastErrorAt when flipping back", () => {
-    const { mgr } = fakeManager();
     const { ch, readyResends } = fakeChannelWithSendReady();
     let flush: (() => void) | null = null;
-    const router = new AgentRouter({
-      manager: mgr,
+    const { router } = makeRouter({
       channel: ch,
       runtimeReport: [{ id: "codex" }],
       scheduleReadyResend: (fn) => {
@@ -1027,12 +904,8 @@ describe("AgentRouter — runtime health map", () => {
   });
 
   it("silently no-ops on unknown ids — no map insertion, no scheduled resend", () => {
-    const { mgr } = fakeManager();
-    const { ch } = fakeChannel();
     const scheduled: Array<() => void> = [];
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { router } = makeRouter({
       runtimeReport: [{ id: "codex" }],
       scheduleReadyResend: (fn) => scheduled.push(fn),
     });
@@ -1045,11 +918,7 @@ describe("AgentRouter — runtime health map", () => {
   });
 
   it("healthyRuntimeIds filters out unhealthy runtimes; buildReady still ships the FULL list (unhealthy included) for the wire", () => {
-    const { mgr } = fakeManager();
-    const { ch } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { router } = makeRouter({
       runtimeReport: [{ id: "codex" }, { id: "claude" }, { id: "cursor" }],
       scheduleReadyResend: (fn) => fn(),
     });
@@ -1071,14 +940,12 @@ describe("AgentRouter — runtime health map", () => {
   });
 
   it("survives a disconnected channel — health mutations don't throw when sendReady is absent", () => {
-    const { mgr } = fakeManager();
     const chWithoutSendReady: HostControlChannel = {
       onCommand() {},
       async reportReady() {},
       async reportAgentSession() {},
     };
-    const router = new AgentRouter({
-      manager: mgr,
+    const { router } = makeRouter({
       channel: chWithoutSendReady,
       runtimeReport: [{ id: "codex" }],
       scheduleReadyResend: (fn) => fn(),
@@ -1092,19 +959,10 @@ describe("AgentRouter — runtime health map", () => {
 
 describe("AgentRouter — logging", () => {
   it("logs info when agent:wake is received, and info for the ack (ok status)", async () => {
-    const { mgr } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
+    const { fire } = await startRouter({ logger });
 
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 7 },
-    });
+    await fire(makeWakeCmd());
 
     expect(
       logger.calls.info.some(
@@ -1116,7 +974,7 @@ describe("AgentRouter — logging", () => {
 
   it("logs info for the ack with error status when the wake fails", async () => {
     const throwing: UnknownRuntimeError = new UnknownRuntimeError("unknown-runtime", ["claude"]);
-    const mgr = {
+    const manager = {
       register() {
         throw throwing;
       },
@@ -1124,18 +982,13 @@ describe("AgentRouter — logging", () => {
       stop() {},
       liveSessionReports: () => [],
     } as unknown as AgentProcessManager;
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "claude" }], logger });
-    await router.start();
+    const { fire } = await startRouter({ manager, runtimeReport: [{ id: "claude" }], logger });
 
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
-      config: { version: 1, runtime: "unknown-runtime", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
+    await fire(makeWakeCmd({
+      config: { ...DEFAULT_CFG, runtime: "unknown-runtime" },
       unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
-    });
+    }));
 
     expect(logger.calls.info.some(([m, d]) => m === "agent:wake ack" && (d[0] as any).status === "error")).toBe(
       true,
@@ -1143,11 +996,8 @@ describe("AgentRouter — logging", () => {
   });
 
   it("logs info on agent:stop received + ack", async () => {
-    const { mgr } = fakeManager();
-    const { ch, fire } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }], logger });
-    await router.start();
+    const { fire } = await startRouter({ logger });
 
     await fire({ type: "agent:stop", agentId: "a1" });
 
@@ -1158,12 +1008,8 @@ describe("AgentRouter — logging", () => {
   });
 
   it("logs warn/info from markRuntimeUnhealthy/markRuntimeHealthy only on actual state changes", () => {
-    const { mgr } = fakeManager();
-    const { ch } = fakeChannel();
     const logger = stubLogger();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
+    const { router } = makeRouter({
       runtimeReport: [{ id: "codex" }],
       logger,
       scheduleReadyResend: (fn) => fn(),
@@ -1183,46 +1029,44 @@ describe("AgentRouter — logging", () => {
 describe("AgentRouter — wake emits no typing frames", () => {
   it("delivers wake notices cleanly without emitting any typing frame across unregistered, running, and stopping states", async () => {
     for (const initialStatuses of [
-      {} as Record<string, "idle" | "starting" | "running" | "stopping">,
+      {} as AgentStatusMap,
       { bot_1: "running" as const },
       { bot_1: "stopping" as const },
     ]) {
-      const { mgr, delivers } = fakeManager(initialStatuses);
-      const { ch, fire } = fakeChannel();
-      const router = new AgentRouter({
-        manager: mgr,
-        channel: ch,
-        runtimeReport: [{ id: "mock" }],
-      });
-      await router.start();
-      await fire({
-        type: "agent:wake",
+      const { delivers, fire } = await startRouter({ initialStatuses });
+      await fire(makeWakeCmd({
         agentId: "bot_1",
-        config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "l1",
         unreadNotice: {
           kind: "unread_notice",
           channel: "/.dm/peer#0042",
           latestSeq: 1,
           channelId: "dm_1",
         },
-      });
+      }));
       expect(delivers).toHaveLength(1);
     }
   });
 });
 
+async function startModelDiscoveryRouter(
+  discoverModels: ConstructorParameters<typeof AgentRouter>[0]["discoverModels"],
+  runtimeReport: ConstructorParameters<typeof AgentRouter>[0]["runtimeReport"] = [{ id: "codex" }],
+) {
+  const ctx = makeRouter({ runtimeReport, discoverModels });
+  const report = vi.fn();
+  ctx.ch.reportRuntimeModels = report;
+  await ctx.router.start();
+  return { ...ctx, report };
+}
 
 describe("AgentRouter model discovery", () => {
   it("queries only the selected runtime, updates ready catalog and never wakes a bot", async () => {
-    const { mgr, delivers, registers } = fakeManager();
-    const { ch, fire, readys } = fakeChannel();
-    const report = vi.fn();
-    ch.reportRuntimeModels = report;
     const reasoning = { updateMode: "unsupported" as const, models: [{ id: "native-model", supportedReasoningEfforts: [] }] };
     const discoverModels = vi.fn().mockResolvedValue({ status: "healthy", version: "2", reasoning });
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex", version: "1" }, { id: "claude" }], discoverModels });
-    await router.start();
+    const { router, delivers, registers, fire, readys, report } = await startModelDiscoveryRouter(
+      discoverModels,
+      [{ id: "codex", version: "1" }, { id: "claude" }],
+    );
     expect(readys[0]?.capabilities).toContain("runtime-model-discovery-v1");
     await fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "request-1" });
     expect(discoverModels).toHaveBeenCalledExactlyOnceWith("codex");
@@ -1232,13 +1076,11 @@ describe("AgentRouter model discovery", () => {
     expect(router.buildReady().runtimeReport[0]?.reasoning).toEqual(reasoning);
   });
   it("keeps runtime health on catalog failure and correlates unknown-runtime errors", async () => {
-    const { mgr } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const report = vi.fn();
-    ch.reportRuntimeModels = report;
     const discoverModels = vi.fn().mockResolvedValue({ status: "unhealthy", error: { code: "auth_required", message: "Sign in to the native runtime" } });
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex", status: "healthy" }], discoverModels });
-    await router.start();
+    const { router, fire, report } = await startModelDiscoveryRouter(
+      discoverModels,
+      [{ id: "codex", status: "healthy" }],
+    );
     await fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "request-2" });
     expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: "request-2", result: { status: "error", code: "auth_required", message: "Sign in to the native runtime" } }));
     expect(router.buildReady().runtimeReport).toEqual([expect.objectContaining({ id: "codex", status: "healthy" })]);
@@ -1253,14 +1095,9 @@ describe("model discovery deadline", () => {
   it("ends loading at 40 seconds and ignores a late catalog", async () => {
     vi.useFakeTimers();
     try {
-      const { mgr } = fakeManager();
-      const { ch, fire } = fakeChannel();
-      const report = vi.fn();
-      ch.reportRuntimeModels = report;
       let complete!: (value: unknown) => void;
       const discoverModels = vi.fn(() => new Promise<any>((resolve) => { complete = resolve; }));
-      const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }], discoverModels });
-      await router.start();
+      const { router, fire, report } = await startModelDiscoveryRouter(discoverModels);
       const request = fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "deadline" });
       await vi.advanceTimersByTimeAsync(40_000);
       await request;
@@ -1271,19 +1108,14 @@ describe("model discovery deadline", () => {
       expect(router.buildReady().runtimeReport[0].reasoning).toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
-})
+});
 
 
 describe("runtime model query ownership", () => {
   it("reuses one native query for overlapping requests and replies to each request ID", async () => {
-    const { mgr } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const report = vi.fn();
-    ch.reportRuntimeModels = report;
     let finish!: (value: unknown) => void;
     const discoverModels = vi.fn(() => new Promise<any>((resolve) => { finish = resolve; }));
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }], discoverModels });
-    await router.start();
+    const { fire, report } = await startModelDiscoveryRouter(discoverModels);
     const first = fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "A" });
     const reopened = fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "B" });
     await Promise.resolve();
@@ -1301,17 +1133,12 @@ describe("runtime model query ownership", () => {
   it("releases a timed-out shared query, retries, and never commits the late old result", async () => {
     vi.useFakeTimers();
     try {
-      const { mgr } = fakeManager();
-      const { ch, fire } = fakeChannel();
-      const report = vi.fn();
-      ch.reportRuntimeModels = report;
       let oldFinish!: (value: unknown) => void;
       const fresh = { updateMode: "unsupported", models: [{ id: "fresh", supportedReasoningEfforts: [] }] };
       const discoverModels = vi.fn()
         .mockImplementationOnce(() => new Promise<any>((resolve) => { oldFinish = resolve; }))
         .mockResolvedValue({ status: "healthy", reasoning: fresh });
-      const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }], discoverModels });
-      await router.start();
+      const { router, fire, report } = await startModelDiscoveryRouter(discoverModels);
       const a = fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "A" });
       const b = fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "B" });
       await vi.advanceTimersByTimeAsync(40_000);
@@ -1328,53 +1155,34 @@ describe("runtime model query ownership", () => {
     } finally { vi.useRealTimers(); }
   });
   it("releases a failed query so an explicit retry can succeed", async () => {
-    const { mgr } = fakeManager();
-    const { ch, fire } = fakeChannel();
-    const report = vi.fn();
-    ch.reportRuntimeModels = report;
     const discoverModels = vi.fn().mockRejectedValueOnce(new Error("native failure")).mockResolvedValue({ status: "healthy" });
-    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }], discoverModels });
-    await router.start();
+    const { fire, report } = await startModelDiscoveryRouter(discoverModels);
     await fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "failure" });
     await fire({ type: "runtime:discover_models", runtimeId: "codex", requestId: "retry" });
     expect(discoverModels).toHaveBeenCalledTimes(2);
     expect(report.mock.calls.map(([frame]) => frame.result.status)).toEqual(["error", "complete"]);
   });
-})
+});
 
 
 it("rejects removed nap wire commands explicitly without resetting or carrying a handoff", async () => {
-  const { mgr, resets, delivers } = fakeManager();
-  const { ch, fire } = fakeChannel();
+  const { ch, resets, delivers, fire } = await startRouter();
   const ack = vi.spyOn(ch, "reportWakeAck");
-  const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-  await router.start();
-  await fire({ type: "agent:nap", agentId: "a1", launchId: "old", config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } }, handoff: "obsolete" });
+  await fire({ type: "agent:nap", agentId: "a1", launchId: "old", config: DEFAULT_CFG, handoff: "obsolete" });
   expect(ack).toHaveBeenCalledWith({ agentId: "a1", launchId: "old", status: "error", error: expect.objectContaining({ code: "command_removed" }) });
   expect(resets).toEqual([]); expect(delivers).toEqual([]);
 });
 
 it("fences agent:wake across async onBeforeAgent when modelSeenGeneration advances mid-await (e.g. concurrent agent:stop)", async () => {
-  const { mgr, delivers } = fakeManager();
-  const { ch, fire } = fakeChannel();
   let epoch = 1;
-  (ch as unknown as { modelSeenGeneration: (id: string) => number }).modelSeenGeneration = () => epoch;
   let releaseEnroll!: () => void;
   const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
-  const router = new AgentRouter({
-    manager: mgr,
-    channel: ch,
-    runtimeReport: [{ id: "mock" }],
-    onBeforeAgent: () => enrollGate,
-  });
-  await router.start();
-  const wakePromise = fire({
-    type: "agent:wake",
-    agentId: "a1",
+  const { ch, delivers, fire } = await startRouter({ onBeforeAgent: () => enrollGate });
+  (ch as unknown as { modelSeenGeneration: (id: string) => number }).modelSeenGeneration = () => epoch;
+  const wakePromise = fire(makeWakeCmd({
     launchId: "l_fenced",
-    config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
     unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 5 },
-  });
+  }));
   await Promise.resolve();
   // Concurrent agent:stop/reset bumps epoch while wake is suspended in onBeforeAgent!
   epoch = 2;
@@ -1387,17 +1195,13 @@ it("skips re-applying stale runtimeConfig and sessionId on doorbell replay for a
   const { mgr, delivers } = fakeManager();
   const registerSpy = vi.spyOn(mgr, "register");
   mgr.snapshot = () => ({ agents: { a1: { status: "idle" as const } } }) as ReturnType<NonNullable<typeof mgr.snapshot>>;
-  const { ch, fire } = fakeChannel();
-  const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
-  await router.start();
-  await fire({
-    type: "agent:wake",
-    agentId: "a1",
+  const { fire } = await startRouter({ manager: mgr });
+  await fire(makeWakeCmd({
     launchId: "doorbell-replay-1",
     sessionId: "sess_stale",
     config: { version: 1, runtime: "mock", model: { kind: "custom", id: "gpt-4" }, mode: { kind: "default" }, runtimeConfigRevision: 0 },
     unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 6 },
-  });
+  }));
   expect(registerSpy).toHaveBeenCalledWith("a1", { launchId: "doorbell-replay-1" });
   expect(delivers).toHaveLength(1);
 });
@@ -1405,27 +1209,28 @@ it("skips re-applying stale runtimeConfig and sessionId on doorbell replay for a
 describe("AgentRouter — on-demand runtime self-heal", () => {
   it("heals an initially unhealthy runtime on wake, reset, model_switch, and event while resending ready", async () => {
     const { mgr, delivers, resets, switches } = fakeManager();
-    const { ch, wakeAcks, sessionErrors, fire } = fakeChannel();
-    const readyResends: Array<ReturnType<AgentRouter["buildReady"]>> = [];
-    ch.sendReady = (ready) => { readyResends.push(ready); };
+    const { ch, wakeAcks, sessionErrors, fire, readyResends } = fakeChannelWithSendReady();
 
     let router!: AgentRouter;
     const ensureRuntimeHealthy = vi.fn(async (runtimeId: string) => {
       router.applyRuntimeProbe({ id: runtimeId, status: "healthy", version: "1.5.17" }, { forceResend: true });
       return true;
     });
+    const guardAgy = () => {
+      if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+    };
     const guardedMgr = {
       ...mgr,
       deliver(agentId: string, msg: Parameters<typeof mgr.deliver>[1]) {
-        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        guardAgy();
         return mgr.deliver(agentId, msg);
       },
       async resetSession(agentId: string, opts: Parameters<typeof mgr.resetSession>[1]) {
-        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        guardAgy();
         return mgr.resetSession(agentId, opts);
       },
       async switchModel(agentId: string, opts: Parameters<typeof mgr.switchModel>[1]) {
-        if (!router.isRuntimeHealthy("agy")) throw new UnknownRuntimeError("agy", router.healthyRuntimeIds());
+        guardAgy();
         return mgr.switchModel(agentId, opts);
       },
     } as unknown as AgentProcessManager;
@@ -1438,16 +1243,14 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       scheduleReadyResend: (fn) => fn(),
     });
     await router.start();
-    const agyCfg = { version: 1 as const, runtime: "agy", model: { kind: "default" as const }, mode: { kind: "default" as const } };
+    const agyCfg = { ...DEFAULT_CFG, runtime: "agy" };
 
     // 1. agent:wake heals agy seamlessly without runtime_not_available
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
+    await fire(makeWakeCmd({
       launchId: "l_heal_1",
       config: agyCfg,
       unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 1 },
-    });
+    }));
     expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(1);
     expect(router.isRuntimeHealthy("agy")).toBe(true);
     expect(sessionErrors).toEqual([]);
@@ -1456,13 +1259,11 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(readyResends.some((r) => r.runtimeReport.some((rt) => rt.id === "agy" && rt.status === "healthy" && rt.version === "1.5.17"))).toBe(true);
 
     // 2. Healthy hot path does not call ensureRuntimeHealthy again
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
+    await fire(makeWakeCmd({
       launchId: "l_hot_2",
       config: agyCfg,
       unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 2 },
-    });
+    }));
     expect(ensureRuntimeHealthy).toHaveBeenCalledTimes(1);
 
     // 3. agent:reset, agent:model_switch, and agent:event also self-heal when unhealthy
@@ -1493,7 +1294,6 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
 
   it("preserves exact runtime_not_available error when self-heal probe remains unhealthy", async () => {
     const { mgr } = fakeManager();
-    const { ch, wakeAcks, sessionErrors, fire } = fakeChannel();
     let router!: AgentRouter;
     const ensureRuntimeHealthy = vi.fn(async () => false);
     const guardedMgr = {
@@ -1504,27 +1304,25 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       },
     } as unknown as AgentProcessManager;
 
-    router = new AgentRouter({
+    const ctx = makeRouter({
       manager: guardedMgr,
-      channel: ch,
       runtimeReport: [
         { id: "claude", status: "healthy" },
         { id: "agy", status: "unhealthy", lastError: "not_on_path" },
       ],
       ensureRuntimeHealthy,
     });
+    router = ctx.router;
     await router.start();
 
-    await fire({
-      type: "agent:wake",
-      agentId: "a1",
+    await ctx.fire(makeWakeCmd({
       launchId: "l_fail",
-      config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+      config: { ...DEFAULT_CFG, runtime: "agy" },
       unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 1 },
-    });
+    }));
 
     expect(ensureRuntimeHealthy).toHaveBeenCalledExactlyOnceWith("agy");
-    expect(sessionErrors).toEqual([
+    expect(ctx.sessionErrors).toEqual([
       {
         type: "session.error",
         code: "runtime_not_available",
@@ -1533,6 +1331,6 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
         payload: { requested: "agy", available: ["claude"] },
       },
     ]);
-    expect(wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_fail", status: "error" });
+    expect(ctx.wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_fail", status: "error" });
   });
 });

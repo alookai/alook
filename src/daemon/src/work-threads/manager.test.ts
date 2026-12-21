@@ -1,17 +1,11 @@
-import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  AgentEvent,
-  AgentInteractiveInputResponse,
-  AgentInteractiveInputResponseResult,
   BuiltinBackendId,
   BuiltinBackendSpecs,
-  DeliveryReceipt,
-  InterruptResult,
   OpenSessionInput,
 } from "@alook/agent-driver";
 import {
@@ -29,98 +23,15 @@ import {
   ALOOK_WORK_THREAD_GUIDE_FILENAME,
 } from "../drivers/workspace-guides.js";
 import { checkWorkCwd, resolveScratchDir } from "./cwd-check.js";
-import { WorkThreadManager, type WorkSession } from "./manager.js";
+import { WorkThreadManager } from "./manager.js";
 import { formatWorkPrompt } from "./session-helpers.js";
+import { createTempDirFactory, FakeWorkSession as FakeSession, MockSocket } from "./test-helpers.js";
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-class FakeSession {
-  readonly startedMessages: Array<{ id: string; text: string }> = [];
-  readonly sentMessages: Array<{ id: string; text: string; delivery?: string }> = [];
-  readonly inputResponses: AgentInteractiveInputResponse[] = [];
-  readonly settingsUpdates: Array<{ reasoningEffort?: string | null }> = [];
-  readonly stops: string[] = [];
-  interruptResult: InterruptResult = { status: "accepted", requestId: "r", turnId: "t" };
-  sendImpl?: (msg: { id: string; text: string; delivery?: string }) => Promise<DeliveryReceipt>;
-  private readonly queue: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-  private waiter: (() => void) | null = null;
-  private closed = false;
-
-  emit(event: Record<string, unknown>): void {
-    this.queue.push(event as unknown as AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>);
-    this.waiter?.();
-    this.waiter = null;
-  }
-
-  closeStream(): void {
-    this.closed = true;
-    this.waiter?.();
-    this.waiter = null;
-  }
-
-  asWorkSession(backend: BuiltinBackendId): WorkSession {
-    return {
-      backend,
-      events: {
-        [Symbol.asyncIterator]: () => ({
-          next: async () => {
-            while (this.queue.length === 0 && !this.closed) {
-              await new Promise<void>((r) => { this.waiter = r; });
-            }
-            if (this.queue.length > 0) return { value: this.queue.shift()!, done: false };
-            return { value: undefined as never, done: true };
-          },
-        }),
-      },
-      start: async (msg): Promise<DeliveryReceipt> => {
-        this.startedMessages.push({ id: msg.id, text: msg.text });
-        return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: msg.id };
-      },
-      send: async (msg): Promise<DeliveryReceipt> => {
-        this.sentMessages.push({ id: msg.id, text: msg.text, ...(msg.delivery ? { delivery: msg.delivery } : {}) });
-        if (this.sendImpl) return this.sendImpl(msg);
-        return {
-          status: "accepted",
-          delivery: msg.delivery === "auto" || msg.delivery === "steer_only" ? "steer" : "prompt",
-          commandId: msg.id,
-          turnId: msg.id,
-        };
-      },
-      interrupt: async () => this.interruptResult,
-      respondToInput: async (input: AgentInteractiveInputResponse): Promise<AgentInteractiveInputResponseResult> => {
-        this.inputResponses.push(input);
-        return { status: "accepted" };
-      },
-      stop: async (input) => {
-        this.stops.push(input.reason);
-        this.closeStream();
-        return { outcome: "stopped", requested: true, cleanup: { ok: true } };
-      },
-      updateSettings: async (input) => {
-        this.settingsUpdates.push(input);
-        return { status: "applied" };
-      },
-      snapshot: () => ({ state: "working" } as never),
-    } as unknown as WorkSession;
-  }
-}
-
-class MockSocket extends EventEmitter {
-  readonly sent: Array<Record<string, unknown>> = [];
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
-  close(): void { this.emit("close"); }
-  emitOpen(): void { this.emit("open"); }
-  emitServerMessage(frame: Record<string, unknown>): void { this.emit("message", JSON.stringify(frame)); }
-}
+const cleanups: Array<() => void> = [];
+const makeTempDir = createTempDirFactory((fn) => cleanups.push(fn), "alook-wt-");
 
 afterEach(() => {
-  while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  while (cleanups.length > 0) cleanups.pop()!();
 });
 
 describe("WorkThreadManager & cwd-check & createDaemon integration", () => {

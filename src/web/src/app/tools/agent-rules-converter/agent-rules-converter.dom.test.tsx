@@ -1,27 +1,15 @@
-import type { ComponentProps } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  expectEmbedModeHiddenChrome,
+  expectSingleRowTablists,
+  expectToolJsonLd,
+  resetToolDomTestState,
+} from "@/test/tool-dom-test-helpers"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { AGENT_RULES_FAQS } from "@/lib/tools/agent-rules-guide"
 import AgentRulesConverterPage, { metadata } from "./page"
 
-vi.mock("@/components/home/public-site-header", () => ({
-  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
-    <header data-testid="mock-public-header" data-path={currentPath} />
-  ),
-}))
-vi.mock("@/components/home/landing-footer", () => ({
-  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
-}))
-vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
-    <a href={typeof href === "string" ? href : String(href)} {...props}>{children}</a>
-  ),
-}))
-
-afterEach(() => {
-  window.history.replaceState({}, "", "/")
-  vi.restoreAllMocks()
-})
+afterEach(resetToolDomTestState)
 
 describe("AgentRulesConverterPage", () => {
   it("exports exact GSEO TDH metadata (54-char title, 156-char description) and canonical self-URL", () => {
@@ -49,10 +37,7 @@ describe("AgentRulesConverterPage", () => {
     expect(fullText).not.toMatch(/Tier\s*[012]|Paul Graham|decision cards|approval cards|Alook Pages|#1\s+Best|~/i)
 
     // Single-row non-wrapping tablists
-    for (const tablist of screen.getAllByRole("tablist")) {
-      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-      expect(tablist).not.toHaveClass("flex-wrap")
-    }
+    expectSingleRowTablists()
 
     // Default view: @AGENTS.md Kit bundle controls visible, Cursor .mdc controls hidden
     expect(screen.getByTestId("rules-detected-format")).toHaveTextContent("Detected: .cursorrules")
@@ -119,12 +104,7 @@ describe("AgentRulesConverterPage", () => {
     const mdcCode = Array.from(container.querySelectorAll("code")).find((n) => n.textContent === ".cursor/rules/*.mdc")
     expect(mdcCode?.closest("div")).toHaveClass("wrap-anywhere", "[&_code]:wrap-anywhere")
 
-    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
-      "@graph": Array<Record<string, unknown>>
-    }
-    expect(parsed["@graph"].map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
-    const faqEntities = (parsed["@graph"][2] as { mainEntity: Array<{ name: string }> }).mainEntity
-    expect(faqEntities.map((q) => q.name)).toEqual(AGENT_RULES_FAQS.map((f) => f.question))
+    expectToolJsonLd(container, { faqQuestions: AGENT_RULES_FAQS })
   })
 
   it("opens directly in Lint & Auto-Fix mode when ?mode=lint is set while keeping canonical self-URL", async () => {
@@ -140,12 +120,9 @@ describe("AgentRulesConverterPage", () => {
   it("hides site chrome and guide in ?embed=1 mode while showing attribution link", () => {
     window.history.replaceState({}, "", "/tools/agent-rules-converter?embed=1")
     const { container } = render(<AgentRulesConverterPage />)
-    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
-    expect(screen.queryByTestId("mock-public-header")).toBeNull()
-    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
-    expect(screen.getByRole("link", { name: /Powered by Alook Agent Rules Converter/i })).toHaveAttribute(
-      "href",
-      "https://alook.ai/tools/agent-rules-converter",
-    )
+    expectEmbedModeHiddenChrome(container, {
+      attributionName: /Powered by Alook Agent Rules Converter/i,
+      attributionHref: "https://alook.ai/tools/agent-rules-converter",
+    })
   })
 })

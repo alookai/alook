@@ -1,6 +1,6 @@
 import { createElement, startTransition, StrictMode, Suspense, useLayoutEffect, useRef, useState } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { act, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
+import { act, installMatchMediaMock, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { UserBar, UserBarSkeleton } from "./user-bar"
 import styles from "./user-bar.module.css"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
@@ -523,17 +523,7 @@ describe("UserBar Inbox switching", () => {
   })
 
   it("shows the Inbox hover tooltip only while Inbox is closed", async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes("hover: hover"),
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
+    const restoreMatchMedia = installMatchMediaMock((query) => query.includes("hover: hover"))
     try {
       const user = setupUser()
       const inbox = createElement("span", null, "Inbox content")
@@ -557,7 +547,7 @@ describe("UserBar Inbox switching", () => {
         expect(screen.queryByText("Inbox")).toBeNull()
       })
     } finally {
-      window.matchMedia = originalMatchMedia
+      restoreMatchMedia()
     }
   })
 

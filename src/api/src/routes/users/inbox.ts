@@ -6,7 +6,6 @@ import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../mid
 import {
   hydrateAttentionResources,
   readCommunityResourceBundle,
-  type ApiPrefetchedBundleMessage,
 } from "../../services/attention-resources"
 import { applyBotAckCursors, mergeAckCursorResults } from "../../services/bot-inbox-ack"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -15,7 +14,12 @@ import { parseBoundedInt } from "../../services/member-dto"
 import { getAccountReadState, parseSinceRevision } from "../../services/read-state"
 import { emitWorkThreadAckReceipt } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
-import { makeDispatchDeps, makeFanoutDeps, requireBotOrWorkThreadActor } from "../route-helpers"
+import {
+  buildPrefetchedBundleMessages,
+  makeDispatchDeps,
+  makeFanoutDeps,
+  requireBotOrWorkThreadActor,
+} from "../route-helpers"
 
 const MAX_PULL = 200
 const log = createLogger({ service: "api-community-inbox" })
@@ -47,15 +51,6 @@ function groupAttachmentRefsByMessageId(
     map.set(row.messageId, list)
   }
   return map
-}
-
-function parseMarkEmbeds(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw ?? undefined
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return undefined
-  }
 }
 
 export const usersInboxRoutes = new Hono<AppEnv>()
@@ -258,39 +253,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const includeContext = c.req.raw.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER) === "1"
     const canPrefetchChannels =
       isRealDb && channels.length > 0 && channels.every((ch) => "type" in ch && "createdAt" in ch)
-    const canPrefetchMessages =
-      isRealDb
-      && rows.length > 0
-      && rows.every(
-        (row) =>
-          row.message
-          && row.author
-          && typeof row.message.channelId === "string"
-          && typeof row.message.authorId === "string"
-          && typeof row.message.seq === "number"
-          && typeof row.author.name === "string",
-      )
-    const prefetchedMessages: ApiPrefetchedBundleMessage[] | undefined = canPrefetchMessages
-      ? rows.map((row) => ({
-          id: row.message.id,
-          channelId: row.message.channelId,
-          authorId: row.message.authorId,
-          authorName: row.author.name,
-          authorImage: row.author.image,
-          authorAvatarVersion: row.author.avatarVersion,
-          authorOwnerUserId: row.author.ownerUserId,
-          content: row.message.content,
-          type: row.message.type,
-          mentionType: row.message.mentionType,
-          replyToId: row.message.replyToId,
-          embeds: parseMarkEmbeds(row.message.embeds),
-          seq: row.message.seq,
-          createdAt: row.message.createdAt,
-          clientNonce: row.message.clientNonce,
-          friendshipId: row.message.friendshipId,
-          deletedAt: row.message.deletedAt,
-        }))
-      : undefined
+    const prefetchedMessages = isRealDb ? buildPrefetchedBundleMessages(rows) : undefined
 
     const resources = await readCommunityResourceBundle(db, userId, {
       channelIds: [...new Set(rows.map((row) => row.mark.channelId))],

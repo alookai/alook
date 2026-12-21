@@ -29,7 +29,7 @@ import {
   maybeBuildAnalyticsUidSetCookie,
 } from "../../services/session-auth"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
@@ -133,18 +133,14 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const userId = actor.userId
 
-    let body: {
+    const [body, bodyErr] = await parseJsonBody<{
       name?: unknown
       aboutMe?: unknown
       bannerColor?: unknown
       statusEmoji?: unknown
       statusText?: unknown
-    }
-    try {
-      body = (await c.req.raw.json()) as typeof body
-    } catch {
-      return c.json({ error: "invalid request body" }, 400)
-    }
+    }>(c.req.raw)
+    if (bodyErr) return bodyErr
 
     if (actor.kind === "bot") {
       const forbidden = ["name", "bannerColor", "statusEmoji", "statusText"] as const

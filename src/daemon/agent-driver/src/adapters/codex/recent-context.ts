@@ -1,10 +1,9 @@
 import path from "node:path";
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../../contract.js";
 import {
-  collectJsonlFileCandidates,
+  discoverJsonlRecentContext,
   type JsonlRecentContextDependencies,
   readFirstLine,
-  RecentContextCollector,
 } from "../../internal/recent-context.js";
 import { asRecord, tryParseJsonRecord } from "../../internal/utils.js";
 import { resolveCodexHomeRootFromEnv } from "./home.js";
@@ -21,30 +20,19 @@ export async function discoverCodexRecentContext(
   request: RecentContextDiscoveryRequest,
   dependencies: JsonlRecentContextDependencies = {},
 ): Promise<RecentContextDiscoveryData> {
-  const collector = new RecentContextCollector(request, "supported");
-  if (collector.satisfied) return collector.result();
-  const sessionsRoot = path.resolve(dependencies.sessionsRoot
-    ?? path.join(resolveCodexHomeRootFromEnv(), "sessions"));
   const readHeader = dependencies.readHeader ?? readFirstLine;
-  const candidates = await collectJsonlFileCandidates(sessionsRoot, {
-    readDirectory: dependencies.readDirectory,
-    statPath: dependencies.statPath,
+  return discoverJsonlRecentContext(request, {
+    root: path.resolve(dependencies.sessionsRoot ?? path.join(resolveCodexHomeRootFromEnv(), "sessions")),
+    scanOptions: {
+      readDirectory: dependencies.readDirectory,
+      statPath: dependencies.statPath,
+    },
+    resolveProjectPath: async (filePath) => {
+      const line = await readHeader(filePath);
+      const header = line ? tryParseJsonRecord(line) : null;
+      const payload = header ? asRecord(header.payload) : null;
+      if (header?.type !== "session_meta" || !payload || isChildSession(payload)) return null;
+      return payload.cwd;
+    },
   });
-  candidates.sort((left, right) => right.modifiedAt.getTime() - left.modifiedAt.getTime());
-
-  for (const candidate of candidates) {
-    const line = await readHeader(candidate.filePath);
-    if (!line) continue;
-    const header = tryParseJsonRecord(line);
-    if (!header) continue;
-    const payload = asRecord(header.payload);
-    if (header.type !== "session_meta" || !payload || isChildSession(payload)) continue;
-    collector.add({
-      sessionFilePath: candidate.filePath,
-      projectPath: payload.cwd,
-      modifiedAt: candidate.modifiedAt,
-    });
-    if (collector.satisfied) break;
-  }
-  return collector.result();
 }

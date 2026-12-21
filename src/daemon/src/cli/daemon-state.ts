@@ -3,7 +3,7 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { homedir } from "node:os";
 import { parseReleaseVersion } from "@alook/shared";
-import { ensurePrivateDir, syncDirectory, writePrivateJsonAtomic } from "./private-json-file.js";
+import { ensurePrivateDir, writePrivateJsonAtomic, writePrivateJsonExclusive } from "./private-json-file.js";
 import { sameDaemonOwnership, type DaemonOwnerContext } from "./daemon-ownership.js";
 
 /**
@@ -138,30 +138,6 @@ export function readPidFile(filePath: string): DaemonPidFile | null {
     return parsePidFileContent(fs.readFileSync(filePath, "utf8"));
   } catch {  }
   return null;
-}
-
-function writeExclusive(filePath: string, value: object): void {
-  const dir = path.dirname(filePath);
-  ensurePrivateDir(dir);
-  const tempPath = path.join(
-    dir,
-    `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(12).toString("hex")}.tmp`,
-  );
-  let fd: number | null = fs.openSync(tempPath, "wx", 0o600);
-  try {
-    fs.writeFileSync(fd, JSON.stringify(value));
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = null;
-    fs.chmodSync(tempPath, 0o600);
-    fs.linkSync(tempPath, filePath);
-    syncDirectory(dir);
-  } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch {  }
-    }
-    try { fs.unlinkSync(tempPath); } catch {  }
-  }
 }
 
 function secureExistingFile(filePath: string): void {
@@ -342,7 +318,7 @@ export function acquireDaemonReplacementLock(args: {
     ownerToken: crypto.randomBytes(24).toString("base64url"),
     requestId: args.requestId,
   };
-  writeExclusive(lockPath, lock);
+  writePrivateJsonExclusive(lockPath, lock);
   return { path: lockPath, lock };
 }
 
@@ -361,7 +337,7 @@ export function acquireCoarseLock(baseDir: string, ownerToken: string): string {
   ensurePrivateDir(path.dirname(lf));
   secureExistingFile(lf);
   clearStaleOwnership(lf, (pid) => new Error(`another daemon start is in progress on this machine (pid ${pid})`));
-  writeExclusive(lf, { pid: process.pid, machineId: "coarse", startedAt: new Date().toISOString(), ownerToken });
+  writePrivateJsonExclusive(lf, { pid: process.pid, machineId: "coarse", startedAt: new Date().toISOString(), ownerToken });
   return lf;
 }
 
@@ -380,7 +356,7 @@ export function acquireLaunchLock(
   secureExistingFile(finalPath);
   clearStaleOwnership(finalPath, (pid) => new Error(`daemon '${machineId}' already running (pid ${pid})`));
   clearStaleOwnership(lockPath, (pid) => new Error(`daemon '${machineId}' start already in progress (pid ${pid})`));
-  writeExclusive(lockPath, { pid: process.pid, machineId, startedAt: new Date().toISOString(), ownerToken });
+  writePrivateJsonExclusive(lockPath, { pid: process.pid, machineId, startedAt: new Date().toISOString(), ownerToken });
   return lockPath;
 }
 
@@ -392,7 +368,7 @@ export function commitFinalPidfile(
   ownerToken: string,
 ): string {
   const filePath = pidfilePathById(baseDir, machineId);
-  writeExclusive(filePath, { pid, machineId, startedAt, ownerToken });
+  writePrivateJsonExclusive(filePath, { pid, machineId, startedAt, ownerToken });
   return filePath;
 }
 

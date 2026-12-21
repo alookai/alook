@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, installMatchMediaMock, render } from "@/test/react-dom-harness"
 import { NumberTicker } from "./number-ticker"
 
 interface RecordedAnimation {
@@ -72,20 +72,7 @@ function installMockAnimate() {
 }
 
 function installMotionMatchMedia(reduced: boolean) {
-  const original = window.matchMedia
-  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: reduced && query === "(prefers-reduced-motion: reduce)",
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  }))
-  return () => {
-    window.matchMedia = original
-  }
+  return installMatchMediaMock((query) => reduced && query === "(prefers-reduced-motion: reduce)")
 }
 
 describe("NumberTicker", () => {

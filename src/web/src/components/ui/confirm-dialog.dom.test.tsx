@@ -1,23 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
+import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { ConfirmDialog } from "./confirm-dialog"
 
 beforeAll(() => {
-  if (typeof window.matchMedia !== "function") {
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    })
-  }
+  installMatchMediaMock(false)
 })
 
 describe("ConfirmDialog", () => {

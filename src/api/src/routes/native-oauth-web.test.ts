@@ -1,6 +1,7 @@
 import { AUTH_STATUS_PAGE_CSP } from "@alook/shared/auth-status-page"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
+import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
@@ -10,35 +11,21 @@ const mocks = vi.hoisted(() => ({
   failOpenedAttempt: vi.fn(),
 }))
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
-
+vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/better-auth", async () => {
   const actual = await vi.importActual<typeof import("../services/better-auth")>("../services/better-auth")
-  return {
-    ...actual,
-    getAuth: (...args: unknown[]) => mocks.getAuth(...args),
-  }
+  return { ...actual, getAuth: (...args: unknown[]) => mocks.getAuth(...args) }
 })
-
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      nativeOauth: {
-        ...actual.queries.nativeOauth,
-        claimStart: (...args: unknown[]) => mocks.claimStart(...args),
-        getOpenedAttempt: (...args: unknown[]) => mocks.getOpenedAttempt(...args),
-        attachHandoff: (...args: unknown[]) => mocks.attachHandoff(...args),
-        failOpenedAttempt: (...args: unknown[]) => mocks.failOpenedAttempt(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    nativeOauth: {
+      claimStart: (...args: unknown[]) => mocks.claimStart(...args),
+      getOpenedAttempt: (...args: unknown[]) => mocks.getOpenedAttempt(...args),
+      attachHandoff: (...args: unknown[]) => mocks.attachHandoff(...args),
+      failOpenedAttempt: (...args: unknown[]) => mocks.failOpenedAttempt(...args),
     },
-  }
-})
+  }),
+)
 
 import { app } from "../app"
 

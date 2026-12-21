@@ -1,6 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_DELIVERY_OPERATION_ID_HEADER, deriveCommunityDeliveryOperationId, WS_EVENTS, type MessageDeliveryBatch } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 import { broadcastCommunityDeliveries, broadcastToUsers } from "./broadcast"
 import { publishServerMemberLeaves } from "./fanout"
 import { API_IDEMPOTENCY_REPLAYED_HEADER, withIdempotency } from "./idempotency"
@@ -13,26 +14,16 @@ const mockCompleteIdempotencyKey = vi.fn()
 const mockReleaseIdempotencyKey = vi.fn()
 const mockListMemberUserIds = vi.fn()
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      communityMember: {
-        ...actual.queries.communityMember,
-        listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-      },
-      reliability: {
-        ...actual.queries.reliability,
-        claimIdempotencyKey: (...args: unknown[]) => mockClaimIdempotencyKey(...args),
-        completeIdempotencyKey: (...args: unknown[]) => mockCompleteIdempotencyKey(...args),
-        releaseIdempotencyKey: (...args: unknown[]) => mockReleaseIdempotencyKey(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    communityMember: { listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args) },
+    reliability: {
+      claimIdempotencyKey: (...args: unknown[]) => mockClaimIdempotencyKey(...args),
+      completeIdempotencyKey: (...args: unknown[]) => mockCompleteIdempotencyKey(...args),
+      releaseIdempotencyKey: (...args: unknown[]) => mockReleaseIdempotencyKey(...args),
     },
-  }
-})
+  }),
+)
 
 describe("shared Phase 2 services", () => {
   beforeEach(() => {

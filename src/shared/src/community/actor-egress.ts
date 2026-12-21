@@ -55,6 +55,44 @@ export function communityBotAvatarUrl(botId: string, avatarVersion?: number): st
   return avatarVersion && avatarVersion > 0 ? `${base}?v=${avatarVersion}` : base
 }
 
+function isDirectChildKey(key: string, prefix: string): boolean {
+  if (!key.startsWith(prefix)) return false
+  const suffix = key.slice(prefix.length)
+  return suffix.length > 0 && !suffix.includes("/")
+}
+
+export function buildServerIconKey(serverId: string, fileId: string): string {
+  return `server-icon/${serverId}/${fileId}`
+}
+
+export function isOwnedServerIconKey(key: string, serverId: string): boolean {
+  return isDirectChildKey(key, `server-icon/${serverId}/`)
+}
+
+export function buildUserAvatarKey(userId: string): string {
+  return `user-avatar/${userId}`
+}
+
+export function buildUserAvatarObjectKey(userId: string, fileId: string): string {
+  return `${buildUserAvatarKey(userId)}/objects/${fileId}`
+}
+
+export function isOwnedUserAvatarObjectKey(key: string, userId: string): boolean {
+  return isDirectChildKey(key, `${buildUserAvatarKey(userId)}/objects/`)
+}
+
+export function buildBotAvatarKey(botId: string): string {
+  return `bot-avatar/${botId}`
+}
+
+export function buildBotAvatarObjectKey(botId: string, fileId: string): string {
+  return `${buildBotAvatarKey(botId)}/objects/${fileId}`
+}
+
+export function isOwnedBotAvatarObjectKey(key: string, botId: string): boolean {
+  return isDirectChildKey(key, `${buildBotAvatarKey(botId)}/objects/`)
+}
+
 export function canonicalCommunityUserImage(
   userId: string,
   image: string | null,

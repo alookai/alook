@@ -102,12 +102,42 @@ export function mockElementGeometry(
   }
 }
 
-if (typeof window.matchMedia !== "function") {
-  Object.defineProperty(window, "matchMedia", { configurable: true, writable: true,
-    value: (media: string) => ({
-      media, matches: media.includes("prefers-reduced-motion"), onchange: null,
-      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+export function createMatchMediaMock(
+  matches: boolean | ((query: string) => boolean) = false,
+  overrides: Partial<MediaQueryList> = {},
+): (query: string) => MediaQueryList {
+  return (media: string) => {
+    const list = {
+      media,
+      matches: typeof matches === "function" ? matches(media) : matches,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
       dispatchEvent: () => false,
-    }),
+      ...overrides,
+    }
+    return list as unknown as MediaQueryList
+  }
+}
+
+export function installMatchMediaMock(
+  matches: boolean | ((query: string) => boolean) = false,
+  overrides: Partial<MediaQueryList> = {},
+): () => void {
+  const original = Object.getOwnPropertyDescriptor(window, "matchMedia")
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: createMatchMediaMock(matches, overrides),
   })
+  return () => {
+    if (original) Object.defineProperty(window, "matchMedia", original)
+    else Reflect.deleteProperty(window, "matchMedia")
+  }
+}
+
+if (typeof window.matchMedia !== "function") {
+  installMatchMediaMock((media) => media.includes("prefers-reduced-motion"))
 }

@@ -118,6 +118,113 @@ vi.mock("@/components/brand/typewriter-visual", () => ({
 
 import SignInPageClient from "./sign-in-client"
 
+const TEST_TURNSTILE_SITE_KEY = "1x00000000000000000000AA"
+
+type TurnstileCallbacks = {
+  callback?: (token: string) => void
+  "error-callback"?: () => void
+  "timeout-callback"?: () => void
+}
+
+async function flushMicrotask() {
+  await act(async () => {
+    await Promise.resolve()
+  })
+}
+
+function fireTransformEnd(target: Element) {
+  act(() => {
+    const ev = new Event("transitionend", { bubbles: true })
+    Object.defineProperty(ev, "propertyName", { value: "transform" })
+    fireEvent(target, ev)
+  })
+}
+
+async function withSignInUrl(url: string, run: () => void | Promise<void>) {
+  const dom = Reflect.get(globalThis, "jsdom")
+  const originalUrl = window.location.href
+  dom.reconfigure({ url })
+  mocks.searchParams = new URLSearchParams(window.location.search)
+  try {
+    await run()
+  } finally {
+    dom.reconfigure({ url: originalUrl })
+  }
+}
+
+async function withStubbedLocationReplace(run: (replaceSpy: ReturnType<typeof vi.fn>) => void | Promise<void>) {
+  const replaceSpy = vi.fn()
+  vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+  try {
+    await run(replaceSpy)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}
+
+async function submitEmailStep(
+  user: ReturnType<typeof setupUser>,
+  email: string,
+  submitLabel = "Continue",
+) {
+  await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+  await user.type(screen.getByRole("textbox", { name: "Email" }), email)
+  await user.click(screen.getByRole("button", { name: submitLabel, exact: true }))
+}
+
+function installTurnstileHarness() {
+  const callbacksByTestId = new Map<string, TurnstileCallbacks>()
+  const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks & { sitekey?: string }) => {
+    callbacksByTestId.set(container.getAttribute("data-testid") ?? "", options)
+    return `widget-${renderWidget.mock.calls.length}`
+  })
+  const resetWidget = vi.fn()
+  const removeWidget = vi.fn()
+  window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
+  return {
+    callbacksByTestId,
+    renderWidget,
+    resetWidget,
+    removeWidget,
+    emitToken: async (testId: string, token: string) => {
+      await act(async () => {
+        callbacksByTestId.get(testId)?.callback?.(token)
+        await Promise.resolve()
+      })
+    },
+    emitCallback: async (testId: string, key: "error-callback" | "timeout-callback") => {
+      await act(async () => {
+        callbacksByTestId.get(testId)?.[key]?.()
+      })
+    },
+    restore: () => {
+      delete window.turnstile
+    },
+  }
+}
+
+async function enterOtpStepWithTurnstile(
+  user: ReturnType<typeof setupUser>,
+  ts: ReturnType<typeof installTurnstileHarness>,
+  token: string,
+  email = "alice@example.com",
+) {
+  const view = render(
+    createElement(SignInPageClient, {
+      isProd: true,
+      appleEnabled: false,
+      turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
+    }),
+  )
+  await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+  await flushMicrotask()
+  await user.type(screen.getByRole("textbox", { name: "Email" }), email)
+  await ts.emitToken("sign-in-turnstile", token)
+  await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+  mocks.send.mockClear()
+  return view
+}
+
 describe("sign-in client layout, consent-on-continue, and last-used method", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -180,9 +287,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: true }))
     const user = setupUser()
 
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await submitEmailStep(user, "person@example.com")
 
     expect(mocks.send).toHaveBeenCalledOnce()
     expect(mocks.send).toHaveBeenCalledWith(
@@ -215,9 +320,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
     const user = setupUser()
 
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Sign in", exact: true }))
+    await submitEmailStep(user, "person@example.com", "Sign in")
 
     expect(mocks.devSignIn).toHaveBeenCalledOnce()
     expect(mocks.devSignUp).toHaveBeenCalledExactlyOnceWith(
@@ -362,9 +465,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     sessionStorage.clear()
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     expect(mocks.capture).toHaveBeenCalledWith({ event: "login_page_view", entrySource: "web_direct" })
-    await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await setupUser().type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await setupUser().click(screen.getByRole("button", { name: "Continue" }))
+    await submitEmailStep(setupUser(), "person@example.com")
     expect(mocks.capture).toHaveBeenCalledTimes(1)
     await act(async () => {
       await mocks.verifyInput!("123456")
@@ -384,9 +485,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     sessionStorage.clear()
     mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-    await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await setupUser().type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await setupUser().click(screen.getByRole("button", { name: "Continue" }))
+    await submitEmailStep(setupUser(), "person@example.com")
     expect(mocks.capture).toHaveBeenLastCalledWith({
       event: "sign_in_failed",
       method: "email_otp",
@@ -403,9 +502,8 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     const error = new TypeError("Failed to fetch")
     mocks.send.mockRejectedValueOnce(error)
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-    await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await setupUser().type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await setupUser().click(screen.getByRole("button", { name: "Continue" }))
+    const user = setupUser()
+    await submitEmailStep(user, "person@example.com")
     expect(mocks.capture).toHaveBeenLastCalledWith({
       event: "sign_in_failed",
       method: "email_otp",
@@ -413,7 +511,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       error,
       entrySource: "web_direct",
     })
-    await setupUser().click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Continue" }))
     mocks.verify.mockRejectedValueOnce(error)
     await act(async () => {
       await mocks.verifyInput!("123456")
@@ -519,11 +617,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.getByRole("textbox", { name: "Email" })).toBeDisabled()
       act(() => { rafQueue.shift()?.(16) })
       expect(methodsTrack.style.transform).toBe("translate3d(-100%, 0, 0)")
-      act(() => {
-        const ev = new Event("transitionend", { bubbles: true })
-        Object.defineProperty(ev, "propertyName", { value: "transform" })
-        fireEvent(methodsTrack, ev)
-      })
+      fireTransformEnd(methodsTrack)
       expect(screen.getByRole("textbox", { name: "Email" })).toBeEnabled()
       await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
       await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -542,11 +636,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(track).toHaveAttribute("data-step-view", "sliding-to-code")
       expect(track.style.transform).toBe("translate3d(-100%, 0, 0)")
 
-      act(() => {
-        const ev = new Event("transitionend", { bubbles: true })
-        Object.defineProperty(ev, "propertyName", { value: "transform" })
-        fireEvent(track, ev)
-      })
+      fireTransformEnd(track)
       expect(track).toHaveAttribute("data-step-view", "code")
       expect(screen.queryByTestId("sign-in-email-pane")).toBeNull()
       expect(screen.queryByTestId("sign-in-mobile-typewriter")).toBeNull()
@@ -564,11 +654,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(track).toHaveAttribute("data-step-view", "sliding-to-email")
       expect(track.style.transform).toBe("translate3d(0%, 0, 0)")
 
-      act(() => {
-        const ev = new Event("transitionend", { bubbles: true })
-        Object.defineProperty(ev, "propertyName", { value: "transform" })
-        fireEvent(track, ev)
-      })
+      fireTransformEnd(track)
       expect(track).toHaveAttribute("data-step-view", "email")
       expect(screen.queryByTestId("sign-in-code-pane")).toBeNull()
       expect(screen.queryByTestId("sign-in-mobile-typewriter")).toBeNull()
@@ -578,11 +664,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       act(() => { while (rafQueue.length) rafQueue.shift()?.(48) })
       expect(track).toHaveAttribute("data-step-view", "sliding-to-methods")
       expect(track.style.transform).toBe("translate3d(0%, 0, 0)")
-      act(() => {
-        const ev = new Event("transitionend", { bubbles: true })
-        Object.defineProperty(ev, "propertyName", { value: "transform" })
-        fireEvent(track, ev)
-      })
+      fireTransformEnd(track)
       expect(track).toHaveAttribute("data-step-view", "methods")
       expect(screen.queryByRole("textbox")).toBeNull()
     } finally {
@@ -595,10 +677,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     mocks.getLastUsedLoginMethod.mockReturnValue("github")
     mocks.verify.mockResolvedValueOnce({ error: null })
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: true }))
-    const user = setupUser()
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+    await submitEmailStep(setupUser(), "person@example.com")
     expect(mocks.rememberLastLoginMethod).not.toHaveBeenCalled()
     await act(async () => { await mocks.verifyInput!("123456") })
     expect(mocks.rememberLastLoginMethod).toHaveBeenCalledExactlyOnceWith("email")
@@ -612,9 +691,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expect(mocks.nativeOauthConnect).toHaveBeenCalledOnce()
     expect(mocks.nativeOauthDispose).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+    await submitEmailStep(user, "person@example.com")
     await user.click(screen.getByRole("button", { name: "Use a different email" }))
     await user.click(screen.getByRole("button", { name: "Back", exact: true }))
 
@@ -639,11 +716,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       act(() => {
         while (rafQueue.length > 0) rafQueue.shift()?.(16)
       })
-      act(() => {
-        const ev = new Event("transitionend", { bubbles: true })
-        Object.defineProperty(ev, "propertyName", { value: "transform" })
-        fireEvent(track, ev)
-      })
+      fireTransformEnd(track)
     }
     try {
       const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
@@ -713,103 +786,86 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   })
 
   it("handles browser OAuth callback error once under StrictMode, cleans URL params, and clears on retry", async () => {
-    const dom = Reflect.get(globalThis, "jsdom")
-    const originalUrl = window.location.href
-    dom.reconfigure({
-      url: "https://alook.ai/sign-in?redirect=%2Fpricing&oauth_provider=google&error=access_denied&error_description=private%20detail",
-    })
-    mocks.searchParams = new URLSearchParams(window.location.search)
-    try {
-      render(
-        createElement(
-          StrictMode,
-          null,
-          createElement(SignInPageClient, { isProd: true, appleEnabled: false }),
-        ),
-      )
+    await withSignInUrl(
+      "https://alook.ai/sign-in?redirect=%2Fpricing&oauth_provider=google&error=access_denied&error_description=private%20detail",
+      async () => {
+        render(
+          createElement(
+            StrictMode,
+            null,
+            createElement(SignInPageClient, { isProd: true, appleEnabled: false }),
+          ),
+        )
 
-      const alert = screen.getByTestId("oauth-callback-error")
-      expect(alert).toHaveAttribute("role", "alert")
-      expect(alert).toHaveTextContent("Sign-in was cancelled. You can try again.")
-      expect(alert).not.toHaveTextContent("private detail")
-      expect(alert).not.toHaveTextContent("access_denied")
+        const alert = screen.getByTestId("oauth-callback-error")
+        expect(alert).toHaveAttribute("role", "alert")
+        expect(alert).toHaveTextContent("Sign-in was cancelled. You can try again.")
+        expect(alert).not.toHaveTextContent("private detail")
+        expect(alert).not.toHaveTextContent("access_denied")
 
-      const failedCalls = mocks.capture.mock.calls.filter(
-        ([event]) => event.event === "sign_in_failed",
-      )
-      expect(failedCalls).toEqual([
-        [
-          {
-            event: "sign_in_failed",
-            method: "google",
-            failureStage: "provider_callback",
-            error: { code: "access_denied" },
-            entrySource: "web_direct",
-          },
-        ],
-      ])
-      expect(window.location.pathname).toBe("/sign-in")
-      expect(window.location.search).toBe("?redirect=%2Fpricing")
+        const failedCalls = mocks.capture.mock.calls.filter(
+          ([event]) => event.event === "sign_in_failed",
+        )
+        expect(failedCalls).toEqual([
+          [
+            {
+              event: "sign_in_failed",
+              method: "google",
+              failureStage: "provider_callback",
+              error: { code: "access_denied" },
+              entrySource: "web_direct",
+            },
+          ],
+        ])
+        expect(window.location.pathname).toBe("/sign-in")
+        expect(window.location.search).toBe("?redirect=%2Fpricing")
 
-      await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await setupUser().click(screen.getByRole("button", { name: "Back", exact: true }))
-      expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
-    } finally {
-      dom.reconfigure({ url: originalUrl })
-    }
+        await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+        await setupUser().click(screen.getByRole("button", { name: "Back", exact: true }))
+        expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
+      },
+    )
   })
 
-  it("shows a safe generic message without reflecting arbitrary callback error or provider params", () => {
-    const dom = Reflect.get(globalThis, "jsdom")
-    const originalUrl = window.location.href
-    dom.reconfigure({
-      url: "https://alook.ai/sign-in?oauth_provider=evil_provider&error=private%40example.test",
-    })
-    mocks.searchParams = new URLSearchParams(window.location.search)
-    try {
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-      const alert = screen.getByTestId("oauth-callback-error")
-      expect(alert).toHaveTextContent("Couldn't complete sign-in. Try again or use email.")
-      expect(alert).not.toHaveTextContent("private@example.test")
-      expect(alert).not.toHaveTextContent("evil_provider")
-      expect(mocks.capture).toHaveBeenCalledWith({
-        event: "sign_in_failed",
-        method: "",
-        failureStage: "provider_callback",
-        error: { code: "private@example.test" },
-        entrySource: "web_direct",
-      })
-      expect(window.location.pathname).toBe("/sign-in")
-      expect(window.location.search).toBe("")
-    } finally {
-      dom.reconfigure({ url: originalUrl })
-    }
+  it("shows a safe generic message without reflecting arbitrary callback error or provider params", async () => {
+    await withSignInUrl(
+      "https://alook.ai/sign-in?oauth_provider=evil_provider&error=private%40example.test",
+      () => {
+        render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+        const alert = screen.getByTestId("oauth-callback-error")
+        expect(alert).toHaveTextContent("Couldn't complete sign-in. Try again or use email.")
+        expect(alert).not.toHaveTextContent("private@example.test")
+        expect(alert).not.toHaveTextContent("evil_provider")
+        expect(mocks.capture).toHaveBeenCalledWith({
+          event: "sign_in_failed",
+          method: "",
+          failureStage: "provider_callback",
+          error: { code: "private@example.test" },
+          entrySource: "web_direct",
+        })
+        expect(window.location.pathname).toBe("/sign-in")
+        expect(window.location.search).toBe("")
+      },
+    )
   })
 
-  it("ignores browser OAuth callback error params in Tauri", () => {
-    const dom = Reflect.get(globalThis, "jsdom")
-    const originalUrl = window.location.href
+  it("ignores browser OAuth callback error params in Tauri", async () => {
     mocks.tauri = true
-    dom.reconfigure({
-      url: "https://alook.ai/sign-in?oauth_provider=google&error=access_denied",
-    })
-    mocks.searchParams = new URLSearchParams(window.location.search)
-    try {
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-      expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
-      expect(
-        mocks.capture.mock.calls.filter(([event]) => event.event === "sign_in_failed"),
-      ).toEqual([])
-      expect(window.location.search).toBe("?oauth_provider=google&error=access_denied")
-    } finally {
-      dom.reconfigure({ url: originalUrl })
-    }
+    await withSignInUrl(
+      "https://alook.ai/sign-in?oauth_provider=google&error=access_denied",
+      () => {
+        render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+        expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
+        expect(
+          mocks.capture.mock.calls.filter(([event]) => event.event === "sign_in_failed"),
+        ).toEqual([])
+        expect(window.location.search).toBe("?oauth_provider=google&error=access_denied")
+      },
+    )
   })
 
-  it("holds the form hidden with zero flash while session is pending and redirects signed-in users via safeRedirectPath", () => {
-    const replaceSpy = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
-    try {
+  it("holds the form hidden with zero flash while session is pending and redirects signed-in users via safeRedirectPath", async () => {
+    await withStubbedLocationReplace((replaceSpy) => {
       mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
       const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
       expect(screen.queryByRole("heading")).toBeNull()
@@ -822,32 +878,24 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.queryByRole("heading")).toBeNull()
       expect(mocks.capture).not.toHaveBeenCalled()
       expect(replaceSpy).toHaveBeenCalledExactlyOnceWith("/c/me")
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    })
   })
 
   it.each(["logout=1", "account_deleted=1", "account_deleted=pending"])(
     "bypasses signed-in redirect on ?%s to prevent redirect loops",
-    (query) => {
-      const replaceSpy = vi.fn()
-      vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
-      try {
+    async (query) => {
+      await withStubbedLocationReplace((replaceSpy) => {
         mocks.searchParams = new URLSearchParams(query)
         mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
         render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
         expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
         expect(replaceSpy).not.toHaveBeenCalled()
-      } finally {
-        vi.unstubAllGlobals()
-      }
+      })
     },
   )
 
-  it("fails open to the sign-in form for deleted/bot users or session errors without looping", () => {
-    const replaceSpy = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
-    try {
+  it("fails open to the sign-in form for deleted/bot users or session errors without looping", async () => {
+    await withStubbedLocationReplace((replaceSpy) => {
       mocks.useSession.mockReturnValue({ data: { user: { id: "bot_1", isBot: true } }, isPending: false, error: null })
       const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
       expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
@@ -857,9 +905,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       view.rerender(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
       expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
       expect(replaceSpy).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    })
   })
 
   it("fetches GET /api/auth/config when initial config props are omitted", async () => {
@@ -868,9 +914,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     try {
       render(createElement(SignInPageClient))
       expect(screen.queryByTestId("social-sign-in-props")).toBeNull()
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       const social = await screen.findByTestId("social-sign-in-props")
       expect(social).toHaveAttribute("data-apple-enabled", "true")
       expect(fetchMock).toHaveBeenCalledWith("/api/auth/config", expect.objectContaining({ signal: expect.any(AbortSignal) }))
@@ -880,9 +924,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   })
 
   it("latches entry unlocked so post-submit session refetch and sign-in updates never unmount the form or trigger a competing location.replace", async () => {
-    const replaceSpy = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
-    try {
+    await withStubbedLocationReplace(async (replaceSpy) => {
       mocks.searchParams = new URLSearchParams("redirect=%2Fc%2Finvite%2Ftok123")
       mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
       const view = render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
@@ -907,9 +949,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.getByRole("textbox", { name: "Email" })).toBe(emailInput)
       expect(emailInput).toHaveValue("invitee@example.com")
       expect(replaceSpy).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    })
   })
 
   it.each([
@@ -931,10 +971,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   ])("surfaces %s (%i) inline under the email input on OTP send", async (code, status, message) => {
     mocks.send.mockResolvedValueOnce({ error: { code, status, message } })
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-    const user = setupUser()
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+    await submitEmailStep(setupUser(), "person@example.com")
 
     expect(screen.getByRole("alert")).toHaveTextContent(message)
     expect(screen.queryByTestId("sign-in-code-pane")).toBeNull()
@@ -949,10 +986,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       },
     })
     render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
-    const user = setupUser()
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "deleted@example.com")
-    await user.click(screen.getByRole("button", { name: "Sign in", exact: true }))
+    await submitEmailStep(setupUser(), "deleted@example.com", "Sign in")
 
     expect(mocks.devSignUp).not.toHaveBeenCalled()
     expect(screen.getByRole("alert")).toHaveTextContent("This account has been deleted and cannot sign in.")
@@ -962,9 +996,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     const user = setupUser()
-    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
-    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+    await submitEmailStep(user, "person@example.com")
 
     expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Please try again shortly.")
 
@@ -1009,44 +1041,28 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       "ACCOUNT_DELETED",
       "This account has been deleted and cannot sign in.",
     ],
-  ])("maps Web OAuth callback ?error=%s to user-facing copy and cleans query params", (code, expectedMessage) => {
-    const dom = Reflect.get(globalThis, "jsdom")
-    const originalUrl = window.location.href
-    dom.reconfigure({
-      url: `https://alook.ai/sign-in?oauth_provider=github&error=${code}&error_description=internal`,
-    })
-    mocks.searchParams = new URLSearchParams(window.location.search)
-    try {
-      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-      const alert = screen.getByTestId("oauth-callback-error")
-      expect(alert).toHaveTextContent(expectedMessage)
-      expect(alert).not.toHaveTextContent("internal")
-      expect(window.location.search).toBe("")
-    } finally {
-      dom.reconfigure({ url: originalUrl })
-    }
+  ])("maps Web OAuth callback ?error=%s to user-facing copy and cleans query params", async (code, expectedMessage) => {
+    await withSignInUrl(
+      `https://alook.ai/sign-in?oauth_provider=github&error=${code}&error_description=internal`,
+      () => {
+        render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+        const alert = screen.getByTestId("oauth-callback-error")
+        expect(alert).toHaveTextContent(expectedMessage)
+        expect(alert).not.toHaveTextContent("internal")
+        expect(window.location.search).toBe("")
+      },
+    )
   })
 
   it("gates Email OTP submit on Turnstile token, sends X-Turnstile-Token, resets after send, and keeps OAuth untouched", async () => {
-    let capturedCallbacks: {
-      callback?: (token: string) => void
-      "error-callback"?: () => void
-    } = {}
-    const renderWidget = vi.fn((_container: HTMLElement, options: typeof capturedCallbacks & { sitekey: string }) => {
-      capturedCallbacks = options
-      return "widget-1"
-    })
-    const resetWidget = vi.fn()
-    const removeWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
-
+    const ts = installTurnstileHarness()
     try {
       const user = setupUser()
       render(
         createElement(SignInPageClient, {
           isProd: true,
           appleEnabled: true,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
       )
       expect(screen.getByTestId("social-sign-in-props")).toBeVisible()
@@ -1054,12 +1070,10 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
 
       await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
       expect(screen.getByTestId("sign-in-turnstile")).toBeVisible()
-      await act(async () => {
-        await Promise.resolve()
-      })
-      expect(renderWidget).toHaveBeenCalledWith(
+      await flushMicrotask()
+      expect(ts.renderWidget).toHaveBeenCalledWith(
         expect.any(HTMLElement),
-        expect.objectContaining({ sitekey: "1x00000000000000000000AA", size: "flexible" }),
+        expect.objectContaining({ sitekey: TEST_TURNSTILE_SITE_KEY, size: "flexible" }),
       )
 
       const submitBtn = screen.getByRole("button", { name: "Continue", exact: true })
@@ -1067,20 +1081,16 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@gmail.com")
       expect(mocks.send).not.toHaveBeenCalled()
 
-      await act(async () => {
-        capturedCallbacks.callback?.("ts-tok-fail")
-      })
+      await ts.emitToken("sign-in-turnstile", "ts-tok-fail")
       mocks.send.mockResolvedValueOnce({
         error: { status: 403, message: "Verification check failed. Please try again." },
       })
       await user.click(submitBtn)
-      expect(resetWidget).toHaveBeenCalledTimes(1)
-      expect(resetWidget).toHaveBeenCalledWith("widget-1")
+      expect(ts.resetWidget).toHaveBeenCalledTimes(1)
+      expect(ts.resetWidget).toHaveBeenCalledWith("widget-1")
 
-      resetWidget.mockClear()
-      await act(async () => {
-        capturedCallbacks.callback?.("ts-tok-abc")
-      })
+      ts.resetWidget.mockClear()
+      await ts.emitToken("sign-in-turnstile", "ts-tok-abc")
       expect(submitBtn).toBeEnabled()
       await user.click(submitBtn)
 
@@ -1092,55 +1102,36 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       })
       // Successful initial email-pane send transitions to code pane without redundantly resetting exiting widget.
-      expect(resetWidget).not.toHaveBeenCalled()
+      expect(ts.resetWidget).not.toHaveBeenCalled()
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("shows inline Retry on Turnstile failure and re-renders on click, while skipping Turnstile when unconfigured", async () => {
-    let callbacks: {
-      callback?: (token: string) => void
-      "error-callback"?: () => void
-    } = {}
-    const renderWidget = vi.fn((_container: HTMLElement, options: typeof callbacks) => {
-      callbacks = options
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    const resetWidget = vi.fn()
-    const removeWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
-
+    const ts = installTurnstileHarness()
     try {
       const user = setupUser()
       const { unmount } = render(
         createElement(SignInPageClient, {
           isProd: true,
           appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
       )
       await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      expect(renderWidget).toHaveBeenCalledTimes(1)
+      await flushMicrotask()
+      expect(ts.renderWidget).toHaveBeenCalledTimes(1)
 
-      await act(async () => {
-        callbacks["error-callback"]?.()
-      })
+      await ts.emitCallback("sign-in-turnstile", "error-callback")
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
 
       await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      expect(renderWidget).toHaveBeenCalledTimes(2)
+      await flushMicrotask()
+      expect(ts.renderWidget).toHaveBeenCalledTimes(2)
 
-      await act(async () => {
-        callbacks.callback?.("ts-tok-recovered")
-      })
+      await ts.emitToken("sign-in-turnstile", "ts-tok-recovered")
       expect(screen.queryByText("Verification check failed to load.")).toBeNull()
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
       unmount()
@@ -1156,22 +1147,20 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("mounts Turnstile from runtime GET /api/auth/config turnstileSiteKey even when NEXT_PUBLIC_TURNSTILE_SITE_KEY is unset", async () => {
-    const renderWidget = vi.fn(() => "widget-runtime-1")
-    const removeWidget = vi.fn()
+    const ts = installTurnstileHarness()
     const originalEnv = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
     delete process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
-    window.turnstile = { render: renderWidget, reset: vi.fn(), remove: removeWidget }
     const fetchMock = vi.fn(async () =>
       new Response(
         JSON.stringify({
           isProd: true,
           appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
@@ -1186,21 +1175,19 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         exact: true,
       })
       await user.click(emailMethodButton)
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/auth/config",
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
       expect(screen.getByTestId("sign-in-turnstile")).toBeInTheDocument()
-      expect(renderWidget).toHaveBeenCalledWith(
+      expect(ts.renderWidget).toHaveBeenCalledWith(
         expect.any(HTMLElement),
-        expect.objectContaining({ sitekey: "1x00000000000000000000AA" }),
+        expect.objectContaining({ sitekey: TEST_TURNSTILE_SITE_KEY }),
       )
     } finally {
       vi.unstubAllGlobals()
-      delete window.turnstile
+      ts.restore()
       if (originalEnv !== undefined) process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY = originalEnv
     }
   })
@@ -1218,7 +1205,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         createElement(SignInPageClient, {
           isProd: true,
           appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
       )
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
@@ -1236,29 +1223,17 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(secondScript).not.toBeNull()
       expect(secondScript).not.toBe(firstScript)
 
-      let callbacks: {
-        callback?: (token: string) => void
-        "timeout-callback"?: () => void
-      } = {}
-      const renderWidget = vi.fn((_container: HTMLElement, options: typeof callbacks) => {
-        callbacks = options
-        return "widget-after-timeout"
-      })
-      window.turnstile = { render: renderWidget, reset: vi.fn(), remove: vi.fn() }
+      const ts = installTurnstileHarness()
       await act(async () => {
         secondScript!.dispatchEvent(new Event("load"))
         await Promise.resolve()
       })
-      expect(renderWidget).toHaveBeenCalledTimes(1)
+      expect(ts.renderWidget).toHaveBeenCalledTimes(1)
 
       // 2) timeout-callback clears token, disables submit, and surfaces inline Retry.
-      await act(async () => {
-        callbacks.callback?.("ts-tok-before-timeout")
-      })
+      await ts.emitToken("sign-in-turnstile", "ts-tok-before-timeout")
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
-      await act(async () => {
-        callbacks["timeout-callback"]?.()
-      })
+      await ts.emitCallback("sign-in-turnstile", "timeout-callback")
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
       unmount()
@@ -1273,13 +1248,11 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         createElement(SignInPageClient, {
           isProd: true,
           appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
       )
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
@@ -1292,40 +1265,23 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
 
   it("mounts resend Turnstile on demand, auto-sends once token is issued, unmounts cleanly, and opens a fresh challenge after cooldown", async () => {
     vi.useFakeTimers()
-    type TurnstileCallbacks = {
-      callback?: (token: string) => void
-      "error-callback"?: () => void
-      "timeout-callback"?: () => void
-    }
-    const callbacksByTestId = new Map<string, TurnstileCallbacks>()
-    const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks) => {
-      const testId = container.getAttribute("data-testid") ?? ""
-      callbacksByTestId.set(testId, options)
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    const resetWidget = vi.fn()
-    const removeWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: resetWidget, remove: removeWidget }
+    const ts = installTurnstileHarness()
 
     try {
       render(
         createElement(SignInPageClient, {
           isProd: true,
           appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
         }),
       )
 
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       fireEvent.change(screen.getByRole("textbox", { name: "Email" }), {
         target: { value: "alice@example.com" },
       })
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-1")
-      })
+      await ts.emitToken("sign-in-turnstile", "ts-email-1")
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }))
         await Promise.resolve()
@@ -1333,25 +1289,20 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
 
       expect(screen.getByTestId("sign-in-code-pane")).toBeVisible()
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
-      expect(renderWidget).toHaveBeenCalledTimes(1)
+      expect(ts.renderWidget).toHaveBeenCalledTimes(1)
       const resendBtn = screen.getByRole("button", { name: "Resend code", exact: true })
       expect(resendBtn).toBeEnabled()
 
       mocks.send.mockClear()
       fireEvent.click(resendBtn)
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
 
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
-      expect(renderWidget).toHaveBeenCalledTimes(2)
+      expect(ts.renderWidget).toHaveBeenCalledTimes(2)
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
       expect(mocks.send).not.toHaveBeenCalled()
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-1")
-        await Promise.resolve()
-      })
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-1")
 
       expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
         email: "alice@example.com",
@@ -1361,7 +1312,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       })
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
-      expect(removeWidget).toHaveBeenCalledWith("widget-2")
+      expect(ts.removeWidget).toHaveBeenCalledWith("widget-2")
       expect(screen.getByRole("button", { name: "Resend code (30s)" })).toBeDisabled()
 
       for (let i = 0; i < 30; i += 1) {
@@ -1374,19 +1325,14 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
 
       mocks.send.mockClear()
       fireEvent.click(screen.getByRole("button", { name: "Resend code", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
 
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
-      expect(renderWidget).toHaveBeenCalledTimes(3)
+      expect(ts.renderWidget).toHaveBeenCalledTimes(3)
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
       expect(mocks.send).not.toHaveBeenCalled()
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-2")
-        await Promise.resolve()
-      })
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-2")
       expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
         email: "alice@example.com",
         type: "sign-in",
@@ -1395,80 +1341,39 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       })
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
-      expect(removeWidget).toHaveBeenCalledWith("widget-3")
+      expect(ts.removeWidget).toHaveBeenCalledWith("widget-3")
     } finally {
       vi.useRealTimers()
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("keeps resend Turnstile mounted on widget error or timeout with Retry recovery and auto-submits once recovered", async () => {
-    type TurnstileCallbacks = {
-      callback?: (token: string) => void
-      "error-callback"?: () => void
-      "timeout-callback"?: () => void
-    }
-    const callbacksByTestId = new Map<string, TurnstileCallbacks>()
-    const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks) => {
-      callbacksByTestId.set(container.getAttribute("data-testid") ?? "", options)
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    window.turnstile = { render: renderWidget, reset: vi.fn(), remove: vi.fn() }
-
+    const ts = installTurnstileHarness()
     try {
       const user = setupUser()
-      render(
-        createElement(SignInPageClient, {
-          isProd: true,
-          appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
-        }),
-      )
-
-      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@example.com")
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-err")
-      })
-      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
-      mocks.send.mockClear()
+      await enterOtpStepWithTurnstile(user, ts, "ts-email-err")
 
       await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.["error-callback"]?.()
-      })
+      await ts.emitCallback("sign-in-resend-turnstile", "error-callback")
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Resend code", exact: true })).toBeDisabled()
 
       await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.["timeout-callback"]?.()
-      })
+      await ts.emitCallback("sign-in-resend-turnstile", "timeout-callback")
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
 
       await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-recovered")
-        await Promise.resolve()
-      })
+      await flushMicrotask()
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-recovered")
       expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
         email: "alice@example.com",
         type: "sign-in",
@@ -1478,53 +1383,23 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       })
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("surfaces resend API rejection without an infinite auto-submit loop and allows manual retry once refreshed", async () => {
-    type TurnstileCallbacks = { callback?: (token: string) => void }
-    const callbacksByTestId = new Map<string, TurnstileCallbacks>()
-    const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks) => {
-      callbacksByTestId.set(container.getAttribute("data-testid") ?? "", options)
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    const resetWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: resetWidget, remove: vi.fn() }
-
+    const ts = installTurnstileHarness()
     try {
       const user = setupUser()
-      render(
-        createElement(SignInPageClient, {
-          isProd: true,
-          appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
-        }),
-      )
-
-      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@example.com")
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-api-err")
-      })
-      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
-      mocks.send.mockClear()
+      await enterOtpStepWithTurnstile(user, ts, "ts-email-api-err")
 
       mocks.send.mockResolvedValueOnce({
         error: { status: 403, message: "Verification check failed. Please try again." },
       })
       await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-rejected")
-        await Promise.resolve()
-      })
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-rejected")
 
       expect(mocks.send).toHaveBeenCalledTimes(1)
       expect(screen.getByTestId("otp-field-stub")).toHaveAttribute(
@@ -1532,20 +1407,14 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         "Verification check failed. Please try again.",
       )
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
-      expect(resetWidget).toHaveBeenCalledWith("widget-2")
+      expect(ts.resetWidget).toHaveBeenCalledWith("widget-2")
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
 
       // Duplicate consumed token must never re-submit, and a fresh token must not auto-loop.
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-rejected")
-        await Promise.resolve()
-      })
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-rejected")
       expect(mocks.send).toHaveBeenCalledTimes(1)
 
-      await act(async () => {
-        callbacksByTestId.get("sign-in-resend-turnstile")?.callback?.("ts-resend-fresh")
-        await Promise.resolve()
-      })
+      await ts.emitToken("sign-in-resend-turnstile", "ts-resend-fresh")
       expect(mocks.send).toHaveBeenCalledTimes(1)
       const retryResendBtn = screen.getByRole("button", { name: "Resend code", exact: true })
       expect(retryResendBtn).toBeEnabled()
@@ -1563,55 +1432,25 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
       expect(screen.getByRole("button", { name: "Resend code (30s)" })).toBeDisabled()
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("collapses resend Turnstile on leaving OTP step and resends immediately without Turnstile when disabled", async () => {
-    type TurnstileCallbacks = { callback?: (token: string) => void }
-    const callbacksByTestId = new Map<string, TurnstileCallbacks>()
-    const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks) => {
-      callbacksByTestId.set(container.getAttribute("data-testid") ?? "", options)
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    const removeWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: vi.fn(), remove: removeWidget }
-
+    const ts = installTurnstileHarness()
     try {
       const user = setupUser()
-      const { unmount } = render(
-        createElement(SignInPageClient, {
-          isProd: true,
-          appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
-        }),
-      )
-
-      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@example.com")
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-leave-1")
-      })
-      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      const { unmount } = await enterOtpStepWithTurnstile(user, ts, "ts-email-leave-1")
       await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
 
       await user.click(screen.getByRole("button", { name: "Use a different email", exact: true }))
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
-      expect(removeWidget).toHaveBeenCalledWith("widget-2")
+      expect(ts.removeWidget).toHaveBeenCalledWith("widget-2")
 
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-leave-2")
-      })
+      await flushMicrotask()
+      await ts.emitToken("sign-in-turnstile", "ts-email-leave-2")
       await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
       expect(screen.getByTestId("sign-in-code-pane")).toBeVisible()
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
@@ -1627,9 +1466,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
           turnstileSiteKey: "",
         }),
       )
-      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "review@alook.ai")
-      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      await submitEmailStep(user, "review@alook.ai")
       mocks.send.mockClear()
       await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
@@ -1641,20 +1478,12 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       })
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 
   it("collapses resend Turnstile and ignores late resend tokens when submitting a 6-digit OTP", async () => {
-    type TurnstileCallbacks = { callback?: (token: string) => void }
-    const callbacksByTestId = new Map<string, TurnstileCallbacks>()
-    const renderWidget = vi.fn((container: HTMLElement, options: TurnstileCallbacks) => {
-      callbacksByTestId.set(container.getAttribute("data-testid") ?? "", options)
-      return `widget-${renderWidget.mock.calls.length}`
-    })
-    const removeWidget = vi.fn()
-    window.turnstile = { render: renderWidget, reset: vi.fn(), remove: removeWidget }
-
+    const ts = installTurnstileHarness()
     let resolveVerify: ((result: { error: { code: string; status: number } }) => void) | null = null
     mocks.verify.mockImplementationOnce(
       () =>
@@ -1665,31 +1494,12 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
 
     try {
       const user = setupUser()
-      render(
-        createElement(SignInPageClient, {
-          isProd: true,
-          appleEnabled: false,
-          turnstileSiteKey: "1x00000000000000000000AA",
-        }),
-      )
-
-      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@example.com")
-      await act(async () => {
-        callbacksByTestId.get("sign-in-turnstile")?.callback?.("ts-email-race")
-      })
-      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
-      mocks.send.mockClear()
+      await enterOtpStepWithTurnstile(user, ts, "ts-email-race")
 
       await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await flushMicrotask()
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
-      const lateResendCallback = callbacksByTestId.get("sign-in-resend-turnstile")?.callback
+      const lateResendCallback = ts.callbacksByTestId.get("sign-in-resend-turnstile")?.callback
 
       let verifyPromise!: Promise<void>
       act(() => {
@@ -1697,7 +1507,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       })
 
       expect(screen.queryByTestId("sign-in-resend-turnstile")).toBeNull()
-      expect(removeWidget).toHaveBeenCalledWith("widget-2")
+      expect(ts.removeWidget).toHaveBeenCalledWith("widget-2")
       expect(screen.getByRole("button", { name: "Resend code", exact: true })).toBeDisabled()
 
       await act(async () => {
@@ -1713,7 +1523,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       })
       expect(screen.getByRole("button", { name: "Resend code", exact: true })).toBeEnabled()
     } finally {
-      delete window.turnstile
+      ts.restore()
     }
   })
 

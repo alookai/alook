@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Database } from "@alook/shared/db"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 
 const mockGetReadableAttachmentById = vi.fn()
 const mockListUserServers = vi.fn()
@@ -7,35 +8,18 @@ const mockListGroupDMs = vi.fn()
 const mockListChannelsForMember = vi.fn()
 const mockListCategoriesByServer = vi.fn()
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        listUserServers: (...args: unknown[]) => mockListUserServers(...args),
-      },
-      communityGroupDm: {
-        ...actual.queries.communityGroupDm,
-        listGroupDMs: (...args: unknown[]) => mockListGroupDMs(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listServerChannelsForViewerBatch: (...args: unknown[]) => mockListChannelsForMember(...args),
-      },
-      communityCategory: {
-        ...actual.queries.communityCategory,
-        listCategoriesByServers: (...args: unknown[]) => mockListCategoriesByServer(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries(
+    {
+      communityAttachment: { getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args) },
+      communityServer: { listUserServers: (...args: unknown[]) => mockListUserServers(...args) },
+      communityGroupDm: { listGroupDMs: (...args: unknown[]) => mockListGroupDMs(...args) },
+      communityChannel: { listServerChannelsForViewerBatch: (...args: unknown[]) => mockListChannelsForMember(...args) },
+      communityCategory: { listCategoriesByServers: (...args: unknown[]) => mockListCategoriesByServer(...args) },
     },
-  }
-})
+    { preserveD1Retry: true },
+  ),
+)
 
 import { authorizeAttachment } from "./attachment-media"
 import { listBotServerChannels } from "./list-channels"

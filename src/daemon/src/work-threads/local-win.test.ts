@@ -1,17 +1,10 @@
-import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
-  AgentEvent,
-  AgentInteractiveInputResponse,
-  AgentInteractiveInputResponseResult,
   BuiltinBackendId,
   BuiltinBackendSpecs,
-  DeliveryReceipt,
-  InterruptResult,
   OpenSessionInput,
 } from "@alook/agent-driver";
 import {
@@ -25,7 +18,8 @@ import { createDaemon } from "../daemon/create-daemon.js";
 import { resolveLocalBridgePath, resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import { executeLocalWorkSend } from "./local-win-handlers.js";
-import { WorkThreadManager, type WorkSession } from "./manager.js";
+import { WorkThreadManager } from "./manager.js";
+import { createTempDirFactory, FakeWorkSession, MockSocket } from "./test-helpers.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -35,11 +29,7 @@ afterEach(async () => {
   }
 });
 
-function makeTempDir(prefix = "alook-lw-"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
+const makeTempDir = createTempDirFactory((fn) => cleanups.push(fn), "alook-lw-");
 
 async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
   const start = Date.now();
@@ -47,81 +37,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<voi
     if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
     await new Promise((r) => setTimeout(r, 10));
   }
-}
-
-class FakeWorkSession {
-  readonly started: Array<{ id: string; text: string }> = [];
-  readonly sent: Array<{ id: string; text: string; delivery?: string }> = [];
-  readonly responses: AgentInteractiveInputResponse[] = [];
-  readonly stops: string[] = [];
-  interruptCalls = 0;
-  interruptResult: InterruptResult = { status: "accepted", requestId: "r", turnId: "t" };
-  private readonly queue: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-  private waiter: (() => void) | null = null;
-  private closed = false;
-
-  emit(event: Record<string, unknown>): void {
-    this.queue.push(event as unknown as AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>);
-    this.waiter?.();
-    this.waiter = null;
-  }
-
-  closeStream(): void {
-    this.closed = true;
-    this.waiter?.();
-    this.waiter = null;
-  }
-
-  asWorkSession(backend: BuiltinBackendId = "claude"): WorkSession {
-    return {
-      backend,
-      events: {
-        [Symbol.asyncIterator]: () => ({
-          next: async () => {
-            while (this.queue.length === 0 && !this.closed) {
-              await new Promise<void>((r) => { this.waiter = r; });
-            }
-            if (this.queue.length > 0) return { value: this.queue.shift()!, done: false };
-            return { value: undefined as never, done: true };
-          },
-        }),
-      },
-      start: async (msg): Promise<DeliveryReceipt> => {
-        this.started.push({ id: msg.id, text: msg.text });
-        return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: msg.id };
-      },
-      send: async (msg): Promise<DeliveryReceipt> => {
-        this.sent.push({ id: msg.id, text: msg.text, ...(msg.delivery ? { delivery: msg.delivery } : {}) });
-        return {
-          status: "accepted",
-          delivery: msg.delivery === "steer_only" ? "steer" : "prompt",
-          commandId: msg.id,
-          turnId: msg.id,
-        };
-      },
-      interrupt: async () => {
-        this.interruptCalls += 1;
-        return this.interruptResult;
-      },
-      respondToInput: async (input: AgentInteractiveInputResponse): Promise<AgentInteractiveInputResponseResult> => {
-        this.responses.push(input);
-        return { status: "accepted" };
-      },
-      stop: async (input) => {
-        this.stops.push(input.reason);
-        this.closeStream();
-        return { outcome: "stopped", requested: true, cleanup: { ok: true } };
-      },
-      snapshot: () => ({ state: "working" } as never),
-    } as unknown as WorkSession;
-  }
-}
-
-class MockSocket extends EventEmitter {
-  readonly sent: Array<Record<string, unknown>> = [];
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
-  close(): void { this.emit("close"); }
-  emitOpen(): void { this.emit("open"); }
 }
 
 function ipcRequest(

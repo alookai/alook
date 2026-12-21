@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, installMatchMediaMock, render, screen } from "@/test/react-dom-harness"
 
 vi.mock("@/components/brand/typewriter-visual", () => ({
   TypewriterVisual: ({ className }: { className?: string }) =>
@@ -10,16 +10,9 @@ vi.mock("@/components/brand/typewriter-visual", () => ({
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
 
 function mockMatchMedia({ mobile, reducedMotion = false }: { mobile: boolean; reducedMotion?: boolean }) {
-  window.matchMedia = vi.fn((query: string) => ({
-    matches: query.includes("max-width") ? mobile : query.includes("prefers-reduced-motion") ? reducedMotion : false,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })) as never
+  installMatchMediaMock((query) =>
+    query.includes("max-width") ? mobile : query.includes("prefers-reduced-motion") ? reducedMotion : false,
+  )
 }
 
 describe("SignInMobileTypewriter", () => {

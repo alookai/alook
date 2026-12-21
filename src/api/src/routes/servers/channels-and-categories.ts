@@ -1,6 +1,6 @@
 import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, DM_SERVER, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WORK_SERVER, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -13,6 +13,7 @@ import {
   formatFollowingBotsByChannel,
   makeFanoutDeps,
   parseJsonBody,
+  parseValidatedJsonBody,
   rejectBotResponse,
 } from "../route-helpers"
 
@@ -28,6 +29,31 @@ const SIDEBAR_QUERY_KEYS = [
 
 const StrippedCommunityCategoryResourceSchema = CommunityCategoryResourceSchema.strip()
 const StrippedForumSidebarChannelSummarySchema = CommunityForumSidebarChannelSummarySchema.strip()
+
+async function requireServerAdminRoute(c: Context<AppEnv>) {
+  const serverId = c.req.param("id")
+  if (!serverId) return { ok: false as const, response: c.json({ error: "missing server id" }, 400) }
+  const authUser = c.get("humanAuth")!
+  const db = getPrimaryDb(c.env.DB)
+  const auth = await requireServerAdmin(db, serverId, authUser.userId)
+  if (!auth.ok) return { ok: false as const, response: c.json({ error: auth.error }, auth.status) }
+  return { ok: true as const, serverId, authUser, db }
+}
+
+async function requireOwnedCategoryAdmin(c: Context<AppEnv>) {
+  const serverId = c.req.param("id")
+  const categoryId = c.req.param("catId")
+  if (!serverId || !categoryId) return { ok: false as const, response: c.json({ error: "missing params" }, 400) }
+  const authUser = c.get("humanAuth")!
+  const db = getPrimaryDb(c.env.DB)
+  const auth = await requireServerAdmin(db, serverId, authUser.userId)
+  if (!auth.ok) return { ok: false as const, response: c.json({ error: auth.error }, auth.status) }
+  const category = await queries.communityCategory.getCategory(db, categoryId)
+  if (!category || category.serverId !== serverId) {
+    return { ok: false as const, response: c.json({ error: "category not found" }, 404) }
+  }
+  return { ok: true as const, serverId, categoryId, db, category }
+}
 
 export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
   .get("/:id/categories", requireHumanAuth(), async (c) => {
@@ -51,12 +77,9 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     )
   })
   .post("/:id/categories", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const guard = await requireServerAdminRoute(c)
+    if (!guard.ok) return guard.response
+    const { serverId, authUser, db } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ name?: unknown; private?: boolean }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -98,12 +121,9 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     return c.json({ category }, 201)
   })
   .patch("/:id/categories/reorder", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const guard = await requireServerAdminRoute(c)
+    if (!guard.ok) return guard.response
+    const { serverId, db } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ categoryIds?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -143,18 +163,9 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     return c.json({ ok: true }, 200)
   })
   .patch("/:id/categories/:catId", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    const categoryId = c.req.param("catId")
-    if (!serverId || !categoryId) return c.json({ error: "missing params" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-
-    const category = await queries.communityCategory.getCategory(db, categoryId)
-    if (!category || category.serverId !== serverId) {
-      return c.json({ error: "category not found" }, 404)
-    }
+    const guard = await requireOwnedCategoryAdmin(c)
+    if (!guard.ok) return guard.response
+    const { serverId, categoryId, db } = guard
 
     const [body, bodyErr] = await parseJsonBody<{ name?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -194,18 +205,9 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     return c.json(updated, 200)
   })
   .delete("/:id/categories/:catId", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    const categoryId = c.req.param("catId")
-    if (!serverId || !categoryId) return c.json({ error: "missing params" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-
-    const category = await queries.communityCategory.getCategory(db, categoryId)
-    if (!category || category.serverId !== serverId) {
-      return c.json({ error: "category not found" }, 404)
-    }
+    const guard = await requireOwnedCategoryAdmin(c)
+    if (!guard.ok) return guard.response
+    const { serverId, categoryId, db } = guard
 
     const hasChannels = await queries.communityCategory.hasChannels(db, categoryId)
     if (hasChannels) {
@@ -246,21 +248,18 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     return c.json({ channels }, 200, { "Cache-Control": "private, no-store" })
   })
   .patch("/:id/channels/reorder", requireHumanAuth(), async (c) => {
-    const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
-    const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
-    const auth = await requireServerAdmin(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const guard = await requireServerAdminRoute(c)
+    if (!guard.ok) return guard.response
+    const { serverId, db } = guard
 
-    const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    const [parsedData, bodyErr] = await parseValidatedJsonBody(
+      c.req.raw,
+      channelReorderRequestSchema,
+      "invalid channel order",
+    )
     if (bodyErr) return bodyErr
-    const parsed = channelReorderRequestSchema.safeParse(body)
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.issues[0]?.message ?? "invalid channel order" }, 400)
-    }
 
-    const { channelIds, move } = parsed.data
+    const { channelIds, move } = parsedData
     const channels = await queries.communityChannel.getServerRootChannelsByIds(
       db,
       serverId,

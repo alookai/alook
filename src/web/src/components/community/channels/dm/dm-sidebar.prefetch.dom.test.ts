@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { act, fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
+import { act, fireEvent, installMatchMediaMock, render, screen, setupUser } from "@/test/react-dom-harness"
 import { DmSidebar, DmSidebarSkeleton } from "./dm-sidebar"
 
 describe("DmSidebar navigation intent", () => {
@@ -470,17 +470,7 @@ describe("DmSidebar navigation intent", () => {
 
   it("opens lazy DM pin menu via touch long-press, suppresses release click, and pins on first tap", async () => {
     vi.useFakeTimers()
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn((query: string) => ({
-      matches: !query.includes("hover: hover"),
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })) as unknown as typeof window.matchMedia
+    const restoreMatchMedia = installMatchMediaMock((query) => !query.includes("hover: hover"))
     try {
       const onPickDm = vi.fn()
       const onTogglePinDm = vi.fn()
@@ -517,7 +507,7 @@ describe("DmSidebar navigation intent", () => {
       fireEvent.click(pinItem)
       expect(onTogglePinDm).toHaveBeenCalledExactlyOnceWith(dm)
     } finally {
-      window.matchMedia = originalMatchMedia
+      restoreMatchMedia()
       vi.useRealTimers()
     }
   })

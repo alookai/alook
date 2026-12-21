@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { CommunityFolder, NavigationServer } from "@/lib/community/models/navigation"
 import type { ServerRailEntry } from "@alook/shared"
@@ -56,16 +56,10 @@ const TOP_ORDER: ServerRailEntry[] = [
 ]
 
 function stubMatchMedia(reducedMotion: boolean) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: reducedMotion && query.includes("prefers-reduced-motion"),
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  }))
+  vi.stubGlobal(
+    "matchMedia",
+    createMatchMediaMock((query) => reducedMotion && query.includes("prefers-reduced-motion")),
+  )
 }
 
 function setScrollGeometry(

@@ -78,7 +78,6 @@ describe("useCommunityWs — presence", () => {
       online: true,
     }
     capturedOnMessage!(currentCommunityEventFixture(event))
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     expect(getCapturedRuntime().ws.get().presenceByUserId.get("u_pres")).toBe("online")
     expect(registry.collections.profiles.get("u_pres")?.id).toBe("u_pres")
     expect(capturedQueryClient.getQueryData(communityKeys.friendsPresence())).toEqual({
@@ -103,7 +102,6 @@ describe("useCommunityWs — presence", () => {
 
   it("applies an exact offline delta without mutating presence query snapshots", async () => {
     await mountHook()
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
 
     capturedQueryClient.setQueryData(communityKeys.friendsPresence(), {
       online: ["friend_non_member"],
@@ -539,7 +537,6 @@ describe("useCommunityWs — status.update", () => {
       statusText: "Vibing",
     }
     capturedOnMessage!(currentCommunityEventFixture(event))
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     expect(getCapturedRuntime().ws.get()).not.toHaveProperty("profilesByUserId")
     expect(getCapturedRuntime().ws.get().presenceByUserId.has("u_status")).toBe(false)
     expect(spy).not.toHaveBeenCalled()
@@ -603,7 +600,6 @@ describe("useCommunityWs — bot audit events", () => {
 
     capturedOnMessage!(currentCommunityEventFixture(event))
 
-    const { useCommunityWsStore } = await import("@/stores/community/ws")
     expect(capturedQueryClient.getQueryData<{ pages: { events: unknown[] }[] }>(communityKeys.botAuditLog("bot_stop"))?.pages[0].events).toEqual([{
       id: "audit_stop",
       kind: "turn_interrupt",
@@ -674,7 +670,6 @@ describe("useCommunityWs — machines", () => {
     await dispatch(replacement)
     expect(readCache()).toEqual({ machines: [replacement, original], machineCapacity: { ...capacity, ownedCount: 2 } })
     if (kind === "created") {
-      const { useCommunityStore } = await import("@/stores/community")
       expect(getCapturedRuntime().ui.get().acceptedMachinePairing).toEqual({ tokenId: "cmt_live", machineId: "new" })
     }
   })

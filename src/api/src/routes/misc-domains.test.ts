@@ -5,8 +5,10 @@ import {
   createRouteRequester,
   makeApiEnv,
   makeHumanSession,
+  makeMockDbServices,
   makeRunnerKeyAuth,
   makeSignedSessionCookie,
+  mockSharedDbQueries,
 } from "./route-test-helpers"
 
 const m = vi.hoisted(() => ({
@@ -50,93 +52,71 @@ const m = vi.hoisted(() => ({
   listMemberUserIds: vi.fn(),
 }))
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../services/db", () => makeMockDbServices())
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: { ...actual.queries.session, getSessionWithUserByToken: m.getSessionWithUserByToken },
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
-        findActiveCredentialByBearer: m.findActiveCredentialByBearer,
-        isBotOnline: m.isBotOnline,
-      },
-      communityWorkThread: { ...actual.queries.communityWorkThread, getWorkThreadByChannelId: m.getWorkThreadByChannelId },
-      user: { ...actual.queries.user, getUserInternal: m.getUserInternal, getUsersByIds: m.getUsersByIds },
-      communityBot: { ...actual.queries.communityBot, getBotBinding: m.getBotBinding, listBotsForOwner: m.listBotsForOwner },
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        getInviteByToken: m.getInviteByToken,
-        useInvite: m.useInvite,
-        revokeInvite: m.revokeInvite,
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: m.getServer,
-        resolveServerByNameForMember: m.resolveServerByNameForMember,
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        countMembers: m.countMembers,
-        listMembers: m.listMembers,
-        getMember: m.getMember,
-        listMemberUserIds: m.listMemberUserIds,
-      },
-      communityBan: { ...actual.queries.communityBan, findBannedUserIdInServer: m.findBannedUserIdInServer },
-      communityPushDevice: {
-        ...actual.queries.communityPushDevice,
-        registerPushDevice: m.registerPushDevice,
-        disablePushDevice: m.disablePushDevice,
-      },
-      communitySchedule: {
-        ...actual.queries.communitySchedule,
-        listOwnerScheduleEvents: m.listOwnerScheduleEvents,
-        getScheduleEventById: m.getScheduleEventById,
-        createScheduleEvent: m.createScheduleEvent,
-        updateScheduleEvent: m.updateScheduleEvent,
-        deleteScheduleEvent: m.deleteScheduleEvent,
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        resolveChannelByNameForMember: m.resolveChannelByNameForMember,
-        getChannel: m.getChannel,
-        getChannelType: vi.fn(async () => "text"),
-        getChannelForMember: m.getChannelForMember,
-        resolveChannelAccessContext: m.resolveChannelAccessContext,
-      },
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        resolveUnreadNoticeChannel: vi.fn(async () => "/Studio#0042/general"),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessageIdentityByChannelAndSeq: m.getMessageIdentityByChannelAndSeq,
-        getMessagesByIdsInChannels: vi.fn(async () => [{ id: "msg_1", channelId: "ch_1", seq: 1, content: "Hello" }]),
-      },
-      communityUserProfile: { ...actual.queries.communityUserProfile, getPublicProfileForViewer: m.getPublicProfileForViewer },
-      communityFunnelAnalytics: { ...actual.queries.communityFunnelAnalytics, claimPendingEvents: m.claimPendingEvents },
-      productAnalytics: {
-        ...actual.queries.productAnalytics,
-        enrichUserAttribution: m.enrichUserAttribution,
-        recordFirstHumanMessage: m.recordFirstHumanMessage,
-      },
-      communityDiagnosticReport: {
-        ...actual.queries.communityDiagnosticReport,
-        getDiagnosticReportForOwner: m.getDiagnosticReportForOwner,
-        timeoutPendingDiagnosticReport: m.timeoutPendingDiagnosticReport,
-      },
-      communityFeedback: { ...actual.queries.communityFeedback, submitFeedback: m.submitFeedback },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
+    communityMachine: {
+      findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
+      findActiveCredentialByBearer: m.findActiveCredentialByBearer,
+      isBotOnline: m.isBotOnline,
     },
-  }
-})
+    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+    user: { getUserInternal: m.getUserInternal, getUsersByIds: m.getUsersByIds },
+    communityBot: { getBotBinding: m.getBotBinding, listBotsForOwner: m.listBotsForOwner },
+    communityInvite: {
+      getInviteByToken: m.getInviteByToken,
+      useInvite: m.useInvite,
+      revokeInvite: m.revokeInvite,
+    },
+    communityServer: {
+      getServer: m.getServer,
+      resolveServerByNameForMember: m.resolveServerByNameForMember,
+    },
+    communityMember: {
+      countMembers: m.countMembers,
+      listMembers: m.listMembers,
+      getMember: m.getMember,
+      listMemberUserIds: m.listMemberUserIds,
+    },
+    communityBan: { findBannedUserIdInServer: m.findBannedUserIdInServer },
+    communityPushDevice: {
+      registerPushDevice: m.registerPushDevice,
+      disablePushDevice: m.disablePushDevice,
+    },
+    communitySchedule: {
+      listOwnerScheduleEvents: m.listOwnerScheduleEvents,
+      getScheduleEventById: m.getScheduleEventById,
+      createScheduleEvent: m.createScheduleEvent,
+      updateScheduleEvent: m.updateScheduleEvent,
+      deleteScheduleEvent: m.deleteScheduleEvent,
+    },
+    communityChannel: {
+      resolveChannelByNameForMember: m.resolveChannelByNameForMember,
+      getChannel: m.getChannel,
+      getChannelType: vi.fn(async () => "text"),
+      getChannelForMember: m.getChannelForMember,
+      resolveChannelAccessContext: m.resolveChannelAccessContext,
+    },
+    communityAgentInbox: { resolveUnreadNoticeChannel: vi.fn(async () => "/Studio#0042/general") },
+    communityMessage: {
+      getMessageIdentityByChannelAndSeq: m.getMessageIdentityByChannelAndSeq,
+      getMessagesByIdsInChannels: vi.fn(async () => [{ id: "msg_1", channelId: "ch_1", seq: 1, content: "Hello" }]),
+    },
+    communityUserProfile: { getPublicProfileForViewer: m.getPublicProfileForViewer },
+    communityFunnelAnalytics: { claimPendingEvents: m.claimPendingEvents },
+    productAnalytics: {
+      enrichUserAttribution: m.enrichUserAttribution,
+      recordFirstHumanMessage: m.recordFirstHumanMessage,
+    },
+    communityDiagnosticReport: {
+      getDiagnosticReportForOwner: m.getDiagnosticReportForOwner,
+      timeoutPendingDiagnosticReport: m.timeoutPendingDiagnosticReport,
+    },
+    communityFeedback: { submitFeedback: m.submitFeedback },
+  }),
+)
 
 import { app } from "../app"
 

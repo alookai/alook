@@ -2,6 +2,7 @@ import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOU
 import type { Database, queries } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
+import type { ApiPrefetchedBundleMessage } from "../services/attention-resources"
 import type { ApiExecutionContextLike } from "../services/broadcast"
 import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
@@ -306,4 +307,73 @@ export async function broadcastNotificationPolicyRevision(
     inboxChanged: true,
     reason: "notification_policy",
   })
+}
+
+function parseOptionalJsonEmbeds(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? undefined
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+export function buildPrefetchedBundleMessages(
+  rows: ReadonlyArray<{
+    message?: {
+      id: string
+      channelId: string
+      authorId: string
+      content: string | null
+      type: string | null
+      mentionType: string | null
+      replyToId: string | null
+      embeds: unknown
+      seq: number
+      createdAt: string
+      clientNonce: string | null
+      friendshipId: string | null
+      deletedAt: string | null
+    } | null
+    author?: {
+      name: string
+      image: string | null
+      avatarVersion: number
+      ownerUserId: string | null
+    } | null
+  }>,
+): ApiPrefetchedBundleMessage[] | undefined {
+  if (
+    rows.length === 0
+    || !rows.every(
+      (row) =>
+        row.message
+        && row.author
+        && typeof row.message.channelId === "string"
+        && typeof row.message.authorId === "string"
+        && typeof row.message.seq === "number"
+        && typeof row.author.name === "string",
+    )
+  ) {
+    return undefined
+  }
+  return rows.map((row) => ({
+    id: row.message!.id,
+    channelId: row.message!.channelId,
+    authorId: row.message!.authorId,
+    authorName: row.author!.name,
+    authorImage: row.author!.image,
+    authorAvatarVersion: row.author!.avatarVersion,
+    authorOwnerUserId: row.author!.ownerUserId,
+    content: row.message!.content,
+    type: row.message!.type,
+    mentionType: row.message!.mentionType,
+    replyToId: row.message!.replyToId,
+    embeds: parseOptionalJsonEmbeds(row.message!.embeds),
+    seq: row.message!.seq,
+    createdAt: row.message!.createdAt,
+    clientNonce: row.message!.clientNonce,
+    friendshipId: row.message!.friendshipId,
+    deletedAt: row.message!.deletedAt,
+  }))
 }

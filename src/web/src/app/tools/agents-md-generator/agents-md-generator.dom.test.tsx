@@ -1,31 +1,18 @@
-import type { ComponentProps } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  expectClosedAdvancedDetails,
+  expectEmbedModeHiddenChrome,
+  expectResponsiveComparisonRows,
+  expectSingleRowTablists,
+  expectToolJsonLd,
+  resetToolDomTestState,
+} from "@/test/tool-dom-test-helpers"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { DEFAULT_GENERATOR_CONFIG, encodeConfigToHash } from "@/lib/tools/agents-md-generator"
 import { AGENTS_MD_GENERATOR_FAQS } from "@/lib/tools/agents-md-guide"
 import AgentsMdGeneratorPage, { metadata } from "./page"
 
-vi.mock("@/components/home/public-site-header", () => ({
-  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
-    <header data-testid="mock-public-header" data-path={currentPath} />
-  ),
-}))
-vi.mock("@/components/home/landing-footer", () => ({
-  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
-}))
-vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
-    <a href={typeof href === "string" ? href : String(href)} {...props}>
-      {children}
-    </a>
-  ),
-}))
-
-afterEach(() => {
-  window.history.replaceState({}, "", "/")
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-})
+afterEach(resetToolDomTestState)
 
 describe("AgentsMdGeneratorPage v2", () => {
   it("exports canonical SEO metadata for /tools/agents-md-generator", () => {
@@ -61,26 +48,14 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect(screen.getByTestId("active-output-path")).toHaveTextContent("AGENTS.md")
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — my-nextjs-app")
 
-    const tablists = screen.getAllByRole("tablist")
-    expect(tablists).toHaveLength(3)
-    for (const tablist of tablists) {
-      expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-      expect(tablist).not.toHaveClass("flex-wrap")
-    }
-    const advancedDetails = container.querySelector("details")
-    expect(advancedDetails).not.toBeNull()
-    expect(advancedDetails?.hasAttribute("open")).toBe(false)
-    const advancedSummary = advancedDetails?.querySelector('summary[data-slot="tool-summary"]')
+    expectSingleRowTablists(3)
+    const advancedDetails = expectClosedAdvancedDetails(container)
+    const advancedSummary = advancedDetails.querySelector('summary[data-slot="tool-summary"]')
     expect(advancedSummary?.querySelector(".flex-col")).not.toBeNull()
     expect(advancedSummary?.querySelector(".truncate")).toBeNull()
     expect(advancedSummary?.querySelector(".wrap-break-word")).not.toBeNull()
 
-    const comparisonRows = container.querySelectorAll("table tbody tr")
-    expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
-    for (const row of comparisonRows) {
-      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
-      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
-    }
+    expectResponsiveComparisonRows(container, 4)
 
     // Alook local privacy filter uses accurate hard-block wording (zero local-filter scrub regression)
     const pageText = container.textContent ?? ""
@@ -99,11 +74,7 @@ describe("AgentsMdGeneratorPage v2", () => {
       expect(screen.getByText(faq.question)).toBeInTheDocument()
     }
 
-    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
-      "@graph": Array<Record<string, unknown>>
-    }
-    expect(parsed["@graph"].map((node) => node["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
-    expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3)
+    expectToolJsonLd(container, { breadcrumbLength: 3 })
   })
 
   it("keeps top switcher clean, applies templates from the config dropdown, and resets cleanly", async () => {
@@ -186,14 +157,10 @@ describe("AgentsMdGeneratorPage v2", () => {
   it("hides site chrome and guide in ?embed=1 mode and displays attribution footer", () => {
     window.history.replaceState({}, "", "/tools/agents-md-generator?embed=1")
     const { container } = render(<AgentsMdGeneratorPage />)
-
-    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
-    expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toBeNull()
-    expect(screen.queryByTestId("mock-public-header")).toBeNull()
-    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
-    expect(screen.getByRole("link", { name: /Powered by Alook AGENTS\.md Generator/i })).toHaveAttribute(
-      "href",
-      "https://alook.ai/tools/agents-md-generator",
-    )
+    expectEmbedModeHiddenChrome(container, {
+      hideStamp: true,
+      attributionName: /Powered by Alook AGENTS\.md Generator/i,
+      attributionHref: "https://alook.ai/tools/agents-md-generator",
+    })
   })
 })

@@ -1,95 +1,59 @@
 import { createCipheriv, createHash, createHmac } from "node:crypto"
 import { DEFAULT_BOT_IM_CONFIG, type StoredBotWebhook } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../types"
 
 const mockCheckRateLimit = vi.fn()
-const mockGetSessionWithUserByToken = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetServer = vi.fn()
-const mockResolveServerByNameForMember = vi.fn()
-const mockGetFriendByHandle = vi.fn()
-const mockGetBotWebhookByTokenHash = vi.fn()
-const mockUpdateBotWebhook = vi.fn()
-const mockCreateBotWebhookDelivery = vi.fn()
-const mockGetBotWebhookById = vi.fn()
-const mockGetDefaultPlanOffer = vi.fn()
-const mockListPrices = vi.fn()
-const mockGetPageByPublicShareToken = vi.fn()
-const mockUpsertDeletionChallenge = vi.fn()
-const mockGetWorkThreadDailyUsage = vi.fn()
-const mockListServerInvites = vi.fn()
-const mockCreateInvite = vi.fn()
-const mockListServerManagerUserIds = vi.fn()
 
-vi.mock("../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
-}))
+vi.mock("../services/db", () => makeMockDbServices())
 
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mockGetServer(...args),
-        resolveServerByNameForMember: (...args: unknown[]) =>
-          mockResolveServerByNameForMember(...args),
-      },
-      automation: {
-        ...actual.queries.automation,
-        getFriendByHandle: (...args: unknown[]) => mockGetFriendByHandle(...args),
-      },
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        listServerInvites: (...args: unknown[]) => mockListServerInvites(...args),
-        createInvite: (...args: unknown[]) => mockCreateInvite(...args),
-        listServerManagerUserIds: (...args: unknown[]) => mockListServerManagerUserIds(...args),
-      },
-      communityBotWebhook: {
-        ...actual.queries.communityBotWebhook,
-        getBotWebhookByTokenHash: (...args: unknown[]) => mockGetBotWebhookByTokenHash(...args),
-        getBotWebhookById: (...args: unknown[]) => mockGetBotWebhookById(...args),
-        updateBotWebhook: (...args: unknown[]) => mockUpdateBotWebhook(...args),
-        createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
-      },
-      billing: {
-        ...actual.queries.billing,
-        getDefaultPlanOffer: (...args: unknown[]) => mockGetDefaultPlanOffer(...args),
-        listPrices: (...args: unknown[]) => mockListPrices(...args),
-      },
-      communityPage: {
-        ...actual.queries.communityPage,
-        getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
-      },
-      accountDeletion: {
-        ...actual.queries.accountDeletion,
-        upsertDeletionChallenge: (...args: unknown[]) => mockUpsertDeletionChallenge(...args),
-      },
-      communityWorkThread: {
-        ...actual.queries.communityWorkThread,
-        getWorkThreadDailyUsage: (...args: unknown[]) => mockGetWorkThreadDailyUsage(...args),
-      },
-    },
-  }
-})
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+  },
+  communityServer: {
+    getServer: vi.fn(),
+    resolveServerByNameForMember: vi.fn(),
+  },
+  automation: {
+    getFriendByHandle: vi.fn(),
+  },
+  communityInvite: {
+    listServerInvites: vi.fn(),
+    createInvite: vi.fn(),
+    listServerManagerUserIds: vi.fn(),
+  },
+  communityBotWebhook: {
+    getBotWebhookByTokenHash: vi.fn(),
+    getBotWebhookById: vi.fn(),
+    updateBotWebhook: vi.fn(),
+    createBotWebhookDelivery: vi.fn(),
+  },
+  billing: {
+    getDefaultPlanOffer: vi.fn(),
+    listPrices: vi.fn(),
+  },
+  communityPage: {
+    getPageByPublicShareToken: vi.fn(),
+  },
+  accountDeletion: {
+    upsertDeletionChallenge: vi.fn(),
+  },
+  communityWorkThread: {
+    getWorkThreadDailyUsage: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 import { sendDeletionCode } from "../services/account-deletion-challenge"
@@ -165,7 +129,7 @@ describe("RedTeam R1 API security regressions", () => {
 
   it("#1 rejects revoked sessions on /api/work/* despite valid cookie cache and sets private no-store + Vary: Cookie", async () => {
     const cookieHeader = `${makeCookie("tok_revoked")}; ${makeSignedSessionDataCookie("u1")}`
-    mockGetSessionWithUserByToken.mockResolvedValueOnce(null)
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce(null)
 
     const revokedRes = await app.request(
       "https://alook.ai/api/work/usage",
@@ -173,11 +137,11 @@ describe("RedTeam R1 API security regressions", () => {
       makeEnv(),
     )
     expect(revokedRes.status).toBe(401)
-    expect(mockGetSessionWithUserByToken).toHaveBeenCalledTimes(1)
+    expect(q.session.getSessionWithUserByToken).toHaveBeenCalledTimes(1)
     expect(revokedRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
     expect(revokedRes.headers.get("Vary")).toContain("Cookie")
 
-    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce({
       sessionId: "sess_live",
       userId: "u1",
       email: "u1@example.test",
@@ -185,7 +149,7 @@ describe("RedTeam R1 API security regressions", () => {
       isBot: false,
       deletedAt: null,
     })
-    mockGetWorkThreadDailyUsage.mockResolvedValueOnce({ days: 30, totals: {}, daily: [] })
+    q.communityWorkThread.getWorkThreadDailyUsage.mockResolvedValueOnce({ days: 30, totals: {}, daily: [] })
     const okRes = await app.request(
       "https://alook.ai/api/work/usage",
       { headers: { Cookie: makeCookie("tok_live") } },
@@ -197,18 +161,18 @@ describe("RedTeam R1 API security regressions", () => {
   })
 
   it("#2 blocks non-admin automation friend invite when server invitePolicy is admins_only", async () => {
-    mockResolveServerByNameForMember.mockResolvedValueOnce([
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
       { id: "srv_1", name: "demo", discriminator: "0001" },
     ])
-    mockGetFriendByHandle.mockResolvedValueOnce({
+    q.automation.getFriendByHandle.mockResolvedValueOnce({
       id: "friend_1",
       name: "Bob",
       discriminator: "0002",
       isBot: false,
       ownerUserId: null,
     })
-    mockGetMember.mockResolvedValueOnce({ id: "m_1", userId: "u_member", role: "member" })
-    mockGetServer.mockResolvedValueOnce({
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "m_1", userId: "u_member", role: "member" })
+    q.communityServer.getServer.mockResolvedValueOnce({
       id: "srv_1",
       ownerId: "u_owner",
       invitePolicy: "admins_only",
@@ -228,7 +192,7 @@ describe("RedTeam R1 API security regressions", () => {
       },
     )
     expect(res.status).toBe(403)
-    expect(mockCreateInvite).not.toHaveBeenCalled()
+    expect(q.communityInvite.createInvite).not.toHaveBeenCalled()
   })
 
   it("#5 blocks Feishu plaintext downgrade, missing signature, stale timestamp, and secret-less save", async () => {
@@ -262,7 +226,7 @@ describe("RedTeam R1 API security regressions", () => {
       createdAtMs: 1,
       updatedAtMs: 1,
     }
-    mockGetBotWebhookByTokenHash.mockResolvedValue(webhook)
+    q.communityBotWebhook.getBotWebhookByTokenHash.mockResolvedValue(webhook)
     const token = "bwh_1234567890abcdef1234567890abcdef"
 
     // 1. Plaintext downgrade rejected when encryptKey is configured
@@ -372,7 +336,7 @@ describe("RedTeam R1 API security regressions", () => {
     )
     expect(createNoSecret).toMatchObject({ ok: false, status: 400 })
 
-    mockGetBotWebhookById.mockResolvedValueOnce(webhook)
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(webhook)
     const updateClearedSecrets = await executeUpdateBotWebhook(
       env,
       {} as never,
@@ -386,12 +350,12 @@ describe("RedTeam R1 API security regressions", () => {
   })
 
   it("#6 caches GET /api/pricing with singleflight dedupe, public SWR headers, and per-IP miss rate limit", async () => {
-    mockGetDefaultPlanOffer.mockResolvedValue({
+    q.billing.getDefaultPlanOffer.mockResolvedValue({
       plan: { id: "free", displayName: "Free" },
       botLimit: 2,
       machineLimit: 1,
     })
-    mockListPrices.mockResolvedValue([
+    q.billing.listPrices.mockResolvedValue([
       { priceId: "price_pro", planId: "pro", displayName: "Pro", botLimit: 10, machineLimit: 5 },
     ])
     const retrieve = vi.fn(async () => ({
@@ -448,7 +412,7 @@ describe("RedTeam R1 API security regressions", () => {
     const tokenA = "A".repeat(43)
     const tokenB = "B".repeat(43)
     const tokenC = "C".repeat(43)
-    mockGetPageByPublicShareToken.mockResolvedValue(null)
+    q.communityPage.getPageByPublicShareToken.mockResolvedValue(null)
 
     const ipA = { "cf-connecting-ip": "198.51.100.10" }
     const ipB = { "cf-connecting-ip": "198.51.100.20" }

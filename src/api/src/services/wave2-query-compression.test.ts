@@ -1,5 +1,6 @@
 import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mockSharedDbQueries } from "../routes/route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   getInviteByToken: vi.fn(),
@@ -33,92 +34,41 @@ const mocks = vi.hoisted(() => ({
   getUsersPublicProfilesByIds: vi.fn(),
 }))
 
-vi.mock("@alook/shared/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared/db")>()
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      communityInvite: {
-        ...actual.queries.communityInvite,
-        getInviteByToken: (...args: unknown[]) => mocks.getInviteByToken(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServer: (...args: unknown[]) => mocks.getServer(...args),
-        listUserServers: (...args: unknown[]) => mocks.listUserServers(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        countMembers: (...args: unknown[]) => mocks.countMembers(...args),
-        listMembers: (...args: unknown[]) => mocks.listMembers(...args),
-      },
-      communityFriendship: {
-        ...actual.queries.communityFriendship,
-        checkFriendshipRelationsBatch: (...args: unknown[]) =>
-          mocks.checkFriendshipRelationsBatch(...args),
-      },
-      communityCategory: {
-        ...actual.queries.communityCategory,
-        listCategoriesByServers: (...args: unknown[]) => mocks.listCategoriesByServers(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listChannelsForMember: (...args: unknown[]) => mocks.listChannelsForMember(...args),
-        listServerChannelsForViewerBatch: (...args: unknown[]) =>
-          mocks.listServerChannelsForViewerBatch(...args),
-        getChannelForMember: (...args: unknown[]) => mocks.getChannelForMember(...args),
-        getChannelType: (...args: unknown[]) => mocks.getChannelType(...args),
-        canUserWriteChannel: (...args: unknown[]) => mocks.canUserWriteChannel(...args),
-      },
-      communityGroupDm: {
-        ...actual.queries.communityGroupDm,
-        listGroupDMs: (...args: unknown[]) => mocks.listGroupDms(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessage: (...args: unknown[]) => mocks.getMessageById(...args),
-        listMessages: (...args: unknown[]) => mocks.listMessages(...args),
-        getMessageByChannelAndSeq: (...args: unknown[]) => mocks.getMessageByChannelAndSeq(...args),
-        getLatestMessageSeq: (...args: unknown[]) => mocks.getLatestMessageSeq(...args),
-        getFirstPeerMessageAfterSeq: (...args: unknown[]) => mocks.getFirstPeerMessageAfterSeq(...args),
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        getReadState: (...args: unknown[]) => mocks.getReadState(...args),
-      },
-      communityDm: {
-        ...actual.queries.communityDm,
-        getDMPeer: (...args: unknown[]) => mocks.getDMPeer(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-        listMessageAttachments: (...args: unknown[]) => mocks.listMessageAttachments(...args),
-      },
-      communityReaction: {
-        ...actual.queries.communityReaction,
-        listMessageReactions: (...args: unknown[]) => mocks.listMessageReactions(...args),
-      },
-      communityMessageTag: {
-        ...actual.queries.communityMessageTag,
-        listMessageTags: (...args: unknown[]) => mocks.listMessageTags(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        listThreadSummariesByParentMessages: (...args: unknown[]) =>
-          mocks.listThreadSummariesByParentMessages(...args),
-      },
-      user: {
-        ...actual.queries.user,
-        getUsersByIds: (...args: unknown[]) => mocks.getUsersByIds(...args),
-        getUserInternal: (...args: unknown[]) => mocks.getUserInternal(...args),
-        getUsersPublicProfilesByIds: (...args: unknown[]) =>
-          mocks.getUsersPublicProfilesByIds(...args),
-      },
+vi.mock("@alook/shared/db", () =>
+  mockSharedDbQueries({
+    communityInvite: { getInviteByToken: mocks.getInviteByToken },
+    communityServer: { getServer: mocks.getServer, listUserServers: mocks.listUserServers },
+    communityMember: { countMembers: mocks.countMembers, listMembers: mocks.listMembers },
+    communityFriendship: { checkFriendshipRelationsBatch: mocks.checkFriendshipRelationsBatch },
+    communityCategory: { listCategoriesByServers: mocks.listCategoriesByServers },
+    communityChannel: {
+      listChannelsForMember: mocks.listChannelsForMember,
+      listServerChannelsForViewerBatch: mocks.listServerChannelsForViewerBatch,
+      getChannelForMember: mocks.getChannelForMember,
+      getChannelType: mocks.getChannelType,
+      canUserWriteChannel: mocks.canUserWriteChannel,
     },
-  }
-})
+    communityGroupDm: { listGroupDMs: mocks.listGroupDms },
+    communityMessage: {
+      getMessage: mocks.getMessageById,
+      listMessages: mocks.listMessages,
+      getMessageByChannelAndSeq: mocks.getMessageByChannelAndSeq,
+      getLatestMessageSeq: mocks.getLatestMessageSeq,
+      getFirstPeerMessageAfterSeq: mocks.getFirstPeerMessageAfterSeq,
+    },
+    communityReadState: { getReadState: mocks.getReadState },
+    communityDm: { getDMPeer: mocks.getDMPeer },
+    communityAttachment: { listMessageAttachments: mocks.listMessageAttachments },
+    communityReaction: { listMessageReactions: mocks.listMessageReactions },
+    communityMessageTag: { listMessageTags: mocks.listMessageTags },
+    communityThread: { listThreadSummariesByParentMessages: mocks.listThreadSummariesByParentMessages },
+    user: {
+      getUsersByIds: mocks.getUsersByIds,
+      getUserInternal: mocks.getUserInternal,
+      getUsersPublicProfilesByIds: mocks.getUsersPublicProfilesByIds,
+    },
+  }),
+)
 
 vi.mock("./permissions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./permissions")>()

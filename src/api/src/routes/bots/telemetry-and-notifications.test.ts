@@ -1,83 +1,51 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createRouteRequester, makeHumanSession } from "../route-test-helpers"
+import {
+  createRouteRequester,
+  makeHumanSession,
+  makeMockDbServices,
+  mockSharedDbQueries,
+} from "../route-test-helpers"
 
-const mockGetSessionWithUserByToken = vi.fn()
-const mockListOwnedBotActivityEvents = vi.fn()
-const mockGetBotOwnedBy = vi.fn()
-const mockListAccessVisibleAnchorScopeForUser = vi.fn()
-const mockListMarksForUser = vi.fn()
-const mockGetChannelsByIds = vi.fn()
-const mockGetServersByIds = vi.fn()
-const mockGetChannel = vi.fn()
-const mockGetChannelForMember = vi.fn()
-const mockGetMember = vi.fn()
-const mockGetChannelSetting = vi.fn()
-const mockSetChannelLevel = vi.fn()
-const mockRemoveChannelOverride = vi.fn()
-const mockGetServerSetting = vi.fn()
-const mockSetServerLevel = vi.fn()
-const mockRemoveServerOverride = vi.fn()
+vi.mock("../../services/db", () => makeMockDbServices())
 
-vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  communityBotAuditLog: {
+    listOwnedBotActivityEvents: vi.fn(),
+  },
+  communityBot: {
+    getBotOwnedBy: vi.fn(),
+  },
+  communityAgentInbox: {
+    listAccessVisibleAnchorScopeForUser: vi.fn(),
+  },
+  communityMessageMark: {
+    listMarksForUser: vi.fn(),
+  },
+  communityChannel: {
+    getChannelsByIds: vi.fn(),
+    getChannel: vi.fn(),
+    getChannelForMember: vi.fn(),
+  },
+  communityServer: {
+    getServersByIds: vi.fn(),
+  },
+  communityMember: {
+    getMember: vi.fn(),
+  },
+  communityNotificationSetting: {
+    getChannelSetting: vi.fn(),
+    setChannelLevel: vi.fn(),
+    removeChannelOverride: vi.fn(),
+    getServerSetting: vi.fn(),
+    setServerLevel: vi.fn(),
+    removeServerOverride: vi.fn(),
+  },
 }))
 
-vi.mock("@alook/shared/db", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-  return {
-    ...actual,
-    withD1Retry: (op: () => unknown) => op(),
-    queries: {
-      ...actual.queries,
-      session: {
-        ...actual.queries.session,
-        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
-      },
-      communityBotAuditLog: {
-        ...actual.queries.communityBotAuditLog,
-        listOwnedBotActivityEvents: (...args: unknown[]) =>
-          mockListOwnedBotActivityEvents(...args),
-      },
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-      },
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        listAccessVisibleAnchorScopeForUser: (...args: unknown[]) =>
-          mockListAccessVisibleAnchorScopeForUser(...args),
-      },
-      communityMessageMark: {
-        ...actual.queries.communityMessageMark,
-        listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        getChannelsByIds: (...args: unknown[]) => mockGetChannelsByIds(...args),
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        getChannelForMember: (...args: unknown[]) => mockGetChannelForMember(...args),
-      },
-      communityServer: {
-        ...actual.queries.communityServer,
-        getServersByIds: (...args: unknown[]) => mockGetServersByIds(...args),
-      },
-      communityMember: {
-        ...actual.queries.communityMember,
-        getMember: (...args: unknown[]) => mockGetMember(...args),
-      },
-      communityNotificationSetting: {
-        ...actual.queries.communityNotificationSetting,
-        getChannelSetting: (...args: unknown[]) => mockGetChannelSetting(...args),
-        setChannelLevel: (...args: unknown[]) => mockSetChannelLevel(...args),
-        removeChannelOverride: (...args: unknown[]) => mockRemoveChannelOverride(...args),
-        getServerSetting: (...args: unknown[]) => mockGetServerSetting(...args),
-        setServerLevel: (...args: unknown[]) => mockSetServerLevel(...args),
-        removeServerOverride: (...args: unknown[]) => mockRemoveServerOverride(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
 
@@ -87,16 +55,16 @@ const req = createRouteRequester(app, SECRET, { token: "tok_tel" })
 describe("community bots audit-log, marks, and notification override routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetSessionWithUserByToken.mockResolvedValue(
+    q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
   })
 
   it("serves GET /:id/audit-log with 404 for unowned bot and composite nextCursor", async () => {
-    mockListOwnedBotActivityEvents.mockResolvedValueOnce(null)
+    q.communityBotAuditLog.listOwnedBotActivityEvents.mockResolvedValueOnce(null)
     expect((await req.human("GET", "/api/community/bots/bot-1/audit-log")).status).toBe(404)
 
-    mockListOwnedBotActivityEvents.mockResolvedValueOnce([
+    q.communityBotAuditLog.listOwnedBotActivityEvents.mockResolvedValueOnce([
       { id: "ev-2", kind: "text", payload: JSON.stringify({ text: "hello" }), sessionId: "s1", launchId: "l1", createdAt: "2026-12-01T00:00:02.000Z" },
       { id: "ev-1", kind: "unknown_future_kind", payload: "not-json", sessionId: "s1", launchId: "l1", createdAt: "2026-12-01T00:00:01.000Z" },
     ])
@@ -112,17 +80,17 @@ describe("community bots audit-log, marks, and notification override routes", ()
   })
 
   it("serves GET /:id/marks hydrated with channel, server, and author avatar fallback", async () => {
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot-1" })
-    mockListAccessVisibleAnchorScopeForUser.mockResolvedValueOnce({ anchorChannelIds: ["ch-1"] })
-    mockListMarksForUser.mockResolvedValueOnce([
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1" })
+    q.communityAgentInbox.listAccessVisibleAnchorScopeForUser.mockResolvedValueOnce({ anchorChannelIds: ["ch-1"] })
+    q.communityMessageMark.listMarksForUser.mockResolvedValueOnce([
       {
         mark: { id: "mk-1", channelId: "ch-1", note: "Check later", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
         message: { id: "msg-1", content: "Pinned note", seq: 7, createdAt: "2026-12-01T00:00:00.000Z" },
         author: { id: "u-2", name: "bob", image: null, avatarVersion: 0 },
       },
     ])
-    mockGetChannelsByIds.mockResolvedValueOnce([{ id: "ch-1", name: "general", serverId: "srv-1", parentChannelId: null }])
-    mockGetServersByIds.mockResolvedValueOnce([{ id: "srv-1", name: "Home" }])
+    q.communityChannel.getChannelsByIds.mockResolvedValueOnce([{ id: "ch-1", name: "general", serverId: "srv-1", parentChannelId: null }])
+    q.communityServer.getServersByIds.mockResolvedValueOnce([{ id: "srv-1", name: "Home" }])
 
     const res = await req.human("GET", "/api/community/bots/bot-1/marks")
     expect(res.status).toBe(200)
@@ -133,21 +101,21 @@ describe("community bots audit-log, marks, and notification override routes", ()
   })
 
   it("serves GET/PUT/DELETE for channel and server notification overrides with auth before body parse", async () => {
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     const unownedPut = await req.human("PUT", "/api/community/bots/bot-1/notifications/channel/ch-1", {
       headers: { "Content-Type": "application/json" },
       rawBody: "{bad",
     })
     expect(unownedPut.status).toBe(404)
 
-    mockGetBotOwnedBy.mockResolvedValue({ id: "bot-1" })
-    mockGetChannel.mockResolvedValue({ id: "ch-1", type: "text", serverId: "srv-1", parentChannelId: null })
-    mockGetChannelForMember.mockResolvedValue({ id: "ch-1", type: "text", serverId: "srv-1", parentChannelId: null })
-    mockGetChannelSetting.mockResolvedValueOnce({ level: "mentions" })
-    mockSetChannelLevel.mockResolvedValueOnce({ setting: { level: "all" } })
-    mockGetMember.mockResolvedValue({ userId: "bot-1", role: "member" })
-    mockGetServerSetting.mockResolvedValueOnce({ level: "mute" })
-    mockSetServerLevel.mockResolvedValueOnce({ setting: { level: "mentions" } })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1" })
+    q.communityChannel.getChannel.mockResolvedValue({ id: "ch-1", type: "text", serverId: "srv-1", parentChannelId: null })
+    q.communityChannel.getChannelForMember.mockResolvedValue({ id: "ch-1", type: "text", serverId: "srv-1", parentChannelId: null })
+    q.communityNotificationSetting.getChannelSetting.mockResolvedValueOnce({ level: "mentions" })
+    q.communityNotificationSetting.setChannelLevel.mockResolvedValueOnce({ setting: { level: "all" } })
+    q.communityMember.getMember.mockResolvedValue({ userId: "bot-1", role: "member" })
+    q.communityNotificationSetting.getServerSetting.mockResolvedValueOnce({ level: "mute" })
+    q.communityNotificationSetting.setServerLevel.mockResolvedValueOnce({ setting: { level: "mentions" } })
 
     const chGet = await req.human("GET", "/api/community/bots/bot-1/notifications/channel/ch-1")
     expect(chGet.status).toBe(200)

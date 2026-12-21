@@ -5,6 +5,12 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { forumConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { messageSeedFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize } from "@/test/message-scroll-fixture"
+import {
+  activeObserversFor,
+  getTrackedIntersectionObservers,
+  installTrackingIntersectionObserver,
+  intersect,
+} from "@/test/intersection-observer-fixture"
 import { communityKeys } from "@/lib/query-keys"
 import { ingestMessages } from "@/lib/community-db/sync"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
@@ -37,59 +43,6 @@ vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
 vi.mock("@/hooks/community/use-account-attention", () => ({
   reconcileAccountAttention: vi.fn(() => Promise.resolve()),
 }))
-
-type TrackedIntersectionObserver = {
-  callback: IntersectionObserverCallback
-  observed: Set<Element>
-  disconnected: boolean
-}
-
-let intersectionObservers: TrackedIntersectionObserver[] = []
-
-class TrackingIntersectionObserver {
-  private readonly record: TrackedIntersectionObserver
-
-  constructor(callback: IntersectionObserverCallback) {
-    this.record = {
-      callback,
-      observed: new Set(),
-      disconnected: false,
-    }
-    intersectionObservers.push(this.record)
-  }
-
-  observe(element: Element) {
-    this.record.observed.add(element)
-  }
-
-  unobserve(element: Element) {
-    this.record.observed.delete(element)
-  }
-
-  takeRecords() {
-    return []
-  }
-
-  disconnect() {
-    this.record.disconnected = true
-    this.record.observed.clear()
-  }
-}
-
-function activeObserversFor(element: Element) {
-  return intersectionObservers.filter((observer) => !observer.disconnected && observer.observed.has(element))
-}
-
-function intersect(element: Element, ratio = 1) {
-  const active = activeObserversFor(element)
-  expect(active.length).toBeGreaterThan(0)
-  for (const observer of active) {
-    observer.callback(
-      [{ target: element, isIntersecting: true, intersectionRatio: ratio, time: performance.now() } as IntersectionObserverEntry],
-      {} as IntersectionObserver,
-    )
-  }
-}
 
 function makeForumEntryWithPosts(posts: Array<{ threadId: string; openerId: string; seq: number; authorId: string; title: string }>, lastReadSeq: number, lastReadMessageId: string | null) {
   const base = forumConversationEntryFixture("forum-1", "s1", false)
@@ -166,8 +119,7 @@ async function seedForumAttention(
 
 beforeEach(() => {
   installMessageScrollFixture()
-  intersectionObservers = []
-  vi.stubGlobal("IntersectionObserver", TrackingIntersectionObserver)
+  installTrackingIntersectionObserver()
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
   apiFetchMock.mockReset()
   localStorage.clear()
@@ -354,7 +306,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       // While parent presentation is paused, no active observer binds rows and any stale callback emits no PUT /read.
       expect(activeObserversFor(foreignCard!)).toHaveLength(0)
       await act(async () => {
-        for (const observer of intersectionObservers) {
+        for (const observer of getTrackedIntersectionObservers()) {
           observer.callback(
             [{ target: foreignCard!, isIntersecting: true, intersectionRatio: 1, time: performance.now() } as unknown as IntersectionObserverEntry],
             {} as IntersectionObserver,

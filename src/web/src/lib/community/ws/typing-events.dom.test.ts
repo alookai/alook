@@ -101,7 +101,6 @@ describe("useCommunityWs — typing follows membership", () => {
 describe("useCommunityWs — typing.start honours focus (no DM leak)", () => {
   it("does NOT surface a DM-only typing.start when the viewer is focused on a channel", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
     resetHookMemoization()
     await mountHook()
@@ -123,7 +122,6 @@ describe("useCommunityWs — typing.start honours focus (no DM leak)", () => {
 
   it("does surface a channel typing.start when the viewer is focused on that channel", async () => {
     await mountHook()
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
     resetHookMemoization()
     await mountHook()
@@ -142,7 +140,6 @@ describe("useCommunityWs — typing.start honours focus (no DM leak)", () => {
 
   it("typing.stop clears the focused scope immediately", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_1" })
     resetHookMemoization()
     await mountHook({ viewerUserId: "u_me" })
@@ -167,7 +164,6 @@ describe("useCommunityWs — typing.start honours focus (no DM leak)", () => {
 describe("useCommunityWs — typing state is scoped per conversation", () => {
   it("a DM typer lands only in the DM scope, never in a channel scope", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
     // Viewer is focused on the DM when the peer starts typing.
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_1" })
     resetHookMemoization()
@@ -192,7 +188,6 @@ describe("useCommunityWs — typing state is scoped per conversation", () => {
 
   it("bot DM reply (message.create on a DM channel) clears the DM pill, in the dm: scope", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const { useCommunityStore } = await import("@/stores/community")
     getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_bot" })
     resetHookMemoization()
     await mountHook({ viewerUserId: "u_me" })

@@ -48,14 +48,12 @@
   --community-composer-inline-start: 0.75rem;
   --community-composer-inline-end: 0.75rem;
   --community-composer-top-radius: 1.5rem;
-  --guide-flight-ease: cubic-bezier(0.45, 0, 0.2, 1);
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.8, 0, 0.8, 0.2);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --motion-fast: 120ms;
   --motion-regular: 180ms;
-  --motion-panel: 260ms;
   --motion-sheet-enter: 280ms;
   --motion-sheet-exit: 220ms;
 }
