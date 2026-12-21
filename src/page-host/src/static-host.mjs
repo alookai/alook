@@ -204,7 +204,12 @@ function publicShareHostFromEnv(env) {
 function publicShellCacheUrls(env, tokenHash) {
   if (!tokenHash || !TOKEN_HASH_RE.test(tokenHash)) return [];
   const origin = publicShareOriginFromEnv(env);
-  return origin ? [`${origin}/__alook_edge/shell/${tokenHash}`] : [];
+  return origin
+    ? [
+        `${origin}/__alook_edge/shell/${tokenHash}`,
+        `${origin}/__alook_edge/neg-resolve/${tokenHash}`,
+      ]
+    : [];
 }
 
 function appOriginFromEnv(env) {
@@ -567,7 +572,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
     let pub = await readR2Json(bucket, `pages/_public/${tokenHash}.json`);
     if (pub && ARTIFACT_ID_RE.test(pub.artifactId ?? "") && pub.tokenHash === tokenHash) return pub;
     const negCache = getEdgeCache();
-    const negCacheUrl = `https://neg.public-resolve.invalid/${tokenHash}`;
+    const negCacheUrl = `${url.origin}/__alook_edge/neg-resolve/${tokenHash}`;
     if (negCache) {
       const negHit = await negCache.match(negCacheUrl).catch(() => null);
       if (negHit) {
@@ -864,7 +869,10 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
       const title = normalizeTitle(body.title) ?? manifest?.title ?? "Alook Page";
       const record = { artifactId, tokenHash, title, type: "page" };
       await writePublicRecord(env.PAGES_BUCKET, record);
-      await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
+      await purgeArtifactCache(artifactId, [
+        ...publicShellCacheUrls(env, prev?.tokenHash),
+        ...publicShellCacheUrls(env, tokenHash),
+      ]);
       return json({ synced: true });
     }
 

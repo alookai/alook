@@ -896,10 +896,35 @@ describe("static HTML page host", () => {
         expect(res.status).toBe(404);
       }
       expect(webFetchMock).toHaveBeenCalledTimes(1);
-      const negEntry = [...cacheStore.entries()].find(([k]) => k.startsWith("https://neg.public-resolve.invalid/"));
+      const tokenHash = createHash("sha256").update(randomToken).digest("hex").slice(0, 24);
+      const negKey = `https://alook.page/__alook_edge/neg-resolve/${tokenHash}`;
+      const negEntry = cacheStore.get(negKey);
       expect(negEntry).toBeDefined();
-      expect(negEntry[1].status).toBe(404);
-      expect(negEntry[1].headers["cache-control"]).toBe("public, max-age=30");
+      expect(negEntry.status).toBe(404);
+      expect(negEntry.headers["cache-control"]).toBe("public, max-age=30");
+
+      // Syncing a public share with that tokenHash immediately purges the negative cache entry
+      const artifactId = "art_negpurge1234";
+      await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+          body: makeZip([{ name: "index.html", data: "<!doctype html><h1>Now Live</h1>" }]),
+        }),
+        env,
+      );
+      const syncRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+          body: JSON.stringify({ tokenHash, title: "Now Live" }),
+        }),
+        env,
+      );
+      expect(syncRes.status).toBe(200);
+      expect(cacheStore.has(negKey)).toBe(false);
+      const liveRes = await handleStaticPageHostRequest(new Request(`https://alook.page/${randomToken}`), env);
+      expect(liveRes.status).toBe(200);
     } finally {
       Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
     }

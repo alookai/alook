@@ -80,7 +80,7 @@ describe("public driver error scrubbing", () => {
       "glpat-AbCdEf1234567890_xy",
       "AIzaSyD1234567890abcdef123456",
       "AKIAIOSFODNN7EXAMPLE",
-      "npm_AbCdEf1234567890",
+      "npm_AbCdEf12345678901234",
       "myuser:mypassword",
       "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBK",
     ];
@@ -100,10 +100,19 @@ describe("public driver error scrubbing", () => {
     expect(scrubbed).toContain("https://[redacted]@git.example.test");
     expect(scrubDriverErrorMessage("https://alice:pw123@git.example.test/org/repo.git")).not.toContain("pw123");
 
+    // Truncated PEM blocks (BEGIN without END) must still be redacted to end of text
+    const truncatedPem = scrubDriverErrorMessage("failed: -----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0");
+    expect(truncatedPem).toBe("failed: [redacted-private-key]");
+
+    // Benign prose and npm_* env vars must not be falsely redacted
+    expect(scrubDriverErrorMessage("Basic auth failed while reading npm_execpath and npm_config_registry")).toBe(
+      "Basic auth failed while reading npm_execpath and npm_config_registry",
+    );
+
     // Repeated unmatched BEGIN markers must remain linear-time (no ReDoS)
     const unmatched = "-----BEGIN RSA PRIVATE KEY----- ".repeat(500);
     const start = performance.now();
-    expect(scrubDriverErrorMessage(unmatched).length).toBeGreaterThan(0);
+    expect(scrubDriverErrorMessage(unmatched)).toBe("[redacted-private-key]");
     expect(performance.now() - start).toBeLessThan(50);
   });
 });

@@ -124,6 +124,26 @@ describe("agent running-turn interrupt WS routing", () => {
       await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(3)
       expect(mockStubFetch).toHaveBeenCalledTimes(3)
+
+      // Rotating fake agentIds hits the per-socket sliding-window cap (6 / 2s) and cannot evict real bot cooldowns
+      for (let i = 0; i < 80; i += 1) {
+        await durable.webSocketMessage(
+          ws as unknown as WebSocket,
+          JSON.stringify({ type: "agent:interrupt", agentId: `fake_bot_${i}` }),
+        )
+      }
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(6)
+      expect(mockStubFetch).toHaveBeenCalledTimes(6)
+
+      // bot_1 is still within its 500ms cooldown and cannot be bypassed via fake agentId rotation
+      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(6)
+
+      // Once the 2s socket window clears, normal interrupts resume
+      vi.advanceTimersByTime(2_100)
+      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(7)
+      expect(mockStubFetch).toHaveBeenCalledTimes(7)
     } finally {
       vi.useRealTimers()
     }

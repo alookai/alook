@@ -8,7 +8,7 @@ import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
 import { buildClaudeArgs } from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
-import { assertSafeWindowsShellArgs, probeClaude, probeCommandVersion, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
+import { probeClaude, probeCommandVersion, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { ClaudeTurnProtocol } from "./turn-protocol.js";
@@ -99,9 +99,6 @@ export class ClaudeDriver implements BackendAdapter {
     // fall back to JSON stdin `<alook_context>` framing on fresh sessions instead.
     const useArgvAppend = Boolean(appendPrompt && !probeSpec.shell);
     const args = [...probeSpec.args, ...buildClaudeArgs(ctx.config, useArgvAppend ? appendPrompt : undefined)];
-    if (probeSpec.shell) {
-      assertSafeWindowsShellArgs(probeSpec.command, args);
-    }
     const proc = spawnAgentProcess(probeSpec.command, args, {
       cwd: ctx.workingDirectory,
       env: spawnEnv,

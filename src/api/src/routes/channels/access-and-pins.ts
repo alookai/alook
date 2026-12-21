@@ -282,7 +282,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: body.permission,
       addedBy: userId,
-      targetIsBot: target.targetIsVisibleBot,
+      targetIsBot: body.permission === "none" ? target.targetIsBot : target.targetIsVisibleBot,
     })
 
     const permEvent = CommunityResourceWsEventSchema.parse({

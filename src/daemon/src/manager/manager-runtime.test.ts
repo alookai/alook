@@ -2596,8 +2596,11 @@ describe("AgentProcessManager — bot audit event emission", () => {
 
     const repeatedUnmatched = `${"-----BEGIN PRIVATE KEY-----".repeat(4000)}-----END X-----`;
     const started = performance.now();
-    expect(scrubAuditSecrets(repeatedUnmatched)).toBe(repeatedUnmatched);
+    expect(scrubAuditSecrets(repeatedUnmatched)).toBe("[redacted-private-key]");
     expect(performance.now() - started).toBeLessThan(100);
+    expect(scrubAuditSecrets("env npm_execpath token npm_AbCdEf12345678901234")).toBe(
+      "env npm_execpath token [redacted-token]",
+    );
 
     // Voucher (vch_) and access code (aac_) tokens are redacted alongside cmk_/cmt_/crk_.
     const scrubbedAlookTokens = scrubAuditSecrets("tokens vch_secretVoucher_123 aac_accessCode-456 cmk_machine_789");

@@ -4,20 +4,33 @@ import { setBoundedMapEntry } from "./bounded-map"
 import type { UserConnectionState, WsDurableContext } from "./internal"
 
 const AGENT_INTERRUPT_COOLDOWN_MS = 500
+const AGENT_INTERRUPT_WINDOW_MS = 2_000
+const AGENT_INTERRUPT_MAX_PER_WINDOW = 6
 const MAX_TRACKED_AGENTS_PER_SOCKET = 64
-const interruptCooldowns = new WeakMap<WebSocket, Map<string, number>>()
+
+type SocketInterruptState = {
+  perAgent: Map<string, number>
+  recentCalls: number[]
+}
+
+const interruptStates = new WeakMap<WebSocket, SocketInterruptState>()
 
 function allowAgentInterrupt(ws: WebSocket | undefined, agentId: string): boolean {
   if (!ws) return true
-  let perAgent = interruptCooldowns.get(ws)
-  if (!perAgent) {
-    perAgent = new Map()
-    interruptCooldowns.set(ws, perAgent)
+  let socketState = interruptStates.get(ws)
+  if (!socketState) {
+    socketState = { perAgent: new Map(), recentCalls: [] }
+    interruptStates.set(ws, socketState)
   }
   const now = Date.now()
-  const lastAt = perAgent.get(agentId)
+  while (socketState.recentCalls.length > 0 && now - socketState.recentCalls[0]! >= AGENT_INTERRUPT_WINDOW_MS) {
+    socketState.recentCalls.shift()
+  }
+  if (socketState.recentCalls.length >= AGENT_INTERRUPT_MAX_PER_WINDOW) return false
+  const lastAt = socketState.perAgent.get(agentId)
   if (lastAt !== undefined && now - lastAt < AGENT_INTERRUPT_COOLDOWN_MS) return false
-  setBoundedMapEntry(perAgent, agentId, now, MAX_TRACKED_AGENTS_PER_SOCKET)
+  socketState.recentCalls.push(now)
+  setBoundedMapEntry(socketState.perAgent, agentId, now, MAX_TRACKED_AGENTS_PER_SOCKET)
   return true
 }
 

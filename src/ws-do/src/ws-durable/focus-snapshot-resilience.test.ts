@@ -11,7 +11,7 @@ import {
 } from "./test-harness"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
-import { handleClientFocusSet } from "./presence-typing"
+import { handleClientFocusSet, unregisterSocketFocus } from "./presence-typing"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_FOCUS_SET_EVENT, createLogger, WS_EVENTS } from "@alook/shared"
 
 function createFocusContext() {
@@ -134,7 +134,9 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
       const ws = createUserSocket("user_flood", { communityContract: BUSINESS_SCHEMA_VERSION })
       getWebSockets.mockReturnValue([ws])
       mockGetMember.mockResolvedValue({ id: "mem_flood" })
-      mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
+      mockListReadableChannelsForUser.mockImplementation(async (_db: unknown, _uid: string, ids: string[]) =>
+        ids.map((id) => ({ id })),
+      )
       mockListServerBotPresenceAndStatuses.mockResolvedValue({
         botUserIds: [],
         onlineBotUserIds: [],
@@ -150,17 +152,30 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
         })
       }
 
+      // Immediate executions are capped at 10 per 2s window, while the latest focus is coalesced for trailing apply
       expect(mockGetMember.mock.calls.length).toBeLessThanOrEqual(10)
       expect(mockGetMember.mock.calls.length).toBeGreaterThan(0)
 
       const callsAtCap = mockGetMember.mock.calls.length
-      vi.advanceTimersByTime(2_100)
-      await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
-        type: COMMUNITY_FOCUS_SET_EVENT,
-        serverId: "srv_after",
-        channelIds: [],
-      })
+      await vi.advanceTimersByTimeAsync(2_100)
       expect(mockGetMember.mock.calls.length).toBe(callsAtCap + 1)
+      expect(ws.deserializeAttachment()).toMatchObject({
+        focusedServerId: "srv_1",
+        focusedChannelIds: ["ch_29"],
+      })
+
+      // Subsequent burst cancelled on unregisterSocketFocus must not flush after disconnect
+      for (let i = 0; i < 15; i += 1) {
+        await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+          type: COMMUNITY_FOCUS_SET_EVENT,
+          serverId: "srv_disconnect",
+          channelIds: [`ch_d_${i}`],
+        })
+      }
+      const callsBeforeClose = mockGetMember.mock.calls.length
+      await unregisterSocketFocus(context, ws as never, ws.deserializeAttachment() as never)
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(mockGetMember.mock.calls.length).toBe(callsBeforeClose)
     } finally {
       vi.useRealTimers()
     }

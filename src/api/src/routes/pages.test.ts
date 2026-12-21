@@ -971,11 +971,28 @@ describe("pages & public-pages routes", () => {
     expect(rlRes.headers.get("Retry-After")).toBe("23")
     expect(mockCheckRateLimit).toHaveBeenCalledWith(env, "community:upload", "owner_1")
 
-    expect((await postAsset(png1)).status).toBe(201)
+    const firstRes = await postAsset(png1)
+    expect(firstRes.status).toBe(201)
+    const firstJson = (await firstRes.json()) as { name: string }
 
+    // Idempotent re-upload of an existing asset bypasses rate limit and R2 write amplification
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 19 })
+    expect((await postAsset(png1)).status).toBe(201)
+    mockCheckRateLimit.mockReset()
+    mockCheckRateLimit.mockResolvedValue({ allowed: true })
+
+    // 200 referenced assets in the current Slides markdown enforce 409 PAGE_ASSET_LIMIT_REACHED
+    const referencedNames = [firstJson.name]
     for (let i = 0; i < 199; i++) {
-      await env.COMMUNITY_MEDIA.put(`pages/${pageId}/assets/existing_${i}.png`, png1)
+      const name = `existing_${i}.png`
+      referencedNames.push(name)
+      await env.COMMUNITY_MEDIA.put(`pages/${pageId}/assets/${name}`, png1)
     }
+    await env.COMMUNITY_MEDIA.put(
+      `docs/${pageId}/content.md`,
+      referencedNames.map((n) => `![](${`./assets/${n}`})`).join("\n"),
+      { httpMetadata: { contentType: "text/markdown; charset=utf-8" } },
+    )
 
     const capRes = await postAsset(png2)
     expect(capRes.status).toBe(409)
@@ -994,6 +1011,14 @@ describe("pages & public-pages routes", () => {
       limit: 200,
     })
 
-    expect((await postAsset(png1)).status).toBe(201)
+    // Dropping old images from Slides markdown lets cap-hit orphan GC reclaim space so iteration never bricks
+    await env.COMMUNITY_MEDIA.put(
+      `docs/${pageId}/content.md`,
+      `![](./assets/${firstJson.name})\n`,
+      { httpMetadata: { contentType: "text/markdown; charset=utf-8" } },
+    )
+    expect((await postAsset(png2)).status).toBe(201)
+    expect(await env.COMMUNITY_MEDIA.head(`pages/${pageId}/assets/existing_0.png`)).toBeNull()
+    expect(await env.COMMUNITY_MEDIA.head(`pages/${pageId}/assets/${firstJson.name}`)).not.toBeNull()
   })
 })

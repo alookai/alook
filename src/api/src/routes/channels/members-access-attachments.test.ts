@@ -238,6 +238,19 @@ describe("community/channels members, access, pins, posters, and attachment uplo
 
     q.communityChannel.setChannelPermissionOverride.mockClear()
     q.communityMember.getMembersByUserIds.mockResolvedValueOnce([
+      { userId: "bot_hidden", role: "member", userIsBot: true, ownerHideMyBots: true },
+    ])
+    const hiddenNoneRes = await req.human("PUT", "/api/community/channels/ch_1/permissions/bot_hidden", {
+      body: { permission: "none" },
+      env,
+    })
+    expect(hiddenNoneRes.status).toBe(200)
+    expect(q.communityChannel.setChannelPermissionOverride).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: "bot_hidden", permission: "none", targetIsBot: true }),
+    )
+
+    q.communityMember.getMembersByUserIds.mockResolvedValueOnce([
       { userId: "bot_visible", role: "member", userIsBot: true, ownerHideMyBots: false },
     ])
     const visibleReadRes = await req.human("PUT", "/api/community/channels/ch_1/permissions/bot_visible", {

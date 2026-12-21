@@ -33,16 +33,16 @@ function findPemMarker(text: string, prefix: string, from: number): { start: num
   return null;
 }
 
-function redactPemPrivateKeys(text: string): string {
-  if (!text.includes(PEM_BEGIN_PREFIX) || !text.includes(PEM_END_PREFIX)) return text;
+export function redactPemPrivateKeys(text: string): string {
+  if (!text.includes(PEM_BEGIN_PREFIX)) return text;
   let out = "";
   let copied = 0;
   while (copied < text.length) {
     const begin = findPemMarker(text, PEM_BEGIN_PREFIX, copied);
     if (!begin) break;
     const end = findPemMarker(text, PEM_END_PREFIX, begin.end);
-    if (!end) break;
     out += text.slice(copied, begin.start) + "[redacted-private-key]";
+    if (!end) return out;
     copied = end.end;
   }
   return copied === 0 ? text : out + text.slice(copied);
@@ -53,9 +53,10 @@ export function scrubDriverErrorMessage(value: unknown, fallback = "Runtime oper
   const scrubbed = redactPemPrivateKeys(text)
     .replace(/\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;]+/gi, "$1[redacted]")
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._+/=-]+/gi, "$1 [redacted]")
+    .replace(/\bBearer\s+[A-Za-z0-9._+/=-]+/gi, "Bearer [redacted]")
+    .replace(/\bBasic\s+[A-Za-z0-9._+/=-]{8,}/gi, "Basic [redacted]")
     .replace(/\b(?:sk|sk-ant|sk-proj|xox[abprs])-[A-Za-z0-9._-]+/gi, "[redacted-token]")
-    .replace(/\b(?:(?:ghp|gho|ghu|ghs|ghr|npm)_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/g, "[redacted-token]")
+    .replace(/\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]+|npm_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/g, "[redacted-token]")
     .replace(/(https?:\/\/)[^/\s@:]+:[^/\s@]+@/gi, "$1[redacted]@")
     .replace(QUOTED_CREDENTIAL_ASSIGNMENT, '$1$2$1:$3[redacted]$3')
     .replace(CREDENTIAL_ASSIGNMENT, "$1[redacted]")
