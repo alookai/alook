@@ -20,7 +20,7 @@ import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { WorkThreadManager } from "../work-threads/index.js";
-import { createDaemonBotSync } from "./daemon-bot-sync.js";
+import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
   createDaemonManagerOptions,
@@ -148,7 +148,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getWorkThreads: () => workThreadsRef,
   });
 
-  const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase);
+  let botSyncRef: DaemonBotSyncController | null = null;
+  const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
+    getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
+  });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
     serverUrl: opts.serverUrl,
@@ -255,6 +258,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
     },
   });
+  botSyncRef = botSync;
 
   const recovery = createDaemonRecovery({
     serverUrl: opts.serverUrl,
@@ -675,6 +679,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           for (const result of teardownResults) {
             if (result.status === "rejected") failures.push(result.reason);
           }
+          try { await tunnelReplayGuard.flush(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }

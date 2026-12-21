@@ -42,6 +42,7 @@ function makePiiStub(secret: string): PiiProxy {
       triggeredFilters: texts.some((t) => t.includes(secret)) ? [{ id: "f_pii", name: "OwnerSecret" }] : [],
     }),
     local: async () => ({ revision: 0, plugins: [] }),
+    hasSyncedPipeline: () => true,
   };
 }
 
@@ -331,6 +332,7 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
           clones: lc.runtime,
           selfUploads,
           e2eeKey,
+          peerKeyPinStore: lc.peerKeyPinStore,
           ...(pii ? { pii } : {}),
         } as any,
       });
@@ -564,14 +566,12 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       wireHostA(rotatedKeyA);
       await proxyA.close();
       proxyA = await startProxy(brokerA, "cm_A", fpA, lcA, rotatedKeyA, selfUploadsA, piiA);
-      const remoteMetaPathB = path.join(dirB, "local-clones", "bot_main_1.remote.json");
-      const metaBeforeRotate = JSON.parse(fs.readFileSync(remoteMetaPathB, "utf8")) as { sourcePubKey: string };
+      const pinBeforeRotate = nodeB.lc.peerKeyPinStore.get("bot_main_1", "cm_A");
       const countBeforeRotate = wakeDeliveriesA.length;
       await sessB.api.send({ agentId: "bot_main_1", channel: "/.local/cm_B", content: { text: "AFTER_KEY_ROTATION_BLOCKED" } });
       await new Promise((r) => setTimeout(r, 120));
       expect(wakeDeliveriesA.length).toBe(countBeforeRotate);
-      const metaAfterRotate = JSON.parse(fs.readFileSync(remoteMetaPathB, "utf8")) as { sourcePubKey: string };
-      expect(metaAfterRotate.sourcePubKey).toBe(metaBeforeRotate.sourcePubKey);
+      expect(nodeB.lc.peerKeyPinStore.get("bot_main_1", "cm_A")).toBe(pinBeforeRotate);
 
       // Inbound RPC from rotated Machine A while Machine B still pins old key -> rejected 403 E2EE_KEY_PIN_MISMATCH
       const pinnedRpcRes = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
@@ -580,9 +580,9 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       expect(pinnedRpcRes.status).toBe(403);
       await expect(pinnedRpcRes.json()).resolves.toMatchObject({ code: "E2EE_KEY_PIN_MISMATCH" });
 
-      // Explicit pin reset via teardownRemoteAgent allows clean re-trust with rotated Machine A key
+      // Explicit pin reset via teardownRemoteAgent on both Machine B & Machine A (allowRemoteMachines OFF -> ON) allows clean re-trust
       expect(await nodeB.lc.teardownRemoteAgent("bot_main_1")).toBe(true);
-      lcA.resetPeerPin("bot_main_1", "cm_B");
+      expect(await lcA.teardownRemoteAgent("bot_main_1")).toBe(true);
       const reTrustCreate = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
         method: "POST",
         headers: { authorization: `Bearer ${vMain1.voucher}`, "content-type": "application/json" },

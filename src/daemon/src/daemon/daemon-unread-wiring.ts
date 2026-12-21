@@ -82,6 +82,8 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
       filterBatchWithResult: (botId, texts, options) => deps.localPiiStore.filterBatchWithResult(botId, texts, options),
       local: (botId, input) => deps.localPiiStore.local(botId, input),
+      getSyncRevision: (botId) => deps.localPiiStore.getSyncRevision(botId),
+      getSyncedRevision: (botId) => deps.localPiiStore.getSyncedRevision(botId),
       exportForSync: (botId) => deps.localPiiStore.exportForSync(botId),
       applySyncedPipeline: (botId, synced) => deps.localPiiStore.applySyncedPipeline(botId, synced),
       hasSyncedPipeline: (botId) => deps.localPiiStore.hasSyncedPipeline(botId),

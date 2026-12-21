@@ -1,8 +1,8 @@
 import type * as http from "http";
 import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
-import { PiiError } from "../pii/evaluator.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
+  assertRemotePiiSynced,
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
   filterPiiJsonStringsRequest,
@@ -116,15 +116,7 @@ export async function prepareRequestBodyAndAckState(params: {
 
   if (reg.clone?.remoteLocalOnly && matched?.requestTransform?.startsWith("pii")) {
     try {
-      if (!piiProxy || (piiProxy.hasSyncedPipeline && !piiProxy.hasSyncedPipeline(piiSubjectId))) {
-        req.resume();
-        return failPii(
-          new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
-            message: "Remote clone PII policy has not been synced from the host machine.",
-            hint: "Wait for or retry an RPC from the host machine so custom PII rules are synced before sending messages or uploads.",
-          }),
-        );
-      }
+      assertRemotePiiSynced(piiProxy, piiSubjectId);
     } catch (error) {
       req.resume();
       return failPii(error);

@@ -10,9 +10,12 @@ import {
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
 } from "../server/contract.js";
-
 import {
   E2EE_MAX_CLOCK_SKEW_MS,
+  E2EE_REPLAY_CAPACITY_EXCEEDED_CODE,
+  E2EE_UPGRADE_REQUIRED_CODE,
+  E2EE_UPGRADE_REQUIRED_ERROR,
+  E2eeTrustStoreError,
   tunnelReplayKey,
   type TunnelReplayGuard,
 } from "./e2ee-trust.js";
@@ -22,9 +25,14 @@ const GCM_IV_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 const E2EE_INNER_VERSION = 2;
 
-class E2eeEnvelopeError extends Error {
+export type E2eeEnvelopeErrorCode =
+  | "E2EE_STALE_ENVELOPE"
+  | "E2EE_KEY_MISMATCH"
+  | typeof E2EE_UPGRADE_REQUIRED_CODE;
+
+export class E2eeEnvelopeError extends Error {
   constructor(
-    readonly code: "E2EE_STALE_ENVELOPE" | "E2EE_KEY_MISMATCH",
+    readonly code: E2eeEnvelopeErrorCode,
     message: string,
   ) {
     super(message);
@@ -142,9 +150,9 @@ function assertFreshIssuedAt(issuedAt: unknown, expectedIssuedAt: number | undef
   return issuedAt;
 }
 
-function aadFor(ctx: TunnelAadContext, epk: string, issuedAt: number): Buffer {
+function aadFor(ctx: TunnelAadContext, epk: string): Buffer {
   return Buffer.from(
-    JSON.stringify([ctx.src, ctx.dst, ctx.agentId, ctx.requestId, ctx.kind, epk, issuedAt]),
+    JSON.stringify([ctx.src, ctx.dst, ctx.agentId, ctx.requestId, ctx.kind, epk]),
     "utf8",
   );
 }
@@ -158,7 +166,7 @@ function gcmSeal(
 ): E2eeEnvelope {
   const iv = crypto.randomBytes(GCM_IV_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
-  cipher.setAAD(aadFor(ctx, epk, issuedAt));
+  cipher.setAAD(aadFor(ctx, epk));
   const wrapped = { __e2eeV: E2EE_INNER_VERSION, issuedAt, payload };
   const ct = Buffer.concat([cipher.update(JSON.stringify(wrapped), "utf8"), cipher.final()]);
   return {
@@ -166,7 +174,6 @@ function gcmSeal(
     iv: iv.toString("base64url"),
     tag: cipher.getAuthTag().toString("base64url"),
     ct: ct.toString("base64url"),
-    issuedAt,
   };
 }
 
@@ -184,14 +191,13 @@ function gcmOpen<T>(
   ) {
     throw new E2eeEnvelopeError("E2EE_KEY_MISMATCH", "malformed E2EE envelope");
   }
-  const issuedAt = assertFreshIssuedAt(env.issuedAt, ctx.issuedAt, nowMs);
   const iv = Buffer.from(env.iv, "base64url");
   const tag = Buffer.from(env.tag, "base64url");
   if (iv.byteLength !== GCM_IV_BYTES || tag.byteLength !== GCM_TAG_BYTES) {
     throw new E2eeEnvelopeError("E2EE_KEY_MISMATCH", "invalid AES-GCM IV or authentication tag length");
   }
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
-  decipher.setAAD(aadFor(ctx, env.epk, issuedAt));
+  decipher.setAAD(aadFor(ctx, env.epk));
   decipher.setAuthTag(tag);
   const plaintext = Buffer.concat([decipher.update(Buffer.from(env.ct, "base64url")), decipher.final()]);
   const parsed = JSON.parse(plaintext.toString("utf8")) as {
@@ -202,12 +208,15 @@ function gcmOpen<T>(
   if (
     !parsed
     || typeof parsed !== "object"
+    || Array.isArray(parsed)
     || parsed.__e2eeV !== E2EE_INNER_VERSION
-    || parsed.issuedAt !== issuedAt
-    || !("payload" in parsed)
   ) {
+    throw new E2eeEnvelopeError(E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR);
+  }
+  if (!("payload" in parsed)) {
     throw new E2eeEnvelopeError("E2EE_STALE_ENVELOPE", "invalid E2EE envelope freshness binding");
   }
+  const issuedAt = assertFreshIssuedAt(parsed.issuedAt, ctx.issuedAt, nowMs);
   return { payload: parsed.payload as T, issuedAt };
 }
 
@@ -263,6 +272,20 @@ export function openTunnelRes<T>(
   return gcmOpen<T>(resKey, ctx, envelope, now()).payload;
 }
 
+function tunnelErrorFrame(
+  requestId: string,
+  status: number,
+  code: string,
+  error: string,
+): MachineTunnelResFrame {
+  return { type: "machine:tunnel_res", requestId, status, error, code };
+}
+
+function mapTrustStoreError(requestId: string, err: E2eeTrustStoreError): MachineTunnelResFrame {
+  const status = err.code === E2EE_REPLAY_CAPACITY_EXCEEDED_CODE ? 429 : 503;
+  return tunnelErrorFrame(requestId, status, err.code, err.message);
+}
+
 export async function openAndSealTunnel<TReq, TRes>(params: {
   cmd: MachineTunnelReqFrame;
   selfMachineId: string | undefined;
@@ -274,23 +297,18 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
   const { cmd, selfMachineId, e2eeKey, replayGuard, handle } = params;
   const now = params.now ?? Date.now;
   if (!selfMachineId || !e2eeKey) {
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 503,
-      error: "remote local clones E2EE unavailable",
-      code: "clones_unavailable",
-    };
+    return tunnelErrorFrame(cmd.requestId, 503, "clones_unavailable", "remote local clones E2EE unavailable");
   }
   const replayKey = replayGuard ? tunnelReplayKey(cmd) : null;
-  if (replayGuard && replayKey && replayGuard.isDuplicate(replayKey, now())) {
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 409,
-      error: "replayed or duplicate E2EE tunnel requestId",
-      code: "E2EE_REPLAY_DETECTED",
-    };
+  if (replayGuard && replayKey) {
+    try {
+      if (replayGuard.isDuplicate(replayKey, now())) {
+        return tunnelErrorFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
+      }
+    } catch (err) {
+      if (err instanceof E2eeTrustStoreError) return mapTrustStoreError(cmd.requestId, err);
+      throw err;
+    }
   }
   const aadCtx: TunnelAadContext = {
     src: cmd.sourceMachineId,
@@ -305,33 +323,31 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
   try {
     ({ payload, resKey, issuedAt } = openTunnelReq<TReq>(e2eeKey, cmd.sourcePubKey, aadCtx, cmd.envelope, now));
   } catch (err) {
-    if (err instanceof E2eeEnvelopeError && err.code === "E2EE_STALE_ENVELOPE") {
-      return {
-        type: "machine:tunnel_res",
-        requestId: cmd.requestId,
-        status: 409,
-        error: err.message,
-        code: "E2EE_STALE_ENVELOPE",
-      };
+    if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
+      return tunnelErrorFrame(cmd.requestId, 426, E2EE_UPGRADE_REQUIRED_CODE, err.message);
     }
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 409,
-      error: "E2EE key mismatch or tampered envelope",
-      code: "E2EE_KEY_MISMATCH",
-    };
+    if (err instanceof E2eeEnvelopeError && err.code === "E2EE_STALE_ENVELOPE") {
+      return tunnelErrorFrame(cmd.requestId, 409, "E2EE_STALE_ENVELOPE", err.message);
+    }
+    return tunnelErrorFrame(cmd.requestId, 409, "E2EE_KEY_MISMATCH", "E2EE key mismatch or tampered envelope");
   }
-  if (replayGuard && replayKey && !replayGuard.claim(replayKey, issuedAt, now())) {
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 409,
-      error: "replayed or duplicate E2EE tunnel requestId",
-      code: "E2EE_REPLAY_DETECTED",
-    };
+  if (replayGuard && replayKey) {
+    try {
+      if (!replayGuard.claim(replayKey, issuedAt, now())) {
+        return tunnelErrorFrame(cmd.requestId, 409, "E2EE_REPLAY_DETECTED", "replayed or duplicate E2EE tunnel requestId");
+      }
+    } catch (err) {
+      if (err instanceof E2eeTrustStoreError) return mapTrustStoreError(cmd.requestId, err);
+      throw err;
+    }
   }
-  const result = await handle(payload);
+  const flushPromise = replayGuard ? replayGuard.flush().catch(() => {}) : null;
+  let result: TRes;
+  try {
+    result = await handle(payload);
+  } finally {
+    if (flushPromise) await flushPromise;
+  }
   return {
     type: "machine:tunnel_res",
     requestId: cmd.requestId,

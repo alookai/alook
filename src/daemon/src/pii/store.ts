@@ -94,6 +94,10 @@ function annotatePluginError(pipeline: RuntimePipeline, error: unknown): never {
   throw error;
 }
 
+export interface PiiStoreOptions {
+  getActiveBotIds?: () => readonly string[] | undefined;
+}
+
 export class PiiStore {
   private readonly runner = new PiiRunner();
   private readonly pipelines = new Map<string, Pipeline>();
@@ -101,7 +105,10 @@ export class PiiStore {
   private readonly compiled = new WeakMap<RuntimePipeline, readonly { id: string; code: string }[]>();
   private mutationVersion = 0;
   private workThreadsCache: { fingerprint: string; pipeline: RuntimePipeline } | null = null;
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    private readonly options?: PiiStoreOptions,
+  ) {}
 
   close(): Promise<void> { return this.runner.close(); }
 
@@ -147,34 +154,40 @@ export class PiiStore {
   private readWorkThreads(persist = true): RuntimePipeline {
     const base = this.readOwn(WORK_THREADS_PII_ID, persist);
     const ownedBotDirs: Array<{ botId: string; stamp: string }> = [];
-    if (existsSync(this.directory)) {
+    const activeBotIds = this.options?.getActiveBotIds?.();
+    let botIds: string[] = [];
+    if (activeBotIds !== undefined) {
+      botIds = [...new Set(activeBotIds)]
+        .filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id))
+        .sort();
+    } else if (existsSync(this.directory)) {
       let entries;
       try {
         entries = readdirSync(this.directory, { withFileTypes: true });
       } catch {
         throw new PiiError("PII_CONFIG_UNAVAILABLE");
       }
-      const botIds = entries
+      botIds = entries
         .filter((entry) => entry.isDirectory() && entry.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(entry.name))
         .map((entry) => entry.name)
         .sort();
-      for (const candidateId of botIds) {
-        const piiDir = join(this.directory, candidateId, "pii");
-        if (!existsSync(piiDir)) continue;
-        const file = join(piiDir, "pipelines.json");
-        let stamp: string;
-        try {
-          const stat = statSync(file);
-          stamp = `${stat.mtimeMs}:${stat.size}`;
-        } catch {
-          throw new PiiError("PII_CONFIG_UNAVAILABLE");
-        }
-        if (this.pipelines.has(candidateId) && this.fileStamps.get(candidateId) !== stamp) {
-          this.pipelines.delete(candidateId);
-          this.fileStamps.delete(candidateId);
-        }
-        ownedBotDirs.push({ botId: candidateId, stamp });
+    }
+    for (const candidateId of botIds) {
+      const piiDir = join(this.directory, candidateId, "pii");
+      if (!existsSync(piiDir)) continue;
+      const file = join(piiDir, "pipelines.json");
+      let stamp: string;
+      try {
+        const stat = statSync(file);
+        stamp = `${stat.mtimeMs}:${stat.size}`;
+      } catch {
+        throw new PiiError("PII_CONFIG_UNAVAILABLE");
       }
+      if (this.pipelines.has(candidateId) && this.fileStamps.get(candidateId) !== stamp) {
+        this.pipelines.delete(candidateId);
+        this.fileStamps.delete(candidateId);
+      }
+      ownedBotDirs.push({ botId: candidateId, stamp });
     }
     const fingerprint = `${this.mutationVersion}|${base.revision}|${ownedBotDirs.map((b) => `${b.botId}=${b.stamp}`).join(",")}`;
     if (this.workThreadsCache?.fingerprint === fingerprint) {
@@ -255,6 +268,10 @@ export class PiiStore {
     return this.read(botId).plugins.some((plugin) => plugin.enabled);
   }
 
+  getSyncRevision(botId: string): number {
+    return this.readOwn(botId, false).revision;
+  }
+
   exportForSync(botId: string): SyncedPiiPipeline {
     const pipeline = this.readOwn(botId, false);
     const plugins = pipeline.plugins.map((plugin) =>
@@ -273,9 +290,21 @@ export class PiiStore {
 
   applySyncedPipeline(botId: string, synced: SyncedPiiPipeline): void {
     if (botId === WORK_THREADS_PII_ID) throw new PiiError("PII_INVALID_REQUEST");
-    this.directoryFor(botId);
+    const directory = this.directoryFor(botId);
     const parsed = SyncedPiiPipelineSchema.safeParse(synced);
     if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
+    let existing = this.pipelines.get(botId);
+    if (!existing && existsSync(directory)) {
+      existing = this.readOwn(botId, false);
+    }
+    if (existing && existing.remoteSynced !== true) {
+      throw new PiiError("PII_INVALID_REQUEST", undefined, {
+        message: "Refusing to overwrite local bot PII configuration with remote sync.",
+      });
+    }
+    if (existing && parsed.data.revision < existing.revision) {
+      return;
+    }
     const plugins: StoredPlugin[] = [];
     for (const item of parsed.data.plugins) {
       if ("builtin" in item) {
@@ -301,17 +330,21 @@ export class PiiStore {
       plugins,
       remoteSynced: true,
     };
-    const prev = this.pipelines.get(botId);
-    if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+    if (existing && JSON.stringify(existing) === JSON.stringify(next)) return;
     this.save(botId, next);
   }
 
-  hasSyncedPipeline(botId: string): boolean {
+  getSyncedRevision(botId: string): number | null {
     const directory = this.directoryFor(botId);
     const cached = this.pipelines.get(botId);
-    if (cached) return cached.remoteSynced === true;
-    if (!existsSync(directory)) return false;
-    return this.readOwn(botId, false).remoteSynced === true;
+    if (cached) return cached.remoteSynced === true ? cached.revision : null;
+    if (!existsSync(directory)) return null;
+    const loaded = this.readOwn(botId, false);
+    return loaded.remoteSynced === true ? loaded.revision : null;
+  }
+
+  hasSyncedPipeline(botId: string): boolean {
+    return this.getSyncedRevision(botId) !== null;
   }
 
   clearSyncedPipeline(botId: string): void {

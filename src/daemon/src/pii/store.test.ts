@@ -614,4 +614,79 @@ describe("work_threads custom PII inheritance and remote sync", () => {
     src.store.clearSyncedPipeline("bot_1");
     expect(await src.store.filter("bot_1", "CORP_KEY")).toBe(true);
   });
+
+  it("blocks out-of-order piiSync revision rollback and refuses overwriting an existing local bot pipeline", async () => {
+    const src = create();
+    const dst = create();
+    await src.store.local("bot_remote", {
+      action: "add",
+      name: "Rev1Rule",
+      description: "Blocks REV1_SECRET",
+      source: 'export default (text: string): boolean => text.includes("REV1_SECRET");',
+    });
+    const rev1 = src.store.exportForSync("bot_remote");
+    await src.store.local("bot_remote", {
+      action: "add",
+      name: "Rev2Rule",
+      description: "Blocks REV2_SECRET",
+      source: 'export default (text: string): boolean => text.includes("REV2_SECRET");',
+    });
+    const rev2 = src.store.exportForSync("bot_remote");
+    expect(rev2.revision).toBeGreaterThan(rev1.revision);
+
+    // Apply rev2 first, then out-of-order rev1 -> rev2 MUST be preserved (no rollback!)
+    dst.store.applySyncedPipeline("bot_remote", rev2);
+    dst.store.applySyncedPipeline("bot_remote", rev1);
+    expect(dst.store.getSyncedRevision("bot_remote")).toBe(rev2.revision);
+    expect(await dst.store.filter("bot_remote", "REV2_SECRET")).toBe(true);
+    // Also preserved after restart from disk
+    const restartedDst = storeAt(dst.path);
+    restartedDst.applySyncedPipeline("bot_remote", rev1);
+    expect(restartedDst.getSyncedRevision("bot_remote")).toBe(rev2.revision);
+    expect(await restartedDst.filter("bot_remote", "REV2_SECRET")).toBe(true);
+
+    // Local bot (remoteSynced !== true) MUST NOT be overwritten by remote piiSync (in-memory or from disk)
+    await dst.store.local("bot_local", {
+      action: "add",
+      name: "LocalOnlyRule",
+      description: "Blocks LOCAL_SECRET",
+      source: 'export default (text: string): boolean => text.includes("LOCAL_SECRET");',
+    });
+    expect(() => dst.store.applySyncedPipeline("bot_local", rev2)).toThrow("Refusing to overwrite local bot PII");
+    expect(() => storeAt(dst.path).applySyncedPipeline("bot_local", rev2)).toThrow("Refusing to overwrite local bot PII");
+    expect(await dst.store.filter("bot_local", "LOCAL_SECRET")).toBe(true);
+    expect(dst.store.hasSyncedPipeline("bot_local")).toBe(false);
+  });
+
+  it("merges only active host-owned bots into work_threads and ignores stale/deleted bot dirs on disk", async () => {
+    const { store, path } = create();
+    await store.local("bot_active", {
+      action: "add",
+      name: "ActiveRule",
+      description: "Blocks ACTIVE_SECRET",
+      source: 'export default (text: string): boolean => text.includes("ACTIVE_SECRET");',
+    });
+    await store.local("bot_deleted", {
+      action: "add",
+      name: "DeletedRule",
+      description: "Blocks DELETED_SECRET",
+      source: 'export default (text: string): boolean => text.includes("DELETED_SECRET");',
+    });
+
+    let activeIds = ["bot_active"];
+    const scoped = new PiiStore(path, { getActiveBotIds: () => activeIds });
+    stores.push(scoped);
+
+    // Only bot_active is merged; stale bot_deleted dir on disk is ignored
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
+    expect(await scoped.filter("work_threads", "DELETED_SECRET")).toBe(false);
+
+    // Corrupting the stale deleted bot dir does NOT break work_threads
+    writeFileSync(fileFor(path, "bot_deleted"), "corrupt-stale-dir");
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
+
+    // Deactivating bot_active immediately drops its custom rule from work_threads
+    activeIds = [];
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
+  });
 });

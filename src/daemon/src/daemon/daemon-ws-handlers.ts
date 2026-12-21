@@ -5,8 +5,11 @@ import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
   E2EE_KEY_PIN_MISMATCH_CODE,
   E2EE_KEY_PIN_MISMATCH_ERROR,
-  PeerKeyPinStore,
-  TunnelReplayGuard,
+  E2EE_PIN_STORE_CORRUPT_CODE,
+  E2EE_PIN_STORE_CORRUPT_ERROR,
+  E2eeTrustStoreError,
+  type PeerKeyPinStore,
+  type TunnelReplayGuard,
 } from "../clones/e2ee-trust.js";
 import { CLONE_HANDLE_RE } from "../clones/jsonl-log.js";
 import { formatLocalUnreadPrompt } from "../clones/prompt.js";
@@ -157,12 +160,10 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   } = deps;
 
   let imCommandGeneration = 0;
-  const fallbackPinStore = new PeerKeyPinStore();
-  const fallbackReplayGuard = new TunnelReplayGuard();
-  const resolvePinStore = (): PeerKeyPinStore =>
-    deps.peerKeyPinStore ?? deps.getLocalClones?.()?.peerKeyPinStore ?? fallbackPinStore;
-  const resolveReplayGuard = (): TunnelReplayGuard =>
-    deps.replayGuard ?? deps.getLocalClones?.()?.replayGuard ?? fallbackReplayGuard;
+  const resolvePinStore = (): PeerKeyPinStore | undefined =>
+    deps.peerKeyPinStore ?? deps.getLocalClones?.()?.peerKeyPinStore;
+  const resolveReplayGuard = (): TunnelReplayGuard | undefined =>
+    deps.replayGuard ?? deps.getLocalClones?.()?.replayGuard;
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
@@ -200,12 +201,24 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
 
   channel.onCommand((command) => {
     if (command.type === "local_clones:teardown_remote") {
-      void deps.getLocalClones?.()?.teardownRemoteAgent(command.agentId, command.issuedAt).catch((err) => {
-        log.warn("remote local clones teardown failed", {
-          agentId: command.agentId,
-          error: String(err),
+      const lc = deps.getLocalClones?.();
+      if (lc) {
+        void lc.teardownRemoteAgent(command.agentId, command.issuedAt).catch((err) => {
+          log.warn("remote local clones teardown failed", {
+            agentId: command.agentId,
+            error: String(err),
+          });
         });
-      });
+      } else {
+        try {
+          resolvePinStore()?.clear(command.agentId);
+        } catch (err) {
+          log.warn("failed to clear peer E2EE pins on teardown", {
+            agentId: command.agentId,
+            error: String(err),
+          });
+        }
+      }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
     if (command.type !== "machine:tunnel_req") return;
@@ -253,20 +266,40 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         return;
       }
       const pinStore = resolvePinStore();
-      let pinOk = false;
+      const replayGuard = resolveReplayGuard();
+      if (!pinStore || !replayGuard) {
+        channel.reportMachineTunnelRes({
+          type: "machine:tunnel_res",
+          requestId: command.requestId,
+          status: 503,
+          error: "remote E2EE trust store unavailable",
+          code: "clones_unavailable",
+        });
+        return;
+      }
+      let pinCheck: ReturnType<PeerKeyPinStore["check"]>;
       try {
-        pinOk = pinStore.check(command.agentId, command.sourceMachineId, command.sourcePubKey).ok;
+        pinCheck = pinStore.check(command.agentId, command.sourceMachineId, command.sourcePubKey);
       } catch (err) {
         log.warn("rejected remote clone wake due to unreadable E2EE pin store", {
           agentId: command.agentId,
           sourceMachineId: command.sourceMachineId,
           error: String(err),
         });
+        channel.reportMachineTunnelRes({
+          type: "machine:tunnel_res",
+          requestId: command.requestId,
+          status: 503,
+          error: err instanceof E2eeTrustStoreError ? err.message : E2EE_PIN_STORE_CORRUPT_ERROR,
+          code: err instanceof E2eeTrustStoreError ? err.code : E2EE_PIN_STORE_CORRUPT_CODE,
+        });
+        return;
       }
-      if (!pinOk) {
-        log.warn("rejected remote clone wake due to peer E2EE key pin mismatch", {
+      if (!pinCheck.ok || !pinCheck.pinned) {
+        log.warn("rejected remote clone wake due to unpinned or mismatched peer E2EE key", {
           agentId: command.agentId,
           sourceMachineId: command.sourceMachineId,
+          pinned: pinCheck.ok ? pinCheck.pinned : true,
         });
         channel.reportMachineTunnelRes({
           type: "machine:tunnel_res",
@@ -284,10 +317,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         cmd: command,
         selfMachineId,
         e2eeKey,
-        replayGuard: resolveReplayGuard(),
+        replayGuard,
         handle: async (payload) => {
           try {
-            pinStore.pin(command.agentId, command.sourceMachineId, command.sourcePubKey);
             const mainHandle = `${localBot.name}#${localBot.discriminator}`;
             const parsedChannel =
               typeof payload.channel === "string" ? parseLocalClonesTarget(payload.channel) : null;
@@ -455,7 +487,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (cmd.type === "agent:stop") {
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
     } else {
-      resolvePinStore().clear(agentId);
+      try {
+        resolvePinStore()?.clear(agentId);
+      } catch (err) {
+        log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
+      }
       deps.onBotRemoved?.(agentId);
     }
     inboxAckBeacons.clearAgent(agentId);
