@@ -38,6 +38,9 @@ import { replaceMachines } from "@/lib/community/bots/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { useBots } from "@/hooks/community/use-bots"
+import { useBilling } from "@/hooks/community/use-billing"
+import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
+import { CapacityUpgradeStrip } from "../billing/plan-upgrade-prompts"
 import { useAcceptedMachinePairing } from "@/stores/community"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -128,6 +131,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const machinesLoading = queryLoading || machinesData?.complete === false && machines.length === 0
   const capacity = machinesData?.machineCapacity ?? null
   const [limitOpen, setLimitOpen] = useAtom(useCreateAtom(false))
+  const billing = useBilling(null, limitOpen)
   const viewPlan = useCallback(() => {
     const next = new URL(routeCommitted ? window.location.href : `/c/me/machines?${searchParams.toString()}`, window.location.origin)
     next.searchParams.delete("billing")
@@ -394,8 +398,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     : []
 
   const backBar = <HomeMobileHeader title="Machines" onBack={onBack} />
-  const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} limit={capacity?.limit ?? 0} reconnect={pairMode.kind === "reconnect"} />
+  const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} summary={capacity} offers={billing.data?.offers} reconnect={pairMode.kind === "reconnect"} />
   const usage = <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
+  const isAtCapacity = Boolean(capacity && capacity.limit > 0 && capacity.ownedCount >= capacity.limit)
+  const canUpgradeMachines = canUpgradePlan("machine", capacity, billing.data?.offers)
 
   const contentRef = useRef<HTMLDivElement>(null)
   useSkeletonRevealMotion({ ref: contentRef, loading: machinesLoading })
@@ -436,12 +442,25 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 data-onboarding-target="connect-machine"
                 className={MACHINE_LIST_HEADING_ACTION_CLASS}
               >
-                <Button data-testid={tid.machinePairOpen} onClick={openPair} disabled={capacityPending}>
+                <Button
+                  data-testid={tid.machinePairOpen}
+                  onClick={openPair}
+                  disabled={capacityPending}
+                  title={
+                    isAtCapacity
+                      ? canUpgradeMachines
+                        ? "Machine limit reached — click to upgrade or free a slot"
+                        : "Machine limit reached — remove a machine to free a slot"
+                      : undefined
+                  }
+                >
                   Connect a machine
                 </Button>
               </div>
             ) : null}
           </header>
+
+          {!isEmpty ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
 
           {!isEmpty ? (
             <div className="flex flex-col gap-3">

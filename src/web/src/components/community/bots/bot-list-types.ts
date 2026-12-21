@@ -1,5 +1,6 @@
 
 import type { Atom } from "@tanstack/react-store"
+import type { BillingOffer } from "@alook/shared"
 import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -21,6 +22,7 @@ export type BotListController = {
   viewPlan: () => void
   billingOpen: boolean
   setBillingOpen: (open: boolean) => void
+  billingOffers?: readonly BillingOffer[]
   canShowLimit: boolean
   bots: BotSummary[]
   planSummary: BotCapacitySummary | null

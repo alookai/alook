@@ -1,46 +1,77 @@
 import { describe, expect, it, vi } from "vitest"
+import type { BillingOffer } from "@alook/shared"
 import { render, setupUser } from "@/test/react-dom-harness"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 
 const summary = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 5, onlineCount: 1 }
+const offers: BillingOffer[] = [
+  { priceId: "price_studio", plan: { id: "studio", displayName: "Studio" }, botLimit: 10, machineLimit: 5, unitAmount: 2000, currency: "usd", interval: "month", intervalCount: 1 },
+  { priceId: "price_house", plan: { id: "house", displayName: "House" }, botLimit: 40, machineLimit: 10, unitAmount: 4000, currency: "usd", interval: "month", intervalCount: 1 },
+]
 
 describe("Machine capacity", () => {
-  it("separates online use from retained owned machines and opens billing", async () => {
+  it("shows inline machine quota, separates online use from owned total, and opens billing", async () => {
     const viewPlan = vi.fn()
     const view = render(<MachineCapacityUsage summary={summary} onViewPlan={viewPlan} />)
     const user = setupUser()
-    await user.click(view.getByRole("button", { name: "Online machines: 1 of 1 allowed, 5 owned, Free plan" }))
+    const trigger = view.getByRole("button", { name: "Online machines: 1 of 1 allowed, 5 owned, Free plan" })
+    expect(trigger).toHaveTextContent("5/1 machines· Free")
+    await user.click(trigger)
     expect(view.getByText("5 machines owned")).toBeInTheDocument()
     expect(view.getByLabelText("1 of 1 online machine slots used")).toBeInTheDocument()
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "100 100")
     await user.click(view.getByRole("button", { name: "View plan" }))
     expect(viewPlan).toHaveBeenCalledOnce()
   })
-  it("shows Founder allowance and safe zero/loading states", () => {
-    const view = render(<MachineCapacityUsage summary={{ ...summary, isFounder: true, limit: 10, onlineCount: 0 }} onViewPlan={vi.fn()} />)
-    expect(view.getByRole("button", { name: /Founder plan/ })).toBeEnabled()
+  it("matches trigger ring to owned/limit even when offline, shows Founder allowance, and handles zero/loading", () => {
+    const view = render(<MachineCapacityUsage summary={{ ...summary, ownedCount: 1, onlineCount: 0 }} onViewPlan={vi.fn()} />)
+    expect(view.getByRole("button", { name: /Free plan/ })).toHaveTextContent("1/1 machine· Free")
+    expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "100 100")
+    view.rerender(<MachineCapacityUsage summary={{ ...summary, isFounder: true, limit: 10, ownedCount: 2, onlineCount: 0 }} onViewPlan={vi.fn()} />)
+    expect(view.getByRole("button", { name: /Founder plan/ })).toHaveTextContent("2/10 machines· Founder")
+    expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "20 100")
+    view.rerender(<MachineCapacityUsage summary={{ ...summary, isFounder: true, limit: 10, ownedCount: 0, onlineCount: 0 }} onViewPlan={vi.fn()} />)
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "0 100")
     view.rerender(<MachineCapacityUsage summary={null} onViewPlan={vi.fn()} />)
     expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
   })
-  it("explains that offline machines count and closes before opening the plan", async () => {
+  it("shows upgrade tiers for Free connect and closes before opening plans", async () => {
     const close = vi.fn(), viewPlan = vi.fn()
-    const view = render(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={1} />)
-    expect(view.getByText(/Offline machines also count/)).toBeInTheDocument()
-    await setupUser().click(view.getByRole("button", { name: "View plan" }))
+    const view = render(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={1} planId="free" planName="Free" offers={offers} />)
+    expect(view.getByText("Need more than 1 machine?")).toBeInTheDocument()
+    expect(view.getByText(/your 1 machine slot on the Free plan — offline machines count too/)).toBeInTheDocument()
+    expect(view.getByText("Studio")).toBeInTheDocument()
+    expect(view.getByText("5 machines")).toBeInTheDocument()
+    expect(view.getByText("Includes 10 bots")).toBeInTheDocument()
+    expect(view.getByText("House")).toBeInTheDocument()
+    expect(view.getByText("10 machines")).toBeInTheDocument()
+    await setupUser().click(view.getByRole("button", { name: "Upgrade plan" }))
     expect(close).toHaveBeenCalledWith(false)
     expect(viewPlan).toHaveBeenCalledOnce()
   })
   it("explains online capacity for a reconnect instead of asking to delete records", () => {
-    const view = render(<MachineLimitDialog open reconnect onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} />)
-    expect(view.getByText(/All online slots are in use/)).toBeInTheDocument()
-    expect(view.queryByText(/Offline machines also count/)).not.toBeInTheDocument()
+    const view = render(<MachineLimitDialog open reconnect onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} planId="free" planName="Free" offers={offers} />)
+    expect(view.getByText(/Your 1 online machine slot is in use on the Free plan/)).toBeInTheDocument()
+    expect(view.queryByText(/offline machines count too/i)).not.toBeInTheDocument()
   })
-  it("dismisses without navigating", async () => {
+  it("dismisses without navigating on Studio and suppresses upsell on House/Founder", async () => {
     const close = vi.fn(), viewPlan = vi.fn()
-    const view = render(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={5} />)
-    await setupUser().click(view.getByRole("button", { name: "Got it" }))
+    const view = render(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={5} planId="studio" planName="Studio" offers={offers} />)
+    expect(view.queryByText("Studio")).toBeNull()
+    expect(view.getByText("House")).toBeInTheDocument()
+    await setupUser().click(view.getByRole("button", { name: "Not now" }))
     expect(close).toHaveBeenCalledWith(false)
     expect(viewPlan).not.toHaveBeenCalled()
+
+    view.rerender(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={10} planId="house" planName="House" offers={offers} />)
+    expect(view.getByText("All 10 machine slots in use")).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
+    expect(view.getByRole("button", { name: "View plan" })).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "Got it" })).toBeInTheDocument()
+
+    view.rerender(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={1} planId="free" planName="Free" offers={[]} />)
+    expect(view.getByText("Your 1 machine slot is in use")).toBeInTheDocument()
+    expect(view.queryByText(/highest plan/i)).toBeNull()
+    expect(view.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
   })
 })

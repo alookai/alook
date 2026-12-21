@@ -2113,10 +2113,29 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/billing/plan-upgrade-prompts.tsx",
+      "application": "Web",
+      "candidates": [
+        "CapacityLimitFooterActions",
+        "CapacityUpgradeStrip",
+        "PlanUpgradeTierList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "Billing dialogs and Machine dialogs; tier preview and shared capacity-limit frame"
+        }
+      ],
+      "reason": "The authored story mounts the shared capacity-limit dialog frame and upgrade tier list inside BillingSheet and MachineLimitDialog. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-active-summary.tsx",
       "application": "Web",
       "candidates": [
-        "BotActiveSummary"
+        "BotActiveSummary",
+        "CapacityUsagePopoverBody",
+        "CapacityUsageTriggerContent"
       ],
       "kind": "composition",
       "examples": [
