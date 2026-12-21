@@ -250,55 +250,64 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
     return { view, field, resultBtn, fetchMock }
   }
 
-  it.each(["end-then-change", "change-then-end"] as const)(
-    "sends on click #1 during desktop IME composition without blur or post-send re-search (%s)",
-    async (commitOrder) => {
-      let finish!: (ok: boolean) => void
-      const onSendRequest = vi.fn(() => new Promise<boolean>((done) => { finish = done }))
-      const { view, field, resultBtn, fetchMock } = await mountImeAddFriend(onSendRequest)
-      try {
-        expect(resultBtn).toHaveAttribute("type", "button")
-        expect(fetchMock).toHaveBeenCalledTimes(1)
+  it("handles desktop IME double-input, 0-change commit, failed-send hint, mouse drag-out, and dropped compositionend on Enter", async () => {
+    let finish!: (ok: boolean) => void
+    const onSendRequest = vi.fn(() => new Promise<boolean>((done) => { finish = done }))
+    const { view, field, resultBtn, fetchMock } = await mountImeAddFriend(onSendRequest)
+    const addListenerSpy = vi.spyOn(window, "addEventListener")
+    try {
+      expect(resultBtn).toHaveAttribute("type", "button")
+      expect(fetchMock).toHaveBeenCalledTimes(1)
 
-        fireEvent.keyDown(field, { key: "Enter" })
-        expect(onSendRequest).not.toHaveBeenCalled()
+      act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })) })
+      expect(onSendRequest).not.toHaveBeenCalled()
+      addListenerSpy.mockClear()
+      fireEvent.pointerDown(resultBtn, { pointerType: "mouse", pointerId: 1, button: 0 })
+      expect(addListenerSpy).not.toHaveBeenCalledWith("pointerup", expect.anything(), expect.anything())
+      expect(addListenerSpy).not.toHaveBeenCalledWith("pointercancel", expect.anything(), expect.anything())
+      const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
+      act(() => { resultBtn.dispatchEvent(mouseDownEvent) })
+      expect(mouseDownEvent.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(field)
+      fireEvent.change(field, { target: { value: "alice " } })
+      expect(field).toHaveValue("alice ")
 
-        const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
-        act(() => { resultBtn.dispatchEvent(mouseDownEvent) })
-        expect(mouseDownEvent.defaultPrevented).toBe(true)
-        expect(document.activeElement).toBe(field)
+      fireEvent.click(resultBtn)
+      expect(onSendRequest).toHaveBeenCalledExactlyOnceWith({ userId: "alice", username: "Alice#0042" })
+      expect(document.activeElement).not.toBe(field)
+      expect(field).toHaveValue("")
+      await act(async () => finish(false))
+      fireEvent.change(field, { target: { value: "alice-committed" } })
+      fireEvent.compositionEnd(field, { data: "alice-committed" })
+      fireEvent.change(field, { target: { value: "alice-committed" } })
+      expect(field).toHaveValue("")
+      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Couldn’t send a request to Alice#0042")
+      expect(view.getByTestId("friends-add-status")).not.toHaveTextContent("Searching…")
 
-        fireEvent.click(resultBtn)
-        expect(onSendRequest).toHaveBeenCalledExactlyOnceWith({ userId: "alice", username: "Alice#0042" })
-        expect(document.activeElement).not.toBe(field)
-        expect(field).toHaveValue("")
-        expect(view.getByTestId("friends-add-status")).toHaveTextContent("Sending a request to Alice#0042")
+      fireEvent.focus(field)
+      fireEvent.compositionStart(field)
+      fireEvent.change(field, { target: { value: "bob" } })
+      const bobBtn = await waitFor(() => view.getByText("Bob").closest("button")!, { timeout: 3000 })
+      fireEvent.click(bobBtn)
+      await act(async () => finish(true))
+      fireEvent.compositionEnd(field, { data: "bob" })
+      fireEvent.focus(field)
+      fireEvent.change(field, { target: { value: "alice" } })
+      const aliceBtn = await waitFor(() => view.getByText("Alice").closest("button")!, { timeout: 3000 })
+      fireEvent.click(aliceBtn)
+      await act(async () => finish(true))
+      fireEvent.change(field, { target: { value: "bob" } })
+      expect(field).toHaveValue("bob")
 
-        if (commitOrder === "end-then-change") {
-          fireEvent.compositionEnd(field, { data: "alice-committed" })
-          fireEvent.change(field, { target: { value: "alice-committed" } })
-        } else {
-          fireEvent.change(field, { target: { value: "alice-committed" } })
-          fireEvent.compositionEnd(field, { data: "alice-committed" })
-        }
+      await waitFor(() => expect(view.getByText("Bob")).toBeInTheDocument(), { timeout: 3000 })
+      fireEvent.compositionStart(field)
+      act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: false, bubbles: true, cancelable: true })) })
+      expect(onSendRequest).toHaveBeenLastCalledWith({ userId: "bob", username: "Bob#0099" })
+      await act(async () => finish(true))
+    } finally { addListenerSpy.mockRestore(); view.unmount(); vi.unstubAllGlobals() }
+  })
 
-        expect(field).toHaveValue("")
-        expect(view.getByTestId("friends-add-status")).toHaveTextContent("Sending a request to Alice#0042")
-        expect(view.getByTestId("friends-add-status")).not.toHaveTextContent("Searching…")
-
-        await act(async () => finish(true))
-        expect(view.getByTestId("friends-add-status")).toHaveTextContent("Request sent to Alice#0042.")
-        expect(fetchMock).toHaveBeenCalledTimes(1)
-
-        fireEvent.focus(field)
-        fireEvent.change(field, { target: { value: "bob" } })
-        expect(field).toHaveValue("bob")
-        await waitFor(() => expect(view.getByText("Bob")).toBeInTheDocument(), { timeout: 3000 })
-      } finally { view.unmount(); vi.unstubAllGlobals() }
-    },
-  )
-
-  it("sends on tap #1 when touch IME blur-commit fires between pointerDown and click, and restores input on pointerCancel or drag-away", async () => {
+  it("sends on tap #1 when touch IME blur-commit fires before click, preserves IME text on pointerCancel, and clears on drag-away", async () => {
     const onSendRequest = vi.fn(async () => true)
     const { view, field, resultBtn, fetchMock } = await mountImeAddFriend(onSendRequest)
     try {
@@ -309,7 +318,6 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
       fireEvent.blur(field)
       fireEvent.compositionEnd(field, { data: "alice-committed" })
       fireEvent.change(field, { target: { value: "alice-committed" } })
-
       expect(view.getByText("Alice")).toBeInTheDocument()
       expect(view.getByTestId("friends-add-status")).not.toHaveTextContent("Searching…")
 
@@ -321,12 +329,11 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
 
       fireEvent.focus(field)
       fireEvent.change(field, { target: { value: "alice" } })
-      const nextBtn = await waitFor(() => view.getByText("Alice").closest("button")!, { timeout: 3000 })
-      fireEvent.pointerDown(nextBtn, { pointerType: "touch", pointerId: 2 })
-      fireEvent.pointerCancel(nextBtn, { pointerType: "touch", pointerId: 2 })
-      fireEvent.change(field, { target: { value: "bob" } })
-      expect(field).toHaveValue("bob")
-      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Searching…")
+      const cancelBtn = await waitFor(() => view.getByText("Alice").closest("button")!, { timeout: 3000 })
+      fireEvent.pointerDown(cancelBtn, { pointerType: "touch", pointerId: 2 })
+      fireEvent.change(field, { target: { value: "alice-committed" } })
+      fireEvent.pointerCancel(cancelBtn, { pointerType: "touch", pointerId: 2 })
+      expect(field).toHaveValue("alice-committed")
 
       fireEvent.change(field, { target: { value: "alice" } })
       const dragBtn = await waitFor(() => view.getByText("Alice").closest("button")!, { timeout: 3000 })

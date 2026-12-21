@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
+import { isImeConfirming } from "@/lib/ime"
 import type React from "react"
 import { Users, MessagesSquare, ChevronLeft, Check, LoaderCircle, X, AtSign, UserMinus, Ban, UserPlus, Search, MoreVertical } from "@/components/icons/lucide";
 import { toastApiError } from "@/lib/api/client"
@@ -296,39 +297,31 @@ export function FriendsPage({
   const [addValue, setAddValue] = useAtom(useCreateAtom(""))
   const addInputRef = useRef<HTMLInputElement>(null)
   const addInputComposingRef = useRef(false)
-  const suppressImeCommitRef = useRef<"none" | "sync-blur" | "pending" | "saw-change" | "saw-end">("none")
-  const pendingResultTapRef = useRef(false)
-  const pendingTapCleanupRef = useRef<(() => void) | null>(null)
-  const clearPendingResultTap = useCallback(() => {
-    pendingResultTapRef.current = false
-    pendingTapCleanupRef.current?.()
-    pendingTapCleanupRef.current = null
+  const ignoreBlurCommitRef = useRef(false)
+  const touchTapRef = useRef<{ clear: () => void; defer: (value: string) => void } | null>(null)
+  const clearTouchTap = useCallback(() => {
+    touchTapRef.current?.clear()
+    touchTapRef.current = null
   }, [])
   const setAddInputNode = useCallback((node: HTMLInputElement | null) => {
     addInputRef.current = node
-    return () => {
-      addInputRef.current = null
-      clearPendingResultTap()
-    }
-  }, [clearPendingResultTap])
-  const armPendingResultTap = (pointerId: number, target: HTMLButtonElement) => {
-    clearPendingResultTap()
-    pendingResultTapRef.current = true
-    let fallbackTimer: ReturnType<typeof setTimeout> | undefined
-    const onPointerCancel = (event: PointerEvent) => { if (event.pointerId === pointerId) clearPendingResultTap() }
-    const onPointerUp = (event: PointerEvent) => {
-      if (event.pointerId === pointerId) {
-        if (!(event.target instanceof Node) || !target.contains(event.target)) clearPendingResultTap()
-        else { clearTimeout(fallbackTimer); fallbackTimer = setTimeout(clearPendingResultTap, 300) }
+    return () => { addInputRef.current = null; clearTouchTap() }
+  }, [clearTouchTap])
+  const armTouchTap = (pointerId: number, target: HTMLButtonElement) => {
+    clearTouchTap()
+    const controller = new AbortController()
+    let deferred: string | null = null
+    const cancel = () => { clearTouchTap(); if (deferred !== null) setAddValue(deferred) }
+    let timer = setTimeout(cancel, 1000)
+    const opts = { capture: true, signal: controller.signal }
+    window.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) cancel() }, opts)
+    window.addEventListener("pointerup", (e) => {
+      if (e.pointerId === pointerId) {
+        if (!(e.target instanceof Node) || !target.contains(e.target)) cancel()
+        else { clearTimeout(timer); timer = setTimeout(cancel, 300) }
       }
-    }
-    window.addEventListener("pointercancel", onPointerCancel, true)
-    window.addEventListener("pointerup", onPointerUp, true)
-    pendingTapCleanupRef.current = () => {
-      window.removeEventListener("pointercancel", onPointerCancel, true)
-      window.removeEventListener("pointerup", onPointerUp, true)
-      clearTimeout(fallbackTimer)
-    }
+    }, opts)
+    touchTapRef.current = { clear: () => { controller.abort(); clearTimeout(timer) }, defer: (v) => { deferred = v } }
   }
 
   const [sendState, setSendState] = useAtom(useCreateAtom<{ status: "idle" | "sending" | "sent" | "failed"; name?: string }>({ status: "idle" }))
@@ -445,17 +438,17 @@ export function FriendsPage({
   }
 
   const sendRequest = (u: { id: string; name: string; discriminator: string }) => {
-    clearPendingResultTap()
+    clearTouchTap()
     if (!isCurrentSearch() || searchTerm !== addValue.trim() || !searchQuery.data?.ids.includes(u.id)) return
     const username = `${u.name}#${u.discriminator}`
-    suppressImeCommitRef.current = addInputComposingRef.current ? "pending" : "sync-blur"
+    const input = addInputRef.current
+    const wasComposing = addInputComposingRef.current
     setAddValue("")
     setSearchTerm("")
     setSendState({ status: "sending", name: username })
-    try {
-      addInputRef.current?.blur()
-    } finally {
-      if (suppressImeCommitRef.current === "sync-blur") suppressImeCommitRef.current = "none"
+    if (wasComposing || (input && document.activeElement === input)) {
+      ignoreBlurCommitRef.current = true
+      try { input?.blur() } finally { if (!wasComposing) ignoreBlurCommitRef.current = false }
     }
     void Promise.resolve(onSendRequest?.({ userId: u.id, username }))
       .then((ok) => setSendState({ status: ok === false ? "failed" : "sent", name: username }))
@@ -666,39 +659,20 @@ export function FriendsPage({
                   value={addValue}
                   aria-invalid={notFound || searchFailed || undefined}
                   aria-describedby="friends-add-status"
-                  onFocus={() => {
-                    clearPendingResultTap()
-                    addInputComposingRef.current = false
-                    suppressImeCommitRef.current = "none"
-                  }}
-                  onCompositionStart={() => {
-                    clearPendingResultTap()
-                    addInputComposingRef.current = true
-                    suppressImeCommitRef.current = "none"
-                  }}
-                  onCompositionEnd={() => {
-                    addInputComposingRef.current = false
-                    if (suppressImeCommitRef.current === "pending") {
-                      suppressImeCommitRef.current = "saw-end"
-                    } else if (suppressImeCommitRef.current === "saw-change") {
-                      suppressImeCommitRef.current = "none"
-                    }
-                  }}
+                  onFocus={() => { clearTouchTap(); addInputComposingRef.current = false; ignoreBlurCommitRef.current = false }}
+                  onCompositionStart={() => { clearTouchTap(); addInputComposingRef.current = true; ignoreBlurCommitRef.current = false }}
+                  onCompositionEnd={() => { addInputComposingRef.current = false }}
                   onChange={(e) => {
-                    if (pendingResultTapRef.current) return
-                    if (suppressImeCommitRef.current !== "none") {
-                      suppressImeCommitRef.current = suppressImeCommitRef.current === "pending" && addInputComposingRef.current
-                        ? "saw-change"
-                        : "none"
-                      return
-                    }
+                    if (touchTapRef.current) { touchTapRef.current.defer(e.target.value); return }
+                    if (ignoreBlurCommitRef.current) return
                     setAddValue(e.target.value)
                     if (sendState.status !== "idle") setSendState({ status: "idle" })
                   }}
                   onKeyDown={(e) => {
-                    clearPendingResultTap()
-                    suppressImeCommitRef.current = "none"
-                    if (e.key !== "Enter" || e.nativeEvent.isComposing || addInputComposingRef.current) return
+                    clearTouchTap()
+                    ignoreBlurCommitRef.current = false
+                    addInputComposingRef.current = isImeConfirming(e) || e.key === "Process"
+                    if (e.key !== "Enter" || addInputComposingRef.current) return
                     e.preventDefault()
 
                     const only = searchResults.length === 1 ? searchResults[0]! : null
@@ -727,9 +701,7 @@ export function FriendsPage({
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onPointerDown={(e) => {
-                          if (!rel && searchActionable && (e.pointerType !== "mouse" || e.button === 0)) {
-                            armPendingResultTap(e.pointerId, e.currentTarget)
-                          }
+                          if (e.pointerType !== "mouse" && !rel && searchActionable) armTouchTap(e.pointerId, e.currentTarget)
                         }}
                         onClick={() => { if (!rel) sendRequest(u) }}
                         disabled={!!rel || !searchActionable}
