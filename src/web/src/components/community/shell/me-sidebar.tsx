@@ -102,7 +102,7 @@ function MeDmSidebar({
 
   const enterDm = useCallback((id: string) => {
     const href = dmHref(id)
-    if (pathname !== href) startAnalyticsTimer("nav", "channel.switch", { surface: "dm" })
+    if (pathname !== href) startAnalyticsTimer("nav", "channel.switch", { surface: "dm", matchId: id })
     communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
   }, [communityRuntime.ui, pathname])
 

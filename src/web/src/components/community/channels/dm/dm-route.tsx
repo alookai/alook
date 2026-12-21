@@ -221,11 +221,11 @@ export function DmRoute({
   }, [closeActiveTab, currentUser.id, dmId, focusedDesktop, isGroupDm, isGroupDmThread, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked])
 
   const enterThread = useCallback((threadId: string) => {
-    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create" })
+    if (threadId !== dmId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: threadId })
     if (focusedDesktop) { openInTab?.(dmHref(threadId), { activate: true }); return }
     const push = navigation?.push ?? router.push
     push(dmHref(threadId))
-  }, [focusedDesktop, navigation, openInTab, router])
+  }, [dmId, focusedDesktop, navigation, openInTab, router])
 
   const navigateParent = useCallback(() => {
     if (!parentGroupDmId) return

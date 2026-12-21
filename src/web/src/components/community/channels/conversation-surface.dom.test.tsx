@@ -2,6 +2,7 @@ import React from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
+import { finishAnalyticsTimer, flushAnalyticsEvents, resetAnalyticsFoundationForTests, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
@@ -302,5 +303,57 @@ describe("ConversationSurface", () => {
     expect(revealed).toHaveAttribute("data-channel-id", "dm_suppressed")
     expect(revealed).toHaveAttribute("aria-busy", "true")
     view.unmount()
+  })
+
+  it("finishes nav timers on embedded thread surfaces with matching matchId while sibling parent channels never steal them", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 1 })
+    try {
+      startAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: "th_child" })
+      const view = render(
+        <>
+          <ConversationSurface
+            channelId="ch_parent"
+            subtype="text"
+            header={<header>Parent</header>}
+            messageListProps={{ channel: "general", messages: [], loading: false, onOpenThread: vi.fn() }}
+            footer={null}
+          />
+          <ConversationSurface
+            channelId="th_child"
+            subtype="thread"
+            embedded
+            header={<header>Thread</header>}
+            messageListProps={{ channel: "thread", messages: [], loading: false, onOpenThread: vi.fn() }}
+            footer={null}
+          />
+        </>,
+      )
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+      expect(payload.events).toEqual([expect.objectContaining({ kind: "operation", name: "thread.open", surface: "open", outcome: "ok" })])
+      expect(finishAnalyticsTimer("nav", { matchId: "th_child" })).toBe(false)
+      view.unmount()
+
+      startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox", matchId: "ch_sec" })
+      const secView = render(
+        <ConversationSurface
+          channelId="ch_sec"
+          subtype="text"
+          secondary
+          header={<header>Secondary</header>}
+          messageListProps={{ channel: "secondary", messages: [], loading: false, onOpenThread: vi.fn() }}
+          footer={null}
+        />,
+      )
+      expect(finishAnalyticsTimer("nav", { matchId: "ch_sec" })).toBe(true)
+      secView.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      resetAnalyticsFoundationForTests()
+    }
   })
 })

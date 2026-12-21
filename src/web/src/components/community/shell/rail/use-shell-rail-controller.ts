@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { communityServerId } from "@/lib/community/navigation/community-route"
+import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import {
@@ -121,9 +121,13 @@ export function useShellRailController({
     markSwitch("server", id)
     const nav = viewOwner.get().navigation, dest = serverDestination(id)
     const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
-    if (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId) startAnalyticsTimer("nav", "channel.switch", { surface: "server" })
+    const plan = resolveCommunityModulePlan(dest)
+    const matchId = plan.main.kind === "server-conversation" ? plan.main.leafId : undefined
+    if (breakpoint === "desktop" && (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId)) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: "server", matchId })
+    }
     nav.push(dest)
-  }, [projectedActiveServerId, serverDestination, viewOwner])
+  }, [breakpoint, projectedActiveServerId, serverDestination, viewOwner])
   const homeDestination = useCallback(
     () => resolveCommunityLandingHref({ serverId: null, last: getLastMeLeaf(), breakpoint }),
     [breakpoint],
@@ -236,9 +240,13 @@ export function useShellRailController({
     const nav = viewOwner.get().navigation, seq = options?.seq
     const dest = channelId ? `/c/channels/${serverId}/${channelId}${typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1 ? `?seq=${seq}` : ""}` : serverDestination(serverId)
     const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
-    if (!active || active !== dest) startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server" })
+    const plan = resolveCommunityModulePlan(dest)
+    const matchId = channelId ?? (plan.main.kind === "server-conversation" ? plan.main.leafId : undefined)
+    if ((channelId || breakpoint === "desktop") && (!active || active !== dest)) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server", matchId })
+    }
     nav.push(dest)
-  }, [serverDestination, viewOwner])
+  }, [breakpoint, serverDestination, viewOwner])
 
   const { refetch: refetchServers } = serversQuery
   const serversLoading = serversQuery.isPending && servers.length === 0

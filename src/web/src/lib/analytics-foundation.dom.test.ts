@@ -474,4 +474,27 @@ describe("analytics-foundation client SDK", () => {
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events).toEqual([expect.objectContaining({ name: "channel.switch", surface: "channel", outcome: "ok" })])
   })
+
+  it("enforces matchId anti-theft without consuming the timer and propagates matchId on preserve", async () => {
+    startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox", matchId: "th_target" })
+    vi.advanceTimersByTime(15)
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_other" })).toBe(false)
+    expect(finishAnalyticsTimer("nav")).toBe(false)
+    expect(finishAnalyticsTimer("nav", { matchId: "th_target" })).toBe(true)
+    expect(finishAnalyticsTimer("nav", { matchId: "th_target" })).toBe(false)
+
+    startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    vi.advanceTimersByTime(30)
+    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: "th_new" })
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_parent" })).toBe(false)
+    expect(finishAnalyticsTimer("nav", { matchId: "th_new" })).toBe(true)
+
+    flushAnalyticsEvents()
+    const batches = await Promise.all(sendBeaconMock.mock.calls.map((c) => readBeaconPayload(c[1])))
+    const events = batches.flatMap((b) => b.events)
+    expect(events.map((e) => [e.name, e.surface, e.outcome])).toEqual([
+      ["inbox.jump", "inbox", "ok"],
+      ["thread.open", "create", "ok"],
+    ])
+  })
 })

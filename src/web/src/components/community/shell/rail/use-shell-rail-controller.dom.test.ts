@@ -568,7 +568,15 @@ describe("useShellRailController", () => {
       await act(async () => {
         hook.current.navigate("s1", "c2")
       })
-      expect(finishAnalyticsTimer("nav")).toBe(true)
+      expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
+      expect(finishAnalyticsTimer("nav")).toBe(false)
+      expect(finishAnalyticsTimer("nav", { matchId: "c2" })).toBe(true)
+
+      const mobileHook = await renderController({ breakpoint: "mobile" })
+      await act(async () => {
+        mobileHook.current.railProps.onServerNavigate("s2")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
     } finally {
       resetAnalyticsFoundationForTests()
     }
