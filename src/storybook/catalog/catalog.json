@@ -6796,8 +6796,10 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-unread-indicator.tsx",
       "application": "Web",
       "candidates": [
+        "InboxDeckCardScrollPreview",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
+        "InboxIdentityBadge",
         "InboxServerCardIdentity",
         "InboxUnreadIndicator",
         "InboxUnreadOverflowIcon"

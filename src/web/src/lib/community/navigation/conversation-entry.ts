@@ -248,14 +248,15 @@ export async function seedEmptyCreatedThreadEntry(
     accessEpoch: freshToken.accessEpoch,
     channelGeneration: freshToken.channelScopes.get(channel.id)?.generation ?? 0,
   }
-  const entryKey = communityKeys.conversationEntry(channel.id, {
+  const entryIntentBase = {
     serverId: channel.serverId,
     anchorMessageId: null,
     anchorSeq: null,
     tag: null,
     preferTail: true,
-    newAfterSeq: 0,
-  }, qualification)
+  }
+  const entryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: 0 }, qualification)
+  const navEntryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: null }, qualification)
   notifyManager.batch(() => {
     if (client.getQueryData<MessageWindowData>(windowKey) !== undefined) return
     if (knownConversationLatestSeq(client, channel.id) > 0) return
@@ -264,6 +265,7 @@ export async function seedEmptyCreatedThreadEntry(
     }
     client.setQueryData<MessageWindowData>(windowKey, { pages: [emptyPage], pageParams: [initialWindow as MessagesPageParam] })
     client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
+    client.setQueryData<ConversationEntryResource>(navEntryKey, entryResource)
     client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
     if (registry.collections.messages.get(openerMessageId)) {
       client.setQueryData(communityKeys.message(openerMessageId), openerMessageId)

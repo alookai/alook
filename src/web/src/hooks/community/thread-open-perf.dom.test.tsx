@@ -79,6 +79,9 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
     expect(apiFetchMock.mock.calls[0]?.[0]).toBe("/api/community/channels")
     apiFetchMock.mockClear()
 
+    // Mirror real router.push -> prepareNavigationMetadata (newAfterSeq: null) on the newly created thread
+    await prepareNavigationMetadata(owner.client, "/c/channels/s1/thr_zero_rtt")
+
     const surfaceHook = renderHook(() => {
       const metadata = useChannelMetadata("s1", "thr_zero_rtt")
       const feed = useChannelMessageFeed({
