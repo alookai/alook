@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -297,7 +297,8 @@ describe("macOS provider helper resolution & protocol", () => {
 
 const hasMacosSwiftc = process.platform === "darwin" && findInstalledSwiftc() !== null;
 
-describe.skipIf(!hasMacosSwiftc)("macOS live Swift helper integration", () => {
+if (hasMacosSwiftc) {
+describe("macOS live Swift helper integration", () => {
   it("compiles main.swift (< 1 MiB), runs read-only RPCs without touching focus, and disposes PID cleanly", { timeout: 90_000 }, async () => {
     const cacheDir = makeTempDir("macos-live-cache-");
     const binaryPath = resolveMacosHelperBinary({ cacheDir });
@@ -373,3 +374,4 @@ describe.skipIf(!hasMacosSwiftc)("macOS live Swift helper integration", () => {
     }
   });
 });
+}

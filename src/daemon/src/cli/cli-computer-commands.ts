@@ -98,6 +98,7 @@ export async function dispatchComputerPayload(
   const { ComputerError, isKnownComputerOp } = await import("@alook/computer-driver");
   const isBatch = Array.isArray(payload) || (isPlainObject(payload) && "steps" in payload);
 
+  let standaloneCommand: { op: string; params?: unknown } | null = null;
   if (!isBatch) {
     const cmd = isPlainObject(payload) ? payload : null;
     const op = typeof cmd?.op === "string" ? cmd.op.trim() : "";
@@ -107,6 +108,7 @@ export async function dispatchComputerPayload(
         new ComputerError("unsupported_operation", `Unknown computer operation "${op}".`, "Run `alook computer schema` to list supported operations."),
       );
     }
+    standaloneCommand = "params" in cmd! ? { op, params: cmd!.params } : { op };
   }
 
   const driver = await (runtime.createDriver ?? (() => createDaemonComputerDriver(env)))();
@@ -117,7 +119,7 @@ export async function dispatchComputerPayload(
       if (!batch.ok) throw batchFailureToEnvelope(batch);
       return batch;
     }
-    return await driver.execute(payload as { op: string; params?: unknown });
+    return await driver.execute(standaloneCommand!);
   } catch (error) {
     throw attachEnvelopeError(error);
   } finally {

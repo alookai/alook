@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +80,7 @@ describe("Windows native provider", () => {
     expect(source).toContain('{ "-", 0xBD }');
     expect(source).toContain("IsExtendedVk");
     expect(source).toContain("SplitCombo");
+    expect(source).toContain("TryRectCenter");
     expect(source).toContain("if (kids == null)");
     expect(source).not.toContain("kids.Count == 0) {");
     expect(source).toContain("bool semanticOk = string.Equals(btn, \"left\"");
@@ -248,3 +250,100 @@ rl.on("line", (line) => {
     await provider.dispose();
   });
 });
+
+if (process.platform === "win32") {
+  describe("Windows live PowerShell runtime behavior", () => {
+    it("runs runtime.ps1 over console-less piped UTF-8 stdio and validates SplitCombo, security/blocklist, and TryRectCenter", { timeout: 60_000 }, () => {
+      const scriptPath = resolveWindowsHelperScriptPath();
+      const psCmd = resolveWindowsPowerShellCommand();
+
+      // 1) Console-less piped UTF-8 NDJSON I/O against runtime.ps1 -Serve
+      const requests = [
+        JSON.stringify({ op: "permissions" }),
+        JSON.stringify({ op: "listWindows", params: { app: ".exe" } }),
+        JSON.stringify({ op: "listWindows", params: { app: "1Password" } }),
+        JSON.stringify({ op: "listWindows", params: { app: "C:\\Windows\\System32\\ConsentUI.exe" } }),
+      ].join("\n") + "\n";
+
+      const serveOut = execFileSync(
+        psCmd,
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
+        { input: requests, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+      );
+      const responses = serveOut
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as { ok: boolean; code?: string; result?: unknown });
+
+      expect(responses).toHaveLength(4);
+      expect(responses[0]?.ok).toBe(true);
+      expect(responses[1]).toMatchObject({ ok: false, code: "app_not_found" });
+      expect(responses[2]).toMatchObject({ ok: false, code: "app_blocked" });
+      expect(responses[3]).toMatchObject({ ok: false, code: "security_prompt_blocked" });
+
+      // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
+      const probeScript = [
+        `& ${JSON.stringify(scriptPath)} | Out-Null`,
+        "$cx = 0; $cy = 0",
+        "$emptyOk = [AlookWinComputerHelper]::TryRectCenter([System.Windows.Rect]::Empty, [ref]$cx, [ref]$cy)",
+        "$zeroOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(10, 20, 0, 50)), [ref]$cx, [ref]$cy)",
+        "$validOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(100, 200, 40, 20)), [ref]$cx, [ref]$cy)",
+        "$res = @{",
+        "  splitMinus = @([AlookWinComputerHelper]::SplitCombo('ctrl+-'))",
+        "  splitPlus = @([AlookWinComputerHelper]::SplitCombo('ctrl++'))",
+        "  splitBarePlus = @([AlookWinComputerHelper]::SplitCombo('+'))",
+        "  splitDoublePlus = ($null -eq [AlookWinComputerHelper]::SplitCombo('++'))",
+        "  splitMalformed = ($null -eq [AlookWinComputerHelper]::SplitCombo('+ctrl+q'))",
+        "  blockedFullPath = [AlookWinComputerHelper]::IsBlockedAppName('C:\\Program Files\\1Password\\1Password.exe')",
+        "  secFullPath = [AlookWinComputerHelper]::IsSecurityProc('C:\\Windows\\System32\\ConsentUI.exe')",
+        "  normalAllowed = (-not [AlookWinComputerHelper]::IsBlockedAppName('notepad.exe')) -and (-not [AlookWinComputerHelper]::IsSecurityProc('notepad.exe'))",
+        "  emptyRectRejected = (-not $emptyOk)",
+        "  zeroRectRejected = (-not $zeroOk)",
+        "  validRectOk = $validOk",
+        "  validCenter = @($cx, $cy)",
+        "}",
+        "$res | ConvertTo-Json -Compress",
+      ].join("\n");
+
+      const probeOut = execFileSync(
+        psCmd,
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", probeScript],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const probeLines = probeOut
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0);
+      expect(JSON.parse(probeLines[0]!)).toEqual({ ok: true, result: { ready: true } });
+      const parsed = JSON.parse(probeLines[probeLines.length - 1]!) as {
+        splitMinus: string[];
+        splitPlus: string[];
+        splitBarePlus: string[];
+        splitDoublePlus: boolean;
+        splitMalformed: boolean;
+        blockedFullPath: boolean;
+        secFullPath: boolean;
+        normalAllowed: boolean;
+        emptyRectRejected: boolean;
+        zeroRectRejected: boolean;
+        validRectOk: boolean;
+        validCenter: [number, number];
+      };
+      expect(parsed).toEqual({
+        splitMinus: ["ctrl", "-"],
+        splitPlus: ["ctrl", "+"],
+        splitBarePlus: ["+"],
+        splitDoublePlus: true,
+        splitMalformed: true,
+        blockedFullPath: true,
+        secFullPath: true,
+        normalAllowed: true,
+        emptyRectRejected: true,
+        zeroRectRejected: true,
+        validRectOk: true,
+        validCenter: [120, 210],
+      });
+    });
+  });
+}

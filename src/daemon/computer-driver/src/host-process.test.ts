@@ -184,6 +184,15 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
     symlinkSync(realTarget, linkPath);
     expect(() => ensureOwnedPrivateDir(linkPath)).toThrow(ComputerError);
 
+    const danglingLink = join(dir, "dangling-link");
+    symlinkSync(join(dir, "nonexistent-target"), danglingLink);
+    expect(() => ensureOwnedPrivateDir(danglingLink)).toThrow(ComputerError);
+    try {
+      ensureOwnedPrivateDir(danglingLink);
+    } catch (err) {
+      expect((err as ComputerError).code).toBe("helper_unavailable");
+    }
+
     const host = createFixtureHost({ requestTimeoutMs: 5_000 });
     const first = host.call({ op: "delay", id: "slow", ms: 200 }, { replayable: false });
     const queued = host.call({ op: "echo", value: "must-not-spawn" }, { replayable: false });

@@ -79,6 +79,8 @@ describe("safety guards", () => {
       "KWallet",
       "Passwords",
       "Passwords.app",
+      "/System/Applications/Passwords.app",
+      "/System/Applications/Passwords.app/",
       "com.apple.Passwords",
       "Keychain Access",
       "com.apple.keychainaccess",
@@ -153,14 +155,20 @@ describe("safety guards", () => {
       expect(isBlockedSystemShortcut("Enter", "linux")).toBe(false);
     });
 
-    it("rejects malformed empty-segment or duplicate-plus combos and allows literal + / Cmd++", () => {
-      for (const bad of ["+Cmd+Q", "Cmd++Q", "Cmd+", "++", "Cmd+A+B"]) {
+    it("rejects malformed empty-segment or duplicate-plus combos and allows literal + / - / _ / Cmd++ / Cmd+-", () => {
+      for (const bad of ["+Cmd+Q", "Cmd++Q", "Cmd+", "++", "Cmd+A+B", "---", "Cmd+---"]) {
         expect(() => normalizeKeyCombo(bad, "macos")).toThrow(ComputerError);
         expect(() => assertKeyComboAllowed(bad, { platform: "macos" })).toThrow(ComputerError);
       }
       expect(normalizeKeyCombo("+", "macos")).toBe("+");
       expect(normalizeKeyCombo("Cmd++", "macos")).toBe("meta++");
       expect(assertKeyComboAllowed("Cmd++", { platform: "macos" })).toBe("meta++");
+      expect(normalizeKeyCombo("-", "macos")).toBe("-");
+      expect(normalizeKeyCombo("Cmd+-", "macos")).toBe("meta+-");
+      expect(normalizeKeyCombo("Ctrl+-", "linux")).toBe("ctrl+-");
+      expect(normalizeKeyCombo("_", "macos")).toBe("_");
+      expect(assertKeyComboAllowed("Cmd+-", { platform: "macos" })).toBe("meta+-");
+      expect(assertKeyComboAllowed("Ctrl+-", { platform: "windows" })).toBe("ctrl+-");
       expect(isBlockedSystemShortcut("Cmd+Shift+L", "macos")).toBe(false);
     });
 

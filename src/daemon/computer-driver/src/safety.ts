@@ -75,7 +75,10 @@ function normalizedCandidates(target: AppBlockTarget): string[] {
 
 function matchesAnyToken(target: AppBlockTarget, tokens: readonly string[], exactNames?: ReadonlySet<string>): boolean {
   for (const normalized of normalizedCandidates(target)) {
-    if (exactNames?.has(normalized)) return true;
+    if (exactNames) {
+      const base = normalized.replace(/[/\\]+$/g, "").split(/[/\\]/).pop() ?? normalized;
+      if (exactNames.has(normalized) || exactNames.has(base)) return true;
+    }
     const compact = normalized.replace(/\s+/g, "");
     if (tokens.some((token) => normalized.includes(token) || compact.includes(token.replace(/\s+/g, "")))) {
       return true;
@@ -137,7 +140,13 @@ function parseKeyComboParts(combo: string, platform: ComputerPlatform): { mods: 
     if (!trimmed) {
       throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": empty segment or duplicate "+" delimiter.`);
     }
-    const token = trimmed === "+" ? "+" : trimmed.toLowerCase().replace(/[\s_-]+/g, "");
+    const token =
+      trimmed === "+" || trimmed === "-" || trimmed === "_"
+        ? trimmed
+        : trimmed.toLowerCase().replace(/[\s_-]+/g, "");
+    if (!token) {
+      throw new ComputerError("invalid_argument", `Invalid key combo "${cleaned}": empty key token.`);
+    }
     const mapped = MODIFIER_ALIASES[token];
     if (mapped) {
       mods.add(mapped === "cmdorctrl" ? (platform === "macos" ? "meta" : "ctrl") : mapped);

@@ -89,7 +89,9 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
     kind: "read",
     summary: "Observe an application window's accessibility tree (with incremental diff) and optional screenshot.",
     params: {
-      ...ACTION_COMMON_PARAMS,
+      ...APP_SELECTOR_PARAMS,
+      fullTree: ACTION_COMMON_PARAMS.fullTree!,
+      noScreenshot: ACTION_COMMON_PARAMS.noScreenshot!,
       query: "string? — case-insensitive substring tree filter",
       maxElements: "int >= 1?",
       elementIndex: "int >= 0? — inspect single subtree without changing baseline",

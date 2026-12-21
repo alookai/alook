@@ -122,17 +122,21 @@ public static class AlookWinComputerHelper {
     IntPtr fgAfter = GetForegroundWindow();
     return (fgAfter != fgBefore && fgAfter == hWnd) ? "foreground" : "background";
   }
-  private static string NormalizeProcName(string name) {
-    string s = (name ?? "").Trim();
+  public static string NormalizeProcName(string name) {
+    string s = (name ?? "").Trim().TrimEnd('/', '\\');
+    int slash = Math.Max(s.LastIndexOf('\\'), s.LastIndexOf('/'));
+    if (slash >= 0) s = s.Substring(slash + 1);
     if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s.Substring(0, s.Length - 4);
     return s;
   }
-  private static bool IsSecurityProc(string name) {
-    return !string.IsNullOrEmpty(name) && SECURITY_PROCS.Contains(NormalizeProcName(name));
+  public static bool IsSecurityProc(string name) {
+    string norm = NormalizeProcName(name);
+    return !string.IsNullOrEmpty(norm) && SECURITY_PROCS.Contains(norm);
   }
-  private static bool IsBlockedAppName(string name) {
-    if (string.IsNullOrEmpty(name)) return false;
-    string low = NormalizeProcName(name).ToLowerInvariant().Replace(" ", "");
+  public static bool IsBlockedAppName(string name) {
+    string norm = NormalizeProcName(name);
+    if (string.IsNullOrEmpty(norm)) return false;
+    string low = norm.ToLowerInvariant().Replace(" ", "");
     for (int i = 0; i < BLOCKED_APP_TOKENS.Length; i++) {
       if (low.Contains(BLOCKED_APP_TOKENS[i])) return true;
     }
@@ -196,9 +200,11 @@ public static class AlookWinComputerHelper {
     matchedName = "";
     string needle = (selector ?? "").Trim().ToLowerInvariant();
     if (needle.Length == 0) return new List<IntPtr>();
+    AssertProcAllowed(needle);
     string needleProc = NormalizeProcName(needle);
     int numPid;
     bool isPid = int.TryParse(needle, out numPid);
+    if (!isPid && needleProc.Length == 0) return new List<IntPtr>();
     List<IntPtr> all = VisibleWindows();
     int bestTier = 99;
     foreach (IntPtr hWnd in all) {
@@ -209,8 +215,8 @@ public static class AlookWinComputerHelper {
       string tLow = TitleOf(hWnd).ToLowerInvariant();
       int tier = 99;
       if (isPid && (int)pid == numPid) tier = 1;
-      else if (pLow == needleProc) tier = 2;
-      else if (pLow.Length > 0 && pLow.Contains(needleProc)) tier = 3;
+      else if (needleProc.Length > 0 && pLow == needleProc) tier = 2;
+      else if (needleProc.Length > 0 && pLow.Length > 0 && pLow.Contains(needleProc)) tier = 3;
       else if (tLow.Length > 0 && tLow.Contains(needle)) tier = 4;
       if (tier < bestTier) {
         bestTier = tier;
@@ -490,12 +496,25 @@ public static class AlookWinComputerHelper {
     return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C;
   }
 
-  private static List<string> SplitCombo(string combo) {
+  public static bool TryRectCenter(Rect br, out int cx, out int cy) {
+    cx = 0; cy = 0;
+    if (br.IsEmpty || double.IsNaN(br.X) || double.IsNaN(br.Y) || double.IsNaN(br.Width) || double.IsNaN(br.Height)
+      || double.IsInfinity(br.X) || double.IsInfinity(br.Y) || double.IsInfinity(br.Width) || double.IsInfinity(br.Height)
+      || br.Width <= 0 || br.Height <= 0) {
+      return false;
+    }
+    cx = (int)Math.Round(br.X + br.Width / 2.0);
+    cy = (int)Math.Round(br.Y + br.Height / 2.0);
+    return true;
+  }
+
+  public static List<string> SplitCombo(string combo) {
     string s = (combo ?? "").Trim();
     if (s.Length == 0) return null;
     if (s == "+") return new List<string> { "+" };
     bool trailingPlus = s.EndsWith("++");
     string head = trailingPlus ? s.Substring(0, s.Length - 2) : s;
+    if (trailingPlus && (head.Length == 0 || head.EndsWith("+"))) return null;
     List<string> parts = new List<string>();
     if (head.Length > 0) {
       string[] raw = head.Split('+');
@@ -607,8 +626,9 @@ public static class AlookWinComputerHelper {
         evidence = "ExpandCollapsePattern:" + ep.Current.ExpandCollapseState;
       } else {
         if (!EnsureForeground(hWnd, restore)) return Fail("background_unavailable", "Element action requires foreground synthetic click.", "Pass restoreWindow: true for foreground click.");
-        Rect br = el.Current.BoundingRectangle;
-        if (!SendClick((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), btn, clicks)) return UipiFail();
+        int ex, ey;
+        if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
+        if (!SendClick(ex, ey, btn, clicks)) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:element_center:" + btn;
       }
       if (route == "accessibility") delivery = DeliveryAfter(fgBefore, hWnd);
@@ -655,8 +675,9 @@ public static class AlookWinComputerHelper {
         evidence = "ScrollPattern:" + dir; delivery = DeliveryAfter(fgBefore, hWnd);
       } else {
         if (!EnsureForeground(hWnd, restore)) return Fail("window_not_focused", "Window is not focused for synthetic scroll.", "Pass restoreWindow: true.");
-        Rect br = el.Current.BoundingRectangle;
-        if (!SendWheel((int)(br.X + br.Width / 2), (int)(br.Y + br.Height / 2), dir, Int(p, "amount", 3))) return UipiFail();
+        int ex, ey;
+        if (!TryRectCenter(el.Current.BoundingRectangle, out ex, out ey)) return Fail("element_not_clickable", "Element " + elIdx + " has no valid on-screen bounding rectangle.", null);
+        if (!SendWheel(ex, ey, dir, Int(p, "amount", 3))) return UipiFail();
         route = "synthetic_events"; delivery = "foreground"; effect = "unverifiable"; evidence = "SendInput:wheel:" + dir;
       }
     } else {
@@ -781,7 +802,7 @@ $writer.AutoFlush = $true
 
 if (-not $Serve) {
   $writer.WriteLine('{"ok":true,"result":{"ready":true}}')
-  exit 0
+  return
 }
 
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)

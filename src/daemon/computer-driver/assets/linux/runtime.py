@@ -4,6 +4,7 @@
 import collections
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -132,6 +133,8 @@ def to_xdotool_key(combo):
         return "plus"
     trailing_plus = raw.endswith("++")
     head = raw[:-2] if trailing_plus else raw
+    if trailing_plus and (not head or head.endswith("+")):
+        return None
     parts = []
     if head:
         for seg in head.split("+"):
@@ -439,7 +442,7 @@ def build_snapshot(app_node, win_node, win_index, max_nodes=DEFAULT_MAX_NODES, n
     return snap
 
 
-def run_x11_synthetic(desktop, kind, params, pid, win_meta):
+def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None):
     if is_wayland():
         return None, fail(
             "unsupported_capability",
@@ -470,15 +473,21 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta):
             title = (win_meta.get("title") or "").strip()
             wids = []
             if title:
-                s1 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid), "--name", title], capture_output=True, text=True, timeout=5, check=False)
+                s1 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid), "--name", "--", re.escape(title)], capture_output=True, text=True, timeout=5, check=False)
                 if s1.returncode == 0:
                     wids = [line.strip() for line in s1.stdout.splitlines() if line.strip()]
             if not wids:
                 s2 = subprocess.run([xdotool, "search", "--onlyvisible", "--pid", str(pid)], capture_output=True, text=True, timeout=5, check=False)
                 if s2.returncode == 0:
                     wids = [line.strip() for line in s2.stdout.splitlines() if line.strip()]
-            if wids:
-                subprocess.run([xdotool, "windowactivate", "--sync", wids[0]], capture_output=True, timeout=5, check=False)
+            if not wids:
+                return None, fail("window_not_focused", f"Could not locate visible X11 window for pid {pid} to focus.")
+            act_res = subprocess.run([xdotool, "windowactivate", "--sync", wids[0]], capture_output=True, text=True, timeout=5, check=False)
+            if act_res.returncode != 0:
+                return None, fail("window_not_focused", f"Failed to focus X11 window {wids[0]}: {(act_res.stderr or '').strip() or act_res.returncode}")
+            sec_err = assert_no_security_foreground(desktop)
+            if sec_err:
+                return None, sec_err
         if kind in ("click", "scroll"):
             if kind == "click":
                 btn = {"left": "1", "middle": "2", "right": "3"}.get(str(params.get("button", "left")).lower(), "1")
@@ -492,6 +501,22 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta):
             subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "--repeat", str(repeat), btn], check=True, timeout=5)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "evidence": f"xdotool:{kind}:{btn}"}, None
         if kind == "typeText":
+            if target_node is not None or (params.get("x") is not None and params.get("y") is not None):
+                focused_el = False
+                if target_node is not None:
+                    try:
+                        comp = target_node.get_component_iface()
+                        if comp is not None and hasattr(comp, "grab_focus"):
+                            focused_el = bool(comp.grab_focus())
+                    except Exception:
+                        focused_el = False
+                if not focused_el:
+                    if params.get("x") is not None and params.get("y") is not None:
+                        cx, cy = int(params["x"]), int(params["y"])
+                        moved_cursor = True
+                        subprocess.run([xdotool, "mousemove", "--sync", "--", str(cx), str(cy), "click", "1"], check=True, timeout=5)
+                    elif target_node is not None:
+                        return None, fail("element_not_clickable", "Target element cannot be focused for synthetic typing.")
             subprocess.run([xdotool, "type", "--clearmodifiers", "--", str(params.get("text") or "")], check=True, timeout=10)
             return {"effect": "unverifiable", "delivery": "foreground", "route": "synthetic_events", "committed": "unproven", "evidence": "xdotool:type"}, None
         if kind in ("pressKey", "hotkey"):
@@ -582,10 +607,12 @@ def handle_action(kind, params):
                 committed = "committed" if after.endswith(text) else "not_committed"
                 meta = {"effect": "confirmed" if committed == "committed" else "suspected_noop", "delivery": "background", "route": "accessibility", "committed": committed, "evidence": "atspi:EditableText.insert_text"}
             else:
-                meta, err = run_x11_synthetic(desktop, "typeText", synth_params, pid, win_meta)
+                meta, err = run_x11_synthetic(desktop, "typeText", synth_params, pid, win_meta, target_node=target)
                 if err:
                     return err
         else:
+            if kind in ("click", "scroll") and (synth_params.get("x") is None or synth_params.get("y") is None):
+                return fail("element_not_clickable", f"Element {el_idx} has no valid screen bounds.")
             meta, err = run_x11_synthetic(desktop, kind, synth_params, pid, win_meta)
             if err:
                 return err

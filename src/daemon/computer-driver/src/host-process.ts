@@ -69,10 +69,19 @@ export function verifyOwnedRegularFile(filePath: string): boolean {
 
 export function ensureOwnedPrivateDir(dirPath: string): void {
   const resolved = resolve(dirPath);
-  if (!existsSync(resolved)) {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(resolved);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new ComputerError(
+        "helper_unavailable",
+        `Failed inspecting cache directory "${resolved}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     mkdirSync(resolved, { recursive: true, mode: 0o700 });
+    st = lstatSync(resolved);
   }
-  const st = lstatSync(resolved);
   if (st.isSymbolicLink() || !st.isDirectory()) {
     throw new ComputerError("helper_unavailable", `Cache directory "${resolved}" is a symlink or not a directory.`);
   }

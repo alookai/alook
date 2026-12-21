@@ -68,6 +68,9 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       kind: "mutation",
     });
 
+    const observeSchema = await runCli(["computer", "schema", "observe"]);
+    expect((observeSchema.json?.success as { params?: Record<string, unknown> })?.params?.restoreWindow).toBeUndefined();
+
     const badSchema = await runCli(["computer", "schema", "bogusOp"]);
     expect(badSchema.json).toMatchObject({
       error: expect.stringContaining("bogusOp"),
@@ -131,12 +134,13 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       params: { app: "Notes", elementIndex: 1, value: "top-secret" },
     });
 
-    // Form C: single command object without [op]
+    // Form C: single command object without [op] (also verifies standalone trims whitespace around op)
     const singleObj = await runCli([
       "computer", "exec",
-      "--json", JSON.stringify({ op: "launchApp", params: { app: "Notes", activate: false } }),
+      "--json", JSON.stringify({ op: "  launchApp  ", params: { app: "Notes", activate: false } }),
     ]);
     expect(singleObj.json?.success).toMatchObject({ name: "Notes" });
+    expect(recorded.at(-1)).toEqual({ op: "launchApp", params: { app: "Notes", activate: false } });
 
     // Form C: raw batch array via --stdin
     const batchOk = await runCli(

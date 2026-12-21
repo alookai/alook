@@ -38,7 +38,8 @@ private func matchesTokens(_ values: [String?], _ tokens: [String], exactNames: 
     let norm = stripControlAndFormat(raw).lowercased()
       .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     if norm.isEmpty { continue }
-    if exactNames.contains(norm) { return true }
+    let base = (norm as NSString).lastPathComponent
+    if exactNames.contains(norm) || exactNames.contains(base) { return true }
     let compact = norm.replacingOccurrences(of: " ", with: "")
     if tokens.contains(where: { norm.contains($0) || compact.contains($0.replacingOccurrences(of: " ", with: "")) }) { return true }
   }
@@ -351,14 +352,14 @@ private func observeWindow(
 
   let requestedMax = (params["maxElements"] as? NSNumber)?.intValue
   let nodeLimit = requestedMax != nil ? min(max(1, requestedMax!), HelperState.maxNodes) : HelperState.maxNodes
-  let deadline = CFAbsoluteTimeGetCurrent() + 8.0
+  let deadline = ProcessInfo.processInfo.systemUptime + 8.0
   var lines: [String] = []
   var elMap: [Int: AXUIElement] = [:]
   var truncated = false
   var nextIndex = 0
 
   func walk(_ el: AXUIElement, depth: Int) {
-    if nextIndex >= nodeLimit || CFAbsoluteTimeGetCurrent() >= deadline { truncated = true; return }
+    if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; return }
     if depth > HelperState.maxDepth { return }
     let idx = nextIndex; nextIndex += 1; elMap[idx] = el
     let b = axCopyBatch(el)
@@ -377,7 +378,7 @@ private func observeWindow(
 
     if let children = b[8] as? [AXUIElement] {
       for child in children {
-        if nextIndex >= nodeLimit || CFAbsoluteTimeGetCurrent() >= deadline { truncated = true; break }
+        if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
         walk(child, depth: depth + 1)
       }
     }
@@ -403,7 +404,7 @@ private let keyCodeMap: [String: CGKeyCode] = [
   "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "backspace": 51, "esc": 53, "escape": 53,
   "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
   "f9": 101, "f10": 109, "f11": 103, "f12": 111, "home": 115, "pageup": 116, "del": 117,
-  "delete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+  "delete": 117, "forwarddelete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
 ]
 
 private func isTargetWindowFocused(_ app: NSRunningApplication, win: ResolvedWindow) -> Bool {
@@ -423,11 +424,14 @@ private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, 
   if axBool(win.axWindow, kAXMinimizedAttribute) == true {
     _ = AXUIElementSetAttributeValue(win.axWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
   }
+  let appEl = AXUIElementCreateApplication(app.processIdentifier)
+  _ = AXUIElementSetAttributeValue(appEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
   if #available(macOS 14.0, *) { app.activate() } else { app.activate(options: [.activateIgnoringOtherApps]) }
+  _ = AXUIElementSetAttributeValue(win.axWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
   _ = AXUIElementPerformAction(win.axWindow, kAXRaiseAction as CFString)
 
-  let deadline = CFAbsoluteTimeGetCurrent() + 0.45
-  while CFAbsoluteTimeGetCurrent() < deadline {
+  let deadline = ProcessInfo.processInfo.systemUptime + 0.45
+  while ProcessInfo.processInfo.systemUptime < deadline {
     if isTargetWindowFocused(app, win: win) { try assertNoActiveSecurityPrompt(); return }
     usleep(20_000)
   }
@@ -540,11 +544,11 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   var delivery = "background"; var route = "accessibility"; var effect = "confirmed"
   var evidence: String?; var committed: String?; var verified: Bool?
 
-  func lookupElement(_ idx: Int) throws -> AXUIElement {
+  func lookupElement(_ idx: Int, requireEnabled: Bool = true) throws -> AXUIElement {
     guard let el = state.element(windowKey: windowKey, index: idx) else {
       throw HelperError("element_not_found", "Element index \(idx) not found in window cache.", hint: "Re-observe the window first.")
     }
-    if axBool(el, kAXEnabledAttribute) == false { throw HelperError("element_not_enabled", "Element \(idx) is disabled.") }
+    if requireEnabled && axBool(el, kAXEnabledAttribute) == false { throw HelperError("element_not_enabled", "Element \(idx) is disabled.") }
     return el
   }
   func fgClick(at pt: CGPoint, button: String, clicks: Int) throws {
@@ -632,11 +636,16 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
 
   case "scroll":
     try ensureForeground(app, win: win, restoreWindow: restoreWindow)
-    let pt: CGPoint? = {
-      if let x = (params["x"] as? NSNumber)?.doubleValue, let y = (params["y"] as? NSNumber)?.doubleValue { return CGPoint(x: x, y: y) }
-      if let idx = (params["elementIndex"] as? NSNumber)?.intValue, let r = try? axBounds(lookupElement(idx)) { return CGPoint(x: r.midX, y: r.midY) }
-      return win.bounds.map { CGPoint(x: $0.midX, y: $0.midY) }
-    }()
+    let pt: CGPoint?
+    if let x = (params["x"] as? NSNumber)?.doubleValue, let y = (params["y"] as? NSNumber)?.doubleValue {
+      pt = CGPoint(x: x, y: y)
+    } else if let idx = (params["elementIndex"] as? NSNumber)?.intValue {
+      let el = try lookupElement(idx, requireEnabled: false)
+      guard let r = axBounds(el) else { throw HelperError("element_not_clickable", "Element \(idx) has no screen bounds for scroll.") }
+      pt = CGPoint(x: r.midX, y: r.midY)
+    } else {
+      pt = win.bounds.map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
     try postScroll(at: pt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
 
@@ -714,9 +723,9 @@ private func writeJSONLine(_ obj: [String: Any]) {
 }
 
 AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
-private let state = HelperState()
 
 DispatchQueue.global(qos: .userInitiated).async {
+  let state = HelperState()
   while let line = readLine(strippingNewline: true) {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { continue }
