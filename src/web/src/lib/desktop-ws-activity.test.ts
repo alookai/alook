@@ -9,10 +9,14 @@ import {
 const mockMode = vi.hoisted(() => ({
   isDesktop: vi.fn(() => false),
   isMobile: vi.fn(() => false),
+  tauriInvoke: vi.fn(async () => {
+    throw new Error("tauriInvoke called outside of Tauri context")
+  }),
 }))
 vi.mock("@alook/shared/mode", () => ({
   isDesktop: () => mockMode.isDesktop(),
   isMobile: () => mockMode.isMobile(),
+  tauriInvoke: (...args: unknown[]) => mockMode.tauriInvoke(...args),
 }))
 
 class MockTarget {
@@ -43,6 +47,8 @@ describe("desktop-ws-activity", () => {
     vi.setSystemTime(new Date("2026-05-01T12:00:00Z"))
     mockMode.isDesktop.mockReturnValue(false)
     mockMode.isMobile.mockReturnValue(false)
+    mockMode.tauriInvoke.mockReset()
+    mockMode.tauriInvoke.mockRejectedValue(new Error("tauriInvoke called outside of Tauri context"))
     mockWindow = new MockTarget()
     vi.stubGlobal("window", mockWindow)
   })
@@ -200,6 +206,198 @@ describe("desktop-ws-activity", () => {
     reporter.onSocketClosed()
     vi.advanceTimersByTime(DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS * 2)
     expect(sent).toHaveLength(5)
+
+    reporter.dispose()
+  })
+
+  it("keeps desktop active across 5 minutes in background while OS idle stays active and refreshes every 60s", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    const readOsIdleSnapshot = vi.fn(async () => ({ idleSeconds: 5, locked: false }))
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      initialBackground: true,
+      getAuthenticatedSocket: () => ws,
+      readOsIdleSnapshot,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(sent).toHaveLength(6)
+    expect(sent.every((frame) => frame.active)).toBe(true)
+
+    reporter.dispose()
+    const callsAfterDispose = readOsIdleSnapshot.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(readOsIdleSnapshot.mock.calls.length).toBe(callsAfterDispose)
+  })
+
+  it("immediately sends inactive when OS screen locks even with idleSeconds = 0 and stays inactive on reconnect", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    let snapshot = { idleSeconds: 2, locked: false }
+    const readOsIdleSnapshot = vi.fn(async () => snapshot)
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      getAuthenticatedSocket: () => ws,
+      readOsIdleSnapshot,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    snapshot = { idleSeconds: 0, locked: true }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: false },
+    ])
+
+    reporter.onSocketClosed()
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toHaveLength(2)
+
+    snapshot = { idleSeconds: 1, locked: false }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: false },
+      { type: "client.activity", active: true },
+    ])
+
+    reporter.dispose()
+  })
+
+  it("sends inactive when OS idle reaches 120s and does not re-arm active on reconnect while still idle", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    let snapshot = { idleSeconds: 0, locked: false }
+    const readOsIdleSnapshot = vi.fn(async () => snapshot)
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      getAuthenticatedSocket: () => ws,
+      readOsIdleSnapshot,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    snapshot = { idleSeconds: 120, locked: false }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: false },
+    ])
+
+    snapshot = { idleSeconds: 150, locked: false }
+    reporter.onSocketClosed()
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toHaveLength(2)
+
+    snapshot = { idleSeconds: 3, locked: false }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent).toHaveLength(3)
+    expect(sent[2]).toEqual({ type: "client.activity", active: true })
+
+    reporter.dispose()
+  })
+
+  it("latches unsupported with zero retries when invoke rejects (older desktop) and falls back to DOM activity", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    const readOsIdleSnapshot = vi.fn(async () => {
+      throw new Error("command desktop_system_idle_snapshot not found")
+    })
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      getAuthenticatedSocket: () => ws,
+      readOsIdleSnapshot,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readOsIdleSnapshot).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    reporter.setBackground(true)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: false },
+    ])
+
+    reporter.setBackground(false)
+    expect(sent).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS)
+    expect(sent.at(-1)).toEqual({ type: "client.activity", active: false })
+    expect(readOsIdleSnapshot).toHaveBeenCalledTimes(1)
+
+    reporter.onSocketClosed()
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(readOsIdleSnapshot).toHaveBeenCalledTimes(1)
+
+    reporter.dispose()
+  })
+
+  it("latches unsupported on Linux null snapshot and falls back seamlessly to DOM activity", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    const readOsIdleSnapshot = vi.fn(async () => ({ idleSeconds: null, locked: false }))
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      getAuthenticatedSocket: () => ws,
+      readOsIdleSnapshot,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readOsIdleSnapshot).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    reporter.setBackground(true)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: false },
+    ])
+
+    reporter.setBackground(false)
+    await vi.advanceTimersByTimeAsync(DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS)
+    expect(sent.at(-1)).toEqual({ type: "client.activity", active: false })
+    expect(readOsIdleSnapshot).toHaveBeenCalledTimes(1)
+
+    reporter.dispose()
+  })
+
+  it("uses tauriInvoke desktop_system_idle_snapshot by default and stays active across foreground-to-background switch", async () => {
+    const sent: Array<{ type: string; active: boolean }> = []
+    const ws = { send: vi.fn((raw: string) => sent.push(JSON.parse(raw))) }
+    mockMode.tauriInvoke.mockResolvedValue({ idleSeconds: 4, locked: false })
+    const reporter = createDesktopWsActivityReporter({
+      clientKind: "desktop",
+      getAuthenticatedSocket: () => ws,
+    })
+
+    reporter.onAuthenticated()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockMode.tauriInvoke).toHaveBeenCalledWith("desktop_system_idle_snapshot")
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    reporter.setBackground(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toEqual([{ type: "client.activity", active: true }])
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sent).toEqual([
+      { type: "client.activity", active: true },
+      { type: "client.activity", active: true },
+    ])
 
     reporter.dispose()
   })

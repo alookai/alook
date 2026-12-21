@@ -27,6 +27,7 @@ fn main() {
             "set_window_theme",
             "close_splashscreen",
             "desktop_clipboard_write_image",
+            "desktop_system_idle_snapshot",
             "desktop_tab_close_listen",
             "desktop_tab_close_unlisten",
             "desktop_window_set_maximize_rect",
