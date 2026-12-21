@@ -3,6 +3,7 @@ import {
   resolveModelConfig,
   requiresExplicitModel,
   formatModelLabel,
+  isObservedModelMatchingSelection,
   modelSelectState,
   modelNameFromSelect,
   MODEL_SELECT_DEFAULT,
@@ -38,6 +39,33 @@ describe("formatModelLabel", () => {
   });
   it("never empties a name equal to the bare runtime", () => {
     expect(formatModelLabel("claude", "claude")).toBe("claude");
+  });
+});
+
+describe("isObservedModelMatchingSelection", () => {
+  it("matches exact formatted models across runtimes", () => {
+    expect(isObservedModelMatchingSelection("claude", "claude-sonnet-4-6", "claude-sonnet-4-6")).toBe(true);
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon", "gemini-4-neon")).toBe(true);
+  });
+
+  it("matches legacy combined Antigravity selections against split observations", () => {
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon", "gemini-4-neon-high")).toBe(true);
+    expect(isObservedModelMatchingSelection("antigravity", "gemini-3.1-pro", "gemini-3.1-pro-low")).toBe(true);
+  });
+
+  it("matches legacy combined Antigravity observations only when reasoning effort matches or is unset", () => {
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon-high", "gemini-4-neon", "high")).toBe(true);
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon-high", "gemini-4-neon", null)).toBe(true);
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon-high", "gemini-4-neon", "low")).toBe(false);
+  });
+
+  it("rejects real mismatches, non-effort suffixes, non-Antigravity suffixes, and null inputs", () => {
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon", "gemini-4-carbon")).toBe(false);
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon", "gemini-4-neon-preview")).toBe(false);
+    expect(isObservedModelMatchingSelection("claude", "claude-sonnet-4-6", "claude-opus-4-6")).toBe(false);
+    expect(isObservedModelMatchingSelection("claude", "claude-sonnet-4-6", "claude-sonnet-4-6-high")).toBe(false);
+    expect(isObservedModelMatchingSelection("agy", null, "gemini-4-neon-high")).toBe(false);
+    expect(isObservedModelMatchingSelection("agy", "gemini-4-neon", null)).toBe(false);
   });
 });
 

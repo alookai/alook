@@ -305,6 +305,7 @@ export {
   requiresExplicitModel,
   resolveModelConfig,
   formatModelLabel,
+  isObservedModelMatchingSelection,
   modelSelectState,
   modelNameFromSelect,
 } from "./community/bot-model";
