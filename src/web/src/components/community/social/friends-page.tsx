@@ -294,6 +294,42 @@ export function FriendsPage({
   }
 
   const [addValue, setAddValue] = useAtom(useCreateAtom(""))
+  const addInputRef = useRef<HTMLInputElement>(null)
+  const addInputComposingRef = useRef(false)
+  const suppressImeCommitRef = useRef<"none" | "sync-blur" | "pending" | "saw-change" | "saw-end">("none")
+  const pendingResultTapRef = useRef(false)
+  const pendingTapCleanupRef = useRef<(() => void) | null>(null)
+  const clearPendingResultTap = useCallback(() => {
+    pendingResultTapRef.current = false
+    pendingTapCleanupRef.current?.()
+    pendingTapCleanupRef.current = null
+  }, [])
+  const setAddInputNode = useCallback((node: HTMLInputElement | null) => {
+    addInputRef.current = node
+    return () => {
+      addInputRef.current = null
+      clearPendingResultTap()
+    }
+  }, [clearPendingResultTap])
+  const armPendingResultTap = (pointerId: number, target: HTMLButtonElement) => {
+    clearPendingResultTap()
+    pendingResultTapRef.current = true
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+    const onPointerCancel = (event: PointerEvent) => { if (event.pointerId === pointerId) clearPendingResultTap() }
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) {
+        if (!(event.target instanceof Node) || !target.contains(event.target)) clearPendingResultTap()
+        else { clearTimeout(fallbackTimer); fallbackTimer = setTimeout(clearPendingResultTap, 300) }
+      }
+    }
+    window.addEventListener("pointercancel", onPointerCancel, true)
+    window.addEventListener("pointerup", onPointerUp, true)
+    pendingTapCleanupRef.current = () => {
+      window.removeEventListener("pointercancel", onPointerCancel, true)
+      window.removeEventListener("pointerup", onPointerUp, true)
+      clearTimeout(fallbackTimer)
+    }
+  }
 
   const [sendState, setSendState] = useAtom(useCreateAtom<{ status: "idle" | "sending" | "sent" | "failed"; name?: string }>({ status: "idle" }))
   const [searchTerm, setSearchTerm] = useAtom(useCreateAtom(""))
@@ -409,11 +445,18 @@ export function FriendsPage({
   }
 
   const sendRequest = (u: { id: string; name: string; discriminator: string }) => {
+    clearPendingResultTap()
     if (!isCurrentSearch() || searchTerm !== addValue.trim() || !searchQuery.data?.ids.includes(u.id)) return
     const username = `${u.name}#${u.discriminator}`
+    suppressImeCommitRef.current = addInputComposingRef.current ? "pending" : "sync-blur"
     setAddValue("")
     setSearchTerm("")
     setSendState({ status: "sending", name: username })
+    try {
+      addInputRef.current?.blur()
+    } finally {
+      if (suppressImeCommitRef.current === "sync-blur") suppressImeCommitRef.current = "none"
+    }
     void Promise.resolve(onSendRequest?.({ userId: u.id, username }))
       .then((ok) => setSendState({ status: ok === false ? "failed" : "sent", name: username }))
       .catch(() => setSendState({ status: "failed", name: username }))
@@ -617,14 +660,45 @@ export function FriendsPage({
               <div className="relative">
                 <AtSign className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  ref={setAddInputNode}
                   className="h-11 pl-9"
                   placeholder="Search by username"
                   value={addValue}
                   aria-invalid={notFound || searchFailed || undefined}
                   aria-describedby="friends-add-status"
-                  onChange={(e) => { setAddValue(e.target.value); if (sendState.status !== "idle") setSendState({ status: "idle" }) }}
+                  onFocus={() => {
+                    clearPendingResultTap()
+                    addInputComposingRef.current = false
+                    suppressImeCommitRef.current = "none"
+                  }}
+                  onCompositionStart={() => {
+                    clearPendingResultTap()
+                    addInputComposingRef.current = true
+                    suppressImeCommitRef.current = "none"
+                  }}
+                  onCompositionEnd={() => {
+                    addInputComposingRef.current = false
+                    if (suppressImeCommitRef.current === "pending") {
+                      suppressImeCommitRef.current = "saw-end"
+                    } else if (suppressImeCommitRef.current === "saw-change") {
+                      suppressImeCommitRef.current = "none"
+                    }
+                  }}
+                  onChange={(e) => {
+                    if (pendingResultTapRef.current) return
+                    if (suppressImeCommitRef.current !== "none") {
+                      suppressImeCommitRef.current = suppressImeCommitRef.current === "pending" && addInputComposingRef.current
+                        ? "saw-change"
+                        : "none"
+                      return
+                    }
+                    setAddValue(e.target.value)
+                    if (sendState.status !== "idle") setSendState({ status: "idle" })
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                    clearPendingResultTap()
+                    suppressImeCommitRef.current = "none"
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing || addInputComposingRef.current) return
                     e.preventDefault()
 
                     const only = searchResults.length === 1 ? searchResults[0]! : null
@@ -650,6 +724,13 @@ export function FriendsPage({
                     return (
                       <button
                         key={userId}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                          if (!rel && searchActionable && (e.pointerType !== "mouse" || e.button === 0)) {
+                            armPendingResultTap(e.pointerId, e.currentTarget)
+                          }
+                        }}
                         onClick={() => { if (!rel) sendRequest(u) }}
                         disabled={!!rel || !searchActionable}
                         className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-transparent"
