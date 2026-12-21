@@ -4,14 +4,8 @@ import { parseBlogDiscoveryManifest, type BlogDiscoveryManifestV1 } from "@/lib/
 import { getBlogBuildId } from "#blog-build-id";
 import openNextHandler from "#blog-open-next-worker";
 import gonePaths from "./src/lib/blog/gone.json";
-import blogRedirectRules from "./src/lib/blog/redirects.json";
 
 const retiredArticlePaths = new Set(gonePaths);
-const markdownRedirects = new Map(
-	blogRedirectRules
-		.filter((rule) => rule.source.startsWith("/blog/") && rule.destination.startsWith("/blog/"))
-		.map((rule) => [`${rule.source}.md`, `${rule.destination}.md`]),
-);
 
 const MANIFEST_PATH = "/internal/blog-discovery";
 const IMMUTABLE_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -226,16 +220,6 @@ export default class BlogWorker extends WorkerEntrypoint<BlogCloudflareEnv> {
 	override async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		const pathname = url.pathname;
-		const markdownDestination = markdownRedirects.get(pathname);
-		if (markdownDestination && (request.method === "GET" || request.method === "HEAD")) {
-			return new Response(null, {
-				status: 301,
-				headers: applySecurityHeaders(new Headers({
-					Location: `${markdownDestination}${url.search}`,
-					"Cache-Control": "public, max-age=0, must-revalidate",
-				})),
-			});
-		}
 		if (retiredArticlePaths.has(pathname.replace(/\/$/, ""))) {
 			const headers = applySecurityHeaders(new Headers({
 				"Content-Type": "text/plain; charset=utf-8",

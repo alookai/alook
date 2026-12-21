@@ -513,18 +513,4 @@ describe("Blog Worker entrypoint", () => {
 		expect(cancelSpy).not.toBeNull();
 		expect(cancelSpy).toHaveBeenCalledTimes(1);
 	});
-
-	it.each(["GET", "HEAD"] as const)(
-		"301-redirects retired blog Markdown mirrors to their replacement .md preserving query params on %s",
-		async (method) => {
-			const response = await worker.fetch(
-				new Request("https://alook.ai/blog/claude-code-slack-integration.md?utm_source=test&ref=1", { method }),
-			);
-			expect(response.status).toBe(301);
-			expect(response.headers.get("Location")).toBe("/blog/connect-claude-code-and-codex-to-slack.md?utm_source=test&ref=1");
-			expect(await response.text()).toBe("");
-			expectAllSecurityHeaders(response);
-			expect(mocks.openNextFetch).not.toHaveBeenCalled();
-		},
-	);
 });

@@ -136,7 +136,7 @@ How setup works in practice:
 
 ## Route 2: Connect local Claude Code and Codex to Slack via MCP (pull-only)
 
-When you want your local Claude Code or Codex CLI session to *read* an incident thread, search past product decisions, or post a status summary back to Slack while you're already in your terminal, **Slack's official MCP server** is the fastest zero-infrastructure link. Don't confuse Slack MCP with the Claude app's built-in Slack connector, which searches Slack from Claude chat instead of your local CLI.
+When you want a local Claude Code session to *read* an incident thread, search past product decisions, or post a status summary back to Slack from your terminal, Slack's official plugin gives **Claude Code** the fastest zero-infrastructure link to Slack's MCP server. Codex CLI doesn't share that built-in MCP plugin and requires a separately configured compatible Slack MCP server. Don't confuse Slack MCP with the Claude app's built-in Slack connector, which searches Slack from Claude chat instead of your local CLI.
 
 <span id="connecting-claude-code-to-slack-mcp" className="block scroll-mt-24" />
 <span id="how-to-install-the-slack-mcp-plugin-in-claude-code" className="block scroll-mt-24" />
@@ -156,7 +156,7 @@ If connection fails, check admin approval and workspace selection, then run `cla
 
 ### Connecting Codex CLI to Slack MCP
 
-Slack's official plugin ([Slack plugin docs](https://docs.slack.dev/ai/slack-skills-plugin/)) installs skills only on Codex and doesn't bundle Slack MCP, OAuth, or `slack-search`. To read or post to Slack from Codex CLI, you need a separately configured compatible Slack MCP server with your own Slack app credentials registered through `codex mcp` in `~/.codex/config.toml`. Once you already have a working compatible MCP server entry in Claude Code JSON, our offline [MCP config converter](/tools/mcp-config-converter) translates the configuration syntax to Codex `config.toml` (converting file format alone doesn't grant Slack MCP connectivity).
+Slack's official plugin ([Slack plugin docs](https://docs.slack.dev/ai/slack-skills-plugin/)) installs skills only on Codex and doesn't bundle Slack MCP, OAuth, or `slack-search`. To read or post to Slack from Codex CLI, first register and authorize a Slack app on the Slack side (or run a compatible Slack MCP server), then point Codex at that server in `~/.codex/config.toml` via `codex mcp`. Once you already have a working compatible MCP server entry in Claude Code JSON, our offline [MCP config converter](/tools/mcp-config-converter) translates the configuration syntax to Codex `config.toml` (converting file format alone doesn't grant Slack MCP connectivity).
 
 **The catch with Slack MCP:** Authorized active sessions can both read threads and post replies on demand, but new Slack messages never automatically wake a local Claude Code or Codex session. When a product manager replies ten minutes later asking for a copy tweak, a developer still has to go back to the terminal and tell the agent to re-read Slack. Anthropic's Claude Code Channels (research preview) pushes chat events for Telegram, Discord, and iMessage, without Slack support.
 
