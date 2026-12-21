@@ -31,23 +31,14 @@ test.describe("threads", () => {
     const { serverId, channelId } = await prepareCase1(actors)
 
     const { page } = await asUser("alice")
-    const requests: string[] = []
-    page.on("request", (request) => requests.push(request.url()))
+    const requests: Array<{ method: string; url: string }> = []
+    page.on("request", (request) => requests.push({ method: request.method(), url: request.url() }))
     await page.goto(`/c/channels/${serverId}/${channelId}`)
     await page.waitForURL(new RegExp(channelId), { timeout: 20_000 , waitUntil: "commit" })
 
     // The seeded parent message renders (real id, not a racy optimistic row).
     const row = page.getByText("thread parent", { exact: false }).first()
     await expect(row).toBeVisible({ timeout: 20_000 })
-
-    const threadMessagesLoaded = page.waitForResponse((response) => {
-      const url = new URL(response.url())
-      return response.request().method() === "GET" &&
-        url.pathname.startsWith("/api/community/channels/") &&
-        url.pathname.endsWith("/messages") &&
-        url.pathname !== `/api/community/channels/${channelId}/messages` &&
-        response.ok()
-    })
 
     // Open the message's more-menu → Create Thread. Retry the open since the
     // hover toolbar can close between the hover and the menu click.
@@ -57,26 +48,29 @@ test.describe("threads", () => {
       await page.getByRole("menuitem", { name: "Create Thread" }).click({ timeout: 3_000 })
     }).toPass({ timeout: 20_000 })
 
-    // Thread creation navigates off the parent channel into the thread child.
+    // Thread creation navigates off the parent channel into the newly seeded
+    // 0-message thread child with 0 redundant GET /messages follow-up requests.
     await page.waitForURL((url) => !url.pathname.endsWith(`/${channelId}`), { timeout: 20_000, waitUntil: "commit" })
     const threadId = new URL(page.url()).pathname.split("/").at(-1)!
-    const threadMessagesResponse = await threadMessagesLoaded
-    expect(new URL(threadMessagesResponse.url()).pathname).toBe(`/api/community/channels/${threadId}/messages`)
     const threadPanel = page.getByTestId(tid.threadSplitPanel)
     await expect(composerEditable(page, threadPanel)).toBeVisible()
+    const newThreadGetMessages = requests.filter(({ method, url }) =>
+      method === "GET" && new URL(url).pathname === `/api/community/channels/${threadId}/messages`,
+    )
+    expect(newThreadGetMessages).toHaveLength(0)
 
     // The thread is usable: a reply posts and appears in the thread view.
     const reply = `first reply ${Date.now()}`
     await sendMessage(page, reply, threadPanel)
     await expect(page.getByText(reply, { exact: false }).first()).toBeVisible({ timeout: 15_000 })
 
-    const exactChannelRequests = requests.filter((requestUrl) =>
-      new URL(requestUrl).pathname === `/api/community/channels/${threadId}`
+    const exactChannelRequests = requests.filter(({ url }) =>
+      new URL(url).pathname === `/api/community/channels/${threadId}`
     ).length
-    const retainedSidebarRequests = requests.filter((requestUrl) => {
-      const url = new URL(requestUrl)
-      return url.pathname === `/api/community/servers/${serverId}/channels` &&
-        url.searchParams.get("retainId") === threadId
+    const retainedSidebarRequests = requests.filter(({ url }) => {
+      const parsed = new URL(url)
+      return parsed.pathname === `/api/community/servers/${serverId}/channels` &&
+        parsed.searchParams.get("retainId") === threadId
     }).length
     await test.info().attach("thread-route-request-counts", {
       body: JSON.stringify({ exactChannelRequests, retainedSidebarRequests }),
