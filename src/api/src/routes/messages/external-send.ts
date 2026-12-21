@@ -2,7 +2,6 @@ import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, isFeishuFami
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
-import { authorizeAttachment } from "../../services/attachment-media"
 import {
   sendFeishuAttachments,
   sendFeishuMessage,
@@ -90,11 +89,15 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Attachment storage unavailable" }, 503)
       }
       for (const attachmentId of attachmentIds) {
-        const authz = await authorizeAttachment(actor, db, attachmentId)
-        if (!authz.ok) {
+        const row = await queries.communityAttachment.getOwnedAttachmentById(
+          db,
+          attachmentId,
+          botUserId,
+          { uploadScope: "bot" },
+        )
+        if (!row || (row.uploadScope !== undefined && row.uploadScope !== "bot")) {
           return c.json({ error: `Attachment not found: ${attachmentId}` }, 404)
         }
-        const row = authz.row
         if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
           return c.json({ error: `Attachment exceeds max size: ${row.filename}` }, 413)
         }

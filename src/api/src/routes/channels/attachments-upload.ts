@@ -1,5 +1,10 @@
-import { createLogger } from "@alook/shared"
-import type { Database } from "@alook/shared/db"
+import {
+  createLogger,
+  isSamePhysicalHost,
+  isValidLocalMachineId,
+  sameHostForbiddenBody,
+} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
@@ -51,6 +56,49 @@ async function authorizeBotUploadTarget(
   return null
 }
 
+async function authorizeBotRemoteMachineUpload(
+  db: Database,
+  actor: { userId: string; ownerUserId: string; machineId: string; isActive: boolean; delegatedByUserId?: string },
+  remoteMachineId: string,
+): Promise<Response | null> {
+  if (actor.delegatedByUserId) {
+    return Response.json({ error: "forbidden: bot actor required", code: "BOT_ACTOR_REQUIRED" }, { status: 403 })
+  }
+  if (!actor.isActive) {
+    return Response.json({ error: "forbidden: bot is inactive", code: "BOT_INACTIVE" }, { status: 403 })
+  }
+  if (!isValidLocalMachineId(remoteMachineId)) {
+    return Response.json({ error: "invalid machine id", code: "INVALID_MACHINE_ID" }, { status: 400 })
+  }
+  if (remoteMachineId === actor.machineId) {
+    return Response.json(
+      { error: "cannot scope remote clone upload to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
+      { status: 400 },
+    )
+  }
+  const [bot, targetMachine, sourceMachine] = await Promise.all([
+    queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId),
+    queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, remoteMachineId),
+    queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, actor.machineId),
+  ])
+  if (!bot || !bot.isActive) {
+    return Response.json({ error: "bot not found or inactive", code: "BOT_NOT_FOUND" }, { status: 403 })
+  }
+  if (!bot.allowRemoteMachines) {
+    return Response.json(
+      { error: "remote machine access is disabled for this bot", code: "REMOTE_MACHINES_DISABLED" },
+      { status: 403 },
+    )
+  }
+  if (!targetMachine) {
+    return Response.json({ error: "machine not found", code: "MACHINE_NOT_FOUND" }, { status: 404 })
+  }
+  if (isSamePhysicalHost(sourceMachine, targetMachine)) {
+    return Response.json(sameHostForbiddenBody(), { status: 400 })
+  }
+  return null
+}
+
 export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
   "/:id/attachments",
   requireCommunityActor({ allowWorkThreadMachine: true }),
@@ -84,6 +132,7 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           c.env.COMMUNITY_MEDIA,
           actor.ownerUserId,
           "application/octet-stream",
+          { uploadScope: "work_thread" },
         )
       } catch (err) {
         log.error("attachment_route_failure", {
@@ -99,7 +148,40 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
       const botUserId = actor.userId
       try {
         const db = getPrimaryDb(c.env.DB)
-        const target = new URL(c.req.url).searchParams.get("target")
+        const url = new URL(c.req.url)
+        const target = url.searchParams.get("target")
+        const rawRemoteMachineId = url.searchParams.get("remoteMachineId")
+        const remoteMachineId = rawRemoteMachineId?.trim() ?? null
+        if (target !== null && rawRemoteMachineId !== null) {
+          const rate = await rateLimitPromise
+          if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+          return c.json({ error: "cannot combine target and remoteMachineId query params" }, 400)
+        }
+        if (rawRemoteMachineId !== null) {
+          if (!remoteMachineId) {
+            const rate = await rateLimitPromise
+            if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+            return c.json({ error: "missing remoteMachineId query param", code: "INVALID_MACHINE_ID" }, 400)
+          }
+          const [rateSettled, remoteSettled] = await Promise.allSettled([
+            rateLimitPromise,
+            authorizeBotRemoteMachineUpload(db, actor, remoteMachineId),
+          ])
+          if (rateSettled.status === "rejected") throw rateSettled.reason
+          if (!rateSettled.value.allowed) {
+            return rateLimitExceededResponse(rateSettled.value.retryAfterSec)
+          }
+          if (remoteSettled.status === "rejected") throw remoteSettled.reason
+          if (remoteSettled.value) return remoteSettled.value
+          return await uploadAndPersistAttachment(
+            c.req.raw,
+            db,
+            c.env.COMMUNITY_MEDIA,
+            botUserId,
+            "application/octet-stream",
+            { uploadScope: "remote_clone", remoteMachineId },
+          )
+        }
         if (target !== null && target.length > 0) {
           const [rateSettled, targetSettled] = await Promise.allSettled([
             rateLimitPromise,
@@ -122,6 +204,7 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           c.env.COMMUNITY_MEDIA,
           botUserId,
           "application/octet-stream",
+          { uploadScope: "bot" },
         )
       } catch (err) {
         log.error("attachment_route_failure", {

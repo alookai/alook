@@ -547,4 +547,56 @@ describe("registerPageArchive", () => {
       vi.resetModules();
     }
   });
+
+  it("enforces upload_scope provenance for bot vs work_thread publishers across registerSlidesAttachment, registerPageArchive, and updatePageArchive", async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({ ownedCount: 0, limit: 20 } as never);
+    vi.spyOn(queries.communityPage, "createPage").mockResolvedValue({ id: "page_ok" } as never);
+    const md = new TextEncoder().encode("# Private Secret\n\nBody");
+    const zip = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>Hi</h1>") }], "site");
+    const { bucket } = makeMemoryBucket({ "att/private.md": md, "att/private.zip": zip });
+    const hostFetch = vi.fn(async () => Response.json({ artifactId: "art_x", type: "page", title: "Hi" }));
+    const env = {
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_ORIGIN: "https://alook.page",
+      ALOOK_PAGE_HOST: { fetch: hostFetch },
+      ALOOK_PAGE_SERVICE_KEY: "k".repeat(40),
+    };
+
+    // work_thread_machine (botId === ownerUserId) cannot bind 'human' browser-uploaded file
+    const getOwnedSpy = vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById");
+    getOwnedSpy.mockResolvedValueOnce({
+      id: "att_human_md", r2Key: "att/private.md", filename: "private.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "human",
+    } as never);
+    const wtHumanDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_human_md", undefined, { requiredUploadScope: "work_thread" });
+    expect(wtHumanDoc.ok).toBe(false);
+    expect(getOwnedSpy).toHaveBeenLastCalledWith(db, "att_human_md", "owner_1", { uploadScope: "work_thread" });
+
+    // work_thread_machine succeeds with 'work_thread' upload
+    getOwnedSpy.mockResolvedValueOnce({
+      id: "att_wt_md", r2Key: "att/private.md", filename: "private.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "work_thread",
+    } as never);
+    const wtOkDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_wt_md", undefined, { requiredUploadScope: "work_thread" });
+    expect(wtOkDoc.ok).toBe(true);
+
+    // bot cannot bind 'human', 'remote_clone', or 'work_thread' archive in registerPageArchive or updatePageArchive
+    for (const badScope of ["human", "remote_clone", "work_thread"] as const) {
+      getOwnedSpy.mockResolvedValueOnce({
+        id: "att_bad_zip", r2Key: "att/private.zip", filename: "site.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: badScope,
+      } as never);
+      const res = await registerPageArchive(db, env, "owner_1", "bot_1", "att_bad_zip", "Title", { requiredUploadScope: "bot" });
+      expect(res.ok).toBe(false);
+      expect(getOwnedSpy).toHaveBeenLastCalledWith(db, "att_bad_zip", "bot_1", { uploadScope: "bot" });
+    }
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({
+      id: "page_1", artifactId: "art_1", archiveAttachmentId: "att_old", ownerUserId: "owner_1", botId: "bot_1", type: "page", title: "Old",
+    } as never);
+    getOwnedSpy.mockResolvedValueOnce({
+      id: "att_human_zip", r2Key: "att/private.zip", filename: "site.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "human",
+    } as never);
+    const wtUpdateRejected = await updatePageArchive(db, env, "owner_1", "owner_1", "page_1", "att_human_zip", "New", { requiredUploadScope: "work_thread" });
+    expect(wtUpdateRejected.ok).toBe(false);
+    expect(hostFetch).not.toHaveBeenCalled();
+  });
 });

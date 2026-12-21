@@ -22,7 +22,7 @@ import {
   type BuiltinMemeSlug,
   type CommunityMemeResource,
 } from "@alook/shared"
-import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { queries, withD1Retry, type AttachmentUploadScope, type Database } from "@alook/shared/db"
 import { isInlineAttachmentContentType } from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { attachmentThumbnailUrl, attachmentUrl } from "./member-dto"
@@ -321,11 +321,17 @@ export async function handleAttachmentUpload(
   }
 }
 
+export interface AttachmentUploadProvenance {
+  uploadScope?: AttachmentUploadScope
+  remoteMachineId?: string | null
+}
+
 async function attachBuiltinMeme(
   req: Request,
   db: Database,
   bucket: R2Bucket,
   uploaderId: string,
+  provenance?: AttachmentUploadProvenance,
 ): Promise<Response> {
   let body: unknown
   try {
@@ -358,6 +364,8 @@ async function attachBuiltinMeme(
     width: builtin.width,
     height: builtin.height,
     displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
+    ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
+    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,
@@ -377,9 +385,10 @@ export async function uploadAndPersistAttachment(
   bucket: R2Bucket,
   uploaderId: string,
   fallbackContentType?: string,
+  provenance?: AttachmentUploadProvenance,
 ): Promise<Response> {
   if ((req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
-    return attachBuiltinMeme(req, db, bucket, uploaderId)
+    return attachBuiltinMeme(req, db, bucket, uploaderId, provenance)
   }
   const result = await handleAttachmentUpload(req, bucket)
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
@@ -393,6 +402,8 @@ export async function uploadAndPersistAttachment(
     width: result.width,
     height: result.height,
     ...(result.displayMode ? { displayMode: result.displayMode } : {}),
+    ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
+    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,
@@ -453,7 +464,9 @@ export async function runHumanAttachmentUpload(
   }
 
   try {
-    return await uploadAndPersistAttachment(req, deps.db, deps.bucket, deps.userId)
+    return await uploadAndPersistAttachment(req, deps.db, deps.bucket, deps.userId, undefined, {
+      uploadScope: "human",
+    })
   } catch (err) {
     log.error("attachment_upload_failure", {
       route: "channels/[id]/attachments",

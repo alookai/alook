@@ -439,4 +439,39 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       ),
     ).toEqual(["http://localhost:15210"])
   })
+
+  it("blocks server-only Better Auth paths inside hooks.before while preserving server-side one-time-token API calls", async () => {
+    const capture = vi.fn((options: unknown) => options)
+    createAuth(makeEnv({ NODE_ENV: "development" }), {
+      betterAuth: capture as never,
+      getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+    })
+    const { hooks } = capture.mock.calls[0]?.[0] as {
+      hooks: {
+        before: (ctx: { path: string; body?: Record<string, unknown>; headers?: Headers; request?: Request }) => Promise<void>
+      }
+    }
+
+    const req = new Request("https://alook.ai/api/auth/update-user", { method: "POST" })
+    for (const path of [
+      "/update-user",
+      "/update-user/",
+      "/email-otp/check-verification-otp",
+      "/one-time-token",
+      "/one-time-token/generate",
+      "/one-time-token/verify",
+    ]) {
+      await expect(
+        hooks.before({ path, headers: req.headers, request: req }),
+        `expected hooks.before to block HTTP ${path}`,
+      ).rejects.toMatchObject({ statusCode: 404 })
+    }
+
+    // Internal server-side auth.api.generateOneTimeToken / verifyOneTimeToken calls omit ctx.request
+    await expect(hooks.before({ path: "/one-time-token/generate" })).resolves.toBeUndefined()
+    await expect(hooks.before({ path: "/one-time-token/verify" })).resolves.toBeUndefined()
+    // /update-user and /email-otp/check-verification-otp stay blocked even without ctx.request
+    await expect(hooks.before({ path: "/update-user" })).rejects.toMatchObject({ statusCode: 404 })
+    await expect(hooks.before({ path: "/email-otp/check-verification-otp" })).rejects.toMatchObject({ statusCode: 404 })
+  })
 })

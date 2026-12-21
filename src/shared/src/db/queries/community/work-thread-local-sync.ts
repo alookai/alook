@@ -38,7 +38,7 @@ export async function resolveOwnedWorkAttachmentIds(
 ): Promise<string[]> {
   const uniqueIds = [...new Set((rawAttachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
   if (uniqueIds.length === 0) return [];
-  const rows = await listOwnedAttachmentsByIds(db, uniqueIds, ownerUserId);
+  const rows = await listOwnedAttachmentsByIds(db, uniqueIds, ownerUserId, { uploadScope: "work_thread" });
   return rows.map((row) => row.id);
 }
 
@@ -548,6 +548,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         id: assistantMessageId,
         authorId: existing.ownerUserId,
         authorKind: "bot",
+        attachmentUploadScope: "work_thread",
         channelId: input.channelId,
         content: sanitized.finalText,
         type: "default",

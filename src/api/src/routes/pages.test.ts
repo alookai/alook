@@ -389,6 +389,37 @@ describe("pages & public-pages routes", () => {
       env,
     )
     expect(forbiddenShare.status).toBe(403)
+
+    // work_thread_machine POST /pages enforces requiredUploadScope='work_thread' (blocks 'human' browser uploads)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
+      id: "att_human_browser_doc",
+      r2Key: "att/private.md",
+      filename: "private.md",
+      contentType: "text/markdown",
+      size: 64,
+      uploadScope: "human",
+    })
+    const wtHumanCreate = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_human_browser_doc", type: "docs" }),
+      },
+      env,
+    )
+    expect(wtHumanCreate.status).toBe(400)
+    expect(q.communityAttachment.getOwnedAttachmentById).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "att_human_browser_doc",
+      "owner_1",
+      { uploadScope: "work_thread" },
+    )
   })
 
   it("supports slides read/write preserving theme.css, page-scoped asset upload/immutable read, and R2 cascade delete", async () => {

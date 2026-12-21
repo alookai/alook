@@ -164,6 +164,11 @@ export const PROD_DISABLED_BETTER_AUTH_PATHS = new Set([
   "/forget-password/email-otp",
   "/email-otp/reset-password",
 ])
+const SERVER_ONLY_BETTER_AUTH_PATHS = new Set([
+  "/update-user",
+  "/email-otp/check-verification-otp",
+])
+const SERVER_ONLY_BETTER_AUTH_PREFIX = "/one-time-token"
 const OTP_SEND_PATHS = new Set([
   "/email-otp/send-verification-otp",
   "/email-otp/request-password-reset",
@@ -512,7 +517,16 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (isProd && PROD_DISABLED_BETTER_AUTH_PATHS.has(ctx.path)) {
+        const normalizedPath = ctx.path.replace(/\/+$/, "")
+        if (
+          SERVER_ONLY_BETTER_AUTH_PATHS.has(normalizedPath)
+          || (ctx.request
+            && (normalizedPath === SERVER_ONLY_BETTER_AUTH_PREFIX
+              || normalizedPath.startsWith(`${SERVER_ONLY_BETTER_AUTH_PREFIX}/`)))
+        ) {
+          throw new APIError("NOT_FOUND")
+        }
+        if (isProd && PROD_DISABLED_BETTER_AUTH_PATHS.has(normalizedPath)) {
           throw new APIError("NOT_FOUND")
         }
         if (OTP_SEND_PATHS.has(ctx.path)) {

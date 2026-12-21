@@ -456,6 +456,8 @@ export const communityReaction = sqliteTable(
   ]
 );
 
+export type AttachmentUploadScope = "human" | "bot" | "work_thread" | "remote_clone";
+
 export const communityAttachment = sqliteTable(
   "community_attachment",
   {
@@ -470,6 +472,8 @@ export const communityAttachment = sqliteTable(
     height: integer("height"),
     piiFilters: text("pii_filters"),
     displayMode: text("display_mode"),
+    uploadScope: text("upload_scope").$type<AttachmentUploadScope>().notNull().default("human"),
+    remoteMachineId: text("remote_machine_id"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
   (t) => [

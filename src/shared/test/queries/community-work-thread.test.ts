@@ -1621,9 +1621,9 @@ describe("work threads on migrated SQLite", () => {
     expect(switchedBeforeStart.ok).toBe(true);
     if (switchedBeforeStart.ok) expect(switchedBeforeStart.thread.runtime).toBe("codex-app");
 
-    // Create owner-uploaded attachments (matching handleWorkThreadAttachmentUpload uploaderId === ownerUserId).
-    const att1 = await makeTestAttachment(db, "demo.html", { r2Key: "wt/att-1.html", size: 120 });
-    const att2 = await makeTestAttachment(db, "shot.png", { r2Key: "wt/att-2.png", size: 68 });
+    // Create owner-uploaded attachments (matching handleWorkThreadAttachmentUpload uploaderId === ownerUserId, uploadScope === 'work_thread').
+    const att1 = await makeTestAttachment(db, "demo.html", { r2Key: "wt/att-1.html", size: 120, uploadScope: "work_thread" });
+    const att2 = await makeTestAttachment(db, "shot.png", { r2Key: "wt/att-2.png", size: 68, uploadScope: "work_thread" });
 
     // Complete Turn 1 with durationMs + attachmentIds (deduped).
     const done1 = await seedWorkTurn(db, thread.channelId, "turn_att_1", {
@@ -1656,7 +1656,7 @@ describe("work threads on migrated SQLite", () => {
     }
 
     // Local-Win reconcileUnsyncedLocalWorkTurn also persists durationMs + attachmentIds (even when finalText is empty).
-    const att3 = await makeTestAttachment(db, "report.txt", { r2Key: "wt/att-3.txt", size: 24 });
+    const att3 = await makeTestAttachment(db, "report.txt", { r2Key: "wt/att-3.txt", size: 24, uploadScope: "work_thread" });
     const localDone = await reconcileLocalTurn(
       db,
       thread.channelId,
@@ -1677,10 +1677,11 @@ describe("work threads on migrated SQLite", () => {
     const { db } = database;
     const thread = await createOwnerThread(db, { runtime: "codex-app" });
 
-    const ownedAtt = await makeTestAttachment(db, "owned.txt", { r2Key: "wt/att-owned-conflict.txt" });
-    const strangerAtt = await makeTestAttachment(db, "stranger.txt", { uploaderId: "stranger", r2Key: "wt/att-stranger.txt" });
+    const ownedAtt = await makeTestAttachment(db, "owned.txt", { r2Key: "wt/att-owned-conflict.txt", uploadScope: "work_thread" });
+    const humanBrowserAtt = await makeTestAttachment(db, "private-dm.txt", { r2Key: "wt/att-human-private.txt", uploadScope: "human" });
+    const strangerAtt = await makeTestAttachment(db, "stranger.txt", { uploaderId: "stranger", r2Key: "wt/att-stranger.txt", uploadScope: "work_thread" });
 
-    // Turn 1: binds ownedAtt while filtering out strangerAtt and missing-id.
+    // Turn 1: binds ownedAtt (work_thread) while filtering out humanBrowserAtt, strangerAtt, and missing-id.
     const started1 = await startOwnerTurn(db, thread.channelId, "turn_guard_1", { runtime: "claude" });
     expect(started1 && "thread" in started1).toBe(true);
     if (started1 && "thread" in started1) {
@@ -1689,7 +1690,7 @@ describe("work threads on migrated SQLite", () => {
 
     const done1 = await completeOwnerTurn(db, thread.channelId, "turn_guard_1", {
       finalText: "Attached owned file",
-      attachmentIds: [ownedAtt.id, strangerAtt.id, "missing-att-id"],
+      attachmentIds: [ownedAtt.id, humanBrowserAtt.id, strangerAtt.id, "missing-att-id"],
     });
     expect(done1 && !done1.isDuplicate).toBe(true);
     if (done1 && !done1.isDuplicate) {

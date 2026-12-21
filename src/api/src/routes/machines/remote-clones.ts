@@ -111,6 +111,7 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       c.env.COMMUNITY_MEDIA,
       resolved.bot.id,
       "application/octet-stream",
+      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
     )
   })
   .get("/self/local-clones/attachments/:attachmentId", requireDaemonAuth(), async (c) => {
@@ -121,8 +122,17 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
     if (!REMOTE_CLONE_ATTACHMENT_ID_RE.test(attachmentId)) {
       return jsonError(c, 400, "invalid attachment id", "INVALID_ATTACHMENT_ID")
     }
-    const row = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, resolved.bot.id)
-    if (!row) {
+    const row = await queries.communityAttachment.getOwnedAttachmentById(
+      db,
+      attachmentId,
+      resolved.bot.id,
+      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
+    )
+    if (
+      !row
+      || row.uploadScope !== "remote_clone"
+      || row.remoteMachineId !== resolved.daemon.machineId
+    ) {
       return jsonError(c, 404, "attachment not found", "ATTACHMENT_NOT_FOUND")
     }
     const obj = await withR2Retry(

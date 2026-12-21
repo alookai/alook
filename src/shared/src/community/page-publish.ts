@@ -121,14 +121,36 @@ function resolveStaticPageHostConfig(env: PagePublishEnv) {
   }
 }
 
+type PagePublishUploadScope = "bot" | "work_thread"
+
+function resolvePagePublishUploadScope(
+  ownerUserId: string,
+  botId: string,
+  explicit?: PagePublishUploadScope,
+): PagePublishUploadScope {
+  return explicit ?? (botId === ownerUserId ? "work_thread" : "bot")
+}
+
 async function readStaticPageArchive(
   db: Database,
   media: PagePublishMediaBucket,
   botId: string,
   attachmentId: string,
+  requiredUploadScope: PagePublishUploadScope,
 ) {
-  const attachment = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, botId)
-  if (!attachment || attachment.contentType !== "application/zip" || !attachment.size || attachment.size > STATIC_PAGE_ZIP_MAX_BYTES) {
+  const attachment = await queries.communityAttachment.getOwnedAttachmentById(
+    db,
+    attachmentId,
+    botId,
+    { uploadScope: requiredUploadScope },
+  )
+  if (
+    !attachment
+    || (attachment.uploadScope !== undefined && attachment.uploadScope !== requiredUploadScope)
+    || attachment.contentType !== "application/zip"
+    || !attachment.size
+    || attachment.size > STATIC_PAGE_ZIP_MAX_BYTES
+  ) {
     return { ok: false as const, failure: fail(400, "A Page archive uploaded by this bot is required") }
   }
   const object = await media.get(attachment.r2Key)
@@ -238,6 +260,7 @@ export async function registerPageArchive(
   botId: string,
   attachmentId: string,
   title?: string,
+  options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
@@ -249,7 +272,8 @@ export async function registerPageArchive(
   }
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
-  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId)
+  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
   if (!archive.ok) return archive.failure
   const cap = await checkPageCapacity(db, ownerUserId)
   if (!cap.ok) {
@@ -302,6 +326,7 @@ export async function updatePageArchive(
   pageId: string,
   attachmentId: string,
   title?: string,
+  options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
   const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
   if (!page) return fail(404, "Page not found")
@@ -317,7 +342,8 @@ export async function updatePageArchive(
   }
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
-  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId)
+  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
   if (!archive.ok) return archive.failure
   const staged = await postStaticPageImport(env, hostConfig, {
     artifactId: page.artifactId,
@@ -471,6 +497,7 @@ async function registerMarkdownAttachment(
   attachmentId: string,
   kind: "docs" | "slides",
   title?: string,
+  options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
@@ -483,11 +510,18 @@ async function registerMarkdownAttachment(
     }
   }
   if (!env.COMMUNITY_MEDIA) return fail(503, kind === "slides" ? "Slides storage unavailable" : "Doc storage unavailable")
-  const attachment = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, botId)
-  const isZip = kind === "slides" && attachment?.contentType === "application/zip"
-  const isMd = attachment ? isMarkdownAttachment(attachment) : false
+  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const attachment = await queries.communityAttachment.getOwnedAttachmentById(
+    db,
+    attachmentId,
+    botId,
+    { uploadScope: requiredUploadScope },
+  )
+  const validScope = attachment && (attachment.uploadScope === undefined || attachment.uploadScope === requiredUploadScope)
+  const isZip = kind === "slides" && validScope && attachment.contentType === "application/zip"
+  const isMd = validScope ? isMarkdownAttachment(attachment) : false
   const maxBytes = isZip ? SLIDES_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
-  if (!attachment || (!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
+  if (!validScope || (!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
     return fail(400, kind === "slides" ? "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required" : "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required")
   }
   const cap = await checkPageCapacity(db, ownerUserId)
@@ -536,12 +570,28 @@ async function registerMarkdownAttachment(
   return { ok: true as const, page: embed.data, etag: written.etag }
 }
 
-export function registerDocAttachment(db: Database, env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">, ownerUserId: string, botId: string, attachmentId: string, title?: string) {
-  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "docs", title)
+export function registerDocAttachment(
+  db: Database,
+  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
+  ownerUserId: string,
+  botId: string,
+  attachmentId: string,
+  title?: string,
+  options?: { requiredUploadScope?: PagePublishUploadScope },
+) {
+  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "docs", title, options)
 }
 
-export function registerSlidesAttachment(db: Database, env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">, ownerUserId: string, botId: string, attachmentId: string, title?: string) {
-  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title)
+export function registerSlidesAttachment(
+  db: Database,
+  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
+  ownerUserId: string,
+  botId: string,
+  attachmentId: string,
+  title?: string,
+  options?: { requiredUploadScope?: PagePublishUploadScope },
+) {
+  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title, options)
 }
 
 export async function preparePagePublication(

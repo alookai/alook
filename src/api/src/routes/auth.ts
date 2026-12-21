@@ -70,11 +70,49 @@ const exchangeLog = createLogger({ service: "native-oauth/exchange" })
 const statusLog = createLogger({ service: "native-oauth/status" })
 const authAbuseLog = createLogger({ service: "auth/anti-abuse" })
 
+const NON_CANONICAL_AUTH_PATH_CHAR_RE = /[A-Z\\%\x00-\x20\x7f]/
+
+function extractRawPathname(rawUrl: string): string {
+  const schemeEnd = rawUrl.indexOf("://")
+  let pathStart = 0
+  if (schemeEnd !== -1) {
+    const afterAuthority = rawUrl.indexOf("/", schemeEnd + 3)
+    const afterBackslash = rawUrl.indexOf("\\", schemeEnd + 3)
+    const qIdx = rawUrl.indexOf("?", schemeEnd + 3)
+    const hIdx = rawUrl.indexOf("#", schemeEnd + 3)
+    const candidates = [afterAuthority, afterBackslash, qIdx, hIdx].filter((i) => i !== -1)
+    if (candidates.length === 0) return ""
+    pathStart = Math.min(...candidates)
+    if (rawUrl[pathStart] === "?" || rawUrl[pathStart] === "#") return ""
+  }
+  const rest = rawUrl.slice(pathStart)
+  const endCandidates = [rest.indexOf("?"), rest.indexOf("#")].filter((i) => i !== -1)
+  return endCandidates.length === 0 ? rest : rest.slice(0, Math.min(...endCandidates))
+}
+
+function isNonCanonicalAuthPath(rawPathname: string): boolean {
+  if (!rawPathname.startsWith("/api/auth/") && rawPathname !== "/api/auth") return true
+  if (rawPathname.includes("//") || NON_CANONICAL_AUTH_PATH_CHAR_RE.test(rawPathname)) return true
+  const segments = rawPathname.split("/")
+  return segments.some((segment) => segment === "." || segment === "..")
+}
+
+function isNonCanonicalAuthRequest(request: Request): boolean {
+  const rawPathname = extractRawPathname(request.url)
+  if (isNonCanonicalAuthPath(rawPathname)) return true
+  try {
+    return isNonCanonicalAuthPath(new URL(request.url).pathname)
+  } catch {
+    return true
+  }
+}
+
 function normalizeAuthPathname(request: Request): string {
   return new URL(request.url).pathname.replace(/\/+$/, "")
 }
 
 function isServerOnlyAuthRequest(request: Request, isProd: boolean): boolean {
+  if (isNonCanonicalAuthRequest(request)) return true
   const pathname = normalizeAuthPathname(request)
   if (
     pathname === "/api/auth/email-otp/check-verification-otp"

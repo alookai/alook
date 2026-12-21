@@ -596,6 +596,7 @@ export async function handleBotSend(
       : {}),
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
+    ...(workThreadActor ? { attachmentUploadScope: "work_thread" as const } : {}),
     clientNonce: body.nonce,
     skipNoncePrecheck: true,
     ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),

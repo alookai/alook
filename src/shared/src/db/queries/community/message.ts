@@ -30,7 +30,7 @@ import {
 
 export { isMessageAttachmentConflict, isMessagePageConflict, type InsertedMessageAuthorProfile };
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
-import { attachmentReadableSql } from "./attachment";
+import { attachmentOwnedWithScopeSql, attachmentReadableSql } from "./attachment";
 import { markChannelMentionsReadBuilder, markMessageMentionReadBuilder } from "./mention";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
@@ -79,6 +79,7 @@ export type CreateMessageData = {
   clientNonce?: string;
   extraStatements?: unknown[];
   attachmentIds?: string[];
+  attachmentUploadScope?: "bot" | "work_thread";
   mentions?: { userId: string; kind: string }[];
   participants?: { userId: string; source: string }[];
   forumThread?: {
@@ -147,11 +148,18 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
     throw new Error("too many message attachments");
   }
+  const requiredUploadScope =
+    data.attachmentUploadScope ?? (data.authorKind === "bot" ? "bot" : undefined);
   const eligibleAttachments = (ids: string[]) => db.select({ value: count() })
     .from(communityAttachment)
     .where(and(
       inArray(communityAttachment.id, ids),
-      attachmentReadableSql(db, data.authorId),
+      requiredUploadScope
+        ? attachmentOwnedWithScopeSql(db, data.authorId, requiredUploadScope)
+        : and(
+            attachmentReadableSql(db, data.authorId),
+            ne(communityAttachment.uploadScope, "remote_clone"),
+          )!,
     ));
   const attachmentChecks = [attachmentIds]
     .filter((ids) => ids.length > 0)

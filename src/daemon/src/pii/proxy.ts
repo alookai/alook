@@ -242,6 +242,8 @@ export async function filterPiiExternalSendRequest(
   text: string;
   attachments: string[];
   triggeredFilters: { id: string; name: string }[];
+  piiProxy?: PiiProxy;
+  piiSubjectId?: string;
 }> {
   const raw = await readJson(request);
   const parsed = ExternalSendRequestSchema.safeParse(raw);
@@ -262,6 +264,7 @@ export async function filterPiiExternalSendRequest(
     text: payload.text,
     attachments,
     triggeredFilters: [],
+    ...(pii ? { piiProxy: pii, piiSubjectId: botId } : {}),
   };
 }
 

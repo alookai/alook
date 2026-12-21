@@ -122,6 +122,7 @@ export async function createCommunityMessage(
     expectedSeq?: number
     initialSeq?: number
     attachmentIds?: string[]
+    attachmentUploadScope?: "bot" | "work_thread"
     deferBroadcast?: boolean
     clientNonce?: string
     skipNoncePrecheck?: boolean
@@ -153,6 +154,7 @@ export async function createCommunityMessage(
     initialSeq,
     deferBroadcast,
     attachmentIds,
+    attachmentUploadScope,
     clientNonce,
     skipNoncePrecheck,
     resolvedReplyMessage,
@@ -555,6 +557,7 @@ export async function createCommunityMessage(
       ? { extraStatements: [...messageStatements, ...funnelStatements] }
       : {}),
     attachmentIds,
+    ...(attachmentUploadScope ? { attachmentUploadScope } : {}),
     participants,
     mentions: [
       ...[...mentionTargets].map((userId) => ({ userId, kind: MENTION_KIND.MENTION })),

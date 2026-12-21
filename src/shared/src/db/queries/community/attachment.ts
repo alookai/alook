@@ -1,5 +1,5 @@
 import { and, asc, eq, exists, getTableColumns, inArray, isNull, notExists, or, sql } from "drizzle-orm";
-import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../community-schema";
+import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment, type AttachmentUploadScope } from "../../community-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -23,6 +23,10 @@ export function buildInsertAttachmentStatement(
     height: sql<number | null>`${data.height ?? null}`.as("height"),
     piiFilters: sql<string | null>`${data.piiFilters ?? null}`.as("pii_filters"),
     displayMode: sql<string | null>`${data.displayMode ?? null}`.as("display_mode"),
+    uploadScope: data.uploadScope
+      ? sql<AttachmentUploadScope>`${data.uploadScope}`.as("upload_scope")
+      : sql<AttachmentUploadScope>`CASE WHEN ${user.isBot} = 1 THEN 'bot' ELSE 'human' END`.as("upload_scope"),
+    remoteMachineId: sql<string | null>`${data.remoteMachineId ?? null}`.as("remote_machine_id"),
     createdAt: sql<string>`${data.createdAt ?? new Date().toISOString()}`.as("created_at"),
   }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt))));
 }
@@ -81,10 +85,40 @@ export async function getReadableAttachmentById(
   return row ?? null;
 }
 
-export async function getOwnedAttachmentById(db: Database, id: string, uploaderId: string) {
+export interface OwnedAttachmentOptions {
+  uploadScope?: AttachmentUploadScope
+  remoteMachineId?: string
+}
+
+export function attachmentOwnedWithScopeSql(
+  db: Database,
+  uploaderId: string,
+  uploadScope: AttachmentUploadScope,
+) {
+  const activeActor = db.select({ id: user.id }).from(user)
+    .where(and(eq(user.id, uploaderId), isNull(user.deletedAt)));
+  return and(
+    exists(activeActor),
+    eq(communityAttachment.uploaderId, uploaderId),
+    eq(communityAttachment.uploadScope, uploadScope),
+  )!;
+}
+
+export async function getOwnedAttachmentById(
+  db: Database,
+  id: string,
+  uploaderId: string,
+  options?: OwnedAttachmentOptions,
+) {
   const active = db.select({ id: user.id }).from(user).where(and(eq(user.id, uploaderId), isNull(user.deletedAt)));
   const [row] = await db.select().from(communityAttachment)
-    .where(and(eq(communityAttachment.id, id), eq(communityAttachment.uploaderId, uploaderId), exists(active))).limit(1);
+    .where(and(
+      eq(communityAttachment.id, id),
+      eq(communityAttachment.uploaderId, uploaderId),
+      ...(options?.uploadScope ? [eq(communityAttachment.uploadScope, options.uploadScope)] : []),
+      ...(options?.remoteMachineId !== undefined ? [eq(communityAttachment.remoteMachineId, options.remoteMachineId)] : []),
+      exists(active),
+    )).limit(1);
   return row ?? null;
 }
 
@@ -92,6 +126,7 @@ export async function listOwnedAttachmentsByIds(
   db: Database,
   ids: readonly string[],
   uploaderId: string,
+  options?: Pick<OwnedAttachmentOptions, "uploadScope">,
 ) {
   const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];
@@ -101,7 +136,12 @@ export async function listOwnedAttachmentsByIds(
     .select(getTableColumns(communityAttachment))
     .from(attIds)
     .crossJoin(communityAttachment)
-    .where(and(eq(communityAttachment.id, attIds.value), eq(communityAttachment.uploaderId, uploaderId), exists(active)));
+    .where(and(
+      eq(communityAttachment.id, attIds.value),
+      eq(communityAttachment.uploaderId, uploaderId),
+      ...(options?.uploadScope ? [eq(communityAttachment.uploadScope, options.uploadScope)] : []),
+      exists(active),
+    ));
   const byId = new Map(rows.map((row) => [row.id, row]));
   return uniqueIds.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => row !== undefined);
 }

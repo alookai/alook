@@ -79,6 +79,10 @@ const q = vi.hoisted(() => ({
     getBotWebhookById: vi.fn(),
     createBotWebhookDelivery: vi.fn(),
   },
+  communityAttachment: {
+    getOwnedAttachmentById: vi.fn(),
+    getReadableAttachmentById: vi.fn(),
+  },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
@@ -267,6 +271,121 @@ describe("community/messages marks, reactions, properties, and external-send rou
       body: { externalRef: "ext_tg_ref_paused", text: "hi" },
     })
     expect(pausedRes.status).toBe(409)
+  })
+
+  it("enforces bot self-ownership and uploadScope='bot' on POST /messages/external-send attachments", async () => {
+    const enc = await encryptCredsForTest("test-encryption-key-material", {
+      platform: "telegram",
+      botToken: "123456:TEST_TOKEN",
+    })
+    const setupReplyRef = () => {
+      q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+        id: "ref_att",
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        triggerId: "trig_1",
+        platform: "telegram",
+        targetJson: JSON.stringify({ platform: "telegram", chatId: "999", messageId: "42" }),
+        expiresAtMs: Date.now() + 60_000,
+      })
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+        id: "trig_1",
+        enabled: true,
+        outboundCredsEnc: enc,
+      })
+    }
+    const mediaMap = new Map<string, Uint8Array>([
+      ["attachments/sha256/botfile", new TextEncoder().encode("safe bot report")],
+      ["attachments/sha256/dmfile", new TextEncoder().encode("private owner secret")],
+    ])
+    const env = makeApiEnv(SECRET, {
+      overrides: {
+        ENCRYPTION_KEY: "test-encryption-key-material",
+        COMMUNITY_MEDIA: {
+          get: vi.fn(async (key: string) => {
+            const bytes = mediaMap.get(key)
+            if (!bytes) return null
+            return {
+              arrayBuffer: async () => bytes.slice().buffer,
+              httpMetadata: { contentType: "text/plain" },
+            }
+          }),
+        } as unknown as R2Bucket,
+      },
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ ok: true, result: { message_id: 88 } }),
+    )
+    try {
+      // Human DM attachment readable by bot MUST NOT be attachable (getOwnedAttachmentById returns null)
+      setupReplyRef()
+      q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce(null)
+      q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
+        id: "att_human_dm",
+        uploaderId: "owner_1",
+        r2Key: "attachments/sha256/dmfile",
+        filename: "taxes.txt",
+        contentType: "text/plain",
+        size: 20,
+        uploadScope: "human",
+      })
+      const humanDenied = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_tg_ref_1", text: "here", attachments: ["att_human_dm"] },
+      })
+      expect(humanDenied.status).toBe(404)
+      expect(q.communityAttachment.getOwnedAttachmentById).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "att_human_dm",
+        "bot_1",
+        { uploadScope: "bot" },
+      )
+      expect(q.communityAttachment.getReadableAttachmentById).not.toHaveBeenCalled()
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      // Non-'bot' scopes ('human' inbound, 'remote_clone', 'work_thread') are rejected even if returned
+      for (const badScope of ["human", "remote_clone", "work_thread"] as const) {
+        setupReplyRef()
+        q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
+          id: `att_${badScope}`,
+          uploaderId: "bot_1",
+          r2Key: "attachments/sha256/dmfile",
+          filename: "secret.txt",
+          contentType: "text/plain",
+          size: 20,
+          uploadScope: badScope,
+        })
+        const res = await req.bot("POST", "/api/community/messages/external-send", {
+          env,
+          body: { externalRef: "ext_tg_ref_1", text: "leak", attachments: [`att_${badScope}`] },
+        })
+        expect(res.status).toBe(404)
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      // Bot's own 'bot'-scoped attachment succeeds
+      setupReplyRef()
+      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
+      q.communityAttachment.getOwnedAttachmentById.mockResolvedValueOnce({
+        id: "att_bot_ok",
+        uploaderId: "bot_1",
+        r2Key: "attachments/sha256/botfile",
+        filename: "report.txt",
+        contentType: "text/plain",
+        size: 15,
+        uploadScope: "bot",
+      })
+      const okRes = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_tg_ref_1", text: "report", attachments: ["att_bot_ok"] },
+      })
+      expect(okRes.status).toBe(200)
+      await expect(okRes.json()).resolves.toMatchObject({ state: "sent", attachmentCount: 1 })
+      expect(fetchSpy).toHaveBeenCalledOnce()
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
 

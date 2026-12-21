@@ -1019,4 +1019,66 @@ describe("auth, native OAuth, and ws/token routes", () => {
       expect(wsTokRes.status).toBe(401)
     }
   })
+
+  it("rejects non-canonical /api/auth/* paths with 404 before auth.handler while preserving OAuth callbacks and query params", async () => {
+    const handler = vi.fn(async () => Response.json({ ok: true }, { status: 200 }))
+    mockGetAuth.mockReturnValue({ handler })
+
+    const nonCanonicalCases: Array<{ method: "GET" | "POST"; url: string }> = [
+      { method: "POST", url: "https://alook.ai/api/auth//update-user" },
+      { method: "POST", url: "https://alook.ai/api/auth/%75pdate-user" },
+      { method: "POST", url: "https://alook.ai/api/auth/UPDATE-USER" },
+      { method: "POST", url: "https://alook.ai/api/auth/./update-user" },
+      { method: "POST", url: "https://alook.ai/api/auth/foo/../update-user" },
+      { method: "POST", url: "https://alook.ai/api/auth/update-user%2f" },
+      { method: "GET", url: "https://alook.ai/api/auth//one-time-token/generate" },
+      { method: "POST", url: "https://alook.ai/api/auth/one-time-token/%76erify" },
+      { method: "POST", url: "https://alook.ai/api/auth/%65mail-otp/check-verification-otp" },
+      { method: "POST", url: "https://alook.ai/api/auth//email-otp/send-verification-otp" },
+      { method: "POST", url: "https://alook.ai/api/auth/EMAIL-OTP/send-verification-otp" },
+      { method: "GET", url: "https://alook.ai/api/auth/Get-Session" },
+    ]
+    for (const { method, url } of nonCanonicalCases) {
+      const res = await app.request(
+        url,
+        {
+          method,
+          ...(method === "POST"
+            ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) }
+            : {}),
+        },
+        { ...testEnv, NODE_ENV: "production" },
+      )
+      expect(res.status, `expected 404 for ${method} ${url}`).toBe(404)
+    }
+
+    // Raw backslash / dot-segment request URLs (as preserved by edge proxies before WHATWG URL normalization)
+    for (const rawUrl of [
+      "https://alook.ai/api/auth/\\update-user",
+      "https://alook.ai/api/auth/./get-session",
+      "https://alook.ai/api/auth/a/../get-session",
+    ]) {
+      const fakeReq = new Request("https://alook.ai/api/auth/get-session", { method: "GET" })
+      Object.defineProperty(fakeReq, "url", { value: rawUrl })
+      const res = await app.fetch(fakeReq, { ...testEnv, NODE_ENV: "production" })
+      expect(res.status, `expected 404 for raw ${rawUrl}`).toBe(404)
+    }
+
+    expect(handler).not.toHaveBeenCalled()
+
+    // Legitimate OAuth callbacks with uppercase and percent-encoded query params still succeed
+    const googleCb = await app.request(
+      "https://alook.ai/api/auth/callback/google?code=4%2F0AbCDeFg&state=XyZ123%3D%3D",
+      { method: "GET" },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    expect(googleCb.status).toBe(200)
+    const appleCb = await app.request(
+      "https://alook.ai/api/auth/callback/apple",
+      { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "code=ABC&state=XYZ" },
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    expect(appleCb.status).toBe(200)
+    expect(handler).toHaveBeenCalledTimes(2)
+  })
 })

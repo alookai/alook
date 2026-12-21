@@ -155,21 +155,58 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
       method: "POST", headers: { "x-alook-remote-bot-id": "bot_1" }, body: form,
     }), makeEnv())
     expect(up.status).toBe(200)
-    expect(mockUploadAndPersistAttachment).toHaveBeenCalledWith(expect.any(Request), expect.anything(), expect.anything(), "bot_1", "application/octet-stream")
+    expect(mockUploadAndPersistAttachment).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.anything(),
+      expect.anything(),
+      "bot_1",
+      "application/octet-stream",
+      { uploadScope: "remote_clone", remoteMachineId: "cm_B" },
+    )
 
-    // Download uses getPrimaryDb and streams with original content-type + x-alook-filename
+    // Download uses getPrimaryDb, enforces uploadScope='remote_clone' + remoteMachineId='cm_B', and streams with original content-type + x-alook-filename
     mockGetPrimaryDb.mockClear(); mockGetDb.mockClear()
-    mockGetOwnedAttachmentById.mockResolvedValueOnce({ id: "att_1", r2Key: "k/1", filename: "report.txt", contentType: "text/plain", size: 4 })
+    mockGetOwnedAttachmentById.mockResolvedValueOnce({
+      id: "att_1",
+      r2Key: "k/1",
+      filename: "report.txt",
+      contentType: "text/plain",
+      size: 4,
+      uploadScope: "remote_clone",
+      remoteMachineId: "cm_B",
+    })
     const dl = await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", {
       method: "GET", headers: { "x-alook-remote-bot-id": "bot_1" },
     }), makeEnv(new Uint8Array([9, 8, 7, 6])))
     expect(dl.status).toBe(200)
+    expect(mockGetOwnedAttachmentById).toHaveBeenCalledWith(
+      expect.anything(),
+      "att_1",
+      "bot_1",
+      { uploadScope: "remote_clone", remoteMachineId: "cm_B" },
+    )
     expect(dl.headers.get("content-type")).toBe("text/plain")
     expect(dl.headers.get("x-alook-filename")).toBe("report.txt")
     expect(dl.headers.get("cache-control")).toBe("private, no-store")
     expect(new Uint8Array(await dl.arrayBuffer())).toEqual(new Uint8Array([9, 8, 7, 6]))
     expect(mockGetPrimaryDb).toHaveBeenCalled()
     expect(mockGetDb).not.toHaveBeenCalled()
+
+    // Reject historical cloud attachments ('bot'/'human'/'work_thread') and cross-machine ('cm_C') attachments with 404
+    for (const leakedRow of [
+      { id: "att_cloud_bot", r2Key: "k/2", filename: "secret.txt", contentType: "text/plain", size: 4, uploadScope: "bot", remoteMachineId: null },
+      { id: "att_cloud_human", r2Key: "k/3", filename: "dm.txt", contentType: "text/plain", size: 4, uploadScope: "human", remoteMachineId: null },
+      { id: "att_other_machine", r2Key: "k/4", filename: "other.txt", contentType: "text/plain", size: 4, uploadScope: "remote_clone", remoteMachineId: "cm_C" },
+    ]) {
+      mockGetOwnedAttachmentById.mockResolvedValueOnce(leakedRow)
+      const blocked = await app.fetch(
+        new Request(`http://localhost/api/community/machines/self/local-clones/attachments/${leakedRow.id}`, {
+          method: "GET", headers: { "x-alook-remote-bot-id": "bot_1" },
+        }),
+        makeEnv(new Uint8Array([1, 2, 3, 4])),
+      )
+      expect(blocked.status).toBe(404)
+    }
 
     // Reject cross-owner (404), disabled allowRemoteMachines (403), unbound bot (403), self-machine (400), same physical host (400 SAME_HOST_FORBIDDEN)
     mockGetBotOwnedBy.mockResolvedValueOnce(null)
