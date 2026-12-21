@@ -8,7 +8,7 @@ import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
 import { DaemonUpdatePanel, DaemonUpdateRailAlert } from "@/components/community/shell/rail/daemon-update-rail-alert"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { COMMUNITY_USER_BAR_DESKTOP_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import type { UserBarUpdateState } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import {
@@ -74,7 +74,7 @@ function RailAlertDemo({
         breakpoint="desktop"
         surface="list"
         shellThemeScope={shellThemeScope}
-        userBarClearancePx={COMMUNITY_USER_BAR_BASE_HEIGHT}
+        userBarClearancePx={COMMUNITY_USER_BAR_DESKTOP_HEIGHT}
         rail={(
           <ServerRail
             servers={DEMO_SERVERS.map((srv, idx) => ({ ...srv, active: idx === 0 }))}
@@ -83,7 +83,7 @@ function RailAlertDemo({
             view="server"
             workbenchUnreadCount={0}
             workbenchNeedsInputCount={0}
-            bottomInset={COMMUNITY_USER_BAR_BASE_HEIGHT}
+            bottomInset={COMMUNITY_USER_BAR_DESKTOP_HEIGHT}
             onHome={fn()}
             onThreads={fn()}
             onServerNavigate={fn()}

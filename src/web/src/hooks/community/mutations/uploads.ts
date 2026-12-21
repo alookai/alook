@@ -1,4 +1,5 @@
 "use client"
+import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { buildAttachmentUploadFormData, type UploadTarget, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
@@ -29,7 +30,14 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
       const body = builtinMemeSlug
         ? JSON.stringify({ builtinMemeSlug })
         : buildAttachmentUploadFormData({ file, thumbnailBlob, width, height, displayMode })
-      return origin.request<UploadFileResult>(original, path, { method: "POST", body, signal: assertCommand ? undefined : assertActive?.signal, assertActive: assertCommand ?? assertActive })
+      const isSticker = Boolean(builtinMemeSlug) || displayMode === "sticker"
+      const result = await measureAnalyticsOperation(
+        "attachment.upload",
+        () => origin.request<UploadFileResult>(original, path, { method: "POST", body, signal: assertCommand ? undefined : assertActive?.signal, assertActive: assertCommand ?? assertActive }),
+        { surface: isSticker ? "sticker" : "file" },
+      )
+      if (isSticker) trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "composer", target: "sticker_meme" })
+      return result
     },
   })
   const capture = useCallback((input: UploadFileArgs): Intent => { (input.assertCommand ?? input.assertActive)?.(); return { ...input, original: input.assertCommand ? captureCommunityLiveSnapshotToken(queryClient, input.target.threadId ?? input.target.dmId ?? input.target.channelId) : origin.begin().token } }, [origin, queryClient])

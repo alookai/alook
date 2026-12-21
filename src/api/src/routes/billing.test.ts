@@ -308,4 +308,50 @@ describe("billing and stripe/webhook routes", () => {
     expect(mockGetVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
     expect(mockGetCoMemberUserIds).not.toHaveBeenCalled()
   })
+
+  it("emits checkout.start WAE operation event on success and sanitized failure", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv
+    mockCreateCheckout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/c/pay/cs_ok" })
+    const okRes = await app.request(
+      "https://alook.ai/api/community/billing/checkout",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ priceId: "price_pro_monthly" }),
+      },
+      analyticsEnv,
+    )
+    expect(okRes.status).toBe(200)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      indexes: ["operation:checkout.start:api"],
+      blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "ok"]),
+    }))
+
+    const { ApiBillingError } = await import("../services/billing/client")
+    mockCreateCheckout.mockRejectedValueOnce(new ApiBillingError("ALREADY_SUBSCRIBED", 409))
+    const errRes = await app.request(
+      "https://alook.ai/api/community/billing/checkout",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ priceId: "price_pro_monthly" }),
+      },
+      analyticsEnv,
+    )
+    expect(errRes.status).toBe(409)
+    expect(writeDataPoint).toHaveBeenLastCalledWith(expect.objectContaining({
+      blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "error", "already_subscribed"]),
+    }))
+  })
 })

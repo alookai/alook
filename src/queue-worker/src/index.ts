@@ -239,7 +239,7 @@ export default {
     }
     const batchableMobilePushes = mobilePushTasks.filter((t) => (mobilePushCounts.get(t.messageId) ?? 0) > 1)
     const mobilePushBatchContext = batchableMobilePushes.length > 0
-      ? createMobilePushBatchContext(db, batchableMobilePushes)
+      ? createMobilePushBatchContext(db, batchableMobilePushes, undefined, runtimeEnv)
       : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {

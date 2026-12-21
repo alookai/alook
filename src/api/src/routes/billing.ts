@@ -2,8 +2,9 @@ import { BillingCheckoutRequestSchema, BillingPortalRequestSchema, BillingRedire
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { optionalHumanAuth, requireCookieHumanAuth } from "../middleware/auth"
+import { recordAnalyticsEvent } from "../services/analytics"
 import { readCheckoutAnalyticsConsent } from "../services/analytics-consent"
-import { billingClient, billingFailure, billingResponse } from "../services/billing/client"
+import { ApiBillingError, billingClient, billingFailure, billingResponse } from "../services/billing/client"
 import {
   cancelScheduledChange,
   createCheckout,
@@ -33,6 +34,7 @@ export const billingRoutes = new Hono<AppEnv>()
   })
   .post("/checkout", requireCookieHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
+    const startedAt = Date.now()
     const parsed = BillingCheckoutRequestSchema.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
     try {
@@ -61,8 +63,11 @@ export const billingRoutes = new Hono<AppEnv>()
         analytics,
         analyticsSkipReason,
       )
-      return billingResponse(BillingRedirectResponseSchema.parse(result))
+      const response = BillingRedirectResponseSchema.parse(result)
+      recordAnalyticsEvent(c.env, { kind: "operation", name: "checkout.start", actorId: auth.userId, surface: "billing", outcome: "ok", durationMs: Date.now() - startedAt })
+      return billingResponse(response)
     } catch (error) {
+      recordAnalyticsEvent(c.env, { kind: "operation", name: "checkout.start", actorId: auth.userId, surface: "billing", outcome: "error", errorCode: error instanceof ApiBillingError ? error.code.toLowerCase() : "billing_unavailable", durationMs: Date.now() - startedAt })
       return billingFailure(error, "checkout")
     }
   })

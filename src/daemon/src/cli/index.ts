@@ -42,11 +42,13 @@ import {
 import { registerCommunityCommands } from "./cli-community-commands.js";
 import { registerSettingCommands } from "./cli-setting-commands.js";
 import { registerDaemonCommands, renderDaemonList } from "./cli-daemon-commands.js";
+import { registerComputerCommands, setComputerRuntimeForTesting } from "./cli-computer-commands.js";
 
 export {
   decodeTextEscapes,
   renderDaemonList,
   setApiForTesting,
+  setComputerRuntimeForTesting,
   setLocalPageCoverCapturerForTesting,
   type CliInputStream,
   type CliIo,
@@ -83,6 +85,7 @@ function buildProgram(stdin: CliInputStream): Command {
   registerCommunityCommands(program);
   registerSettingCommands(program, stdin);
   registerDaemonCommands(program);
+  registerComputerCommands(program, stdin);
 
   return program;
 }

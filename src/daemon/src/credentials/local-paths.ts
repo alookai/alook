@@ -4,6 +4,7 @@ import * as path from "node:path";
 export const LOCAL_MEMORY_COMMIT_PATH = "/__alook/local/commit";
 export const LOCAL_PII_PATH = "/__alook/local/pii";
 export const LOCAL_CLONES_PATH = "/__alook/local/clones";
+export const LOCAL_COMPUTER_PATH = "/__alook/local/computer";
 
 export const LOCAL_BRIDGE_PATH_ENV = "ALOOK_LOCAL_BRIDGE_PATH";
 const LOCAL_BRIDGE_TOKEN_PATH_ENV = "ALOOK_LOCAL_BRIDGE_TOKEN_PATH";

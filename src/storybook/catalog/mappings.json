@@ -7058,6 +7058,24 @@
     ],
     "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
   },
+  "src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-dmmentiongroupprompt--desktop-light",
+        "region": "Open DmMentionGroupDialog with AvatarGroup and No/Yes/Don't remind me actions"
+      },
+      {
+        "story": "web-business-dmmentiongroupprompt--desktop-dark",
+        "region": "Open DmMentionGroupDialog dark theme verification"
+      },
+      {
+        "story": "web-business-dmmentiongroupprompt--overflow-and-pending",
+        "region": "DmMentionGroupDialog with +N AvatarGroupCount, Creating state, and inline error alert"
+      }
+    ],
+    "reason": "The authored story mounts DmMentionGroupDialog directly inside AccountFixtures across light, dark, and overflow/pending/error states."
+  },
   "src/web/src/components/community/channels/dm/group-dm-chrome.tsx": {
     "kind": "composition",
     "examples": [

@@ -15,10 +15,10 @@
 .skeletonChannels { padding: 24px 16px; }
 .skeletonChannel { display: flex; align-items: center; gap: 8px; height: 36px; }
 .skeletonUser { position: absolute; bottom: 0; left: 0; width: 296px; padding: 0 8px 12px; }
-.skeletonUserInner { display: flex; align-items: center; gap: 8px; height: 48px; padding-inline: 8px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--muted); }
-.skeletonUserActions { display: flex; flex-shrink: 0; align-items: center; gap: 4px; }
-.skeletonUserTarget { display: grid; flex-shrink: 0; place-items: center; width: 28px; height: 28px; }
-.skeletonUserVisual { width: 28px; height: 28px; }
+.skeletonUserInner { display: flex; align-items: center; gap: 10px; height: 48px; padding-inline: 8px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--muted); }
+.skeletonUserActions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.skeletonUserTarget { display: grid; flex-shrink: 0; place-items: center; width: 34px; height: 34px; }
+.skeletonUserVisual { width: 34px; height: 34px; }
 .skeletonChat { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .skeletonMessages { display: flex; flex: 1; flex-direction: column; gap: 32px; overflow: hidden; padding: 32px 24px; }
 .skeletonMessage { display: flex; gap: 16px; }
@@ -28,7 +28,11 @@
   .skeletonSidebar { flex: 1; border-right: 0; }
   .skeletonChat { display: none; }
   .skeletonUser { width: 100%; padding-inline: 12px; }
-  .skeletonUserTarget { width: 44px; height: 44px; }
+  .skeletonUserInner { height: 56px; padding-inline: 10px 6px; }
+  .skeletonUserActions { gap: 4px; }
+  .skeletonUserTarget { width: 36px; height: 36px; }
+  .skeletonUserActions .skeletonUserTarget { width: 44px; height: 44px; }
+  .skeletonUserVisual { width: 36px; height: 36px; }
 }
 
 .demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 0 auto clamp(20px, 2.6dvh, 32px); color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(2.125rem, 3.2vw, 3.5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance; }

@@ -6,10 +6,21 @@ export const COMMUNITY_COMPOSER_DESKTOP_INSET = 12
 export const COMMUNITY_SIDEBAR_DEFAULT_WIDTH = 317
 export const COMMUNITY_SIDEBAR_MIN_WIDTH = 152
 export const COMMUNITY_SIDEBAR_MAX_WIDTH = 360
-export const COMMUNITY_USER_BAR_BASE_HEIGHT = 60
+export const COMMUNITY_USER_BAR_DESKTOP_HEIGHT = 60
+export const COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS =
+  `${COMMUNITY_USER_BAR_DESKTOP_HEIGHT}px`
+export const COMMUNITY_USER_BAR_BASE_HEIGHT = 68
 export const COMMUNITY_USER_BAR_HEIGHT_CSS =
   `${COMMUNITY_USER_BAR_BASE_HEIGHT}px`
-export const COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS = "52px"
+export const COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS = "60px"
+
+export function resolveCommunityUserBarClearancePx(
+  breakpoint: "mobile" | "desktop" | "unknown",
+) {
+  return breakpoint === "desktop"
+    ? COMMUNITY_USER_BAR_DESKTOP_HEIGHT
+    : COMMUNITY_USER_BAR_BASE_HEIGHT
+}
 const COMMUNITY_LAYOUT_STORAGE_KEY = "react-resizable-panels:community-shell"
 export const COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE = "data-community-shell-layout"
 export const COMMUNITY_LAYOUT_PREPAINT_SIDEBAR_WIDTH = "--community-shell-prepaint-sidebar-width"

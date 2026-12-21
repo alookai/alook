@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -27,10 +27,28 @@ describe("packed daemon agent-driver boundary", () => {
     const installRoot = join(root, "consumer");
     tempRoots.push(root);
     writeFileSync(join(root, "package.json"), "{}\n");
-    execPackageManagerSync(
-      ["pack", "--pack-destination", root],
-      { cwd: packageRoot, maxBuffer: 20 * 1024 * 1024 },
-    );
+    const prebuiltMacosSrc = join(packageRoot, "computer-driver", "assets", "macos", "alook-computer-macos");
+    const prebuiltMacosDist = join(packageRoot, "dist", "assets", "computer-driver", "macos", "alook-computer-macos");
+    const prebuiltExisted = existsSync(prebuiltMacosSrc);
+    if (!prebuiltExisted) {
+      mkdirSync(join(packageRoot, "computer-driver", "assets", "macos"), { recursive: true });
+      writeFileSync(prebuiltMacosSrc, "#!/bin/sh\necho ok\n", { mode: 0o644 });
+    }
+    let builtMacosHelperMode = 0;
+    try {
+      execPackageManagerSync(
+        ["pack", "--pack-destination", root],
+        { cwd: packageRoot, maxBuffer: 20 * 1024 * 1024 },
+      );
+      if (existsSync(prebuiltMacosDist)) {
+        builtMacosHelperMode = statSync(prebuiltMacosDist).mode;
+      }
+    } finally {
+      if (!prebuiltExisted) {
+        rmSync(prebuiltMacosSrc, { force: true });
+        rmSync(prebuiltMacosDist, { force: true });
+      }
+    }
     const tarballName = readdirSync(root).find((name) => name.endsWith(".tgz"));
     if (!tarballName) throw new Error("daemon pack did not produce a tarball");
 
@@ -53,8 +71,20 @@ describe("packed daemon agent-driver boundary", () => {
       dependencies?: Record<string, string>;
     };
     expect(manifest.dependencies).not.toHaveProperty("@alook/agent-driver");
+    expect(manifest.dependencies).not.toHaveProperty("@alook/computer-driver");
     for (const file of javascriptFiles(join(installedRoot, "dist"))) {
-      expect(readFileSync(file, "utf8"), file).not.toContain("@alook/agent-driver");
+      const content = readFileSync(file, "utf8");
+      expect(content, file).not.toContain("@alook/agent-driver");
+      expect(content, file).not.toContain("@alook/computer-driver");
+    }
+    const bundledAssetsRoot = join(installedRoot, "dist", "assets", "computer-driver");
+    expect(existsSync(join(bundledAssetsRoot, "windows", "runtime.ps1"))).toBe(true);
+    expect(existsSync(join(bundledAssetsRoot, "linux", "runtime.py"))).toBe(true);
+    expect(existsSync(join(bundledAssetsRoot, "macos", "main.swift"))).toBe(true);
+    const packedMacosHelper = join(bundledAssetsRoot, "macos", "alook-computer-macos");
+    expect(existsSync(packedMacosHelper)).toBe(true);
+    if (process.platform !== "win32") {
+      expect(builtMacosHelperMode & 0o755).toBe(0o755);
     }
     await execFileAsync(process.execPath, [
       "--input-type=module",

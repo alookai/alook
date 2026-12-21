@@ -36,6 +36,8 @@ const mockCompleteIdempotencyKey = vi.fn()
 const mockCountServerChannels = vi.fn()
 const mockCheckRateLimit = vi.fn()
 const mockAdvanceChannelDefaultNotif = vi.fn()
+const mockGetThreadChannelByParentMessage = vi.fn()
+const mockListFollowingBotsForParentMessage = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db", select: vi.fn() })),
@@ -120,8 +122,16 @@ vi.mock("@alook/shared/db", async () => {
         getMessageSurfaceAccessContext: (...args: unknown[]) =>
           mockGetMessageSurfaceAccessContext(...args),
         getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args),
+        getThreadChannelByParentMessage: (...args: unknown[]) =>
+          mockGetThreadChannelByParentMessage(...args),
+        canUserWriteChannel: vi.fn(async () => true),
         listChannelMemberIds: vi.fn(async () => []),
         filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
+      },
+      communityBotFollow: {
+        ...actual.queries.communityBotFollow,
+        listFollowingBotsForParentMessage: (...args: unknown[]) =>
+          mockListFollowingBotsForParentMessage(...args),
       },
       communityMessage: {
         ...actual.queries.communityMessage,
@@ -235,6 +245,119 @@ describe("community/channels core & presence routes", () => {
     expect(res.status).toBe(201)
     const body = (await res.json()) as { channel: { id: string; name: string } }
     expect(body.channel.id).toBe("ch_new")
+  })
+
+  it("emits BOT_FOLLOW_UPDATE following for bots already marking+following the parent message when creating a side thread", async () => {
+    const wsPayloads: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (_reqInput: string | URL | Request, init?: RequestInit) => {
+      if (init?.body) {
+        wsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      }
+      return Response.json({ ok: true, sent: 1 })
+    })
+    mockGetMessage.mockResolvedValueOnce({
+      id: "msg_root",
+      channelId: "ch_1",
+      authorId: "human_1",
+      content: "Track this",
+      deletedAt: null,
+    })
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce(null)
+    mockCreateChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
+      id: "thr_new",
+      name: "Track this",
+      type: "thread",
+      parentChannelId: "ch_1",
+      parentMessageId: "msg_root",
+      creatorId: "human_1",
+      archived: 0,
+    })
+    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
+    mockListFollowingBotsForParentMessage.mockResolvedValueOnce([
+      {
+        id: "bot_1",
+        ownerUserId: "human_1",
+        name: "Helper",
+        discriminator: "0001",
+        image: null,
+        avatarVersion: 0,
+      },
+    ])
+
+    const res = await req.human("POST", "/api/community/channels", {
+      env: makeEnv(wsFetch),
+      body: { type: "thread", messageId: "msg_root", name: "Track this" },
+    })
+    expect(res.status).toBe(201)
+    expect(mockListFollowingBotsForParentMessage).toHaveBeenCalledWith(expect.anything(), {
+      messageId: "msg_root",
+      threadChannelId: "thr_new",
+    })
+    await vi.waitFor(() => {
+      const followBroadcasts = wsPayloads.flatMap((payload) => {
+        const deliveries = Array.isArray(payload.deliveries) ? payload.deliveries : [payload]
+        return deliveries.flatMap((d) => {
+          const event = ((d as Record<string, unknown>).event ?? d) as Record<string, unknown>
+          return event.type === "community:bot_follow.update" ? [event] : []
+        })
+      })
+      expect(followBroadcasts).toEqual([
+        expect.objectContaining({
+          type: "community:bot_follow.update",
+          channelId: "thr_new",
+          serverId: "srv_1",
+          botId: "bot_1",
+          state: "following",
+          bot: { name: "Helper", discriminator: "0001", avatar: null },
+        }),
+      ])
+    })
+
+    // When owner cannot read the thread (listFollowingBotsForParentMessage filters them out), emits zero BOT_FOLLOW_UPDATE.
+    const emptyWsPayloads: Array<Record<string, unknown>> = []
+    const emptyWsFetch = vi.fn(async (_reqInput: string | URL | Request, init?: RequestInit) => {
+      if (init?.body) emptyWsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      return Response.json({ ok: true, sent: 1 })
+    })
+    mockGetMessage.mockResolvedValueOnce({
+      id: "msg_priv",
+      channelId: "ch_priv",
+      authorId: "human_1",
+      content: "Private root",
+      deletedAt: null,
+    })
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext({
+      channel: { ...makeChannelSurfaceContext().channel, id: "ch_priv", type: "text" },
+    }))
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce(null)
+    mockCreateChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
+      id: "thr_priv",
+      name: "Private root",
+      type: "thread",
+      parentChannelId: "ch_priv",
+      parentMessageId: "msg_priv",
+      creatorId: "human_1",
+      archived: 0,
+    })
+    mockResolveChannelContentRecipientUserIds.mockResolvedValueOnce(["human_1"])
+    mockListFollowingBotsForParentMessage.mockResolvedValueOnce([])
+    const privRes = await req.human("POST", "/api/community/channels", {
+      env: makeEnv(emptyWsFetch),
+      body: { type: "thread", messageId: "msg_priv", name: "Private root" },
+    })
+    expect(privRes.status).toBe(201)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const privFollowBroadcasts = emptyWsPayloads.flatMap((payload) => {
+      const deliveries = Array.isArray(payload.deliveries) ? payload.deliveries : [payload]
+      return deliveries.flatMap((d) => {
+        const event = ((d as Record<string, unknown>).event ?? d) as Record<string, unknown>
+        return event.type === "community:bot_follow.update" ? [event] : []
+      })
+    })
+    expect(privFollowBroadcasts).toEqual([])
   })
 
   it("enforces 404 before 400 invalid body on PUT /api/community/channels/:id/read", async () => {

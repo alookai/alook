@@ -2,7 +2,7 @@ import { channelCreation, communityChannelResourceFromStorage, CommunityResource
 import { queries, withD1Retry } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
-import { fanOutToChannel, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
+import { broadcastDeliveriesSafe, buildBotFollowUpdateEvent, fanOutToChannel, fanOutToServerMembers, trackLifetime, type ApiFanoutDeps } from "./fanout"
 import { generateApiId } from "./member-dto"
 import {
   createCommunityMessage,
@@ -401,6 +401,33 @@ export async function createThreadForUser(
       parentMessageId: messageId,
     }
     void fanOutToChannel(deps, message.channelId, CommunityResourceWsEventSchema.parse(event))
+    if (channel.type === "text" || channel.type === "group_dm") {
+      const work = (async () => {
+        const followingBots = await queries.communityBotFollow
+          .listFollowingBotsForParentMessage(db, {
+            messageId,
+            threadChannelId: childChannel.id,
+          })
+          .catch(() => [])
+        if (followingBots.length === 0) return
+        const updatedAt = new Date().toISOString()
+        await broadcastDeliveriesSafe(
+          deps,
+          followingBots.map((bot) => ({
+            userId: bot.ownerUserId,
+            event: buildBotFollowUpdateEvent({
+              channelId: childChannel.id,
+              serverId: childChannel.serverId ?? null,
+              botId: bot.id,
+              state: "following",
+              updatedAt,
+              bot,
+            }),
+          })),
+        )
+      })().catch(() => undefined)
+      trackLifetime(deps, work)
+    }
   }
 
   return { ok: true, value: childChannel }

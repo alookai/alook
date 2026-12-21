@@ -104,14 +104,51 @@ function sendFromAnalyticsFrame(
   else frame.addEventListener("load", send, { once: true })
 }
 
+function waePathSurface(path?: string): string {
+  const raw = (path ?? window.location.pathname).replace(/^\/+|\/+$/g, "")
+  if (!raw) return "home"
+  const seg = raw.split("/")[0]!.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 48)
+  return !seg || /^\d+$/.test(seg) ? "page" : seg
+}
+
+function emitWae(event: Parameters<typeof import("@/lib/analytics-foundation").trackAnalyticsEvent>[0]): void {
+  if (event.kind !== "operation" && readAnalyticsConsent() === "denied") return
+  void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => trackAnalyticsEvent(event)).catch(() => {})
+}
+
+function mirrorProductEventToWae(input: ProductAnalyticsInput): void {
+  switch (input.event) {
+    case "landing_cta_clicked":
+      emitWae({ kind: "interaction", name: "cta.click", surface: waePathSurface(input.sourcePath), target: input.ctaName }); return
+    case "desktop_download_clicked":
+      emitWae({ kind: "interaction", name: "download.click", surface: input.surface, target: `${input.platform}_${input.delivery}` }); return
+    case "web_desktop_prompt_action":
+      emitWae({ kind: "interaction", name: "prompt.action", surface: input.variant, target: input.action }); return
+    case "pricing_cta_click": {
+      const safe = pricingCtaParams(input)
+      if (safe) emitWae({ kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id })
+      return
+    }
+    case "invitation_link_visit":
+      emitWae({ kind: "interaction", name: "invite.visit", surface: "invite" }); return
+    case "sign_up":
+    case "sign_in_success":
+      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.event, outcome: "ok", entrySource: input.entrySource }); return
+    case "sign_in_failed":
+      emitWae({ kind: "operation", name: "auth.sign_in", surface: input.method.toLowerCase(), target: input.failureStage, outcome: "error", errorCode: authFailureParams(input.error).error_code.toLowerCase(), entrySource: input.entrySource }); return
+  }
+}
+
 export async function captureProductAnalytics(
   input: ProductAnalyticsInput,
   assertCurrent?: () => void,
   options?: { googleAdsEnabled?: boolean },
 ): Promise<void> {
   try {
-    if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
+    if (typeof window === "undefined") return
     assertCurrent?.()
+    mirrorProductEventToWae(input)
+    if (window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
     if (!isAllowed(PRODUCT_ANALYTICS_EVENTS, input.event)) return
     const params: Record<string, unknown> = { client_type: isTauri() ? "desktop" : "web" }
     if (input.event === "pricing_cta_click" || input.event === "begin_checkout") {

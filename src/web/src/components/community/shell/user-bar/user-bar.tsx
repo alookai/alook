@@ -24,6 +24,7 @@ import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import {
+  COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
   COMMUNITY_USER_BAR_HEIGHT_CSS,
   COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
 } from "../shell-frame-geometry"
@@ -33,6 +34,10 @@ import { UserBarPopover } from "./user-bar-popover"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
+const RUNNING_BOTS_CONIC_STYLE = {
+  background: "conic-gradient(from 30deg, var(--running-bots-accent), var(--running-bots-primary), var(--running-bots-accent))",
+} as const
+
 type UserBarSlotKind = "none" | "inbox" | "profile"
 
 type UserBarExtension = {
@@ -66,9 +71,9 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     && extension.active !== "none"
     && extension.active !== "inbox",
   )
-  const userBarHeightCss = nativeMobile
-    ? COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
-    : COMMUNITY_USER_BAR_HEIGHT_CSS
+  const userBarHeightCss = mobile
+    ? (nativeMobile ? COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS : COMMUNITY_USER_BAR_HEIGHT_CSS)
+    : COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS
   const extensionId = useId()
   const profileTriggerRef = useRef<HTMLButtonElement>(null)
   const profileNameTriggerRef = useRef<HTMLButtonElement>(null)
@@ -180,7 +185,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           data-extension-joined={joinedMobileExtension ? "true" : undefined}
           className={cn(
             styles.base,
-            "flex items-center gap-3 border border-border/40 bg-muted px-2",
+            "flex items-center gap-3 border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2",
             joinedMobileExtension
               ? "rounded-b-xl"
               : "rounded-xl",
@@ -228,13 +233,13 @@ export function UserBarSkeleton() {
       aria-hidden
       className="@container/user-bar flex w-full min-w-0 max-w-full shrink-0 flex-col overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
-      <SkeletonGroup className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
-        <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <SkeletonGroup className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2")}>
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
           <div className={styles.target}><Skeleton className={cn(styles.visual, "rounded-full")} /></div>
-          <div className={cn(styles.name, "flex min-w-0 flex-1 items-center sm:@max-[156px]/user-bar:hidden")}>
-            <Skeleton className="h-3.5 w-full rounded" />
+          <div className={cn(styles.name, "flex min-w-0 flex-1 items-center sm:@max-[208px]/user-bar:hidden")}>
+            <Skeleton className="h-4 w-full rounded" />
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
             <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
           </div>
@@ -273,7 +278,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
   const runningBotCount = user.runningBotCount ?? 0
   const hasRunningBots = runningBotCount > 0
   return (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
       <button ref={profileTriggerRef} onClick={(e) => {
         if (hasOpenExtension) {
           dismissOpenSlot()
@@ -293,17 +298,19 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
               <span
                 data-testid={tid.userBarRunningBotsGlow}
                 aria-hidden
-                className="user-bar-running-bots-glow pointer-events-none absolute -inset-1 rounded-full opacity-40 blur-[5px] [background:conic-gradient(from_30deg,var(--running-bots-accent),var(--running-bots-primary),var(--running-bots-accent))]"
+                style={RUNNING_BOTS_CONIC_STYLE}
+                className={cn(styles.runningBotsGlow, "user-bar-running-bots-glow pointer-events-none absolute -inset-1.5 rounded-full opacity-40")}
               />
               <span
                 data-testid={tid.userBarRunningBotsRing}
                 aria-hidden
-                className="pointer-events-none absolute -inset-px rounded-full [background:conic-gradient(from_30deg,var(--running-bots-accent),var(--running-bots-primary),var(--running-bots-accent))]"
+                style={RUNNING_BOTS_CONIC_STYLE}
+                className="pointer-events-none absolute -inset-0.5 rounded-full"
               />
             </>
           )}
-          <span className="relative rounded-full">
-            <Avatar label={user.avatar} seed={user.id} size={28} presence={user.presence} ringColor="var(--muted)" />
+          <span className="relative size-full rounded-full">
+            <Avatar label={user.avatar} seed={user.id} size={36} presence={user.presence} ringColor="var(--muted)" />
           </span>
         </span>
       </button>
@@ -317,12 +324,12 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           onRequestExtensionFocus("profile")
         }
         onOpenProfile?.(user.name, e, undefined, user.id)
-      }} className={cn(styles.name, "min-w-0 flex-1 text-left rounded sm:@max-[156px]/user-bar:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")} aria-expanded={extension ? extension.active === "profile" : undefined} aria-controls={extension?.active === "profile" ? extensionId : undefined}>
-        <div data-testid={tid.userBarName} className="truncate text-sm font-medium leading-tight">{user.name}</div>
+      }} className={cn(styles.name, "min-w-0 flex-1 text-left rounded sm:@max-[208px]/user-bar:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")} aria-expanded={extension ? extension.active === "profile" : undefined} aria-controls={extension?.active === "profile" ? extensionId : undefined}>
+        <div data-testid={tid.userBarName} className="truncate text-base font-medium leading-snug">{user.name}</div>
       </button>
       <div
         data-slot="community-user-bar-actions"
-        className="flex shrink-0 items-center gap-1"
+        className="flex shrink-0 items-center gap-1 sm:gap-1.5"
       >
         {inboxBar ?? (inbox ? (() => {
           const effectiveUnreadCount = unreadCount ?? (hasUnread ? 1 : 0)
@@ -340,7 +347,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             data-testid={tid.inboxTrigger}
             className={cn(
               showUnreadButton
-                ? "relative size-7 rounded-full max-sm:mx-2 max-sm:after:absolute max-sm:after:-inset-2 max-sm:after:content-['']"
+                ? "relative size-9 rounded-full max-sm:mx-1 max-sm:after:absolute max-sm:after:-inset-1 max-sm:after:content-[''] sm:size-8.5"
                 : cn(
                   styles.target,
                   styles.actionTarget,
@@ -390,7 +397,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           tooltip="User settings"
           data-testid={tid.userSettingsOpen}
         >
-          <Settings className="size-4" />
+          <Settings className="size-4.5" />
         </IconButton>
       </div>
     </div>

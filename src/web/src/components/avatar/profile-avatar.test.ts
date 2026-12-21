@@ -113,13 +113,30 @@ describe("ProfileAvatar", () => {
     )
 
     const generatedRoot = beamWrapper?.firstElementChild as HTMLElement | null
-    expect(generatedRoot?.style.width).toBe("14px")
-    expect(generatedRoot?.style.height).toBe("14px")
+    expect(generatedRoot?.style.width).toBe("100%")
+    expect(generatedRoot?.style.height).toBe("100%")
 
     const svgHolder = generatedRoot?.firstElementChild as HTMLElement | null
     expect(svgHolder?.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["flex", "size-full", "[&>svg]:block", "[&>svg]:size-full"]),
     )
     expect(container.querySelector("svg")).not.toBeNull()
+  })
+
+  it("keeps GeneratedAvatar fluid at 100% so CSS container overrides never clip the artwork", () => {
+    const { view } = render({
+      label: "Gus",
+      src: null,
+      seed: "user_gus",
+      size: 36,
+      "data-testid": "user-bar-beam-avatar",
+    })
+    const frame = view.getByTestId("user-bar-beam-avatar")
+    expect(frame.style.width).toBe("36px")
+    expect(frame.style.height).toBe("36px")
+
+    const generatedRoot = frame.firstElementChild?.firstElementChild as HTMLElement | null
+    expect(generatedRoot?.style.width).toBe("100%")
+    expect(generatedRoot?.style.height).toBe("100%")
   })
 })

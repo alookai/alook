@@ -29,6 +29,8 @@ import { DmHero } from "@/components/community/channels/dm/dm-hero"
 import { GroupDmHeader, GroupDmHero, GroupDmSidePanel } from "@/components/community/channels/dm/group-dm-chrome"
 import { useGroupDmView } from "@/components/community/channels/dm/use-group-dm-view"
 import { GroupDmInviteDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
+import { DmMentionGroupDialog } from "@/components/community/channels/dm/dm-mention-group-dialog"
+import { useDmMentionGroup } from "@/components/community/channels/dm/use-dm-mention-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
@@ -186,7 +188,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const dmsQuery = useDms(false, true)
   const dms = dmsQuery.dms
   const dmsLoading = dmsQuery.isLoading
-  const { friends, blocked } = useFriends({ enabled: false })
+  const friendsQuery = useFriends({ enabled: false })
+  const { friends, blocked } = friendsQuery
   const access = useChannelRosterRows(dmId, "access")
   const directoryDm = dms.find(candidate => candidate.id === dmId)
   const isGroupDm = routeChannel?.type === "group_dm"
@@ -561,8 +564,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     return { replyToId: messageId, queued: true }
   }, [acceptDmMessage, communityRuntime, currentUser.avatar, currentUser.id, currentUser.name, dmId, hasMoreNewerMessages, jumpToPresent, messages, sendAllowed, sendView, setLocalSubmitVersion])
 
-  // 1:1 DM ignores mentionType; group_dm forwards mentionType (e.g. @everyone).
-  const acceptDmSend = (
+  const commitDirectDmSend = useCallback((
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
@@ -602,6 +604,58 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     communityWsEndTyping(communityRuntime, { channelId: dmId })
     setReplyTo(null)
     return true
+  }, [
+    acceptDmMessage,
+    communityRuntime,
+    currentUser.avatar,
+    currentUser.id,
+    currentUser.name,
+    dmId,
+    hasMoreNewerMessages,
+    isGroupDm,
+    jumpToPresent,
+    messagesRef,
+    replyTo,
+    sendAllowed,
+    sendView,
+    setLocalSubmitVersion,
+    setReplyTo,
+  ])
+
+  const dmMentionPeer = useMemo(
+    () => (dm && peerId ? { userId: peerId, name: dm.name, avatar: dm.avatar } : null),
+    [dm, peerId],
+  )
+  const dmMentionGroup = useDmMentionGroup({
+    dmId,
+    isGroupDm,
+    dms,
+    friendsQuery,
+    currentUser: { id: currentUser.id, name: currentUser.name, avatar: currentUser.avatar },
+    peer: dmMentionPeer,
+    peerOwnedByViewer: Boolean(ownedBotId),
+    composerRef,
+    captureActiveView: sendView.capture,
+    acceptDmMessage,
+    commitDirectDmSend,
+    onEndTyping: useCallback(() => communityWsEndTyping(communityRuntime, { channelId: dmId }), [communityRuntime, dmId]),
+    clearReplyTo: useCallback(() => setReplyTo(null), [setReplyTo]),
+    navigateToDm: useCallback((href: string) => {
+      uiHandlers.cancelPendingNavigation?.()
+      uiHandlers.navigatePath?.(href)
+    }, [uiHandlers]),
+  })
+
+  // 1:1 DM intercepts eligible non-current @mentions before sending; group_dm forwards mentionType (e.g. @everyone).
+  const acceptDmSend = (
+    markdown: string,
+    attachments?: SendAttachment[],
+    mentionType?: MentionType,
+    meta?: ComposerSendMeta,
+  ): boolean => {
+    if (!sendAllowed) return false
+    if (dmMentionGroup.interceptSend(markdown, attachments, mentionType, meta)) return false
+    return commitDirectDmSend(markdown, attachments, mentionType, meta)
   }
 
   const handleJumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
@@ -810,8 +864,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           enableMemes
           channel={displayName}
           channelType={metadata.data?.type}
-          context={isGroupDm ? "channel" : "dm"}
-          members={orderedGroupComposerMembers}
+          context={isGroupDm ? "channel" : "dm-contacts"}
+          members={isGroupDm ? orderedGroupComposerMembers : dmMentionGroup.candidates}
           mentionCandidates={isGroupDm ? {
             loading: group.membersLoading,
             failed: group.membersFailed,
@@ -842,6 +896,20 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       ) : undefined}
       dialogs={(
         <>
+          {dmMentionGroup.dialog.open && (
+            <DmMentionGroupDialog
+              open
+              members={dmMentionGroup.dialog.members}
+              pending={dmMentionGroup.dialog.pending}
+              error={dmMentionGroup.dialog.error}
+              onOpenChange={(next) => {
+                if (!next) dmMentionGroup.dialog.onClose()
+              }}
+              onAccept={dmMentionGroup.dialog.onAccept}
+              onDismiss={dmMentionGroup.dialog.onDismiss}
+              onMute={dmMentionGroup.dialog.onMute}
+            />
+          )}
           {isGroupDm && group.inviteOpen && (
             <GroupDmInviteDialog
               channelId={dmId}

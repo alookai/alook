@@ -4,6 +4,7 @@ import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
+import { recordAnalyticsEvent } from "../services/analytics"
 import { getDb, getPrimaryDb } from "../services/db"
 import {
   extractDocHeadings,
@@ -206,6 +207,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (result.ok) {
       const label = result.page.type === "docs" ? "Doc" : "Page"
       await emitPageReceipt(c, db, agent, `Created ${label} "${result.page.title}"`)
+      recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: result.page.type, target: "page_upload" })
     }
     return Response.json(
       result.ok

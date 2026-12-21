@@ -24,7 +24,8 @@ describe("UserBar", () => {
     expect(running).toContain(`data-testid="${tid.userBarRunningBotsGlow}"`)
     expect(running).toContain('aria-label="Open profile. 2 running bots."')
     expect(running).toContain(`${styles.visual} relative grid place-items-center rounded-full`)
-    expect(running).toContain("pointer-events-none absolute -inset-px")
+    expect(running).toContain("pointer-events-none absolute -inset-0.5")
+    expect(running).toContain("pointer-events-none absolute -inset-1.5")
     expect(running).toContain("focus-visible:ring-offset-0")
     expect(running).toContain("sm:focus-visible:ring-offset-4")
     expect(running).toContain("focus-visible:ring-offset-muted")
@@ -63,15 +64,15 @@ describe("UserBar", () => {
 
     expect(html).toContain(`data-testid="${tid.userBar}"`)
     expect(html).toContain("sm:px-2 sm:pb-3")
-    expect(html).toContain(`${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2`)
+    expect(html).toContain(`${styles.base} flex items-center gap-3 border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2`)
     expect(html).not.toContain("ring-1 ring-border/40")
-    expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2"')
+    expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2.5"')
     expect(html).not.toContain("sm:@max-[224px]/user-bar:gap-1")
-    expect(html).toContain("sm:@max-[156px]/user-bar:hidden")
+    expect(html).toContain("sm:@max-[208px]/user-bar:hidden")
     expect(html).not.toContain("sm:@max-[224px]/user-bar:hidden")
     expect(html).toContain('data-testid="community-user-bar-name"')
-    expect(html).toContain('class="truncate text-sm font-medium leading-tight"')
-    expect(html).toContain('class="flex shrink-0 items-center gap-1"')
+    expect(html).toContain('class="truncate text-base font-medium leading-snug"')
+    expect(html).toContain('class="flex shrink-0 items-center gap-1 sm:gap-1.5"')
     const desktopSettingsClass = html.match(
       /<button(?=[^>]*aria-label="User settings")[^>]*class="([^"]*)"[^>]*>/,
     )?.[1]?.split(" ")
@@ -102,11 +103,11 @@ describe("UserBar", () => {
     expect(html).toContain("aria-hidden=\"true\"")
     expect(html).toContain("sm:px-2 sm:pb-3")
     expect(html).toContain(
-      `${styles.base} flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2`,
+      `${styles.base} flex items-center gap-3 rounded-xl border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2`,
     )
-    expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2"')
+    expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2.5"')
     expect(html).not.toContain("sm:@max-[224px]/user-bar:gap-1")
-    expect(html).toContain("sm:@max-[156px]/user-bar:hidden")
+    expect(html).toContain("sm:@max-[208px]/user-bar:hidden")
     expect(html).not.toContain("sm:@max-[224px]/user-bar:hidden")
     expect(html).not.toContain("ring-1 ring-border/40")
     expect(html).not.toContain("<button")
@@ -129,11 +130,11 @@ describe("UserBar", () => {
     const skeletonHtml = renderToStaticMarkup(createElement(UserBarSkeleton))
 
     for (const html of [mobileHtml, desktopHtml, skeletonHtml]) {
-      expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2"')
+      expect(html).toContain('class="flex min-w-0 flex-1 items-center justify-between gap-2.5"')
       expect(html).not.toContain("sm:@max-[224px]/user-bar:gap-1")
     }
 
-    // Avatar button keeps the compact 28px layout box (.target) and must not carry the 44px action slot modifier.
+    // Avatar button keeps the 36px/34px layout box (.target) and must not carry the 44px action slot modifier.
     const avatarButtonClass = mobileHtml.match(
       /<button(?=[^>]*aria-label="Open profile")[^>]*class="([^"]*)"[^>]*>/,
     )?.[1]?.split(" ")
@@ -147,19 +148,28 @@ describe("UserBar", () => {
     expect(settingsButtonClass).toContain(styles.target)
     expect(settingsButtonClass).toContain(styles.actionTarget)
 
-    // CSS contract: .target layout box is strictly 28px x 28px at all widths; ::after expands mobile touch area by 8px on each side (28 + 16 = 44px) and disables at >=640px.
+    // CSS contract: mobile bar is 56px with 36px visuals and ::after -4px (36 + 8 = 44px touch target);
+    // desktop (>=640px) aligns to 48px Composer height with 34px controls and disables ::after.
+    const baseRule = rawUserBarCss.match(/\.base\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(baseRule).toMatch(/height:\s*56px/)
+
     const targetRule = rawUserBarCss.match(/\.target\s*\{([^}]*)\}/)?.[1] ?? ""
-    expect(targetRule).toMatch(/width:\s*28px/)
-    expect(targetRule).toMatch(/height:\s*28px/)
+    expect(targetRule).toMatch(/width:\s*36px/)
+    expect(targetRule).toMatch(/height:\s*36px/)
 
     const targetAfterRule = rawUserBarCss.match(/\.target::after\s*\{([^}]*)\}/)?.[1] ?? ""
     expect(targetAfterRule).toMatch(/position:\s*absolute/)
-    expect(targetAfterRule).toMatch(/inset:\s*-8px/)
+    expect(targetAfterRule).toMatch(/inset:\s*-4px/)
     expect(targetAfterRule).toMatch(/content:\s*""/)
 
     const desktopMediaBlock = rawUserBarCss.slice(rawUserBarCss.indexOf("@media (min-width: 640px)"))
+    expect(desktopMediaBlock).toMatch(/\.base\s*\{[^}]*height:\s*48px/)
+    expect(desktopMediaBlock).toMatch(/\.target\s*\{[^}]*width:\s*34px[^}]*height:\s*34px/)
     expect(desktopMediaBlock).toMatch(/\.target::after\s*\{[^}]*content:\s*none/)
-    expect(desktopMediaBlock).toMatch(/\.actionTarget\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/)
+    expect(desktopMediaBlock).toMatch(/\.visual\s*\{[^}]*width:\s*34px[^}]*height:\s*34px/)
+    expect(desktopMediaBlock).toMatch(/\.actionTarget\s*\{[^}]*width:\s*34px[^}]*height:\s*34px/)
+    expect(desktopMediaBlock).toMatch(/\.squareButton::before\s*\{[^}]*width:\s*34px[^}]*height:\s*34px/)
+    expect(desktopMediaBlock).toMatch(/\.name\s*\{[^}]*height:\s*34px/)
   })
 
   it("keeps mobile UserBar rounded for frameless Inbox while joining Profile without seam radii", () => {
@@ -169,7 +179,7 @@ describe("UserBar", () => {
       inboxOpen: true,
     }))
     expect(openHtml).toContain(
-      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2 rounded-xl"`,
+      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2 rounded-xl"`,
     )
 
     const closedHtml = renderToStaticMarkup(createElement(UserBar, {
@@ -178,7 +188,7 @@ describe("UserBar", () => {
       inboxOpen: false,
     }))
     expect(closedHtml).toContain(
-      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2 rounded-xl"`,
+      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2 rounded-xl"`,
     )
 
     const profileHtml = renderToStaticMarkup(createElement(UserBar, {
@@ -192,7 +202,7 @@ describe("UserBar", () => {
       },
     }))
     expect(profileHtml).toContain(
-      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2 rounded-b-xl"`,
+      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted pl-2.5 pr-1.5 sm:px-2 rounded-b-xl"`,
     )
   })
 

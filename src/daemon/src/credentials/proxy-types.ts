@@ -6,6 +6,7 @@ import type { ExternalSendResponse, Message } from "../server/contract.js";
 import type { Capability } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import type { InboxPullObservationFailure } from "./proxy-inbox-observer.js";
+import type { ComputerDriverFactory } from "./proxy-local-computer.js";
 import type {
   LocalExternalSendAttachment,
   UpstreamFetchInit,
@@ -65,6 +66,7 @@ export interface CredentialProxyOptions {
   ackBeacons?: InboxAckBeaconStore;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
   piiErrorAlertCooldownMs?: number;
+  computerDriverFactory?: ComputerDriverFactory;
 }
 
 export interface RunningProxy {

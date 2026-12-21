@@ -15,7 +15,7 @@ import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
 import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
 import { ForumPostListItem } from "@/components/community/channels/forum/forum-post-list"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import type { UserBarExtensionKind } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import { ProfileCard } from "@/components/community/social/profile-card"
@@ -115,7 +115,7 @@ export function ShellPreview({
     { id: "dm-extra-3", userId: "demo-sam", name: "Sam", discriminator: "3103", avatar: "avatar:beam:Sam", avatarVersion: 0, status: "offline" as const, preview: "", unread: false },
     { id: "dm-extra-4", userId: "demo-kai", name: "Kai", discriminator: "3104", avatar: "avatar:beam:Kai", avatarVersion: 0, status: "offline" as const, preview: "", unread: false },
   ]
-  const clearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
+  const clearancePx = resolveCommunityUserBarClearancePx(breakpoint)
 
   const friendRequests = friendRequestCount > 0 ? SAMPLE_FRIEND_REQUESTS.slice(0, friendRequestCount) : []
   const scenarioUnreadDms = inboxScenario === "triage-overflow"
@@ -584,17 +584,17 @@ export const MobileDarkUnread: Story = {
     await expect(trigger.querySelector("kbd")).toBeNull()
     await expect(icon.getBoundingClientRect().width).toBeGreaterThan(0)
     await expect(circle.getBoundingClientRect().width).toBeGreaterThan(0)
-    await expect(surfaceBox.width).toBeGreaterThan(28)
+    await expect(surfaceBox.width).toBeGreaterThan(34)
     if (window.matchMedia("(min-width: 640px)").matches) {
-      await expect(buttonBox.height).toBe(28)
-      await expect(surfaceBox.height).toBe(28)
+      await expect(buttonBox.height).toBe(34)
+      await expect(surfaceBox.height).toBe(34)
       await expect(surfaceBox.left).toBeCloseTo(buttonBox.left)
       await expect(surfaceBox.right).toBeCloseTo(buttonBox.right)
     } else {
       await expect(buttonBox.height).toBe(44)
       await expect(buttonBox.width).toBeGreaterThanOrEqual(44)
-      await expect(surfaceBox.height).toBe(30)
-      await expect(surfaceBox.top - buttonBox.top).toBeCloseTo(7)
+      await expect(surfaceBox.height).toBe(36)
+      await expect(surfaceBox.top - buttonBox.top).toBeCloseTo(4)
     }
     await expect(settings.getBoundingClientRect().top).toBeCloseTo(buttonBox.top)
   },

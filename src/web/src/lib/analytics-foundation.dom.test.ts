@@ -1,0 +1,363 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  flushAnalyticsEvents,
+  measureAnalyticsOperation,
+  resetAnalyticsFoundationForTests,
+  trackAnalyticsEvent,
+  trackDailyActivePing,
+} from "./analytics-foundation"
+
+function clearCookies() {
+  document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
+}
+
+async function readBeaconPayload(blobOrBody: unknown): Promise<{ events: Array<Record<string, unknown>> }> {
+  if (typeof blobOrBody === "string") {
+    return JSON.parse(blobOrBody) as { events: Array<Record<string, unknown>> }
+  }
+  if (blobOrBody instanceof Blob) {
+    const text = typeof blobOrBody.text === "function"
+      ? await blobOrBody.text()
+      : await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result ?? ""))
+          reader.onerror = () => reject(reader.error)
+          reader.readAsText(blobOrBody)
+        })
+    return JSON.parse(text) as { events: Array<Record<string, unknown>> }
+  }
+  throw new Error("unexpected beacon body")
+}
+
+describe("analytics-foundation client SDK", () => {
+  let sendBeaconMock: ReturnType<typeof vi.fn>
+  let fetchMock: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    clearCookies()
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+    resetAnalyticsFoundationForTests()
+
+    sendBeaconMock = vi.fn(() => true)
+    Object.defineProperty(navigator, "sendBeacon", {
+      configurable: true,
+      writable: true,
+      value: sendBeaconMock,
+    })
+
+    fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal("fetch", fetchMock)
+  })
+
+  afterEach(() => {
+    resetAnalyticsFoundationForTests()
+    clearCookies()
+    Reflect.deleteProperty(window, "__TAURI__")
+    Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
+    Reflect.deleteProperty(window, "requestIdleCallback")
+    Reflect.deleteProperty(window, "cancelIdleCallback")
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("queues non-blockingly and flushes via sendBeacon on timer, visibilitychange hidden, and pagehide", async () => {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "ui.click",
+      surface: "home",
+      target: "hero_download",
+    })
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(6_000)
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    expect(sendBeaconMock.mock.calls[0]?.[0]).toBe("/api/analytics/events")
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toHaveLength(1)
+    expect(payload.events[0]).toMatchObject({
+      kind: "interaction",
+      name: "ui.click",
+      surface: "home",
+      target: "hero_download",
+      clientType: "web",
+    })
+    expect(String(payload.events[0]?.actorId)).toMatch(/^anon_[A-Za-z0-9_-]{4,43}$/)
+
+    trackAnalyticsEvent({ kind: "feature", name: "feature.use", target: "search" })
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(sendBeaconMock).toHaveBeenCalledTimes(2)
+
+    trackAnalyticsEvent({ kind: "activity", name: "session.active" })
+    window.dispatchEvent(new Event("pagehide"))
+    expect(sendBeaconMock).toHaveBeenCalledTimes(3)
+  })
+
+  it("uses requestIdleCallback when available and cancels pending idle handles on immediate flush or reset", () => {
+    let idleCb: (() => void) | null = null
+    const requestIdleMock = vi.fn((cb: () => void) => {
+      idleCb = cb
+      return 77
+    })
+    const cancelIdleMock = vi.fn()
+    Object.defineProperty(window, "requestIdleCallback", { configurable: true, value: requestIdleMock })
+    Object.defineProperty(window, "cancelIdleCallback", { configurable: true, value: cancelIdleMock })
+
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    vi.advanceTimersByTime(5_000)
+    expect(requestIdleMock).toHaveBeenCalledTimes(1)
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    flushAnalyticsEvents()
+    expect(cancelIdleMock).toHaveBeenCalledWith(77)
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    vi.advanceTimersByTime(5_000)
+    expect(idleCb).not.toBeNull()
+    idleCb!()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("falls back to keepalive fetch when sendBeacon is unavailable or returns false", async () => {
+    sendBeaconMock.mockReturnValueOnce(false)
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok", durationMs: 30 })
+    flushAnalyticsEvents()
+
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/analytics/events",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+      }),
+    )
+
+    Object.defineProperty(navigator, "sendBeacon", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok", durationMs: 45 })
+    flushAnalyticsEvents()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("drops oldest events when ring buffer exceeds 64", async () => {
+    for (let i = 0; i < 70; i += 1) {
+      trackAnalyticsEvent({ kind: "interaction", name: "ui.click", target: `item_${i}` })
+    }
+    flushAnalyticsEvents()
+
+    const allEvents: Array<Record<string, unknown>> = []
+    for (const call of sendBeaconMock.mock.calls) {
+      const parsed = await readBeaconPayload(call[1])
+      allEvents.push(...parsed.events)
+    }
+
+    expect(allEvents).toHaveLength(64)
+    expect(allEvents[0]?.target).toBe("item_6")
+    expect(allEvents[63]?.target).toBe("item_69")
+  })
+
+  it("strictly fails open when sendBeacon, fetch, and sessionStorage throw", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage blocked")
+    })
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage blocked")
+    })
+    sendBeaconMock.mockImplementation(() => {
+      throw new Error("beacon blocked")
+    })
+    fetchMock.mockImplementation(() => {
+      throw new Error("fetch blocked")
+    })
+
+    expect(() => {
+      trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+      flushAnalyticsEvents()
+    }).not.toThrow()
+  })
+
+  it("measureAnalyticsOperation preserves return values/errors, maps Abort/Timeout outcomes, and sanitizes invalid custom errorCode", async () => {
+    const syncVal = measureAnalyticsOperation("op.parse", () => ({ ok: 1 }), { surface: "channel" })
+    expect(syncVal).toEqual({ ok: 1 })
+
+    const asyncVal = await measureAnalyticsOperation("op.load", async () => "loaded", { target: "feed" })
+    expect(asyncVal).toBe("loaded")
+
+    const syncErr = new TypeError("sensitive user@example.com details")
+    expect(() =>
+      measureAnalyticsOperation("op.sync_fail", () => {
+        throw syncErr
+      }),
+    ).toThrow(syncErr)
+
+    const asyncErr = new Error("secret token sk_live_123")
+    await expect(
+      measureAnalyticsOperation(
+        "op.async_fail",
+        async () => {
+          throw asyncErr
+        },
+        { errorCode: () => "network_failed" },
+      ),
+    ).rejects.toBe(asyncErr)
+
+    const abortErr = new DOMException("aborted", "AbortError")
+    expect(() =>
+      measureAnalyticsOperation("op.aborted", () => {
+        throw abortErr
+      }),
+    ).toThrow(abortErr)
+
+    const timeoutErr = new DOMException("timed out", "TimeoutError")
+    await expect(
+      measureAnalyticsOperation("op.timed_out", async () => {
+        throw timeoutErr
+      }),
+    ).rejects.toBe(timeoutErr)
+
+    const badSlugErr = new Error("boom")
+    expect(() =>
+      measureAnalyticsOperation(
+        "op.bad_slug",
+        () => {
+          throw badSlugErr
+        },
+        { errorCode: () => "contains spaces and alice@example.com" },
+      ),
+    ).toThrow(badSlugErr)
+
+    flushAnalyticsEvents()
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events.map((e) => [e.name, e.outcome, e.errorCode])).toEqual([
+      ["op.parse", "ok", ""],
+      ["op.load", "ok", ""],
+      ["op.sync_fail", "error", "unknown_error"],
+      ["op.async_fail", "error", "network_failed"],
+      ["op.aborted", "cancelled", "aborted"],
+      ["op.timed_out", "timeout", "timeout"],
+      ["op.bad_slug", "error", "unknown_error"],
+    ])
+    for (const event of payload.events) {
+      expect(typeof event.durationMs).toBe("number")
+      expect(Number(event.durationMs)).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it("enriches Tauri Desktop/Mobile and iPadOS touch contexts accurately", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = {
+      formFactor: "desktop",
+      platform: "macos",
+    }
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    flushAnalyticsEvents()
+    const desktopPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(desktopPayload.events[0]).toMatchObject({
+      clientType: "desktop",
+      platform: "macos",
+      entrySource: "desktop",
+    })
+
+    resetAnalyticsFoundationForTests()
+    ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = {
+      formFactor: "mobile",
+      platform: "ios",
+    }
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+    flushAnalyticsEvents()
+    const mobilePayload = await readBeaconPayload(sendBeaconMock.mock.calls[1]?.[1])
+    expect(mobilePayload.events[0]).toMatchObject({
+      clientType: "mobile",
+      platform: "ios",
+      entrySource: "mobile",
+    })
+
+    resetAnalyticsFoundationForTests()
+    Reflect.deleteProperty(window, "__TAURI__")
+    Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)")
+    const prevTouchPoints = Object.getOwnPropertyDescriptor(navigator, "maxTouchPoints")
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 })
+    try {
+      trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok" })
+      flushAnalyticsEvents()
+    } finally {
+      if (prevTouchPoints) Object.defineProperty(navigator, "maxTouchPoints", prevTouchPoints)
+      else Reflect.deleteProperty(navigator, "maxTouchPoints")
+    }
+    const ipadPayload = await readBeaconPayload(sendBeaconMock.mock.calls[2]?.[1])
+    expect(ipadPayload.events[0]).toMatchObject({
+      clientType: "web",
+      platform: "ios",
+    })
+  })
+
+  it("respects Privacy opt-out both at enqueue and retroactively at flush time", async () => {
+    trackAnalyticsEvent({ kind: "interaction", name: "ui.click", target: "queued_before_optout" })
+    trackAnalyticsEvent({ kind: "operation", name: "op.boot", outcome: "ok", durationMs: 20 })
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+
+    trackAnalyticsEvent({ kind: "activity", name: "session.active" })
+    trackAnalyticsEvent({ kind: "feature", name: "feature.use", target: "search" })
+    trackAnalyticsEvent({ kind: "lifecycle", name: "app.error", outcome: "error", errorCode: "chunk_load" })
+
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events.map((e) => e.kind)).toEqual(["operation", "lifecycle"])
+  })
+
+  it("emits dau.ping once per UTC+8 calendar day per account/client and respects Privacy opt-out", async () => {
+    const beforeMidnight = Date.parse("2026-12-20T15:59:59.000Z")
+    const afterMidnight = Date.parse("2026-12-20T16:00:01.000Z")
+
+    trackDailyActivePing("usr_a", beforeMidnight)
+    trackDailyActivePing("usr_a", beforeMidnight)
+    trackDailyActivePing("usr_b", beforeMidnight)
+    trackDailyActivePing("usr_a", afterMidnight)
+    flushAnalyticsEvents()
+
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toHaveLength(3)
+    expect(payload.events.every((e) => e.kind === "activity" && e.name === "dau.ping")).toBe(true)
+    expect(window.localStorage.getItem("alook:wae-dau:usr_a:web")).toBe("2026-12-21")
+    expect(window.localStorage.getItem("alook:wae-dau:usr_b:web")).toBe("2026-12-20")
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    trackDailyActivePing("usr_c", afterMidnight)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    expect(window.localStorage.getItem("alook:wae-dau:usr_c:web")).toBeNull()
+  })
+
+  it("extracts sanitized .code or http_<status> error codes in measureAnalyticsOperation", async () => {
+    const statusErr = Object.assign(new Error("unavailable"), { status: 503 })
+    const codedErr = Object.assign(new Error("limited"), { code: "RATE_LIMITED" })
+    await expect(measureAnalyticsOperation("message.send", () => Promise.reject(statusErr))).rejects.toBe(statusErr)
+    await expect(measureAnalyticsOperation("message.send", () => Promise.reject(codedErr))).rejects.toBe(codedErr)
+    flushAnalyticsEvents()
+
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events.map((e) => e.errorCode)).toEqual(["http_503", "rate_limited"])
+  })
+
+  it("exposes synchronous globalThis.__alookResetAnalytics to clear queued timers without extra module imports", () => {
+    trackAnalyticsEvent({ kind: "operation", name: "app.boot", outcome: "ok" })
+    const hook = (globalThis as { __alookResetAnalytics?: () => void }).__alookResetAnalytics
+    expect(typeof hook).toBe("function")
+    hook?.()
+    vi.advanceTimersByTime(10_000)
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+  })
+})

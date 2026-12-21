@@ -25,13 +25,17 @@ vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
 vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => createElement("div", { "data-testid": "me-sidebar" }),
 }))
+const railPending = vi.hoisted(() => ({ bottomInset: undefined as number | undefined }))
 vi.mock("./rail/server-rail", () => ({
-  ServerRailPending: () => createElement(
-    "div",
-    { "data-testid": "rail-skeleton" },
-    createElement("div", { "data-testid": "skeleton" }),
-    createElement("div", { "data-testid": "skeleton" }),
-  ),
+  ServerRailPending: ({ bottomInset }: { bottomInset?: number }) => {
+    railPending.bottomInset = bottomInset
+    return createElement(
+      "div",
+      { "data-testid": "rail-skeleton" },
+      createElement("div", { "data-testid": "skeleton" }),
+      createElement("div", { "data-testid": "skeleton" }),
+    )
+  },
 }))
 vi.mock("./shell", () => ({
   Shell: ({ children, fullViewport: _fullViewport, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -83,10 +87,26 @@ describe("CommunitySessionPendingFrame", () => {
     )!
     expect(userBarUnderlay).toHaveAttribute("aria-hidden", "true")
     expect(userBarUnderlay.className).toContain("pointer-events-none")
-    expect(userBarUnderlay.style.height).toBe("60px")
+    expect(userBarUnderlay.className).toContain("h-17")
+    expect(userBarUnderlay.className).toContain("sm:h-15")
+    expect(userBarUnderlay.style.height).toBe("")
+    expect(railPending.bottomInset).toBeUndefined()
     expect(renderer.container.querySelectorAll('[data-testid="skeleton"]').length)
       .toBeGreaterThanOrEqual(2)
     expect(renderer.container.querySelectorAll("button, a")).toHaveLength(0)
+  })
+
+  it.each([
+    ["desktop", 60, "60px"],
+    ["mobile", 68, "68px"],
+  ] as const)("sets responsive UserBar underlay and rail clearance for %s pending frames", (bp, expectedInset, expectedHeight) => {
+    viewport.value = bp
+    const renderer = renderFrame("/c/me")
+    const userBarUnderlay = renderer.container.querySelector<HTMLElement>(
+      '[data-slot="community-user-bar-underlay"]',
+    )!
+    expect(userBarUnderlay.style.height).toBe(expectedHeight)
+    expect(railPending.bottomInset).toBe(expectedInset)
   })
 
   it("keeps invalid routes neutral instead of guessing account or server ownership", () => {

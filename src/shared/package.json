@@ -5,6 +5,7 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
+    "./analytics": "./src/analytics/events.ts",
     "./crypto": "./src/lib/crypto.ts",
     "./business-schema-version": "./src/business-schema-version.ts",
     "./automation": "./src/automation/automation.ts",

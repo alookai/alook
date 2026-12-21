@@ -6,6 +6,7 @@ import { CommunityChannelResourceSchema, type CommunityChannelResource, type Men
 import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { SendAttachment } from "@/lib/community/models/message"
 
+import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
 
@@ -184,12 +185,16 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       const signal = assertCommand ? undefined : assertActive?.signal
       return runScopedSendFifo(queryClient, scope.id, signal, async () => {
         origin.assert(token); (assertCommand ?? assertActive)?.()
-        const result = await origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
-          method: "POST", signal, assertActive: assertCommand ?? assertActive,
-          body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
-            mentionType: args.mentionType,
-            attachments: attachments?.map((attachment) => attachment.id), nonce }),
-        })
+        const result = await measureAnalyticsOperation(
+          "message.send",
+          () => origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
+            method: "POST", signal, assertActive: assertCommand ?? assertActive,
+            body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
+              mentionType: args.mentionType,
+              attachments: attachments?.map((attachment) => attachment.id), nonce }),
+          }),
+          { surface: scope.kind },
+        )
         await origin.registry!.collections.messages.preload()
         origin.assert(token); (assertCommand ?? assertActive)?.()
         const message = postedMessageForIntent(result.message, nonce ?? "", scope.id)
@@ -371,6 +376,7 @@ export function useSubmitInboxDecisionCard() {
         context?.conversationType ?? resolveMessageConversationType(registry, channelId),
         () => origin.assert(original),
       )
+      trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "inbox", target: "decision_card" })
       if (registry) {
         if (context?.messageResponderSnapshot) {
           commitDecisionCardRespondedOptimistically(registry, context.messageResponderSnapshot)

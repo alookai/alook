@@ -1,0 +1,148 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { enrichUserAttribution, recordSignupBaseline } from "../../src/db/queries/product-analytics";
+import { createMigratedDb } from "../helpers/migrated-db";
+// @ts-expect-error -- runtime ESM report script tested directly offline
+import {
+  buildWaeReportQueries,
+  computeRetentionFromDailyActivity,
+  joinD1AttributionRetention,
+  parseCliArgs,
+  queryWaeSql,
+  runWaeReport,
+} from "../../../../scripts/analytics/wae-report.mjs";
+
+describe("wae-report.mjs CLI & SQL builder", () => {
+  it("builds _sample_interval-weighted ClickHouse SQL queries with quantileExactWeighted and zero CASE WHEN", () => {
+    const queries = buildWaeReportQueries({
+      since: "2026-12-01T00:00:00.000Z",
+      until: "2026-12-21T00:00:00.000Z",
+      version: "0.1.109",
+      compare: ["0.1.108", "0.1.109"],
+      dataset: "alook_analytics",
+    });
+
+    for (const sql of Object.values(queries) as string[]) {
+      expect(sql).toContain("FORMAT JSON");
+      expect(sql).not.toMatch(/\bCASE\s+WHEN\b/i);
+      expect(sql).toContain("toDateTime('2026-12-01 00:00:00')");
+      expect(sql).toContain("toDateTime('2026-12-21 00:00:00')");
+    }
+    expect(queries.dauByClientVersion).toContain("INTERVAL '1' DAY, 'Asia/Shanghai'");
+    expect(queries.dauByClientVersion).toContain("blob3 NOT LIKE 'anon_%'");
+    expect(queries.dauByClientVersion).toContain("SUM(_sample_interval)");
+    expect(queries.dauByClientVersion).toContain("MAX(_sample_interval) AS max_sample_interval");
+    expect(queries.dauByClientVersion).toContain("blob6 = '0.1.109'");
+    expect(queries.dailyUserActivity).toContain("ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT 100000");
+    expect(queries.interactions).toContain("SUM(_sample_interval)");
+    expect(queries.operations).toContain("quantileExactWeighted(0.5)(double1, _sample_interval)");
+    expect(queries.operations).toContain("quantileExactWeighted(0.95)(double1, _sample_interval)");
+    expect(queries.operations).toContain("quantileExactWeighted(0.99)(double1, _sample_interval)");
+    expect(queries.operations).toContain("SUM(if(blob9 != 'ok', _sample_interval, 0))");
+    expect(queries.upgradeRecovery).toContain("blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'");
+    expect(queries.featureAdoption).toContain("blob1 = 'feature' AND blob2 = 'feature.use'");
+    expect(queries.versionCompare).toContain("blob6 IN ('0.1.108', '0.1.109')");
+  });
+
+  it("rejects SQL injection, invalid versions/datasets, and >90-day windows", () => {
+    const base = { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" };
+    expect(() => buildWaeReportQueries({ ...base, dataset: "alook; DROP TABLE x" })).toThrow(/dataset/i);
+    expect(() => buildWaeReportQueries({ ...base, version: "0.1.1' OR '1'='1" })).toThrow(/version/i);
+    expect(() => buildWaeReportQueries({ ...base, compare: ["0.1.1", "bad;ver"] })).toThrow(/compare/i);
+    expect(() => buildWaeReportQueries({ since: "2026-09-01T00:00:00.000Z", until: "2026-12-21T00:00:00.000Z" })).toThrow(/90-day/);
+    expect(() => buildWaeReportQueries({ since: "2026-12-10T00:00:00.000Z", until: "2026-12-01T00:00:00.000Z" })).toThrow(/90-day/);
+
+    const parsed = parseCliArgs(["--since", "2026-12-01", "--until", "2026-12-07", "--version", "0.1.109", "--compare", "0.1.108", "0.1.109", "--with-d1", "--sql-only"]);
+    expect(parsed).toMatchObject({
+      since: "2026-12-01T00:00:00.000Z",
+      until: "2026-12-08T00:00:00.000Z",
+      version: "0.1.109",
+      compare: ["0.1.108", "0.1.109"],
+      withD1: true,
+      sqlOnly: true,
+    });
+    expect(() => parseCliArgs(["--days", "91"])).toThrow(/1 and 90/);
+    expect(() => parseCliArgs(["--unknown"])).toThrow(/Unknown flag/);
+  });
+
+  it("computes WAU/MAU and D1/D3/D7/D14/D30 cohort retention and joins D1 user_attribution via SQLite", async () => {
+    const dailyRows = [
+      { day_utc8: "2026-12-01 00:00:00", actor_id: "u1", client_type: "web", app_version: "0.1.109" },
+      { day_utc8: "2026-12-02 00:00:00", actor_id: "u1", client_type: "web", app_version: "0.1.109" },
+      { day_utc8: "2026-12-08 00:00:00", actor_id: "u1", client_type: "web", app_version: "0.1.109" },
+      { day_utc8: "2026-12-01 00:00:00", actor_id: "u2", client_type: "web", app_version: "0.1.109" },
+      { day_utc8: "2026-12-08 00:00:00", actor_id: "u3", client_type: "desktop", app_version: "0.1.109" },
+    ];
+
+    const summary = computeRetentionFromDailyActivity(dailyRows);
+    expect(summary.latestDayUtc8).toBe("2026-12-08");
+    expect(summary.wau).toBe(2);
+    expect(summary.mau).toBe(3);
+    expect(summary.retention).toEqual([
+      { client_type: "web", app_version: "0.1.109", cohort_users: 2, d1_pct: 50, d3_pct: 0, d7_pct: 50, d14_pct: null, d30_pct: null },
+      { client_type: "desktop", app_version: "0.1.109", cohort_users: 1, d1_pct: null, d3_pct: null, d7_pct: null, d14_pct: null, d30_pct: null },
+    ]);
+
+    const joined = joinD1AttributionRetention(dailyRows, [
+      { user_id: "u1", created_at: "2026-12-01T02:00:00.000Z", entry_source: "web_landing", first_landing_page: "/pricing" },
+      { user_id: "u2", created_at: "2026-12-01T03:00:00.000Z", entry_source: "web_landing", first_landing_page: "/pricing" },
+    ]);
+    expect(joined).toEqual([
+      { entry_source: "web_landing", first_landing_page: "/pricing", signups: 2, d1_pct: 50, d3_pct: 0, d7_pct: 50, d14_pct: null, d30_pct: null },
+    ]);
+
+    const dir = mkdtempSync(join(tmpdir(), "alook-wae-report-"));
+    const dbFile = join(dir, "d1.sqlite");
+    const { sqlite, db } = createMigratedDb({ foreignKeys: true });
+    try {
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES (?, ?, ?, 0, ?)").run("u1", "U1", "u1@test.local", "2026-12-01T02:00:00.000Z");
+      sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt) VALUES (?, ?, ?, 0, ?)").run("u_old", "UOld", "uold@test.local", "2026-12-01T02:00:00.000Z");
+      await recordSignupBaseline(db, { userId: "u1", signupMethod: "google", entrySource: "invite", appVersion: "0.1.109", now: "2026-12-01T02:00:00.000Z" });
+      await enrichUserAttribution(db, { userId: "u1", entrySource: "invite", clientType: "web", appVersion: "0.1.109", firstLandingPage: "/c/invite", now: "2026-12-01T02:01:00.000Z" });
+      await recordSignupBaseline(db, { userId: "u_old", signupMethod: "google", entrySource: "invite", appVersion: "0.1.108", now: "2026-12-01T02:00:00.000Z" });
+      await enrichUserAttribution(db, { userId: "u_old", entrySource: "invite", clientType: "web", appVersion: "0.1.108", firstLandingPage: "/c/invite", now: "2026-12-01T02:01:00.000Z" });
+      await sqlite.backup(dbFile);
+
+      const runner = vi.fn(async (sql: string) => (
+        sql.includes("GROUP BY day_utc8, actor_id")
+          ? dailyRows
+          : sql.includes("max_sample_interval")
+            ? [{ day_utc8: "2026-12-08", client_type: "web", app_version: "0.1.109", dau: 2, pings: 4, max_sample_interval: 2 }]
+            : []
+      ));
+      const report = await runWaeReport({
+        dataset: "alook_analytics",
+        since: "2026-12-01T00:00:00.000Z",
+        until: "2026-12-09T00:00:00.000Z",
+        version: "0.1.109",
+        compare: null,
+        withD1: false,
+        sqlitePath: dbFile,
+      }, runner);
+      expect(runner).toHaveBeenCalledTimes(7);
+      expect(report.maxSampleInterval).toBe(2);
+      expect(report.retentionSummary.truncated).toBe(false);
+      expect(report.channelRetention).toEqual([
+        { entry_source: "invite", first_landing_page: "/c/invite", signups: 1, d1_pct: 100, d3_pct: 0, d7_pct: 100, d14_pct: null, d30_pct: null },
+      ]);
+    } finally {
+      sqlite.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("queries Cloudflare WAE SQL endpoint with Bearer token and surfaces HTTP errors", async () => {
+    await expect(queryWaeSql("SELECT 1", { accountId: "", apiToken: "" })).rejects.toThrow(/CLOUDFLARE_ACCOUNT_ID/);
+    const okFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ total: 42 }] }), { status: 200 }));
+    const rows = await queryWaeSql("SELECT 1", { accountId: "acc_1", apiToken: "tok_1", fetchImpl: okFetch as unknown as typeof fetch });
+    expect(rows).toEqual([{ total: 42 }]);
+    expect(okFetch).toHaveBeenCalledWith(
+      "https://api.cloudflare.com/client/v4/accounts/acc_1/analytics_engine/sql",
+      expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer tok_1", "Content-Type": "text/plain" }, signal: expect.any(AbortSignal) }),
+    );
+    const errFetch = vi.fn(async () => new Response("bad sql", { status: 400 }));
+    await expect(queryWaeSql("BAD", { accountId: "acc_1", apiToken: "tok_1", fetchImpl: errFetch as unknown as typeof fetch })).rejects.toThrow(/400/);
+  });
+});

@@ -10,7 +10,7 @@ import { resolveCommunityModulePlan } from "@/lib/community/navigation/community
 import { tid } from "@/lib/community/testids"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityShellLayout } from "./community-shell-layout"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "./shell-frame-geometry"
+import { resolveCommunityUserBarClearancePx } from "./shell-frame-geometry"
 import { ServerRailPending } from "./rail/server-rail"
 import { Shell } from "./shell"
 import { UserBarSkeleton } from "./user-bar/user-bar"
@@ -46,7 +46,9 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
     )
   }
 
-  const pendingUserBarClearance = COMMUNITY_USER_BAR_BASE_HEIGHT
+  const pendingUserBarClearance = breakpoint === "unknown"
+    ? undefined
+    : resolveCommunityUserBarClearancePx(breakpoint)
   return (
     <CommunityShellLayout
       breakpoint={breakpoint}

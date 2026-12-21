@@ -106,7 +106,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     passive: thread.passiveUnread === true,
   })
   const trailingFadeClass = showLeaveButton
-    ? "transition-opacity duration-150 group-hover/thread-row:opacity-0 group-focus-within/thread-row:opacity-0 motion-reduce:transition-none"
+    ? "isolate will-change-[opacity] opacity-100 transition-opacity duration-170 delay-40 ease-continuity group-hover/thread-row:opacity-0 group-hover/thread-row:duration-110 group-hover/thread-row:delay-0 group-focus-within/thread-row:opacity-0 group-focus-within/thread-row:duration-110 group-focus-within/thread-row:delay-0 motion-reduce:transition-none"
     : undefined
   const rowProps = {
     style: { height: FORUM_SIDEBAR_ROW_HEIGHT },
@@ -123,7 +123,6 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       : undefined,
     className: cn(
       "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-      showLeaveButton && !isPinned && "group-hover/thread-row:pr-8 group-focus-within/thread-row:pr-8",
       active
         ? "bg-sidebar-accent text-foreground"
         : muted
@@ -136,19 +135,29 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
   const content = (
     <>
       <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-      <ChannelRowFollowingBots channelId={thread.id} active={active} className={trailingFadeClass} />
-      {isPinned && (
-        <span
-          data-slot="forum-sidebar-pinned-indicator"
-          className={cn("inline-flex size-6 shrink-0 items-center justify-center", trailingFadeClass)}
-        >
-          <Pin
-            data-testid={tid.threadPinnedBadge(thread.id)}
-            aria-label="Pinned"
-            className="size-3 shrink-0 text-primary"
-          />
-        </span>
-      )}
+      <span
+        data-slot="forum-sidebar-thread-trailing"
+        className={cn(
+          "ml-auto inline-flex shrink-0 items-center justify-end gap-1.5",
+          showLeaveButton ? "min-w-6" : "empty:hidden",
+          trailingFadeClass,
+        )}
+      >
+        <ChannelRowFollowingBots channelId={thread.id} active={active} className="ml-0" />
+        {isPinned && (
+          <span
+            data-slot="forum-sidebar-pinned-indicator"
+            className="inline-flex size-6 shrink-0 items-center justify-center"
+          >
+            <Pin
+              data-testid={tid.threadPinnedBadge(thread.id)}
+              aria-label="Pinned"
+              isAnimated={false}
+              className="size-3 shrink-0 text-primary"
+            />
+          </span>
+        )}
+      </span>
       <ChannelUnreadIndicator visible={unread.showDot} dot />
     </>
   )
@@ -178,9 +187,11 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
             data-slot="forum-sidebar-thread-leave"
             data-testid={tid.forumSidebarThreadLeave(thread.id)}
             onClick={handleLeaveClick}
-            className="pointer-events-none size-6 rounded-md text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100 max-sm:after:hidden motion-reduce:transition-none"
+            className="pointer-events-none isolate will-change-[opacity] size-6 rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 delay-0 ease-continuity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:duration-120 focus-visible:delay-0 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 max-sm:after:hidden motion-reduce:transition-none"
           >
-            <X className="size-3.5" />
+            <span className="inline-flex will-change-transform scale-85 transition-transform duration-100 delay-0 ease-continuity group-hover/thread-row:scale-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:scale-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 motion-reduce:scale-100 motion-reduce:transition-none">
+              <X className="size-3.5" />
+            </span>
           </IconButton>
         </span>
       )}

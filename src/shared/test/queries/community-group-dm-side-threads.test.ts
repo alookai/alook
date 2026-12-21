@@ -1,4 +1,6 @@
+import { drizzle } from "drizzle-orm/better-sqlite3";
 import { describe, expect, it } from "vitest";
+import type { Database } from "../../src/db";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
   communityBotChannelFollow,
@@ -15,7 +17,7 @@ import { communityBotBinding, communityMachine } from "../../src/db/community-ma
 import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { markAllDmsRead } from "../../src/db/queries/community/read-state";
-import { listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
+import { listFollowingBotsForParentMessage, listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
 import { AccountAttentionProjectionSchema } from "../../src/community/attention";
 import {
   buildDecisionCardEmbed,
@@ -260,6 +262,105 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
       });
       expect(rows.find((r) => r.channelId === "th_gdm_1")).not.toHaveProperty("statusEmoji");
       expect(rows.find((r) => r.channelId === "th_gdm_1")).not.toHaveProperty("statusText");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("projects parent group_dm follow marks onto side threads in listFollowingBotsForUserDms without scans or duplicates", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
+        { id: "other_owner", name: "OtherOwner", email: "other@example.test", discriminator: "0002", isBot: false },
+        { id: "bot_in", name: "BotIn", email: "botin@example.test", discriminator: "0010", isBot: true, ownerUserId: "viewer" },
+        { id: "bot_out", name: "BotOut", email: "botout@example.test", discriminator: "0011", isBot: true, ownerUserId: "viewer" },
+        { id: "bot_foreign", name: "BotForeign", email: "botf@example.test", discriminator: "0012", isBot: true, ownerUserId: "other_owner" },
+      ]).run();
+      await db.insert(communityMachine).values([
+        { id: "m1", userId: "viewer", displayName: "Dev Mac" },
+        { id: "m2", userId: "other_owner", displayName: "Other Mac" },
+      ]).run();
+      await db.insert(communityBotBinding).values([
+        { userId: "bot_in", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
+        { userId: "bot_out", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
+        { userId: "bot_foreign", machineId: "m2", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "gdm_1", serverId: null, name: "Crew", type: "group_dm", creatorId: "viewer", createdAt: "2026-12-01T00:00:00.000Z" },
+        { id: "gdm_other", serverId: null, name: "Other", type: "group_dm", creatorId: "bot_out", createdAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "op_proj", channelId: "gdm_1", authorId: "viewer", content: "Root proj", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
+        { id: "op_both", channelId: "gdm_1", authorId: "viewer", content: "Root both", seq: 2, createdAt: "2026-12-01T00:01:30.000Z" },
+        { id: "op_arch", channelId: "gdm_1", authorId: "viewer", content: "Root arch", seq: 3, createdAt: "2026-12-01T00:01:40.000Z" },
+        { id: "op_other", channelId: "gdm_other", authorId: "bot_out", content: "Other root", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "th_proj", serverId: null, name: "Projected thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_proj", creatorId: "viewer", createdAt: "2026-12-01T00:02:00.000Z" },
+        { id: "th_both", serverId: null, name: "Both thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_both", creatorId: "viewer", createdAt: "2026-12-01T00:02:00.000Z" },
+        { id: "th_arch", serverId: null, name: "Archived thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_arch", creatorId: "viewer", archived: 1, createdAt: "2026-12-01T00:02:00.000Z" },
+        { id: "th_other", serverId: null, name: "No viewer access", type: "thread", parentChannelId: "gdm_other", parentMessageId: "op_other", creatorId: "bot_out", createdAt: "2026-12-01T00:02:00.000Z" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "m_v", channelId: "gdm_1", userId: "viewer", relation: "access", source: "explicit" },
+        { id: "m_b", channelId: "gdm_1", userId: "bot_in", relation: "access", source: "explicit" },
+        { id: "m_f", channelId: "gdm_1", userId: "bot_foreign", relation: "access", source: "explicit" },
+        { id: "m_o", channelId: "gdm_other", userId: "bot_out", relation: "access", source: "explicit" },
+      ]).run();
+      await db.insert(communityBotChannelFollow).values([
+        { botId: "bot_in", channelId: "gdm_1", serverId: null, updatedAt: "2026-12-01T00:03:00.000Z" },
+        { botId: "bot_in", channelId: "th_both", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
+      ]).run();
+      sqlite.exec(`
+        INSERT INTO community_message_mark (id, user_id, channel_id, message_id, following, updated_at, created_at) VALUES
+          ('mk_1', 'bot_in', 'gdm_1', 'op_proj', 1, '2026-12-01T00:05:00.000Z', '2026-12-01T00:05:00.000Z'),
+          ('mk_2', 'bot_in', 'gdm_1', 'op_both', 1, '2026-12-01T00:06:00.000Z', '2026-12-01T00:06:00.000Z'),
+          ('mk_3', 'bot_in', 'gdm_1', 'op_arch', 1, '2026-12-01T00:05:00.000Z', '2026-12-01T00:05:00.000Z'),
+          ('mk_4', 'bot_out', 'gdm_1', 'op_proj', 1, '2026-12-01T00:05:00.000Z', '2026-12-01T00:05:00.000Z'),
+          ('mk_5', 'bot_foreign', 'gdm_1', 'op_proj', 1, '2026-12-01T00:05:00.000Z', '2026-12-01T00:05:00.000Z'),
+          ('mk_6', 'bot_out', 'gdm_other', 'op_other', 1, '2026-12-01T00:05:00.000Z', '2026-12-01T00:05:00.000Z');
+      `);
+
+      const capturedSql: Array<{ query: string; params: unknown[] }> = [];
+      const loggedDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            capturedSql.push({ query, params });
+          },
+        },
+      }) as unknown as Database;
+
+      const rows = await listFollowingBotsForUserDms(loggedDb, "viewer");
+      expect(rows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
+        "gdm_1:bot_in",
+        "th_both:bot_in",
+        "th_proj:bot_in",
+      ]);
+      expect(rows.find((r) => r.channelId === "th_proj")?.followUpdatedAt).toBe("2026-12-01T00:05:00.000Z");
+      expect(rows.find((r) => r.channelId === "th_both")?.followUpdatedAt).toBe("2026-12-01T00:06:00.000Z");
+
+      for (const stmt of capturedSql) {
+        const plan = sqlite
+          .prepare(`EXPLAIN QUERY PLAN ${stmt.query}`)
+          .all(...(stmt.params as never[])) as Array<{ detail: string }>;
+        expect(plan.some((p) => p.detail.includes("SCAN") && !p.detail.includes("json_each"))).toBe(false);
+      }
+
+      // Non-member group_dm (gdm_other): bot_out can read th_other, but owner viewer cannot -> zero leakage.
+      expect(
+        await listFollowingBotsForParentMessage(db, {
+          messageId: "op_other",
+          threadChannelId: "th_other",
+        }),
+      ).toEqual([]);
+      // Member group_dm (gdm_1): both bot_in and owner viewer can read th_proj -> returned.
+      expect(
+        (await listFollowingBotsForParentMessage(db, {
+          messageId: "op_proj",
+          threadChannelId: "th_proj",
+        })).map((b) => `${b.id}:${b.ownerUserId}`),
+      ).toEqual(["bot_in:viewer"]);
     } finally {
       sqlite.close();
     }

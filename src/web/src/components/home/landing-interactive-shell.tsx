@@ -10,7 +10,7 @@ import { MessageOverlayHostProvider } from "@/components/community/messages/mess
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
-import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
@@ -373,11 +373,15 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     ? resolveServerThemeScope({ serverId, serverThemeRaw: activeServerThemeRaw, shellPackId: effectiveShellScope.packId, shellMode: effectiveShellScope.mode })
     : null
 
+  const userBarClearancePx = breakpoint === "unknown"
+    ? undefined
+    : resolveCommunityUserBarClearancePx(breakpoint)
+
   return <CommunityShellLayout breakpoint={breakpoint} surface={surface} testId="landing-interactive-shell" label="Alook workspace"
-    shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={COMMUNITY_USER_BAR_BASE_HEIGHT}
+    shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={userBarClearancePx}
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
       view={isWorkbench ? "threads" : homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
-      workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={COMMUNITY_USER_BAR_BASE_HEIGHT}
+      workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={userBarClearancePx}
       footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} onOpenThread={openWorkThread} />}
       onHome={() => { showHome("friends"); setSurface("list") }} onThreads={openWorkbench} onServerNavigate={pickServer} />}
     sidebar={sidebar}

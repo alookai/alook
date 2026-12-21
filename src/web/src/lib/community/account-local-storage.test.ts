@@ -14,6 +14,7 @@ import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./n
 import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 import { gentleReminderDismissStorageKey } from "./rail/gentle-reminders"
 import { inboxTriageMutedKey } from "@/components/community/shell/inbox/inbox-unread-triage"
+import { dmMentionGroupMutedKey } from "@/components/community/channels/dm/dm-mention-group"
 import { daemonUpdateCollapseStorageKey } from "@/components/community/shell/user-bar/use-shell-daemon-update-controller"
 import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 
@@ -73,6 +74,7 @@ describe("account-local-storage", () => {
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
     backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set(dmMentionGroupMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_1"]))
     backing.set(forumTagSelectionKey("ch_forum_1"), "bugs")
     backing.set("alook:daemon-update-check:user-a", "0.1.99")
@@ -81,6 +83,7 @@ describe("account-local-storage", () => {
     backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_1: true }))
     backing.set("alook:native-system-notification:conversation-dismissals", JSON.stringify([{ viewerUserId: "user-a" }]))
     backing.set("alook:first-touch-v1", JSON.stringify({ firstLandingPage: "/pricing" }))
+    backing.set("alook:wae-dau:user-a:web", "2026-12-21")
     backing.set("alook:first-human-message-pending", JSON.stringify({ accountId: "user-a", armedAt: 1 }))
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
@@ -110,6 +113,7 @@ describe("account-local-storage", () => {
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has(dmMentionGroupMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_1"))).toBe(false)
     expect(backing.has("alook:daemon-update-check:user-a")).toBe(false)
@@ -118,6 +122,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook-server-theme-opt-outs")).toBe(false)
     expect(backing.has("alook:native-system-notification:conversation-dismissals")).toBe(false)
     expect(backing.has("alook:first-touch-v1")).toBe(false)
+    expect(backing.has("alook:wae-dau:user-a:web")).toBe(false)
     expect(backing.has("alook:first-human-message-pending")).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
@@ -133,6 +138,7 @@ describe("account-local-storage", () => {
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
     backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set(dmMentionGroupMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_2"]))
     backing.set(forumTagSelectionKey("ch_forum_secret"), "private-tag")
     backing.set("alook:daemon-update-check:user-a", "0.1.99")
@@ -141,6 +147,7 @@ describe("account-local-storage", () => {
     backing.set("alook-server-theme-opt-outs", JSON.stringify({ srv_secret: true }))
     backing.set("alook:native-system-notification:conversation-dismissals", JSON.stringify([{ viewerUserId: "user-a" }]))
     backing.set("alook:first-touch-v1", JSON.stringify({ firstLandingPage: "/pricing" }))
+    backing.set("alook:wae-dau:user-a:web", "2026-12-21")
     backing.set("alook:first-human-message-pending", JSON.stringify({ accountId: "user-a", armedAt: 1 }))
 
     bindAccountLocalStorageOwner("user-a")
@@ -156,6 +163,7 @@ describe("account-local-storage", () => {
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
     expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has(dmMentionGroupMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_secret"))).toBe(false)
     expect(backing.has("alook:daemon-update-check:user-a")).toBe(false)
@@ -164,6 +172,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook-server-theme-opt-outs")).toBe(false)
     expect(backing.has("alook:native-system-notification:conversation-dismissals")).toBe(false)
     expect(backing.has("alook:first-touch-v1")).toBe(false)
+    expect(backing.has("alook:wae-dau:user-a:web")).toBe(false)
     expect(backing.has("alook:first-human-message-pending")).toBe(false)
     expect(backing.get(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
   })

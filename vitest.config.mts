@@ -18,6 +18,7 @@ export default defineConfig({
       "src/daemon",
       "src/daemon/vitest.packed.config.mts",
       "src/daemon/agent-driver",
+      "src/daemon/computer-driver",
       "src/email-worker",
       "src/ws-do",
       "src/page-host",

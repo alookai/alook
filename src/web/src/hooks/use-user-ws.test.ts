@@ -226,8 +226,8 @@ function setupTokenFetch() {
   mockFetch.mockResolvedValue(tokenResponse())
 }
 
-function authFrame(token = "tok-123", communityContract = BUSINESS_SCHEMA_VERSION) {
-  return JSON.stringify({ type: "auth", token, communityContract })
+function authFrame(token = "tok-123", communityContract = BUSINESS_SCHEMA_VERSION, clientKind = "web") {
+  return JSON.stringify({ type: "auth", token, communityContract, clientKind })
 }
 
 function sdkSession(userId = "user-1", id = "sdk-session-1", token = "current-sdk-token"): TestSdkSession {
@@ -749,7 +749,12 @@ describe("useUserWs", () => {
     await mountHook(callback, { communityContract: BUSINESS_SCHEMA_VERSION, onAuthenticated })
     const ws = MockWebSocket.instances[0]!
     ws.simulateOpen()
-    expect(JSON.parse(ws.sent[0]!)).toEqual({ type: "auth", token: "tok-123", communityContract: BUSINESS_SCHEMA_VERSION })
+    expect(JSON.parse(ws.sent[0]!)).toEqual({
+      type: "auth",
+      token: "tok-123",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      clientKind: "web",
+    })
     return { ws, callback, received, onAuthenticated }
   }
 
@@ -2761,6 +2766,58 @@ describe("useUserWs", () => {
       expect(ws.closed).toBe(true)
     } finally {
       upgrade.mockRestore()
+    }
+  })
+
+  it("sends clientKind: desktop and reports client.activity lifecycle only on Tauri desktop", async () => {
+    const prevTauri = (mockWindow as Record<string, unknown>).__TAURI__
+    const prevRuntime = (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__
+    const activityFrames = (socket: MockWebSocket) => socket.sent.flatMap((raw) => {
+      try {
+        const parsed = JSON.parse(raw) as { type?: string; active?: boolean }
+        return parsed.type === "client.activity" ? [parsed.active] : []
+      } catch {
+        return []
+      }
+    })
+    try {
+      ;(mockWindow as Record<string, unknown>).__TAURI__ = {}
+      ;(mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = { formFactor: "desktop" }
+      const { ws } = await mountAuthenticated()
+      expect(ws.sent).toEqual([
+        authFrame("tok-123", BUSINESS_SCHEMA_VERSION, "desktop"),
+        JSON.stringify({ type: "client.activity", active: true }),
+      ])
+
+      setVisibility("hidden")
+      expect(activityFrames(ws)).toEqual([true, false])
+
+      setVisibility("visible")
+      expect(activityFrames(ws)).toEqual([true, false, true])
+      const [{ nonce }] = connectionPings(ws)
+      ws.pong(nonce)
+
+      for (let i = 0; i < 6; i += 1) {
+        await vi.advanceTimersByTimeAsync(20_000)
+        ws.simulateRawMessage("pong")
+      }
+      expect(activityFrames(ws)).toEqual([true, false, true, false])
+
+      // Reconnecting while still unattended idle must not re-arm active: true.
+      ws.simulateClose(1006, "drop")
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flushPromises()
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.authenticate()
+      expect(activityFrames(ws2)).toEqual([])
+
+      mockWindow.dispatch("pointerdown")
+      expect(activityFrames(ws2)).toEqual([true])
+    } finally {
+      if (prevTauri === undefined) delete (mockWindow as Record<string, unknown>).__TAURI__
+      else (mockWindow as Record<string, unknown>).__TAURI__ = prevTauri
+      if (prevRuntime === undefined) delete (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__
+      else (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = prevRuntime
     }
   })
 })

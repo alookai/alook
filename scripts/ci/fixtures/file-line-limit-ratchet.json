@@ -4,15 +4,15 @@
   "maxLines": 1000,
   "maxLinesByFile": {
     "src/shared/src/community/cli-contract.ts": 1681,
-    "src/shared/src/db/queries/community/bot.ts": 1293,
-    "src/shared/src/db/queries/community/channel.ts": 2550,
+    "src/shared/src/db/queries/community/bot.ts": 1274,
+    "src/shared/src/db/queries/community/channel.ts": 2545,
     "src/shared/src/db/queries/community/friendship.ts": 1165,
     "src/web/eslint.config.mjs": 1477,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1511,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1522,
     "src/web/src/components/home/landing-shell-motion.tsx": 1613,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1546,
-    "src/web/src/hooks/use-user-ws.ts": 1130,
+    "src/web/src/hooks/use-user-ws.ts": 1125,
     "src/web/src/lib/community/media/share-image-session.ts": 1392,
     "src/web/src/lib/community/messages/message-selection-quote.ts": 1088
   }

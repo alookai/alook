@@ -1,0 +1,524 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ComputerError } from "../contract.js";
+import {
+  buildLinuxHelperSpawnSpec,
+  createLinuxComputerProvider,
+  createLinuxComputerProviderWithHooks,
+  isLinuxWaylandSession,
+  linuxCapabilities,
+  resolveLinuxHelperScriptPath,
+  resolveLinuxPythonCommand,
+} from "./linux.js";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeMockHelper(script: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "linux-provider-test-"));
+  tempDirs.push(dir);
+  const path = join(dir, "mock-linux-helper.mjs");
+  writeFileSync(path, script, "utf8");
+  return path;
+}
+
+describe("Linux native provider", () => {
+  it("declares honest X11 vs Wayland capabilities and compiles assets/linux/runtime.py cleanly", () => {
+    const x11Caps = linuxCapabilities({ DISPLAY: ":0" });
+    expect(isLinuxWaylandSession({ DISPLAY: ":0" })).toBe(false);
+    expect(x11Caps.platform).toBe("linux");
+    expect(x11Caps.background).toEqual({ semanticActions: true, pointer: false, keyboard: false });
+    expect(x11Caps.actions.pressKey).toBe(true);
+    expect(x11Caps.actions.hotkey).toBe(true);
+    expect(x11Caps.actions.scroll).toBe(true);
+
+    const waylandCaps = linuxCapabilities({ WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" });
+    expect(isLinuxWaylandSession({ WAYLAND_DISPLAY: "wayland-0" })).toBe(true);
+    expect(waylandCaps.actions.click).toBe(true);
+    expect(waylandCaps.actions.setValue).toBe(true);
+    expect(waylandCaps.actions.typeTextElement).toBe(true);
+    expect(waylandCaps.actions.typeText).toBe(false);
+    expect(waylandCaps.actions.pressKey).toBe(false);
+    expect(waylandCaps.actions.hotkey).toBe(false);
+    expect(waylandCaps.actions.scroll).toBe(false);
+    expect(waylandCaps.actions.secondaryAction).toBe(false);
+
+    const scriptPath = resolveLinuxHelperScriptPath();
+    expect(scriptPath.replaceAll("\\", "/")).toMatch(/assets\/linux\/runtime\.py$/);
+    const source = readFileSync(scriptPath, "utf8");
+    expect(source).toContain("PASSWORD_TEXT");
+    expect(source).toContain("[REDACTED]");
+    expect(source).toContain("hyprpolkitagent");
+    expect(source).toContain("BLOCKED_APPS");
+    expect(source).toContain("WAYLAND_DISPLAY");
+    expect(source).toContain("xdotool");
+    expect(source).toContain("Atspi.init()");
+    expect(source).toContain("Atspi.set_timeout(1500, 3000)");
+    expect(source).toContain("WALK_DEADLINE_SECONDS = 8.0");
+    expect(source).toContain("time.monotonic()");
+    expect(source).toContain("MAX_CACHED_WINDOWS = 32");
+    expect(source).toContain("collections.OrderedDict()");
+    expect(source).toContain("time.sleep(0.025)");
+    expect(source).toContain('"--onlyvisible"');
+    expect(source).toContain('"--", key');
+    expect(source).toContain('"--", str(cx), str(cy)');
+    expect(source).toContain("assert_no_security_foreground");
+    expect(source).toContain("_private_screenshot_dir");
+    expect(source).toContain("computer-driver-shots-");
+    expect(source).toContain("0o600");
+    expect(source).not.toContain("alook-computer-");
+
+    if (process.platform !== "win32") {
+      const compileDir = mkdtempSync(join(tmpdir(), "linux-pycompile-"));
+      tempDirs.push(compileDir);
+      execFileSync(
+        "python3",
+        ["-B", "-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)", scriptPath, join(compileDir, "runtime.pyc")],
+        { stdio: "pipe" },
+      );
+
+      // Verify KeySym translation, flag-injection rejection, GError resilience, element-targeted synthetic click/scroll, and 32-window LRU directly in Python.
+      const out = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, sys, types",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "cases = ['enter', 'esc', 'ctrl+shift+tab', 'cmdorctrl+a', 'up', 'f12', 'meta+space', 'backspace', 'pageup', 'ctrl+-', 'ctrl++', '+']",
+            "mapped = {k: mod.to_xdotool_key(k) for k in cases}",
+            "rejected = {k: mod.to_xdotool_key(k) for k in ['--delay', '-x', 'ctrl+--delay', '+ctrl+q', 'ctrl++q', '++', 'unknownkey']}",
+            "for i in range(40): mod.cache_window_nodes(f'w:{i}', [i])",
+            // Fake AT-SPI2 desktop with 1 broken app (throws RuntimeError) + 1 healthy app with 1 button at (200, 300 40x20)
+            "class FakeState:",
+            "  def __init__(self, states): self.states = set(states)",
+            "  def contains(self, s): return s in self.states",
+            "class FakeComp:",
+            "  def __init__(self, x, y, w, h): self.x, self.y, self.w, self.h = x, y, w, h",
+            "  def get_extents(self, _): return types.SimpleNamespace(x=self.x, y=self.y, width=self.w, height=self.h)",
+            "class FakeNode:",
+            "  def __init__(self, name, pid=0, states=(), bounds=None, children=(), role='push_button', boom=False):",
+            "    self._name, self._pid, self._states, self._bounds, self._children, self._role, self._boom = name, pid, states, bounds, children, role, boom",
+            "  def get_name(self):",
+            "    if self._boom: raise RuntimeError('GLib.GError: hung app')",
+            "    return self._name",
+            "  def get_process_id(self): return self._pid",
+            "  def get_state_set(self): return FakeState(self._states)",
+            "  def get_component_iface(self): return FakeComp(*self._bounds) if self._bounds else None",
+            "  def get_child_count(self): return len(self._children)",
+            "  def get_child_at_index(self, i): return self._children[i]",
+            "  def get_role(self): return self._role",
+            "  def get_role_name(self): return self._role",
+            "  def get_text_iface(self): return None",
+            "mod.Atspi = types.SimpleNamespace(StateType=types.SimpleNamespace(ACTIVE=1, ENABLED=2, ICONIFIED=3), CoordType=types.SimpleNamespace(SCREEN=0), Role=types.SimpleNamespace(PASSWORD_TEXT=99), get_desktop=lambda _: desktop)",
+            "btn = FakeNode('TargetBtn', states=(2,), bounds=(200, 300, 40, 20))",
+            "win = FakeNode('MainWin', pid=777, states=(1, 2), bounds=(0, 0, 1000, 800), children=(btn,))",
+            "hung = FakeNode('Hung', pid=666, boom=True)",
+            "good = FakeNode('HealthyApp', pid=777, children=(win,))",
+            "desktop = FakeNode('desktop', children=(hung, good))",
+            "apps_res = mod.dispatch({'op': 'listApps'})",
+            "seen_synth = []",
+            "mod.run_x11_synthetic = lambda d, kind, params, pid, wm: (seen_synth.append((kind, params.get('x'), params.get('y'))) or ({'effect': 'unverifiable', 'delivery': 'foreground', 'route': 'synthetic_events', 'evidence': 'mock'}, None))",
+            "mod.dispatch({'op': 'getAppState', 'params': {'app': 'HealthyApp', 'noScreenshot': True}})",
+            "mod.dispatch({'op': 'action', 'kind': 'click', 'params': {'app': 'HealthyApp', 'elementIndex': 1, 'button': 'right', 'noScreenshot': True}})",
+            "mod.dispatch({'op': 'action', 'kind': 'scroll', 'params': {'app': 'HealthyApp', 'elementIndex': 1, 'direction': 'down', 'noScreenshot': True}})",
+            "print(json.dumps({'mapped': mapped, 'rejected': rejected, 'cacheLen': len(mod.CACHED_NODES), 'apps': apps_res['result'], 'synth': seen_synth}))",
+          ].join("\n"),
+          scriptPath,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const parsed = JSON.parse(out.trim()) as {
+        mapped: Record<string, string | null>;
+        rejected: Record<string, string | null>;
+        cacheLen: number;
+        apps: Array<{ name: string; pid: number }>;
+        synth: Array<[string, number, number]>;
+      };
+      expect(parsed.mapped).toEqual({
+        enter: "Return",
+        esc: "Escape",
+        "ctrl+shift+tab": "ctrl+shift+Tab",
+        "cmdorctrl+a": "ctrl+a",
+        up: "Up",
+        f12: "F12",
+        "meta+space": "super+space",
+        backspace: "BackSpace",
+        pageup: "Page_Up",
+        "ctrl+-": "ctrl+minus",
+        "ctrl++": "ctrl+plus",
+        "+": "plus",
+      });
+      expect(Object.values(parsed.rejected).every((v) => v === null)).toBe(true);
+      expect(parsed.cacheLen).toBe(32);
+      expect(parsed.apps).toEqual([{ id: "healthyapp:777", name: "HealthyApp", pid: 777, active: true }]);
+      // Element right-click and scroll target element bounds center (200+40/2=220, 300+20/2=310), NOT window center (500, 400)!
+      expect(parsed.synth).toEqual([
+        ["click", 220, 310],
+        ["scroll", 220, 310],
+      ]);
+
+      // Verify P1-2 (title escaping, -- separator, fail-closed focus, post-activation security recheck),
+      // P1-3 (password/element typeText focus via grab_focus / click fallback / fail-closed), and el_bounds=None rejection.
+      const synthOut = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, os, re, sys, types",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "os.environ['DISPLAY'] = ':0'",
+            "os.environ.pop('WAYLAND_DISPLAY', None)",
+            "mod.shutil.which = lambda name: '/usr/bin/xdotool' if name == 'xdotool' else None",
+            "class FakeState:",
+            "  def __init__(self, states): self.states = set(states)",
+            "  def contains(self, s): return s in self.states",
+            "class FakeComp:",
+            "  def __init__(self, bounds=None, grab_ok=True, log=None): self._bounds, self._grab_ok, self._log = bounds, grab_ok, log",
+            "  def get_extents(self, _): return types.SimpleNamespace(x=self._bounds[0], y=self._bounds[1], width=self._bounds[2], height=self._bounds[3]) if self._bounds else None",
+            "  def grab_focus(self):",
+            "    if self._log is not None: self._log.append('grab_focus')",
+            "    return self._grab_ok",
+            "class FakeNode:",
+            "  def __init__(self, name, pid=0, states=(), bounds=None, children=(), role='push_button', grab_ok=True, log=None):",
+            "    self._name, self._pid, self._states, self._bounds, self._children, self._role, self._grab_ok, self._log = name, pid, states, bounds, children, role, grab_ok, log",
+            "  def get_name(self): return self._name",
+            "  def get_process_id(self): return self._pid",
+            "  def get_state_set(self): return FakeState(self._states)",
+            "  def get_component_iface(self): return FakeComp(self._bounds, self._grab_ok, self._log) if (self._bounds or self._log is not None) else None",
+            "  def get_child_count(self): return len(self._children)",
+            "  def get_child_at_index(self, i): return self._children[i]",
+            "  def get_role(self): return self._role",
+            "  def get_role_name(self): return str(self._role)",
+            "  def get_text_iface(self): return None",
+            "  def get_editable_text_iface(self): return None",
+            "  def get_action_iface(self): return None",
+            "mod.Atspi = types.SimpleNamespace(StateType=types.SimpleNamespace(ACTIVE=1, ENABLED=2, ICONIFIED=3), CoordType=types.SimpleNamespace(SCREEN=0), Role=types.SimpleNamespace(PASSWORD_TEXT=99), get_desktop=lambda _: desktop)",
+            "evil_title = '- evil --all [C++]'",
+            "pwd_grab_log = []",
+            "pwd_grab = FakeNode('PwdGrab', states=(2,), bounds=(100, 120, 80, 20), role=99, grab_ok=True, log=pwd_grab_log)",
+            "pwd_click = FakeNode('PwdClick', states=(2,), bounds=(300, 400, 40, 20), role=99, grab_ok=False, log=[])",
+            "pwd_nobounds = FakeNode('PwdNone', states=(2,), bounds=None, role=99, grab_ok=False, log=[])",
+            "no_bounds_btn = FakeNode('OffscreenBtn', states=(2,), bounds=None, role='push_button')",
+            "win = FakeNode(evil_title, pid=777, states=(2,), bounds=(0, 0, 1000, 800), children=(pwd_grab, pwd_click, pwd_nobounds, no_bounds_btn))",
+            "app = FakeNode('HealthyApp', pid=777, children=(win,))",
+            "polkit_active = [False]",
+            "polkit_win = FakeNode('Auth', pid=999, states=())",
+            "polkit_app = FakeNode('polkit-gnome-authentication-agent', pid=999, children=(polkit_win,))",
+            "desktop = FakeNode('desktop', children=(app, polkit_app))",
+            "calls = []",
+            "mode = {'search_rc': 0, 'search_out': '12345\\n', 'act_rc': 0, 'spawn_polkit': False}",
+            "def fake_run(cmd, **kwargs):",
+            "  calls.append(cmd)",
+            "  if len(cmd) > 1 and cmd[1] == 'getmouselocation': return types.SimpleNamespace(returncode=0, stdout='X=10\\nY=20\\n', stderr='')",
+            "  if len(cmd) > 1 and cmd[1] == 'search': return types.SimpleNamespace(returncode=mode['search_rc'], stdout=mode['search_out'], stderr='')",
+            "  if len(cmd) > 1 and cmd[1] == 'windowactivate':",
+            "    if mode['spawn_polkit']: polkit_win._states = (1,)",
+            "    return types.SimpleNamespace(returncode=mode['act_rc'], stdout='', stderr='failed' if mode['act_rc'] else '')",
+            "  return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
+            "mod.subprocess.run = fake_run",
+            "mod.time.sleep = lambda _: None",
+            "mod.dispatch({'op': 'getAppState', 'params': {'app': 'HealthyApp', 'noScreenshot': True}})",
+            // 1) Empty wids -> fail closed window_not_focused, no key/click sent
+            "calls.clear(); mode.update({'search_rc': 0, 'search_out': '', 'act_rc': 0, 'spawn_polkit': False}); polkit_win._states = ()",
+            "res_empty = mod.dispatch({'op': 'action', 'kind': 'pressKey', 'params': {'app': 'HealthyApp', 'key': 'enter', 'restoreWindow': True, 'noScreenshot': True}})",
+            "search_cmd = next(c for c in calls if len(c) > 1 and c[1] == 'search')",
+            "sent_on_empty = any(len(c) > 1 and c[1] in ('key', 'type', 'mousemove') for c in calls)",
+            // 2) Failed windowactivate -> fail closed window_not_focused
+            "calls.clear(); mode.update({'search_rc': 0, 'search_out': '12345\\n', 'act_rc': 1, 'spawn_polkit': False})",
+            "res_act_fail = mod.dispatch({'op': 'action', 'kind': 'pressKey', 'params': {'app': 'HealthyApp', 'key': 'enter', 'restoreWindow': True, 'noScreenshot': True}})",
+            "sent_on_act_fail = any(len(c) > 1 and c[1] in ('key', 'type', 'mousemove') for c in calls)",
+            // 3) Security prompt steals focus during windowactivate -> security_prompt_blocked
+            "calls.clear(); mode.update({'search_rc': 0, 'search_out': '12345\\n', 'act_rc': 0, 'spawn_polkit': True})",
+            "res_sec = mod.dispatch({'op': 'action', 'kind': 'pressKey', 'params': {'app': 'HealthyApp', 'key': 'enter', 'restoreWindow': True, 'noScreenshot': True}})",
+            "sent_on_sec = any(len(c) > 1 and c[1] in ('key', 'type', 'mousemove') for c in calls)",
+            // 4) Password typeText with grab_focus()=True -> calls grab_focus BEFORE xdotool type
+            "calls.clear(); pwd_grab_log.clear(); polkit_win._states = (); win._states = (1, 2); mode.update({'spawn_polkit': False})",
+            "res_pwd_grab = mod.dispatch({'op': 'action', 'kind': 'typeText', 'params': {'app': 'HealthyApp', 'elementIndex': 1, 'text': 's3cr3t', 'noScreenshot': True}})",
+            "grab_type_cmds = [c[1] for c in calls if len(c) > 1]",
+            // 5) Password typeText with grab_focus()=False + bounds -> clicks (320, 410) BEFORE xdotool type and restores cursor
+            "calls.clear()",
+            "res_pwd_click = mod.dispatch({'op': 'action', 'kind': 'typeText', 'params': {'app': 'HealthyApp', 'elementIndex': 2, 'text': 's3cr3t', 'noScreenshot': True}})",
+            "click_type_cmds = calls[:]",
+            // 6) Password typeText with grab_focus()=False + no bounds -> fail closed element_not_clickable
+            "calls.clear()",
+            "res_pwd_nobounds = mod.dispatch({'op': 'action', 'kind': 'typeText', 'params': {'app': 'HealthyApp', 'elementIndex': 3, 'text': 's3cr3t', 'noScreenshot': True}})",
+            "sent_on_nobounds_pwd = any(len(c) > 1 and c[1] == 'type' for c in calls)",
+            // 7) Offscreen button right-click & scroll with el_bounds=None -> element_not_clickable (not window center!)
+            "res_nobounds_click = mod.dispatch({'op': 'action', 'kind': 'click', 'params': {'app': 'HealthyApp', 'elementIndex': 4, 'button': 'right', 'noScreenshot': True}})",
+            "res_nobounds_scroll = mod.dispatch({'op': 'action', 'kind': 'scroll', 'params': {'app': 'HealthyApp', 'elementIndex': 4, 'direction': 'down', 'noScreenshot': True}})",
+            "print(json.dumps({'searchCmd': search_cmd, 'expectedEscaped': re.escape(evil_title), 'resEmpty': res_empty['code'], 'sentOnEmpty': sent_on_empty, 'resActFail': res_act_fail['code'], 'sentOnActFail': sent_on_act_fail, 'resSec': res_sec['code'], 'sentOnSec': sent_on_sec, 'pwdGrabOk': res_pwd_grab['ok'], 'pwdGrabLog': pwd_grab_log, 'grabTypeCmds': grab_type_cmds, 'pwdClickOk': res_pwd_click['ok'], 'clickTypeCmds': click_type_cmds, 'resPwdNoBounds': res_pwd_nobounds['code'], 'sentOnNoBoundsPwd': sent_on_nobounds_pwd, 'resNoBoundsClick': res_nobounds_click['code'], 'resNoBoundsScroll': res_nobounds_scroll['code']}))",
+          ].join("\n"),
+          scriptPath,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const sp = JSON.parse(synthOut.trim()) as {
+        searchCmd: string[];
+        expectedEscaped: string;
+        resEmpty: string;
+        sentOnEmpty: boolean;
+        resActFail: string;
+        sentOnActFail: boolean;
+        resSec: string;
+        sentOnSec: boolean;
+        pwdGrabOk: boolean;
+        pwdGrabLog: string[];
+        grabTypeCmds: string[];
+        pwdClickOk: boolean;
+        clickTypeCmds: string[][];
+        resPwdNoBounds: string;
+        sentOnNoBoundsPwd: boolean;
+        resNoBoundsClick: string;
+        resNoBoundsScroll: string;
+      };
+      expect(sp.searchCmd).toEqual([
+        "/usr/bin/xdotool",
+        "search",
+        "--onlyvisible",
+        "--pid",
+        "777",
+        "--name",
+        "--",
+        sp.expectedEscaped,
+      ]);
+      expect(sp.resEmpty).toBe("window_not_focused");
+      expect(sp.sentOnEmpty).toBe(false);
+      expect(sp.resActFail).toBe("window_not_focused");
+      expect(sp.sentOnActFail).toBe(false);
+      expect(sp.resSec).toBe("security_prompt_blocked");
+      expect(sp.sentOnSec).toBe(false);
+      expect(sp.pwdGrabOk).toBe(true);
+      expect(sp.pwdGrabLog).toEqual(["grab_focus"]);
+      expect(sp.grabTypeCmds).toContain("type");
+      expect(sp.pwdClickOk).toBe(true);
+      const clickIdx = sp.clickTypeCmds.findIndex((c) => c[1] === "mousemove" && c.includes("320") && c.includes("410") && c.includes("click"));
+      const typeIdx = sp.clickTypeCmds.findIndex((c) => c[1] === "type");
+      const restoreIdx = sp.clickTypeCmds.findIndex((c) => c[1] === "mousemove" && c.includes("10") && c.includes("20"));
+      expect(clickIdx).toBeGreaterThanOrEqual(0);
+      expect(typeIdx).toBeGreaterThan(clickIdx);
+      expect(restoreIdx).toBeGreaterThan(typeIdx);
+      expect(sp.resPwdNoBounds).toBe("element_not_clickable");
+      expect(sp.sentOnNoBoundsPwd).toBe(false);
+      expect(sp.resNoBoundsClick).toBe("element_not_clickable");
+      expect(sp.resNoBoundsScroll).toBe("element_not_clickable");
+
+      // Verify UID-private screenshot directory (0o700), symlink rejection, standalone filename prefix, and 0o600 file perms.
+      const shotSandbox = mkdtempSync(join(tmpdir(), "linux-shot-priv-"));
+      tempDirs.push(shotSandbox);
+      const shotOut = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, os, stat, sys, types",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "base = sys.argv[2]",
+            "mod.tempfile.gettempdir = lambda: base",
+            "d = mod._private_screenshot_dir()",
+            "dir_mode = stat.S_IMODE(os.lstat(d).st_mode)",
+            "os.environ['DISPLAY'] = ':0'",
+            "os.environ.pop('WAYLAND_DISPLAY', None)",
+            "mod.shutil.which = lambda name: '/usr/bin/scrot' if name == 'scrot' else None",
+            "def fake_shot_run(cmd, **kw):",
+            "  out = cmd[-1]",
+            "  with open(out, 'wb') as f: f.write(b'PNG')",
+            "  os.chmod(out, 0o644)",
+            "  return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
+            "mod.subprocess.run = fake_shot_run",
+            "shot = mod.capture_screenshot({'x': 0, 'y': 0, 'width': 10, 'height': 10}, 'png')",
+            "file_mode = stat.S_IMODE(os.lstat(shot['path']).st_mode)",
+            "os.unlink(shot['path'])",
+            "os.rmdir(d)",
+            "decoy = os.path.join(base, 'decoy')",
+            "os.makedirs(decoy)",
+            "os.symlink(decoy, d)",
+            "symlink_rejected = False",
+            "try:",
+            "  mod._private_screenshot_dir()",
+            "except PermissionError:",
+            "  symlink_rejected = True",
+            "print(json.dumps({'dir': d, 'dirMode': dir_mode, 'shotPath': shot['path'], 'fileMode': file_mode, 'symlinkRejected': symlink_rejected}))",
+          ].join("\n"),
+          scriptPath,
+          shotSandbox,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const shotRes = JSON.parse(shotOut.trim()) as {
+        dir: string;
+        dirMode: number;
+        shotPath: string;
+        fileMode: number;
+        symlinkRejected: boolean;
+      };
+      expect(shotRes.dir).toContain("computer-driver-shots-");
+      expect(shotRes.dirMode).toBe(0o700);
+      expect(shotRes.shotPath).toMatch(/computer-driver-[0-9a-f]+\.png$/);
+      expect(shotRes.fileMode).toBe(0o600);
+      expect(shotRes.symlinkRejected).toBe(true);
+    }
+  });
+
+  it("builds python3 -E -u --serve spawn spec with optional PYTHON3_PATH override", async () => {
+    const spec = buildLinuxHelperSpawnSpec();
+    expect(spec.command).toBe("python3");
+    expect(spec.args.slice(0, 2)).toEqual(["-E", "-u"]);
+    expect(spec.args[3]).toBe("--serve");
+    expect(resolveLinuxPythonCommand({ PYTHON3_PATH: "/usr/bin/python3.12" })).toBe("/usr/bin/python3.12");
+
+    let capturedArgs: readonly string[] = [];
+    const provider = createLinuxComputerProviderWithHooks(
+      { env: { DISPLAY: ":0" } },
+      {
+        hostFactory: (opts) => {
+          capturedArgs = opts.args ?? [];
+          return {
+            call: async () => ({ ok: true, result: [] }),
+            dispose: async () => undefined,
+          } as never;
+        },
+      },
+    );
+    await provider.listApps();
+    expect(capturedArgs.slice(0, 2)).toEqual(["-E", "-u"]);
+    expect(capturedArgs[3]).toBe("--serve");
+    await provider.dispose();
+  });
+
+  it("handles NDJSON protocol, Wayland refusal, read-only replay, and non-replay on mutation crash", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "linux-provider-state-"));
+    tempDirs.push(dir);
+    const marker = join(dir, "crashed-once.flag");
+
+    const helperScript = writeMockHelper(`
+import { existsSync, writeFileSync } from "node:fs";
+import readline from "node:readline";
+const marker = ${JSON.stringify(marker)};
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.op === "permissions") {
+    process.stdout.write(JSON.stringify({ ok: true, result: [
+      { id: "accessibility", granted: true, status: "granted" },
+      { id: "screenshots", granted: false, status: "denied", hint: "Install grim." },
+    ] }) + "\\n");
+    return;
+  }
+  if (req.op === "listApps") {
+    if (!existsSync(marker)) {
+      writeFileSync(marker, "1");
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify({ ok: true, result: [
+      { id: "gedit:202", name: "gedit", pid: 202, active: true },
+    ] }) + "\\n");
+    return;
+  }
+  if (req.op === "getAppState") {
+    process.stdout.write(JSON.stringify({ ok: true, result: {
+      id: "linux-1",
+      app: { id: "gedit:202", name: "gedit", pid: 202, active: true },
+      window: { id: "atspi:202:0", index: 0, title: "Document 1", appPid: 202, focused: true },
+      treeText: '0 frame "Document 1"\\n\\t1 push_button "Save"',
+      elementCount: 2,
+      screenshot: { path: "", format: "png", error: "grim not installed" },
+    } }) + "\\n");
+    return;
+  }
+  if (req.op === "action" && req.kind === "pressKey") {
+    process.stdout.write(JSON.stringify({
+      ok: false,
+      code: "unsupported_capability",
+      error: "Synthetic pressKey is not supported on Wayland.",
+      hint: "Use semantic element actions instead.",
+    }) + "\\n");
+    return;
+  }
+  if (req.op === "action" && req.kind === "click") {
+    if (req.params?.elementIndex === 99) process.exit(2);
+    process.stdout.write(JSON.stringify({ ok: true, result: {
+      action: "click",
+      effect: "confirmed",
+      delivery: "background",
+      route: "accessibility",
+      evidence: "atspi_action:click",
+      verified: true,
+      snapshot: {
+        id: "linux-2",
+        app: { id: "gedit:202", name: "gedit", pid: 202, active: true },
+        window: { id: "atspi:202:0", index: 0, title: "Document 1", appPid: 202, focused: true },
+        treeText: '0 frame "Document 1"\\n\\t1 push_button "Save"',
+        elementCount: 2,
+      },
+    } }) + "\\n");
+    return;
+  }
+  process.stdout.write(JSON.stringify({ ok: false, code: "invalid_argument", error: "unexpected" }) + "\\n");
+});
+`);
+
+    const provider = createLinuxComputerProviderWithHooks(
+      { env: { WAYLAND_DISPLAY: "wayland-0" }, idleTimeoutMs: 60_000 },
+      { resolveSpawn: () => ({ command: process.execPath, args: [helperScript], helperPath: helperScript }) },
+    );
+
+    try {
+      expect(provider.capabilities().actions.pressKey).toBe(false);
+      const perms = await provider.permissions();
+      expect(perms[0]?.granted).toBe(true);
+      expect(perms[1]?.granted).toBe(false);
+
+      // Read-only op replays cleanly across first helper crash.
+      expect(await provider.listApps()).toEqual([{ id: "gedit:202", name: "gedit", pid: 202, active: true }]);
+
+      // Screenshot unavailability still returns full accessibility tree.
+      const snap = await provider.getAppState({ app: "gedit" });
+      expect(snap.treeText).toContain('push_button "Save"');
+      expect(snap.screenshot?.error).toBe("grim not installed");
+
+      // Wayland synthetic action honestly fails with unsupported_capability.
+      await expect(provider.action("pressKey", { app: "gedit", key: "Return" })).rejects.toMatchObject({
+        code: "unsupported_capability",
+        hint: "Use semantic element actions instead.",
+      });
+
+      // Semantic background click succeeds.
+      const click = await provider.action("click", { app: "gedit", elementIndex: 1 });
+      expect(click.delivery).toBe("background");
+      expect(click.route).toBe("accessibility");
+      expect(click.effect).toBe("confirmed");
+
+      // Mutation NEVER replays on crash.
+      await expect(provider.action("click", { app: "gedit", elementIndex: 99 })).rejects.toBeInstanceOf(ComputerError);
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it("reports permissions unavailable cleanly when configured helper path is missing", async () => {
+    const provider = createLinuxComputerProvider({ helperPaths: { linux: "/nonexistent/runtime.py" } });
+    expect(provider.helperPath?.()).toBeUndefined();
+    const perms = await provider.permissions();
+    expect(perms.every((p) => !p.granted && p.status === "unsupported")).toBe(true);
+    await expect(provider.listApps()).rejects.toMatchObject({ code: "helper_unavailable" });
+    await provider.dispose();
+  });
+});

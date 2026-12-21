@@ -47,7 +47,7 @@ import {
 } from "@/lib/community/media/open-artifact"
 import { usePageFrameReveal } from "@/hooks/community/use-page-frame-reveal"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
-import { useConsumePrefetchedPageViewer } from "@/hooks/community/use-page-viewer-prefetch"
+import { useConsumePrefetchedPageViewer, useTrackPagePreview } from "@/hooks/community/use-page-viewer-prefetch"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
 import {
   normalizeAllowedOrigin,
@@ -289,6 +289,7 @@ export function OpenArtifactSheet({
     setOpenSession({ key: activeKey, nonce: openSession.nonce + 1 })
   }
   const activePageKey = activeKey ? `${activeKey}:${openSession.nonce}` : null
+  useTrackPagePreview(open && activeKey === openSession.key ? activePageKey : null, page?.type)
   if (open && page && activePageKey && (
     retainedTarget?.page !== page
     || retainedTarget?.sourceMessageId !== resolvedSourceMessageId

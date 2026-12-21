@@ -2101,4 +2101,196 @@ describe("current socket frame version admission", () => {
       expect(ws2.close).toHaveBeenCalledWith(1008, "Session revoked")
     })
   })
+
+  describe("desktop clientKind & client.activity tracking", () => {
+    it("persists valid clientKind on auth and silently ignores unknown clientKind values", async () => {
+      const { durable, getWebSockets } = createDO()
+      const desktopWs = createUnauthSocket("user-42")
+      const webWs = createUnauthSocket("user-42")
+      const unknownWs = createUnauthSocket("user-42")
+      getWebSockets.mockReturnValue([desktopWs, webWs, unknownWs])
+      mockGetValidSessionWithIdentity.mockResolvedValue({
+        ...ANA_IDENTITY,
+        sessionId: "sess-1",
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+
+      await sendAuth(durable, desktopWs, { clientKind: "desktop" })
+      await sendAuth(durable, webWs, { clientKind: "web" })
+      await sendAuth(durable, unknownWs, { clientKind: "smartwatch" })
+      await flushAsyncWork()
+
+      expect(desktopWs.deserializeAttachment()).toMatchObject({ authenticated: true, clientKind: "desktop" })
+      expect(webWs.deserializeAttachment()).toMatchObject({ authenticated: true, clientKind: "web" })
+      expect(unknownWs.deserializeAttachment()).toMatchObject({ authenticated: true })
+      expect((unknownWs.deserializeAttachment() as { clientKind?: unknown }).clientKind).toBeUndefined()
+    })
+
+    it("handles client.activity only for desktop sockets with zero D1 calls and zero DO alarms", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-05-01T12:00:00Z"))
+      const { durable, getWebSockets, storage } = createDO()
+      const desktopWs = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-desktop",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      const webWs = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "web",
+        sessionId: "sess-web",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      getWebSockets.mockReturnValue([desktopWs, webWs])
+      mockCreateDb.mockClear()
+      storage.setAlarm.mockClear()
+
+      await sendWsJson(durable, webWs, { type: "client.activity", active: true })
+      expect((webWs.deserializeAttachment() as { desktopActiveUntil?: number }).desktopActiveUntil).toBeUndefined()
+
+      await sendWsJson(durable, desktopWs, { type: "client.activity", active: true })
+      expect((desktopWs.deserializeAttachment() as { desktopActiveUntil?: number }).desktopActiveUntil).toBe(
+        Date.now() + 180_000,
+      )
+      expect(mockCreateDb).not.toHaveBeenCalled()
+      expect(storage.setAlarm).not.toHaveBeenCalled()
+
+      const activeRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      expect(activeRes.status).toBe(200)
+      await expect(activeRes.json()).resolves.toEqual({ active: true })
+
+      await sendWsJson(durable, desktopWs, { type: "client.activity", active: false })
+      expect((desktopWs.deserializeAttachment() as { desktopActiveUntil?: number }).desktopActiveUntil).toBeUndefined()
+
+      const inactiveRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(inactiveRes.json()).resolves.toEqual({ active: false })
+      expect(mockCreateDb).not.toHaveBeenCalled()
+      expect(storage.setAlarm).not.toHaveBeenCalled()
+    })
+
+    it("expires desktop activity after TTL, ORs across multiple sockets, and excludes revoked sessions", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-05-01T12:00:00Z"))
+      const { durable, getWebSockets } = createDO()
+      const idleDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-idle",
+        sessionValidUntil: Date.now() + 600_000,
+      })
+      const activeDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-active",
+        sessionValidUntil: Date.now() + 600_000,
+        desktopActiveUntil: Date.now() + 180_000,
+      })
+      getWebSockets.mockReturnValue([idleDesktop, activeDesktop])
+
+      const beforeExpiry = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(beforeExpiry.json()).resolves.toEqual({ active: true })
+
+      vi.advanceTimersByTime(180_000)
+      const atExpiry = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(atExpiry.json()).resolves.toEqual({ active: false })
+
+      await sendWsJson(durable, activeDesktop, { type: "client.activity", active: true })
+      const currentState = activeDesktop.deserializeAttachment() as Record<string, unknown>
+      activeDesktop.serializeAttachment({ ...currentState, sessionValidUntil: 0 })
+      mockGetValidSessionByIdForUser.mockResolvedValueOnce(null)
+
+      const afterRevoke = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(afterRevoke.json()).resolves.toEqual({ active: false })
+      expect(activeDesktop.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
+    })
+
+    it("executes zero D1 calls on client.activity with expired sessionValidUntil and on /check-desktop-active with web or idle desktop sockets", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-05-01T12:00:00Z"))
+      const { durable, getWebSockets } = createDO()
+      const expiredDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-expired-desktop",
+        sessionValidUntil: 0,
+      })
+      const expiredWeb = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "web",
+        sessionId: "sess-expired-web",
+        sessionValidUntil: 0,
+      })
+      getWebSockets.mockReturnValue([expiredDesktop, expiredWeb])
+      mockCreateDb.mockClear()
+      mockGetValidSessionByIdForUser.mockClear()
+
+      const idleRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(idleRes.json()).resolves.toEqual({ active: false })
+      expect(mockCreateDb).not.toHaveBeenCalled()
+      expect(mockGetValidSessionByIdForUser).not.toHaveBeenCalled()
+
+      await sendWsJson(durable, expiredDesktop, { type: "client.activity", active: true })
+      expect((expiredDesktop.deserializeAttachment() as { desktopActiveUntil?: number }).desktopActiveUntil).toBe(
+        Date.now() + 180_000,
+      )
+      expect(mockCreateDb).not.toHaveBeenCalled()
+      expect(mockGetValidSessionByIdForUser).not.toHaveBeenCalled()
+    })
+
+    it("fails open to active: false on /check-desktop-active when D1 session refresh hits a transient error", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-05-01T12:00:00Z"))
+      const { durable, getWebSockets } = createDO()
+      const activeDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-transient",
+        sessionValidUntil: 0,
+        desktopActiveUntil: Date.now() + 180_000,
+      })
+      getWebSockets.mockReturnValue([activeDesktop])
+      mockGetValidSessionByIdForUser.mockRejectedValueOnce(new Error("D1 temporary outage"))
+
+      const res = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ active: false })
+    })
+
+    it("keeps legacy clients without clientKind inactive and keeps user active when closing an idle desktop window", async () => {
+      const { durable, getWebSockets } = createDO()
+      const legacyWs = createUnauthSocket("user-42")
+      getWebSockets.mockReturnValue([legacyWs])
+      mockGetValidSessionWithIdentity.mockResolvedValue({
+        ...ANA_IDENTITY,
+        sessionId: "sess-legacy",
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+
+      await sendAuth(durable, legacyWs)
+      await flushAsyncWork()
+      await sendWsJson(durable, legacyWs, { type: "client.activity", active: true })
+      const legacyRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(legacyRes.json()).resolves.toEqual({ active: false })
+
+      const activeDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-d1",
+        sessionValidUntil: Date.now() + 600_000,
+        desktopActiveUntil: Date.now() + 180_000,
+      })
+      const idleDesktop = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        clientKind: "desktop",
+        sessionId: "sess-d2",
+        sessionValidUntil: Date.now() + 600_000,
+      })
+      getWebSockets.mockReturnValue([activeDesktop, idleDesktop])
+
+      await durable.webSocketClose(idleDesktop as unknown as WebSocket, 1000, "closed", true)
+      const stillActiveRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
+      await expect(stillActiveRes.json()).resolves.toEqual({ active: true })
+    })
+  })
 })

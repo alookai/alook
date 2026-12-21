@@ -5,6 +5,7 @@ import { USE_SERVER_DEFAULT } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
+import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
 import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
@@ -480,5 +481,207 @@ export const ShipmasDark: Story = {
   render: () => <PersonalThreadPinsShowcase pack="shipmas" dark />,
   play: async ({ canvasElement }) => {
     await assertPinnedThreadSidebarRadii(canvasElement)
+  },
+}
+
+const HOVER_BOTS_CATEGORIES: Category[] = [
+  {
+    id: "cat-workspace",
+    name: "Workspace",
+    channels: [
+      { id: "ch-forum", name: "product-rfc", type: "forum", active: false, unread: false, unarchivedPostCount: 4 },
+      { id: "ch-general", name: "engineering", type: "text", active: false, unread: false },
+    ],
+  },
+]
+
+const HOVER_BOTS_THREADS: Record<string, ForumSidebarThread[]> = {
+  "ch-forum": [
+    {
+      id: "post-pinned-bots",
+      parentChannelId: "ch-forum",
+      parentMessageId: "op-pinned-bots",
+      title: "Design Tokens v4 Checklist",
+      activityAt: "2026-12-21T16:00:00.000Z",
+      expiresAt: "2026-12-24T16:00:00.000Z",
+      pinnedAt: "2026-12-20T10:00:00.000Z",
+      unread: false,
+    },
+    {
+      id: "post-unpinned-bots",
+      parentChannelId: "ch-forum",
+      parentMessageId: "op-unpinned-bots",
+      title: "Weekly triage notes",
+      activityAt: "2026-12-21T17:00:00.000Z",
+      expiresAt: "2026-12-24T17:00:00.000Z",
+      pinnedAt: null,
+      unread: true,
+    },
+    {
+      id: "post-long-title-bots",
+      parentChannelId: "ch-forum",
+      parentMessageId: "op-long-title-bots",
+      title: "Release verification and cross-platform layout regression notes",
+      activityAt: "2026-12-21T16:50:00.000Z",
+      expiresAt: "2026-12-24T16:50:00.000Z",
+      pinnedAt: null,
+      unread: false,
+    },
+    {
+      id: "post-long-title-plain",
+      parentChannelId: "ch-forum",
+      parentMessageId: "op-long-title-plain",
+      title: "Very long architecture rollout discussion checklist for Q4 release",
+      activityAt: "2026-12-21T16:40:00.000Z",
+      expiresAt: "2026-12-24T16:40:00.000Z",
+      pinnedAt: null,
+      unread: false,
+    },
+  ],
+  "ch-general": [
+    {
+      id: "side-unpinned-bots",
+      parentChannelId: "ch-general",
+      parentMessageId: "op-side-unpinned-bots",
+      title: "ci-sharding-followup",
+      activityAt: "2026-12-21T17:15:00.000Z",
+      expiresAt: "2026-12-24T17:15:00.000Z",
+      pinnedAt: null,
+      unread: false,
+    },
+  ],
+}
+
+const HOVER_PREVIEW_BOTS = {
+  "ch-general": [
+    { id: "bot-planner", name: "Planner", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-21T17:19:00.000Z" },
+    { id: "bot-reviewer", name: "Reviewer", discriminator: "1002", avatar: null, running: true, lastActivityAt: "2026-12-21T17:18:00.000Z" },
+  ],
+  "post-pinned-bots": [
+    { id: "bot-planner", name: "Planner", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-21T17:19:00.000Z" },
+  ],
+  "post-unpinned-bots": [
+    { id: "bot-planner", name: "Planner", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-21T17:19:00.000Z" },
+    { id: "bot-reviewer", name: "Reviewer", discriminator: "1002", avatar: null, running: true, lastActivityAt: "2026-12-21T17:18:00.000Z" },
+    { id: "bot-builder", name: "Builder", discriminator: "1003", avatar: null, running: true, lastActivityAt: "2026-12-21T17:17:00.000Z" },
+  ],
+  "post-long-title-bots": [
+    { id: "bot-planner", name: "Planner", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-21T17:19:00.000Z" },
+    { id: "bot-reviewer", name: "Reviewer", discriminator: "1002", avatar: null, running: true, lastActivityAt: "2026-12-21T17:18:00.000Z" },
+  ],
+  "side-unpinned-bots": [
+    { id: "bot-planner", name: "Planner", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-21T17:19:00.000Z" },
+    { id: "bot-reviewer", name: "Reviewer", discriminator: "1002", avatar: null, running: true, lastActivityAt: "2026-12-21T17:18:00.000Z" },
+  ],
+}
+
+function ThreadHoverFollowingBotsShowcase({ dark = false }: { dark?: boolean }) {
+  const tree = useChannelTree(HOVER_BOTS_CATEGORIES)
+  const [threadsByParent, setThreadsByParent] = useState(HOVER_BOTS_THREADS)
+  const [activeThreadId, setActiveThreadId] = useState<string | null>("post-pinned-bots")
+  const leaveSidebarThread = (target: ForumSidebarThread) => {
+    setThreadsByParent((prev) => ({
+      ...prev,
+      [target.parentChannelId]: (prev[target.parentChannelId] ?? []).filter((row) => row.id !== target.id),
+    }))
+    setActiveThreadId((current) => (current === target.id ? null : current))
+  }
+  return (
+    <AccountFixtures>
+      <DmFollowingBotsProvider enabled={false} previewChannels={HOVER_PREVIEW_BOTS}>
+        <div
+          data-tn-mode={dark ? "dark" : "light"}
+          className={`${technostalgia.theme} flex min-h-screen items-start gap-6 bg-background p-6 text-foreground`}
+        >
+          <div
+            data-testid="hover-showcase-sidebar"
+            className="flex h-104 w-65 flex-col overflow-hidden rounded-xl border border-border bg-sidebar"
+          >
+            <ChannelSidebar
+              tree={tree}
+              serverName="Acme Studio"
+              activeChannel="ch-forum"
+              setActiveChannel={fn()}
+              forumThreadsByParent={threadsByParent}
+              activeThreadId={activeThreadId}
+              onSelectForumThread={(_, id) => setActiveThreadId(id)}
+              onTogglePinThread={fn()}
+              onLeaveThread={leaveSidebarThread}
+              isAdmin={false}
+              currentUserId="user-claire"
+            />
+          </div>
+        </div>
+      </DmFollowingBotsProvider>
+    </AccountFixtures>
+  )
+}
+
+async function assertZeroShiftThreadHoverCrossfade(canvasElement: HTMLElement, dark: boolean) {
+  await document.fonts.ready
+  if (dark) {
+    await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+  }
+
+  for (const id of ["side-unpinned-bots", "post-unpinned-bots", "post-long-title-plain", "post-pinned-bots"]) {
+    const row = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>(`[data-testid="community-forum-sidebar-thread-${id}"]`)
+      if (!el) throw new Error(`Waiting for thread row ${id}`)
+      return el
+    })
+    const titleEl = row.querySelector<HTMLElement>("span.truncate")!
+    const trailingEl = row.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-trailing"]')!
+    const avatarsEl = row.querySelector<HTMLElement>('[data-slot="following-bots-avatars"]')
+    const leaveBtn = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="community-sidebar-thread-leave-${id}"]`)!
+
+    await expect(titleEl).not.toBeNull()
+    await expect(trailingEl).not.toBeNull()
+    await expect(leaveBtn).not.toBeNull()
+
+    const titleBefore = titleEl.getBoundingClientRect()
+    const avatarsBefore = avatarsEl?.getBoundingClientRect() ?? null
+    const paddingBefore = getComputedStyle(row).paddingRight
+
+    row.focus()
+
+    await waitFor(async () => {
+      await expect(Number.parseFloat(getComputedStyle(leaveBtn).opacity)).toBeGreaterThan(0.9)
+      await expect(getComputedStyle(leaveBtn).pointerEvents).toBe("auto")
+      await expect(Number.parseFloat(getComputedStyle(trailingEl).opacity)).toBeLessThan(0.1)
+    })
+
+    const titleFocused = titleEl.getBoundingClientRect()
+    const leaveRect = leaveBtn.getBoundingClientRect()
+    await expect(getComputedStyle(row).paddingRight).toBe(paddingBefore)
+    await expect(Math.abs(titleFocused.x - titleBefore.x)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(titleFocused.width - titleBefore.width)).toBeLessThanOrEqual(0.5)
+    await expect(titleFocused.right).toBeLessThanOrEqual(leaveRect.left + 0.5)
+
+    if (avatarsEl && avatarsBefore) {
+      const avatarsFocused = avatarsEl.getBoundingClientRect()
+      await expect(Math.abs(avatarsFocused.x - avatarsBefore.x)).toBeLessThanOrEqual(0.5)
+    }
+
+    row.blur()
+    await waitFor(async () => {
+      await expect(Number.parseFloat(getComputedStyle(trailingEl).opacity)).toBeGreaterThan(0.9)
+      await expect(Number.parseFloat(getComputedStyle(leaveBtn).opacity)).toBeLessThan(0.1)
+    })
+  }
+}
+
+export const ThreadHoverFollowingBotsLight: Story = {
+  render: () => <ThreadHoverFollowingBotsShowcase dark={false} />,
+  play: async ({ canvasElement }) => {
+    await assertZeroShiftThreadHoverCrossfade(canvasElement, false)
+  },
+}
+
+export const ThreadHoverFollowingBotsDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <ThreadHoverFollowingBotsShowcase dark={true} />,
+  play: async ({ canvasElement }) => {
+    await assertZeroShiftThreadHoverCrossfade(canvasElement, true)
   },
 }

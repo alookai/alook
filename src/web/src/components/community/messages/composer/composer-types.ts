@@ -15,6 +15,7 @@ export type ComposerReplyTarget = {
 
 export type ComposerSendMeta = {
   inferredReplyToId?: string
+  nonQuoteMarkdown?: string
 }
 
 export type ComposerMention = {
@@ -69,7 +70,7 @@ export type ComposerHandle = {
   insertMentionAtCaret: (mention: ComposerMention) => void
   insertQuote: (quote: ComposerQuoteInput) => void
   submitNow: () => void
-  resetAfterSubmit: () => void
+  resetAfterSubmit: (options?: { transferFiles?: boolean }) => void
   restoreDraft: (text: string, attachments?: SendAttachment[]) => void
   isEmpty: () => boolean
   openFilePicker: () => void

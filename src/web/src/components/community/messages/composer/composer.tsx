@@ -113,7 +113,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
           insertMentionAtCaret: (mention) => invokeOrQueue((handle) => handle.insertMentionAtCaret(mention), true),
           insertQuote: (quote) => invokeOrQueue((handle) => handle.insertQuote(quote), true),
           submitNow: () => invokeOrQueue((handle) => handle.submitNow(), false),
-          resetAfterSubmit: () => invokeOrQueue((handle) => handle.resetAfterSubmit(), false),
+          resetAfterSubmit: (options) => invokeOrQueue((handle) => handle.resetAfterSubmit(options), false),
           restoreDraft: (text, attachments) => invokeOrQueue((handle) => handle.restoreDraft(text, attachments), false),
           isEmpty: () => activeHandleRef.current ? activeHandleRef.current.isEmpty() : true,
           openFilePicker: () => {

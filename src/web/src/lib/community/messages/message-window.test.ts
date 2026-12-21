@@ -4,6 +4,7 @@ import { InfiniteQueryObserver } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { freshMessageWindowQueryKey, MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowIdentity, messageWindowOptions, normalizeLeadingNewestTailParam, pageHasEvictedNewer } from "./message-window"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("../account-cache-lifecycle", async (original) => ({
@@ -212,5 +213,28 @@ describe("native message window identity", () => {
 
     const freshKey = freshMessageWindowQueryKey(communityKeys.channelMessagesWindow("c1", { mode: "newest" }))
     expect(messageWindowIdentity(freshKey)).toBeUndefined()
+  })
+
+  it("normalizes anchorSeq mode to valid anchor_seq WAE surface instead of dropping telemetry", async () => {
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    const prevWindow = globalThis.window
+    const prevNavigator = globalThis.navigator
+    vi.stubGlobal("window", { location: { pathname: "/c/channels/s1/c1" }, sessionStorage: null })
+    vi.stubGlobal("navigator", { sendBeacon, userAgent: "", platform: "" })
+    resetAnalyticsFoundationForTests()
+    try {
+      const { client } = await createCommunityQueryOwner()
+      const row = messageResourceFixture({ id: "m42", channelId: "c1", seq: 42 })
+      load.mockResolvedValueOnce({ profiles: [profileResourceFixture()], messages: [row], hasMoreOlder: false, hasMoreNewer: false, latestSeq: 42 })
+      await client.infiniteQuery({ ...messageWindowOptions(client, "c1", { mode: "anchorSeq", anchorSeq: 42 }), select: undefined })
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+      expect(payload.events[0]).toMatchObject({ kind: "operation", name: "conversation.load", surface: "anchor_seq", outcome: "ok" })
+    } finally {
+      resetAnalyticsFoundationForTests()
+      vi.stubGlobal("window", prevWindow)
+      vi.stubGlobal("navigator", prevNavigator)
+    }
   })
 })

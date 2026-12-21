@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
 import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, captureFirstHumanMessage, captureProductAnalytics, clearUnboundFirstHumanMessageActivation, hydratePendingFirstHumanMessageActivation, type ProductAnalyticsInput } from "./product-analytics"
-import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackBeginCheckout } from "./analytics"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "./analytics-foundation"
+import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackPricingView, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
 import { takeLandingSignInCta } from "./landing-sign-in-cta"
 
@@ -714,5 +715,47 @@ describe("Desktop product analytics", () => {
       ["runtime_connected", expectedClientType],
       ["desktop_download_clicked", expectedClientType],
     ])
+  })
+
+  it("mirrors key clicks, pricing views, and auth operations to WAE while enforcing Privacy opt-out", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    trackPricingView({ auth_state: "guest", current_plan: "none" })
+    trackPricingCtaClick({ entry_point: "pricing_page", cta_action: "choose_plan", plan_id: "studio", auth_state: "guest", current_plan: "none" })
+    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/" })
+    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/12345" })
+    await captureProductAnalytics({ event: "desktop_download_clicked", surface: "download_page", platform: "macos", delivery: "direct_installer" })
+    await captureProductAnalytics({ event: "web_desktop_prompt_action", variant: "banner", action: "dismiss" })
+    await captureProductAnalytics({ event: "invitation_link_visit", token: "secret-invite-token" })
+    await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: "web_landing" })
+    await captureProductAnalytics({ event: "sign_in_failed", method: "email", failureStage: "verify_code", error: { status: 400, code: "INVALID_OTP" }, entrySource: "web_direct" })
+    await vi.dynamicImportSettled()
+    flushAnalyticsEvents()
+
+    const firstBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(firstBatch.events.map((e) => [e.kind, e.name, e.surface, e.target, e.outcome, e.errorCode])).toEqual([
+      ["interaction", "page.view", "pricing", "guest", "", ""],
+      ["interaction", "cta.click", "pricing_page", "pricing_studio", "", ""],
+      ["interaction", "cta.click", "home", "hero_sign_in", "", ""],
+      ["interaction", "cta.click", "page", "hero_sign_in", "", ""],
+      ["interaction", "download.click", "download_page", "macos_direct_installer", "", ""],
+      ["interaction", "prompt.action", "banner", "dismiss", "", ""],
+      ["interaction", "invite.visit", "invite", "", "", ""],
+      ["operation", "auth.sign_in", "google", "sign_in_success", "ok", ""],
+      ["operation", "auth.sign_in", "email", "verify_code", "error", "invalid_otp"],
+    ])
+    expect(JSON.stringify(firstBatch)).not.toContain("secret-invite-token")
+
+    mocks.consent = "denied"
+    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/" })
+    await captureProductAnalytics({ event: "sign_in_failed", method: "email", failureStage: "send_code", error: new Error("boom"), entrySource: "web_direct" })
+    await vi.dynamicImportSettled()
+    flushAnalyticsEvents()
+
+    const secondBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(secondBatch.events.map((e) => [e.kind, e.name, e.outcome])).toEqual([["operation", "auth.sign_in", "error"]])
+    resetAnalyticsFoundationForTests()
   })
 })

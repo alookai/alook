@@ -880,4 +880,34 @@ describe("pages & public-pages routes", () => {
     expect(capturedBodies[0]?.tokenHash).toMatch(/^[0-9a-f]{24}$/)
     expect(mockSetPagePublicShareToken).toHaveBeenLastCalledWith(expect.anything(), "page_1", "owner_1", prevToken)
   })
+
+  it("emits anonymous aggregate feature.use (empty actorId) on bot POST /api/community/pages", async () => {
+    const writeDataPoint = vi.fn()
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_opted_out", machineId: "m1", isActive: true },
+    })
+    mockGetReadableResource.mockResolvedValueOnce({
+      id: "page_existing",
+      type: "page",
+      title: "Demo",
+    })
+    const res = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_demo" }),
+      },
+      { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
+    )
+    expect(res.status).toBe(201)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: ["feature", "feature.use", "", "api", "server", expect.any(String), "page", "page_upload", "", "", ""],
+    }))
+  })
 })

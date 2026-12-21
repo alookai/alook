@@ -683,10 +683,22 @@
       ],
       "outputs": []
     },
+    "@alook/computer-driver#test": {
+      "dependsOn": [
+        "build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
+      ],
+      "outputs": []
+    },
     "@alook/daemon#test": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@alook/agent-driver#build",
+        "@alook/computer-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -822,13 +834,15 @@
     "@alook/daemon#typecheck": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@alook/agent-driver#build",
+        "@alook/computer-driver#build"
       ]
     },
     "@alook/daemon#lint": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@alook/agent-driver#build",
+        "@alook/computer-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -838,7 +852,8 @@
     "@alook/daemon#build": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@alook/agent-driver#build",
+        "@alook/computer-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -855,6 +870,18 @@
       ]
     },
     "@alook/agent-driver#build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
+      ],
+      "outputs": [
+        "dist/**",
+        "LICENSE"
+      ]
+    },
+    "@alook/computer-driver#build": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/LICENSE",

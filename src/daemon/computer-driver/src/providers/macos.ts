@@ -1,0 +1,267 @@
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync,
+  openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { ComputerError, type ComputerCapabilities } from "../contract.js";
+import {
+  defaultCacheDir, ensureOwnedPrivateDir, resolveNativeAssetPath, resolvePrebuiltHelperPath,
+  sanitizeChildEnv, verifyOwnedRegularFile, type NdjsonProcessHost, type NdjsonProcessHostOptions,
+} from "../host-process.js";
+import { createNdjsonComputerProvider, makeCapabilities } from "./ndjson-provider.js";
+import type { ComputerProvider, ComputerProviderOptions } from "./types.js";
+
+const MACOS_HELPER_ASSET_PATH = "macos/alook-computer-macos";
+const MACOS_HELPER_SOURCE_PATH = "macos/main.swift";
+
+const SWIFT_FRAMEWORKS = [
+  "AppKit", "ApplicationServices", "CoreGraphics", "CoreImage",
+  "CoreMedia", "ImageIO", "ScreenCaptureKit", "UniformTypeIdentifiers",
+] as const;
+
+interface MacosHelperDeps {
+  isExecutable?: (filePath: string) => boolean;
+  readXcodeSelectPath?: () => string | null;
+  compileSwift?: (swiftcPath: string, sourcePath: string, outPath: string) => void;
+  resolvePrebuilt?: (relativePath: string, options: { explicitPath?: string; assetsDir?: string }) => string | undefined;
+  resolveSource?: (relativePath: string, options: { assetsDir?: string }) => string;
+  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonProcessHost;
+}
+
+function isExecutableFile(filePath: string): boolean {
+  try {
+    accessSync(filePath, constants.X_OK);
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function readSystemXcodeSelectPath(options: ComputerProviderOptions): string | null {
+  try {
+    const out = execFileSync("xcode-select", ["-p"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: sanitizeChildEnv(options.env ?? process.env, { redactPatterns: options.redactEnvPatterns }),
+    }).trim();
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+function macosDevRoots(devDir: string | null): string[] {
+  return [...new Set([devDir, "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"].filter((v): v is string => Boolean(v)))];
+}
+
+export function findInstalledSwiftc(options: ComputerProviderOptions = {}, deps: MacosHelperDeps = {}): string | null {
+  const checkExec = deps.isExecutable ?? isExecutableFile;
+  const devDir = deps.readXcodeSelectPath ? deps.readXcodeSelectPath() : readSystemXcodeSelectPath(options);
+  const candidates = macosDevRoots(devDir).flatMap((root) => [
+    join(root, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", "swiftc"),
+    join(root, "usr", "bin", "swiftc"),
+  ]);
+  return candidates.find((candidate) => checkExec(candidate)) ?? null;
+}
+
+function findMacosSdkPath(devDir: string | null): string | null {
+  const candidates = macosDevRoots(devDir).flatMap((root) => [
+    join(root, "Platforms", "MacOSX.platform", "Developer", "SDKs", "MacOSX.sdk"),
+    join(root, "SDKs", "MacOSX.sdk"),
+  ]);
+  return candidates.find((p) => {
+    try { return statSync(p).isDirectory(); } catch { return false; }
+  }) ?? null;
+}
+
+function compileSwiftSource(
+  swiftcPath: string,
+  sourcePath: string,
+  outPath: string,
+  options: ComputerProviderOptions,
+  devDir: string | null,
+): void {
+  const arch = process.arch === "x64" ? "x86_64" : "arm64";
+  const sdkPath = findMacosSdkPath(devDir);
+  const args = [
+    "-O",
+    "-target", `${arch}-apple-macos13.4`,
+    ...(sdkPath ? ["-sdk", sdkPath] : []),
+    ...SWIFT_FRAMEWORKS.flatMap((fw) => ["-framework", fw]),
+    sourcePath,
+    "-o",
+    outPath,
+  ];
+  try {
+    execFileSync(swiftcPath, args, {
+      encoding: "utf8",
+      timeout: 120_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: sanitizeChildEnv(options.env ?? process.env, { redactPatterns: options.redactEnvPatterns }),
+    });
+  } catch (err) {
+    const stderr = (err as { stderr?: string } | undefined)?.stderr?.trim();
+    throw new ComputerError(
+      "helper_unavailable",
+      `Failed compiling macOS Swift helper: ${err instanceof Error ? err.message : String(err)}`,
+      stderr ? `swiftc stderr: ${stderr.slice(0, 600)}` : undefined,
+    );
+  }
+}
+
+function materializeCachedBinary(
+  cacheRoot: string,
+  keyDirName: string,
+  expectedSha256: string | null,
+  checkExec: (filePath: string) => boolean,
+  produce: (stagePath: string) => void,
+): string {
+  ensureOwnedPrivateDir(cacheRoot);
+  const macosDir = join(cacheRoot, "macos");
+  ensureOwnedPrivateDir(macosDir);
+  const targetDir = join(macosDir, keyDirName);
+  ensureOwnedPrivateDir(targetDir);
+
+  const cachedPath = join(targetDir, "alook-computer-macos");
+  if (verifyOwnedRegularFile(cachedPath) && checkExec(cachedPath)) {
+    if (!expectedSha256 || sha256Hex(readFileSync(cachedPath)) === expectedSha256) {
+      return cachedPath;
+    }
+    rmSync(cachedPath, { force: true });
+  } else {
+    try {
+      const st = lstatSync(cachedPath);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new ComputerError("helper_unavailable", `Cached helper path "${cachedPath}" is an untrusted symlink or non-file.`);
+      }
+    } catch (err) {
+      if (err instanceof ComputerError) throw err;
+    }
+  }
+
+  const stageDir = mkdtempSync(join(targetDir, ".stage-"));
+  if (process.platform !== "win32") chmodSync(stageDir, 0o700);
+  const stagePath = join(stageDir, `alook-computer-macos-${randomBytes(8).toString("hex")}`);
+  try {
+    produce(stagePath);
+    if (!verifyOwnedRegularFile(stagePath)) {
+      throw new ComputerError("helper_unavailable", "Staged macOS helper binary failed ownership verification.");
+    }
+    chmodSync(stagePath, 0o700);
+    renameSync(stagePath, cachedPath);
+    return cachedPath;
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
+}
+
+function writePrivateExecutable(filePath: string, bytes: Buffer): void {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(filePath, flags, 0o700);
+  try {
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function resolveMacosHelperBinary(options: ComputerProviderOptions = {}, deps: MacosHelperDeps = {}): string {
+  const checkExec = deps.isExecutable ?? isExecutableFile;
+  const cacheRoot = options.cacheDir ?? defaultCacheDir();
+  const explicit = options.helperPaths?.macos?.trim();
+  if (explicit) {
+    const resolved = resolve(explicit);
+    if (!checkExec(resolved)) {
+      throw new ComputerError(
+        "helper_unavailable",
+        `Configured macOS helper binary is missing or not executable: "${resolved}".`,
+        "Verify options.helperPaths.macos points to an executable binary.",
+      );
+    }
+    return resolved;
+  }
+
+  const prebuilt = deps.resolvePrebuilt
+    ? deps.resolvePrebuilt(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir })
+    : resolvePrebuiltHelperPath(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir });
+  if (prebuilt) {
+    if (checkExec(prebuilt)) return prebuilt;
+    if (verifyOwnedRegularFile(prebuilt)) {
+      try {
+        chmodSync(prebuilt, 0o755);
+        if (checkExec(prebuilt)) return prebuilt;
+      } catch {
+        // Fall through to cached binary materialization for read-only install roots.
+      }
+    }
+    try {
+      const bytes = readFileSync(prebuilt);
+      const digest = sha256Hex(bytes);
+      return materializeCachedBinary(cacheRoot, `prebuilt-${digest.slice(0, 16)}`, digest, checkExec, (stagePath) => {
+        writePrivateExecutable(stagePath, bytes);
+      });
+    } catch (err) {
+      if (err instanceof ComputerError) throw err;
+    }
+  }
+
+  const devDir = deps.readXcodeSelectPath ? deps.readXcodeSelectPath() : readSystemXcodeSelectPath(options);
+  const swiftcPath = findInstalledSwiftc(options, { ...deps, readXcodeSelectPath: () => devDir });
+  if (!swiftcPath) {
+    throw new ComputerError(
+      "helper_unavailable",
+      "Prebuilt macOS helper is not installed and Xcode Command Line Tools are unavailable.",
+      "Install the packaged prebuilt macOS helper binary or install Xcode Command Line Tools (`xcode-select --install`).",
+    );
+  }
+
+  const sourcePath = deps.resolveSource
+    ? deps.resolveSource(MACOS_HELPER_SOURCE_PATH, { assetsDir: options.assetsDir })
+    : resolveNativeAssetPath(MACOS_HELPER_SOURCE_PATH, { assetsDir: options.assetsDir });
+  const hash = sha256Hex(readFileSync(sourcePath)).slice(0, 16);
+  const keyDirName = `swift-${process.arch}-${hash}`;
+  return materializeCachedBinary(cacheRoot, keyDirName, null, checkExec, (stagePath) => {
+    if (deps.compileSwift) deps.compileSwift(swiftcPath, sourcePath, stagePath);
+    else compileSwiftSource(swiftcPath, sourcePath, stagePath, options, devDir);
+  });
+}
+
+export function macosCapabilities(): ComputerCapabilities {
+  return makeCapabilities("macos");
+}
+
+export function createMacosComputerProvider(
+  options: ComputerProviderOptions = {},
+  deps: MacosHelperDeps = {},
+): ComputerProvider {
+  let resolvedBinary: string | undefined;
+
+  return createNdjsonComputerProvider({
+    platform: "macos",
+    capabilities: macosCapabilities,
+    options,
+    hostFactory: deps.hostFactory,
+    resolveSpawn: () => {
+      const binary = resolvedBinary ?? resolveMacosHelperBinary(options, deps);
+      resolvedBinary = binary;
+      return { command: binary, args: ["--serve"], helperPath: binary };
+    },
+    peekHelperPath: () => {
+      if (resolvedBinary) return resolvedBinary;
+      const checkExec = deps.isExecutable ?? isExecutableFile;
+      const explicit = options.helperPaths?.macos?.trim();
+      if (explicit && checkExec(resolve(explicit))) return resolve(explicit);
+      const prebuilt = deps.resolvePrebuilt
+        ? deps.resolvePrebuilt(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir })
+        : resolvePrebuiltHelperPath(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir });
+      return prebuilt && checkExec(prebuilt) ? prebuilt : undefined;
+    },
+  });
+}

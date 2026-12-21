@@ -16,6 +16,7 @@ import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireDaemonAuth } from "../../middleware/auth"
 import { uploadAndPersistAttachment } from "../../services/attachment-upload"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import { getPrimaryDb } from "../../services/db"
 import { withR2Retry } from "../../services/r2-retry"
 import { checkRateLimit } from "../../services/rate-limit"
@@ -234,7 +235,11 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       }
       const text = await res.text().catch(() => "")
       try {
-        return c.json(text.length > 0 ? JSON.parse(text) : {}, res.status as 200)
+        const body = text.length > 0 ? JSON.parse(text) : {}
+        if (res.status === 200) {
+          recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "remote_clone", target: "cross_machine" })
+        }
+        return c.json(body, res.status as 200)
       } catch {
         return jsonError(c, 502, "remote tunnel returned invalid response", "INVALID_UPSTREAM_RESPONSE")
       }

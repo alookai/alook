@@ -138,9 +138,9 @@ function ServerRailFrame({
   ariaHidden?: boolean
   children?: ReactNode
 }) {
-  const bottomInsetStyle = {
-    "--community-rail-bottom-inset": `${bottomInset ?? 0}px`,
-  } as CSSProperties
+  const bottomInsetStyle = bottomInset === undefined
+    ? undefined
+    : ({ "--community-rail-bottom-inset": `${bottomInset}px` } as CSSProperties)
   return (
     <nav
       ref={navRef}
@@ -179,7 +179,7 @@ function ServerRailFrame({
             ref={addRef}
             data-slot="community-server-rail-add"
             data-folder-motion={folderMotionActive ? "true" : undefined}
-            className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
+            className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset,0px)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
             {add}
@@ -191,7 +191,10 @@ function ServerRailFrame({
         <div
           data-slot="community-server-rail-footer"
           className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2 pt-2 empty:hidden"
-          style={{ paddingBottom: `calc(${bottomInset ?? 0}px + 0.5rem)` }}
+          style={{
+            ...bottomInsetStyle,
+            paddingBottom: "calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)",
+          }}
         >
           {footer}
         </div>

@@ -13,6 +13,8 @@ import { createThemeScope } from "@/lib/theme/theme-scope"
 import { DEFAULT_THEME_PACK_BODY_CLASS, getLoadedThemePackBodyClass } from "@/lib/theme/theme-styles"
 import { CommunityPreviewNavigation } from "./community-preview-navigation"
 import { CommunityShellLayout } from "./community-shell-layout"
+import shellLayoutCssRaw from "./community-shell-layout.module.css?raw"
+import shellLayoutStyles from "./community-shell-layout.module.css"
 import { COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE } from "./shell-frame-geometry"
 
 const layoutMocks = vi.hoisted(() => ({
@@ -665,5 +667,41 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       styleEl.remove()
       view.unmount()
     }
+  })
+
+  it("drives responsive rail and UserBar underlay clearance from CSS while breakpoint is unknown and syncs after hydration", () => {
+    const renderFor = (breakpoint: Breakpoint, userBarClearancePx?: number) => (
+      <CommunityShellLayout
+        breakpoint={breakpoint}
+        surface="list"
+        rail={<div data-testid="rail-slot" />}
+        sidebar={<div data-testid="sidebar-slot" />}
+        main={<div data-testid="main-slot" />}
+        userBarClearancePx={userBarClearancePx}
+        userBar={<div data-testid="user-bar-slot" />}
+      />
+    )
+
+    const view = render(renderFor("unknown"))
+    const railHost = view.container.querySelector<HTMLElement>("[data-community-rail]")!
+    const underlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-underlay"]')!
+
+    expect(railHost).toHaveClass(shellLayoutStyles.railHost)
+    expect(railHost.style.getPropertyValue("--community-rail-bottom-inset")).toBe("")
+    expect(underlay.style.height).toBe("")
+    expect(shellLayoutCssRaw).toMatch(/\.railHost\s*\{[^}]*--community-rail-bottom-inset:\s*68px;/)
+    expect(shellLayoutCssRaw).toMatch(/@media\s*\(min-width:\s*640px\)\s*\{[\s\S]*?\.railHost\s*\{[^}]*--community-rail-bottom-inset:\s*60px;/)
+
+    view.rerender(renderFor("desktop", 60))
+    expect(railHost.style.getPropertyValue("--community-rail-bottom-inset")).toBe("")
+    expect(underlay.style.height).toBe("60px")
+
+    view.rerender(renderFor("mobile", 68))
+    expect(railHost.style.getPropertyValue("--community-rail-bottom-inset")).toBe("")
+    expect(underlay.style.height).toBe("68px")
+
+    view.rerender(renderFor("desktop", 44))
+    expect(railHost.style.getPropertyValue("--community-rail-bottom-inset")).toBe("44px")
+    expect(underlay.style.height).toBe("44px")
   })
 })
