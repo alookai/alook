@@ -4477,7 +4477,8 @@
       "application": "Web",
       "candidates": [
         "MessageTimelineRail",
-        "TimelineParticipantAvatar"
+        "TimelineParticipantAvatar",
+        "TimelinePreviewCard"
       ],
       "kind": "composition",
       "examples": [

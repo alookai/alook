@@ -4,11 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type
 import type { Msg } from "@/lib/community/models/message"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
-  buildMessageTimeline,
-  computeTimelineMaxTicks,
-  sampleTimelineAnchors,
-  type MessageTimelineModel,
-  type TimelineAnchor,
+  buildMessageTimeline, computeTimelineMaxTicks, sampleTimelineAnchors,
+  type MessageTimelineModel, type TimelineAnchor,
 } from "@/lib/community/messages/message-timeline"
 import type { VirtualizerScrollBridge } from "./use-conversation-scroll-geometry"
 import { useLatestRef } from "@/hooks/use-latest-ref"
@@ -16,23 +13,10 @@ import { useLatestRef } from "@/hooks/use-latest-ref"
 const MIN_RAIL_WIDTH_PX = 512
 const SCROLL_DEBOUNCE_MS = 120
 const CLICK_HOLD_MS = 1100
-const EMPTY_TIMELINE: MessageTimelineModel = { anchors: [], rootByMessageId: new Map() }
-
-type PreviewUiState = {
-  scopeKey: string
-  hoveredId: string | null
-  focusedId: string | null
-  showPreview: boolean
-  topPx: number
-}
-
-const emptyUi = (scopeKey: string): PreviewUiState => ({
-  scopeKey,
-  hoveredId: null,
-  focusedId: null,
-  showPreview: false,
-  topPx: 0,
-})
+const TICK_PITCH_PX = 11
+const EMPTY_TIMELINE: MessageTimelineModel = { anchors: [], rootByMessageId: new Map(), indexById: new Map() }
+const EMPTY_PREVIEW = { scopeKey: "", id: null as string | null, kind: null as "hover" | "focus" | null }
+type PreviewAction = { id: string; kind: "hover" | "focus" } | "leave" | "blur" | "dismiss"
 
 export type MessageTimelineState = {
   containerRef: (node: HTMLDivElement | null) => void
@@ -45,11 +29,7 @@ export type MessageTimelineState = {
   previewAnchor: TimelineAnchor | null
   previewTopPx: number
   engaged: boolean
-  onHoverAnchor: (id: string, el: HTMLButtonElement) => void
-  onFocusAnchor: (id: string, el: HTMLButtonElement, focusVisible: boolean) => void
-  onLeaveRail: () => void
-  onBlurRail: (stillInside: boolean) => void
-  onDismissPreview: () => void
+  onPreview: (action: PreviewAction) => void
   onSelectAnchor: (anchor: TimelineAnchor) => void
   onWheelRail: (event: WheelEvent<HTMLDivElement>) => void
 }
@@ -59,43 +39,48 @@ function findActiveAnchor(
   items: readonly FlatItem[],
   bridge: VirtualizerScrollBridge | undefined,
   capsuleHeight: number,
-  rootByMessageId: ReadonlyMap<string, string>,
+  model: MessageTimelineModel,
   anchorIds: ReadonlySet<string>,
-  anchors: readonly TimelineAnchor[],
 ): string | null {
+  const { anchors, rootByMessageId, indexById } = model
   if (anchors.length === 0) return null
-  if (!bridge || items.length === 0 || root.clientHeight <= 0) return anchors[anchors.length - 1]!.id
+  if (!bridge || items.length === 0 || root.clientHeight <= 0) return anchors.at(-1)!.id
 
   const topOffset = root.scrollTop - bridge.getListTopOffset()
   const visibleHeight = Math.max(0, root.clientHeight - capsuleHeight)
   const firstIdx = bridge.findFirstMessageAtOrBelow(topOffset) ?? 0
   const lastIdx = Math.min(items.length - 1, Math.max(firstIdx, bridge.findLastIndexAbove(topOffset + visibleHeight)))
-
   const rootAt = (idx: number) => {
     const item = items[idx]
-    if (item?.kind !== "message") return null
-    const rootId = rootByMessageId.get(item.m.id)
+    const rootId = item?.kind === "message" ? rootByMessageId.get(item.m.id) : undefined
     return rootId && anchorIds.has(rootId) ? rootId : null
   }
 
   if (root.scrollHeight - root.clientHeight - root.scrollTop <= 24) {
-    for (let i = lastIdx; i >= firstIdx; i -= 1) {
-      const hit = rootAt(i)
-      if (hit) return hit
-    }
-    return anchors[anchors.length - 1]!.id
+    for (let i = lastIdx; i >= firstIdx; i -= 1) { const hit = rootAt(i); if (hit) return hit }
+    return anchors.at(-1)!.id
   }
 
   const focalIdx = Math.max(firstIdx, Math.min(lastIdx, bridge.findFirstMessageAtOrBelow(topOffset + visibleHeight * 0.3) ?? firstIdx))
   for (let i = focalIdx; i >= firstIdx; i -= 1) { const hit = rootAt(i); if (hit) return hit }
   for (let i = focalIdx + 1; i <= lastIdx; i += 1) { const hit = rootAt(i); if (hit) return hit }
 
+  let msgIdx: number | null = null
+  for (let i = focalIdx; i >= 0 && msgIdx === null; i -= 1) {
+    const item = items[i]
+    if (item?.kind === "message") msgIdx = indexById.get(item.m.id) ?? -1
+  }
+  for (let i = focalIdx + 1; i < items.length && msgIdx === null; i += 1) {
+    const item = items[i]
+    if (item?.kind === "message") msgIdx = indexById.get(item.m.id) ?? -1
+  }
+  if (msgIdx === null) return anchors[0]!.id
   let lo = 0
   let hi = anchors.length - 1
   let best = 0
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1
-    if (anchors[mid]!.orderIndex <= focalIdx) { best = mid; lo = mid + 1 } else { hi = mid - 1 }
+    if (anchors[mid]!.orderIndex <= msgIdx) { best = mid; lo = mid + 1 } else { hi = mid - 1 }
   }
   return anchors[best]!.id
 }
@@ -103,17 +88,9 @@ function findActiveAnchor(
 export function useMessageTimeline({
   messages, items, viewerUserId, resolveUserName, scrollRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
 }: {
-  messages: readonly Msg[]
-  items: readonly FlatItem[]
-  viewerUserId?: string
-  resolveUserName?: (userId: string) => string
-  scrollRef: RefObject<HTMLDivElement | null>
-  virtualizerBridge?: VirtualizerScrollBridge
-  capsuleHeight: number
-  scopeKey: string
-  enabled: boolean
-  ready?: boolean
-  defaultWide?: boolean
+  messages: readonly Msg[]; items: readonly FlatItem[]; viewerUserId?: string; resolveUserName?: (userId: string) => string
+  scrollRef: RefObject<HTMLDivElement | null>; virtualizerBridge?: VirtualizerScrollBridge
+  capsuleHeight: number; scopeKey: string; enabled: boolean; ready?: boolean; defaultWide?: boolean
   onJump: (id: string, seq?: number) => void
 }): MessageTimelineState {
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
@@ -125,34 +102,15 @@ export function useMessageTimeline({
     const update = (width: number, height: number) => setSize((prev) => (
       (prev.width >= MIN_RAIL_WIDTH_PX) === (width >= MIN_RAIL_WIDTH_PX)
       && computeTimelineMaxTicks(prev.height) === computeTimelineMaxTicks(height)
-      && Math.abs(prev.height - height) < 12
-        ? prev
-        : { width, height }
+      && Math.abs(prev.height - height) < 12 ? prev : { width, height }
     ))
-    if (typeof ResizeObserver === "undefined") {
-      update(containerEl.clientWidth, containerEl.clientHeight)
-      return
-    }
-    let rafId: number | null = null
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect
-      if (!rect) return
-      const { width, height } = rect
-      if (rafId !== null) window.cancelAnimationFrame(rafId)
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null
-        update(width, height)
-      })
-    })
+    if (typeof ResizeObserver === "undefined") { update(containerEl.clientWidth, containerEl.clientHeight); return }
+    const ro = new ResizeObserver((entries) => { const r = entries[0]?.contentRect; if (r) update(r.width, r.height) })
     ro.observe(containerEl)
-    return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId)
-      ro.disconnect()
-    }
+    return () => ro.disconnect()
   }, [containerEl, enabled])
 
-  const measured = size.width > 0
-  const reserveSlot = enabled && (measured ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
+  const reserveSlot = enabled && (size.width > 0 ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
   const railEligible = enabled && ready && size.width >= MIN_RAIL_WIDTH_PX
   const timeline = useMemo(
     () => (railEligible ? buildMessageTimeline(messages, { viewerUserId, resolveUserName }) : EMPTY_TIMELINE),
@@ -161,120 +119,87 @@ export function useMessageTimeline({
   const anchorIds = useMemo(() => new Set(timeline.anchors.map((a) => a.id)), [timeline.anchors])
   const visible = railEligible && timeline.anchors.length > 0
 
-  const [ui, setUi] = useState<PreviewUiState>(() => emptyUi(scopeKey))
-  const scopedUi = ui.scopeKey === scopeKey ? ui : emptyUi(scopeKey)
+  const [preview, setPreview] = useState(EMPTY_PREVIEW)
+  const scoped = preview.scopeKey === scopeKey ? preview : EMPTY_PREVIEW
   const [active, setActive] = useState({ scopeKey, id: null as string | null })
-  const heldRef = useRef<{ id: string; until: number } | null>(null)
+  const heldIdRef = useRef<string | null>(null)
   const holdTimerRef = useRef<number | null>(null)
-  const syncCtx = useLatestRef({ items, virtualizerBridge, capsuleHeight, rootByMessageId: timeline.rootByMessageId, anchorIds, anchors: timeline.anchors, scopeKey })
+  const syncCtx = useLatestRef({ items, virtualizerBridge, capsuleHeight, scopeKey, anchorIds, timeline })
 
   const clearHold = useCallback(() => {
-    heldRef.current = null
+    heldIdRef.current = null
     if (holdTimerRef.current !== null) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null }
   }, [])
 
   const syncActive = useCallback(() => {
     const ctx = syncCtx.current
     const root = scrollRef.current
-    if (!root || ctx.anchors.length === 0) return
-    const held = heldRef.current
-    const nextId = held && Date.now() < held.until && ctx.anchorIds.has(held.id)
-      ? held.id
-      : findActiveAnchor(root, ctx.items, ctx.virtualizerBridge, ctx.capsuleHeight, ctx.rootByMessageId, ctx.anchorIds, ctx.anchors)
+    if (!root || ctx.timeline.anchors.length === 0) return
+    const nextId = heldIdRef.current && ctx.anchorIds.has(heldIdRef.current)
+      ? heldIdRef.current
+      : findActiveAnchor(root, ctx.items, ctx.virtualizerBridge, ctx.capsuleHeight, ctx.timeline, ctx.anchorIds)
     setActive((prev) => (prev.scopeKey === ctx.scopeKey && prev.id === nextId ? prev : { scopeKey: ctx.scopeKey, id: nextId }))
   }, [scrollRef, syncCtx])
 
-  useEffect(() => clearHold, [clearHold, scopeKey])
-
   useEffect(() => {
-    if (!visible) return
-    const root = scrollRef.current
-    if (!root) return
+    clearHold()
+    const root = visible ? scrollRef.current : null
+    if (!root) return clearHold
+    const ac = new AbortController()
+    const listenerOpts = { passive: true, signal: ac.signal }
     let timerId: number | null = window.setTimeout(() => { timerId = null; syncActive() }, SCROLL_DEBOUNCE_MS)
     const onScroll = () => {
       if (timerId !== null) window.clearTimeout(timerId)
       timerId = window.setTimeout(() => { timerId = null; syncActive() }, SCROLL_DEBOUNCE_MS)
     }
-    root.addEventListener("scroll", onScroll, { passive: true })
-    root.addEventListener("wheel", clearHold, { passive: true })
-    root.addEventListener("pointerdown", clearHold, { passive: true })
-    return () => {
-      if (timerId !== null) window.clearTimeout(timerId)
-      root.removeEventListener("scroll", onScroll)
-      root.removeEventListener("wheel", clearHold)
-      root.removeEventListener("pointerdown", clearHold)
-    }
+    root.addEventListener("scroll", onScroll, listenerOpts)
+    root.addEventListener("wheel", clearHold, listenerOpts)
+    root.addEventListener("pointerdown", clearHold, listenerOpts)
+    return () => { clearHold(); if (timerId !== null) window.clearTimeout(timerId); ac.abort() }
   }, [clearHold, scrollRef, syncActive, visible, scopeKey, timeline.anchors.length])
 
-  const activeId = active.scopeKey === scopeKey && active.id && anchorIds.has(active.id)
-    ? active.id
-    : timeline.anchors.at(-1)?.id ?? null
+  const activeId = active.scopeKey === scopeKey && active.id && anchorIds.has(active.id) ? active.id : timeline.anchors.at(-1)?.id ?? null
+  const anchors = useMemo(() => sampleTimelineAnchors(timeline.anchors, size.height, activeId, scoped.id), [activeId, scoped.id, size.height, timeline.anchors])
 
-  const anchors = useMemo(
-    () => sampleTimelineAnchors(timeline.anchors, size.height, activeId, scopedUi.hoveredId ?? scopedUi.focusedId),
-    [activeId, scopedUi.focusedId, scopedUi.hoveredId, size.height, timeline.anchors],
-  )
-
-  const measureMidY = useCallback((btn: HTMLButtonElement) => {
-    const rail = btn.closest<HTMLElement>('[data-slot="message-timeline-rail"]')
-    if (!rail) return 0
-    const railRect = rail.getBoundingClientRect()
-    const btnRect = btn.getBoundingClientRect()
-    const min = 96
-    return Math.max(min, Math.min(Math.max(min, railRect.height - capsuleHeight - 96), btnRect.top - railRect.top + btnRect.height / 2))
-  }, [capsuleHeight])
-
-  const onHoverAnchor = useCallback((id: string, el: HTMLButtonElement) => {
-    setUi({ scopeKey, hoveredId: id, focusedId: null, showPreview: true, topPx: measureMidY(el) })
-  }, [measureMidY, scopeKey])
-
-  const onFocusAnchor = useCallback((id: string, el: HTMLButtonElement, focusVisible: boolean) => {
-    if (!focusVisible) return
-    setUi({ scopeKey, hoveredId: null, focusedId: id, showPreview: true, topPx: measureMidY(el) })
-  }, [measureMidY, scopeKey])
-
-  const onLeaveRail = useCallback(() => {
-    setUi((prev) => (prev.scopeKey !== scopeKey ? emptyUi(scopeKey) : { ...prev, hoveredId: null, showPreview: false }))
-  }, [scopeKey])
-
-  const onBlurRail = useCallback((stillInside: boolean) => {
-    if (stillInside) return
-    setUi((prev) => (prev.scopeKey !== scopeKey ? emptyUi(scopeKey) : { ...prev, focusedId: null, showPreview: Boolean(prev.hoveredId) }))
-  }, [scopeKey])
-
-  const onDismissPreview = useCallback(() => {
-    setUi((prev) => ({ ...(prev.scopeKey === scopeKey ? prev : emptyUi(scopeKey)), hoveredId: null, showPreview: false }))
+  const onPreview = useCallback((action: PreviewAction) => {
+    if (action === "dismiss") setPreview(EMPTY_PREVIEW)
+    else if (action === "leave" || action === "blur") {
+      const target = action === "leave" ? "hover" : "focus"
+      setPreview((p) => (p.scopeKey === scopeKey && p.kind === target ? EMPTY_PREVIEW : p))
+    } else setPreview({ scopeKey, id: action.id, kind: action.kind })
   }, [scopeKey])
 
   const onSelectAnchor = useCallback((anchor: TimelineAnchor) => {
     clearHold()
-    heldRef.current = { id: anchor.id, until: Date.now() + CLICK_HOLD_MS }
+    setPreview(EMPTY_PREVIEW)
+    heldIdRef.current = anchor.id
     setActive({ scopeKey, id: anchor.id })
     holdTimerRef.current = window.setTimeout(() => {
       holdTimerRef.current = null
-      if (heldRef.current?.id === anchor.id) heldRef.current = null
+      if (heldIdRef.current === anchor.id) heldIdRef.current = null
       syncActive()
     }, CLICK_HOLD_MS)
-    onJump(anchor.id, anchor.seq)
+    onJump(anchor.id, anchor.rootMessage?.seq)
   }, [clearHold, onJump, scopeKey, syncActive])
 
   const onWheelRail = useCallback((event: WheelEvent<HTMLDivElement>) => {
     const scroller = scrollRef.current
-    if (!scroller || event.deltaY === 0) return
-    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1
-    scroller.scrollTop += event.deltaY * scale
+    if (scroller && event.deltaY !== 0) {
+      scroller.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1)
+    }
   }, [scrollRef])
 
-  const previewId = scopedUi.showPreview ? (scopedUi.hoveredId ?? scopedUi.focusedId) : null
-  const previewAnchor = useMemo(() => (previewId ? anchors.find((a) => a.id === previewId) ?? null : null), [anchors, previewId])
+  const previewIdx = scoped.id ? anchors.findIndex((a) => a.id === scoped.id) : -1
+  const usable = Math.max(0, size.height - capsuleHeight)
+  const minMid = Math.min(96, Math.max(48, usable / 2))
+  const rawMid = usable / 2 + (previewIdx - (anchors.length - 1) / 2) * TICK_PITCH_PX
+  const previewTopPx = previewIdx >= 0 ? Math.max(minMid, Math.min(Math.max(minMid, usable - minMid), rawMid)) : 0
 
   return {
     containerRef, reserveSlot, visible, anchors, activeId,
-    highlightedId: scopedUi.hoveredId ?? scopedUi.focusedId ?? activeId,
-    focusedId: scopedUi.focusedId,
-    previewAnchor,
-    previewTopPx: scopedUi.topPx,
-    engaged: Boolean(scopedUi.hoveredId || scopedUi.focusedId),
-    onHoverAnchor, onFocusAnchor, onLeaveRail, onBlurRail, onDismissPreview, onSelectAnchor, onWheelRail,
+    highlightedId: scoped.id ?? activeId,
+    focusedId: scoped.kind === "focus" ? scoped.id : null,
+    previewAnchor: previewIdx >= 0 ? anchors[previewIdx]! : null,
+    previewTopPx, engaged: Boolean(scoped.id), onPreview, onSelectAnchor, onWheelRail,
   }
 }

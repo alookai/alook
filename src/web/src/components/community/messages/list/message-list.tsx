@@ -283,8 +283,9 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   })
   const reducedMotion = useReducedMotion()
   const breakpoint = useBreakpoint()
-  const timelineEnabled = breakpoint === "desktop" && !resolvedProps.embedded && !controller.selectMode
-  const timelineReady = !controller.isLoading
+  const timelineEnabled = breakpoint === "desktop" && !resolvedProps.embedded
+  const timelineReady = !controller.selectMode
+    && !controller.isLoading
     && !controller.initialPosition.showSkeleton
     && !(resolvedProps.messages.length === 0 && resolvedProps.initialLoadError)
   const timeline = useMessageTimeline({
@@ -317,21 +318,23 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     resolvedProps.positioningActive !== false,
     firstMessageKeyOf(controller.items),
   ) ?? null
-  return renderMessageListView(resolvedProps, controller, () => (
-    <MessageUpdateMotionContext.Provider value={motionActive}>
-      <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
-        <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
-          <VirtualizedMessageRows
-            controller={controller}
-            resolvedProps={resolvedProps}
-            bridgeProxy={virtualizerBridgeProxy}
-            activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
-            selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
-            transientPinKey={prependPinKey}
-            onRowMounted={notifyArrivalRowMounted}
-          />
-        </MessageOverlayHostProvider>
-      </MessageSelectionQuoteHostContext.Provider>
-    </MessageUpdateMotionContext.Provider>
-  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, timeline)
+  return (
+    <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
+      {renderMessageListView(resolvedProps, controller, () => (
+        <MessageUpdateMotionContext.Provider value={motionActive}>
+          <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+            <VirtualizedMessageRows
+              controller={controller}
+              resolvedProps={resolvedProps}
+              bridgeProxy={virtualizerBridgeProxy}
+              activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
+              selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
+              transientPinKey={prependPinKey}
+              onRowMounted={notifyArrivalRowMounted}
+            />
+          </MessageSelectionQuoteHostContext.Provider>
+        </MessageUpdateMotionContext.Provider>
+      ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, timeline)}
+    </MessageOverlayHostProvider>
+  )
 }

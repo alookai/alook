@@ -1,29 +1,41 @@
 import React, { useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
 import type { Msg } from "@/lib/community/models/message"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import type { VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll-geometry"
 import * as timelineModel from "@/lib/community/messages/message-timeline"
 import { useMessageTimeline } from "@/hooks/community/use-message-timeline"
+import { MessageOverlayHostProvider } from "../message-overlay-host"
 import { MessageTimelineRail } from "./message-timeline-rail"
+import { tid } from "@/lib/community/testids"
 
-vi.mock("../message", () => ({
-  Message: ({ m, readOnly, compact, avatarSize }: { m: Msg; readOnly?: boolean; compact?: boolean; avatarSize?: number }) =>
-    React.createElement(
-      "div",
-      {
-        "data-testid": "reused-message-preview",
-        "data-msg-read-only": readOnly ? "true" : "false",
-        "data-compact": compact ? "true" : "false",
-        "data-avatar-size": String(avatarSize ?? 40),
-      },
-      `${m.authorName ?? ""}: ${m.content ?? ""}`,
-    ),
+vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
+  useCanonicalCommunityIdentity: (userId: string | null | undefined) => (
+    userId === "u-maya"
+      ? { userId, name: "Maya", discriminator: "", avatar: "M", avatarVersion: 0 }
+      : userId === "u-jordan"
+        ? { userId, name: "Jordan", discriminator: "", avatar: "J", avatarVersion: 0 }
+        : userId === "u-me"
+          ? { userId, name: "Viewer", discriminator: "", avatar: "V", avatarVersion: 0 }
+          : undefined
+  ),
+  useCanonicalCommunityProfile: (userId: string | null | undefined) => (
+    userId === "u-maya"
+      ? { userId, name: "Maya", discriminator: "", avatar: "M", avatarVersion: 0 }
+      : userId === "u-jordan"
+        ? { userId, name: "Jordan", discriminator: "", avatar: "J", avatarVersion: 0 }
+        : userId === "u-me"
+          ? { userId, name: "Viewer", discriminator: "", avatar: "V", avatarVersion: 0 }
+          : undefined
+  ),
 }))
 
-vi.mock("@/lib/community-db/projections", () => ({
-  useCanonicalCommunityIdentity: () => null,
+vi.mock("@/components/community/social/community-invite-card", () => ({
+  CommunityInviteCard: () => React.createElement("div", { "data-testid": "forbidden-invite-card" }, "Invite"),
 }))
 
 let observedCallbacks: Array<(entries: ResizeObserverEntry[]) => void> = []
@@ -47,7 +59,6 @@ function triggerContainerResize(width: number, height: number) {
   for (const cb of observedCallbacks) {
     cb([{ contentRect: { width, height } } as ResizeObserverEntry])
   }
-  vi.advanceTimersByTime(20)
 }
 
 const SAMPLE_MESSAGES: Msg[] = [
@@ -101,19 +112,16 @@ const SAMPLE_MESSAGES: Msg[] = [
   },
 ]
 
-const SAMPLE_ITEMS: FlatItem[] = SAMPLE_MESSAGES.map((m) => ({
-  kind: "message" as const,
-  key: m.id,
-  m: { ...m, grouped: false },
-}))
+const toFlatItems = (messages: readonly Msg[]): FlatItem[] =>
+  messages.map((m) => ({ kind: "message" as const, key: m.id, m: { ...m, grouped: false } }))
 
-function createBridge(firstVisibleIndexRef: { current: number }): VirtualizerScrollBridge {
+function createBridge(firstVisibleIndexRef: { current: number }, itemCount: number): VirtualizerScrollBridge {
   return {
-    getTotalSize: () => 2000,
+    getTotalSize: () => itemCount * 200,
     getListTopOffset: () => 0,
     getItemBounds: (i) => ({ start: i * 200, end: (i + 1) * 200, size: 200 }),
     findFirstMessageAtOrBelow: () => firstVisibleIndexRef.current,
-    findLastIndexAbove: () => Math.min(SAMPLE_ITEMS.length - 1, firstVisibleIndexRef.current + 1),
+    findLastIndexAbove: () => Math.min(itemCount - 1, firstVisibleIndexRef.current),
     estimatePrefixHeight: () => 0,
     syncScrollOffset: () => {},
     setTransientPinKeys: () => {},
@@ -121,54 +129,69 @@ function createBridge(firstVisibleIndexRef: { current: number }): VirtualizerScr
 }
 
 function Harness({
+  messages = SAMPLE_MESSAGES,
+  items = toFlatItems(messages),
   enabled = true,
+  ready = true,
   initialWidth = 720,
   initialHeight = 640,
-  firstVisibleIndexRef = { current: 4 },
+  capsuleHeight = 40,
+  firstVisibleIndexRef = { current: items.length - 1 },
   onJump = vi.fn(),
 }: {
+  messages?: readonly Msg[]
+  items?: readonly FlatItem[]
   enabled?: boolean
+  ready?: boolean
   initialWidth?: number
   initialHeight?: number
+  capsuleHeight?: number
   firstVisibleIndexRef?: { current: number }
   onJump?: (id: string, seq?: number) => void
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const [bridge] = useState(() => createBridge(firstVisibleIndexRef))
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+  const [bridge] = useState(() => createBridge(firstVisibleIndexRef, items.length))
   const timeline = useMessageTimeline({
-    messages: SAMPLE_MESSAGES,
-    items: SAMPLE_ITEMS,
+    messages,
+    items,
     viewerUserId: "u-me",
     scrollRef,
     virtualizerBridge: bridge,
-    capsuleHeight: 40,
+    capsuleHeight,
     scopeKey: "channel:1",
     enabled,
+    ready,
     onJump,
   })
 
   return (
-    <div
-      ref={(node) => {
-        if (node) {
-          Object.defineProperty(node, "clientWidth", { configurable: true, value: initialWidth })
-          Object.defineProperty(node, "clientHeight", { configurable: true, value: initialHeight })
-        }
-        timeline.containerRef(node)
-      }}
-    >
-      <div
-        ref={(node) => {
-          if (node) {
-            Object.defineProperty(node, "clientHeight", { configurable: true, value: initialHeight })
-            Object.defineProperty(node, "scrollHeight", { configurable: true, value: 2000 })
-          }
-          scrollRef.current = node
-        }}
-        data-testid="mock-scroller"
-      />
-      <MessageTimelineRail timeline={timeline} capsuleHeight={40} viewerUserId="u-me" />
-    </div>
+    <QueryClientProvider client={queryClient}>
+      <MessageOverlayHostProvider scrollRef={scrollRef}>
+        <div
+          data-reserve-slot={timeline.reserveSlot ? "true" : "false"}
+          ref={(node) => {
+            if (node) {
+              Object.defineProperty(node, "clientWidth", { configurable: true, value: initialWidth })
+              Object.defineProperty(node, "clientHeight", { configurable: true, value: initialHeight })
+            }
+            timeline.containerRef(node)
+          }}
+        >
+          <div
+            ref={(node) => {
+              if (node) {
+                Object.defineProperty(node, "clientHeight", { configurable: true, value: initialHeight })
+                Object.defineProperty(node, "scrollHeight", { configurable: true, value: Math.max(initialHeight + 500, items.length * 200) })
+              }
+              scrollRef.current = node
+            }}
+            data-testid="mock-scroller"
+          />
+          <MessageTimelineRail timeline={timeline} capsuleHeight={capsuleHeight} viewerUserId="u-me" />
+        </div>
+      </MessageOverlayHostProvider>
+    </QueryClientProvider>
   )
 }
 
@@ -187,16 +210,21 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     globalThis.ResizeObserver = originalResizeObserver
   })
 
-  it("performs zero timeline tree computation when disabled or narrower than 512px", () => {
+  it("performs zero timeline tree computation when disabled or narrower than 512px and preserves desktop slot while not ready", () => {
     const spy = vi.spyOn(timelineModel, "buildMessageTimeline")
 
-    const mobile = render(<Harness enabled={false} initialWidth={720} />)
+    const mobile = renderCommunity(<Harness enabled={false} initialWidth={720} />)
     expect(mobile.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
     mobile.unmount()
 
-    const narrow = render(<Harness enabled initialWidth={460} />)
-    act(() => { vi.advanceTimersByTime(20) })
+    const selectModeView = renderCommunity(<Harness enabled ready={false} initialWidth={720} />)
+    expect(selectModeView.container.querySelector('[data-reserve-slot="true"]')).not.toBeNull()
+    expect(selectModeView.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
+    selectModeView.unmount()
+
+    const narrow = renderCommunity(<Harness enabled initialWidth={460} />)
     expect(narrow.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
 
@@ -209,60 +237,198 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     narrow.unmount()
   })
 
-  it("renders reused read-only Message, participant avatars, unified reply count, Thread icon, and omits empty footer", () => {
-    const view = render(<Harness />)
-    act(() => { vi.advanceTimersByTime(20) })
+  it("renders real read-only Message previews safely with 0 iframes, 0 remote/duplicate images, uncached external author, and safe short-pane clamp", () => {
+    const richMessages: Msg[] = [
+      {
+        id: "m-rich",
+        type: "chat",
+        seq: 1,
+        authorId: "u-maya",
+        authorName: "Maya",
+        content: "Check https://alook.ai/c/invite/tok123\n```mermaid\ngraph TD\nA-->B\n```",
+        attachments: [
+          { id: "att-img", kind: "image", name: "shot.png", contentType: "image/png", sizeBytes: 1024, url: "https://cdn.example.test/shot.png", width: 800, height: 600 },
+          { id: "att-html", kind: "file", name: "demo.html", contentType: "text/html", size: "512 B", sizeBytes: 512, url: "https://cdn.example.test/demo.html" },
+        ],
+        embeds: [{ title: "Embed card", desc: "Should not fetch", image: { url: "https://cdn.example.test/og.png" } }],
+        createdAt: "2026-12-21T10:00:00.000Z",
+      },
+      {
+        id: "m-rich-reply",
+        type: "chat",
+        seq: 2,
+        authorId: "u-alex",
+        authorName: "Alex",
+        content: "Looks good",
+        replyTo: { id: "m-rich", authorId: "u-maya", authorName: "Maya", text: "Check" },
+        createdAt: "2026-12-21T10:01:00.000Z",
+      },
+      {
+        id: "m-ext-reply",
+        type: "chat",
+        seq: 3,
+        authorId: "u-sam",
+        authorName: "Sam",
+        content: "Replying to uncached external root",
+        replyTo: { id: "m-ext-0", authorId: "u-uncached", authorName: "Elena", text: "Earlier uncached root" },
+        createdAt: "2026-12-21T10:02:00.000Z",
+      },
+      {
+        id: "m-deleted-root",
+        type: "chat",
+        seq: 4,
+        authorId: "u-maya",
+        authorName: "Maya",
+        content: "Secret deleted content",
+        deletedAt: "2026-12-21T10:03:00.000Z",
+        createdAt: "2026-12-21T10:02:30.000Z",
+      },
+      {
+        id: "m-deleted-reply",
+        type: "chat",
+        seq: 5,
+        authorId: "u-alex",
+        authorName: "Alex",
+        content: "Still discussing it",
+        replyTo: { id: "m-deleted-root", authorId: "u-maya", authorName: "Maya", text: "Secret deleted content" },
+        createdAt: "2026-12-21T10:03:30.000Z",
+      },
+    ]
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    const view = renderCommunity(<Harness messages={richMessages} initialHeight={140} capsuleHeight={40} />)
     const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
     expect(ticks).toHaveLength(3)
 
-    // 1. Quote chain preview
+    // 1. Rich root preview strips attachments/embeds/invites/mermaid & avoids getBoundingClientRect
+    rectSpy.mockClear()
+    fireEvent.pointerEnter(ticks[0]!, { pointerType: "mouse" })
+    expect(rectSpy).not.toHaveBeenCalled()
+    const card = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    expect(card).toHaveClass("pointer-events-none", "max-h-56", "overflow-hidden")
+    expect(card.style.transform).toBe("translate3d(0, calc(50px - 50%), 0)")
+    expect(card.querySelectorAll("iframe")).toHaveLength(0)
+    expect(card.querySelectorAll("img")).toHaveLength(0)
+    expect(card.querySelectorAll(`[data-testid="${tid.messageImage("m-rich", 0)}"]`)).toHaveLength(0)
+    expect(card.querySelector('[data-testid="forbidden-invite-card"]')).toBeNull()
+    expect(card.textContent).toContain("Maya")
+    expect(card.textContent).toContain("1 reply")
+
+    // 2. Uncached external root preserves authorName instead of "Deleted user"
+    fireEvent.pointerEnter(ticks[1]!, { pointerType: "mouse" })
+    const extCard = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    expect(extCard.textContent).toContain("Elena")
+    expect(extCard.textContent).not.toContain("Deleted user")
+
+    // 3. Soft-deleted root with live reply renders plain text without DeletedMessageRow / duplicate testid
+    fireEvent.pointerEnter(ticks[2]!, { pointerType: "mouse" })
+    const delCard = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    expect(delCard.textContent).toContain("Original message deleted")
+    expect(delCard.querySelector(`[data-testid="${tid.messageDeleted("m-deleted-root")}"]`)).toBeNull()
+    view.unmount()
+  })
+
+  it("renders participant avatars, unified reply count, Thread icon, omits empty footer, and dismisses preview immediately on click or Enter", () => {
+    const onJump = vi.fn()
+    const view = renderCommunity(<Harness onJump={onJump} />)
+    const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
+    expect(ticks).toHaveLength(3)
+
+    // Quote chain preview
     fireEvent.pointerEnter(ticks[0]!, { pointerType: "mouse" })
     const card = view.container.querySelector('[data-slot="timeline-preview-card"]')!
-    expect(card).toHaveClass("pointer-events-none")
-    expect(card.querySelectorAll("button")).toHaveLength(0)
-    const reused = view.getByTestId("reused-message-preview")
-    expect(reused).toHaveAttribute("data-msg-read-only", "true")
-    expect(reused).toHaveAttribute("data-compact", "true")
-    expect(reused).toHaveAttribute("data-avatar-size", "28")
     expect(card.textContent).toContain("2 replies")
     expect(card.textContent).not.toMatch(/Thread\s*\(/i)
     expect(card.textContent).toContain("Sam: Latest reply in chain")
     expect(card.querySelectorAll('[data-slot="timeline-preview-participants"] [data-slot="avatar"]')).toHaveLength(2)
 
-    // 2. Standalone Thread preview renders subtle EntityIcon before thread title
+    // Click immediately dismisses preview card
+    fireEvent.click(ticks[0]!)
+    expect(onJump).toHaveBeenCalledWith("m1", 1)
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+
+    // Standalone Thread preview renders subtle EntityIcon before thread title
     fireEvent.pointerEnter(ticks[1]!, { pointerType: "mouse" })
     const threadTitle = view.container.querySelector('[data-slot="timeline-preview-thread-title"]')!
-    expect(threadTitle).not.toBeNull()
     expect(threadTitle.querySelector("svg")).not.toBeNull()
     expect(threadTitle.textContent).toContain("Scroll budget notes")
     expect(view.container.querySelector('[data-slot="timeline-preview-participants"]')?.textContent).toContain("6 replies")
 
-    // 3. Viewer standalone message omits footer completely
+    // Viewer standalone message omits footer completely
     fireEvent.pointerEnter(ticks[2]!, { pointerType: "mouse" })
     expect(view.container.querySelector('[data-slot="timeline-preview-participants"]')).toBeNull()
     expect(view.container.querySelector('[data-slot="timeline-preview-thread-title"]')).toBeNull()
 
-    fireEvent.pointerLeave(view.getByRole("toolbar"))
+    // Keyboard focus-visible + Enter dismisses preview card
+    vi.spyOn(ticks[2]!, "matches").mockImplementation((sel: string) => sel === ":focus-visible")
+    fireEvent.focus(ticks[2]!)
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).not.toBeNull()
+    fireEvent.click(ticks[2]!)
     expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    view.unmount()
+  })
+
+  it("maps active anchor accurately across date dividers, collapsed folds, and >400 messages without mixing index spaces", () => {
+    const messages: Msg[] = Array.from({ length: 430 }, (_, i) => ({
+      id: `m-${i}`,
+      type: "chat",
+      seq: i + 1,
+      authorId: i === 50 || i === 120 || i === 380 ? "u-me" : "u-peer",
+      authorName: i === 50 || i === 120 || i === 380 ? "Viewer" : "Peer",
+      content: `Message ${i}`,
+      createdAt: "2026-12-21T10:00:00.000Z",
+    }))
+
+    // Inject 25 date dividers & collapsed folds so FlatItem[] index diverges significantly from messages[] index
+    const items: FlatItem[] = []
+    for (let i = 0; i < messages.length; i += 1) {
+      if (i % 15 === 0) items.push({ kind: "divider", key: `div-${i}`, dateLabel: `Day ${i}`, newDivider: i === 120, messageId: messages[i]!.id })
+      if (i % 40 === 5) items.push({ kind: "muted-fold", key: `fold-${i}`, groupId: `g-${i}`, label: "Muted", count: 3, messageIds: [] } as unknown as FlatItem)
+      items.push({ kind: "message", key: messages[i]!.id, m: { ...messages[i]!, grouped: false } })
+    }
+
+    // Place viewport on standalone peer message m-125 (between anchors m-120 and m-380)
+    const targetFlatIdx = items.findIndex((item) => item.kind === "message" && item.m.id === "m-125")
+    expect(targetFlatIdx).toBeGreaterThan(125 + 10)
+
+    const firstVisibleIndexRef = { current: targetFlatIdx }
+    const view = renderCommunity(
+      <Harness messages={messages} items={items} firstVisibleIndexRef={firstVisibleIndexRef} initialHeight={800} />,
+    )
+    act(() => { vi.advanceTimersByTime(150) })
+
+    // m-120 (NOT m-380!) must be active despite FlatItem index being > 135
+    const activeTick = view.container.querySelector('[data-slot="timeline-tick"][data-active="true"]')
+    expect(activeTick?.getAttribute("data-timeline-anchor-id")).toBe("m-120")
+
+    // Viewport on a divider row after m-120 resolves nearest message m-134 -> anchor m-120
+    firstVisibleIndexRef.current = items.findIndex((item) => item.kind === "divider" && item.key === "div-135")
+    fireEvent.scroll(view.getByTestId("mock-scroller"))
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(view.container.querySelector('[data-slot="timeline-tick"][data-active="true"]')?.getAttribute("data-timeline-anchor-id")).toBe("m-120")
+
+    // Viewport on message m-10 (older than the 400-message scan tail starting at index 30) clamps safely to earliest anchor m-50
+    firstVisibleIndexRef.current = items.findIndex((item) => item.kind === "message" && item.m.id === "m-10")
+    fireEvent.scroll(view.getByTestId("mock-scroller"))
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(view.container.querySelector('[data-slot="timeline-tick"][data-active="true"]')?.getAttribute("data-timeline-anchor-id")).toBe("m-50")
+    view.unmount()
   })
 
   it("supports keyboard roving toolbar, click-to-jump, descendant scroll sync, and wheel passthrough", () => {
     const onJump = vi.fn()
     const firstVisibleIndexRef = { current: 2 } // descendant m3 of root m1
-    const view = render(<Harness firstVisibleIndexRef={firstVisibleIndexRef} onJump={onJump} />)
-    act(() => { vi.advanceTimersByTime(20) })
+    const view = renderCommunity(<Harness firstVisibleIndexRef={firstVisibleIndexRef} onJump={onJump} />)
 
     const toolbar = view.getByRole("toolbar", { name: "Conversation timeline" })
     expect(toolbar).toHaveAttribute("aria-orientation", "vertical")
     const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
 
-    // Descendant m3 maps active tick to root m1 after async debounced sync
     act(() => { vi.advanceTimersByTime(150) })
     expect(ticks[0]).toHaveAttribute("data-active", "true")
     expect(ticks[0]).toHaveAttribute("tabindex", "0")
     expect(ticks[1]).toHaveAttribute("tabindex", "-1")
 
-    // Keyboard roving focus
     act(() => { ticks[0]!.focus() })
     fireEvent.keyDown(toolbar, { key: "ArrowDown" })
     expect(document.activeElement).toBe(ticks[1])
@@ -273,12 +439,10 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     fireEvent.keyDown(toolbar, { key: "Escape" })
     expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
 
-    // Click jumps to root message
     fireEvent.click(ticks[1]!)
     expect(onJump).toHaveBeenCalledWith("m4", 4)
     expect(ticks[1]).toHaveAttribute("data-active", "true")
 
-    // Wheel forwards scroll delta to scroller
     const scroller = view.getByTestId("mock-scroller")
     scroller.scrollTop = 100
     const rail = view.container.querySelector('[data-slot="message-timeline-rail"]')!
@@ -287,10 +451,10 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     fireEvent.wheel(rail, { deltaY: 2, deltaMode: 1 })
     expect(scroller.scrollTop).toBe(252)
 
-    // Manual wheel clears click-hold and debounced scroll sync updates active tick back to descendant root m1
     fireEvent.wheel(scroller, { deltaY: -40 })
     fireEvent.scroll(scroller)
     act(() => { vi.advanceTimersByTime(150) })
     expect(ticks[0]).toHaveAttribute("data-active", "true")
+    view.unmount()
   })
 })

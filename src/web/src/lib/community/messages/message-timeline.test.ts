@@ -4,6 +4,7 @@ import {
   MAX_TIMELINE_SCAN_MESSAGES,
   buildMessageTimeline,
   computeTimelineMaxTicks,
+  formatTimelineReplyCount,
   sampleTimelineAnchors,
 } from "./message-timeline"
 
@@ -25,6 +26,7 @@ describe("buildMessageTimeline", () => {
     const model = buildMessageTimeline([], { viewerUserId: "u-me" })
     expect(model.anchors).toEqual([])
     expect(model.rootByMessageId.size).toBe(0)
+    expect(model.indexById.size).toBe(0)
   })
 
   it("recovers multi-hop quote chains onto one root anchor with deduped participants", () => {
@@ -40,9 +42,9 @@ describe("buildMessageTimeline", () => {
     expect(model.anchors).toHaveLength(1)
     const root = model.anchors[0]!
     expect(root.id).toBe("m1")
-    expect(root.inWindow).toBe(true)
+    expect(root.rootMessage?.id).toBe("m1")
     expect(root.replyCount).toBe(3)
-    expect(root.summaryLabel).toBe("3 replies")
+    expect(formatTimelineReplyCount(root.replyCount)).toBe("3 replies")
     expect(root.secondaryMessage?.id).toBe("m4")
     expect(root.participants.map((p) => p.id)).toEqual(["u-b", "u-c"])
     expect(model.rootByMessageId.get("m1")).toBe("m1")
@@ -50,6 +52,7 @@ describe("buildMessageTimeline", () => {
     expect(model.rootByMessageId.get("m3")).toBe("m1")
     expect(model.rootByMessageId.get("m4")).toBe("m1")
     expect(model.rootByMessageId.has("m5")).toBe(false)
+    expect(model.indexById.get("m5")).toBe(4)
   })
 
   it("anchors standalone threads and merges nested threads into their quote root with unified total count", () => {
@@ -86,13 +89,13 @@ describe("buildMessageTimeline", () => {
 
     const merged = model.anchors[0]!
     expect(merged.replyCount).toBe(5)
-    expect(merged.summaryLabel).toBe("5 replies")
+    expect(formatTimelineReplyCount(merged.replyCount)).toBe("5 replies")
     expect(merged.participants.map((p) => p.id)).toEqual(["u-b", "u-c"])
     expect(model.rootByMessageId.get("m2")).toBe("m1")
 
     const standaloneThread = model.anchors[1]!
     expect(standaloneThread.replyCount).toBe(1)
-    expect(standaloneThread.summaryLabel).toBe("1 reply")
+    expect(formatTimelineReplyCount(standaloneThread.replyCount)).toBe("1 reply")
     expect(standaloneThread.threadName).toBe("Scroll budget")
     expect(standaloneThread.participants.map((p) => p.id)).toEqual(["u-e"])
   })
@@ -108,7 +111,7 @@ describe("buildMessageTimeline", () => {
     const model = buildMessageTimeline(messages, { viewerUserId: "u-me" })
     expect(model.anchors.map((a) => a.id)).toEqual(["m1", "m3"])
     expect(model.anchors[0]!.replyCount).toBe(0)
-    expect(model.anchors[0]!.summaryLabel).toBeUndefined()
+    expect(formatTimelineReplyCount(model.anchors[0]!.replyCount)).toBeUndefined()
     expect(model.anchors[0]!.participants).toEqual([])
     expect(model.anchors[1]!.replyCount).toBe(1)
     expect(model.rootByMessageId.get("m4")).toBe("m3")
@@ -131,9 +134,58 @@ describe("buildMessageTimeline", () => {
     const model = buildMessageTimeline(messages, { viewerUserId: "u-me" })
     expect(model.anchors).toHaveLength(1)
     expect(model.anchors[0]!.id).toBe("m0")
-    expect(model.anchors[0]!.inWindow).toBe(false)
+    expect(model.anchors[0]!.rootMessage).toBeUndefined()
     expect(model.anchors[0]!.externalText).toBe("Earlier loaded root")
     expect(model.anchors[0]!.externalAuthorId).toBe("u-a")
+  })
+
+  it("excludes soft-deleted rows, work-turn rows, and work-agent approval cards from anchors and reply counts", () => {
+    const messages: Msg[] = [
+      makeMsg("m1", { authorId: "u-me", authorName: "Viewer", deletedAt: "2026-12-21T10:01:00.000Z" }),
+      makeMsg("m2", { authorId: "u-a", authorName: "Maya", content: "Live root" }),
+      makeMsg("m3", {
+        authorId: "u-b",
+        authorName: "Alex",
+        content: "Live reply",
+        replyTo: { id: "m2", authorId: "u-a", authorName: "Maya", text: "Live root" },
+      }),
+      makeMsg("m4", {
+        authorId: "u-c",
+        authorName: "Sam",
+        content: "Deleted reply",
+        deletedAt: "2026-12-21T10:03:00.000Z",
+        replyTo: { id: "m2", authorId: "u-a", authorName: "Maya", text: "Live root" },
+      }),
+      makeMsg("m5", {
+        authorId: "u-me",
+        authorName: "Viewer",
+        workTurn: { status: "done", blocks: [] } as unknown as Msg["workTurn"],
+      }),
+      makeMsg("m6", {
+        authorId: "u-me",
+        authorName: "Viewer",
+        botTrigger: {
+          requestId: "req-1",
+          requesterId: "u-me",
+          ownerUserId: "u-me",
+          status: "pending",
+        } as unknown as Msg["botTrigger"],
+      }),
+      makeMsg("m7", { authorId: "u-a", authorName: "Maya", content: "Soft-deleted root", deletedAt: "2026-12-21T10:04:00.000Z" }),
+      makeMsg("m8", {
+        authorId: "u-b",
+        authorName: "Alex",
+        content: "Live reply to deleted root",
+        replyTo: { id: "m7", authorId: "u-a", authorName: "Maya", text: "Soft-deleted root" },
+      }),
+    ]
+
+    const model = buildMessageTimeline(messages, { viewerUserId: "u-me" })
+    expect(model.anchors.map((a) => a.id)).toEqual(["m2", "m7"])
+    expect(model.anchors[0]!.replyCount).toBe(1)
+    expect(model.anchors[0]!.secondaryMessage?.id).toBe("m3")
+    expect(model.anchors[1]!.replyCount).toBe(1)
+    expect(model.anchors[1]!.rootMessage?.deletedAt).toBeDefined()
   })
 
   it("guards against reply cycles and ignores failed, system, and bot-muted rows", () => {
@@ -150,7 +202,7 @@ describe("buildMessageTimeline", () => {
     expect(model.anchors.map((a) => a.id)).toEqual(["c1", "self"])
   })
 
-  it("caps scanning to MAX_TIMELINE_SCAN_MESSAGES and resolves 400-deep chains in O(N)", () => {
+  it("caps scanning to MAX_TIMELINE_SCAN_MESSAGES, preserves message-array indexById, and resolves 400-deep chains in O(N)", () => {
     const chain400: Msg[] = Array.from({ length: 400 }, (_, i) =>
       makeMsg(`m${i}`, {
         seq: i + 1,
@@ -172,6 +224,9 @@ describe("buildMessageTimeline", () => {
     const capped = buildMessageTimeline(longWindow, { viewerUserId: "u-me" })
     expect(capped.anchors).toHaveLength(MAX_TIMELINE_SCAN_MESSAGES)
     expect(capped.anchors[0]!.id).toBe("w120")
+    expect(capped.anchors[0]!.orderIndex).toBe(120)
+    expect(capped.indexById.get("w120")).toBe(120)
+    expect(capped.indexById.has("w0")).toBe(false)
     expect(capped.anchors.at(-1)!.id).toBe(`w${MAX_TIMELINE_SCAN_MESSAGES + 119}`)
   })
 })
@@ -187,7 +242,6 @@ describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
   it("pins first, last, active, and hovered anchors within maxTicks in chronological order", () => {
     const anchors = Array.from({ length: 40 }, (_, i) => ({
       id: `a${i}`,
-      inWindow: true,
       orderIndex: i,
       author: "Maya",
       replyCount: 1,

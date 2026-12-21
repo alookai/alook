@@ -432,40 +432,22 @@ html[data-preview-root] .chat-input-line-height {
 }
 
 /* Desktop message timeline rail: pure-GPU scaleX + opacity ticks (zero layout reflows). */
-.timeline-tick-btn {
-  padding-block: 4.5px;
-}
+.timeline-tick-btn { padding-block: 4.5px; }
 
 .timeline-tick-bar {
   background-color: var(--foreground);
   transform-origin: right center;
   transform: scaleX(0.4);
   opacity: 0.24;
-  transition:
-    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.timeline-tick-btn[data-active="true"] .timeline-tick-bar {
-  transform: scaleX(0.6);
-  opacity: 0.54;
-}
-
-[data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-bar {
-  transform: scaleX(0.6);
-  opacity: 0.44;
-}
-
+.timeline-tick-btn[data-active="true"] .timeline-tick-bar { transform: scaleX(0.6); opacity: 0.54; }
+[data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-bar { transform: scaleX(0.6); opacity: 0.44; }
 [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-btn[data-highlighted="true"] .timeline-tick-bar {
   background-color: var(--primary);
   transform: scaleX(1);
   opacity: 1;
-}
-
-.timeline-tick-btn:focus-visible {
-  border-radius: 4px;
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 
 .timeline-preview-card {
@@ -477,13 +459,7 @@ html[data-preview-root] .chat-input-line-height {
   animation: timeline-preview-fade-in 120ms ease-out backwards;
 }
 
-.timeline-preview-message [data-community-message-body] {
-  font-size: 0.78125rem;
-  line-height: 1.4;
-  max-height: 2.9em;
-  overflow: hidden;
-}
-
+.timeline-preview-message [data-community-message-body] { font-size: 0.78125rem; line-height: 1.4; max-height: 2.9em; overflow: hidden; }
 .timeline-preview-message [data-community-message-body] :is(p, [data-md-p]) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -491,18 +467,9 @@ html[data-preview-root] .chat-input-line-height {
   overflow: hidden;
 }
 
-@keyframes timeline-preview-fade-in {
-  from {
-    opacity: 0;
-  }
-}
+@keyframes timeline-preview-fade-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .timeline-tick-bar {
-    transition: none;
-  }
-
-  .timeline-preview-card {
-    animation: none;
-  }
+  .timeline-tick-bar { transition: none; }
+  .timeline-preview-card { animation: none; }
 }
