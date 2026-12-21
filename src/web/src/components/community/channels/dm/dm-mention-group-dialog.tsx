@@ -1,14 +1,9 @@
 "use client"
 
 import { LoaderCircle } from "@/components/icons/lucide"
+import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { tid } from "@/lib/community/testids"
 import { Avatar } from "../../community-avatar"
 import { formatProposedGroupNames, type DmMentionGroupParticipant } from "./dm-mention-group"
@@ -36,60 +31,37 @@ export function DmMentionGroupDialog({
 }) {
   const visibleMembers = members.slice(0, MAX_VISIBLE_AVATARS)
   const overflowCount = Math.max(0, members.length - MAX_VISIBLE_AVATARS)
-  const memberNames = formatProposedGroupNames(members)
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && pending) return
-        onOpenChange(next)
-      }}
-    >
-      <DialogContent
-        data-testid={tid.dmMentionGroupDialog}
-        showCloseButton={!pending}
-        className="gap-4 sm:max-w-sm"
-      >
+    <Dialog open={open} onOpenChange={(next) => { if (next || !pending) onOpenChange(next) }}>
+      <DialogContent data-testid={tid.dmMentionGroupDialog} showCloseButton={!pending} className="gap-4 sm:max-w-sm">
         <div className="flex flex-col items-center pt-2 text-center">
-          <div
+          <AvatarGroup
             data-slot="dm-mention-group-avatars"
             aria-hidden="true"
-            className="mb-3.5 flex items-center justify-center -space-x-2.5"
+            className="mb-3.5 items-center justify-center -space-x-2.5 *:data-[slot=avatar]:ring-popover"
           >
             {visibleMembers.map((member) => (
-              <span
-                key={member.userId}
-                className="inline-flex rounded-full ring-2 ring-popover"
-              >
-                <Avatar
-                  label={member.avatar}
-                  seed={member.userId}
-                  size={44}
-                />
-              </span>
+              <Avatar key={member.userId} label={member.avatar} seed={member.userId} size={44} />
             ))}
             {overflowCount > 0 && (
-              <span className="inline-flex size-11 items-center justify-center rounded-full bg-secondary text-xs font-semibold tabular-nums text-secondary-foreground ring-2 ring-popover">
+              <AvatarGroupCount className="size-11 bg-secondary text-xs font-semibold tabular-nums text-secondary-foreground ring-popover">
                 +{overflowCount}
-              </span>
+              </AvatarGroupCount>
             )}
-          </div>
+          </AvatarGroup>
 
           <DialogHeader className="items-center gap-1.5 text-center">
             <DialogTitle className="font-heading text-lg font-bold leading-snug tracking-tight text-foreground text-balance">
               Start a group chat?
             </DialogTitle>
             <DialogDescription className="max-w-[30ch] text-sm leading-relaxed text-muted-foreground text-balance">
-              Create a group with {memberNames}, and send your message there?
+              Create a group with {formatProposedGroupNames(members)}, and send your message there?
             </DialogDescription>
           </DialogHeader>
 
           {error && (
-            <p
-              role="alert"
-              className="mt-3 max-w-[32ch] rounded-xl bg-destructive/10 px-3 py-1.5 text-xs leading-snug text-destructive"
-            >
+            <p role="alert" className="mt-3 max-w-[32ch] rounded-xl bg-destructive/10 px-3 py-1.5 text-xs leading-snug text-destructive">
               {error}
             </p>
           )}

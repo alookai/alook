@@ -396,10 +396,11 @@ describe("buildCommunityMentionExtension — renderText/renderHTML", () => {
 })
 
 describe("buildCommunityMentionExtension — suggestion.allow callback", () => {
-  it("reads the live context ref and disables the TipTap lifecycle only in DMs", () => {
+  it("reads the live context ref and disables the TipTap lifecycle in DMs and empty dm-contacts", () => {
+    const membersRef = { current: [] as Member[] }
     const contextRef = { current: "channel" as MentionContext }
     const ext = buildCommunityMentionExtension({
-      membersRef: { current: [] as Member[] },
+      membersRef,
       contextRef,
       popupRef: { current: EMPTY_MENTION_STATE as MentionPopupState },
       setPopup: () => { },
@@ -411,6 +412,10 @@ describe("buildCommunityMentionExtension — suggestion.allow callback", () => {
     expect(allow()).toBe(true)
     contextRef.current = "dm"
     expect(allow()).toBe(false)
+    contextRef.current = "dm-contacts"
+    expect(allow()).toBe(false)
+    membersRef.current = [member("u1", "Evan You", "6524")]
+    expect(allow()).toBe(true)
     contextRef.current = "channel"
     expect(allow()).toBe(true)
   })

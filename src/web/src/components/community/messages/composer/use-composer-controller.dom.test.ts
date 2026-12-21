@@ -597,6 +597,11 @@ describe("useComposerController", () => {
     expect(resetPopups).toHaveBeenCalled()
     expect(transferPendingFiles).toHaveBeenCalledTimes(transfersBeforeReset)
 
+    clearPendingFiles.mockClear()
+    handleRef.current?.resetAfterSubmit({ transferFiles: true })
+    expect(transferPendingFiles).toHaveBeenCalledTimes(transfersBeforeReset + 1)
+    expect(clearPendingFiles).not.toHaveBeenCalled()
+
     expect(
       editorOptions.editorProps.handleDOMEvents.paste({} as never, {
         clipboardData: {
@@ -1619,5 +1624,51 @@ describe("useComposerController", () => {
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: origInnerWidth })
     }
+  })
+
+  it("keeps Composer scopeVersion stable when dm-contacts members hydrate mid-send and forwards nonQuoteMarkdown when quotes differ", async () => {
+    let releaseFiles: (() => void) | null = null
+    awaitPendingFiles.mockImplementation(() => new Promise<readonly unknown[]>((resolve) => {
+      releaseFiles = () => resolve([])
+    }))
+    mocks.serializeDocument
+      .mockReturnValueOnce("[[> @Evan You#6524 said hi]]\nAgreed!")
+      .mockReturnValueOnce("Agreed!")
+
+    const accept = vi.fn(() => true)
+    const baseProps = {
+      ...acceptedProps(accept),
+      channel: "Alli",
+      context: "dm-contacts" as const,
+      draftKey: "dm/dm_alli",
+      members: [],
+    }
+    const view = render(createElement(Harness, baseProps))
+    act(() => { controllerView.onSend() })
+
+    // Hydrating 1:1 DM contacts while send awaits files must not bump scopeVersion or drop send
+    view.rerender(createElement(Harness, {
+      ...baseProps,
+      members: [{
+        id: "u_evan",
+        userId: "u_evan",
+        name: "Evan You",
+        discriminator: "6524",
+        avatar: "E",
+        avatarVersion: 0,
+        status: "online",
+        sub: "",
+        role: "member",
+      }],
+    }))
+    await act(async () => { releaseFiles?.() })
+
+    expect(accept).toHaveBeenCalledWith(
+      "[[> @Evan You#6524 said hi]]\nAgreed!",
+      undefined,
+      "everyone",
+      { nonQuoteMarkdown: "Agreed!" },
+    )
+    view.unmount()
   })
 })

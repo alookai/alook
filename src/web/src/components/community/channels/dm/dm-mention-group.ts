@@ -11,8 +11,6 @@ import {
 } from "@/lib/community/navigation/navigation-memory"
 
 const DM_MENTION_GROUP_MUTED_PREFIX = "community:dmMentionGroupMuted:"
-const INLINE_QUOTE_RE = /\[\[>[^\n]*?\]\]/g
-const BLOCKQUOTE_LINE_RE = /^[ \t]*>.*$/gm
 
 export type DmMentionGroupParticipant = {
   userId: string
@@ -20,61 +18,24 @@ export type DmMentionGroupParticipant = {
   avatar: string
 }
 
-export const dmMentionGroupMutedKey = (accountId: string): string =>
-  `${DM_MENTION_GROUP_MUTED_PREFIX}${accountId}`
-
-export const isDmMentionGroupPromptMuted = (accountId: string): boolean =>
-  !accountId || readNavigationMemory(dmMentionGroupMutedKey(accountId)) === "1"
-
-export const muteDmMentionGroupPrompt = (accountId: string): void => {
-  if (accountId) writeNavigationMemory(dmMentionGroupMutedKey(accountId), "1")
-}
-
+export const dmMentionGroupMutedKey = (accountId: string): string => `${DM_MENTION_GROUP_MUTED_PREFIX}${accountId}`
+export const isDmMentionGroupPromptMuted = (accountId: string): boolean => !accountId || readNavigationMemory(dmMentionGroupMutedKey(accountId)) === "1"
+export const muteDmMentionGroupPrompt = (accountId: string): void => { if (accountId) writeNavigationMemory(dmMentionGroupMutedKey(accountId), "1") }
 export const useDmMentionGroupPromptMuted = (accountId: string): boolean =>
-  useSyncExternalStore(
-    subscribeNavigationMemory,
-    () => isDmMentionGroupPromptMuted(accountId),
-    () => true,
-  )
+  useSyncExternalStore(subscribeNavigationMemory, () => isDmMentionGroupPromptMuted(accountId), () => true)
 
-type DmActivityEntry = {
-  activityAt: string
-  activityMs: number
-  order: number
-  dm: DM
-}
+type DmRecency = { activityMs: number; activityAt: string; order: number; dm: DM }
 
-function parseActivityMs(activityAt?: string): number {
-  if (!activityAt) return Number.NaN
-  return Date.parse(activityAt)
-}
-
-function compareRecency(
-  left: DmActivityEntry | undefined,
-  right: DmActivityEntry | undefined,
-  leftMember: Member,
-  rightMember: Member,
-): number {
-  const leftHasActivity = Boolean(left?.activityAt)
-  const rightHasActivity = Boolean(right?.activityAt)
-  if (leftHasActivity !== rightHasActivity) return leftHasActivity ? -1 : 1
-  if (leftHasActivity && rightHasActivity && left && right) {
-    const leftMsValid = Number.isFinite(left.activityMs)
-    const rightMsValid = Number.isFinite(right.activityMs)
-    if (leftMsValid && rightMsValid && left.activityMs !== right.activityMs) {
-      return right.activityMs - left.activityMs
-    }
-    if (left.activityAt !== right.activityAt) {
-      return right.activityAt.localeCompare(left.activityAt)
-    }
-    if (left.order !== right.order) return left.order - right.order
-  }
-  const leftHasDm = Boolean(left)
-  const rightHasDm = Boolean(right)
-  if (leftHasDm !== rightHasDm) return leftHasDm ? -1 : 1
-  if (left && right && left.order !== right.order) return left.order - right.order
-  if (leftMember.status !== rightMember.status) return leftMember.status === "online" ? -1 : 1
-  return leftMember.name.localeCompare(rightMember.name)
+function compareRecency(a: DmRecency | undefined, b: DmRecency | undefined, left: Member, right: Member): number {
+  const aTs = a?.activityAt ? a.activityMs : -Infinity
+  const bTs = b?.activityAt ? b.activityMs : -Infinity
+  if (aTs !== bTs) return bTs - aTs
+  if ((a?.activityAt ?? "") !== (b?.activityAt ?? "")) return (b?.activityAt ?? "").localeCompare(a?.activityAt ?? "")
+  const aOrder = a ? a.order : Infinity
+  const bOrder = b ? b.order : Infinity
+  if (aOrder !== bOrder) return aOrder - bOrder
+  if (left.status !== right.status) return left.status === "online" ? -1 : 1
+  return left.name.localeCompare(right.name)
 }
 
 export function buildDmMentionCandidates({
@@ -93,72 +54,58 @@ export function buildDmMentionCandidates({
   currentUserId: string
   currentPeerId: string | null
   peerOwnedByViewer?: boolean
-}): {
-  candidates: Member[]
-  peerEligible: boolean
-} {
-  const recentDmByUserId = new Map<string, DmActivityEntry>()
-  for (let index = 0; index < dms.length; index += 1) {
-    const dm = dms[index]
+}): { candidates: Member[]; peerEligible: boolean } {
+  const recentDmByUserId = new Map<string, DmRecency>()
+  for (let order = 0; order < dms.length; order += 1) {
+    const dm = dms[order]
     if (!dm || dm.kind === "group_dm" || !dm.userId) continue
-    const existing = recentDmByUserId.get(dm.userId)
     const activityAt = dm.activityAt ?? ""
-    const activityMs = parseActivityMs(activityAt)
-    if (
-      !existing
-      || (activityAt && (!existing.activityAt || activityMs > existing.activityMs))
-    ) {
-      recentDmByUserId.set(dm.userId, { activityAt, activityMs, order: index, dm })
+    const parsed = activityAt ? Date.parse(activityAt) : Number.NaN
+    const activityMs = Number.isFinite(parsed) ? parsed : -Infinity
+    const prev = recentDmByUserId.get(dm.userId)
+    if (!prev || (activityAt && (!prev.activityAt || activityMs > prev.activityMs))) {
+      recentDmByUserId.set(dm.userId, { activityAt, activityMs, order, dm })
     }
   }
 
-  const inactiveBotIds = new Set<string>()
-  for (const bot of bots) {
-    if (bot.isActive === false) inactiveBotIds.add(bot.id)
+  const inactiveBotIds = new Set(bots.filter((bot) => bot.isActive === false).map((bot) => bot.id))
+  const eligible = new Map<string, Member>()
+  const upsert = (member: Member) => {
+    if (!member.userId || member.userId === currentUserId || blockedUserIds.has(member.userId) || inactiveBotIds.has(member.userId)) return
+    eligible.set(member.userId, member)
   }
-
-  const eligibleByUserId = new Map<string, Member>()
 
   for (const friend of friends) {
     const userId = friend.userId ?? friend.id
-    if (!userId || userId === currentUserId || blockedUserIds.has(userId) || inactiveBotIds.has(userId)) {
-      continue
-    }
-    const recentDm = recentDmByUserId.get(userId)?.dm
-    const discriminator = friend.discriminator || recentDm?.discriminator || ""
-    const status = friend.status === "online" || recentDm?.status === "online" ? "online" : "offline"
-    eligibleByUserId.set(userId, {
+    const recent = recentDmByUserId.get(userId)?.dm
+    upsert({
       id: userId,
       userId,
       name: friend.name,
-      discriminator,
-      avatar: friend.avatar || recentDm?.avatar || avatarInitial(friend.name),
+      discriminator: friend.discriminator || recent?.discriminator || "",
+      avatar: friend.avatar || recent?.avatar || avatarInitial(friend.name),
       avatarVersion: friend.avatarVersion,
-      status,
+      status: friend.status === "online" || recent?.status === "online" ? "online" : "offline",
       statusEmoji: friend.statusEmoji ?? null,
       statusText: friend.statusText ?? "",
       sub: friend.sub,
       role: "member",
-      ...(recentDm?.peerKind ? { kind: recentDm.peerKind } : {}),
+      ...(recent?.peerKind ? { kind: recent.peerKind } : {}),
     })
   }
 
   for (const bot of bots) {
-    if (bot.isActive === false || bot.id === currentUserId || blockedUserIds.has(bot.id)) continue
-    const recentDm = recentDmByUserId.get(bot.id)?.dm
-    const existing = eligibleByUserId.get(bot.id)
-    const discriminator = bot.discriminator || existing?.discriminator || recentDm?.discriminator || ""
-    const status = bot.presence === "online" || existing?.status === "online" || recentDm?.status === "online"
-      ? "online"
-      : "offline"
-    eligibleByUserId.set(bot.id, {
+    if (bot.isActive === false) continue
+    const recent = recentDmByUserId.get(bot.id)?.dm
+    const existing = eligible.get(bot.id)
+    upsert({
       id: bot.id,
       userId: bot.id,
-      name: bot.name || existing?.name || recentDm?.name || "",
-      discriminator,
-      avatar: bot.image || existing?.avatar || recentDm?.avatar || avatarInitial(bot.name),
+      name: bot.name || existing?.name || recent?.name || "",
+      discriminator: bot.discriminator || existing?.discriminator || recent?.discriminator || "",
+      avatar: bot.image || existing?.avatar || recent?.avatar || avatarInitial(bot.name),
       avatarVersion: bot.avatarVersion,
-      status,
+      status: bot.presence === "online" || existing?.status === "online" || recent?.status === "online" ? "online" : "offline",
       statusEmoji: bot.statusEmoji ?? existing?.statusEmoji ?? null,
       statusText: bot.statusText ?? existing?.statusText ?? "",
       sub: existing?.sub ?? "",
@@ -168,69 +115,45 @@ export function buildDmMentionCandidates({
   }
 
   const peerEligible = Boolean(
-    currentPeerId
-    && !blockedUserIds.has(currentPeerId)
-    && (eligibleByUserId.has(currentPeerId) || peerOwnedByViewer),
+    currentPeerId && !blockedUserIds.has(currentPeerId) && (eligible.has(currentPeerId) || peerOwnedByViewer),
   )
+  if (!peerEligible) return { candidates: [], peerEligible: false }
 
-  const candidates = [...eligibleByUserId.values()]
+  const candidates = [...eligible.values()]
     .filter((member) => member.userId !== currentPeerId && Boolean(member.discriminator))
-    .sort((left, right) =>
-      compareRecency(
-        recentDmByUserId.get(left.userId),
-        recentDmByUserId.get(right.userId),
-        left,
-        right,
-      ),
-    )
+    .sort((left, right) => compareRecency(recentDmByUserId.get(left.userId), recentDmByUserId.get(right.userId), left, right))
 
   return { candidates, peerEligible }
 }
 
-function stripQuotedText(markdown: string): string {
-  return markdown.replace(INLINE_QUOTE_RE, "").replace(BLOCKQUOTE_LINE_RE, "")
-}
-
 export function resolveDmMentionedOtherContacts({
   markdown,
+  nonQuoteMarkdown,
   candidates,
   currentUserId,
   currentPeerId,
 }: {
   markdown: string
+  nonQuoteMarkdown?: string
   candidates: readonly Member[]
   currentUserId: string
   currentPeerId: string | null
 }): DmMentionGroupParticipant[] {
-  if (!markdown || !currentPeerId || candidates.length === 0) return []
-  const cleaned = stripQuotedText(markdown)
-  if (!cleaned.includes("@")) return []
+  const source = nonQuoteMarkdown ?? markdown
+  if (!source || !currentPeerId || candidates.length === 0 || !source.includes("@")) return []
 
   const matchedUserIds = extractChatMentionedUserIds(
-    cleaned,
-    candidates.map((candidate) => ({
-      userId: candidate.userId,
-      name: candidate.name,
-      discriminator: candidate.discriminator,
-    })),
+    source,
+    candidates.map(({ userId, name, discriminator }) => ({ userId, name, discriminator })),
   )
-  if (matchedUserIds.length === 0) return []
-
   const byUserId = new Map(candidates.map((candidate) => [candidate.userId, candidate]))
   const others: DmMentionGroupParticipant[] = []
   for (const userId of matchedUserIds) {
     if (userId === currentUserId || userId === currentPeerId) continue
     const member = byUserId.get(userId)
-    if (!member) continue
-    others.push({
-      userId: member.userId,
-      name: member.name,
-      avatar: member.avatar,
-    })
+    if (member) others.push({ userId: member.userId, name: member.name, avatar: member.avatar })
   }
-
-  if (others.length === 0 || 2 + others.length > MAX_GROUP_DM_MEMBERS) return []
-  return others
+  return others.length > 0 && 2 + others.length <= MAX_GROUP_DM_MEMBERS ? others : []
 }
 
 export function formatProposedGroupNames(members: readonly Pick<DmMentionGroupParticipant, "name">[]): string {
@@ -239,6 +162,5 @@ export function formatProposedGroupNames(members: readonly Pick<DmMentionGroupPa
   if (names.length === 1) return names[0]!
   if (names.length === 2) return `${names[0]} and ${names[1]}`
   if (names.length === 3) return `${names[0]}, ${names[1]}, and ${names[2]}`
-  const remaining = names.length - 2
-  return `${names[0]}, ${names[1]}, and ${remaining} others`
+  return `${names[0]}, ${names[1]}, and ${names.length - 2} others`
 }

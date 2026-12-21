@@ -564,44 +564,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     return { replyToId: messageId, queued: true }
   }, [acceptDmMessage, communityRuntime, currentUser.avatar, currentUser.id, currentUser.name, dmId, hasMoreNewerMessages, jumpToPresent, messages, sendAllowed, sendView, setLocalSubmitVersion])
 
-  const dmMentionPeer = useMemo(
-    () => (dm && peerId ? { userId: peerId, name: dm.name, avatar: dm.avatar } : null),
-    [dm, peerId],
-  )
-  const navigateToCreatedGroupDm = useCallback((href: string) => {
-    uiHandlers.cancelPendingNavigation?.()
-    uiHandlers.navigatePath?.(href)
-  }, [uiHandlers])
-  const clearReplyTarget = useCallback(() => setReplyTo(null), [setReplyTo])
-  const dmMentionGroup = useDmMentionGroup({
-    dmId,
-    isGroupDm,
-    dms,
-    friends,
-    blocked,
-    friendsLoading: friendsQuery.isLoading,
-    friendsError: friendsQuery.isError,
-    friendsFetching: friendsQuery.isFetching,
-    refetchFriends: friendsQuery.refetch,
-    currentUser: { id: currentUser.id, name: currentUser.name, avatar: currentUser.avatar },
-    peer: dmMentionPeer,
-    peerOwnedByViewer: Boolean(ownedBotId),
-    composerRef,
-    captureActiveView: sendView.capture,
-    acceptDmMessage,
-    clearReplyTo: clearReplyTarget,
-    navigateToDm: navigateToCreatedGroupDm,
-  })
-
-  // 1:1 DM intercepts eligible non-current @mentions before sending; group_dm forwards mentionType (e.g. @everyone).
-  const acceptDmSend = (
+  const commitDirectDmSend = useCallback((
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
     meta?: ComposerSendMeta,
   ): boolean => {
     if (!sendAllowed) return false
-    if (dmMentionGroup.interceptSend(markdown, attachments, mentionType)) return false
     const assertActive = sendView.capture()
     let effectiveReplyTo = replyTo ?? undefined
     if (!effectiveReplyTo && meta?.inferredReplyToId) {
@@ -635,6 +604,58 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     communityWsEndTyping(communityRuntime, { channelId: dmId })
     setReplyTo(null)
     return true
+  }, [
+    acceptDmMessage,
+    communityRuntime,
+    currentUser.avatar,
+    currentUser.id,
+    currentUser.name,
+    dmId,
+    hasMoreNewerMessages,
+    isGroupDm,
+    jumpToPresent,
+    messagesRef,
+    replyTo,
+    sendAllowed,
+    sendView,
+    setLocalSubmitVersion,
+    setReplyTo,
+  ])
+
+  const dmMentionPeer = useMemo(
+    () => (dm && peerId ? { userId: peerId, name: dm.name, avatar: dm.avatar } : null),
+    [dm, peerId],
+  )
+  const dmMentionGroup = useDmMentionGroup({
+    dmId,
+    isGroupDm,
+    dms,
+    friendsQuery,
+    currentUser: { id: currentUser.id, name: currentUser.name, avatar: currentUser.avatar },
+    peer: dmMentionPeer,
+    peerOwnedByViewer: Boolean(ownedBotId),
+    composerRef,
+    captureActiveView: sendView.capture,
+    acceptDmMessage,
+    commitDirectDmSend,
+    onEndTyping: useCallback(() => communityWsEndTyping(communityRuntime, { channelId: dmId }), [communityRuntime, dmId]),
+    clearReplyTo: useCallback(() => setReplyTo(null), [setReplyTo]),
+    navigateToDm: useCallback((href: string) => {
+      uiHandlers.cancelPendingNavigation?.()
+      uiHandlers.navigatePath?.(href)
+    }, [uiHandlers]),
+  })
+
+  // 1:1 DM intercepts eligible non-current @mentions before sending; group_dm forwards mentionType (e.g. @everyone).
+  const acceptDmSend = (
+    markdown: string,
+    attachments?: SendAttachment[],
+    mentionType?: MentionType,
+    meta?: ComposerSendMeta,
+  ): boolean => {
+    if (!sendAllowed) return false
+    if (dmMentionGroup.interceptSend(markdown, attachments, mentionType, meta)) return false
+    return commitDirectDmSend(markdown, attachments, mentionType, meta)
   }
 
   const handleJumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
@@ -843,13 +864,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           enableMemes
           channel={displayName}
           channelType={metadata.data?.type}
-          context={isGroupDm ? "channel" : dmMentionGroup.mentionActive ? "dm-contacts" : "dm"}
+          context={isGroupDm ? "channel" : "dm-contacts"}
           members={isGroupDm ? orderedGroupComposerMembers : dmMentionGroup.candidates}
           mentionCandidates={isGroupDm ? {
             loading: group.membersLoading,
             failed: group.membersFailed,
             retry: group.refetchMembers,
-          } : dmMentionGroup.mentionSource}
+          } : undefined}
           channelRefCandidates={channelRefCandidates}
           channelRefCandidateSource={channelRefCandidateSource}
           onChannelRefIntent={handleChannelRefIntent}

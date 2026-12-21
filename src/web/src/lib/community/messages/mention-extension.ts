@@ -192,7 +192,10 @@ export function buildCommunityMentionExtension(opts: {
   queryRef?: { current: string }
 }) {
   const { editorRef, canSuggest, membersRef, contextRef, popupRef, setPopup, onSearchMembersRef, queryRef } = opts
-  const eligible = (editor: Editor) => contextRef.current !== "dm" && canSuggest(editor)
+  const eligible = (editor: Editor) =>
+    contextRef.current !== "dm"
+    && (contextRef.current !== "dm-contacts" || membersRef.current.length > 0)
+    && canSuggest(editor)
 
   return Mention.configure({
     HTMLAttributes: { class: "mention-highlight" },

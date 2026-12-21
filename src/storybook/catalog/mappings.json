@@ -7039,14 +7039,18 @@
     "examples": [
       {
         "story": "web-business-dmmentiongroupprompt--desktop-light",
-        "region": "DmMentionGroupDialog triggered from 1:1 DM composer when mentioning non-current contacts"
+        "region": "Open DmMentionGroupDialog with AvatarGroup and No/Yes/Don't remind me actions"
       },
       {
         "story": "web-business-dmmentiongroupprompt--desktop-dark",
-        "region": "DmMentionGroupDialog dark theme verification"
+        "region": "Open DmMentionGroupDialog dark theme verification"
+      },
+      {
+        "story": "web-business-dmmentiongroupprompt--overflow-and-pending",
+        "region": "DmMentionGroupDialog with +N AvatarGroupCount, Creating state, and inline error alert"
       }
     ],
-    "reason": "The authored story mounts real DmView + DmMentionGroupDialog across light/dark desktop and mobile viewports."
+    "reason": "The authored story mounts DmMentionGroupDialog directly inside AccountFixtures across light, dark, and overflow/pending/error states."
   },
   "src/web/src/components/community/channels/dm/group-dm-chrome.tsx": {
     "kind": "composition",

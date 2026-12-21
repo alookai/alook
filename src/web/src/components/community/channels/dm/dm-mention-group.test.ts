@@ -91,7 +91,7 @@ describe("buildDmMentionCandidates", () => {
     ])
   })
 
-  it("excludes self, current peer, blocked users, inactive bots, and contacts without discriminator while merging cached active bots", () => {
+  it("gates candidates on peerEligible and excludes self, blocked users, inactive bots, and missing discriminators", () => {
     const friends: Friend[] = [
       makeFriend({ id: "rel:self", userId: "u_me", name: "Me", discriminator: "0001" }),
       makeFriend({ id: "rel:blocked", userId: "u_blocked", name: "Blocked", discriminator: "0002" }),
@@ -107,7 +107,7 @@ describe("buildDmMentionCandidates", () => {
       makeDm({ id: "dm_alice", userId: "u_alice", name: "Alice", discriminator: "4444", status: "online", activityAt: "2026-12-21T10:00:00.000Z" }),
     ]
 
-    const result = buildDmMentionCandidates({
+    const nonFriendPeer = buildDmMentionCandidates({
       dms,
       friends,
       bots,
@@ -116,24 +116,21 @@ describe("buildDmMentionCandidates", () => {
       currentPeerId: "u_stranger",
       peerOwnedByViewer: false,
     })
+    expect(nonFriendPeer).toEqual({ candidates: [], peerEligible: false })
 
-    expect(result.peerEligible).toBe(false)
-    expect(result.candidates.map((member) => member.userId)).toEqual(["u_alice", "u_bot_cached"])
-    expect(result.candidates[0]?.status).toBe("online")
-    expect(result.candidates[1]?.kind).toBe("bot")
-  })
-
-  it("marks peerEligible true for viewer-owned bot even if not yet in friends list, and false if blocked", () => {
-    const owned = buildDmMentionCandidates({
-      dms: [],
-      friends: [],
-      bots: [],
-      blockedUserIds: new Set(),
+    const ownedBotPeer = buildDmMentionCandidates({
+      dms,
+      friends,
+      bots,
+      blockedUserIds: new Set(["u_blocked"]),
       currentUserId: "u_me",
       currentPeerId: "u_my_bot",
       peerOwnedByViewer: true,
     })
-    expect(owned.peerEligible).toBe(true)
+    expect(ownedBotPeer.peerEligible).toBe(true)
+    expect(ownedBotPeer.candidates.map((member) => member.userId)).toEqual(["u_alice", "u_bot_cached"])
+    expect(ownedBotPeer.candidates[0]?.status).toBe("online")
+    expect(ownedBotPeer.candidates[1]?.kind).toBe("bot")
 
     const blockedPeer = buildDmMentionCandidates({
       dms: [],
@@ -143,7 +140,7 @@ describe("buildDmMentionCandidates", () => {
       currentUserId: "u_me",
       currentPeerId: "u_peer",
     })
-    expect(blockedPeer.peerEligible).toBe(false)
+    expect(blockedPeer).toEqual({ candidates: [], peerEligible: false })
   })
 })
 
@@ -164,7 +161,7 @@ describe("resolveDmMentionedOtherContacts", () => {
     expect(resolved.map((p) => p.userId)).toEqual(["u_cecilia", "u_evan"])
   })
 
-  it("ignores current peer, unknown handles, code blocks, inline quotes, and blockquotes", () => {
+  it("uses Composer nonQuoteMarkdown and ignores current peer, unknown handles, code blocks, inline code, and emails", () => {
     expect(resolveDmMentionedOtherContacts({
       markdown: "Hey @Alli#6011 and @Unknown#9999 and @plain",
       candidates,
@@ -173,7 +170,15 @@ describe("resolveDmMentionedOtherContacts", () => {
     })).toEqual([])
 
     expect(resolveDmMentionedOtherContacts({
-      markdown: "[[> @Evan You#6524 said hi]]\n> @Cecilia#7971 quoted\n`@Evan You#6524`",
+      markdown: "[[> @Evan You#6524 said hi]]\nLooks good!",
+      nonQuoteMarkdown: "Looks good!",
+      candidates,
+      currentUserId: "u_me",
+      currentPeerId: "u_alli",
+    })).toEqual([])
+
+    expect(resolveDmMentionedOtherContacts({
+      markdown: "```\n@Evan You#6524\n```\n`@Cecilia#7971`\ncontact@Cecilia#7971.com alice@example.com",
       candidates,
       currentUserId: "u_me",
       currentPeerId: "u_alli",

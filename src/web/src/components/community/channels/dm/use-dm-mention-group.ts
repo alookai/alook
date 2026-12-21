@@ -2,11 +2,10 @@
 
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import type { MentionType } from "@alook/shared"
-import type { ComposerHandle, MentionCandidateSource } from "@/components/community/messages/composer/composer-types"
-import type { DmSendReceipt, AcceptDmMessageArgs } from "@/hooks/community/use-dm-message-sender"
+import type { ComposerHandle, ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
+import type { AcceptDmMessageArgs, DmSendReceipt } from "@/hooks/community/use-dm-message-sender"
 import { useBots } from "@/hooks/community/use-bots"
 import { useCreateGroupDm } from "@/hooks/community/use-group-dm-mutations"
-import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import type { SendAttachment } from "@/lib/community/models/message"
@@ -20,49 +19,50 @@ import {
   type DmMentionGroupParticipant,
 } from "./dm-mention-group"
 
-type PendingDmMentionGroupPrompt = {
-  dmId: string
+type PromptState = {
   markdown: string
   attachments?: SendAttachment[]
   mentionType?: MentionType
+  meta?: ComposerSendMeta
   peer: DmMentionGroupParticipant
   mentionedOthers: DmMentionGroupParticipant[]
+  creating: boolean
+  error: string | null
 }
 
 export function useDmMentionGroup({
   dmId,
   isGroupDm,
   dms,
-  friends,
-  blocked,
-  friendsLoading,
-  friendsError,
-  friendsFetching,
-  refetchFriends,
+  friendsQuery,
   currentUser,
   peer,
   peerOwnedByViewer,
   composerRef,
   captureActiveView,
   acceptDmMessage,
+  commitDirectDmSend,
+  onEndTyping,
   clearReplyTo,
   navigateToDm,
 }: {
   dmId: string
   isGroupDm: boolean
   dms: readonly DM[]
-  friends: readonly Friend[]
-  blocked: readonly BlockedUser[]
-  friendsLoading: boolean
-  friendsError: boolean
-  friendsFetching: boolean
-  refetchFriends: (options?: { cancelRefetch?: boolean }) => Promise<unknown>
+  friendsQuery: { friends: readonly Friend[]; blocked: readonly BlockedUser[] }
   currentUser: { id: string; name: string; avatar: string }
   peer: DmMentionGroupParticipant | null
   peerOwnedByViewer: boolean
   composerRef: RefObject<ComposerHandle | null>
   captureActiveView: () => ActiveViewGuard
   acceptDmMessage: (args: AcceptDmMessageArgs) => DmSendReceipt
+  commitDirectDmSend: (
+    markdown: string,
+    attachments?: SendAttachment[],
+    mentionType?: MentionType,
+    meta?: ComposerSendMeta,
+  ) => boolean
+  onEndTyping: () => void
   clearReplyTo: () => void
   navigateToDm: (href: string) => void
 }) {
@@ -71,101 +71,81 @@ export function useDmMentionGroup({
   const muted = useDmMentionGroupPromptMuted(currentUser.id)
 
   const blockedUserIds = useMemo(
-    () => new Set(blocked.map((b) => b.userId ?? b.id).filter((id): id is string => Boolean(id))),
-    [blocked],
+    () => new Set(friendsQuery.blocked.map((b) => b.userId ?? b.id).filter((id): id is string => Boolean(id))),
+    [friendsQuery.blocked],
   )
   const pool = useMemo(
     () => (isGroupDm
       ? { candidates: [] as Member[], peerEligible: false }
       : buildDmMentionCandidates({
         dms,
-        friends,
+        friends: friendsQuery.friends,
         bots: botsQuery.bots,
         blockedUserIds,
         currentUserId: currentUser.id,
         currentPeerId: peer?.userId ?? null,
         peerOwnedByViewer,
       })),
-    [blockedUserIds, botsQuery.bots, currentUser.id, dms, friends, isGroupDm, peer?.userId, peerOwnedByViewer],
+    [blockedUserIds, botsQuery.bots, currentUser.id, dms, friendsQuery.friends, isGroupDm, peer?.userId, peerOwnedByViewer],
   )
 
-  const retryCandidates = useCallback(() => {
-    void refetchFriends({ cancelRefetch: false })
-  }, [refetchFriends])
+  const currentScopeKey = `${currentUser.id}\0${dmId}`
+  const [scopeKey, setScopeKey] = useState(currentScopeKey)
+  const [promptState, setPromptState] = useState<PromptState | null>(null)
+  const creatingScopeRef = useRef<string | null>(null)
+  const requestSeqRef = useRef(0)
 
-  const loading = !isGroupDm && pool.candidates.length === 0 && friendsLoading
-  const failed = !isGroupDm && pool.candidates.length === 0 && friendsError && !friendsFetching
-  const mentionActive = !isGroupDm && (pool.candidates.length > 0 || loading || failed)
-  const mentionSource = useMemo<MentionCandidateSource | undefined>(
-    () => (mentionActive ? { loading, failed, retry: retryCandidates } : undefined),
-    [failed, loading, mentionActive, retryCandidates],
-  )
-
-  const [pendingPrompt, setPendingPrompt] = useState<PendingDmMentionGroupPrompt | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const bypassDmIdRef = useRef<string | null>(null)
-
-  const activePrompt = !isGroupDm && pendingPrompt?.dmId === dmId ? pendingPrompt : null
+  if (scopeKey !== currentScopeKey) {
+    setScopeKey(currentScopeKey)
+    if (promptState !== null) setPromptState(null)
+  }
+  const activePrompt = !isGroupDm && scopeKey === currentScopeKey ? promptState : null
 
   const interceptSend = useCallback((
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
+    meta?: ComposerSendMeta,
   ): boolean => {
-    if (isGroupDm) return false
-    if (bypassDmIdRef.current === dmId) {
-      bypassDmIdRef.current = null
-      return false
-    }
-    if (!peer || !pool.peerEligible || muted) return false
+    if (isGroupDm || !peer || !pool.peerEligible || muted) return false
     const mentionedOthers = resolveDmMentionedOtherContacts({
       markdown,
+      nonQuoteMarkdown: meta?.nonQuoteMarkdown,
       candidates: pool.candidates,
       currentUserId: currentUser.id,
       currentPeerId: peer.userId,
     })
     if (mentionedOthers.length === 0) return false
-    setError(null)
-    setPendingPrompt({ dmId, markdown, attachments, mentionType, peer, mentionedOthers })
+    setPromptState({ markdown, attachments, mentionType, meta, peer, mentionedOthers, creating: false, error: null })
     return true
-  }, [currentUser.id, dmId, isGroupDm, muted, peer, pool.candidates, pool.peerEligible])
+  }, [currentUser.id, isGroupDm, muted, peer, pool.candidates, pool.peerEligible])
+
+  const sendInCurrentDm = useCallback((muteFirst: boolean) => {
+    if (!activePrompt || creatingScopeRef.current === currentScopeKey) return
+    const snapshot = activePrompt
+    if (muteFirst) muteDmMentionGroupPrompt(currentUser.id)
+    setPromptState(null)
+    const accepted = commitDirectDmSend(snapshot.markdown, snapshot.attachments, snapshot.mentionType, snapshot.meta)
+    if (accepted) composerRef.current?.resetAfterSubmit({ transferFiles: true })
+  }, [activePrompt, commitDirectDmSend, composerRef, currentScopeKey, currentUser.id])
 
   const onClose = useCallback(() => {
-    if (creating) return
-    setPendingPrompt(null)
-    setError(null)
-  }, [creating])
-
-  const onDismiss = useCallback(() => {
-    if (creating) return
-    setPendingPrompt(null)
-    setError(null)
-    bypassDmIdRef.current = dmId
-    composerRef.current?.submitNow()
-  }, [composerRef, creating, dmId])
-
-  const onMute = useCallback(() => {
-    if (creating) return
-    muteDmMentionGroupPrompt(currentUser.id)
-    setPendingPrompt(null)
-    setError(null)
-    bypassDmIdRef.current = dmId
-    composerRef.current?.submitNow()
-  }, [composerRef, creating, currentUser.id, dmId])
+    if (creatingScopeRef.current === currentScopeKey) return
+    setPromptState(null)
+  }, [currentScopeKey])
+  const onDismiss = useCallback(() => sendInCurrentDm(false), [sendInCurrentDm])
+  const onMute = useCallback(() => sendInCurrentDm(true), [sendInCurrentDm])
 
   const onAccept = useCallback(() => {
-    if (!activePrompt || creating) return
+    if (!activePrompt || creatingScopeRef.current === currentScopeKey) return
     const snapshot = activePrompt
     const assertActive = captureActiveView()
-    setCreating(true)
-    setError(null)
+    const seq = ++requestSeqRef.current
+    creatingScopeRef.current = currentScopeKey
+    setPromptState((cur) => (cur ? { ...cur, creating: true, error: null } : cur))
     void (async () => {
       try {
-        const memberIds = [
-          snapshot.peer.userId,
-          ...snapshot.mentionedOthers.map((member) => member.userId),
-        ]
+        const memberIds = [snapshot.peer.userId, ...snapshot.mentionedOthers.map((m) => m.userId)]
         const conversation = await createGroupDm.mutateAsync({ memberIds, name: null })
         assertActive()
         const receipt = acceptDmMessage({
@@ -176,23 +156,20 @@ export function useDmMentionGroup({
           attachments: snapshot.attachments,
           author: currentUser,
         })
-        if (receipt.accepted) {
-          const commit = await receipt.committed
-          if (!commit.ok && !isAbortError(commit.error)) {
-            toastApiError(commit.error, "Group created, but message failed to send")
-          }
-        }
+        if (receipt.accepted) await receipt.committed
         assertActive()
-        composerRef.current?.resetAfterSubmit()
+        onEndTyping()
+        composerRef.current?.resetAfterSubmit({ transferFiles: receipt.accepted })
         clearReplyTo()
-        setPendingPrompt(null)
+        if (requestSeqRef.current === seq) setPromptState(null)
         navigateToDm(dmHref(conversation.id))
       } catch (err) {
-        if (!isAbortError(err)) {
-          setError(err instanceof Error && err.message ? err.message : "Couldn’t create group chat. Try again.")
+        if (!isAbortError(err) && requestSeqRef.current === seq) {
+          const message = err instanceof Error && err.message ? err.message : "Couldn’t create group chat. Try again."
+          setPromptState((cur) => (cur ? { ...cur, creating: false, error: message } : cur))
         }
       } finally {
-        setCreating(false)
+        if (requestSeqRef.current === seq) creatingScopeRef.current = null
       }
     })()
   }, [
@@ -202,9 +179,10 @@ export function useDmMentionGroup({
     clearReplyTo,
     composerRef,
     createGroupDm,
-    creating,
+    currentScopeKey,
     currentUser,
     navigateToDm,
+    onEndTyping,
   ])
 
   const dialogMembers = useMemo(
@@ -214,14 +192,12 @@ export function useDmMentionGroup({
 
   return {
     candidates: pool.candidates,
-    mentionActive,
-    mentionSource,
     interceptSend,
     dialog: {
       open: Boolean(activePrompt),
       members: dialogMembers,
-      pending: creating,
-      error: activePrompt ? error : null,
+      pending: Boolean(activePrompt?.creating),
+      error: activePrompt?.error ?? null,
       onClose,
       onAccept,
       onDismiss,

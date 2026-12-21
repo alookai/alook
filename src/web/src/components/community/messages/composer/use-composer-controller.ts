@@ -582,7 +582,14 @@ export function useComposerController(
         const inferredReplyToId = latestRef.current.replyingTo
           ? undefined
           : resolveInferredQuoteReplyToId(targetEditor.state.doc)
-        const meta = inferredReplyToId ? { inferredReplyToId } : undefined
+        const trimmedNonQuote = nonQuoteMarkdown.trim()
+        const hasQuoteDiff = trimmedNonQuote !== markdown
+        const meta = inferredReplyToId || hasQuoteDiff
+          ? {
+            ...(inferredReplyToId ? { inferredReplyToId } : {}),
+            ...(hasQuoteDiff ? { nonQuoteMarkdown: trimmedNonQuote } : {}),
+          }
+          : undefined
         const payload = pendingFilesToSendAttachments([...preparedFiles])
         const {
           sendContract: contract,
@@ -658,7 +665,7 @@ export function useComposerController(
     submitNow: () => {
       send()
     },
-    resetAfterSubmit: () => {
+    resetAfterSubmit: (options) => {
       if (!protocol.get().active || !editor) return
       pickerKeyboard.retire()
       clearTypingTimer()
@@ -669,7 +676,8 @@ export function useComposerController(
       syncDocState(editor, { bareEmpty: true, sendable: false })
       const activeDraftKey = protocol.get().draftKey
       if (activeDraftKey) clearComposerDraft(activeDraftKey)
-      clearPendingFiles()
+      if (options?.transferFiles) latestRef.current.transferPendingFiles()
+      else clearPendingFiles()
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()
     },

@@ -8,6 +8,7 @@ import { tid } from "@/lib/community/testids"
 import { resetNavigationMemoryCache } from "@/lib/community/navigation/navigation-memory"
 import type { DM, Friend, Member } from "@/lib/community/models/people"
 import type { SendAttachment } from "@/lib/community/models/message"
+import type { ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
 import { DmMentionGroupDialog } from "./dm-mention-group-dialog"
 import { dmMentionGroupMutedKey, muteDmMentionGroupPrompt } from "./dm-mention-group"
 import { DmView } from "./dm-view"
@@ -17,17 +18,17 @@ const mocks = vi.hoisted(() => ({
   toastApiError: vi.fn(),
   navigatePath: vi.fn(),
   cancelPendingNavigation: vi.fn(),
+  endTyping: vi.fn(),
   useFriendsCalls: [] as unknown[],
   useBotsCalls: [] as unknown[],
   composerProps: null as Record<string, unknown> | null,
-  lastSubmitPayload: {
-    text: "",
-    attachments: undefined as SendAttachment[] | undefined,
-  },
+  messageListProps: null as Record<string, unknown> | null,
   resetAfterSubmit: vi.fn(),
   friends: [] as Friend[],
   dms: [] as DM[],
+  messages: [] as Array<{ id: string; seq: number; authorId: string; authorName: string; content: string; type: "chat" }>,
   metadataType: "dm" as "dm" | "group_dm",
+  navigationBlocked: false,
 }))
 
 vi.mock("@/lib/api/client", () => ({
@@ -50,14 +51,7 @@ vi.mock("@/hooks/community/use-dms", () => ({
 vi.mock("@/hooks/community/use-friends", () => ({
   useFriends: (opts?: unknown) => {
     mocks.useFriendsCalls.push(opts)
-    return {
-      friends: mocks.friends,
-      blocked: [],
-      isLoading: false,
-      isFetching: false,
-      isError: false,
-      refetch: vi.fn(async () => undefined),
-    }
+    return { friends: mocks.friends, blocked: [] }
   },
 }))
 vi.mock("@/hooks/community/use-bots", () => ({
@@ -68,7 +62,7 @@ vi.mock("@/hooks/community/use-bots", () => ({
 }))
 vi.mock("@/hooks/community/use-messages", () => ({
   useDmMessages: () => ({
-    messages: [],
+    messages: mocks.messages,
     positionEntry: null,
     initialDisplayReady: true,
     readSnapshotFetching: false,
@@ -76,16 +70,16 @@ vi.mock("@/hooks/community/use-messages", () => ({
     isLoading: false,
     isPending: false,
     isError: false,
-    latestSeq: 0,
-    navigationBlocked: false,
+    latestSeq: mocks.messages.length,
+    navigationBlocked: mocks.navigationBlocked,
     onUserTakeover: vi.fn(),
   }),
 }))
 vi.mock("@/hooks/community/use-channel-metadata", () => ({
-  useChannelMetadata: () => ({
+  useChannelMetadata: (_serverId: unknown, channelId: string) => ({
     canRead: true,
     status: "readable",
-    data: { id: "dm_alli", type: mocks.metadataType, name: null, creatorId: "u_me" },
+    data: { id: channelId, type: mocks.metadataType, name: null, creatorId: "u_me" },
   }),
 }))
 vi.mock("@/hooks/community/use-channel-following-bots", async (importOriginal) => ({
@@ -112,7 +106,7 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsClaimSecondaryChannel: vi.fn(),
   communityWsReleaseSecondaryChannel: vi.fn(),
   communityWsSendTyping: vi.fn(),
-  communityWsEndTyping: vi.fn(),
+  communityWsEndTyping: mocks.endTyping,
 }))
 vi.mock("@/hooks/community/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/community/mutations")>()),
@@ -131,63 +125,57 @@ vi.mock("@/hooks/community/mutations", async (importOriginal) => ({
     })),
   }),
 }))
-vi.mock("./dm-header", () => ({
-  DmHeaderSkeleton: () => null,
-  DmHeader: () => null,
-}))
+vi.mock("./dm-header", () => ({ DmHeaderSkeleton: () => null, DmHeader: () => null }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({ MessageContextSheet: () => null }))
 vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterSlotProvider: ({ children }: PropsWithChildren) => children,
   ConversationFooterShell: ({ children }: PropsWithChildren) => children,
 }))
 vi.mock("@/components/community/messages/list/message-list", () => ({
-  MessageList: () => null,
+  MessageList: (props: Record<string, unknown>) => {
+    useEffect(() => {
+      mocks.messageListProps = props
+    })
+    const onReply = props.onReply as ((id: string) => void) | undefined
+    return onReply ? <button type="button" onClick={() => onReply("msg_reply_target")}>StartReply</button> : null
+  },
 }))
 vi.mock("@/components/community/messages/composer/composer", () => ({
   ComposerSkeleton: () => null,
   Composer: React.forwardRef(function MockComposer(props: Record<string, unknown>, ref: React.ForwardedRef<unknown>) {
-    const onAcceptSend = props.onAcceptSend as (text: string, attachments?: SendAttachment[]) => boolean
+    const onAcceptSend = props.onAcceptSend as (
+      text: string,
+      attachments?: SendAttachment[],
+      mentionType?: unknown,
+      meta?: ComposerSendMeta,
+    ) => boolean
     useEffect(() => {
       mocks.composerProps = props
     })
     React.useImperativeHandle(ref, () => ({
-      submitNow: () => {
-        onAcceptSend(mocks.lastSubmitPayload.text, mocks.lastSubmitPayload.attachments)
-      },
       resetAfterSubmit: mocks.resetAfterSubmit,
       focusEditor: vi.fn(),
       insertMentionAtCaret: vi.fn(),
+      submitNow: vi.fn(),
     }))
     return (
       <div>
-        <button
-          type="button"
-          onClick={() => {
-            mocks.lastSubmitPayload = { text: "Loop in @Evan You#6524 and @Cecilia#7971", attachments: undefined }
-            onAcceptSend(mocks.lastSubmitPayload.text, mocks.lastSubmitPayload.attachments)
-          }}
-        >
+        <button type="button" onClick={() => onAcceptSend("Loop in @Evan You#6524 and @Cecilia#7971")}>
           SendWithMentions
         </button>
         <button
           type="button"
-          onClick={() => {
-            const attachment: SendAttachment = {
-              file: new File(["hello"], "spec.txt", { type: "text/plain" }),
-            }
-            mocks.lastSubmitPayload = { text: "Check this @Evan You#6524", attachments: [attachment] }
-            onAcceptSend(mocks.lastSubmitPayload.text, mocks.lastSubmitPayload.attachments)
-          }}
+          onClick={() => onAcceptSend("Check this @Evan You#6524", [{ file: new File(["hi"], "spec.txt", { type: "text/plain" }) }])}
         >
           SendWithAttachment
         </button>
         <button
           type="button"
-          onClick={() => {
-            mocks.lastSubmitPayload = { text: "Hey @Alli#6011 and @Unknown#9999", attachments: undefined }
-            onAcceptSend(mocks.lastSubmitPayload.text)
-          }}
+          onClick={() => onAcceptSend("[[> @Evan You#6524 said hi]]\nJust agreeing", undefined, undefined, { nonQuoteMarkdown: "Just agreeing" })}
         >
+          SendQuotedMention
+        </button>
+        <button type="button" onClick={() => onAcceptSend("Hey @Alli#6011 and @Unknown#9999")}>
           SendPeerAndUnknown
         </button>
       </div>
@@ -233,7 +221,39 @@ function createdGroupPayload(memberIds: string[]) {
   }
 }
 
-async function renderDmView(peerKind: "bot" | "human" = "bot", peerOwnerUserId: string | null = "u_me") {
+async function seedDmChannel(
+  owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
+  dmId: string,
+  peer: { id: string; name: string; discriminator: string; kind: "bot" | "human"; ownerUserId: string | null },
+  type: "dm" | "group_dm" = "dm",
+) {
+  const entry = dmConversationEntryFixture()
+  entry.viewerId = "u_me"
+  entry.channelId = dmId
+  entry.channel = { ...entry.channel, id: dmId, type }
+  entry.peer = type === "group_dm" ? null : { ...peer, avatar: peer.name[0]!, avatarVersion: 0 }
+  entry.profiles = [
+    { id: "u_me", name: "Gus", discriminator: "1813", avatar: "G", avatarVersion: 0, kind: "human", ownerUserId: null },
+    ...(entry.peer ? [entry.peer] : []),
+  ]
+  entry.access = { ...entry.access, channelId: dmId }
+  entry.readState = { ...entry.readState, channelId: dmId, lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
+  entry.surfaceReceipt = { channelId: dmId, surfaceKind: type }
+  entry.messages = []
+  entry.selection = { reason: "tail", anchorMessageId: null }
+  entry.newBoundary = { afterSeq: 0, target: null }
+  entry.page = { ...entry.page, olderCursor: null, hasMoreOlder: false, latestSeq: 0 }
+  await seedConversationEntry(owner.client, entry)
+}
+
+async function renderDmView(opts?: {
+  dmId?: string
+  peerKind?: "bot" | "human"
+  peerOwnerUserId?: string | null
+  type?: "dm" | "group_dm"
+}) {
+  const dmId = opts?.dmId ?? "dm_alli"
+  const type = opts?.type ?? "dm"
   const owner = await createCommunityQueryOwner("u_me", {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -241,28 +261,26 @@ async function renderDmView(peerKind: "bot" | "human" = "bot", peerOwnerUserId: 
     navigatePath: mocks.navigatePath,
     cancelPendingNavigation: mocks.cancelPendingNavigation,
   })
-  const entry = dmConversationEntryFixture()
-  entry.viewerId = "u_me"
-  entry.channelId = "dm_alli"
-  entry.channel = { ...entry.channel, id: "dm_alli", type: "dm" }
-  entry.peer = { id: "u_alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 0, kind: peerKind, ownerUserId: peerOwnerUserId }
-  entry.profiles = [
-    { id: "u_me", name: "Gus", discriminator: "1813", avatar: "G", avatarVersion: 0, kind: "human", ownerUserId: null },
-    entry.peer,
-  ]
-  entry.access = { ...entry.access, channelId: "dm_alli" }
-  entry.readState = { ...entry.readState, channelId: "dm_alli", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
-  entry.surfaceReceipt = { channelId: "dm_alli", surfaceKind: "dm" }
-  entry.messages = []
-  entry.selection = { reason: "tail", anchorMessageId: null }
-  entry.newBoundary = { afterSeq: 0, target: null }
-  entry.page = { ...entry.page, olderCursor: null, hasMoreOlder: false, latestSeq: 0 }
-  await seedConversationEntry(owner.client, entry)
+  await seedDmChannel(owner, dmId, {
+    id: "u_alli",
+    name: "Alli",
+    discriminator: "6011",
+    kind: opts?.peerKind ?? "bot",
+    ownerUserId: opts?.peerOwnerUserId === undefined ? "u_me" : opts.peerOwnerUserId,
+  }, type)
+  await seedDmChannel(owner, "dm_evan", {
+    id: "u_evan",
+    name: "Evan You",
+    discriminator: "6524",
+    kind: "bot",
+    ownerUserId: "u_me",
+  }, "dm")
 
   const wrapper = ({ children }: PropsWithChildren) =>
     createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
 
-  return render(<DmView dmId="dm_alli" />, { wrapper })
+  const view = render(<DmView dmId={dmId} />, { wrapper })
+  return { view, owner, wrapper }
 }
 
 beforeEach(() => {
@@ -272,11 +290,17 @@ beforeEach(() => {
   mocks.toastApiError.mockReset()
   mocks.navigatePath.mockReset()
   mocks.cancelPendingNavigation.mockReset()
+  mocks.endTyping.mockReset()
   mocks.resetAfterSubmit.mockReset()
   mocks.useFriendsCalls = []
   mocks.useBotsCalls = []
   mocks.composerProps = null
+  mocks.messageListProps = null
   mocks.metadataType = "dm"
+  mocks.navigationBlocked = false
+  mocks.messages = [
+    { id: "msg_reply_target", seq: 1, authorId: "u_alli", authorName: "Alli", content: "Original message", type: "chat" },
+  ]
   mocks.friends = [
     { id: "selfbot:u_alli", userId: "u_alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 0, status: "online", sub: "" },
     { id: "selfbot:u_evan", userId: "u_evan", name: "Evan You", discriminator: "6524", avatar: "E", avatarVersion: 0, status: "online", sub: "" },
@@ -291,8 +315,7 @@ beforeEach(() => {
 })
 
 describe("DmMentionGroupDialog", () => {
-  it("renders proposed avatars with +N overflow, plain copy, pending state, and error alert", () => {
-    const onOpenChange = vi.fn()
+  it("renders AvatarGroup with +N overflow, plain copy, pending state, and error alert", () => {
     const members = Array.from({ length: 7 }, (_, i) => ({
       userId: `u_${i}`,
       name: `Member${i}`,
@@ -304,7 +327,7 @@ describe("DmMentionGroupDialog", () => {
         members={members}
         pending
         error="Couldn’t create group chat."
-        onOpenChange={onOpenChange}
+        onOpenChange={vi.fn()}
         onAccept={vi.fn()}
         onDismiss={vi.fn()}
         onMute={vi.fn()}
@@ -324,26 +347,25 @@ describe("DmMentionGroupDialog", () => {
 })
 
 describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
-  it("wires dm-contacts sorted by recent DM activityAt with zero extra boot fetches and bypasses popup for current peer or unknown handles", async () => {
+  it("keeps stable dm-contacts context across hydration, sorts by recent activityAt with zero boot fetches, and ignores peer/unknown/quoted handles", async () => {
     mocks.api.mockResolvedValue({ message: { id: "m_1", seq: 1 }, profiles: [] })
-    const view = await renderDmView()
+    const { view } = await renderDmView()
 
     expect(mocks.useFriendsCalls.every((arg) => (arg as { enabled?: boolean })?.enabled === false)).toBe(true)
     expect(mocks.useBotsCalls.every((arg) => (arg as { enabled?: boolean })?.enabled === false)).toBe(true)
     expect(mocks.composerProps?.context).toBe("dm-contacts")
-    const members = mocks.composerProps?.members as Member[]
-    expect(members.map((m) => m.userId)).toEqual(["u_evan", "u_cecilia", "u_gener"])
+    expect((mocks.composerProps?.members as Member[]).map((m) => m.userId)).toEqual(["u_evan", "u_cecilia", "u_gener"])
 
     fireEvent.click(screen.getByRole("button", { name: "SendPeerAndUnknown" }))
+    fireEvent.click(screen.getByRole("button", { name: "SendQuotedMention" }))
     await waitFor(() => {
-      const postCall = mocks.api.mock.calls.find((call) => String(call[0]).includes("/channels/dm_alli/messages"))
-      expect(postCall).toBeDefined()
+      expect(mocks.api.mock.calls.filter((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toHaveLength(2)
     })
     expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
     view.unmount()
   })
 
-  it("intercepts send without waking the 1:1 DM, creates group on Yes, sends message + attachments to the new group, clears composer, and navigates", async () => {
+  it("intercepts send, blocks same-tick double-click Yes, transfers attachment files, strips active 1:1 replyTo, ends 1:1 typing, and navigates", async () => {
     mocks.api.mockImplementation(async (url: string, options?: { method?: string; body?: string }) => {
       if (url.includes("/users/me/group-dms") && options?.method === "POST") {
         const parsed = JSON.parse(options.body ?? "{}") as { memberIds: string[] }
@@ -355,40 +377,71 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
       return {}
     })
 
-    const view = await renderDmView()
+    const { view } = await renderDmView()
+    fireEvent.click(screen.getByRole("button", { name: "StartReply" }))
     fireEvent.click(screen.getByRole("button", { name: "SendWithAttachment" }))
 
     expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
     expect(screen.getByText("Create a group with Alli and Evan You, and send your message there?")).toBeInTheDocument()
     expect(mocks.api).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
+    // Same-tick double-click Yes must only POST /users/me/group-dms once
+    const yesButton = screen.getByTestId(tid.dmMentionGroupAccept)
+    fireEvent.click(yesButton)
+    fireEvent.click(yesButton)
 
     await waitFor(() => {
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1")
     })
 
-    const createCall = mocks.api.mock.calls.find((call) => String(call[0]).includes("/users/me/group-dms"))
-    expect(JSON.parse(createCall![1].body as string)).toEqual({
-      memberIds: ["u_alli", "u_evan"],
-      name: null,
-    })
+    const createCalls = mocks.api.mock.calls.filter((call) => String(call[0]).includes("/users/me/group-dms"))
+    expect(createCalls).toHaveLength(1)
+    expect(JSON.parse(createCalls[0]![1].body as string)).toEqual({ memberIds: ["u_alli", "u_evan"], name: null })
 
     const groupMsgCall = mocks.api.mock.calls.find((call) => String(call[0]).includes("/channels/grp_created_1/messages"))
-    expect(groupMsgCall).toBeDefined()
     expect(JSON.parse(groupMsgCall![1].body as string)).toMatchObject({
       content: "Check this @Evan You#6524",
       attachments: ["att_1"],
     })
     expect(JSON.parse(groupMsgCall![1].body as string).replyToId).toBeUndefined()
     expect(mocks.api.mock.calls.some((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toBe(false)
-    expect(mocks.resetAfterSubmit).toHaveBeenCalledTimes(1)
+    expect(mocks.endTyping).toHaveBeenCalledWith(expect.anything(), { channelId: "dm_alli" })
+    expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
     view.unmount()
   })
 
-  it("shows inline error and keeps draft intact when group creation fails on Yes", async () => {
+  it("clears prompt, error, and Creating state on cross-DM switch and never re-pops stale prompt on return", async () => {
+    const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null }
+    mocks.api.mockImplementation((url: string, options?: { method?: string }) => {
+      if (url.includes("/users/me/group-dms") && options?.method === "POST") {
+        return new Promise((resolve) => { deferred.resolve = resolve })
+      }
+      return Promise.resolve({})
+    })
+
+    const { view } = await renderDmView({ dmId: "dm_alli" })
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
+    expect(screen.getByTestId(tid.dmMentionGroupAccept)).toHaveTextContent("Creating…")
+
+    // Switch to dm_evan mid-create: no dialog, no leaked Creating/error state
+    view.rerender(<DmView dmId="dm_evan" />)
+    expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+
+    // Switch back to dm_alli: stale prompt must NOT pop back up
+    view.rerender(<DmView dmId="dm_alli" />)
+    expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+
+    // Resolving the abandoned create must not navigate or leak error
+    deferred.resolve?.(createdGroupPayload(["u_alli", "u_evan"]))
+    await Promise.resolve()
+    expect(mocks.navigatePath).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("shows inline error on create failure and avoids duplicate toast if initial group message fails", async () => {
     mocks.api.mockRejectedValueOnce(new Error("Group limit reached"))
-    const view = await renderDmView()
+    const { view } = await renderDmView()
 
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
@@ -396,13 +449,10 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Group limit reached")
     })
-    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
     expect(mocks.resetAfterSubmit).not.toHaveBeenCalled()
     expect(mocks.navigatePath).not.toHaveBeenCalled()
-    view.unmount()
-  })
 
-  it("still clears composer and navigates with a toast if group creation succeeds but initial message send fails", async () => {
+    // Retry succeeds on group creation, but posting to new group fails -> no duplicate toastApiError
     mocks.api.mockImplementation(async (url: string, options?: { method?: string; body?: string }) => {
       if (url.includes("/users/me/group-dms") && options?.method === "POST") {
         const parsed = JSON.parse(options.body ?? "{}") as { memberIds: string[] }
@@ -413,51 +463,55 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
       }
       return {}
     })
-    const view = await renderDmView()
-
-    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
-
     await waitFor(() => {
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1")
     })
-    expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Group created, but message failed to send")
-    expect(mocks.resetAfterSubmit).toHaveBeenCalledTimes(1)
+    expect(mocks.toastApiError).toHaveBeenCalledTimes(1)
+    expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Failed to send message", expect.any(Function))
+    expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
     view.unmount()
   })
 
-  it("dismisses on No and sends in the current 1:1 DM without creating a group", async () => {
+  it("sends with active replyTo on No, never gets stuck if direct send is rejected, and mutes per-account on Don't remind me", async () => {
     mocks.api.mockResolvedValue({ message: { id: "m_dm_1", seq: 1 }, profiles: [] })
-    const view = await renderDmView()
+    const { view } = await renderDmView()
 
+    // First verify No sends in 1:1 DM preserving replyTo and transferring attachments
+    fireEvent.click(screen.getByRole("button", { name: "StartReply" }))
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
-
     fireEvent.click(screen.getByTestId(tid.dmMentionGroupDismiss))
 
     await waitFor(() => {
       const dmPost = mocks.api.mock.calls.find((call) => String(call[0]).includes("/channels/dm_alli/messages"))
       expect(dmPost).toBeDefined()
-      expect(JSON.parse(dmPost![1].body as string).content).toBe("Loop in @Evan You#6524 and @Cecilia#7971")
+      expect(JSON.parse(dmPost![1].body as string)).toMatchObject({
+        content: "Loop in @Evan You#6524 and @Cecilia#7971",
+        replyToId: "msg_reply_target",
+      })
     })
-    expect(mocks.api.mock.calls.some((call) => String(call[0]).includes("/users/me/group-dms"))).toBe(false)
-    expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
-    view.unmount()
-  })
+    expect(mocks.resetAfterSubmit).toHaveBeenCalledWith({ transferFiles: true })
 
-  it("persists per-account mute on Don't remind me, sends in 1:1 DM, and skips dialog on subsequent sends", async () => {
-    mocks.api.mockResolvedValue({ message: { id: "m_dm_2", seq: 2 }, profiles: [] })
-    const view = await renderDmView()
-
+    // If send is temporarily rejected during No (navigationBlocked), next @mention send still prompts!
+    mocks.api.mockClear()
+    mocks.resetAfterSubmit.mockClear()
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupMute))
+    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
+    mocks.navigationBlocked = true
+    view.rerender(<DmView dmId="dm_alli" />)
+    fireEvent.click(screen.getByTestId(tid.dmMentionGroupDismiss))
+    expect(mocks.resetAfterSubmit).not.toHaveBeenCalled()
+    mocks.navigationBlocked = false
+    view.rerender(<DmView dmId="dm_alli" />)
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
 
+    // Don't remind me persists per-account mute and skips subsequent prompts
+    fireEvent.click(screen.getByTestId(tid.dmMentionGroupMute))
     await waitFor(() => {
       expect(localStorage.getItem(dmMentionGroupMutedKey("u_me"))).toBe("1")
       expect(mocks.api.mock.calls.filter((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toHaveLength(1)
     })
-
-    // Subsequent send with mentions bypasses popup immediately
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     await waitFor(() => {
       expect(mocks.api.mock.calls.filter((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toHaveLength(2)
@@ -466,13 +520,12 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     view.unmount()
   })
 
-  it("closes on Escape/Close without sending or clearing draft, and skips dialog when peer is ineligible or already muted", async () => {
+  it("keeps group_dm on channel context, closes on Close without sending, and hides candidates for ineligible non-friend peers", async () => {
     mocks.api.mockResolvedValue({ message: { id: "m_dm_3", seq: 3 }, profiles: [] })
-    const view = await renderDmView()
 
+    // 1. Close button dismisses dialog without sending or clearing draft
+    const { view } = await renderDmView()
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    expect(screen.getByTestId(tid.dmMentionGroupDialog)).toBeInTheDocument()
-
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     await waitFor(() => {
       expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
@@ -481,25 +534,40 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     expect(mocks.resetAfterSubmit).not.toHaveBeenCalled()
     view.unmount()
 
-    // Non-friend co-member peer (not in friends list, not an owned bot) never pops an invalid create-group dialog
-    mocks.friends = mocks.friends.filter((f) => f.userId !== "u_alli")
-    const view2 = await renderDmView("human", null)
+    // 2. group_dm stays on channel context and never triggers 1:1 create-group dialog
+    mocks.metadataType = "group_dm"
+    const { view: grpView } = await renderDmView({ type: "group_dm" })
+    expect(mocks.composerProps?.context).toBe("channel")
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     await waitFor(() => {
       expect(mocks.api.mock.calls.some((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toBe(true)
     })
     expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
-    view2.unmount()
+    grpView.unmount()
 
-    // Pre-muted account also bypasses popup
+    // 3. Non-friend co-member 1:1 DM exposes empty candidates and never pops create-group dialog
+    mocks.metadataType = "dm"
+    mocks.api.mockClear()
+    mocks.friends = mocks.friends.filter((f) => f.userId !== "u_alli")
+    const { view: ineligibleView } = await renderDmView({ peerKind: "human", peerOwnerUserId: null })
+    expect(mocks.composerProps?.context).toBe("dm-contacts")
+    expect(mocks.composerProps?.members).toEqual([])
+    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
+    await waitFor(() => {
+      expect(mocks.api.mock.calls.some((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toBe(true)
+    })
+    expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
+    ineligibleView.unmount()
+
+    // 4. Pre-muted account bypasses popup
     muteDmMentionGroupPrompt("u_me")
     mocks.api.mockClear()
-    const view3 = await renderDmView()
+    const { view: mutedView } = await renderDmView()
     fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
     await waitFor(() => {
       expect(mocks.api.mock.calls.some((call) => String(call[0]).includes("/channels/dm_alli/messages"))).toBe(true)
     })
     expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument()
-    view3.unmount()
+    mutedView.unmount()
   })
 })
