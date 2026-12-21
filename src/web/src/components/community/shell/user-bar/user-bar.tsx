@@ -158,7 +158,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       }}
     >
       {mobile
-        ? <UserBarExtensionDrawer dismissNonce={popoverDismissNonce} onDismiss={dismissExtensionWithFocus} dismissSuspended={extension?.dismissSuspended} userBarHeightCss={userBarHeightCss}>{extensionContent}</UserBarExtensionDrawer>
+        ? <UserBarExtensionDrawer onDismiss={dismissExtensionWithFocus} dismissSuspended={extension?.dismissSuspended} userBarHeightCss={userBarHeightCss}>{extensionContent}</UserBarExtensionDrawer>
         : extension && (
           <UserBarPopover
             open={Boolean(extensionContent)}

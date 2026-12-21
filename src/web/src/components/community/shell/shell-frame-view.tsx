@@ -269,7 +269,7 @@ export function ShellFrameView({
     enabled: breakpoint === "desktop" && mainKind !== "target-skeleton",
   })
   const { runningBots } = useRunningOwnedBots()
-  const inboxActive = userBarExtension.active === "inbox" && inbox.open
+  const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
     inboxActive
       ? <LazyInboxPopover loadControl={{ dismiss: () => onUserBarInboxOpenChange(false) }} {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
@@ -352,11 +352,9 @@ export function ShellFrameView({
   }, [daemonUpdateHandlersRef])
   const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
   const userBarActiveExtension: "none" | "inbox" | "profile" =
-    inboxActive
-      ? "inbox"
-      : userBarExtension.active === "profile"
-        ? "profile"
-        : "none"
+    userBarExtension.active === "inbox" || userBarExtension.active === "profile"
+      ? userBarExtension.active
+      : "none"
   const userBarExtensionProp = useMemo(() => ({
     active: userBarActiveExtension,
     inbox: inboxElement,

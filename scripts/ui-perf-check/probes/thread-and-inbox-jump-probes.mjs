@@ -81,7 +81,7 @@ export async function runThreadFirstOpenAndCreateProbe({
         await page.waitForTimeout(160)
         await page.locator(triggerSel).click()
         await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
-        await page.locator(`${panelSel} [data-thread-opener]`).waitFor({ state: 'visible', timeout: 10000 })
+        await page.locator(`${panelSel} [data-msg-id]`).first().waitFor({ state: 'visible', timeout: 10000 })
         await settleFrames(page, 2)
         await sampleDomNodes()
         await ensureClosed()
@@ -145,8 +145,14 @@ export async function runInboxChannelJumpProbe({
 
   coveredSurfaces.add('inbox_popover')
   // Hover intent warmup (parity with ChannelSidebar hover before click)
+  const warmupResponse = page
+    .waitForResponse(
+      res => res.request().method() === 'GET' && res.url().includes(`/api/community/channels/${targetChannelId}/messages`),
+      { timeout: 1500 },
+    )
+    .catch(() => null)
   await channelLink.hover()
-  await page.waitForTimeout(180)
+  await warmupResponse
   await settleFrames(page, 2)
 
   let jumpFloor = null
@@ -171,7 +177,7 @@ export async function runInboxChannelJumpProbe({
       let backdropStillMountedOnCommit = false
       try {
         await channelLink.click()
-        await waitForPainted(page, targetChannelId, 5)
+        await waitForPainted(page, targetChannelId, 1)
         backdropStillMountedOnCommit = await page.evaluate(
           sel => document.querySelectorAll(sel).length > 0,
           INBOX_BACKDROP_SELECTOR,

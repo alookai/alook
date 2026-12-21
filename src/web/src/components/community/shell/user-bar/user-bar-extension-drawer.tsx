@@ -22,13 +22,11 @@ function focusPanel(host: HTMLDivElement | null, content: Content) {
 
 export function UserBarExtensionDrawer({
   children,
-  dismissNonce = 0,
   onDismiss,
   dismissSuspended = false,
   userBarHeightCss = COMMUNITY_USER_BAR_HEIGHT_CSS,
 }: {
   children: Content | null
-  dismissNonce?: number
   onDismiss: () => void
   dismissSuspended?: boolean
   userBarHeightCss?: string
@@ -36,24 +34,17 @@ export function UserBarExtensionDrawer({
   const keyboard = useNativeKeyboard()
   const overlayGpuKeyboard = keyboard?.mode === "overlay-gpu"
   const [host, setHost] = useState<HTMLDivElement | null>(null)
-  const [retained, setRetained] = useAtom(useCreateAtom<{ content: Content; dismissNonce: number } | null>(null))
+  const [retained, setRetained] = useAtom(useCreateAtom(children))
   const committedActive = useRef(children?.props.active)
   useLayoutEffect(() => {
     if (children) {
-      setRetained((current) => ({
-        content: children,
-        dismissNonce: current ? current.dismissNonce : dismissNonce,
-      }))
+      setRetained(children)
       return
     }
-    const current = retained
-    if (
-      current && current.dismissNonce === dismissNonce
-      || host?.closest("[data-slot='community-user-bar-overlay'][data-mobile-detail='true'], [data-slot='community-user-bar-overlay'][aria-hidden='true']")
-    ) {
+    if (host?.closest("[data-slot='community-user-bar-overlay'][data-mobile-detail='true'], [data-slot='community-user-bar-overlay'][aria-hidden='true']")) {
       setRetained(null)
     }
-  }, [children, dismissNonce, host, retained, setRetained])
+  }, [children, host, setRetained])
   useLayoutEffect(() => {
     const previous = committedActive.current
     const active = children?.props.active
@@ -62,7 +53,7 @@ export function UserBarExtensionDrawer({
     focusPanel(host, children)
   }, [children, host])
   const open = children !== null
-  const content = children ?? (retained && retained.dismissNonce !== dismissNonce ? retained.content : null)
+  const content = children ?? retained
   const gpuLayerActive = overlayGpuKeyboard && (open || content !== null)
 
   return (

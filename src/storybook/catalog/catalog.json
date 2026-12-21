@@ -6629,8 +6629,6 @@
         "InboxIconAction",
         "InboxPopover",
         "InboxUnreadMessagesSlot",
-        "MarkedDeckCard",
-        "MarkedTab",
         "UnreadDeckCard",
         "UnreadsTab"
       ],
@@ -6692,6 +6690,22 @@
       "kind": "environment",
       "examples": [],
       "reason": "Inline reply composer mounted inside expanded Unreads cards and Todo Question cards in the connected Inbox shell. Submitting mutates account-scoped channel messages and read/attention state and requires account-backed Web QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-marked-tab.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxMarkedTab",
+        "MarkedDeckCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+          "region": "Marked messages tab inside the open Inbox popover card"
+        }
+      ],
+      "reason": "The authored story mounts InboxPopover with its Marked tab powered by InboxMarkedTab."
     },
     {
       "source": "src/web/src/components/community/shell/inbox/inbox-message-preview.tsx",

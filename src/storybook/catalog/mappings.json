@@ -4227,6 +4227,16 @@
     ],
     "reason": "The authored story mounts InboxDockTrigger inside the real CommunityShellLayout + UserBar stack."
   },
+  "src/web/src/components/community/shell/inbox/inbox-marked-tab.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+        "region": "Marked messages tab inside the open Inbox popover card"
+      }
+    ],
+    "reason": "The authored story mounts InboxPopover with its Marked tab powered by InboxMarkedTab."
+  },
   "src/web/src/components/community/shell/inbox/inbox-pinned-tab.tsx": {
     "kind": "composition",
     "examples": [
