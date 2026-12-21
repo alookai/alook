@@ -1,8 +1,10 @@
 import {
+  canonicalCommunityUserImage,
   createLogger,
   projectSplitBotProfileEvents,
   runBoundedTasks,
   WS_EVENTS,
+  type CommunityBotFollowUpdate,
   type CommunityWsEvent,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
@@ -500,6 +502,28 @@ export async function fanOutBotFollowUnfollowed(
     }
   } catch (err) {
     log.warn("fanout_bot_follow_unfollowed_failed", { count: follows.length, err: String(err) })
+  }
+}
+
+export function buildBotFollowUpdateEvent(args: {
+  channelId: string
+  serverId: string | null
+  botId: string
+  state: "following" | "unfollowed"
+  updatedAt: string
+  bot?: queries.communityBotFollow.FollowingBotPublicProfileRow | null
+}): CommunityBotFollowUpdate {
+  const bot = args.state === "following" && args.bot
+    ? { name: args.bot.name, discriminator: args.bot.discriminator, avatar: canonicalCommunityUserImage(args.bot.id, args.bot.image, args.bot.avatarVersion) }
+    : undefined
+  return {
+    type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+    channelId: args.channelId,
+    serverId: args.serverId,
+    botId: args.botId,
+    state: args.state,
+    updatedAt: args.updatedAt,
+    ...(bot ? { bot } : {}),
   }
 }
 

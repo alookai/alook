@@ -889,26 +889,7 @@ export async function listBotServerMemberships(
   return rows.map((r) => r.serverId);
 }
 
-export async function listBotChannelFollowTargets(
-  db: Database,
-  botId: string,
-  ownerId: string,
-): Promise<Array<{ channelId: string; serverId: string | null }>> {
-  return db
-    .select({
-      channelId: communityBotChannelFollow.channelId,
-      serverId: communityBotChannelFollow.serverId,
-    })
-    .from(communityBotChannelFollow)
-    .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
-    .where(
-      and(
-        eq(communityBotChannelFollow.botId, botId),
-        eq(user.ownerUserId, ownerId),
-        eq(user.isBot, true),
-      ),
-    );
-}
+export { listBotChannelFollowTargets } from "./channel-permission-cleanup";
 
 export async function listBotsBoundToMachine(
   db: Database,

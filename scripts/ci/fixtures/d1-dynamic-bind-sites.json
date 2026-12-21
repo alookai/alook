@@ -297,6 +297,12 @@
     "key": "src/shared/src/db/queries/community/bot-follow.ts:clearBotChannelFollowsForMachine:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:clearBotChannelFollowsForMachine:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:clearBotChannelFollowsForMachine:inArray:4"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:1"
   },
   {
@@ -322,6 +328,12 @@
   },
   {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:9"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listProjectedSideThreadFollows:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listProjectedSideThreadFollows:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:backfillSchedulePrivateInboxEventsBatch:values:1"
@@ -418,6 +430,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel-admin-directory.ts:listServerChannelDirectoryForAdmin:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:buildSelectProjectedSideThreadsForBotsInChannel:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:cleanupDroppedPermissionState:inArray:1"

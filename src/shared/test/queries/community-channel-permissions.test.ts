@@ -526,7 +526,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         resultingPermission: "none",
       });
       expect(clearedToNone.removed).toBe(true);
-      expect(clearedToNone.removedFollows.map((f) => f.channelId)).toEqual([ch.id]);
+      expect(clearedToNone.removedFollows.map((f) => f.channelId).sort()).toEqual([ch.id, thread.id].sort());
       expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toBeNull();
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(false);
     } finally {

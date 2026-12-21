@@ -283,6 +283,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
           machineId: daemon.machineId,
           botId,
           channelIds,
+          ownerUserId: daemon.userId,
         }),
       { route: "community/daemon/follow:delete" },
     )
@@ -291,12 +292,24 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     }
     const updatedAt = new Date().toISOString()
     const fanoutDeps = { db, env: c.env }
-    const fanoutTasks = cleared.clearedChannelIds.map(
-      (channelId) => () =>
+    const retainedIds = new Set(cleared.retainedProjectedChannelIds ?? [])
+    const unfollowedTargets = new Map<string, string | null>()
+    for (const channelId of cleared.clearedChannelIds) {
+      if (!retainedIds.has(channelId)) {
+        unfollowedTargets.set(channelId, cleared.serverIdByChannelId.get(channelId) ?? null)
+      }
+    }
+    for (const thread of cleared.unfollowedProjectedThreads ?? []) {
+      if (!unfollowedTargets.has(thread.channelId)) {
+        unfollowedTargets.set(thread.channelId, thread.serverId ?? null)
+      }
+    }
+    const fanoutTasks = [...unfollowedTargets.entries()].map(
+      ([channelId, serverId]) => () =>
         broadcastToUserSafe(fanoutDeps, daemon.userId, {
           type: WS_EVENTS.BOT_FOLLOW_UPDATE,
           channelId,
-          serverId: cleared.serverIdByChannelId.get(channelId) ?? null,
+          serverId,
           botId,
           state: "unfollowed",
           updatedAt,
