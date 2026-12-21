@@ -90,6 +90,7 @@ function MarkedDeckCard({
     href: markedHref,
     channelId: mk.channelId,
     serverId: mk.serverId,
+    parentChannelId: mk.parentChannelId,
     channelType: channel?.type,
     ...(mk.m.seq != null ? { anchorSeq: mk.m.seq } : {}),
   })

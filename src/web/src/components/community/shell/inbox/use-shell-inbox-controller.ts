@@ -309,7 +309,7 @@ export function useShellInboxController({
     deferredJump.schedule(
       { epoch, handoffNonce },
       cleanupDeferredJumpMeta,
-      (meta) => {
+      (meta, originHref) => {
         if (meta.epoch !== undefined && !inboxRef.current.isLatestProjection(meta.epoch)) {
           if (meta.handoffNonce) terminateThreadOpenerReservationHandoff(queryClient, meta.handoffNonce)
           return
@@ -321,10 +321,19 @@ export function useShellInboxController({
             // until after Frame 2 paints so ShellFrame/ServerSidebar do not
             // re-render synchronously inside the channel-mount frame.
             const targetEpoch = meta.epoch
-            deferredJump.scheduleAfterPaint(() => {
-              if (inboxRef.current.isLatestProjection(targetEpoch) && inboxRef.current.markProjectionSubmitted(targetEpoch)) {
-                afterPush?.()
-              }
+            deferredJump.scheduleAfterPaint({
+              expectedHref: href,
+              originHref,
+              onCancel: (rollback) => {
+                if (rollback && inboxRef.current.isLatestProjection(targetEpoch)) {
+                  inboxRef.current.rollbackProjection(targetEpoch, false)
+                }
+              },
+              onCommit: () => {
+                if (inboxRef.current.isLatestProjection(targetEpoch) && inboxRef.current.markProjectionSubmitted(targetEpoch)) {
+                  afterPush?.()
+                }
+              },
             })
           }
         } catch (error) {

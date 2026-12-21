@@ -152,6 +152,14 @@ export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
     return { pins: data.pins.map((message) => ({ id: message.id })), observed: true }
   }
 
+export function pinsQueryOptions(channelId: string, queryClient: QueryClient) {
+  return {
+    queryKey: communityKeys.pins(channelId),
+    queryFn: pinsQueryFn(channelId, queryClient),
+    staleTime: (cached: { state: { data?: PinsWindowResponse } }) => (cached.state.data?.observed !== true ? 0 : Infinity),
+  }
+}
+
 export function usePins(channelId: string | null, requested = true): UseQueryResult<PinsWindowResponse> & {
   pins: Msg[]
   canonicalPending: boolean

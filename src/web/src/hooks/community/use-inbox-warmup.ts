@@ -8,7 +8,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
 import { prefetchStaleForumFeed } from "@/hooks/community/use-forum-feed"
-import { pinsQueryFn } from "@/hooks/community/use-channel-panels"
+import { pinsQueryOptions } from "@/hooks/community/use-channel-panels"
 import { channelPermissionsQueryOptions } from "@/hooks/community/use-channel-posters"
 import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
@@ -74,6 +74,7 @@ export function warmInboxJumpTarget(
     href: string
     channelId: string
     serverId?: string | null
+    parentChannelId?: string | null
     channelType?: CommunityChannelResource["type"]
     anchorSeq?: number
   },
@@ -83,6 +84,8 @@ export function warmInboxJumpTarget(
   if (!registry?.accountId || !registry.runtime.lifecycle.get().active) return
   const channelRow = registry.collections.channels.get(target.channelId)
   const isForum = target.channelType === "forum" || channelRow?.type === "forum"
+  const isThread = target.channelType === "thread" || channelRow?.type === "thread"
+  const resolvedParentChannelId = target.parentChannelId ?? channelRow?.parentChannelId ?? undefined
   if (isForum) {
     preloadForumBundle?.()
     prefetchStaleForumFeed(queryClient, target.channelId)
@@ -100,19 +103,15 @@ export function warmInboxJumpTarget(
     && communityScopeAllowsAccess(registry.runtime.ws.get(), {
       channelId: target.channelId,
       serverId: target.serverId,
-      parentChannelId: channelRow?.parentChannelId ?? undefined,
+      parentChannelId: resolvedParentChannelId,
     })
   ) {
-    const permChannelId = channelRow?.type === "thread"
-      ? (channelRow.parentChannelId ?? target.channelId)
+    const permChannelId = isThread
+      ? (resolvedParentChannelId ?? target.channelId)
       : target.channelId
     void queryClient.query(channelPermissionsQueryOptions(permChannelId)).catch(() => undefined)
     if (!isForum) {
-      void queryClient.query({
-        queryKey: communityKeys.pins(target.channelId),
-        queryFn: pinsQueryFn(target.channelId, queryClient),
-        staleTime: Infinity,
-      }).catch(() => undefined)
+      void queryClient.query(pinsQueryOptions(target.channelId, queryClient)).catch(() => undefined)
     }
   }
   void startConversationNavigationWarmup(queryClient, {

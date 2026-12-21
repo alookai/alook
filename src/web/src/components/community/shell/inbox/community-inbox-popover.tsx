@@ -768,6 +768,7 @@ function UnreadsTab({
         href: todoHref,
         channelId: todo.channelId,
         serverId: todo.serverId,
+        parentChannelId: todo.parentChannelId,
         channelType: channel?.type,
         ...(todo.m.seq != null ? { anchorSeq: todo.m.seq } : {}),
       })
@@ -1038,6 +1039,7 @@ function UnreadsTab({
             href: childHref,
             channelId: child.channelId,
             serverId: server.serverId,
+            parentChannelId: parentId,
             channelType: "thread",
           })}
           onOpen={() => { suppressExitRef.current = true; onOpenThread(server, channel, child) }}

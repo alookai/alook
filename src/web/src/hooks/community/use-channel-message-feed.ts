@@ -70,7 +70,6 @@ export function useChannelMessageFeed({
     readSnapshot,
     newDividerBefore,
     unreadCount,
-    scrollRootEl: scrollRootAtom.get(),
     setScrollRootEl,
     threads: threadsQuery.threads,
     threadsKnown: threadsQuery.data !== undefined,

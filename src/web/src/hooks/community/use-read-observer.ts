@@ -129,13 +129,15 @@ export function useTimelineReadObserver({
   const scrollRootElRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     scrollRootElRef.current = resolveScrollRootEl(scrollRootSource)
-    protocol.setState((state) => ({ ...state, visibleIds: new Set(messages.map((message) => message.id)), ready: snapshotStatus === "ready" && feedStatus === "ready" }))
     if (!isScrollRootAtom(scrollRootSource)) return
     const sub = scrollRootSource.subscribe(() => {
       scrollRootElRef.current = scrollRootSource.get()
     })
     return () => sub.unsubscribe()
-  }, [feedStatus, messages, snapshotStatus, protocol, scrollRootSource])
+  }, [scrollRootSource])
+  useLayoutEffect(() => {
+    protocol.setState((state) => ({ ...state, visibleIds: new Set(messages.map((message) => message.id)), ready: snapshotStatus === "ready" && feedStatus === "ready" }))
+  }, [feedStatus, messages, snapshotStatus, protocol])
 
   useLayoutEffect(() => {
     setCandidate(null)
@@ -528,7 +530,10 @@ export function useTimelineReadObserver({
     }
     let attachedEl = scrollRootSource.get()
     let detach = attachedEl ? attach(attachedEl) : undefined
-    const sub = scrollRootSource.subscribe(() => {
+    let disposed = false
+    let pendingSyncToken = 0
+    const syncAttachedRoot = () => {
+      if (disposed) return
       const next = scrollRootSource.get()
       scrollRootElRef.current = next
       if (next === attachedEl) return
@@ -542,8 +547,17 @@ export function useTimelineReadObserver({
           resumeReadCoordinator(queryClient)
         }
       }
+    }
+    const sub = scrollRootSource.subscribe(() => {
+      const token = ++pendingSyncToken
+      queueMicrotask(() => {
+        if (disposed || token !== pendingSyncToken) return
+        syncAttachedRoot()
+      })
     })
     return () => {
+      disposed = true
+      pendingSyncToken += 1
       sub.unsubscribe()
       detach?.()
     }
