@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -7,12 +7,18 @@ import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiError, PiiRunner, type PiiBatchOptions } from "./evaluator.js";
 import { isTrustedNativeBuiltinSource } from "./native-builtins.js";
 
+export const WORK_THREADS_PII_ID = "work_threads";
+const BOT_ID_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
 type Pipeline = z.infer<typeof storedPipeline>;
 
 const DEFAULTS_BY_ID = new Map<string, (typeof PII_DEFAULTS)[number]>(PII_DEFAULTS.map((plugin) => [plugin.id, plugin]));
 const REGISTRATION_PROBE_TEXTS = ["", "Hello world", "Hello world\nSecond line 123"] as const;
+
+const isUnmodifiedBuiltin = (plugin: Pick<Pipeline["plugins"][number], "id" | "source">): boolean =>
+  DEFAULTS_BY_ID.get(plugin.id)?.source === plugin.source;
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -49,20 +55,26 @@ function annotatePluginError(pipeline: Pipeline, error: unknown): never {
   throw error;
 }
 
+export interface PiiStoreOptions {
+  getActiveBotIds?: () => readonly string[] | undefined;
+}
+
 export class PiiStore {
   private readonly runner = new PiiRunner();
   private readonly pipelines = new Map<string, Pipeline>();
   private readonly compiled = new WeakMap<Pipeline, readonly { id: string; code: string }[]>();
-  constructor(private readonly directory: string) {}
+  private mutationVersion = 0;
+  private inheritedCache: { key: string; pipeline: Pipeline } | null = null;
+  constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {}
 
   close(): Promise<void> { return this.runner.close(); }
 
   private directoryFor(botId: string): string {
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(botId)) throw new PiiError("PII_INVALID_REQUEST");
+    if (!BOT_ID_SEGMENT_RE.test(botId)) throw new PiiError("PII_INVALID_REQUEST");
     return join(this.directory, botId, "pii");
   }
 
-  private read(botId: string, persist = true): Pipeline {
+  private readOwn(botId: string, persist = true): Pipeline {
     const directory = this.directoryFor(botId);
     const cached = this.pipelines.get(botId);
     if (cached) return cached;
@@ -89,6 +101,42 @@ export class PiiStore {
     return pipeline;
   }
 
+  private readMachineInherited(persist = true): Pipeline {
+    const base = this.readOwn(WORK_THREADS_PII_ID, persist);
+    const active = this.options?.getActiveBotIds?.();
+    const botIds = active !== undefined
+      ? [...new Set(active)].filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id)).sort()
+      : existsSync(this.directory)
+        ? readdirSync(this.directory, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
+          .map((e) => e.name)
+          .sort()
+        : [];
+    const key = `${this.mutationVersion}|${base.revision}|${botIds.join(",")}`;
+    if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
+    const plugins = base.plugins.map((p) => ({ ...p }));
+    const usedIds = new Set(plugins.map((p) => p.id));
+    const seenSources = new Set(plugins.filter((p) => p.enabled && !isUnmodifiedBuiltin(p)).map((p) => p.source));
+    for (const botId of botIds) {
+      if (!existsSync(join(this.directory, botId, "pii"))) continue;
+      for (const p of this.readOwn(botId, false).plugins) {
+        if (!p.enabled || isUnmodifiedBuiltin(p) || seenSources.has(p.source)) continue;
+        seenSources.add(p.source);
+        let id = p.id;
+        for (let suffix = 1; usedIds.has(id); suffix += 1) id = suffix === 1 ? `${botId}:${p.id}` : `${botId}:${p.id}:${suffix}`;
+        usedIds.add(id);
+        plugins.push({ ...p, id });
+      }
+    }
+    const pipeline: Pipeline = { version: 1, revision: base.revision, plugins };
+    this.inheritedCache = { key, pipeline };
+    return pipeline;
+  }
+
+  private read(botId: string, persist = true): Pipeline {
+    return botId === WORK_THREADS_PII_ID ? this.readMachineInherited(persist) : this.readOwn(botId, persist);
+  }
+
   private save(botId: string, pipeline: Pipeline): void {
     const directory = this.directoryFor(botId);
     const temporary = join(directory, `.${randomUUID()}.tmp`);
@@ -98,6 +146,8 @@ export class PiiStore {
       writeFileSync(temporary, JSON.stringify(pipeline), { mode: 0o600, flag: "wx" });
       renameSync(temporary, join(directory, "pipelines.json"));
       this.pipelines.set(botId, pipeline);
+      this.mutationVersion += 1;
+      this.inheritedCache = null;
     } catch {
       throw new PiiError("PII_CONFIG_UNAVAILABLE");
     } finally {
@@ -134,7 +184,7 @@ export class PiiStore {
       }
       throw error;
     }
-    const current = this.read(botId, false);
+    const current = this.readOwn(botId, false);
     const pipeline = { ...current, plugins: [...current.plugins] };
     if (pipeline.plugins.length >= PII_MAX_PLUGINS) throw new PiiError("PII_PLUGIN_LIMIT");
     pipeline.plugins.push({ id: randomUUID(), name: input.name, description: input.description, enabled: true, source: input.source });
@@ -145,7 +195,7 @@ export class PiiStore {
 
   async manage(botId: string, operation: PiiOperation): Promise<PiiResult> {
     try {
-      const pipeline = this.read(botId, operation.action === "list");
+      const pipeline = this.readOwn(botId, operation.action === "list");
       if (operation.action === "list") return { status: "complete", snapshot: this.snapshot(pipeline) };
       if (operation.expectedRevision !== pipeline.revision) return { status: "error", code: "PII_CONFLICT", snapshot: this.snapshot(pipeline) };
       if (operation.action === "preview") {

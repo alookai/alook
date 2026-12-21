@@ -1,5 +1,6 @@
 import type * as http from "http";
 import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
@@ -79,7 +80,7 @@ export async function prepareRequestBodyAndAckState(params: {
   const isWorkThreadPageArchive = Boolean(
     reg.workThread && isWorkThreadPageArchiveWrite(matched?.spec.id, req.method),
   );
-  const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
+  const piiSubjectId = (reg.workThread || reg.clone?.remoteLocalOnly) ? WORK_THREADS_PII_ID : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
       ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)

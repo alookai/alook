@@ -122,6 +122,7 @@ export async function startCredentialProxy(
     selfMachineId,
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
+    peerKeyPinStore: localServices?.peerKeyPinStore,
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
   });
   const wakeIngress = localServices?.wakeIngress;

@@ -10,6 +10,7 @@ import { registerDaemonWsHandlers } from "../daemon/daemon-ws-handlers.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { createLogger } from "../logger.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { PiiStore } from "../pii/store.js";
 import type { HostCommand, MachineTunnelReqFrame, MachineTunnelResFrame, ServerApi } from "../server/contract.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
@@ -365,6 +366,7 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
           clones: lc.runtime,
           selfUploads,
           e2eeKey,
+          peerKeyPinStore: lc.peerKeyPinStore,
           ...(pii ? { pii } : {}),
         } as any,
       });
@@ -601,23 +603,42 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
       expect(wakeDeliveriesA.at(-1)!.text).toContain("[ack:cm_B:ra3f]");
       expect(wakeDeliveriesA.at(-1)!.text).not.toContain("[ack:\n");
 
-      // 8b. Machine A key rotation -> Machine B wake gets 409 E2EE_KEY_MISMATCH + targetPubKey -> refreshes & retries once!
+      // 8b. Machine A key rotation WITHOUT teardown/re-trust -> Machine B wake FAILS CLOSED (no 409 silent key overwrite / retry!)
       const rotatedKeyA = loadOrCreateMachineE2eeKey();
       keyA = rotatedKeyA;
       machineMeta.cm_A!.pub = rotatedKeyA.pubKeyB64Url;
       wireHostA(rotatedKeyA);
       await proxyA.close();
       proxyA = await startProxy(brokerA, "cm_A", fpA, lcA, rotatedKeyA, selfUploadsA, piiA);
+      const pinBeforeRotate = nodeB.lc.peerKeyPinStore.get("bot_main_1", "cm_A");
       const countBeforeRotate = wakeDeliveriesA.length;
-      await sessB.api.send({ agentId: "bot_main_1", channel: "/.local/cm_B", content: { text: "AFTER_KEY_ROTATION" } });
+      await sessB.api.send({ agentId: "bot_main_1", channel: "/.local/cm_B", content: { text: "AFTER_KEY_ROTATION_BLOCKED" } });
       await new Promise((r) => setTimeout(r, 120));
-      expect(wakeDeliveriesA.length).toBeGreaterThan(countBeforeRotate);
-      expect(wakeDeliveriesA.at(-1)!.text).toContain("AFTER_KEY_ROTATION");
+      expect(wakeDeliveriesA.length).toBe(countBeforeRotate);
+      expect(nodeB.lc.peerKeyPinStore.get("bot_main_1", "cm_A")).toBe(pinBeforeRotate);
+
+      // Inbound RPC from rotated Machine A while Machine B still pins old key -> rejected 403 E2EE_KEY_PIN_MISMATCH
+      const pinnedRpcRes = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
+        headers: { authorization: `Bearer ${vMain1.voucher}` },
+      });
+      expect(pinnedRpcRes.status).toBe(403);
+      await expect(pinnedRpcRes.json()).resolves.toMatchObject({ code: "E2EE_KEY_PIN_MISMATCH" });
+
+      // Explicit pin reset via teardownRemoteAgent on both Machine B & Machine A (allowRemoteMachines OFF -> ON) allows clean re-trust
+      expect(await nodeB.lc.teardownRemoteAgent("bot_main_1")).toBe(true);
+      expect(await lcA.teardownRemoteAgent("bot_main_1")).toBe(true);
+      const reTrustCreate = await fetch(`${proxyA.url}/__alook/local/clones?machine=cm_B`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${vMain1.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ purpose: "RETRUSTED_AFTER_ROTATION" }),
+      });
+      expect(reTrustCreate.status).toBe(200);
+      const cB2 = (await reTrustCreate.json()) as { handle: string };
 
       // 9. Delete + Recover clone on Machine B
-      const delRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB.handle)}?machine=cm_B`, { method: "DELETE", headers: { authorization: `Bearer ${vMain1.voucher}` } });
+      const delRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB2.handle)}?machine=cm_B`, { method: "DELETE", headers: { authorization: `Bearer ${vMain1.voucher}` } });
       expect(delRes.status).toBe(200);
-      const recRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB.handle)}/recover?machine=cm_B`, { method: "POST", headers: { authorization: `Bearer ${vMain1.voucher}` } });
+      const recRes = await fetch(`${proxyA.url}/__alook/local/clones/${encodeURIComponent(cB2.handle)}/recover?machine=cm_B`, { method: "POST", headers: { authorization: `Bearer ${vMain1.voucher}` } });
       expect(recRes.status).toBe(200);
 
       // 10. Offline-machine reconnect convergence using serverTimeMs
@@ -637,6 +658,65 @@ describe("Dual-Daemon & 3-Machine E2EE + PII Real-Protocol E2E", () => {
     } finally {
       await proxyA.close(); await proxyB.close(); await proxyC.close();
       await lcA.runtime.closeAll(); await nodeB.lc.runtime.closeAll(); await nodeC.lc.runtime.closeAll();
+      await new Promise<void>((r) => cloudServer.close(() => r()));
+    }
+  });
+
+  it("enforces Machine B's own local active-bot custom PII rules on remote clones' messages and uploads without cross-machine PII sync", async () => {
+    const dirB = mkTmp();
+    const piiStoreB = new PiiStore(path.join(dirB, "pii"), { getActiveBotIds: () => ["bot_local_B"] });
+    const localSecretB = "MACHINE_B_LOCAL_SECRET_9482";
+    await piiStoreB.local("bot_local_B", {
+      action: "add",
+      name: "MachineBGuard",
+      description: "Protects Machine B local secrets",
+      source: `export default (text: string): boolean => text.includes("${localSecretB}");`,
+    });
+    const r2Uploads: string[] = [];
+    const cloudServer = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      r2Uploads.push(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        id: `att_${r2Uploads.length}`, filename: "clean.txt", contentType: "text/plain", size: 5,
+      }));
+    });
+    await new Promise<void>((r) => cloudServer.listen(0, "127.0.0.1", () => r()));
+    const cloudUrl = `http://127.0.0.1:${(cloudServer.address() as { port: number }).port}`;
+    const brokerB = new CredentialBroker({ upstreamBaseUrl: cloudUrl });
+    const proxyB = await startCredentialProxy(brokerB, {
+      localServices: { machineId: "cm_B", hostFingerprint: "b".repeat(64), machineApiKey: "cmk_B", pii: piiStoreB } as any,
+    });
+    try {
+      const cloneVoucher = brokerB.mintClone("bot_remote_from_A", "Elwira#8700#1234", "", ["read", "send", "attach"], { remoteLocalOnly: true });
+
+      const blockedMsg = await fetch(`${proxyB.url}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cloneVoucher.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/.local/cm_B", content: { text: `leak ${localSecretB}` } }),
+      });
+      expect(blockedMsg.status).toBe(422);
+      await expect(blockedMsg.json()).resolves.toMatchObject({ code: "PII_BLOCKED", triggeredFilters: [{ name: "MachineBGuard" }] });
+
+      const blockedForm = new FormData();
+      blockedForm.append("file", new Blob([`report: ${localSecretB}`], { type: "text/plain" }), "report.txt");
+      const blockedUpload = await fetch(`${proxyB.url}/api/community/channels/resolve/attachments`, {
+        method: "POST", headers: { authorization: `Bearer ${cloneVoucher.voucher}` }, body: blockedForm,
+      });
+      expect(blockedUpload.status).toBe(422);
+      await expect(blockedUpload.json()).resolves.toMatchObject({ code: "PII_BLOCKED", triggeredFilters: [{ name: "MachineBGuard" }] });
+      expect(r2Uploads).toHaveLength(0);
+
+      const okForm = new FormData();
+      okForm.append("file", new Blob(["all clear"], { type: "text/plain" }), "ok.txt");
+      const okUpload = await fetch(`${proxyB.url}/api/community/channels/resolve/attachments`, {
+        method: "POST", headers: { authorization: `Bearer ${cloneVoucher.voucher}` }, body: okForm,
+      });
+      expect(okUpload.status).toBe(200);
+      expect(r2Uploads).toHaveLength(1);
+    } finally {
+      await proxyB.close();
+      await piiStoreB.close();
       await new Promise<void>((r) => cloudServer.close(() => r()));
     }
   });

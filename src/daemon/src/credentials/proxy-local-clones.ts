@@ -5,6 +5,7 @@ import { serializeClonesError } from "../clones/beacons.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import { checkTextsForPii, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
   LOCAL_CLONES_REF,
@@ -654,7 +655,8 @@ export async function handleClonesChatRoute(params: {
     }
     if (isCrossMachine) {
       const piiTexts = [text, ...(resolvedAtts?.map((att) => att.filename) ?? [])];
-      if (!(await checkCrossMachinePii(res, piiProxy, reg.agentId, piiTexts))) return;
+      const piiSubjectId = reg.clone?.remoteLocalOnly ? WORK_THREADS_PII_ID : reg.agentId;
+      if (!(await checkCrossMachinePii(res, piiProxy, piiSubjectId, piiTexts))) return;
     }
     const actorKey = localAlignmentActorKey(reg);
     const base = remoteId

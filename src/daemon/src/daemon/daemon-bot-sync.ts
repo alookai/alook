@@ -30,6 +30,7 @@ export interface DaemonBotSyncDeps {
 export interface DaemonBotSyncController {
   hasBot: (agentId: string) => boolean;
   getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
+  listBotIds: () => string[];
   botCount: () => number;
   isBotCacheReady: () => boolean;
   getEnrolledKey: (agentId: string) => string | undefined;
@@ -310,6 +311,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   return {
     hasBot: (agentId) => botsById.has(agentId),
     getBot: (agentId) => botsById.get(agentId),
+    listBotIds: () => [...botsById.keys()],
     botCount: () => botsById.size,
     isBotCacheReady: () => botCacheReady,
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),

@@ -17,9 +17,9 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { runtimeModelName } from "../runtime-config.js";
 import {
-  E2EE_PUBKEY_RE,
   formatLocalClonesBase,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
@@ -31,11 +31,24 @@ import {
   type CloneMachineRuntimeReader,
 } from "./clone-validation.js";
 import {
+  E2eeEnvelopeError,
   openAndSealTunnel,
   openTunnelRes,
   sealTunnelReq,
   type MachineE2eeKeyPair,
 } from "./e2ee.js";
+import {
+  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
+  E2EE_KEY_PIN_MISMATCH_CODE,
+  E2EE_PIN_STORE_CORRUPT_CODE,
+  E2EE_PIN_STORE_CORRUPT_ERROR,
+  E2EE_UPGRADE_REQUIRED_CODE,
+  E2EE_UPGRADE_REQUIRED_ERROR,
+  E2eeTrustStoreError,
+  PeerKeyPinStore,
+  TunnelReplayGuard,
+  tunnelErrFrame,
+} from "./e2ee-trust.js";
 import { sanitizeAgentId } from "./jsonl-log.js";
 import {
   LocalCloneRuntime,
@@ -48,7 +61,6 @@ import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
 
 interface PersistedRemoteMainBotMeta extends RemoteLocalClonesMainBot {
   sourceMachineId: string;
-  sourcePubKey: string;
   channelBase: string;
 }
 
@@ -59,6 +71,8 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   stateRootDir: string;
   selfMachineId?: string;
   e2eeKey?: MachineE2eeKeyPair;
+  peerKeyPinStore?: PeerKeyPinStore;
+  replayGuard?: TunnelReplayGuard;
   selfUploads?: DaemonLocalServices["selfUploads"];
   piiProxy?: PiiProxy;
   broker: CredentialBroker;
@@ -90,6 +104,8 @@ export type BotCloneCommand = "stop" | "model_switch" | "removed";
 
 export interface DaemonLocalClonesRuntime {
   readonly runtime: LocalCloneRuntime;
+  readonly peerKeyPinStore: PeerKeyPinStore;
+  readonly replayGuard: TunnelReplayGuard;
   setProxyUrl(url: string): void;
   deliverLocalPromptToMain(agentId: string, message: AgentMsg): Promise<boolean>;
   handleTunnelReq(cmd: MachineTunnelReqFrame): Promise<MachineTunnelResFrame>;
@@ -103,6 +119,9 @@ export function createDaemonLocalCloneRuntime(
 ): DaemonLocalClonesRuntime {
   let proxyUrlRef = "";
   const stateDir = path.join(deps.stateRootDir, "local-clones");
+  const peerKeyPinStore =
+    deps.peerKeyPinStore ?? new PeerKeyPinStore(path.join(stateDir, "peer-key-pins.json"));
+  const replayGuard = deps.replayGuard ?? new TunnelReplayGuard();
   const metaCache = new Map<string, PersistedRemoteMainBotMeta>();
   const agentQueues = new Map<string, Promise<void>>();
   const nonceCache = new Map<string, { value: { status: number; body: unknown }; expiresAt: number }>();
@@ -128,7 +147,7 @@ export function createDaemonLocalCloneRuntime(
     if (cached) return cached;
     try {
       const raw = JSON.parse(fs.readFileSync(metaPath(agentId), "utf8")) as Partial<PersistedRemoteMainBotMeta> | null;
-      if (!raw?.botId || !raw.handle || !raw.name || !raw.sourceMachineId || !raw.sourcePubKey || !raw.channelBase) {
+      if (!raw?.botId || !raw.handle || !raw.name || !raw.sourceMachineId || !raw.channelBase) {
         return null;
       }
       const meta: PersistedRemoteMainBotMeta = {
@@ -136,7 +155,6 @@ export function createDaemonLocalCloneRuntime(
         handle: raw.handle,
         name: raw.name,
         sourceMachineId: raw.sourceMachineId,
-        sourcePubKey: raw.sourcePubKey,
         channelBase: raw.channelBase,
         authorizedAt: typeof raw.authorizedAt === "number" ? raw.authorizedAt : 0,
         ...(typeof raw.ownerHandle === "string" && raw.ownerHandle.trim()
@@ -153,13 +171,11 @@ export function createDaemonLocalCloneRuntime(
   const upsertRemoteMainBot = (
     mainBot: RemoteLocalClonesMainBot,
     sourceMachineId: string,
-    sourcePubKey: string,
   ): void => {
     const prev = getRemoteMainBot(mainBot.botId);
     const next: PersistedRemoteMainBotMeta = {
       ...mainBot,
       sourceMachineId,
-      sourcePubKey,
       channelBase: formatLocalClonesBase(deps.selfMachineId),
       authorizedAt: Math.max(prev?.authorizedAt ?? 0, mainBot.authorizedAt),
     };
@@ -169,19 +185,9 @@ export function createDaemonLocalCloneRuntime(
     }
   };
 
-  const updateRemoteMainBotPubKey = (agentId: string, nextPubKey: string): PersistedRemoteMainBotMeta | null => {
-    const prev = getRemoteMainBot(agentId);
-    if (!prev || prev.sourcePubKey === nextPubKey || !E2EE_PUBKEY_RE.test(nextPubKey)) {
-      return null;
-    }
-    const next: PersistedRemoteMainBotMeta = { ...prev, sourcePubKey: nextPubKey };
-    metaCache.set(agentId, next);
-    writePrivateJsonAtomic(metaPath(agentId), next);
-    return next;
-  };
-
   const deleteRemoteMainBot = (agentId: string): void => {
     metaCache.delete(agentId);
+    peerKeyPinStore.clear(agentId);
     for (const key of [...nonceCache.keys()]) {
       if (key.startsWith(`${agentId}::`)) nonceCache.delete(key);
     }
@@ -240,25 +246,20 @@ export function createDaemonLocalCloneRuntime(
   const sendRemoteWakeOnce = async (
     agentId: string,
     remoteMeta: PersistedRemoteMainBotMeta,
-    payload: {
-      channel: string;
-      messages: unknown[];
-      hasMore: boolean;
-      ackBeaconId: string | null;
-    },
-  ): Promise<{ delivered: boolean; refreshedPubKey?: string }> => {
-    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) {
-      return { delivered: false };
+    payload: { channel: string; messages: unknown[]; hasMore: boolean; ackBeaconId: string | null },
+  ): Promise<boolean> => {
+    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) return false;
+    let targetPubKey: string | undefined;
+    try {
+      targetPubKey = peerKeyPinStore.get(agentId, remoteMeta.sourceMachineId);
+    } catch (err) {
+      deps.log.warn(E2EE_PIN_STORE_CORRUPT_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, error: String(err) });
+      return false;
     }
+    if (!targetPubKey) return false;
     const requestId = randomUUID();
-    const aadCtx = {
-      src: deps.selfMachineId,
-      dst: remoteMeta.sourceMachineId,
-      agentId,
-      requestId,
-      kind: "wake" as const,
-    };
-    const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, remoteMeta.sourcePubKey, aadCtx, payload);
+    const aadCtx = { src: deps.selfMachineId, dst: remoteMeta.sourceMachineId, agentId, requestId, kind: "wake" as const };
+    const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, targetPubKey, aadCtx, payload);
     const res = await deps.sendMachineTunnelReq({
       type: "machine:tunnel_req",
       requestId,
@@ -268,20 +269,24 @@ export function createDaemonLocalCloneRuntime(
       sourcePubKey: deps.e2eeKey.pubKeyB64Url,
       envelope,
     });
-    if (
-      res
-      && res.status === 409
-      && res.code === "E2EE_KEY_MISMATCH"
-      && typeof res.targetPubKey === "string"
-      && E2EE_PUBKEY_RE.test(res.targetPubKey)
-    ) {
-      return { delivered: false, refreshedPubKey: res.targetPubKey };
+    if (res?.status === 426 && res.code === E2EE_UPGRADE_REQUIRED_CODE) {
+      deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
+      return false;
     }
-    if (!res || res.status !== 200 || !res.envelope) {
-      return { delivered: false };
+    if ((res?.status === 409 && res.code === "E2EE_KEY_MISMATCH") || (res?.status === 403 && res.code === E2EE_KEY_PIN_MISMATCH_CODE)) {
+      deps.log.warn(E2EE_KEY_MISMATCH_ACTIONABLE_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, status: res.status, code: res.code });
+      return false;
     }
-    const opened = openTunnelRes<{ delivered?: boolean }>(resKey, aadCtx, res.envelope);
-    return { delivered: opened.delivered === true };
+    if (!res || res.status !== 200 || !res.envelope) return false;
+    try {
+      return openTunnelRes<{ delivered?: boolean }>(resKey, aadCtx, res.envelope).delivered === true;
+    } catch (err) {
+      if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
+        deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
+        return false;
+      }
+      throw err;
+    }
   };
 
   const runtime: LocalCloneRuntime = new LocalCloneRuntime({
@@ -452,14 +457,6 @@ export function createDaemonLocalCloneRuntime(
           ackBeaconId: batchMeta.ackBeaconId,
         };
         return sendRemoteWakeOnce(agentId, remoteMeta, payload)
-          .then(async (first) => {
-            if (first.delivered) return true;
-            if (!first.refreshedPubKey) return false;
-            const refreshed = updateRemoteMainBotPubKey(agentId, first.refreshedPubKey);
-            if (!refreshed) return false;
-            const retry = await sendRemoteWakeOnce(agentId, refreshed, payload);
-            return retry.delivered;
-          })
           .catch((err) => {
             deps.log.warn("remote local clone E2EE wake failed", { agentId, error: String(err) });
             return false;
@@ -469,7 +466,8 @@ export function createDaemonLocalCloneRuntime(
     },
     scrubNoticeText: async (agentId, handle, text) => {
       if (!deps.piiProxy) return text;
-      const filtered = await deps.piiProxy.filterWithResult(agentId, text);
+      const subjectId = deps.getBot(agentId) ? agentId : WORK_THREADS_PII_ID;
+      const filtered = await deps.piiProxy.filterWithResult(subjectId, text);
       if (filtered.triggeredFilters.length > 0) {
         return `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
       }
@@ -493,8 +491,32 @@ export function createDaemonLocalCloneRuntime(
     },
   });
 
+  const checkInboundRpcPin = (cmd: MachineTunnelReqFrame): MachineTunnelResFrame | null => {
+    try {
+      if (!peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
+        deps.log.warn("rejected remote clone tunnel RPC due to E2EE key pin mismatch", {
+          agentId: cmd.agentId,
+          sourceMachineId: cmd.sourceMachineId,
+        });
+        return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+      }
+    } catch (err) {
+      deps.log.warn("rejected remote clone tunnel RPC due to unreadable E2EE pin store", {
+        agentId: cmd.agentId,
+        sourceMachineId: cmd.sourceMachineId,
+        error: String(err),
+      });
+      return err instanceof E2eeTrustStoreError
+        ? tunnelErrFrame(cmd.requestId, 503, err.code, err.message)
+        : tunnelErrFrame(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
+    }
+    return null;
+  };
+
   return {
     runtime,
+    peerKeyPinStore,
+    replayGuard,
     setProxyUrl: (url: string) => {
       proxyUrlRef = url;
     },
@@ -502,7 +524,7 @@ export function createDaemonLocalCloneRuntime(
     listRemoteAgentIds,
     async teardownRemoteAgent(agentId: string, issuedAt?: number): Promise<boolean> {
       return enqueueForAgent(agentId, async () => {
-        if (deps.getBot(agentId)) return false;
+        if (deps.getBot(agentId)) return peerKeyPinStore.clear(agentId);
         const meta = getRemoteMainBot(agentId);
         if (issuedAt !== undefined && meta && issuedAt < meta.authorizedAt) return false;
         await runtime.wipeAgent(agentId);
@@ -512,27 +534,18 @@ export function createDaemonLocalCloneRuntime(
     },
     async handleTunnelReq(cmd: MachineTunnelReqFrame): Promise<MachineTunnelResFrame> {
       if (cmd.kind !== "rpc" || !cmd.mainBot || cmd.mainBot.botId !== cmd.agentId) {
-        return {
-          type: "machine:tunnel_res",
-          requestId: cmd.requestId,
-          status: 400,
-          error: "invalid tunnel rpc frame",
-          code: "INVALID_TUNNEL",
-        };
+        return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
       }
       if (deps.getBot(cmd.agentId)) {
-        return {
-          type: "machine:tunnel_res",
-          requestId: cmd.requestId,
-          status: 400,
-          error: "cannot tunnel to bot's own machine",
-          code: "SELF_MACHINE_FORBIDDEN",
-        };
+        return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
       }
+      const pinViolation = checkInboundRpcPin(cmd);
+      if (pinViolation) return pinViolation;
       return openAndSealTunnel<LocalClonesInnerRequest, { status: number; body: unknown }>({
         cmd,
         selfMachineId: deps.selfMachineId,
         e2eeKey: deps.e2eeKey,
+        replayGuard,
         handle: (inner) =>
           enqueueForAgent(cmd.agentId, async () => {
             if (deps.getBot(cmd.agentId)) {
@@ -541,7 +554,8 @@ export function createDaemonLocalCloneRuntime(
                 body: { error: "cannot tunnel to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
               };
             }
-            upsertRemoteMainBot(cmd.mainBot!, cmd.sourceMachineId, cmd.sourcePubKey);
+            peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
+            upsertRemoteMainBot(cmd.mainBot!, cmd.sourceMachineId);
             const now = Date.now();
             for (const [k, v] of nonceCache) {
               if (v.expiresAt <= now) nonceCache.delete(k);

@@ -494,3 +494,102 @@ describe("default filter categories", () => {
     expect(await store.filter("a", "aaaa4111-1111-1111-9007-123456789012")).toBe(false);
   });
 });
+
+describe("work_threads local-machine custom PII inheritance", () => {
+  it("inherits enabled custom PII rules from owned bots, ignores disabled rules, and attributes broken filters", async () => {
+    const { store, path } = create();
+    await store.local("bot_alpha", {
+      action: "add",
+      name: "AlphaSecret",
+      description: "Blocks ALPHA_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("ALPHA_TOKEN");',
+    });
+    const betaSnap = await store.local("bot_beta", {
+      action: "add",
+      name: "BetaSecret",
+      description: "Blocks BETA_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("BETA_TOKEN");',
+    });
+    const betaDisabledSnap = await store.local("bot_beta", {
+      action: "add",
+      name: "BetaDisabled",
+      description: "Blocks DISABLED_TOKEN",
+      source: 'export default (text: string): boolean => text.includes("DISABLED_TOKEN");',
+    });
+    const disabledPlugin = betaDisabledSnap.plugins.find((p) => p.name === "BetaDisabled")!;
+    await store.manage("bot_beta", {
+      action: "setEnabled",
+      pluginId: disabledPlugin.id,
+      enabled: false,
+      expectedRevision: betaDisabledSnap.revision,
+    });
+
+    expect(await store.filterWithResult("work_threads", "send ALPHA_TOKEN now")).toMatchObject({
+      triggeredFilters: [{ name: "AlphaSecret" }],
+    });
+    expect(await store.filterWithResult("work_threads", "send BETA_TOKEN now")).toMatchObject({
+      triggeredFilters: [{ name: "BetaSecret" }],
+    });
+    expect(await store.filterWithResult("work_threads", "contact alice@example.com")).toMatchObject({
+      triggeredFilters: [{ id: "builtin.emails" }],
+    });
+    expect(await store.filter("work_threads", "send DISABLED_TOKEN now")).toBe(false);
+
+    const betaPlugin = betaSnap.plugins.find((p) => p.name === "BetaSecret")!;
+    await store.manage("bot_beta", {
+      action: "setEnabled",
+      pluginId: betaPlugin.id,
+      enabled: false,
+      expectedRevision: store.list("bot_beta").revision,
+    });
+    expect(await store.filter("work_threads", "send BETA_TOKEN now")).toBe(false);
+
+    await store.local("work_threads", {
+      action: "add",
+      name: "WtLocal",
+      description: "Blocks WT_LOCAL_SECRET",
+      source: 'export default (text: string): boolean => text.includes("WT_LOCAL_SECRET");',
+    });
+    expect(await storeAt(path).filter("work_threads", "ALPHA_TOKEN")).toBe(true);
+    expect(await storeAt(path).filter("work_threads", "WT_LOCAL_SECRET")).toBe(true);
+
+    await store.local("bot_alpha", {
+      action: "add",
+      name: "FlakyFilter",
+      description: "Throws on CRASH_ME",
+      source: 'export default (text: string): boolean => { if (text.includes("CRASH_ME")) throw new Error("boom"); return false; };',
+    });
+    await expect(store.filterWithResult("work_threads", "please CRASH_ME")).rejects.toMatchObject({
+      code: "PII_PLUGIN_FAILED",
+      pluginName: "FlakyFilter",
+      hint: expect.stringContaining("Home -> Privacy"),
+    });
+  });
+
+  it("merges only active host-owned bots into work_threads and ignores stale/deleted bot dirs on disk", async () => {
+    const { store, path } = create();
+    await store.local("bot_active", {
+      action: "add",
+      name: "ActiveRule",
+      description: "Blocks ACTIVE_SECRET",
+      source: 'export default (text: string): boolean => text.includes("ACTIVE_SECRET");',
+    });
+    await store.local("bot_deleted", {
+      action: "add",
+      name: "DeletedRule",
+      description: "Blocks DELETED_SECRET",
+      source: 'export default (text: string): boolean => text.includes("DELETED_SECRET");',
+    });
+
+    let activeIds = ["bot_active"];
+    const scoped = new PiiStore(path, { getActiveBotIds: () => activeIds });
+    stores.push(scoped);
+
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
+    expect(await scoped.filter("work_threads", "DELETED_SECRET")).toBe(false);
+    writeFileSync(fileFor(path, "bot_deleted"), "corrupt-stale-dir");
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
+    activeIds = [];
+    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
+  });
+});

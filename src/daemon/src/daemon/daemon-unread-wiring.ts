@@ -2,6 +2,7 @@ import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
+import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -55,6 +56,7 @@ export interface DaemonLocalServicesDeps {
   localSelfUploadCache: LocalSelfUploadCache;
   inboxAckBeacons: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
+  peerKeyPinStore?: PeerKeyPinStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
@@ -125,6 +127,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     selfUploads: deps.localSelfUploadCache,
     ackBeacons: deps.inboxAckBeacons,
     ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
+    ...(deps.peerKeyPinStore ? { peerKeyPinStore: deps.peerKeyPinStore } : {}),
     wakeIngress: (frame) => {
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");

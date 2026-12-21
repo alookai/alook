@@ -5,6 +5,7 @@ import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
+import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
@@ -18,7 +19,7 @@ import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { WorkThreadManager } from "../work-threads/index.js";
-import { createDaemonBotSync } from "./daemon-bot-sync.js";
+import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
   createDaemonManagerOptions,
@@ -146,7 +147,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getWorkThreads: () => workThreadsRef,
   });
 
-  const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase);
+  let botSyncRef: DaemonBotSyncController | null = null;
+  const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
+    getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
+  });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
     serverUrl: opts.serverUrl,
@@ -253,6 +257,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
     },
   });
+  botSyncRef = botSync;
 
   const recovery = createDaemonRecovery({
     serverUrl: opts.serverUrl,
@@ -286,10 +291,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef?.runtime ?? null,
   });
 
+  const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
+  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateRoot, "local-clones", "peer-key-pins.json"));
+  const tunnelReplayGuard = new TunnelReplayGuard();
+
   const localClones = createDaemonLocalCloneRuntime({
-    stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    stateRootDir: localClonesStateRoot,
     selfMachineId: opts.machineId,
     e2eeKey,
+    peerKeyPinStore,
+    replayGuard: tunnelReplayGuard,
     selfUploads: localSelfUploadCache,
     broker,
     machineService: localMachineService,
@@ -385,6 +396,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localSelfUploadCache,
     inboxAckBeacons,
     e2eeKey,
+    peerKeyPinStore,
     timeline,
     memoryTurnTracker,
     workdirFor,
@@ -596,6 +608,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     selfMachineId: opts.machineId,
     e2eeKey,
+    peerKeyPinStore,
+    replayGuard: tunnelReplayGuard,
     selfSleepScheduler,
     botSync,
     recovery,

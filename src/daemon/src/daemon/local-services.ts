@@ -9,6 +9,7 @@ import type {
 import type { ChannelFollowMutation } from "./channel-follow-watchdog.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
+import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
@@ -56,6 +57,7 @@ export interface DaemonLocalServices {
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
+  peerKeyPinStore?: PeerKeyPinStore;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;
