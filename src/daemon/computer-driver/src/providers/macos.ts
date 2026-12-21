@@ -4,7 +4,7 @@ import {
   accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync,
   openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve, sep } from "node:path";
 import { ComputerError, type ComputerCapabilities } from "../contract.js";
 import {
   createNdjsonProcessHost, defaultCacheDir, ensureOwnedPrivateDir, isTrustedNoSymlinkPath,
@@ -49,8 +49,10 @@ interface MacosHelperDeps {
 const MACOS_ROOT_SYSTEM_SYMLINKS = new Set(["/var", "/tmp", "/etc"]);
 
 function hasSymlinkAncestor(targetPath: string): boolean {
-  const parts = resolve(targetPath).split("/").filter(Boolean);
-  let cur = "/";
+  const resolved = resolve(targetPath);
+  const { root } = parse(resolved);
+  const parts = resolved.slice(root.length).split(sep).filter(Boolean);
+  let cur = root;
   for (const part of parts) {
     cur = join(cur, part);
     try {
@@ -80,7 +82,7 @@ export function resolveMacosAppBundle(
   const normalized = resolved.replaceAll("\\", "/");
   const innerMatch = /^(.*\.app)\/Contents\/MacOS\/([^/]+)$/i.exec(normalized);
   if (innerMatch) {
-    const bundlePath = innerMatch[1]!;
+    const bundlePath = resolve(innerMatch[1]!);
     const execName = innerMatch[2]!;
     if (isVerifiedAppBundle(bundlePath, execName, checkExec)) {
       return { bundlePath, executablePath: join(bundlePath, "Contents", "MacOS", execName) };

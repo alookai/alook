@@ -240,7 +240,7 @@ export function isTrustedNoSymlinkPath(
         if (!st.isDirectory()) return false;
       } else {
         if (!st.isFile() || !ownerOk(st.uid)) return false;
-        if (options.requireExecutable && (st.mode & 0o111) === 0) return false;
+        if (options.requireExecutable && process.platform !== "win32" && (st.mode & 0o111) === 0) return false;
       }
     }
     return true;

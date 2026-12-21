@@ -525,7 +525,7 @@ def run_x11_synthetic(desktop, kind, params, pid, win_meta, target_node=None, af
             k, v = line.split("=", 1)
             saved[k.strip()] = v.strip()
     prev_active_wid = None
-    if not already_focused and params.get("restoreWindow"):
+    if kind in ("hover", "drag") and not already_focused and params.get("restoreWindow"):
         aw = subprocess.run([xdotool, "getactivewindow"], capture_output=True, text=True, timeout=5, check=False)
         if aw.returncode == 0 and (aw.stdout or "").strip():
             prev_active_wid = aw.stdout.strip().splitlines()[0].strip()

@@ -561,6 +561,7 @@ export function createComputerDriverWithProvider(
     assertArg(Number.isInteger(stableSamples) && stableSamples >= 1 && stableSamples <= 5, "stableSamples must be an integer between 1 and 5.");
 
     return enqueue(async () => {
+      await assertPidSelectorAllowed(params.app);
       await authorize({ operation: "wait", app: params.app, ...omitUndefined({ windowId: params.windowId, windowIndex: params.windowIndex }) });
       const startedAt = now();
       const deadline = startedAt + timeoutMs;

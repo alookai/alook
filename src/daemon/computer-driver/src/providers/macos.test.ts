@@ -330,7 +330,7 @@ describe("macOS provider helper resolution & protocol", () => {
 
     // Intermediate symlink or symlinked Info.plist must be rejected (P1-A1).
     const linkedApp = join(root, "Linked.app");
-    symlinkSync(appDir, linkedApp);
+    symlinkSync(appDir, linkedApp, process.platform === "win32" ? "junction" : "dir");
     expect(resolveMacosAppBundle(linkedApp)).toBeNull();
     expect(resolveMacosAppBundle(join(linkedApp, "Contents", "MacOS", "Helper"))).toBeNull();
     const decoyPlist = join(root, "decoy.plist");

@@ -105,6 +105,7 @@ try {
     const bundleVersion = readFlag(argv, "--bundle-version") || "1.0.0";
     const contentsDir = join(bundlePath, "Contents");
     const macosDir = join(contentsDir, "MacOS");
+    rmSync(join(contentsDir, "_CodeSignature"), { recursive: true, force: true });
     mkdirSync(macosDir, { recursive: true });
     binaryOutPath = join(macosDir, bundleName);
     writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist({ bundleId, bundleName, bundleVersion }), "utf8");
