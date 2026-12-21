@@ -74,10 +74,28 @@ export type ReadCandidate = {
 
 type Lifecycle = "pending" | "ready" | "error"
 
+export type ScrollRootElSource =
+  | HTMLElement
+  | null
+  | {
+      get: () => HTMLElement | null
+      subscribe: (listener: () => void) => { unsubscribe: () => void }
+    }
+
+function isScrollRootAtom(
+  source: ScrollRootElSource,
+): source is Exclude<ScrollRootElSource, HTMLElement | null> {
+  return source !== null && typeof source === "object" && "get" in source && "subscribe" in source
+}
+
+function resolveScrollRootEl(source: ScrollRootElSource): HTMLElement | null {
+  return isScrollRootAtom(source) ? source.get() : source
+}
+
 export function useTimelineReadObserver({
   channelId,
   messages,
-  scrollRootEl,
+  scrollRootEl: scrollRootSource,
   snapshotStatus,
   feedStatus,
   tailAttached,
@@ -87,7 +105,7 @@ export function useTimelineReadObserver({
 }: {
   channelId: string | null | undefined
   messages: ReadCandidate[]
-  scrollRootEl: HTMLElement | null
+  scrollRootEl: ScrollRootElSource
   snapshotStatus: Lifecycle
   feedStatus: Lifecycle
   tailAttached: boolean
@@ -110,9 +128,14 @@ export function useTimelineReadObserver({
   const syncBindingsRef = useRef<(() => void) | null>(null)
   const scrollRootElRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
-    scrollRootElRef.current = scrollRootEl
+    scrollRootElRef.current = resolveScrollRootEl(scrollRootSource)
     protocol.setState((state) => ({ ...state, visibleIds: new Set(messages.map((message) => message.id)), ready: snapshotStatus === "ready" && feedStatus === "ready" }))
-  }, [feedStatus, messages, snapshotStatus, protocol, scrollRootEl])
+    if (!isScrollRootAtom(scrollRootSource)) return
+    const sub = scrollRootSource.subscribe(() => {
+      scrollRootElRef.current = scrollRootSource.get()
+    })
+    return () => sub.unsubscribe()
+  }, [feedStatus, messages, snapshotStatus, protocol, scrollRootSource])
 
   useLayoutEffect(() => {
     setCandidate(null)
@@ -203,6 +226,7 @@ export function useTimelineReadObserver({
     if (!candidate || !channelId) return
     const reservationLease = reservationLeaseRef.current
     if (!reservationLease) return
+    const scrollRootEl = resolveScrollRootEl(scrollRootSource)
     if (snapshotStatus === "pending" || feedStatus === "pending" || !scrollRootEl) return
     if (!readPresentationReadable(scrollRootEl)) return
     if (
@@ -248,7 +272,7 @@ export function useTimelineReadObserver({
     }
     const node = queryMessageBodyById(scrollRootEl, correlated.id)
     if (!node) takeInboxReadReservationNegative(reservationLease)
-  }, [catchUp, channelId, feedStatus, messages, protocol, scrollRootEl, snapshotStatus, source, tailAttached])
+  }, [catchUp, channelId, feedStatus, messages, protocol, scrollRootSource, snapshotStatus, source, tailAttached])
 
   useLayoutEffect(() => {
     classifyCandidateRef.current = classifyCandidate
@@ -260,11 +284,12 @@ export function useTimelineReadObserver({
   }, [classifyCandidate])
 
   useEffect(() => {
-    if (!channelId || !scrollRootEl) return
+    if (!channelId) return
     if (typeof IntersectionObserver === "undefined") return
     const readLease = readLeaseRef.current
     const reservationLease = reservationLeaseRef.current
     if (!readLease || !reservationLease) return
+    const attach = (scrollRootEl: HTMLElement) => {
     let observerGeneration = 0
     let presentationReadable = readPresentationReadable(scrollRootEl)
     let bindings = new WeakMap<Element, { id: string; generation: number }>()
@@ -497,10 +522,36 @@ export function useTimelineReadObserver({
       document.removeEventListener("visibilitychange", sample)
       window.removeEventListener("pageshow", sample)
     }
-  }, [channelId, currentUser.id, feedStatus, includeOwnWorkTurns, protocol, queryClient, scrollRootEl, snapshotStatus])
+    }
+    if (!isScrollRootAtom(scrollRootSource)) {
+      return scrollRootSource ? attach(scrollRootSource) : undefined
+    }
+    let attachedEl = scrollRootSource.get()
+    let detach = attachedEl ? attach(attachedEl) : undefined
+    const sub = scrollRootSource.subscribe(() => {
+      const next = scrollRootSource.get()
+      scrollRootElRef.current = next
+      if (next === attachedEl) return
+      detach?.()
+      attachedEl = next
+      detach = next ? attach(next) : undefined
+      if (next) {
+        cancelScheduledClassifyRef.current?.()
+        classifyCandidateRef.current()
+        if (snapshotStatus === "ready" && document.visibilityState === "visible" && readPresentationReadable(next)) {
+          resumeReadCoordinator(queryClient)
+        }
+      }
+    })
+    return () => {
+      sub.unsubscribe()
+      detach?.()
+    }
+  }, [channelId, currentUser.id, feedStatus, includeOwnWorkTurns, protocol, queryClient, scrollRootSource, snapshotStatus])
 
   useEffect(() => {
     syncBindingsRef.current?.()
+    const scrollRootEl = resolveScrollRootEl(scrollRootSource)
     if (
       !channelId
       || !scrollRootEl
@@ -509,5 +560,5 @@ export function useTimelineReadObserver({
       || !readPresentationReadable(scrollRootEl)
     ) return
     resumeReadCoordinator(queryClient)
-  }, [channelId, messages, queryClient, scrollRootEl, snapshotStatus])
+  }, [channelId, messages, queryClient, scrollRootSource, snapshotStatus])
 }

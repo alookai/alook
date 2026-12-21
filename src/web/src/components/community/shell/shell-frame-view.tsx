@@ -8,7 +8,7 @@ import { desktopSlotId, useDesktopSlotId, useOptionalDesktopTabActions } from "@
 import { DESKTOP_HOME_ID } from "@/lib/community/navigation/desktop-tabs-store"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import { memo, useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
@@ -20,6 +20,7 @@ import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
 import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
+import { useCommunityRailHrefs } from "./rail/use-community-rail-hrefs"
 import { ActiveSessionsRailCounter } from "./rail/active-sessions-rail-counter"
 import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
@@ -443,8 +444,9 @@ export function ShellFrameView({
       mobileMotionRef={mobileMotionRef}
       serverThemeScope={serverThemeScope}
       rail={(
-        <ServerRail
-          {...rail.railProps}
+        <ShellServerRail
+          railProps={rail.railProps}
+          breakpoint={breakpoint}
           bottomInset={userBarClearancePx}
           footer={railFooter}
         />
@@ -512,6 +514,33 @@ export function ShellFrameView({
     </>
   )
 }
+
+const EMPTY_RAIL_SERVERS: ReturnType<typeof useShellRailController>["railProps"]["servers"] = []
+
+const ShellServerRail = memo(function ShellServerRail({
+  railProps,
+  breakpoint,
+  bottomInset,
+  footer,
+}: {
+  railProps: ReturnType<typeof useShellRailController>["railProps"]
+  breakpoint: Breakpoint
+  bottomInset?: number
+  footer: React.ReactNode
+}) {
+  const hasServers = Array.isArray(railProps.servers)
+  const liveHrefs = useCommunityRailHrefs(hasServers ? railProps.servers : EMPTY_RAIL_SERVERS, breakpoint, hasServers)
+  return (
+    <ServerRail
+      {...railProps}
+      homeHref={hasServers ? liveHrefs.homeHref : railProps.homeHref}
+      threadsHref={hasServers ? liveHrefs.threadsHref : railProps.threadsHref}
+      serverHrefs={hasServers ? liveHrefs.serverHrefs : railProps.serverHrefs}
+      bottomInset={bottomInset}
+      footer={footer}
+    />
+  )
+})
 
 function DesktopDestination({ routeKey, slotId, active, enablePane, children }: {
   routeKey: string

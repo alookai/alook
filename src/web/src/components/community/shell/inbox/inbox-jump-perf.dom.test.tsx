@@ -276,16 +276,19 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     expect(childLink.tagName).toBe("A")
     expect(childLink.getAttribute("href")).toBe("/c/channels/s1/thr_1")
 
-    // Hovering BOTH an already-known channel (c1) and an unvisited thread (thr_1) warms entry before click
+    // Hovering BOTH an already-known channel (c1) and an unvisited thread (thr_1) warms entry + pins + permissions before click
     fireEvent.pointerEnter(channelLink)
     await waitFor(() => {
       const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
       expect(urls.some((u) => u.includes("/api/community/channels/c1/messages?entry=1"))).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/c1/pins")).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/c1/permissions")).toBe(true)
     })
     fireEvent.pointerEnter(childLink)
     await waitFor(() => {
       const urls = apiFetchMock.mock.calls.map(([url]) => String(url))
       expect(urls.some((u) => u.includes("/api/community/channels/thr_1/messages?entry=1"))).toBe(true)
+      expect(urls.some((u) => u === "/api/community/channels/thr_1/pins")).toBe(true)
     })
 
     // Marked tab uses anchor link with ?seq=3
@@ -464,6 +467,13 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       expect(pushImmediate).toHaveBeenCalledTimes(1)
       expect(pushedEvents).toEqual([{ href: "/c/channels/s1/c1", backdropPresent: false }])
       expect(screen.getByTestId("split-route").textContent).toBe("/c/channels/s1/c1")
+      // Post-commit projection activation is scheduled after Frame 2 paint (not synchronous with pushImmediate)
+      expect(rafCallbacks.length).toBeGreaterThanOrEqual(1)
+      await act(async () => {
+        const pending = rafCallbacks.splice(0)
+        for (const cb of pending) cb(performance.now())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
 
       // 2) Reopening Inbox before Frame 2 cancels the stale scheduled jump
       fireEvent.click(screen.getByTestId("open-inbox-split"))

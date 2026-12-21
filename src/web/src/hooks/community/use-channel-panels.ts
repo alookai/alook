@@ -91,6 +91,7 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
       ? threadsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: active,
+    subscribed: active,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
   const messageIds = useMemo(() => active ? (query.data?.threads.flatMap((thread) => [...(thread.openerMessageId ? [thread.openerMessageId] : []), ...(channels.get(thread.id)?.firstMessageId ? [channels.get(thread.id)!.firstMessageId!] : [])]) ?? []) : [], [active, query.data?.threads, channels])
@@ -164,6 +165,7 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
       ? pinsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: enabled && presented,
+    subscribed: enabled && presented,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })

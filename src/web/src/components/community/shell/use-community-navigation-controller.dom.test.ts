@@ -34,14 +34,16 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQueryClient: () => mocks.queryClient,
 }))
 
+const mockRouter = {
+  push: mocks.push,
+  replace: mocks.replace,
+  prefetch: mocks.prefetch,
+}
+
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname.current,
   useSearchParams: () => mocks.search.current,
-  useRouter: () => ({
-    push: mocks.push,
-    replace: mocks.replace,
-    prefetch: mocks.prefetch,
-  }),
+  useRouter: () => mockRouter,
 }))
 type Result = ReturnType<typeof useCommunityNavigationController>
 
@@ -455,5 +457,23 @@ describe("useCommunityNavigationController", () => {
     expect(current.pendingHref).toBe("/settings")
 
     await act(async () => renderer.unmount())
+  })
+
+  it("keeps push, pushImmediate, replace, and resolveAndPush referentially stable across channel route commits", async () => {
+    mocks.pathname.current = "/c/channels/s1/c1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/channels/s1/c1"), revision: 1 }
+    const hook = await renderController()
+    const initialPush = hook.current.push
+    const initialPushImmediate = hook.current.pushImmediate
+    const initialReplace = hook.current.replace
+    const initialResolveAndPush = hook.current.resolveAndPush
+
+    mocks.pathname.current = "/c/channels/s1/c2"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/channels/s1/c2"), revision: 2 }
+    await hook.rerender()
+    expect(hook.current.push).toBe(initialPush)
+    expect(hook.current.pushImmediate).toBe(initialPushImmediate)
+    expect(hook.current.replace).toBe(initialReplace)
+    expect(hook.current.resolveAndPush).toBe(initialResolveAndPush)
   })
 })

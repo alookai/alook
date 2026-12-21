@@ -2998,6 +2998,7 @@
         "ChannelRoute",
         "ChannelRouteFrame",
         "ChannelRouteLayer",
+        "ChannelRouteReadyEffects",
         "ChannelTargetPane",
         "ForumSurfaceFallback",
         "LazyForumChannelSurface",
@@ -7324,7 +7325,8 @@
         "DesktopDestination",
         "DmRouteSlot",
         "LazyDmRoute",
-        "ShellFrameView"
+        "ShellFrameView",
+        "ShellServerRail"
       ],
       "kind": "composition",
       "examples": [

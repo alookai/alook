@@ -208,6 +208,7 @@ export function useMessage(
       ? messageQueryFn(messageId!, queryClient, accessScope?.channelId)
       : (() => Promise.reject(new Error("disabled"))),
     enabled,
+    subscribed: enabled,
     ...(parentWindowUpdatedAt !== undefined
       ? { initialData: cachedId, initialDataUpdatedAt: parentWindowUpdatedAt }
       : { placeholderData: cachedId }),

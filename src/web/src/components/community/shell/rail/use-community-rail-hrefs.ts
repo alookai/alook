@@ -43,7 +43,9 @@ export function communityServerLandingHref(
   return resolveCommunityLandingHref({ serverId: id, channelIds, last, breakpoint })
 }
 
-export function useCommunityRailHrefs(servers: readonly { id: string }[], breakpoint: Breakpoint) {
+const noopRailSubscribe = () => () => {}
+
+export function useCommunityRailHrefs(servers: readonly { id: string }[], breakpoint: Breakpoint, enabled = true) {
   const registry = useOptionalCommunityDbRegistry()
   const snapshotRef = useRef<RailHrefsSnapshot | null>(null)
   const serverSnapshotRef = useRef<RailHrefsSnapshot | null>(null)
@@ -132,5 +134,9 @@ export function useCommunityRailHrefs(servers: readonly { id: string }[], breakp
     serverSnapshotRef.current = next
     return next
   }, [servers, breakpoint])
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+  return useSyncExternalStore(
+    enabled ? subscribe : noopRailSubscribe,
+    enabled ? getSnapshot : getServerSnapshot,
+    getServerSnapshot,
+  )
 }

@@ -8,6 +8,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
 import { prefetchStaleForumFeed } from "@/hooks/community/use-forum-feed"
+import { pinsQueryFn } from "@/hooks/community/use-channel-panels"
+import { channelPermissionsQueryOptions } from "@/hooks/community/use-channel-posters"
 import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
@@ -79,7 +81,9 @@ export function warmInboxJumpTarget(
 ): void {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry?.accountId || !registry.runtime.lifecycle.get().active) return
-  if (target.channelType === "forum") {
+  const channelRow = registry.collections.channels.get(target.channelId)
+  const isForum = target.channelType === "forum" || channelRow?.type === "forum"
+  if (isForum) {
     preloadForumBundle?.()
     prefetchStaleForumFeed(queryClient, target.channelId)
   }
@@ -89,6 +93,27 @@ export function warmInboxJumpTarget(
       queryFn: serverProjectedQueryFn(queryClient, target.serverId),
       staleTime: 60_000,
     }).catch(() => undefined)
+  }
+  if (
+    target.serverId
+    && registry.isOnlineAccount()
+    && communityScopeAllowsAccess(registry.runtime.ws.get(), {
+      channelId: target.channelId,
+      serverId: target.serverId,
+      parentChannelId: channelRow?.parentChannelId ?? undefined,
+    })
+  ) {
+    const permChannelId = channelRow?.type === "thread"
+      ? (channelRow.parentChannelId ?? target.channelId)
+      : target.channelId
+    void queryClient.query(channelPermissionsQueryOptions(permChannelId)).catch(() => undefined)
+    if (!isForum) {
+      void queryClient.query({
+        queryKey: communityKeys.pins(target.channelId),
+        queryFn: pinsQueryFn(target.channelId, queryClient),
+        staleTime: Infinity,
+      }).catch(() => undefined)
+    }
   }
   void startConversationNavigationWarmup(queryClient, {
     href: target.href,

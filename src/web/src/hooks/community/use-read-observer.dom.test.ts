@@ -1190,4 +1190,57 @@ describe("useTimelineReadObserver", () => {
       globalThis.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it("attaches and detaches IntersectionObserver from a reactive scrollRootEl atom with zero host re-renders", () => {
+    const listeners = new Set<() => void>()
+    let currentRoot: HTMLElement | null = null
+    const scrollRootAtom = {
+      get: () => currentRoot,
+      set: (next: HTMLElement | null) => {
+        currentRoot = next
+        for (const l of listeners) l()
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return { unsubscribe: () => { listeners.delete(listener) } }
+      },
+    }
+    const row = makeRow("message-4")
+    const boundary = makeContentBoundary(true)
+    const root = makeRoot([row], boundary)
+    let hostRenders = 0
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
+
+    const view = renderHook(
+      () => {
+        hostRenders += 1
+        useTimelineReadObserver({
+          channelId: "channel-1",
+          messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
+          scrollRootEl: scrollRootAtom,
+          snapshotStatus: "ready",
+          feedStatus: "ready",
+          tailAttached: true,
+          confirmedSeq: 0,
+          catchUp: async () => {},
+        })
+      },
+      { wrapper },
+    )
+    const rendersAfterMount = hostRenders
+    expect(observers).toHaveLength(0)
+
+    act(() => { scrollRootAtom.set(root) })
+    expect(hostRenders).toBe(rendersAfterMount)
+    expect(observers).toHaveLength(1)
+    expect(observers[0]!.observed.has(row)).toBe(true)
+    expect(coordinator.resume).toHaveBeenCalled()
+
+    act(() => { scrollRootAtom.set(null) })
+    expect(hostRenders).toBe(rendersAfterMount)
+    expect(observers[0]!.disconnected).toBe(true)
+
+    view.unmount()
+  })
 })

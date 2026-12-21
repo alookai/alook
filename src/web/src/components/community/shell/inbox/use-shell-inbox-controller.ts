@@ -316,7 +316,17 @@ export function useShellInboxController({
         }
         try {
           pushInboxHref(href, warmup ? NOOP : undefined)
-          if (meta.epoch !== undefined && inboxRef.current.markProjectionSubmitted(meta.epoch)) afterPush?.()
+          if (meta.epoch !== undefined) {
+            // Defer projection activation (optimistic attentionScopes mutation)
+            // until after Frame 2 paints so ShellFrame/ServerSidebar do not
+            // re-render synchronously inside the channel-mount frame.
+            const targetEpoch = meta.epoch
+            deferredJump.scheduleAfterPaint(() => {
+              if (inboxRef.current.isLatestProjection(targetEpoch) && inboxRef.current.markProjectionSubmitted(targetEpoch)) {
+                afterPush?.()
+              }
+            })
+          }
         } catch (error) {
           handleFailure(error, false)
         }

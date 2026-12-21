@@ -20,6 +20,23 @@ type PendingJump = {
   onCancel: (meta: DeferredInboxJumpMeta, rollback: boolean) => void
 }
 
+function scheduleAfterNextPaint(callback: () => void): () => void {
+  let cancelled = false
+  let timerId: number | null = null
+  const rafId = window.requestAnimationFrame(() => {
+    if (cancelled) return
+    timerId = window.setTimeout(() => {
+      timerId = null
+      if (!cancelled) callback()
+    }, 0)
+  })
+  return () => {
+    cancelled = true
+    window.cancelAnimationFrame(rafId)
+    if (timerId !== null) window.clearTimeout(timerId)
+  }
+}
+
 export function useDeferredPostPaintJump({
   queryClient,
   publishedHref,
@@ -33,6 +50,7 @@ export function useDeferredPostPaintJump({
 }) {
   const navStateRef = useLatestRef({ publishedHref, navigationPending, pendingHref })
   const pendingRef = useRef<PendingJump | null>(null)
+  const afterPaintCancelRef = useRef<(() => void) | null>(null)
 
   const cancel = useCallback((rollback: boolean) => {
     const pending = pendingRef.current
@@ -49,7 +67,20 @@ export function useDeferredPostPaintJump({
     }
   }, [cancel, navigationPending, pendingHref, publishedHref])
 
-  useEffect(() => () => cancel(false), [cancel])
+  useEffect(() => () => {
+    cancel(false)
+    afterPaintCancelRef.current?.()
+    afterPaintCancelRef.current = null
+  }, [cancel])
+
+  const scheduleAfterPaint = useCallback((callback: () => void) => {
+    afterPaintCancelRef.current?.()
+    const stop = scheduleAfterNextPaint(() => {
+      if (afterPaintCancelRef.current === stop) afterPaintCancelRef.current = null
+      callback()
+    })
+    afterPaintCancelRef.current = stop
+  }, [])
 
   const schedule = useCallback((
     meta: DeferredInboxJumpMeta,
@@ -58,35 +89,24 @@ export function useDeferredPostPaintJump({
   ) => {
     const originHref = navStateRef.current.publishedHref
     const snapshotToken = captureCommunityLiveSnapshotToken(queryClient)
-    let cancelled = false
-    let timerId: number | null = null
-    const rafId = window.requestAnimationFrame(() => {
-      if (cancelled) return
-      timerId = window.setTimeout(() => {
-        timerId = null
-        if (cancelled || pendingRef.current?.cancel !== stop) return
-        pendingRef.current = null
-        let ownerValid = true
-        try {
-          assertCommunityLiveSnapshotOwnerCurrent(queryClient, snapshotToken, undefined)
-        } catch {
-          ownerValid = false
-        }
-        const nav = navStateRef.current
-        if (!ownerValid || nav.publishedHref !== originHref || nav.navigationPending || nav.pendingHref !== null) {
-          onCancel(meta, true)
-          return
-        }
-        onCommit(meta)
-      }, 0)
+    const stop = scheduleAfterNextPaint(() => {
+      if (pendingRef.current?.cancel !== stop) return
+      pendingRef.current = null
+      let ownerValid = true
+      try {
+        assertCommunityLiveSnapshotOwnerCurrent(queryClient, snapshotToken, undefined)
+      } catch {
+        ownerValid = false
+      }
+      const nav = navStateRef.current
+      if (!ownerValid || nav.publishedHref !== originHref || nav.navigationPending || nav.pendingHref !== null) {
+        onCancel(meta, true)
+        return
+      }
+      onCommit(meta)
     })
-    const stop = () => {
-      cancelled = true
-      window.cancelAnimationFrame(rafId)
-      if (timerId !== null) window.clearTimeout(timerId)
-    }
     pendingRef.current = { cancel: stop, originHref, meta, onCancel }
   }, [navStateRef, queryClient])
 
-  return { cancel, schedule }
+  return { cancel, schedule, scheduleAfterPaint }
 }
