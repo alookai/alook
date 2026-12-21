@@ -107,13 +107,12 @@ export const scheduleRoutes = new Hono<AppEnv>()
           "invalid JSON body",
         )
         if (bodyErr) return bodyErr
-        const parsed = { data }
 
         const scheduleCheck = validateScheduleFields({
-          timeZone: parsed.data.timeZone,
-          startAt: parsed.data.startAt,
-          durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
-          recurrence: parsed.data.recurrence ?? null,
+          timeZone: data.timeZone,
+          startAt: data.startAt,
+          durationMinutes: data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
+          recurrence: data.recurrence ?? null,
         })
         if (!scheduleCheck.ok || scheduleCheck.startAtMs === undefined) {
           return Response.json(
@@ -122,7 +121,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           )
         }
 
-        const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
+        const refParts = parseFullMessageRef(data.sourceMessageRef)
         if (!refParts) {
           return Response.json(
             {
@@ -152,11 +151,11 @@ export const scheduleRoutes = new Hono<AppEnv>()
             queries.communitySchedule.createScheduleEvent(db, {
               ownerUserId: bot.ownerUserId,
               createdByUserId: bot.userId,
-              title: parsed.data.title,
-              description: parsed.data.description ?? "",
+              title: data.title,
+              description: data.description ?? "",
               startAtMs: scheduleCheck.startAtMs!,
-              durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
-              timeZone: parsed.data.timeZone,
+              durationMinutes: data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
+              timeZone: data.timeZone,
               recurrence: scheduleCheck.recurrence ?? null,
               sourceMessageId: resolvedMessage.messageId,
               sourceChannelId: resolvedMessage.channelId,

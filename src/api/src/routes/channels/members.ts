@@ -189,7 +189,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const rejected = rejectBotResponse(actor)
     if (rejected) return rejected
 
-    const [ctx, err] = await resolveChannelAccessPrimary(c, { userId: actor.userId })
+    const [ctx, err] = await resolveChannelAccessPrimary(c, actor.userId)
     if (err) return err
     const { channelId, userId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)

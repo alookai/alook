@@ -18,6 +18,7 @@ import {
 import {
   annotateRestrictedPrivateChannelMembers,
   requireChannelAccess,
+  requireServerAdmin,
   requireServerMember,
 } from "../../services/permissions"
 import { fetchOnlineUserIds } from "../../services/presence"
@@ -28,7 +29,6 @@ import {
   parseJsonBody,
   rejectBotResponse,
   resolveServerAdminPrimary,
-  resolveServerAdminRead,
   resolveServerMemberRead,
 } from "../route-helpers"
 
@@ -418,9 +418,13 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     return c.body(null, 204)
   })
   .get("/:id/bans", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveServerAdminRead(c)
-    if (err) return err
-    const { serverId, userId, db } = ctx
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const userId = c.get("humanAuth")!.userId
+    const db = getDb(c.env.DB)
+
+    const auth = await requireServerAdmin(db, serverId, userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
 
     const rows = await withD1Retry(() => queries.communityBan.listServerBans(db, serverId), {
       route: "community/servers/bans:list",

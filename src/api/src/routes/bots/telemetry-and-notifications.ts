@@ -11,7 +11,6 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { avatarInitial } from "../../services/misc-domain"
 import { requireServerMember } from "../../services/permissions"
 import type { AppEnv } from "../../types"
-import { resolveOwnedBotRead } from "../route-helpers"
 
 const AUDIT_LOG_DEFAULT_LIMIT = 50
 const AUDIT_LOG_MAX_LIMIT = 100
@@ -177,9 +176,15 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
     return c.json({ events, nextCursor }, 200)
   })
   .get("/:id/marks", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveOwnedBotRead(c, { retryRoute: "community/bots/[id]/marks:bot" })
-    if (err) return err
-    const { botId, db } = ctx
+    const authUser = c.get("humanAuth")!
+    const botId = c.req.param("id")
+    const db = getDb(c.env.DB)
+
+    const bot = await withD1Retry(
+      () => queries.communityBot.getBotOwnedBy(db, botId, authUser.userId),
+      { route: "community/bots/[id]/marks:bot" },
+    )
+    if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const anchorScope = await withD1Retry(
       () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botId),

@@ -10,6 +10,7 @@ import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
+import { requireServerMember } from "../../services/permissions"
 import {
   completeServerSetupApproval,
   ensureBotServerMember,
@@ -24,7 +25,6 @@ import {
   parseJsonBody,
   requireBotOrWorkThreadActor,
   resolveServerAdminPrimary,
-  resolveServerMemberPrimary,
   resolveServerMemberRead,
 } from "../route-helpers"
 
@@ -184,10 +184,14 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     )
   })
   .patch("/:id/my-preferences", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveServerMemberPrimary(c)
-    if (err) return err
-    const { serverId, userId, db, member: currentMember } = ctx
-    const authUser = { userId }
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+
+    const auth = await requireServerMember(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const currentMember = auth.value
 
     const [body, bodyErr] = await parseJsonBody<{
       allowBotInPrivateWithoutOwner?: unknown
@@ -291,15 +295,14 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     async (c) => {
       const [ctx, err] = await resolveServerAdminPrimary(c, { missingError: "server id is required" })
       if (err) return err
-      const { serverId, userId, db } = ctx
-      const authUser = { userId }
+      const { serverId, userId: ownerUserId, db } = ctx
       const body = c.req.valid("json")
       const server = await queries.communityServer.getServer(db, serverId)
       if (!server) return c.json({ error: "server not found" }, 404)
 
       const bots = []
       for (const requestedBot of body.bots) {
-        const bot = await queries.communityBot.getBotOwnedBy(db, requestedBot.id, authUser.userId)
+        const bot = await queries.communityBot.getBotOwnedBy(db, requestedBot.id, ownerUserId)
         if (!bot) return c.json({ error: "bot not found" }, 404)
         const wakeContext = await queries.communityBot.getBotWakeContext(db, requestedBot.id)
         if (wakeContext.state !== "ready") return c.json({ error: wakeContext.state }, 409)
@@ -404,7 +407,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
 
       if (!gettingReady.deduped) await gettingReady.broadcast?.()
 
-      const readerIds = [...new Set([authUser.userId, ...eventBots.map(({ bot }) => bot.id)])]
+      const readerIds = [...new Set([ownerUserId, ...eventBots.map(({ bot }) => bot.id)])]
       const readStates = await Promise.all(
         readerIds.map(async (userId) => ({
           userId,
@@ -416,9 +419,9 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         })),
       )
 
-      const ownerReadState = readStates.find(({ userId }) => userId === authUser.userId)?.result
+      const ownerReadState = readStates.find(({ userId }) => userId === ownerUserId)?.result
       if (ownerReadState?.changed) {
-        await broadcastToUserSafe(fanoutDeps, authUser.userId, {
+        await broadcastToUserSafe(fanoutDeps, ownerUserId, {
           type: WS_EVENTS.READ_STATE_ADVANCED,
           revision: ownerReadState.revision,
           inboxChanged: true,

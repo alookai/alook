@@ -1,4 +1,4 @@
-import { CommunityAgentNapRequestSchema, DiagnosticReportCreateRequestSchema, formatHandle, makeRuntimeConfig, PII_REQUEST_MAX_BYTES, PiiRequestSchema, resolveModelConfig } from "@alook/shared"
+import { CommunityAgentNapRequestSchema, DiagnosticReportCreateRequestSchema, formatHandle, makeRuntimeConfig, PII_REQUEST_MAX_BYTES, PiiRequestSchema, readBoundedJsonRequest, resolveModelConfig } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
@@ -21,12 +21,7 @@ import {
 } from "../../services/misc-domain"
 import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
-import {
-  parseBoundedValidatedJsonBody,
-  parseJsonBody,
-  requireBotActor,
-  resolveOwnedBotRead,
-} from "../route-helpers"
+import { requireBotActor } from "../route-helpers"
 
 function diagnosticEnvelope(
   delivery: "accepted" | "unknown",
@@ -51,8 +46,12 @@ export const botsSessionRoutes = new Hono<AppEnv>()
 
     const db = getDb(c.env.DB)
 
-    const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
-    if (jsonErr) return jsonErr
+    let raw: unknown
+    try {
+      raw = await c.req.raw.json()
+    } catch {
+      return c.json({ error: "invalid JSON body" }, 400)
+    }
     const parsed = CommunityAgentNapRequestSchema.safeParse(raw)
     if (!parsed.success) {
       return c.json(
@@ -90,11 +89,15 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     return c.json({ napped: true }, 200)
   })
   .post("/:id/reset-session", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveOwnedBotRead(c, {
-      retryRoute: "community/bots/reset-session:bot",
-    })
-    if (err) return err
-    const { bot, botId: id, db } = ctx
+    const authUser = c.get("humanAuth")!
+    const id = c.req.param("id")
+    const db = getDb(c.env.DB)
+
+    const bot = await withD1Retry(
+      () => queries.communityBot.getBotOwnedBy(db, id, authUser.userId),
+      { route: "community/bots/reset-session:bot" },
+    )
+    if (!bot) return c.json({ error: "bot not found" }, 404)
     if (!bot.machineId) return c.json({ error: "bot has no active binding" }, 409)
 
     const wakeCtx = await withD1Retry(
@@ -125,13 +128,9 @@ export const botsSessionRoutes = new Hono<AppEnv>()
   })
   .post("/:id/pii", requireCookieHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    const [payloadData, bodyErr] = await parseBoundedValidatedJsonBody(
-      c.req.raw,
-      PII_REQUEST_MAX_BYTES,
-      PiiRequestSchema,
-      { error: "INVALID_PII_REQUEST" },
-    )
-    if (bodyErr) return bodyErr
+    const input = await readBoundedJsonRequest(c.req.raw, PII_REQUEST_MAX_BYTES)
+    const payload = PiiRequestSchema.safeParse(input.ok ? input.value : null)
+    if (!payload.success) return c.json({ error: "INVALID_PII_REQUEST" }, 400)
 
     const db = getPrimaryDb(c.env.DB)
     const botId = c.req.param("id") ?? ""
@@ -154,7 +153,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type: "pii:manage", botId, ...payloadData }),
+          body: JSON.stringify({ type: "pii:manage", botId, ...payload.data }),
         },
         { label: machine.id, type: "pii:manage" },
       )
@@ -179,7 +178,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
         )
       }
       return Response.json(
-        { dispatched: true, requestId: payloadData.requestId },
+        { dispatched: true, requestId: payload.data.requestId },
         { status: 202, headers: { "Cache-Control": "no-store" } },
       )
     } catch {

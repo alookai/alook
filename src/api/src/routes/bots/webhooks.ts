@@ -83,7 +83,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     )
   })
   .patch("/:id/webhooks/:webhookId", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveOwnedBotPrimary(c, { notFoundError: "webhook not found" })
+    const [ctx, err] = await resolveOwnedBotPrimary(c, "webhook not found")
     if (err) return err
     const { bot, userId, db } = ctx
     const webhookId = c.req.param("webhookId")

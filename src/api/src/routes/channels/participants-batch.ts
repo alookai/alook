@@ -5,18 +5,17 @@ import { requireHumanAuth } from "../../middleware/auth"
 import { getDb } from "../../services/db"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
-import { parseJsonBody } from "../route-helpers"
 
 export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
   "/participants/batch",
   requireHumanAuth(),
   async (c) => {
-    const [body, bodyErr] = await parseJsonBody<{
-      parentChannelId?: unknown
-      channelIds?: unknown
-      limitPerChannel?: unknown
-    }>(c.req.raw)
-    if (bodyErr) return bodyErr
+    let body: { parentChannelId?: unknown; channelIds?: unknown; limitPerChannel?: unknown }
+    try {
+      body = (await c.req.raw.json()) as typeof body
+    } catch {
+      return c.json({ error: "invalid request body" }, 400)
+    }
     const ids = Array.isArray(body.channelIds)
       ? [...new Set(body.channelIds.filter((id): id is string => typeof id === "string"))]
       : []

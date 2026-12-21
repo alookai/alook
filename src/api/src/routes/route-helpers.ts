@@ -1,5 +1,5 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, readBoundedJsonRequest, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
-import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
 import type { ApiPrefetchedBundleMessage } from "../services/attention-resources"
@@ -34,27 +34,10 @@ type SafeParseSchema<T> = {
       }
 }
 
-type ServerResolveOpts = {
+type ServerAdminResolveOpts = {
   userId?: string
-  paramName?: string
   missingError?: string
   headers?: HeadersInit
-}
-
-type OwnedBotResolveOpts = {
-  botId?: string
-  userId?: string
-  paramName?: string
-  missingError?: string
-  notFoundError?: string
-  retryRoute?: string
-}
-
-type ChannelAccessResolveOpts = {
-  channelId?: string
-  userId?: string
-  paramName?: string
-  missingError?: string
 }
 
 export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike | undefined {
@@ -94,47 +77,6 @@ export async function parseValidatedJsonBody<T>(
   return [parsed.data, null]
 }
 
-export async function parseBoundedValidatedJsonBody<T>(
-  req: Request,
-  maxBytes: number,
-  schema: SafeParseSchema<T>,
-  opts: {
-    error: string
-    invalidBodyError?: string
-    oversizedError?: string
-    oversizedStatus?: number
-    headers?: HeadersInit
-  },
-): Promise<[T, null] | [null, Response]> {
-  const raw = await readBoundedJsonRequest(req, maxBytes)
-  if (!raw.ok) {
-    const isOversized = raw.reason === "oversized"
-    const status = isOversized ? (opts.oversizedStatus ?? 400) : 400
-    const error = isOversized
-      ? (opts.oversizedError ?? opts.invalidBodyError ?? opts.error)
-      : (opts.invalidBodyError ?? opts.error)
-    return [null, Response.json({ error }, { status, headers: opts.headers })]
-  }
-  const parsed = schema.safeParse(raw.value)
-  if (!parsed.success) {
-    return [null, Response.json({ error: opts.error }, { status: 400, headers: opts.headers })]
-  }
-  return [parsed.data, null]
-}
-
-export function parseValidatedQuery<T>(
-  reqUrl: string,
-  schema: SafeParseSchema<T>,
-  error: string,
-  headers?: HeadersInit,
-): [T, null] | [null, Response] {
-  const parsed = schema.safeParse(Object.fromEntries(new URL(reqUrl).searchParams))
-  if (!parsed.success) {
-    return [null, Response.json({ error }, { status: 400, headers })]
-  }
-  return [parsed.data, null]
-}
-
 async function resolveServerRoleWithDb<T>(
   c: Context<AppEnv>,
   db: Database,
@@ -143,9 +85,9 @@ async function resolveServerRoleWithDb<T>(
     serverId: string,
     userId: string,
   ) => Promise<{ ok: true; value: T } | { ok: false; status: number; error: string }>,
-  opts?: ServerResolveOpts,
+  opts?: ServerAdminResolveOpts,
 ) {
-  const serverId = c.req.param(opts?.paramName ?? "id")
+  const serverId = c.req.param("id")
   if (!serverId) {
     return [
       null,
@@ -166,67 +108,40 @@ async function resolveServerRoleWithDb<T>(
   return [{ serverId, userId, db, member: auth.value }, null] as const
 }
 
-export const resolveServerAdminRead = (c: Context<AppEnv>, opts?: ServerResolveOpts) =>
-  resolveServerRoleWithDb(c, getDb(c.env.DB), requireServerAdmin, opts)
-
-export const resolveServerAdminPrimary = (c: Context<AppEnv>, opts?: ServerResolveOpts) =>
+export const resolveServerAdminPrimary = (c: Context<AppEnv>, opts?: ServerAdminResolveOpts) =>
   resolveServerRoleWithDb(c, getPrimaryDb(c.env.DB), requireServerAdmin, opts)
 
-export const resolveServerMemberRead = (c: Context<AppEnv>, opts?: ServerResolveOpts) =>
-  resolveServerRoleWithDb(c, getDb(c.env.DB), requireServerMember, opts)
+export const resolveServerMemberRead = (c: Context<AppEnv>) =>
+  resolveServerRoleWithDb(c, getDb(c.env.DB), requireServerMember)
 
-export const resolveServerMemberPrimary = (c: Context<AppEnv>, opts?: ServerResolveOpts) =>
-  resolveServerRoleWithDb(c, getPrimaryDb(c.env.DB), requireServerMember, opts)
-
-async function resolveOwnedBotWithDb(
-  c: Context<AppEnv>,
-  db: Database,
-  opts?: OwnedBotResolveOpts,
-) {
-  const botId = opts?.botId ?? c.req.param(opts?.paramName ?? "id")
-  if (!botId) {
-    return [null, Response.json({ error: opts?.missingError ?? "missing bot id" }, { status: 400 })] as const
-  }
-  const userId = opts?.userId ?? c.get("humanAuth")!.userId
-  const bot = opts?.retryRoute
-    ? await withD1Retry(() => queries.communityBot.getBotOwnedBy(db, botId, userId), {
-        route: opts.retryRoute,
-      })
-    : await queries.communityBot.getBotOwnedBy(db, botId, userId)
-  if (!bot) {
-    return [null, Response.json({ error: opts?.notFoundError ?? "bot not found" }, { status: 404 })] as const
-  }
+export async function resolveOwnedBotPrimary(c: Context<AppEnv>, notFoundError = "bot not found") {
+  const botId = c.req.param("id")
+  if (!botId) return [null, Response.json({ error: "missing bot id" }, { status: 400 })] as const
+  const userId = c.get("humanAuth")!.userId
+  const db = getPrimaryDb(c.env.DB)
+  const bot = await queries.communityBot.getBotOwnedBy(db, botId, userId)
+  if (!bot) return [null, Response.json({ error: notFoundError }, { status: 404 })] as const
   return [{ bot, botId, userId, db }, null] as const
 }
 
-export const resolveOwnedBotRead = (c: Context<AppEnv>, opts?: OwnedBotResolveOpts) =>
-  resolveOwnedBotWithDb(c, getDb(c.env.DB), opts)
-
-export const resolveOwnedBotPrimary = (c: Context<AppEnv>, opts?: OwnedBotResolveOpts) =>
-  resolveOwnedBotWithDb(c, getPrimaryDb(c.env.DB), opts)
-
-async function resolveChannelAccessWithDb(
-  c: Context<AppEnv>,
-  db: Database,
-  opts?: ChannelAccessResolveOpts,
-) {
-  const channelId = opts?.channelId ?? c.req.param(opts?.paramName ?? "id")
+async function resolveChannelAccessWithDb(c: Context<AppEnv>, db: Database, userId?: string) {
+  const channelId = c.req.param("id")
   if (!channelId) {
-    return [null, Response.json({ error: opts?.missingError ?? "missing channel id" }, { status: 400 })] as const
+    return [null, Response.json({ error: "missing channel id" }, { status: 400 })] as const
   }
-  const userId = opts?.userId ?? c.get("humanAuth")!.userId
-  const access = await requireChannelAccess(db, channelId, userId)
+  const resolvedUserId = userId ?? c.get("humanAuth")!.userId
+  const access = await requireChannelAccess(db, channelId, resolvedUserId)
   if (!access.ok) {
     return [null, Response.json({ error: access.error }, { status: access.status })] as const
   }
-  return [{ channelId, userId, db, access: access.value }, null] as const
+  return [{ channelId, userId: resolvedUserId, db, access: access.value }, null] as const
 }
 
-export const resolveChannelAccessRead = (c: Context<AppEnv>, opts?: ChannelAccessResolveOpts) =>
-  resolveChannelAccessWithDb(c, getDb(c.env.DB), opts)
+export const resolveChannelAccessRead = (c: Context<AppEnv>) =>
+  resolveChannelAccessWithDb(c, getDb(c.env.DB))
 
-export const resolveChannelAccessPrimary = (c: Context<AppEnv>, opts?: ChannelAccessResolveOpts) =>
-  resolveChannelAccessWithDb(c, getPrimaryDb(c.env.DB), opts)
+export const resolveChannelAccessPrimary = (c: Context<AppEnv>, userId?: string) =>
+  resolveChannelAccessWithDb(c, getPrimaryDb(c.env.DB), userId)
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
   if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
