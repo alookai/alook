@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
+import { DmFollowingBotsProvider } from "../channel-following-bots"
 import {
   FORUM_SIDEBAR_ROW_HEIGHT,
   ForumSidebarThreadRow,
@@ -24,10 +25,6 @@ function mockHoverCapable(matches: boolean) {
     window.matchMedia = originalMatchMedia
   }
 }
-
-vi.mock("../channel-following-bots", () => ({
-  ChannelRowFollowingBots: () => null,
-}))
 
 function makeThread(overrides: Partial<ForumSidebarThread> = {}): ForumSidebarThread {
   return {
@@ -175,18 +172,110 @@ describe("ForumSidebarThreadRow hover leave and mobile long-press menu", () => {
       const leaveButton = view.getByTestId(tid.forumSidebarThreadLeave("t-hover-leave"))
       expect(leaveButton).toHaveAttribute("aria-label", "Leave Deployment notes")
       expect(row.contains(leaveButton)).toBe(false)
-      expect(row.className).toContain("group-hover/thread-row:pr-8")
+      expect(row.className).not.toContain("group-hover/thread-row:pr-8")
+      expect(row.className).not.toContain("group-focus-within/thread-row:pr-8")
       expect(row.className).not.toContain("pr-9")
+
+      const trailing = row.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-trailing"]')
+      expect(trailing).not.toBeNull()
+      expect(trailing!.className).toContain("min-w-6")
+      expect(trailing!.className).toContain("group-hover/thread-row:opacity-0")
+      expect(trailing!.className).toContain("group-focus-within/thread-row:opacity-0")
+      expect(trailing!.className).toContain("motion-reduce:transition-none")
 
       const pinnedRow = view.getByTestId(tid.forumSidebarThread("t-hover-pinned"))
       expect(pinnedRow.className).not.toContain("group-hover/thread-row:pr-8")
-      expect(pinnedRow.querySelector('[data-slot="forum-sidebar-pinned-indicator"]')?.className).toContain("group-hover/thread-row:opacity-0")
+      expect(pinnedRow.className).not.toContain("group-focus-within/thread-row:pr-8")
+      const pinnedTrailing = pinnedRow.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-trailing"]')
+      expect(pinnedTrailing?.className).toContain("group-hover/thread-row:opacity-0")
+      expect(pinnedTrailing?.querySelector('[data-slot="forum-sidebar-pinned-indicator"]')).not.toBeNull()
 
+      const leaveIconWrapper = leaveButton.firstElementChild as HTMLElement | null
+      expect(leaveIconWrapper?.tagName).toBe("SPAN")
+      expect(leaveIconWrapper?.className).toContain("scale-85")
+      expect(leaveIconWrapper?.className).toContain("group-hover/thread-row:scale-100")
+      expect(leaveIconWrapper?.className).toContain("motion-reduce:scale-100")
+      expect(leaveIconWrapper?.className).toContain("motion-reduce:transition-none")
+      expect(leaveButton.className).toContain("focus-visible:pointer-events-auto")
+      expect(leaveButton.className).toContain("focus-visible:opacity-100")
+      expect(leaveButton.className).toContain("motion-reduce:transition-none")
+
+      act(() => {
+        leaveButton.focus()
+      })
+      expect(document.activeElement).toBe(leaveButton)
       fireEvent.click(leaveButton)
       expect(onLeave).toHaveBeenCalledExactlyOnceWith(thread)
       expect(onSelect).not.toHaveBeenCalled()
     } finally {
       restoreMatchMedia()
+    }
+  })
+
+  it("wraps following bots inside the composited trailing slot without hover padding shift and omits trailing spacer on coarse pointers", () => {
+    const previewChannels = {
+      "t-bots-desktop": [
+        {
+          id: "bot-planner",
+          name: "Planner",
+          discriminator: "1001",
+          avatar: null,
+          running: true,
+          lastActivityAt: "2026-12-21T00:00:00.000Z",
+        },
+      ],
+    }
+    const restoreDesktop = mockHoverCapable(true)
+    try {
+      const desktopView = render(
+        <TooltipProvider>
+          <DmFollowingBotsProvider enabled={false} previewChannels={previewChannels}>
+            <ForumSidebarThreadRow
+              parentId="forum-1"
+              thread={makeThread({ id: "t-bots-desktop", title: "Release follow-up" })}
+              active={false}
+              muted={false}
+              onLeaveThread={vi.fn()}
+            />
+          </DmFollowingBotsProvider>
+        </TooltipProvider>,
+      )
+
+      const desktopRow = desktopView.getByTestId(tid.forumSidebarThread("t-bots-desktop"))
+      expect(desktopRow.className).not.toContain("pr-8")
+      const trailing = desktopRow.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-trailing"]')
+      const followingBots = desktopView.getByTestId(tid.channelRowFollowingBots("t-bots-desktop"))
+      expect(trailing?.contains(followingBots)).toBe(true)
+      expect(trailing?.className).toContain("min-w-6")
+      expect(trailing?.className).toContain("transition-opacity")
+      expect(followingBots.className).toContain("ml-0")
+      expect(followingBots.querySelector('[data-slot="following-bots-avatars"]')).not.toBeNull()
+      desktopView.unmount()
+    } finally {
+      restoreDesktop()
+    }
+
+    const restoreTouch = mockHoverCapable(false)
+    try {
+      const touchView = render(
+        <TooltipProvider>
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            thread={makeThread({ id: "t-plain-touch", title: "Touch thread" })}
+            active={false}
+            muted={false}
+            onLeaveThread={vi.fn()}
+          />
+        </TooltipProvider>,
+      )
+
+      const touchRow = touchView.getByTestId(tid.forumSidebarThread("t-plain-touch"))
+      const touchTrailing = touchRow.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-trailing"]')
+      expect(touchTrailing?.className).toContain("empty:hidden")
+      expect(touchTrailing?.className).not.toContain("min-w-6")
+      expect(touchView.queryByTestId(tid.forumSidebarThreadLeave("t-plain-touch"))).toBeNull()
+    } finally {
+      restoreTouch()
     }
   })
 
