@@ -126,12 +126,13 @@ export async function fetchAllCheckRuns(opts) {
 }
 
 export async function verifyReleaseUpgradeGate({
-  repo, sha, token, requiredChecks = REQUIRED_RELEASE_UPGRADE_CHECKS,
+  repo, sha, token, ref, requiredChecks = REQUIRED_RELEASE_UPGRADE_CHECKS,
   timeoutSeconds = 2400, pollIntervalSeconds = 20, graceSeconds = 90,
   apiBase = "https://api.github.com", fetchImpl = globalThis.fetch,
   now = () => Date.now(), sleep = defaultSleep, log = (line) => process.stdout.write(`${line}\n`),
   maxHttpRetries = 3, retryBaseDelayMs = 2000,
 }) {
+  if (ref && ref !== "refs/heads/main") throw new Error(`Release upgrade gate requires refs/heads/main (got ${ref})`)
   if (!REPO_RE.test(repo || "")) throw new Error(`Invalid --repo value: ${repo || "(empty)"}`)
   if (!SHA_RE.test(sha || "")) throw new Error(`Invalid --sha value: ${sha || "(empty)"}`)
   if (!token) throw new Error("GH_TOKEN or GITHUB_TOKEN is required")
@@ -174,7 +175,7 @@ export async function verifyReleaseUpgradeGate({
 }
 
 export function parseArgs(argv, env = process.env) {
-  const args = { repo: env.GITHUB_REPOSITORY || "", sha: env.GITHUB_SHA || "", token: env.GH_TOKEN || env.GITHUB_TOKEN || "", apiBase: env.GITHUB_API_URL || "https://api.github.com", timeoutSeconds: 2400, pollIntervalSeconds: 20, graceSeconds: 90 }
+  const args = { repo: env.GITHUB_REPOSITORY || "", sha: env.GITHUB_SHA || "", ref: env.GITHUB_REF || "", token: env.GH_TOKEN || env.GITHUB_TOKEN || "", apiBase: env.GITHUB_API_URL || "https://api.github.com", timeoutSeconds: 2400, pollIntervalSeconds: 20, graceSeconds: 90 }
   const numericFlags = { "--timeout-seconds": "timeoutSeconds", "--poll-interval-seconds": "pollIntervalSeconds", "--grace-seconds": "graceSeconds" }
   const stringFlags = { "--repo": "repo", "--sha": "sha", "--api-base": "apiBase" }
   for (let index = 0; index < argv.length; index += 1) {

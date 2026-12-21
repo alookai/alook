@@ -102,7 +102,12 @@ it("propagates an OTP send failure instead of claiming success", async () => {
 })
 
 it.each(["/send/agent", "/imap/start?accountId=old", "/imap/sync?accountId=old"])("retired endpoint %s cannot invoke bindings", async (path) => {
-  const env = new Proxy({}, { get() { throw new Error("retired binding accessed") } })
+  const env = new Proxy({}, {
+    get(_target, prop) {
+      if (prop === "ALOOK_INTERNAL_TOKEN") return undefined
+      throw new Error("retired binding accessed")
+    },
+  })
   const result = await handler.fetch(new Request(`https://worker.test${path}`, { method: "POST" }), env as Parameters<typeof handler.fetch>[1])
   expect(result.status).toBe(404)
 })
@@ -134,5 +139,10 @@ describe("internal HTTP control plane hardening", () => {
 
     expect((await postOtp({ "Content-Type": "application/json", Authorization: "Bearer secret-internal-token" })).status).toBe(200)
     expect(send).toHaveBeenCalledOnce()
+
+    // Non-/send/otp routes also enforce ALOOK_INTERNAL_TOKEN when configured
+    expect((await handler.fetch(new Request("http://localhost/unknown", { method: "POST" }), env)).status).toBe(401)
+    expect((await handler.fetch(new Request("http://localhost/unknown", { method: "POST", headers: { Authorization: "Bearer wrong-token" } }), env)).status).toBe(401)
+    expect((await handler.fetch(new Request("http://localhost/unknown", { method: "POST", headers: { Authorization: "Bearer secret-internal-token" } }), env)).status).toBe(404)
   })
 })

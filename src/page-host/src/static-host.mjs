@@ -15,6 +15,7 @@ const VERSION_RE = /^[a-f0-9]{8,32}$/;
 const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
+const PUBLIC_RESOLVE_NEG_CACHE_TTL_S = 30;
 const R2_WRITE_CONCURRENCY = 8;
 
 const PRIVATE_HEADERS = {
@@ -203,7 +204,12 @@ function publicShareHostFromEnv(env) {
 function publicShellCacheUrls(env, tokenHash) {
   if (!tokenHash || !TOKEN_HASH_RE.test(tokenHash)) return [];
   const origin = publicShareOriginFromEnv(env);
-  return origin ? [`${origin}/__alook_edge/shell/${tokenHash}`] : [];
+  return origin
+    ? [
+        `${origin}/__alook_edge/shell/${tokenHash}`,
+        `${origin}/__alook_edge/neg-resolve/${tokenHash}`,
+      ]
+    : [];
 }
 
 function appOriginFromEnv(env) {
@@ -565,9 +571,26 @@ async function handlePublicShareHost(request, url, env, ctx) {
   const resolvePublicRecord = async (token, tokenHash) => {
     let pub = await readR2Json(bucket, `pages/_public/${tokenHash}.json`);
     if (pub && ARTIFACT_ID_RE.test(pub.artifactId ?? "") && pub.tokenHash === tokenHash) return pub;
+    const negCache = getEdgeCache();
+    const negCacheUrl = `${url.origin}/__alook_edge/neg-resolve/${tokenHash}`;
+    if (negCache) {
+      const negHit = await negCache.match(negCacheUrl).catch(() => null);
+      if (negHit) {
+        await negHit.body?.cancel?.().catch(() => {});
+        return null;
+      }
+    }
     const resolved = await webFetch(env, "/api/community/pages/public-resolve", { token });
     if (resolved.status === 404) {
       await resolved.body?.cancel?.().catch(() => {});
+      if (negCache) {
+        const putTask = negCache.put(
+          negCacheUrl,
+          new Response(null, { status: 404, headers: { "cache-control": `public, max-age=${PUBLIC_RESOLVE_NEG_CACHE_TTL_S}` } }),
+        ).catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(putTask);
+        else await putTask;
+      }
       return null;
     }
     if (!resolved.ok) {
@@ -846,7 +869,10 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
       const title = normalizeTitle(body.title) ?? manifest?.title ?? "Alook Page";
       const record = { artifactId, tokenHash, title, type: "page" };
       await writePublicRecord(env.PAGES_BUCKET, record);
-      await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
+      await purgeArtifactCache(artifactId, [
+        ...publicShellCacheUrls(env, prev?.tokenHash),
+        ...publicShellCacheUrls(env, tokenHash),
+      ]);
       return json({ synced: true });
     }
 

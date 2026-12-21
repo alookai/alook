@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { handleStaticPageHostRequest, resetStaticHostMemoForTests } from "./static-host.mjs";
 import { StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
@@ -862,5 +862,71 @@ describe("static HTML page host", () => {
     const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it("negatively caches 404 public-resolve misses in caches.default so repeated random probes hit webFetch once", async () => {
+    const bucket = createMemoryR2();
+    const cacheStore = new Map();
+    const fakeCache = {
+      async match(key) {
+        const entry = cacheStore.get(String(key));
+        if (!entry) return undefined;
+        return new Response(entry.body, { status: entry.status, headers: entry.headers });
+      },
+      async put(key, response) {
+        cacheStore.set(String(key), {
+          status: response.status,
+          headers: Object.fromEntries(response.headers.entries()),
+          body: await response.arrayBuffer(),
+        });
+      },
+      async delete(key) {
+        return cacheStore.delete(String(key));
+      },
+    };
+    const origCaches = globalThis.caches;
+    Object.defineProperty(globalThis, "caches", { value: { default: fakeCache }, configurable: true });
+    try {
+      const webFetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "Page not found" }), { status: 404 }));
+      const env = makeEnv(bucket, { ALOOK_WEB: { fetch: webFetchMock } });
+      const randomToken = "R".repeat(43);
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await handleStaticPageHostRequest(new Request(`https://alook.page/${randomToken}`), env);
+        expect(res.status).toBe(404);
+      }
+      expect(webFetchMock).toHaveBeenCalledTimes(1);
+      const tokenHash = createHash("sha256").update(randomToken).digest("hex").slice(0, 24);
+      const negKey = `https://alook.page/__alook_edge/neg-resolve/${tokenHash}`;
+      const negEntry = cacheStore.get(negKey);
+      expect(negEntry).toBeDefined();
+      expect(negEntry.status).toBe(404);
+      expect(negEntry.headers["cache-control"]).toBe("public, max-age=30");
+
+      // Syncing a public share with that tokenHash immediately purges the negative cache entry
+      const artifactId = "art_negpurge1234";
+      await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+          body: makeZip([{ name: "index.html", data: "<!doctype html><h1>Now Live</h1>" }]),
+        }),
+        env,
+      );
+      const syncRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+          body: JSON.stringify({ tokenHash, title: "Now Live" }),
+        }),
+        env,
+      );
+      expect(syncRes.status).toBe(200);
+      expect(cacheStore.has(negKey)).toBe(false);
+      const liveRes = await handleStaticPageHostRequest(new Request(`https://alook.page/${randomToken}`), env);
+      expect(liveRes.status).toBe(200);
+    } finally {
+      Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
+    }
   });
 });

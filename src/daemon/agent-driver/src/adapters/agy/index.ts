@@ -2,7 +2,6 @@ import type { AdapterLaunchContext, BackendAdapter, RuntimeLaneOpenOptions, Spaw
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { assertSafeWindowsShellArgs } from "../../internal/probe.js";
 import { agyStateHome } from "./execution.js";
 import { AgyAcpLane } from "./acp-lane.js";
 import { agySpawnSpec, probeAgy } from "./probe.js";
@@ -27,9 +26,6 @@ export class AgyDriver implements BackendAdapter<"agy"> {
     const spec = agySpawnSpec(resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command);
     const stateHome = agyStateHome(spawnEnv, ctx.workingDirectory);
     const args = [...spec.args, "acp", "--process-per-session", "--gemini-dir", stateHome];
-    if (spec.shell) {
-      assertSafeWindowsShellArgs(spec.command, args);
-    }
     return {
       stateHome,
       process: spawnAgentProcess(spec.command, args, {

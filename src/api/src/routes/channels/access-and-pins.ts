@@ -146,7 +146,7 @@ async function validateTargetMemberForGrant(
       return { ok: false as const, response: c.json({ error: "user does not have access to this private channel" }, 400) }
     }
   }
-  return { ok: true as const, targetIsBot }
+  return { ok: true as const, targetIsBot, targetIsVisibleBot }
 }
 
 async function handleDeletePermissionOrPoster(
@@ -282,7 +282,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       userId: targetUserId,
       permission: body.permission,
       addedBy: userId,
-      targetIsBot: target.targetIsBot,
+      targetIsBot: body.permission === "none" ? target.targetIsBot : target.targetIsVisibleBot,
     })
 
     const permEvent = CommunityResourceWsEventSchema.parse({

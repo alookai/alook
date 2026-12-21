@@ -98,11 +98,12 @@ jobs:
             --title "$TAG" \
             --notes "$NOTES"
           RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          EOF_DELIM="EOF_$(openssl rand -hex 16)"
           {
             echo "url=$RELEASE_URL"
-            echo "body<<EOF"
+            echo "body<<${EOF_DELIM}"
             echo "$NOTES"
-            echo "EOF"
+            echo "${EOF_DELIM}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Notify Discord

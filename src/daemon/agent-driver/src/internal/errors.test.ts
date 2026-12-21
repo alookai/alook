@@ -61,4 +61,58 @@ describe("public driver error scrubbing", () => {
     expect(stableErrorCode("ENOENT", "probe_failed")).toBe("ENOENT");
     expect(stableErrorCode("failed at /Users/alice secret", "probe_failed")).toBe("probe_failed");
   });
+
+  it("redacts all Alook tokens, Bearer/Basic auth, provider keys, URL userinfo, and PEM private keys in O(n)", () => {
+    const secrets = [
+      "cmk_machineKey123",
+      "cmt_token456",
+      "crk_runner789",
+      "vch_voucherSecret001",
+      "aac_accessCodeSecret002",
+      "tok/with+plus=pad",
+      "dXNlcjpwYXNz==",
+      "ghp_1234567890abcdef1234",
+      "gho_1234567890abcdef1234",
+      "ghu_1234567890abcdef1234",
+      "ghs_1234567890abcdef1234",
+      "ghr_1234567890abcdef1234",
+      "github_pat_11ABCDEF_secretpart99",
+      "glpat-AbCdEf1234567890_xy",
+      "AIzaSyD1234567890abcdef123456",
+      "AKIAIOSFODNN7EXAMPLE",
+      "npm_AbCdEf12345678901234",
+      "myuser:mypassword",
+      "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBK",
+    ];
+    const input = [
+      `tokens ${secrets[0]} ${secrets[1]} ${secrets[2]} ${secrets[3]} ${secrets[4]}`,
+      `Bearer ${secrets[5]} Basic ${secrets[6]}`,
+      `providers ${secrets.slice(7, 17).join(" ")}`,
+      `url https://${secrets[17]}@git.example.test`,
+      `-----BEGIN RSA PRIVATE KEY-----\n${secrets[18]}\n-----END RSA PRIVATE KEY-----`,
+    ].join(" ");
+
+    const scrubbed = scrubDriverErrorMessage(input);
+    for (const secret of secrets) {
+      expect(scrubbed).not.toContain(secret);
+    }
+    expect(scrubbed).toContain("[redacted-private-key]");
+    expect(scrubbed).toContain("https://[redacted]@git.example.test");
+    expect(scrubDriverErrorMessage("https://alice:pw123@git.example.test/org/repo.git")).not.toContain("pw123");
+
+    // Truncated PEM blocks (BEGIN without END) must still be redacted to end of text
+    const truncatedPem = scrubDriverErrorMessage("failed: -----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0");
+    expect(truncatedPem).toBe("failed: [redacted-private-key]");
+
+    // Benign prose and npm_* env vars must not be falsely redacted
+    expect(scrubDriverErrorMessage("Basic auth failed while reading npm_execpath and npm_config_registry")).toBe(
+      "Basic auth failed while reading npm_execpath and npm_config_registry",
+    );
+
+    // Repeated unmatched BEGIN markers must remain linear-time (no ReDoS)
+    const unmatched = "-----BEGIN RSA PRIVATE KEY----- ".repeat(500);
+    const start = performance.now();
+    expect(scrubDriverErrorMessage(unmatched)).toBe("[redacted-private-key]");
+    expect(performance.now() - start).toBeLessThan(50);
+  });
 });

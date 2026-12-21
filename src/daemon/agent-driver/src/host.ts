@@ -8,7 +8,10 @@ export {
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
   type BuiltinProviderQuotaReader,
 } from "./provider-quota.js";
-export { scrubDriverErrorMessage as scrubAgentDriverDiagnosticText } from "./internal/errors.js";
+export {
+  redactPemPrivateKeys,
+  scrubDriverErrorMessage as scrubAgentDriverDiagnosticText,
+} from "./internal/errors.js";
 export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
   AgentDriverHost,

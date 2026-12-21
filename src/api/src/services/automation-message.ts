@@ -34,6 +34,10 @@ async function dispatchAutomationMessage(
   let content = input.content
   let nonce = input.nonce
 
+  if (nonce?.trim().toLowerCase().startsWith("srv:")) {
+    return Response.json({ error: "Nonce prefix 'srv:' is reserved" }, { status: 400 })
+  }
+
   if (isBot) {
     const parsed = CommunityAgentSendRequestSchema.safeParse({
       channel: targetRef,
@@ -74,6 +78,9 @@ async function dispatchAutomationMessage(
   }
 
   const target = resolved.value.target
+  if (target.kind === "work_thread") {
+    return Response.json({ error: "Work threads are not accessible via automation" }, { status: 403 })
+  }
   const source = isBot ? "cli" : "web"
   const createForumReply = async (
     forumTarget: Extract<typeof target, { kind: "forum" }>,

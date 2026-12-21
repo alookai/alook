@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -190,5 +190,35 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen artifacts, Slides decks, or standalone shareable URLs");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("collaborative Markdown Docs that humans edit online");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --id <page_id> --dir <dir>");
+  });
+
+  it("replaces symlinked or oversized managed guides without hanging and skips unsafe legacy guides", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-workspace-guides-safe-"));
+    try {
+      const docPath = join(dir, ALOOK_DOC_GUIDE_FILENAME);
+      const legacyPath = join(dir, LEGACY_ALOOK_PAGE_GUIDE_FILENAME);
+      if (process.platform !== "win32") {
+        symlinkSync("/dev/zero", docPath);
+        symlinkSync("/dev/zero", legacyPath);
+      } else {
+        writeFileSync(docPath, "x".repeat(200_000), "utf8");
+        writeFileSync(legacyPath, "x".repeat(200_000), "utf8");
+      }
+
+      const start = performance.now();
+      expect(syncWorkspaceGuides(dir)).toBe(true);
+      expect(performance.now() - start).toBeLessThan(100);
+      expect(lstatSync(docPath).isSymbolicLink()).toBe(false);
+      expect(lstatSync(docPath).isFile()).toBe(true);
+      expect(readFileSync(docPath, "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
+      expect(lstatSync(legacyPath).isSymbolicLink() || lstatSync(legacyPath).size > 128 * 1024).toBe(true);
+
+      // Oversized regular guide is also treated as mismatch and atomically replaced
+      writeFileSync(docPath, "y".repeat(200_000), "utf8");
+      expect(syncWorkspaceGuides(dir)).toBe(true);
+      expect(readFileSync(docPath, "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

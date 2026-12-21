@@ -21,11 +21,13 @@ import {
   matchesIfNoneMatch,
   normalizeDocEtag,
   PAGE_ASSET_MAX_BYTES,
+  pageAssetKey,
   purgePublicDocEdgeCache,
   readDocFromR2,
   readPageAssetFromR2,
   readPageThemeCssFromR2,
   resolveDocAccess,
+  SLIDES_MAX_ASSETS,
   writeDocToR2,
   writePageAssetToR2,
   writePageThemeCssToR2,
@@ -169,6 +171,48 @@ export async function servePageAssetResponse(
     return new Response(null, { status: 304, headers })
   }
   return new Response(asset.body ?? await asset.arrayBuffer(), { status: 200, headers })
+}
+
+const SLIDES_ASSET_REF_RE = /(?:\.\/)?assets\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|webp|gif))/gi
+const SLIDES_ORPHAN_GRACE_MS = 5 * 60 * 1000
+
+async function pruneOrphanSlidesAssetsOnCap(
+  env: AppEnv["Bindings"],
+  pageId: string,
+  assetPrefix: string,
+  firstPage: R2Objects,
+): Promise<number> {
+  const bucket = env.COMMUNITY_MEDIA
+  if (!bucket) return firstPage.objects.length
+  const doc = await readDocFromR2(env, pageId)
+  const referenced = new Set<string>()
+  if (doc?.markdown) {
+    for (const match of doc.markdown.matchAll(SLIDES_ASSET_REF_RE)) {
+      const name = match[1]
+      if (name && isSafeSlideAssetName(name)) referenced.add(name)
+    }
+  }
+  const allObjects = [...firstPage.objects]
+  let cursor = firstPage.truncated ? firstPage.cursor : undefined
+  for (let page = 0; cursor && page < 5; page += 1) {
+    const next = await bucket.list({ prefix: assetPrefix, limit: 200, cursor })
+    allObjects.push(...next.objects)
+    cursor = next.truncated ? next.cursor : undefined
+  }
+  const cutoffMs = Date.now() - SLIDES_ORPHAN_GRACE_MS
+  const orphanKeys: string[] = []
+  for (const obj of allObjects) {
+    const name = obj.key.slice(assetPrefix.length)
+    if (referenced.has(name)) continue
+    if (obj.uploaded instanceof Date && obj.uploaded.getTime() > cutoffMs) continue
+    orphanKeys.push(obj.key)
+  }
+  if (orphanKeys.length > 0) {
+    for (let i = 0; i < orphanKeys.length; i += 1000) {
+      await bucket.delete(orphanKeys.slice(i, i + 1000))
+    }
+  }
+  return allObjects.length - orphanKeys.length + (cursor ? SLIDES_MAX_ASSETS : 0)
 }
 
 export const pagesRoutes = new Hono<AppEnv>()
@@ -587,14 +631,35 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!sniffed) return Response.json({ error: "A PNG, JPEG, WebP, or GIF image is required" }, { status: 415, headers: DOC_NO_CACHE_HEADERS })
     const hash = createHash("sha256").update(body.bytes).digest("hex").slice(0, 16)
     const name = `${hash}.${ASSET_EXT_BY_MIME[sniffed.contentType] ?? "png"}`
-    const saved = await writePageAssetToR2(c.env, {
-      pageId: access.page.id,
-      ownerUserId: access.page.ownerUserId,
-      name,
-      bytes: body.bytes,
-      contentType: sniffed.contentType,
-    })
-    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status, headers: DOC_NO_CACHE_HEADERS })
+    const existing = await c.env.COMMUNITY_MEDIA.head(pageAssetKey(access.page.id, name))
+    if (!existing) {
+      const rate = await checkRateLimit(c.env, "community:upload", actor.userId)
+      if (!rate.allowed) {
+        return Response.json(
+          { error: "rate limited" },
+          { status: 429, headers: { ...DOC_NO_CACHE_HEADERS, "Retry-After": String(rate.retryAfterSec) } },
+        )
+      }
+      const assetPrefix = `pages/${access.page.id}/assets/`
+      const listed = await c.env.COMMUNITY_MEDIA.list({ prefix: assetPrefix, limit: SLIDES_MAX_ASSETS })
+      if (listed.objects.length >= SLIDES_MAX_ASSETS || listed.truncated) {
+        const remaining = await pruneOrphanSlidesAssetsOnCap(c.env, access.page.id, assetPrefix, listed)
+        if (remaining >= SLIDES_MAX_ASSETS) {
+          return Response.json(
+            { error: "Slides deck reached maximum asset limit", code: "PAGE_ASSET_LIMIT_REACHED", limit: SLIDES_MAX_ASSETS },
+            { status: 409, headers: DOC_NO_CACHE_HEADERS },
+          )
+        }
+      }
+      const saved = await writePageAssetToR2(c.env, {
+        pageId: access.page.id,
+        ownerUserId: access.page.ownerUserId,
+        name,
+        bytes: body.bytes,
+        contentType: sniffed.contentType,
+      })
+      if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status, headers: DOC_NO_CACHE_HEADERS })
+    }
     return Response.json(
       {
         path: `./assets/${name}`,

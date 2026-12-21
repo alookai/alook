@@ -430,5 +430,20 @@ describe("verify-release-upgrade-gate", () => {
     })
     expect(cli.status).toBe(1)
     expect(cli.stderr).toContain("GH_TOKEN or GITHUB_TOKEN is required")
+
+    // Fail closed when GITHUB_REF is set to any non-main ref
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      ref: "refs/heads/feature-branch",
+    })).rejects.toThrow("refs/heads/main")
+
+    const nonMainCli = spawnSync(process.execPath, [scriptPath, "--repo", REPO, "--sha", SHA], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GH_TOKEN: TOKEN, GITHUB_REF: "refs/heads/untrusted" },
+    })
+    expect(nonMainCli.status).toBe(1)
+    expect(nonMainCli.stderr).toContain("refs/heads/main")
   })
 })

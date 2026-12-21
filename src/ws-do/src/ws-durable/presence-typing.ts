@@ -22,6 +22,8 @@ export {
 } from "./typing-fanout"
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
+const FOCUS_SET_WINDOW_MS = 2_000
+const FOCUS_SET_MAX_PER_WINDOW = 10
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
 export const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
@@ -123,10 +125,18 @@ function otherSocketStillFocusesChannel(
   })
 }
 
+type PendingFocusPayload = {
+  serverId: unknown
+  channelIds: unknown
+}
+
 type SocketFocusState = {
   seq: number
   closed: boolean
   chain: Promise<void>
+  recentCalls: number[]
+  pendingTrailing: PendingFocusPayload | null
+  trailingTimer: ReturnType<typeof setTimeout> | null
 }
 
 const socketFocusStates = new WeakMap<WebSocket, SocketFocusState>()
@@ -134,10 +144,24 @@ const socketFocusStates = new WeakMap<WebSocket, SocketFocusState>()
 function getSocketFocusState(ws: WebSocket): SocketFocusState {
   let state = socketFocusStates.get(ws)
   if (!state) {
-    state = { seq: 0, closed: false, chain: Promise.resolve() }
+    state = { seq: 0, closed: false, chain: Promise.resolve(), recentCalls: [], pendingTrailing: null, trailingTimer: null }
     socketFocusStates.set(ws, state)
   }
   return state
+}
+
+function clearTrailingFocusTimer(focusState: SocketFocusState): void {
+  if (focusState.trailingTimer !== null) {
+    clearTimeout(focusState.trailingTimer)
+    focusState.trailingTimer = null
+  }
+  focusState.pendingTrailing = null
+}
+
+function pruneFocusWindow(focusState: SocketFocusState, nowMs: number): void {
+  while (focusState.recentCalls.length > 0 && nowMs - focusState.recentCalls[0]! >= FOCUS_SET_WINDOW_MS) {
+    focusState.recentCalls.shift()
+  }
 }
 
 export function handleClientFocusSet(
@@ -150,6 +174,38 @@ export function handleClientFocusSet(
   if (msg.type !== COMMUNITY_FOCUS_SET_EVENT) return false
 
   const focusState = getSocketFocusState(ws)
+  if (focusState.closed) return Promise.resolve()
+  const nowMs = Date.now()
+  pruneFocusWindow(focusState, nowMs)
+  if (focusState.recentCalls.length >= FOCUS_SET_MAX_PER_WINDOW) {
+    focusState.pendingTrailing = { serverId: msg.serverId, channelIds: msg.channelIds }
+    if (focusState.trailingTimer === null) {
+      const delayMs = Math.max(1, FOCUS_SET_WINDOW_MS - (nowMs - focusState.recentCalls[0]!))
+      const timer = setTimeout(() => {
+        focusState.trailingTimer = null
+        const pending = focusState.pendingTrailing
+        focusState.pendingTrailing = null
+        if (focusState.closed || !pending || !isLiveAuthenticatedUserSocket(ws, state.userId)) return
+        pruneFocusWindow(focusState, Date.now())
+        void applyClientFocusSet(context, ws, state, pending, focusState).catch(() => { })
+      }, delayMs)
+      ;(timer as { unref?: () => void }).unref?.()
+      focusState.trailingTimer = timer
+    }
+    return Promise.resolve()
+  }
+  clearTrailingFocusTimer(focusState)
+  return applyClientFocusSet(context, ws, state, { serverId: msg.serverId, channelIds: msg.channelIds }, focusState)
+}
+
+function applyClientFocusSet(
+  context: WsDurableContext,
+  ws: WebSocket,
+  state: UserConnectionState,
+  msg: PendingFocusPayload,
+  focusState: SocketFocusState,
+): Promise<void> {
+  focusState.recentCalls.push(Date.now())
   focusState.seq += 1
   const mySeq = focusState.seq
 
@@ -680,6 +736,7 @@ export async function unregisterSocketFocus(
 ): Promise<void> {
   const focusState = getSocketFocusState(ws)
   focusState.closed = true
+  clearTrailingFocusTimer(focusState)
   focusState.seq += 1
   await focusState.chain.catch(() => { })
 

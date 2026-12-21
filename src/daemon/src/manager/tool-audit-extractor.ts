@@ -1,3 +1,4 @@
+import { redactPemPrivateKeys } from "@alook/agent-driver/host";
 import { BOT_AUDIT_TEXT_MAX_BYTES } from "@alook/shared";
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 
@@ -11,54 +12,6 @@ const AUDIT_CRED_ASSIGN_RE = new RegExp(
   "gi",
 );
 
-const PEM_BEGIN_PREFIX = "-----BEGIN ";
-const PEM_END_PREFIX = "-----END ";
-const PEM_KEY_SUFFIX = "PRIVATE KEY-----";
-const MAX_PEM_LABEL_LEN = 64;
-
-function isPemLabelChars(slice: string): boolean {
-  for (let i = 0; i < slice.length; i += 1) {
-    const code = slice.charCodeAt(i);
-    const isUpper = code >= 65 && code <= 90;
-    const isDigit = code >= 48 && code <= 57;
-    if (!isUpper && !isDigit && code !== 32) return false;
-  }
-  return true;
-}
-
-function findPemMarker(text: string, prefix: string, from: number): { start: number; end: number } | null {
-  let cursor = from;
-  while (cursor < text.length) {
-    const start = text.indexOf(prefix, cursor);
-    if (start < 0) return null;
-    const labelStart = start + prefix.length;
-    const windowEnd = Math.min(text.length, labelStart + MAX_PEM_LABEL_LEN + PEM_KEY_SUFFIX.length);
-    const relSuffix = text.slice(labelStart, windowEnd).indexOf(PEM_KEY_SUFFIX);
-    if (relSuffix >= 0 && isPemLabelChars(text.slice(labelStart, labelStart + relSuffix))) {
-      return { start, end: labelStart + relSuffix + PEM_KEY_SUFFIX.length };
-    }
-    cursor = labelStart;
-  }
-  return null;
-}
-
-function redactPemPrivateKeys(text: string): string {
-  if (!text.includes(PEM_BEGIN_PREFIX) || !text.includes(PEM_END_PREFIX)) return text;
-  let out = "";
-  let copied = 0;
-  let cursor = 0;
-  while (cursor < text.length) {
-    const begin = findPemMarker(text, PEM_BEGIN_PREFIX, cursor);
-    if (!begin) break;
-    const end = findPemMarker(text, PEM_END_PREFIX, begin.end);
-    if (!end) break;
-    out += text.slice(copied, begin.start) + "[redacted-private-key]";
-    copied = end.end;
-    cursor = end.end;
-  }
-  return copied === 0 ? text : out + text.slice(copied);
-}
-
 /**
  * Secret-only scrubber for `bot:audit_event` payloads. Redacts bearer/basic/provider/alook
  * tokens, PEM private keys, URL userinfo credentials, and credential assignments while
@@ -69,7 +22,7 @@ export function scrubAuditSecrets(text: string): string {
     .replace(ALOOK_TOKEN_REDACTION_RE, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
-    .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9._-]{8,}\b/g, "[redacted-token]")
+    .replace(/\b(?:(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|glpat-|AIza)[A-Za-z0-9._-]{8,}|npm_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/g, "[redacted-token]")
     .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, "$1$2:[redacted]@")
     .replace(AUDIT_QUOTED_CRED_RE, '$1$2$1:$3[redacted]$3')
     .replace(AUDIT_CRED_ASSIGN_RE, "$1[redacted]");

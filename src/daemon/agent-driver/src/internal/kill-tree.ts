@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { win32 } from "node:path";
-import { quoteWindowsShimCommand, scrubAgentSpawnEnv, scrubbedProbeEnv } from "./probe.js";
+import { assertSafeWindowsShellArgs, quoteWindowsShimCommand, scrubAgentSpawnEnv, scrubbedProbeEnv } from "./probe.js";
 
 const POLL_MS = 100;
 const FORCE_EXIT_WAIT_MS = 2_000;
@@ -525,6 +525,7 @@ export function buildWindowsSupervisorBaseEnv(parentEnv: NodeJS.ProcessEnv = pro
 export function spawnAgentProcess(command: string, args: string[], opts: AgentSpawnOptions): ChildProcess {
   const childEnv = scrubAgentSpawnEnv(opts.env);
   if (!isPosix) {
+    if (opts.shell) assertSafeWindowsShellArgs(command, args);
     const encodedTargetEnv = Buffer.from(JSON.stringify(copyWindowsEnvironment(childEnv))).toString("base64");
     const environment = buildWindowsSupervisorBaseEnv(process.env);
     let chunks = 0;

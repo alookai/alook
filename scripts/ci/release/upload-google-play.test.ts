@@ -497,7 +497,7 @@ describe("actual Mobile Release job admission", () => {
   })
   const condition = (job: string) => {
     const expression = workflow.split(`  ${job}:\n`)[1].match(/^    if: (.+)$/m)![1]
-    return new Function("github", "inputs", `return ${expression}`) as (github: { event_name: string }, inputs: object) => boolean
+    return new Function("github", "inputs", `return ${expression}`) as (github: { event_name: string; ref?: string }, inputs: object) => boolean
   }
   it.each([
     ["push", {}, true, true],
@@ -507,8 +507,13 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { ios: false, publish_release: true }, false, false],
     ["workflow_dispatch", { ios: false, play_rejected_release: true }, false, false],
   ])("admits requested platforms for %s %j", (event_name, inputs, ios, android) => {
-    expect(condition("build-ios")({ event_name }, inputs)).toBe(ios)
-    expect(condition("build-android")({ event_name }, inputs)).toBe(android)
+    expect(condition("build-ios")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(ios)
+    expect(condition("build-android")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(android)
+  })
+
+  it("blocks non-main workflow_dispatch from build-ios and build-android signing jobs", () => {
+    expect(condition("build-ios")({ event_name: "workflow_dispatch", ref: "refs/heads/feature" }, { ios: true, upload: true })).toBe(false)
+    expect(condition("build-android")({ event_name: "workflow_dispatch", ref: "refs/heads/feature" }, { android: true, play_upload: true })).toBe(false)
   })
 
   it.each([
@@ -522,8 +527,8 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { play_upload: true, play_rejected_release: true }, false, true],
     ["workflow_dispatch", { play_upload: true, play_rejected_release: true, publish_release: true }, true, true],
   ])("separates Release and Play admission for %s %j", (event_name, inputs, publish, play) => {
-    expect(condition("build-android")({ event_name }, inputs)).toBe(true)
-    expect(condition("sync-release-manifest")({ event_name }, inputs)).toBe(publish)
+    expect(condition("build-android")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(true)
+    expect(condition("sync-release-manifest")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(publish)
     const admitted = (name: string) => {
       const step = workflow.split(`      - name: ${name}\n`)[1].split("      - name:")[0]
       const expression = step.match(/^        if: (.+)$/m)?.[1]

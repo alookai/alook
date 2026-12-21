@@ -82,6 +82,10 @@ const q = vi.hoisted(() => ({
   communityAttachment: {
     listByMessageIds: vi.fn(),
   },
+  communityWorkThread: {
+    getWorkThreadByChannelId: vi.fn(),
+    isActiveOwnerBot: vi.fn(),
+  },
 }))
 
 vi.mock("../../services/db", () => makeMockDbServices())
@@ -751,5 +755,60 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     await expect(expireUnauthorized.json()).resolves.toEqual({
       error: "Invalid or unauthorized access code",
     })
+  })
+
+  it("rejects reserved srv: nonces with 400 and work_thread targets with 403 without inserting rows", async () => {
+    const env = makeEnv()
+
+    for (const badNonce of ["srv:work-turn:wt_1", "  SRV:work-turn:wt_1"]) {
+      const res = await app.request(
+        "https://alook.ai/api/community/automation/messages",
+        {
+          method: "POST",
+          headers: AUTO_HEADERS,
+          body: JSON.stringify({
+            target: "/demo#0001/general",
+            as: "me",
+            content: "Hello",
+            nonce: badNonce,
+          }),
+        },
+        env,
+      )
+      expect(res.status).toBe(400)
+    }
+
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_abcd1",
+      ownerUserId: "u_owner",
+    })
+    q.communityChannel.getChannel.mockResolvedValueOnce({
+      id: "wt_abcd1",
+      type: "work_thread",
+      serverId: null,
+      parentChannelId: null,
+      creatorId: "u_owner",
+      archived: false,
+    })
+
+    const wtRes = await app.request(
+      "https://alook.ai/api/community/automation/messages",
+      {
+        method: "POST",
+        headers: AUTO_HEADERS,
+        body: JSON.stringify({
+          target: "/.work/wt_abcd1",
+          as: "me",
+          content: "Injected into work thread",
+          nonce: "auto_ok_1",
+        }),
+      },
+      env,
+    )
+    expect(wtRes.status).toBe(403)
+    await expect(wtRes.json()).resolves.toEqual({
+      error: "Work threads are not accessible via automation",
+    })
+    expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
   })
 })
