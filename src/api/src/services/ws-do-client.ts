@@ -7,6 +7,16 @@ export {
   type WsDoEnv as ApiWsDoEnv,
 } from "@alook/shared/ws-do-client"
 
+export function parseDevWsPort(rawUrl: string | undefined): number | undefined {
+  if (!rawUrl) return undefined
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.port ? Number(parsed.port) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function revokeUserSessionsInWsDo(
   env: WsDoEnv,
   userId: string,

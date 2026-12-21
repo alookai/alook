@@ -418,6 +418,25 @@ describe("portable pairing commands", () => {
     )
   })
 
+  it("uses server-supplied wsPort on localhost and includes --server-url/--ws-url for non-local self-hosted origins while keeping alook.ai prod identical", () => {
+    mocks.isLocalServiceEnvironment.mockReturnValue(true)
+    vi.stubGlobal("location", { origin: "http://localhost:15210" })
+    expect(buildPairCommand("test-key", undefined, "0.1.109", { wsPort: 15212, selfHosted: true })).toBe(
+      "npx --yes @alook/daemon@0.1.109 daemon start --machine-key test-key --server-url http://localhost:15210 --ws-url ws://localhost:15212/api/ws/community-daemon",
+    )
+
+    mocks.isLocalServiceEnvironment.mockReturnValue(false)
+    vi.stubGlobal("location", { origin: "https://alook.internal.example" })
+    expect(buildPairCommand("test-key", undefined, "0.1.109", { wsPort: 15212, selfHosted: true })).toBe(
+      "npx --yes @alook/daemon@0.1.109 daemon start --machine-key test-key --server-url https://alook.internal.example --ws-url wss://alook.internal.example/api/ws/community-daemon",
+    )
+
+    vi.stubGlobal("location", { origin: "https://alook.ai" })
+    expect(buildPairCommand("test-key", undefined, "0.1.109")).toBe(
+      "npx --yes @alook/daemon@0.1.109 daemon start --machine-key test-key",
+    )
+  })
+
   it("keeps the help popover free of outbound links and pins daemonVersion in PairMachineSheet", async () => {
     mocks.isTauri.mockReturnValue(false)
     mocks.isLocalServiceEnvironment.mockReturnValue(false)

@@ -385,8 +385,36 @@ describe("auth, native OAuth, and ws/token routes", () => {
     await expect(prodRes.json()).resolves.toEqual({
       isProd: true,
       appleEnabled: false,
+      githubEnabled: true,
+      googleEnabled: false,
       turnstileSiteKey: null,
       localPasswordRequired: false,
+      selfHosted: false,
+      billingEnabled: true,
+    })
+
+    const prodOauthRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      {
+        ...testEnv,
+        NODE_ENV: "production",
+        GITHUB_CLIENT_ID: "gh_id",
+        GITHUB_CLIENT_SECRET: "gh_secret",
+        GOOGLE_CLIENT_ID: "google_id",
+        GOOGLE_CLIENT_SECRET: "google_secret",
+      },
+    )
+    expect(prodOauthRes.status).toBe(200)
+    await expect(prodOauthRes.json()).resolves.toEqual({
+      isProd: true,
+      appleEnabled: false,
+      githubEnabled: true,
+      googleEnabled: true,
+      turnstileSiteKey: null,
+      localPasswordRequired: false,
+      selfHosted: false,
+      billingEnabled: true,
     })
 
     const devAppleRes = await app.request(
@@ -407,8 +435,12 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(JSON.parse(devAppleText)).toEqual({
       isProd: false,
       appleEnabled: true,
+      githubEnabled: true,
+      googleEnabled: false,
       turnstileSiteKey: null,
       localPasswordRequired: false,
+      selfHosted: false,
+      billingEnabled: true,
     })
     expect(devAppleText).not.toContain("private-key-never-exposed")
 
@@ -421,8 +453,12 @@ describe("auth, native OAuth, and ws/token routes", () => {
     await expect(devOtpRes.json()).resolves.toEqual({
       isProd: true,
       appleEnabled: false,
+      githubEnabled: true,
+      googleEnabled: false,
       turnstileSiteKey: null,
       localPasswordRequired: false,
+      selfHosted: false,
+      billingEnabled: true,
     })
 
     // Turnstile site key is exposed ONLY when BOTH site key and secret key are set, and secret is never exposed.
@@ -441,8 +477,12 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(JSON.parse(bothTurnstileText)).toEqual({
       isProd: true,
       appleEnabled: false,
+      githubEnabled: true,
+      googleEnabled: false,
       turnstileSiteKey: "1x00000000000000000000AA",
       localPasswordRequired: false,
+      selfHosted: false,
+      billingEnabled: true,
     })
     expect(bothTurnstileText).not.toContain("turnstile-secret-never-exposed")
 
@@ -459,8 +499,12 @@ describe("auth, native OAuth, and ws/token routes", () => {
       await expect(partialRes.json()).resolves.toEqual({
         isProd: true,
         appleEnabled: false,
+        githubEnabled: true,
+        googleEnabled: false,
         turnstileSiteKey: null,
         localPasswordRequired: false,
+        selfHosted: false,
+        billingEnabled: true,
       })
     }
 
@@ -947,9 +991,18 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(updateRes.status).toBe(404)
 
     for (const [envPatch, expected] of [
-      [{ NODE_ENV: "development", ALOOK_SELF_HOSTED: "1" }, { isProd: false, localPasswordRequired: true }],
-      [{ NODE_ENV: "production" }, { isProd: true, localPasswordRequired: false }],
-      [{ NODE_ENV: "development" }, { isProd: false, localPasswordRequired: false }],
+      [
+        { NODE_ENV: "development", ALOOK_SELF_HOSTED: "1", GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "" },
+        { isProd: false, localPasswordRequired: true, selfHosted: true, billingEnabled: false, githubEnabled: false, googleEnabled: false },
+      ],
+      [
+        { NODE_ENV: "production" },
+        { isProd: true, localPasswordRequired: false, selfHosted: false, billingEnabled: true, githubEnabled: true, googleEnabled: false },
+      ],
+      [
+        { NODE_ENV: "development" },
+        { isProd: false, localPasswordRequired: false, selfHosted: false, billingEnabled: true },
+      ],
     ] as const) {
       const cfg = await app.request("https://alook.ai/api/auth/config", {}, { ...testEnv, ...envPatch })
       await expect(cfg.json()).resolves.toMatchObject(expected)

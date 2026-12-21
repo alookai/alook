@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   spawn: vi.fn(() => ({ unref: vi.fn() })),
   startServices: vi.fn(),
   waitForServer: vi.fn(),
+  writeSavedPorts: vi.fn(),
 }));
 
 vi.mock("child_process", () => ({ execFileSync: vi.fn(), execSync: vi.fn(), spawn: mocks.spawn }));
@@ -33,6 +34,7 @@ vi.mock("../src/lib/install.js", () => ({
 vi.mock("../src/lib/secrets.js", () => ({
   ensurePrivateDir: mocks.ensurePrivateDir,
   ensureSecrets: mocks.ensureSecrets,
+  writeSavedPorts: mocks.writeSavedPorts,
 }));
 vi.mock("../src/lib/migrate.js", () => ({ runMigrations: mocks.runMigrations }));
 vi.mock("../src/lib/services.js", () => ({
@@ -112,5 +114,36 @@ describe("onboard command installation repair", () => {
       stdio: ["pipe", "ignore", "ignore"],
       env: expect.any(Object),
     });
+  });
+
+  it("skips browser prompt on headless Linux and swallows async spawn errors when opening", async () => {
+    mocks.isInstalled.mockReturnValue(true);
+    mocks.getMissingInstallFiles.mockReturnValue([]);
+
+    const origTty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.stubEnv("DISPLAY", "");
+    vi.stubEnv("WAYLAND_DISPLAY", "");
+    try {
+      await onboardCommand().parseAsync(["--skip-register"], { from: "user" });
+      expect(mocks.createInterface).not.toHaveBeenCalled();
+      expect(mocks.spawn).not.toHaveBeenCalled();
+
+      vi.stubEnv("DISPLAY", ":0");
+      const handlers: Record<string, (...args: unknown[]) => void> = {};
+      mocks.spawn.mockReturnValueOnce({
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => { handlers[event] = fn; }),
+        unref: vi.fn(),
+      });
+      await onboardCommand().parseAsync(["--skip-register"], { from: "user" });
+      expect(mocks.spawn).toHaveBeenCalledWith("xdg-open", expect.any(Array), expect.any(Object));
+      expect(typeof handlers.error).toBe("function");
+      expect(() => handlers.error?.(Object.assign(new Error("spawn xdg-open ENOENT"), { code: "ENOENT" }))).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+      if (origTty) Object.defineProperty(process.stdin, "isTTY", origTty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
   });
 });

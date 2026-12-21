@@ -14,7 +14,7 @@ This will:
 2. Install Alook to `~/.alook/self-hosted/`
 3. Generate secrets (`BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`)
 4. Run database migrations (SQLite via Cloudflare D1 local)
-5. Start all services (web, email worker, WebSocket, wake worker)
+5. Start all services (web, API, email worker, WebSocket, queue worker)
 6. Create your local account
 7. Pair this machine and start `@alook/daemon`
 8. Open the dashboard in your browser
@@ -43,9 +43,10 @@ npx @alook/app daemon start --id <machine-id> # Restart without exposing its cre
 
 ```
 --port-web <port>    Web server port (default: 15210)
+--port-api <port>    API worker port (default: 15214)
 --port-email <port>  Email worker port (default: 15211)
 --port-ws <port>     WebSocket worker port (default: 15212)
---port-wake <port>   Wake worker port (default: 15213)
+--port-wake <port>   Queue worker port (default: 15213)
 --skip-register      Skip account creation (onboard only)
 ```
 
@@ -53,14 +54,15 @@ npx @alook/app daemon start --id <machine-id> # Restart without exposing its cre
 
 ### Services
 
-Alook runs four local services, each in its own Wrangler dev process:
+Alook runs five local services, each in its own Wrangler dev process:
 
 | Service | Default Port | Description |
 | --- | --- | --- |
-| **Web** | 15210 | Main web app (Next.js on Wrangler) — dashboard, API, auth |
+| **Web** | 15210 | Main web app (Next.js static export + edge Worker) |
+| **API** | 15214 | Hono API worker — auth, community routes, D1/R2 access |
 | **Email Worker** | 15211 | Email processing worker |
 | **WebSocket (WS-DO)** | 15212 | Real-time communication via Durable Objects |
-| **Wake Worker** | 15213 | Dispatches unread-message wake events to local daemons |
+| **Queue Worker** | 15213 | Dispatches unread-message wake events and push tasks |
 
 All services share a single SQLite database (Cloudflare D1 local mode) with state persisted at `~/.alook/self-hosted/web/.wrangler/state/`.
 
@@ -68,14 +70,16 @@ All services share a single SQLite database (Cloudflare D1 local mode) with stat
 
 ```
 ~/.alook/self-hosted/
-├── web/                  # Web app (wrangler.toml, migrations, .dev.vars)
-│   ├── .wrangler/state/  # D1 database & KV persistence
-│   └── migrations/       # SQL migration files
+├── web/                  # Web app (wrangler.toml, out/, .dev.vars)
+│   └── .wrangler/state/  # D1 database & KV persistence
+├── api/                  # API worker (wrangler.toml, migrations/, .dev.vars)
 ├── email-worker/         # Email worker (wrangler.toml, .dev.vars)
 ├── ws-do/                # WebSocket Durable Object worker
 ├── queue-worker/         # Queue task consumer (agent wake + mobile push)
 ├── daemon/               # Private machine credentials, daemon state, and logs
-├── logs/                 # Service logs (web, email, WS, and wake workers)
+├── logs/                 # Service logs (web, api, email, ws-do, queue-worker)
+├── .wrangler-registry/   # Isolated local Wrangler service-binding registry
+├── .ports.json           # Persisted service ports
 └── .pids.json            # PID tracking for running services
 ```
 

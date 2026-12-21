@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { startServices, stopServices, isRunning } from "../lib/services.js";
 import { prepareSelfHosted } from "../lib/prepare-self-hosted.js";
+import { readSavedPorts } from "../lib/secrets.js";
 import { DEFAULT_PORTS } from "../lib/constants.js";
 
 export function updateCommand(): Command {
@@ -9,17 +10,18 @@ export function updateCommand(): Command {
     .action(async () => {
       console.log("Updating Alook...\n");
 
+      const ports = readSavedPorts() ?? DEFAULT_PORTS;
       const servicesWereRunning = isRunning();
       if (servicesWereRunning) {
         console.log("Stopping running services...");
         stopServices();
       }
 
-      prepareSelfHosted(DEFAULT_PORTS, true);
+      prepareSelfHosted(ports, true);
 
       if (servicesWereRunning) {
         console.log("Restarting services...");
-        await startServices(DEFAULT_PORTS);
+        await startServices(ports);
       }
 
       console.log("\n✓ Update complete.");

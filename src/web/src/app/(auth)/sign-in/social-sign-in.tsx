@@ -43,6 +43,9 @@ function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl:
 export function SocialSignIn({
   postLoginUrl,
   appleEnabled = false,
+  githubEnabled = true,
+  googleEnabled = true,
+  selfHosted = false,
   lastUsedMethod = null,
   nativeOauth,
   getEntrySource,
@@ -50,6 +53,9 @@ export function SocialSignIn({
 }: {
   postLoginUrl: string
   appleEnabled?: boolean
+  githubEnabled?: boolean
+  googleEnabled?: boolean
+  selfHosted?: boolean
   lastUsedMethod?: LoginMethod | null
   nativeOauth?: NativeOauthHandle
   getEntrySource?: () => AuthEntrySource
@@ -161,18 +167,26 @@ export function SocialSignIn({
     disabled: boolean
     icon: React.ReactNode
   }[] = [
-    {
-      id: "github",
-      label: "Continue with GitHub",
-      disabled: busy || unsupported,
-      icon: <SiGithub className="size-4" aria-hidden />,
-    },
-    {
-      id: "google",
-      label: "Continue with Google",
-      disabled: busy || unsupported,
-      icon: <SiGoogle className="size-4" aria-hidden />,
-    },
+    ...(!selfHosted || githubEnabled
+      ? [
+          {
+            id: "github" as const,
+            label: "Continue with GitHub",
+            disabled: busy || unsupported,
+            icon: <SiGithub className="size-4" aria-hidden />,
+          },
+        ]
+      : []),
+    ...(!selfHosted || googleEnabled
+      ? [
+          {
+            id: "google" as const,
+            label: "Continue with Google",
+            disabled: busy || unsupported,
+            icon: <SiGoogle className="size-4" aria-hidden />,
+          },
+        ]
+      : []),
     ...(appleEnabled
       ? [
           {
@@ -184,6 +198,8 @@ export function SocialSignIn({
         ]
       : []),
   ]
+
+  if (providers.length === 0) return null
 
   return (
     <>

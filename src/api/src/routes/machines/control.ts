@@ -21,6 +21,7 @@ import {
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
+import { buildMachinePairPayload } from "./core"
 
 type OwnedMachine = NonNullable<
   Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
@@ -70,7 +71,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
 
     try {
       const token = await queries.communityMachine.createReconnectPairingToken(db, human.userId, id)
-      return c.json({ tokenId: token.tokenId, expiresAt: token.expiresAt }, 200)
+      return c.json(buildMachinePairPayload(token, c.env), 200)
     } catch (err) {
       if (err instanceof queries.productPlan.MachineLimitReachedError) {
         recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: err.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })

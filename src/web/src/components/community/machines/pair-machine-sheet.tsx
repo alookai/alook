@@ -47,20 +47,32 @@ function resolveDaemonTag(daemonVersion?: string | null): string {
   return trimmed && SEMVER_VERSION_RE.test(trimmed) ? trimmed : "latest"
 }
 
-export function buildPairCommand(machineKey: string, machineId?: string, daemonVersion?: string | null): string {
+export type PairCommandEndpoints = {
+  wsPort?: number
+  selfHosted?: boolean
+}
+
+export function buildPairCommand(
+  machineKey: string,
+  machineId?: string,
+  daemonVersion?: string | null,
+  endpoints?: PairCommandEndpoints,
+): string {
   const isLocal = isLocalServiceEnvironment()
   const bin = `npx --yes @alook/daemon@${resolveDaemonTag(daemonVersion)} daemon`
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`
   const command = `${bin} ${action}`
-  if (!isLocal) return command
-  const { serverUrl, wsUrl } = pairEndpoints()
+  if (!isLocal && !endpoints?.selfHosted) return command
+  const { serverUrl, wsUrl } = pairEndpoints(isLocal, endpoints?.wsPort)
   return `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
 }
 
-function pairEndpoints(): { serverUrl: string; wsUrl: string } {
-  const wsUrl = websocketUrl("community-daemon", { local: true, port: WS_DO_PORT_DEFAULT })
+function pairEndpoints(isLocal: boolean, wsPort?: number): { serverUrl: string; wsUrl: string } {
+  const wsUrl = isLocal
+    ? websocketUrl("community-daemon", { local: true, port: wsPort || WS_DO_PORT_DEFAULT })
+    : websocketUrl("community-daemon", { local: false, origin: location.origin })
   return { serverUrl: location.origin, wsUrl }
 }
 
@@ -100,11 +112,15 @@ export function PairMachineSheet({
     mutationFn: async ({ token, assert }: { token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       assert()
       const endpoint = mode.kind === "reconnect" ? `/api/community/machines/${mode.machineId}/reconnect` : "/api/community/machines/pair"
-      const result = await origin.request<{ tokenId: string; expiresAt: string }>(token, endpoint, { method: "POST", signal: assert.signal, assertActive: assert })
+      const result = await origin.request<{ tokenId: string; expiresAt: string; wsPort?: number; selfHosted?: boolean }>(token, endpoint, { method: "POST", signal: assert.signal, assertActive: assert })
       assert()
       return result
     },
   })
+  const pairMeta: PairCommandEndpoints | undefined =
+    generation.data?.wsPort !== undefined || generation.data?.selfHosted !== undefined
+      ? { wsPort: generation.data.wsPort, selfHosted: generation.data.selfHosted }
+      : undefined
   const generating = generation.isPending && generation.variables?.assert.signal === source.signal
   const generationError = generation.variables?.assert.signal === source.signal && generation.isError && !(generation.error instanceof DOMException && generation.error.name === "AbortError") ? "Couldn't generate a key — try again." : null
   const mutateGeneration = generation.mutateAsync
@@ -153,7 +169,7 @@ export function PairMachineSheet({
     errorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
     toastErrorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
   })
-  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion) : ""
+  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion, pairMeta) : ""
   const copyCommand = async () => {
     if (!command) return
     const assert = source.capture()

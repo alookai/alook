@@ -2,6 +2,7 @@ import { DEV_WS_DO_URL } from "@alook/shared"
 import { Hono } from "hono"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { maybeBuildAnalyticsUidSetCookie } from "../services/session-auth"
+import { parseDevWsPort } from "../services/ws-do-client"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -39,14 +40,7 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
     return response
   }
 
-  const wsDoUrl = c.env.DEV_WS_DO_URL
-  let wsPort: number | undefined
-  try {
-    const parsedUrl = new URL(wsDoUrl || DEV_WS_DO_URL)
-    wsPort = parsedUrl.port ? Number(parsedUrl.port) : undefined
-  } catch {
-    // Ignore malformed DEV_WS_DO_URL
-  }
+  const wsPort = parseDevWsPort(c.env.DEV_WS_DO_URL || DEV_WS_DO_URL)
 
   const response = Response.json(
     {

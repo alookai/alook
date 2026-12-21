@@ -23,12 +23,22 @@ function logDir(): string {
   return dir;
 }
 
+function registryDir(): string {
+  const dir = join(SELF_HOSTED_DIR, ".wrangler-registry");
+  ensurePrivateDir(dir);
+  return dir;
+}
+
 function spawnService(name: string, cmd: string, args: string[], cwd: string, foreground: boolean): ChildProcess {
+  const childEnv = sanitizeChildEnv(process.env, {
+    NODE_ENV: "development",
+    WRANGLER_REGISTRY_PATH: registryDir(),
+  });
   if (foreground) {
     const child = spawn(cmd, args, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: sanitizeChildEnv(process.env, { NODE_ENV: "development" }),
+      env: childEnv,
     });
     child.stdout?.on("data", (data: Buffer) => {
       const lines = data.toString().trimEnd();
@@ -46,7 +56,7 @@ function spawnService(name: string, cmd: string, args: string[], cwd: string, fo
     cwd,
     detached: true,
     stdio: ["ignore", logFd, logFd],
-    env: sanitizeChildEnv(process.env, { NODE_ENV: "development" }),
+    env: childEnv,
   });
   child.unref();
   closeSync(logFd);
@@ -116,11 +126,13 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
   console.log(`Starting services${foreground ? " (foreground)" : ""}...`);
 
   ensurePrivateDir(SELF_HOSTED_DIR);
-  const persistStateDir = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
-  ensurePrivateDir(persistStateDir);
-  const persistTo = ["--persist-to", persistStateDir];
+  const sharedStateDir = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
+  const emailStateDir = join(SELF_HOSTED_DIR, "email-worker", ".wrangler", "state");
+  ensurePrivateDir(sharedStateDir);
+  ensurePrivateDir(emailStateDir);
   const processes = SELF_HOSTED_SERVICES.map((service) => {
     const extraApiFlags = service.key === "api" ? ["--infer-origin-from-routes=false"] : [];
+    const persistTo = ["--persist-to", service.key === "emailWorker" ? emailStateDir : sharedStateDir];
     if (isDevMode) {
       const args = service.key === "web"
         ? ["next", "dev", "--port", String(ports.web)]

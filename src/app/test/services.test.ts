@@ -211,6 +211,14 @@ describe("services", () => {
       for (const call of childMocks.wranglerProcess.mock.calls) {
         expect(call[0]).not.toContain("--inspector-port");
       }
+      expect(childMocks.wranglerProcess).toHaveBeenNthCalledWith(
+        3,
+        expect.arrayContaining(["--persist-to", join(testDir, "email-worker", ".wrangler", "state")]),
+      );
+      expect(childMocks.wranglerProcess).toHaveBeenNthCalledWith(
+        2,
+        expect.arrayContaining(["--persist-to", join(testDir, "web", ".wrangler", "state")]),
+      );
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
         5,
         "wrangler",
@@ -224,6 +232,7 @@ describe("services", () => {
       );
       for (const call of childMocks.spawn.mock.calls) {
         const env = (call[2] as { env?: NodeJS.ProcessEnv }).env;
+        expect(env?.WRANGLER_REGISTRY_PATH).toBe(join(testDir, ".wrangler-registry"));
         for (const key of secrets) expect(env).not.toHaveProperty(key);
       }
     });

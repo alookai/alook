@@ -27,3 +27,7 @@ export function servicePortsFromOptions(options: Record<string, string>): DevPor
     service.key, parseInt(options[service.argument], 10),
   ])) as Record<ServiceKey, number>;
 }
+
+export function portsEqual(a: DevPortProfile, b: DevPortProfile): boolean {
+  return SELF_HOSTED_SERVICES.every((service) => a[service.key] === b[service.key]);
+}

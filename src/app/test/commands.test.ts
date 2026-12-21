@@ -2,18 +2,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   checkPorts: vi.fn(),
+  ensureSecrets: vi.fn(),
   isInstalled: vi.fn(() => true),
   isRunning: vi.fn(() => false),
+  patchWranglerConfigs: vi.fn(),
+  prepareSelfHosted: vi.fn(),
+  readSavedPorts: vi.fn<() => { web: number; api: number; emailWorker: number; wsDo: number; queueWorker: number } | null>(() => null),
   runEmbeddedDaemon: vi.fn(),
   startSavedDaemons: vi.fn(() => ({ started: [], failed: [] })),
   startServices: vi.fn(),
   stopSavedDaemons: vi.fn(() => ({ stopped: [], failed: [] })),
   stopServices: vi.fn(),
   waitForServer: vi.fn(),
+  writeSavedPorts: vi.fn(),
 }));
 
 vi.mock("../src/lib/checks.js", () => ({ checkPorts: mocks.checkPorts }));
 vi.mock("../src/lib/install.js", () => ({ isInstalled: mocks.isInstalled }));
+vi.mock("../src/lib/secrets.js", () => ({
+  ensureSecrets: mocks.ensureSecrets,
+  readSavedPorts: mocks.readSavedPorts,
+  writeSavedPorts: mocks.writeSavedPorts,
+}));
+vi.mock("../src/lib/wrangler-config.js", () => ({ patchWranglerConfigs: mocks.patchWranglerConfigs }));
+vi.mock("../src/lib/prepare-self-hosted.js", () => ({ prepareSelfHosted: mocks.prepareSelfHosted }));
 vi.mock("../src/lib/services.js", () => ({
   isRunning: mocks.isRunning,
   startServices: mocks.startServices,
@@ -29,11 +41,13 @@ vi.mock("../src/lib/daemon.js", () => ({
 import { daemonCommand } from "../src/commands/daemon.js";
 import { startCommand } from "../src/commands/start.js";
 import { stopCommand } from "../src/commands/stop.js";
+import { updateCommand } from "../src/commands/update.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.isInstalled.mockReturnValue(true);
   mocks.isRunning.mockReturnValue(false);
+  mocks.readSavedPorts.mockReturnValue(null);
   mocks.runEmbeddedDaemon.mockReturnValue({ ok: true, stdout: "", stderr: "" });
   mocks.startSavedDaemons.mockReturnValue({ started: [], failed: [] });
   mocks.stopSavedDaemons.mockReturnValue({ stopped: [], failed: [] });
@@ -100,6 +114,42 @@ describe("start command", () => {
     expect(mocks.startServices).not.toHaveBeenCalled();
     expect(mocks.waitForServer).not.toHaveBeenCalled();
     expect(mocks.startSavedDaemons).toHaveBeenCalledOnce();
+  });
+
+  it("reuses saved custom ports when no CLI port flags are passed and re-patches when overridden", async () => {
+    const saved = { web: 16210, api: 16214, emailWorker: 16211, wsDo: 16212, queueWorker: 16213 };
+    mocks.readSavedPorts.mockReturnValue(saved);
+
+    await startCommand().parseAsync([], { from: "user" });
+    expect(mocks.startServices).toHaveBeenCalledWith(saved, { foreground: false });
+    expect(mocks.patchWranglerConfigs).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mocks.isInstalled.mockReturnValue(true);
+    mocks.isRunning.mockReturnValue(false);
+    mocks.readSavedPorts.mockReturnValue(saved);
+    mocks.startSavedDaemons.mockReturnValue({ started: [], failed: [] });
+
+    await startCommand().parseAsync(["--port-web", "17210"], { from: "user" });
+    const updated = { ...saved, web: 17210 };
+    expect(mocks.ensureSecrets).toHaveBeenCalledWith(17210);
+    expect(mocks.patchWranglerConfigs).toHaveBeenCalledWith(updated);
+    expect(mocks.writeSavedPorts).toHaveBeenCalledWith(updated);
+    expect(mocks.startServices).toHaveBeenCalledWith(updated, { foreground: false });
+  });
+});
+
+describe("update command", () => {
+  it("preserves saved custom ports across update and restart", async () => {
+    const saved = { web: 16210, api: 16214, emailWorker: 16211, wsDo: 16212, queueWorker: 16213 };
+    mocks.readSavedPorts.mockReturnValue(saved);
+    mocks.isRunning.mockReturnValue(true);
+
+    await updateCommand().parseAsync([], { from: "user" });
+
+    expect(mocks.stopServices).toHaveBeenCalledOnce();
+    expect(mocks.prepareSelfHosted).toHaveBeenCalledWith(saved, true);
+    expect(mocks.startServices).toHaveBeenCalledWith(saved);
   });
 });
 

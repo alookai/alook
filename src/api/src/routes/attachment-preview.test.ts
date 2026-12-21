@@ -353,4 +353,73 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     mocks.r2Get.mockResolvedValueOnce(null)
     expect((await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(502)
   })
+
+  it("mints and serves proxied loopback /_att/* HTML previews on the web port while prod ignores X-Forwarded-Host", async () => {
+    const selfHostedEnv = makeEnv({ ALOOK_HTML_PREVIEW_ORIGIN: "", ALOOK_SELF_HOSTED: "1" })
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    const tokenRes = await app.request(
+      "http://localhost:15214/api/community/channels/c1/attachments/att_1/preview-token",
+      {
+        method: "POST",
+        headers: {
+          ...CONTRACT_HEADER,
+          "X-Forwarded-Host": "localhost:15210",
+          "X-Forwarded-Proto": "http",
+        },
+      },
+      selfHostedEnv,
+    )
+    expect(tokenRes.status).toBe(200)
+    const minted = (await tokenRes.json()) as { previewUrl: string; origin: string }
+    expect(minted.origin).toBe("http://preview.alook.page.localhost:15210")
+    expect(minted.previewUrl.startsWith("http://preview.alook.page.localhost:15210/_att/")).toBe(true)
+
+    const previewPath = new URL(minted.previewUrl).pathname
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Self-hosted OK</body></html>"))
+    const proxiedRes = await fetchIsolated(
+      `http://localhost:15214${previewPath}`,
+      {
+        headers: {
+          "X-Forwarded-Host": "preview.alook.page.localhost:15210",
+          "X-Forwarded-Proto": "http",
+          ...IFRAME_CROSS_SITE,
+        },
+      },
+      selfHostedEnv,
+    )
+    expect(proxiedRes.status).toBe(200)
+    expect(proxiedRes.headers.get("content-security-policy")).toContain("frame-ancestors http://localhost:15210 http://127.0.0.1:15210")
+    expect(await proxiedRes.text()).toContain("Self-hosted OK")
+
+    // Prod alook.ai ignores spoofed X-Forwarded-Host on both minting and /_att/* routing
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    const prodTokenRes = await app.request(
+      PREVIEW_TOKEN_URL,
+      {
+        method: "POST",
+        headers: {
+          ...CONTRACT_HEADER,
+          "X-Forwarded-Host": "localhost:15210",
+          "X-Forwarded-Proto": "http",
+        },
+      },
+      makeEnv(),
+    )
+    expect(prodTokenRes.status).toBe(200)
+    const prodMinted = (await prodTokenRes.json()) as { origin: string }
+    expect(prodMinted.origin).toBe("https://preview.alook.page")
+
+    const prodSpoofed = await fetchIsolated(
+      `https://alook.ai${previewPath}`,
+      {
+        headers: {
+          "X-Forwarded-Host": "preview.alook.page.localhost:15210",
+          ...IFRAME_CROSS_SITE,
+        },
+      },
+      makeEnv(),
+    )
+    expect(prodSpoofed.status).toBe(404)
+  })
 })

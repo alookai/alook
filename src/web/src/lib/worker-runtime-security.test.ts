@@ -425,4 +425,128 @@ describe("thin edge Worker runtime", () => {
       fetchSpy.mockRestore()
     }
   })
+
+  it("proxies /_att/ and non-local /api/* + /api/ws/* in self-hosted mode, preserves TLS proxy headers, and hardens WS proxying", async () => {
+    const seen: Array<{
+      url: string
+      forwardedProto: string | null
+      forwardedHost: string | null
+      clientIpKey: string | null
+    }> = []
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input)
+      seen.push({
+        url: req.url,
+        forwardedProto: req.headers.get("X-Forwarded-Proto"),
+        forwardedHost: req.headers.get("X-Forwarded-Host"),
+        clientIpKey: req.headers.get("X-Alook-Client-Ip-Key"),
+      })
+      return new Response("ok", { status: 200 })
+    })
+    const assets = makeAssets({ "/404": "<main>404</main>" })
+    const selfHostedEnv: WebWorkerEnv = {
+      ASSETS: assets,
+      ALOOK_SELF_HOSTED: "1",
+      DEV_API_URL: "http://localhost:15214",
+      DEV_WS_DO_URL: "http://localhost:15212",
+    }
+    try {
+      const apiRes = await handler.fetch!(
+        new Request("http://192.168.1.50:15210/api/auth/config", {
+          headers: {
+            "x-forwarded-proto": "https, http",
+            "x-forwarded-host": "alook.example.com, proxy.internal",
+            "X-Alook-Client-Ip-Key": "spoofed-ip",
+          },
+        }),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(apiRes.status).toBe(200)
+
+      const attRes = await handler.fetch!(
+        new Request("http://preview.alook.page.localhost:15210/_att/tok123.sig"),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(attRes.status).toBe(200)
+
+      const wsTokenRes = await handler.fetch!(
+        new Request("http://192.168.1.50:15210/api/ws/token"),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(wsTokenRes.status).toBe(200)
+
+      const wsUpgradeRes = await handler.fetch!(
+        new Request("http://192.168.1.50:15210/api/ws/user?userId=u1", {
+          headers: { Upgrade: "websocket", "X-Alook-Client-Ip-Key": "spoofed-ws-ip" },
+        }),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(wsUpgradeRes.status).toBe(200)
+
+      // Non-GET WS upgrade and deprecated /api/ws/daemon must NOT route to DEV_WS_DO_URL
+      const postWsRes = await handler.fetch!(
+        new Request("http://192.168.1.50:15210/api/ws/user", {
+          method: "POST",
+          headers: { Upgrade: "websocket" },
+        }),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(postWsRes.status).toBe(200)
+
+      const legacyDaemonWsRes = await handler.fetch!(
+        new Request("http://192.168.1.50:15210/api/ws/daemon", {
+          headers: { Upgrade: "websocket" },
+        }),
+        selfHostedEnv,
+        {} as ExecutionContext,
+      )
+      expect(legacyDaemonWsRes.status).toBe(200)
+
+      expect(seen).toEqual([
+        {
+          url: "http://localhost:15214/api/auth/config",
+          forwardedProto: "https",
+          forwardedHost: "alook.example.com",
+          clientIpKey: null,
+        },
+        {
+          url: "http://localhost:15214/_att/tok123.sig",
+          forwardedProto: "http",
+          forwardedHost: "preview.alook.page.localhost:15210",
+          clientIpKey: null,
+        },
+        {
+          url: "http://localhost:15214/api/ws/token",
+          forwardedProto: "http",
+          forwardedHost: "192.168.1.50:15210",
+          clientIpKey: null,
+        },
+        {
+          url: "http://localhost:15212/api/ws/user?userId=u1",
+          forwardedProto: "http",
+          forwardedHost: "192.168.1.50:15210",
+          clientIpKey: null,
+        },
+        {
+          url: "http://localhost:15214/api/ws/user",
+          forwardedProto: "http",
+          forwardedHost: "192.168.1.50:15210",
+          clientIpKey: null,
+        },
+        {
+          url: "http://localhost:15214/api/ws/daemon",
+          forwardedProto: "http",
+          forwardedHost: "192.168.1.50:15210",
+          clientIpKey: null,
+        },
+      ])
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

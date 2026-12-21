@@ -1,5 +1,5 @@
 import { createInterface } from "readline";
-import { DEV_PASSWORD } from "@alook/shared";
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_PASSWORD } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { join } from "path";
 import { getOrCreateOwnerPasswordWithMeta } from "./secrets.js";
@@ -32,7 +32,7 @@ function extractSession(res: Response): { sessionCookie: string; userId: string 
 
 export async function collectEmail(): Promise<string> {
   const { userInfo } = await import("os");
-  const defaultEmail = `${userInfo().username || "user"}@local.alook`;
+  const defaultEmail = `${userInfo().username || "user"}@alook.local`;
   console.log("\n📝 Create your account:\n");
   const input = await prompt(`  Email (${defaultEmail}): `);
   return input.trim() || defaultEmail;
@@ -128,6 +128,7 @@ export async function createPairingToken(baseURL: string, cookie: string): Promi
       "Content-Type": "application/json",
       Origin: baseURL,
       Cookie: cookie,
+      [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
     },
   });
 

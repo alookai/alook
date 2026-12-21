@@ -10,6 +10,7 @@ interface Env {
   FCM_CLIENT_EMAIL: string
   FCM_PRIVATE_KEY: string
   WS_DO_WORKER: Fetcher
+  DEV_WS_DO_URL?: string
   NODE_ENV?: string
   ENVIRONMENT?: string
   ALOOK_INTERNAL_TOKEN?: string

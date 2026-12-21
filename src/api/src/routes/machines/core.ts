@@ -1,4 +1,4 @@
-import { projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import { isSelfHostedEnv, projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -6,6 +6,7 @@ import { recordAnalyticsEvent } from "../../services/analytics"
 import { fanOutRemoteLocalClonesTeardown } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
+import { parseDevWsPort } from "../../services/ws-do-client"
 import {
   broadcastToUserSafe,
   fanOutToServerMembers,
@@ -22,8 +23,21 @@ import {
   isOwnedBotAvatarObjectKey,
   scheduleCommunityMediaCleanup,
 } from "../../services/media-cleanup"
-import type { AppEnv } from "../../types"
+import type { ApiEnv, AppEnv } from "../../types"
 import { makeFanoutDeps, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+
+export function buildMachinePairPayload(
+  token: { tokenId: string; expiresAt: string },
+  env: Pick<ApiEnv, "ALOOK_SELF_HOSTED" | "DEV_WS_DO_URL">,
+) {
+  const wsPort = parseDevWsPort(env.DEV_WS_DO_URL)
+  return {
+    tokenId: token.tokenId,
+    expiresAt: token.expiresAt,
+    ...(wsPort ? { wsPort } : {}),
+    ...(isSelfHostedEnv(env) ? { selfHosted: true } : {}),
+  }
+}
 
 export const machineCoreRoutes = new Hono<AppEnv>()
   .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
@@ -52,11 +66,8 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const human = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
     try {
-      const { tokenId, expiresAt } = await queries.communityMachine.createPairingToken(
-        db,
-        human.userId,
-      )
-      return c.json({ tokenId, expiresAt }, 200)
+      const token = await queries.communityMachine.createPairingToken(db, human.userId)
+      return c.json(buildMachinePairPayload(token, c.env), 200)
     } catch (error) {
       if (error instanceof queries.productPlan.MachineLimitReachedError) {
         recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: error.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })

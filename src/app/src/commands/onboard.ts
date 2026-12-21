@@ -117,6 +117,12 @@ export function onboardCommand(): Command {
         console.log(`   Email copied to clipboard.\n`);
       }
 
+      const headlessLinux =
+        process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+      if (headlessLinux || !process.stdin.isTTY) {
+        return;
+      }
+
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       await new Promise<void>((resolve) => {
         rl.question("Press Enter to open the dashboard...", () => {
@@ -131,7 +137,13 @@ export function onboardCommand(): Command {
         const openArgs = process.platform === "win32"
           ? ["/c", "start", "", signInURL]
           : [signInURL];
-        spawnAsync(openCmd, openArgs, { stdio: "ignore", detached: true, env: sanitizeChildEnv(process.env) }).unref();
+        const child = spawnAsync(openCmd, openArgs, {
+          stdio: "ignore",
+          detached: true,
+          env: sanitizeChildEnv(process.env),
+        });
+        if (typeof child.on === "function") child.on("error", () => {});
+        child.unref();
       } catch {}
     });
 }

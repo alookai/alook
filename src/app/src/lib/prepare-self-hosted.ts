@@ -1,7 +1,7 @@
 import type { DevPortProfile } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { assertInstallationComplete, getMissingInstallFiles, installBundled, isInstalled } from "./install.js";
-import { ensurePrivateDir, ensureSecrets } from "./secrets.js";
+import { ensurePrivateDir, ensureSecrets, writeSavedPorts } from "./secrets.js";
 import { patchWranglerConfigs } from "./wrangler-config.js";
 import { runMigrations } from "./migrate.js";
 
@@ -19,6 +19,7 @@ export function prepareSelfHosted(ports: DevPortProfile, replaceInstallation = f
   assertInstallationComplete();
   ensureSecrets(ports.web);
   patchWranglerConfigs(ports);
+  writeSavedPorts(ports);
   if (replaceInstallation) console.log("Running migrations...");
   runMigrations();
 }

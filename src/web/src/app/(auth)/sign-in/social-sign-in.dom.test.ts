@@ -446,4 +446,31 @@ describe("social sign-in stack and native boundary", () => {
     expect(button("native-oauth-retry")).toBeEnabled()
     expect(button("native-oauth-cancel")).toBeEnabled()
   })
+
+  it("hides unconfigured GitHub/Google OAuth buttons ONLY in self-hosted mode while preserving Cloud defaults", () => {
+    const cloudView = render(
+      createElement(SocialSignIn, {
+        postLoginUrl: "/c/me",
+        selfHosted: false,
+        githubEnabled: false,
+        googleEnabled: false,
+        appleEnabled: false,
+      }),
+    )
+    expect(cloudView.getByTestId("native-oauth-github")).toBeInTheDocument()
+    expect(cloudView.getByTestId("native-oauth-google")).toBeInTheDocument()
+    cloudView.unmount()
+
+    const selfHostedView = render(
+      createElement(SocialSignIn, {
+        postLoginUrl: "/c/me",
+        selfHosted: true,
+        githubEnabled: false,
+        googleEnabled: false,
+        appleEnabled: false,
+      }),
+    )
+    expect(selfHostedView.queryByTestId("native-oauth-github")).not.toBeInTheDocument()
+    expect(selfHostedView.queryByTestId("native-oauth-google")).not.toBeInTheDocument()
+  })
 })

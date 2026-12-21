@@ -24,6 +24,7 @@ export const NonNegativeIntegerEntitlementSchema = z.number().int().nonnegative(
 export const BOTS_MAX_ENTITLEMENT_KEY = "bots.max";
 export const MACHINES_MAX_ENTITLEMENT_KEY = "machines.max";
 export const PAGES_MAX_ENTITLEMENT_KEY = "pages.max";
+export const SELF_HOSTED_PLAN_ID = "self_hosted";
 
 export const CommunityBotActivationRequestSchema = z.strictObject({
   active: z.boolean(),
@@ -37,6 +38,12 @@ export type ResolvedProductPlan = {
   id: string;
   displayName: string;
 };
+
+export function isSelfHostedPlan(
+  plan: Pick<ResolvedProductPlan, "id"> | null | undefined,
+): boolean {
+  return plan?.id === SELF_HOSTED_PLAN_ID;
+}
 
 export type BotCapacitySummary = {
   isFounder: boolean;

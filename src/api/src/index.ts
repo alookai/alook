@@ -12,7 +12,7 @@ import {
 import { maintainAccounts } from "./services/account-maintenance/maintain"
 import {
   handleHtmlPreviewHost,
-  isHtmlPreviewHostname,
+  resolveHtmlPreviewRequestUrl,
   stripTrailingDots,
 } from "./services/html-preview-token"
 import { checkRateLimit } from "./services/rate-limit"
@@ -200,8 +200,9 @@ const worker: ExportedHandler<ApiEnv> = {
     sanitized.headers.delete("X-Alook-Client-Ip-Key")
 
     const url = new URL(sanitized.url)
-    if (isHtmlPreviewHostname(url.hostname)) {
-      return await handleHtmlPreviewHost(sanitized, url, env)
+    const previewUrl = resolveHtmlPreviewRequestUrl(sanitized, url)
+    if (previewUrl) {
+      return await handleHtmlPreviewHost(sanitized, previewUrl, env)
     }
     if (isPublicShareHost(url.hostname)) {
       return await handlePublicShareHost(sanitized, url, env, ctx)

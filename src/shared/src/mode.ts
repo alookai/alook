@@ -107,6 +107,12 @@ export async function tauriInvoke<T>(
   return options ? core.invoke(command, args, options) : core.invoke(command, args);
 }
 
+export function isSelfHostedEnv(
+  env: { ALOOK_SELF_HOSTED?: string } | null | undefined,
+): boolean {
+  return env?.ALOOK_SELF_HOSTED === "1";
+}
+
 export function resolveMode(signals: ModeSignals): AlookMode {
   if (signals.tauri || isTauri()) {
     if (signals.tauriPlatform === "mobile" || isMobile()) return "mobile";

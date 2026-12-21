@@ -5,7 +5,7 @@ import {
   readBoundedTextRequest,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { resolveMode } from "@alook/shared/mode"
+import { isSelfHostedEnv, resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
 import apiPkg from "../../package.json"
@@ -551,11 +551,28 @@ export const authRoutes = new Hono<AppEnv>()
   .get("/config", (c) => {
     const mode = resolveMode({ nodeEnv: c.env.NODE_ENV ?? process.env.NODE_ENV })
     const isProd = mode === "production" || (mode === "dev" && c.env.DEV_AUTH_OTP === "1")
-    const localPasswordRequired = !isProd && c.env.ALOOK_SELF_HOSTED === "1"
+    const selfHosted = isSelfHostedEnv(c.env)
+    const billingEnabled = !selfHosted
+    const localPasswordRequired = !isProd && selfHosted
     const appleEnabled = resolveAppleAuthConfig(c.env).enabled
+    const githubEnabled = Boolean(
+      c.env.GITHUB_CLIENT_ID?.trim() && c.env.GITHUB_CLIENT_SECRET?.trim(),
+    )
+    const googleEnabled = Boolean(
+      c.env.GOOGLE_CLIENT_ID?.trim() && c.env.GOOGLE_CLIENT_SECRET?.trim(),
+    )
     const turnstileSiteKey = resolveTurnstileConfig(c.env)?.siteKey ?? null
     return Response.json(
-      { isProd, appleEnabled, turnstileSiteKey, localPasswordRequired },
+      {
+        isProd,
+        appleEnabled,
+        githubEnabled,
+        googleEnabled,
+        turnstileSiteKey,
+        localPasswordRequired,
+        selfHosted,
+        billingEnabled,
+      },
       {
         headers: {
           "Cache-Control": mode === "production" ? "public, max-age=300" : "no-store",
