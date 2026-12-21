@@ -69,14 +69,23 @@ function destinationMatches(observed: string | null, expected: string) {
   return removeHandoff(observed) === removeHandoff(expected)
 }
 
+let closingPopoverForNav = false
+
+export function isClosingPopoverForNavigation(): boolean {
+  return closingPopoverForNav
+}
+
 function blurActivePopoverControl() {
   if (typeof document === "undefined") return
   const active = document.activeElement
   if (!(active instanceof HTMLElement)) return
-  const popover = active.closest<HTMLElement>("[data-alook-userbar-popover]")
-  if (!popover) return
-  popover.dataset.alookClosingNav = "1"
-  active.blur()
+  if (!active.closest("[data-alook-userbar-popover]")) return
+  closingPopoverForNav = true
+  try {
+    active.blur()
+  } finally {
+    closingPopoverForNav = false
+  }
 }
 
 export function useInboxAutoCollapse({

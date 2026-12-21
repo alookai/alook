@@ -307,7 +307,7 @@ function UnreadDeckCard({
             tabIndex={isActive ? undefined : -1}
             className="relative size-8 shrink-0 rounded-full focus-visible:ring-inset"
             data-testid={tid.inboxMarkChannelRead(channelId)}
-            tooltip={`Mark ${name} read`}
+            tooltip={isPreviewOnly ? undefined : `Mark ${name} read`}
             disabled={!onMarkChannelRead || throughSeq <= 0 || pending}
             onClick={() => mark(throughSeq)}
           >
@@ -333,20 +333,12 @@ function UnreadDeckCard({
           </Button>
         </div>
       )}
-      <ScrollAreaRoot
-        data-slot="inbox-card-preview"
-        className="min-h-0 flex-1 overflow-hidden"
-      >
-        <ScrollAreaViewport
-          ref={viewportRef}
-          onScroll={handleScroll}
-          className={cn(
-            "h-full overflow-x-hidden overflow-y-auto",
-            styles.deckCardScroll,
-          )}
-        >
-          <ScrollAreaContent className="px-3.5 py-1.5">
-            {!isPreviewOnly && (
+      {isPreviewOnly ? (
+        <div data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden" />
+      ) : (
+        <ScrollAreaRoot data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden">
+          <ScrollAreaViewport ref={viewportRef} onScroll={handleScroll} className={cn("h-full overflow-x-hidden overflow-y-auto", styles.deckCardScroll)}>
+            <ScrollAreaContent className="px-3.5 py-1.5">
               <section aria-label={`Unread messages in ${name}`} className="min-w-0">
                 <InboxUnreadMessagesSlot
                   renderUnreadMessages={renderUnreadMessages}
@@ -361,11 +353,11 @@ function UnreadDeckCard({
                   onOpenReplyTarget={onOpenReplyTarget}
                 />
               </section>
-            )}
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
-      </ScrollAreaRoot>
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+        </ScrollAreaRoot>
+      )}
       {onReply && (
         <div
           data-slot="inbox-card-footer"

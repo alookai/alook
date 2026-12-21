@@ -169,7 +169,7 @@ function VirtualizedMessageRows({
       && !resolvedProps.alignTop
       && typeof window !== "undefined"
       && window.innerWidth >= 640,
-    deferWarmScrollAttach: !hasExplicitJumpTarget
+    deferWarmScrollAttach: (!hasInitialPositionTarget || (Boolean(resolvedProps.deferColdSwitchMount) && !hasExplicitJumpTarget))
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",
   })

@@ -168,7 +168,8 @@ export function useMessageListVirtualizer({
   const [deferOverscanOnAttach] = useState(() => shouldDeferWarmOverscan)
   const [warmStage, setWarmStage] = useState<0 | 1 | 2>(() => (scrollAttachDeferred ? 0 : 2))
   const deferredScrollAttachRef = useRef(scrollAttachDeferred)
-  const scrollElementReady = warmStage >= 1 || hasExplicitJumpTarget
+  const coldSwitchExpandedRef = useRef(false)
+  const scrollElementReady = warmStage >= 1 || (coldDesktopSwitchOnMount ? hasExplicitJumpTarget : hasInitialPositionTarget)
   const { stage: coldWarmOverscanStage } = useAnimationFrameStage(scopeKey, 2, !compactOverscan && !scrollAttachDeferred, !shouldDeferWarmOverscan)
   const warmSwitchOverscanReady = compactOverscan
     ? compactInitialRowLimit === null
@@ -550,7 +551,7 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
-  const frameRowLimit = hasExplicitJumpTarget
+  const frameRowLimit = (coldDesktopSwitchOnMount ? hasExplicitJumpTarget : hasInitialPositionTarget)
     ? null
     : (compactInitialRowLimit ?? ((hasWarmTailCache || coldDesktopSwitchOnMount) && !warmSwitchOverscanReady ? 5 : null))
   const rangeExtractor = useCallback(
@@ -668,7 +669,13 @@ export function useMessageListVirtualizer({
       const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
       const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
-      const canDeferInitialRowRead = (deferInitialRowRead || coldDesktopSwitchOnMount) && isFirstRowBatchForScope
+      const isColdExpansionBatch = coldDesktopSwitchOnMount
+        && warmSwitchOverscanReady
+        && !coldSwitchExpandedRef.current
+        && isSameItemsMount
+        && !isDetached
+      if (isColdExpansionBatch) coldSwitchExpandedRef.current = true
+      const canDeferInitialRowRead = (deferInitialRowRead || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdExpansionBatch)
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current || canDeferInitialRowRead)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
@@ -717,7 +724,7 @@ export function useMessageListVirtualizer({
       }
     }
     flushTotalSizeNotification(virtualizer)
-  }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer])
+  }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
