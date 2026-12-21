@@ -1,11 +1,11 @@
 export const metadata = {
   "slug": "claude-code-vs-codex",
-  "title": "Claude Code vs Codex: Features, Pricing, and Limits",
+  "title": "Claude Code vs Codex: Models, Pricing, Limits, and Setup",
   "date": "2026-11-10",
-  "dateModified": "2026-12-03",
+  "dateModified": "2026-12-21",
   "author": "Alook Team",
-  "excerpt": "Start with Codex on ChatGPT Plus at $20 a month, or Claude Code if you already pay for Claude Pro. Compare review, permissions, and usage limits.",
-  "readingTime": "13 min read",
+  "excerpt": "Compare Claude Code (Opus 5.5, Sonnet 5.5, Fable 5.2) and Codex (GPT-6.3 Astra, GPT-6.2 Sol) on review, auto mode, Persistent mode, pricing, and 5-hour limits.",
+  "readingTime": "12 min read",
   "image": "/blog/claude-code-vs-codex/hero.webp"
 };
 
@@ -16,18 +16,18 @@ export const jsonLd = [
     "mainEntity": [
       {
         "@type": "Question",
-        "name": "Do Claude Code and Codex Require an API Key?",
+        "name": "Do Claude Code and Codex require an API key?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Both tools work without an API key: Codex signs in with a ChatGPT account, and Claude Code signs in with a Claude account on an eligible plan. API-key access is also available if you want separate pay-as-you-go billing and limits."
+          "text": "No. Both tools work without an API key: Codex signs in with a ChatGPT account, and Claude Code signs in with a Claude account on an eligible paid plan. API-key billing is also available if you prefer separate pay-as-you-go limits."
         }
       },
       {
         "@type": "Question",
-        "name": "Do Separate Git Worktrees Share Uncommitted Changes?",
+        "name": "How do Claude Code and Codex usage limits and reset windows compare?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No, separate Git worktrees don't share uncommitted files automatically. Pass a commit to check out or a patch to apply so both bots inspect the exact same version."
+          "text": "Both ChatGPT Plus and Claude Pro enforce rolling five-hour limits on top of weekly caps, and both draw from the same pool as your other ChatGPT or Claude sessions. Claude Max keeps both windows at five times Pro usage, while Codex Pro and verified Claude Ultra accounts drop the five-hour cap and rely on larger weekly allowances."
         }
       },
       {
@@ -35,7 +35,7 @@ export const jsonLd = [
         "name": "Is Codex better than Claude Code?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Codex is our first pick for a new ChatGPT Plus plan, at $20 a month. The chart favors Claude Code with Opus 5.5 on task score, while both tested Codex configurations finished faster. Compare the tools on the same small task to see how much correction each needs in your project."
+          "text": "Codex is our first pick for a fresh $20-a-month subscription through ChatGPT Plus, especially if you want a desktop diff pane, GPT-6.3 Astra efficiency, or Persistent mode loops. Claude Code fits better if you already pay for Claude Pro or Max, want Manual mode to ask before editing files, or lean on Opus 5.5 and Fable 5.2 for deep multi-file reasoning."
         }
       },
       {
@@ -43,7 +43,7 @@ export const jsonLd = [
         "name": "How do Claude Code and Codex /usage commands differ?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Claude Code's /usage shows session cost and plan limits. Codex's /usage shows account token activity by day or week, or as a cumulative total. Remaining Codex limits are in /status or the usage dashboard. For a subscription choice, compare remaining allowance and reset times."
+          "text": "In Claude Code, /usage shows session cost and plan limits. In the Codex CLI, /usage shows account token activity by day, week, or cumulative total, while /status and the Codex usage dashboard show remaining limits and reset times."
         }
       },
       {
@@ -51,7 +51,7 @@ export const jsonLd = [
         "name": "Is Codex Pro or Claude Max the better plan?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "At $100 a month, Claude Max fits a workflow already centered on Claude and offers five times Pro usage. Codex Pro starts at the same price and has no five-hour cap, which matters if a short reset window regularly interrupts your work."
+          "text": "At $100 a month, Claude Max gives you five times Pro usage across five-hour and weekly windows, Fable 5.2 access up to half your weekly allowance, and $100 a month in separate Claude Platform API credits. Codex Pro starts at the same $100 price and removes the five-hour cap entirely, which matters more when short reset windows keep breaking your flow."
         }
       },
       {
@@ -59,7 +59,7 @@ export const jsonLd = [
         "name": "Does Codex have an equivalent of Claude Code's auto mode?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The names describe different controls. Codex's Auto preset sets the workspace and approval boundaries. Claude Code's auto mode uses an AI reviewer instead. See the permission comparison before carrying settings between them."
+          "text": "The names describe different controls. Codex's Auto preset sets the local workspace sandbox and approval boundary, letting edits inside the repo run without prompting. Claude Code's auto mode routes tool calls through a background AI reviewer instead, blocking risky or destructive actions while letting routine edits proceed."
         }
       }
     ]
@@ -68,52 +68,65 @@ export const jsonLd = [
 
 The agent says the fix is ready, and the tests are green. You read the modified files twice and still hesitate to hit accept.
 
-You have to make sense of the diff, ask for adjustments, and wait on the next round. When a small bug fix takes three tries, how Claude Code or Codex handles that back-and-forth matters just as much as its first draft.
+You have to make sense of the diff, ask for adjustments, and wait on the next round. When a small bug fix takes three tries, how Claude Code or Codex handles review, permissions, and usage limits matters just as much as its first draft.
 
-For a first coding subscription at $20 a month, we'd start with Codex through ChatGPT Plus. Already paying for Claude Pro, or want Claude to ask before it edits files? Start with Claude Code.
+For a first coding subscription at $20 a month, we start with Codex through ChatGPT Plus. Already paying for Claude Pro, or want an agent that asks before every file edit? Start with Claude Code.
 
-![Claude Code and Codex logos on a diagonal lime and blue comparison cover with 2026.](/blog/claude-code-vs-codex/hero.webp)
+![Claude Code and Codex logos on a diagonal lime and blue comparison cover.](/blog/claude-code-vs-codex/hero.webp)
+
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-28 [&_td]:min-w-28" role="region" aria-label="Claude Code vs Codex quick comparison">
+
+| What matters | Claude Code | Codex |
+|---|---|---|
+| Core models | Opus 5.5, Sonnet 5.5, Fable 5.2 | GPT-6.3 Astra, GPT-6.2 Sol, GPT-6 Luna |
+| Entry price | $20/month Pro ($17/month billed annually); no free tier | $0 Free or $8 Go (desktop Luna only); $20/month Plus for full access |
+| Heavy plans & 5-hour cap | Max $100 (5-hour + weekly); Ultra $200 drops 5-hour cap for verified accounts | Pro $100 / $200 / $500 drops the 5-hour cap |
+| Default approval model | Auto mode uses a background AI reviewer (Manual asks before edits) | Auto / Ask for approval allows workspace edits, asks at boundary |
+| Long-running loop | Background tasks and experimental agent teams | Persistent mode (`/goal` or `/persistent`) on GPT-6.3 Astra |
+| Best fit | Existing Claude users, strict per-edit approvals, heavy Opus/Fable reasoning | First $20 plan, desktop diff pane, faster terminal loops and `/goal` runs |
+
+</div>
 
 ## Claude Code vs Codex: Desktop, CLI, IDE, and Cloud
 
-If you're new to terminal tools, start with the Code tab in Claude Desktop or Codex inside the ChatGPT desktop app. If you already live in a terminal or code editor, use the CLI or IDE extension instead.
+New to terminal tools? Start with the Code tab in Claude Desktop or Codex inside the ChatGPT desktop app. Already live in a terminal or code editor? Use the CLI or IDE extension instead.
 
-Both desktop apps keep the chat and file changes side by side. The CLIs run in your terminal, and the extensions sit inside your editor. Either way, you'll spend most of your review reading a **diff**: the added and removed lines in a proposed patch.
+Both desktop apps keep chat and file changes side by side. The CLIs run directly in your project directory, and the extensions sit inside your editor. Either way, you spend most of your review time reading a **diff**: the added and removed lines in a proposed patch.
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex comparison" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex surface comparison">
 
 | Where you work | Claude Code | Codex |
 |---|---|---|
-| Desktop | The Code tab in Claude Desktop, with Changes for file review. Claude Code access requires an eligible paid plan. | Codex inside the ChatGPT desktop app, with a diff pane and Git controls. The limited free offer is desktop-only. |
-| Terminal | The `claude` CLI works in your project directory. | The `codex` CLI works in your project directory. |
-| Code editor | Claude Code has a VS Code extension and a JetBrains integration. | Codex has a VS Code extension, also used in compatible editors such as Cursor. |
-| Cloud | Claude Code cloud sessions run on Anthropic infrastructure and can be monitored at claude.ai/code. | Codex Cloud runs the task in a selected remote environment. |
+| Desktop | The Code tab in Claude Desktop, with Changes for file review. Requires an eligible paid plan. | Codex inside the ChatGPT desktop app, with a diff pane, Git controls, and a Persistent mode toggle. Free and Go tiers are desktop-only. |
+| Terminal | The `claude` CLI works in your project directory. | The `codex` CLI works in your project directory, including `/goal` for long autonomous loops. |
+| Code editor | VS Code extension and JetBrains integration. | VS Code extension, also usable in compatible editors such as Cursor (now Grok Build). |
+| Cloud | Cloud sessions run on Anthropic infrastructure and can be monitored at claude.ai/code. | Codex Cloud runs tasks in a selected remote environment, plus automatic PR review and Slack integration on Plus and up. |
 
 </div>
 
 Cloud sessions run against their own remote checkout and dependencies, so uncommitted edits on your laptop won't show up there automatically.
 
-You can use both desktop apps alongside a terminal such as Ghostty for commands. If you'd rather combine manual edits, Tab suggestions, and an agent inside a single code editor, see our [Cursor vs Claude Code comparison](https://alook.ai/blog/cursor-vs-claude-code). Models from other providers are covered in our [OpenCode vs Claude Code comparison](/blog/opencode-vs-claude-code), and if you are evaluating Google's terminal agent alongside Anthropic's, see [Claude Code vs Antigravity CLI](/blog/claude-code-vs-antigravity-cli).
+You can pair either desktop app with a terminal like Ghostty for local commands. Want manual edits, Tab autocomplete, and an agent inside one editor? Read our [Cursor vs Claude Code comparison](/blog/cursor-vs-claude-code). For multi-provider model switching in the terminal, compare options in [OpenCode vs Claude Code](/blog/opencode-vs-claude-code), or check [Claude Code vs Antigravity CLI](/blog/claude-code-vs-antigravity-cli) if Google's terminal agent is on your shortlist.
 
 ## Permissions and Sandboxing in Claude Code and Codex
 
 Will either agent edit files without asking? In Claude Code, Manual mode prompts you before file edits and most commands unless a saved rule already allows them. In Codex, "Ask for approval" still lets the agent edit files and run commands inside your workspace, prompting only when it tries to cross that boundary.
 
-Starting in [Claude Code v2.1.283](https://code.claude.com/docs/en/permission-modes), interactive terminal and VS Code sessions start in auto mode, where another AI model reviews actions in the background. Its default checks target destructive commands like force pushes and `git reset --hard` that could wipe out work.
+Since [Claude Code v2.1.283](https://code.claude.com/docs/en/permission-modes), interactive terminal and VS Code sessions open in auto mode, where a background AI classifier reviews each tool call. Routine reads, edits, and vetted commands proceed automatically. Destructive actions like force pushes or `git reset --hard` get blocked. You can inspect or tune those rules through `/permissions` or `/auto-mode-setup`.
 
-Codex's local workspace-write sandbox allows edits and commands inside the project, keeps command network access off by default, and mounts `.git` as read-only. That protects your Git metadata, though source files in the working tree can still be modified or deleted. Hosted search and connected tools use separate network controls.
+Codex's local workspace-write sandbox allows edits and commands inside the project, keeps command network access off by default, and mounts `.git` as read-only. That protects Git metadata, though source files in the working tree can still be modified or deleted. Hosted search and connected tools use separate network controls.
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex comparison" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex permissions comparison">
 
 | What you want to control | Claude Code | Codex |
 |---|---|---|
-| Who approves actions | Manual asks before file edits and most commands, except actions already allowed by a saved rule. Auto uses an AI reviewer. | Ask for approval still permits edits and commands inside the workspace; it asks before crossing that boundary. |
-| Discuss a change before source edits | Plan mode proposes changes before source editing. | Read-only mode lets you discuss and inspect the project before granting write access. |
-| Where the setting is | The permission mode selector; `/permissions` in the CLI lists rules. | The control below the prompt, or `/permissions` in the CLI. |
+| Who approves actions | Manual asks before file edits and most commands unless allowed by a saved rule. Auto uses a background AI reviewer. | Ask for approval permits edits and commands inside the workspace and prompts when crossing that boundary. |
+| Discuss a change before edits | Plan mode proposes changes before touching source files. | Read-only mode lets you inspect and discuss the repo before granting write access. |
+| Where the setting lives | The permission mode selector, `/permissions`, or `/auto-mode-setup` in the CLI. | The approval control below the prompt, or `/permissions` in the CLI. |
 
 </div>
 
-Saved settings or organization policies can override these starting modes. [Codex's launch rules](https://learn.chatgpt.com/docs/agent-approvals-security) call its workspace-write preset Auto and recommend it for Git folders, with read-only for non-Git folders. The desktop app labels that same workspace boundary Ask for approval. The names are easy to mix up. Codex's Auto preset sets file access and approval boundaries. Claude's auto mode brings in an AI reviewer.
+[Codex's launch rules](https://learn.chatgpt.com/docs/agent-approvals-security) call its workspace-write preset Auto and recommend it for Git folders, with read-only for non-Git folders. The desktop app labels that same workspace boundary Ask for approval. Don't mix up the labels: Codex's Auto preset sets sandbox and file boundaries, whereas Claude's auto mode brings in an AI reviewer.
 
 A sandbox limits which files and network resources a command can touch. Approval decides whether the command runs at all. To configure Codex `sandbox_mode`, `approval_policy`, and custom providers in `config.toml` without syntax mistakes, use our browser-local [Codex config.toml generator and validator](/tools/codex-config-generator).
 
@@ -121,117 +134,124 @@ A sandbox limits which files and network resources a command can touch. Approval
 
 *A person approves npm test, which runs inside a configured command sandbox. Cloud tasks run remotely.*
 
-When a test command fails, check the error for a missing dependency or blocked network call before opening up broader permissions. Also, running commands on your machine doesn't make the model local. Both apps still send code context to hosted models.
+When a test command fails, check for a missing dependency or blocked network call before widening permissions. Both apps still send selected file context to hosted models, even when commands run on your machine.
 
-## Compare Claude Code and Codex on the Same Coding Task
+<span id="claude-code-vs-codex-performance-scores-speed-and-review-time" className="block scroll-mt-24" />
 
-A small validation fix tells you more about an agent than a whole-app build does. You can verify the behavior right away, and the diff stays small enough to discuss line by line. Whichever tool you already have installed is enough to start.
+## Claude Code vs Codex Performance: Models, Speed, and Review Time
 
-Start with a contact form that accepts a name made entirely of spaces. Your fix should reject blank spaces while keeping valid names working. No form in your project? Filtering completed to-do items out of an active list gives you an equally clear change to verify.
+Leaderboard scores only get you part of the way there. Day to day, what counts is total time from asking for a change to accepting a clean diff. When you're chaining small fixes, shorter waits keep momentum up. On an architectural refactor, a slower run pays for itself if it saves two rounds of cleanup.
 
-Before starting, make sure you can tell the agent's edits apart from your own. Run `git status` and `git diff`, commit your own intended changes, and leave anyone else's unfinished files out of that commit so earlier edits don't get mixed into the agent's patch.
+<span id="artificial-analysis-opus-fable-astra-and-sol-compared" className="block scroll-mt-24" />
 
-For the form fix, a short prompt is plenty:
+### Current Models: Opus 5.5, Sonnet 5.5, Fable 5.2 vs GPT-6.3 Astra and GPT-6.2 Sol
 
-> Find the name validation for this form. Reject names that contain only spaces, keep valid names working, and add or update the relevant test. Use the project's existing tools. Explain the files you expect to change before editing. Show the diff and the test command and result when finished. Do not commit or publish.
+Both ecosystems stepped up a generation late in 2026. In Claude Code, you pick among **Opus 5.5** (Anthropic's daily flagship for agentic coding), **Sonnet 5.5** (the lighter, high-speed coding model), and **Fable 5.2** (Anthropic's top-tier long-horizon reasoning model). In Codex, paid plans unlock **GPT-6.3 Astra** (OpenAI's flagship coding and reasoning model), **GPT-6.2 Sol** (the fast daily driver), and **GPT-6 Luna** (lightweight high-volume tasks). Switch models from the session picker or with `/model` in either CLI.
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex comparison" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex current models and API rates">
 
-| Part of the task | Claude Code | Codex |
-|---|---|---|
-| Start | A local Code session in Claude Desktop, or `claude` in the project's terminal. | Codex in the ChatGPT desktop app, or `codex` in the project's terminal. |
-| Review | Changes shows the diff; comments on specific lines give Claude a correction to address. | The diff pane shows changes; line comments plus a follow-up chat message give Codex a correction to address. |
+| Tool & model | Best role | Standard API rate (input / output per MTok) | Notable runtime trait |
+|---|---|---|---|
+| Claude Code: Fable 5.2 | Hard multi-file reasoning and long-running agents | $8 / $40 | Highest reasoning depth; heavier token output; draws extra usage credits on Pro or up to 50% of weekly limits on Max/Ultra |
+| Claude Code: Opus 5.5 | Daily flagship for agentic coding | $4 / $20 | Strong code quality and instruction following at half Fable's API price; Fast mode offers up to 2.5x speed at 2x price |
+| Claude Code: Sonnet 5.5 | Fast everyday edits and iterations | $2 / $10 | Quicker turnaround and lower burn on routine changes |
+| Codex: GPT-6.3 Astra | Flagship coding, terminal execution, and `/goal` loops | $8 / $40 ($16 / $60 above 272k input) | Roughly 3x the Plus 5-hour message allowance of older GPT-6.2 Astra; lower output-token verbosity per task |
+| Codex: GPT-6.2 Sol | Cost-effective daily driver | $2 / $10 | High-speed coding loop with 17 to 180 estimated local messages per 5 hours on Plus |
+| Codex: GPT-6 Luna | Lightweight quick edits | $0.10 / $0.50 | Only model on Free/Go desktop; 350 to 3,000 estimated local messages per 5 hours on Plus |
 
 </div>
 
-The real evaluation starts once the patch comes back. Does its validation reject whitespace-only names cleanly, or does it accidentally block valid names too? Ask the agent to walk through that condition so you have something concrete to push on. If you'd rather make the edit yourself, ask for a proposed approach and explanation before any files change.
+Across independent evaluations like the [Artificial Analysis Coding Agent Index](https://artificialanalysis.ai/evaluations) (combining FrontierCode-AA 2.0, Terminal-Bench 4.1, and SWE-Atlas-QnA-AA), the top tier comes down to reasoning depth versus execution efficiency. Claude Code with **Fable 5.2** leads on deep multi-file reasoning and strict constraint adherence. Codex with **GPT-6.3 Astra** trades blows right behind it on composite score, with faster wall-clock runs and fewer output tokens per task. **Opus 5.5** sits a notch below both on composite coding benchmarks, yet its $4 / $20 standard API rate undercuts both $8 / $40 flagships by half.
 
-Passing tests only help if they actually check the behavior you wanted. Ask for the test before the fix so you can watch it fail on the old code and pass after the change. Then open the page and submit a spaces-only name followed by a real name. Manual checks regularly catch UI quirks an automated test missed.
-
-Even if you don't read code, you can run both test submissions in the desktop workflow (or check off a to-do item and confirm it leaves the active list).
-
-After one round, you have concrete signals to compare: how much explaining and correcting the patch took, how long each revision ran, and how much plan allowance it used. Commit only the intended files you've reviewed. A fast first draft isn't worth much if you spend the rest of the session restoring a basic requirement.
-
-**Optional: compare both tools.** Spin up separate clones or Git worktrees at the same starting commit and hand Claude Code and Codex the exact same prompt so their edits can't collide. Running identical tasks makes wait times and correction rounds easy to compare, though you don't need to buy both tools just to run this exercise.
-
-## Claude Code vs Codex Performance: Scores, Speed, and Review Time
-
-Across the four setups tested below by Artificial Analysis, Claude Code with Opus 5.5 posts the highest task score, while both Codex configurations finish faster.
-
-Day to day, what counts is total time from asking for a change to accepting the diff. When we're stringing together small edits, shorter waits keep us moving. On trickier changes, a slower run pays off if it saves rounds of cleanup.
-
-### Artificial Analysis: Opus, Fable, Astra, and Sol Compared
-
-In Codex, you pick OpenAI models such as Astra and Sol. In Claude Code, you pick Anthropic models such as Opus and Fable. Switch models from your session picker or run `/model` in either CLI. Included models draw from your plan's allowance. On Claude Pro, Fable uses usage credits. On Max and Ultra, it pulls from the weekly allowance.
-
-[![Artificial Analysis compares four coding-agent configurations. Opus has the highest score; the tested Codex configurations have shorter average runtimes and lower API costs.](/blog/claude-code-vs-codex/benchmark.webp)](/blog/claude-code-vs-codex/benchmark.webp)
-
-*Artificial Analysis comparison, checked November 3, 2026. Max reasoning effort for all four configurations.*
-
-Inside Claude Code, Fable's quicker turnaround is useful for short edits. On API billing, Sol's lower cost per task puts it on our shortlist for repeated jobs. We'd still check how much cleanup either model leaves behind on our own codebase.
+For long, unattended work, Codex also added **Persistent mode** on GPT-6.3 Astra. Turn it on under Settings > General and click the infinity icon in the desktop app, or run `/goal` (or `/persistent`) in the Codex CLI and IDE extensions. Codex enters an inspect-change-test loop and drops into a zero-token "Resting" state between checks, continuing until your stopping condition passes or limits hit. Clear stop conditions ("Do not edit config files; stop once tests pass") matter here, because long loops burn through allowances fast.
 
 ### Missing Requirements Leave the Agent to Decide
 
-In a published 48-run comparison, one book-site ticket asked for a year of asset caching without spelling out exact HTTP response headers. Five of the six runs picked headers that didn't match the researcher's expectations. When you see a miss like that, check what the prompt left unspoken before blaming the agent.
+In a published 48-run comparison, one book-site ticket asked for a year of asset caching without spelling out exact HTTP response headers. Five of the six runs picked headers that didn't match the researcher's expectations. When an agent misses like that, check what your prompt left unspoken before switching tools.
 
-On the seven clearer tickets, the researcher had a preparation agent write explicit specs from reference changes he had already finished. The specs covered every behavior his grading tests checked, without exposing the tests themselves. Given clear requirements, all 42 runs passed (three runs per tool on each ticket).
+On the seven clearer tickets in that same test, a preparation agent wrote explicit specs from finished reference changes covering every behavior the grading tests checked, without exposing the tests themselves. Given clear requirements, all 42 runs passed (three runs per tool on each ticket).
 
-Tests can repeat the implementation's mistake. A test that expects the wrong column label will pass when the code returns it. You still need to compare the patch with the original request.
+Tests can still repeat an implementation's mistake. A test expecting the wrong column label will pass when the code returns it, so always compare the final diff against the original requirement.
 
 ## Claude Code vs Codex Pricing and Usage Limits
 
-Claude Code comes with paid Claude Pro, Max, and Ultra plans. Codex offers a limited free desktop tier and broader access on paid ChatGPT plans. Individual monthly web prices below are in US dollars before tax, checked December 3, 2026.
+Claude Code comes with paid Claude Pro, Max, and Ultra plans. Codex includes a limited free desktop tier and broader multi-surface access on paid ChatGPT plans. Individual monthly web pricing in US dollars breaks down as follows.
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24 [&_th:first-child]:min-w-32 [&_td:first-child]:min-w-32 [&_td:first-child]:whitespace-nowrap" role="region" aria-label="Claude Code and Codex pricing" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24 [&_th:first-child]:min-w-32 [&_td:first-child]:min-w-32 [&_td:first-child]:whitespace-nowrap" role="region" aria-label="Claude Code and Codex pricing">
 
-| Provider | Plan | Monthly price | Coding access |
+| Provider | Plan | Monthly price | Coding access and key perks |
 |---|---|---:|---|
-| OpenAI | Free | $0 | GPT-6 Luna at Standard speed in the desktop app |
-| OpenAI | Go | $8 | GPT-6 Luna at Standard speed in the desktop app |
-| OpenAI | Plus | $20 | Broader Codex access, including CLI and IDE extension |
-| OpenAI | Pro | $100 / $200 / $500 | Different allowances; Ultrafast speed option on $500 |
+| OpenAI | Free | $0 | GPT-6 Luna at Standard speed in the desktop app only |
+| OpenAI | Go | $8 | GPT-6 Luna at Standard speed in the desktop app only |
+| OpenAI | Plus | $20 | Full Codex (desktop, web, CLI, IDE, iOS, cloud review) with GPT-6.3 Astra, GPT-6.2 Sol, and GPT-6 Luna |
+| OpenAI | Pro | $100 / $200 / $500 | Higher weekly allowances, no 5-hour cap; Ultrafast speed on $200+ tiers |
 | Anthropic | Free | $0 | Claude Code excluded |
-| Anthropic | Pro | $20 | Claude Code included |
-| Anthropic | Max | $100 | Five times Pro usage |
-| Anthropic | Ultra | $200 | Ten times Pro weekly usage; no five-hour limit for verified accounts |
+| Anthropic | Pro | $20 ($17 billed annually) | Claude Code included with Opus 5.5 and Sonnet 5.5; Fable 5.2 uses separate usage credits |
+| Anthropic | Max | $100 | 5x Pro usage (5-hour and weekly), Fable 5.2 up to 50% of weekly limits, plus $100/month in Claude Platform API credits |
+| Anthropic | Ultra | $200 | 10x Pro weekly usage, no 5-hour limit for verified accounts, Fable 5.2 up to 50% of weekly limits, plus $200/month in Claude Platform API credits |
 
 </div>
 
-According to the [OpenAI pricing page](https://learn.chatgpt.com/docs/pricing), Free and Go restrict Luna to the desktop app, so sign in and confirm Luna is available on your account before planning around free access. On [Claude's pricing page](https://claude.com/pricing), Pro, Max, and Ultra all include Claude Code, sharing one allowance across Claude chat and coding sessions. Codex works the same way: usage limits are shared with ChatGPT Work tasks such as research, documents, and spreadsheets. To model combined Claude Pro or Max, ChatGPT Plus or Pro, API token, and multi-developer team spend offline, use our free [AI agent cost calculator](/tools/ai-agent-cost-calculator).
+According to the [OpenAI Codex pricing docs](https://learn.chatgpt.com/docs/pricing), Free and Go restrict Codex to GPT-6 Luna inside the desktop app, without CLI or IDE access. On ChatGPT Plus, OpenAI estimates 18 to 150 local messages per five hours with GPT-6.3 Astra (roughly triple older GPT-6.2 Astra's 6 to 50), 17 to 180 with GPT-6.2 Sol, and 350 to 3,000 with GPT-6 Luna. Local messages, cloud chats, and ChatGPT Work tasks draw from the same plan allowance.
+
+On [Claude's pricing page](https://claude.com/pricing), Pro ($20/month, or $17/month billed annually), Max, and Ultra share one allowance across Claude chat, Claude Desktop, Claude Code, and Claude Duet. One detail catches people off guard on Max and Ultra: the bundled $100 or $200 monthly API credits apply to a linked Claude Platform Console organization (API, Agent SDK, Managed Agents) instead of extending interactive Claude Code subscription limits. To model combined Claude, Codex, API token, and multi-developer team spend offline, use our free [AI agent cost calculator](/tools/ai-agent-cost-calculator).
 
 ### What Happens When Claude Code or Codex Hits a Usage Limit?
 
-When either tool hits a usage cap, check your remaining allowance and reset time first. If the reset window is close, waiting is the simplest option. When a task can't wait, weigh paying for extra usage against switching tools with a short handoff note covering modified files and remaining steps.
+When either tool hits a cap, check remaining allowance and reset timing first. Waiting is usually cheaper than paying overages when the reset window is close. When a release can't wait, weigh extra usage credits against handing the task to a second agent with a short note listing modified files and remaining checks.
 
-Pro Codex plans currently carry no five-hour cap, but Plus enforces both five-hour and weekly limits. Claude Pro and Max enforce both windows too. Verified Ultra accounts drop the five-hour cap but keep a weekly allowance. On Max and Ultra, Fable counts toward that weekly allowance and can use up to half of it.
+Reset windows are one of the biggest practical differences between the two subscriptions:
 
-To check Codex quota, open the [usage dashboard](https://chatgpt.com/codex/settings/usage), or run `/status` in the CLI to see remaining limits alongside session details. In the Codex CLI, `/usage` shows token activity and any available reset option. In Claude Code, `/usage` shows session cost and plan limits. Starting a fresh chat or switching models won't refill a shared plan allowance.
+- **ChatGPT Plus, Claude Pro, and Claude Max** enforce both a rolling **five-hour window** and a **weekly limit**. You need remaining capacity in both windows to keep running.
+- **Codex Pro ($100+)** and **verified Claude Ultra ($200)** remove the five-hour throttle, leaving larger weekly allowances so a single heavy sprint doesn't stall mid-afternoon.
+- **On Claude Max and Ultra**, Fable 5.2 draws from your weekly allowance and can consume up to half of it.
+
+To inspect Codex quota, open the [usage dashboard](https://chatgpt.com/codex/settings/usage) or run `/status` in the CLI to see remaining limits and reset times. In the Codex CLI, `/usage` reports token activity rather than remaining allowance. In Claude Code, `/usage` shows session cost and plan limits directly. Starting a fresh thread or switching models never refills a shared pool.
+
+## Compare Claude Code and Codex on the Same Coding Task
+
+Before paying for a second tier, run a 10-minute test on a real, small bug in your own repo. A tightly scoped validation fix (such as rejecting a contact-form name made entirely of spaces and keeping valid names working, or filtering completed items out of an active list) keeps the diff small enough to inspect line by line.
+
+Commit your own clean changes first so `git diff` isolates the agent's patch, then send a concise prompt:
+
+> Find the name validation for this form. Reject names that contain only spaces, keep valid names working, and add or update the relevant test. Explain the files you expect to change before editing. Show the diff and test result when finished. Do not commit or publish.
+
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:min-w-24 [&_td]:min-w-24" role="region" aria-label="Claude Code and Codex task review flow">
+
+| Step | Claude Code | Codex |
+|---|---|---|
+| Run | Local Code session in Claude Desktop, or `claude` in the project directory. | Codex in the ChatGPT desktop app, or `codex` in the project directory. |
+| Review & steer | Changes view shows the diff; inline comments tell Claude what to adjust. | Diff pane shows changes; line comments plus a follow-up prompt steer Codex. |
+
+</div>
+
+Ask for the failing test first so you watch it fail on old code and pass after the edit, then test the live UI manually. After one round, judge three concrete signals: how many correction turns the diff took, wall-clock wait time, and how much of your five-hour allowance disappeared. Already have access to both tools? Create two Git worktrees from the exact same commit so both agents run side by side without touching each other's files.
 
 ## Should You Choose Claude Code, Codex, or Both?
 
-Starting from scratch with $20 a month and comfortable reviewing small diffs? Our first pick is ChatGPT Plus with Codex. Its diff pane, inline comments, and built-in Git controls make choosing which changes to keep straightforward.
+Starting from scratch at $20 a month and comfortable reviewing small diffs? Pick ChatGPT Plus with Codex. Its desktop diff pane, Git controls, larger GPT-6.3 Astra five-hour headroom, and Persistent mode `/goal` loops give you the most mileage per dollar. Try a small bug fix on Codex's free desktop tier first if your account includes it.
 
-Already paying for Claude Pro? Start with Claude Code instead. It's also the better pick if you want approval before file edits. Claude's Manual mode asks first unless a saved rule permits the action. Codex's Ask for approval mode edits files inside the workspace freely and only prompts at the workspace boundary. And if your account includes the free Codex desktop offer, try a small task there before spending $20.
+Already paying for Claude Pro or Max? Stick with Claude Code. It's also the cleaner fit when you want Manual mode to ask before every file edit, or when your repo leans heavily on Opus 5.5 and Fable 5.2 for deep multi-file reasoning. At the $100 tier, choose **Codex Pro** if five-hour caps constantly interrupt long sprints, or **Claude Max** if you already build around Claude and can use the separate $100 monthly Console API credits.
 
-Reach for Claude Code with Opus 5.5 when you want the top scorer in the four-configuration chart above and can live with its longer runtime on your tasks.
-
-Paying for both makes sense once you want a second agent reviewing patches independently, or when one tool supports an integration your main agent can't use. For teams weighing Anthropic's CLI against GitHub's editor-and-PR stack, read [Claude Code vs GitHub Copilot](/blog/claude-code-vs-github-copilot). For work split among Claude sessions, see [how Claude agent teams get stuck](/blog/claude-agent-teams#why-is-my-claude-agent-team-not-working) and what to check before accepting their results.
+Paying for both makes sense once you want an independent second agent reviewing patches, or when a five-hour cap on one tool stalls a deadline. Weighing Anthropic's CLI against GitHub's editor-and-PR stack? Read [Claude Code vs GitHub Copilot](/blog/claude-code-vs-github-copilot). For work split across parallel Claude sessions, see [how Claude agent teams get stuck](/blog/claude-agent-teams#why-is-my-claude-agent-team-not-working).
 
 ### MCP, Hooks, and Skills: What Changes When You Switch?
 
-MCP connects agents to external tools and data, hooks run scripts on events like tool calls, and skills package reusable task instructions. You don't need to migrate any of them just to run the small validation exercise above.
+MCP connects agents to external tools and data, hooks run scripts on events like tool calls, and skills package reusable task instructions. You don't need to migrate any of them just to run the 10-minute task above.
 
-Before moving an established project, test the integrations you rely on daily. Hooks and skills usually need adjustments and another round of testing after the switch. To move MCP server entries between Claude Code JSON, `claude mcp add` / `add-json` CLI commands (with `--scope` and Windows `cmd /c` support), and Codex `config.toml` locally, use our [MCP config converter](/tools/mcp-config-converter); to scaffold or lint reusable skill files across both CLIs, use our [SKILL.md generator](/tools/skill-md-generator).
+Before moving a production repo, test the integrations your team relies on daily. Hooks and skills almost always need small edits and a verification pass after switching CLIs. Our [MCP config converter](/tools/mcp-config-converter) translates MCP server configs locally between Claude Code JSON, `claude mcp add` / `add-json` CLI commands (with `--scope` and Windows `cmd /c` support), and Codex `config.toml`. When you're scaffolding or linting reusable skill files across both tools, our [SKILL.md generator](/tools/skill-md-generator) handles the format checks offline.
 
 ### AGENTS.md vs CLAUDE.md: Which Instructions Load?
 
-In repos that already define agent rules, Codex loads [AGENTS.md project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), letting files closer to the working directory override parent directories. Under [Claude Code's default rules](https://code.claude.com/docs/en/memory#when-claude-code-reads-agents-md), any `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in the working directory or above takes precedence over `AGENTS.md`. When none of those Claude files exist, Claude Code v2.1.281 or later reads `AGENTS.md` directly unless its bundled `AGENTS.md` reader has been disabled.
+In repos that already define agent rules, Codex loads [AGENTS.md project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), letting files closer to the working directory override parent directories. Under [Claude Code's default rules](https://code.claude.com/docs/en/memory#when-claude-code-reads-agents-md), any `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in the working directory or above takes precedence over `AGENTS.md`. Since Claude Code v2.1.277, it reads `AGENTS.md` automatically when no `CLAUDE.md` is present, and `/config` (Project instructions) lets you load `CLAUDE.md` only, fall back to `AGENTS.md`, or load both together. In v2.1.285, Anthropic also updated the built-in plugin ID to `cc-plugin-agents-md@builtin`.
 
-On current Claude Code versions, run `/memory` to verify what actually loaded. If an existing `CLAUDE.md` shadows `AGENTS.md`, import `@AGENTS.md` inside that `CLAUDE.md` or update Project instructions to load both. Dropping an instruction file into the repo doesn't prove both agents read it — you can also audit or generate clean cross-tool rules offline with our [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator).
+Run `/memory` inside Claude Code to verify which files actually loaded. When a repo keeps both formats and `CLAUDE.md` shadows `AGENTS.md`, import `@AGENTS.md` inside `CLAUDE.md` or update Project instructions. Dropping a markdown file in the repo never guarantees both agents read it. You can also audit or generate clean cross-tool instruction files offline with our [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator).
+
+<span id="do-separate-git-worktrees-share-uncommitted-changes" className="block scroll-mt-24" />
 
 ### Use Claude Code and Codex Together in Alook
 
-In Alook, the task prompt, review findings, and final human call stay in a single project channel. That's how [multi agent collaboration](https://alook.ai/) works here. Follow the [setup tutorial](https://alook.ai/tutorials/codex-and-claude-code) to connect your existing local tools as bots. Joining a channel doesn't sync working trees or instruction files, so pass the specific commit or patch under discussion to the reviewer. The full handoff is in our [guide to using Claude Code and Codex together](https://alook.ai/blog/claude-code-and-codex-same-team).
+In Alook, the task prompt, review findings, and human sign-off stay inside one shared project channel with your teammates and their local agents. Follow the [Codex and Claude Code setup tutorial](/tutorials/codex-and-claude-code) to connect both local CLIs as bots. Joining a channel doesn't sync working trees or instruction files, so pass the exact commit or patch under review to the second agent. For the complete team handoff pattern, see our [guide to using Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team).
 
 [![A person, a Codex builder bot, and a Claude Code reviewer bot share an Alook channel for the task, review findings, decision, and revised checks.](/blog/claude-code-vs-codex/review-workflow.webp)](/blog/claude-code-vs-codex/review-workflow.webp)
 
@@ -239,27 +259,26 @@ In Alook, the task prompt, review findings, and final human call stay in a singl
 
 ## Claude Code and Codex FAQ
 
-### Do Claude Code and Codex Require an API Key?
+### Do Claude Code and Codex require an API key?
 
-No. Both tools work without an API key: Codex signs in with a ChatGPT account, and Claude Code signs in with a Claude account on an eligible plan. API-key access is also available if you want separate pay-as-you-go billing and limits.
+No. Both tools work without an API key: Codex signs in with a ChatGPT account, and Claude Code signs in with a Claude account on an eligible paid plan. API-key billing is also available if you prefer separate pay-as-you-go limits.
 
-### Do Separate Git Worktrees Share Uncommitted Changes?
+### How do Claude Code and Codex usage limits and reset windows compare?
 
-No, separate Git worktrees don't share uncommitted files automatically. Pass a commit to check out or a patch to apply so both bots inspect the exact same version.
-
+Both ChatGPT Plus and Claude Pro enforce rolling five-hour limits on top of weekly caps, and both draw from the same pool as your other ChatGPT or Claude sessions. Claude Max keeps both windows at five times Pro usage, while Codex Pro and verified Claude Ultra accounts drop the five-hour cap and rely on larger weekly allowances.
 
 ### Is Codex better than Claude Code?
 
-Codex is our first pick for a new ChatGPT Plus plan, at $20 a month. The chart favors Claude Code with Opus 5.5 on task score, while both tested Codex configurations finished faster. [Compare the tools on the same small task](#compare-claude-code-and-codex-on-the-same-coding-task) to see how much correction each needs in your project.
+Codex is our first pick for a fresh $20-a-month subscription through ChatGPT Plus, especially if you want a desktop diff pane, GPT-6.3 Astra efficiency, or Persistent mode loops. Claude Code fits better if you already pay for Claude Pro or Max, want Manual mode to ask before editing files, or lean on Opus 5.5 and Fable 5.2 for deep multi-file reasoning.
 
-### How do Claude Code and Codex `/usage` commands differ?
+### How do Claude Code and Codex /usage commands differ?
 
-Claude Code's `/usage` shows session cost and plan limits. Codex's `/usage` shows account token activity by day or week, or as a cumulative total. Remaining Codex limits are in `/status` or the usage dashboard. For a subscription choice, compare [remaining allowance and reset times](#claude-code-vs-codex-pricing-and-usage-limits).
+In Claude Code, /usage shows session cost and plan limits. In the Codex CLI, /usage shows account token activity by day, week, or cumulative total, while /status and the Codex usage dashboard show remaining limits and reset times.
 
 ### Is Codex Pro or Claude Max the better plan?
 
-At $100 a month, Claude Max fits a workflow already centered on Claude and offers five times Pro usage. Codex Pro starts at the same price and has no five-hour cap, which matters if a short reset window regularly interrupts your work.
+At $100 a month, Claude Max gives you five times Pro usage across five-hour and weekly windows, Fable 5.2 access up to half your weekly allowance, and $100 a month in separate Claude Platform API credits. Codex Pro starts at the same $100 price and removes the five-hour cap entirely, which matters more when short reset windows keep breaking your flow.
 
 ### Does Codex have an equivalent of Claude Code's auto mode?
 
-The names describe different controls. Codex's Auto preset sets the workspace and approval boundaries. Claude Code's auto mode uses an AI reviewer instead. See the [permission comparison](#permissions-and-sandboxing-in-claude-code-and-codex) before carrying settings between them.
+The names describe different controls. Codex's Auto preset sets the local workspace sandbox and approval boundary, letting edits inside the repo run without prompting. Claude Code's auto mode routes tool calls through a background AI reviewer instead, blocking risky or destructive actions while letting routine edits proceed.
