@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ComputerError } from "../contract.js";
 import { createNdjsonProcessHost, resolveNativeAssetPath, type NdjsonProcessHost } from "../host-process.js";
@@ -9,6 +11,7 @@ import {
   createMacosComputerProvider,
   findInstalledSwiftc,
   macosCapabilities,
+  resolveMacosAppBundle,
   resolveMacosHelperBinary,
 } from "./macos.js";
 
@@ -311,6 +314,20 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(source).toContain('\\"restoreWindow\\": true');
     expect(source).not.toContain("--restore-window");
   });
+
+  it("detects .app bundles from either bundle root or Contents/MacOS executable", () => {
+    const root = makeTempDir("macos-bundle-detect-");
+    const appDir = join(root, "Helper.app");
+    const execPath = join(appDir, "Contents", "MacOS", "Helper");
+    mkdirSync(dirname(execPath), { recursive: true });
+    writeFileSync(join(appDir, "Contents", "Info.plist"), "<plist/>", "utf8");
+    writeFileSync(execPath, "#!/bin/sh\n", "utf8");
+    chmodSync(execPath, 0o755);
+
+    expect(resolveMacosAppBundle(appDir)).toEqual({ bundlePath: appDir, executablePath: execPath });
+    expect(resolveMacosAppBundle(execPath)).toEqual({ bundlePath: appDir, executablePath: execPath });
+    expect(resolveMacosAppBundle(join(root, "plain-bin"))).toBeNull();
+  });
 });
 
 const hasMacosSwiftc = process.platform === "darwin" && findInstalledSwiftc() !== null;
@@ -366,7 +383,48 @@ describe("macOS live Swift helper integration", () => {
 
       // Read-only listWindows on Finder (or first running app); succeeds if AX granted, or returns clean permission_denied
       const axGranted = perms.find((p) => p.id === "accessibility")?.granted === true;
+      const scGranted = perms.find((p) => p.id === "screenshots")?.granted === true;
       const targetApp = apps.find((a) => a.bundleId === "com.apple.finder")?.name ?? apps[0]!.name;
+
+      // Clipboard write -> read round-trip + concealed pasteboard refusal (preserving host clipboard!)
+      const origClipboard = execFileSync("pbpaste", [], { encoding: "utf8" });
+      try {
+        const writeRes = await provider.writeClipboard({ text: "alook-cua-clipboard-probe-123" });
+        expect(writeRes).toEqual({ ok: true, length: "alook-cua-clipboard-probe-123".length });
+        const readRes = await provider.readClipboard({ maxChars: 10 });
+        expect(readRes).toEqual({
+          ok: true,
+          text: "alook-cua-",
+          length: "alook-cua-clipboard-probe-123".length,
+          truncated: true,
+          empty: false,
+        });
+        // Mark pasteboard as concealed (as 1Password/macOS password managers do) -> MUST refuse with app_blocked!
+        execFileSync(
+          "osascript",
+          [
+            "-l", "JavaScript", "-e",
+            'ObjC.import("AppKit"); const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; pb.setStringForType($("super-secret"), $.NSPasteboardTypeString); pb.setDataForType($.NSData.data, $("org.nspasteboard.ConcealedType"));',
+          ],
+          { stdio: "ignore" },
+        );
+        await expect(provider.readClipboard()).rejects.toMatchObject({ code: "app_blocked" });
+      } finally {
+        execFileSync("pbcopy", [], { input: origClipboard, encoding: "utf8" });
+      }
+
+      // captureDisplay: captures real PNG with 0o600 perms when Screen Recording granted, else permission_denied
+      if (scGranted) {
+        const disp = await provider.captureDisplay({ displayIndex: 0, format: "png", maxEdge: 640 });
+        expect(disp.ok).toBe(true);
+        expect(disp.displays.length).toBeGreaterThan(0);
+        expect(existsSync(disp.screenshot.path)).toBe(true);
+        expect(statSync(disp.screenshot.path).mode & 0o777).toBe(0o600);
+        rmSync(disp.screenshot.path, { force: true });
+      } else {
+        await expect(provider.captureDisplay({ displayIndex: 0 })).rejects.toMatchObject({ code: "permission_denied" });
+      }
+
       if (axGranted) {
         const windows = await provider.listWindows({ app: targetApp });
         expect(Array.isArray(windows)).toBe(true);
@@ -377,9 +435,31 @@ describe("macOS live Swift helper integration", () => {
         try {
           const launched = await provider.launchApp({ app: "Calculator", activate: false });
           expect(launched.pid).toBeGreaterThan(1);
-          const calcSnap = await provider.getAppState({ app: "Calculator", noScreenshot: true });
+          const calcSnap = await provider.getAppState({
+            app: "Calculator",
+            noScreenshot: !scGranted,
+            annotate: scGranted,
+          });
           expect(calcSnap.elementCount).toBeGreaterThan(0);
           expect(calcSnap.treeText).toBeTruthy();
+          if (scGranted && calcSnap.screenshot?.path) {
+            expect(calcSnap.screenshot.annotated).toBe(true);
+            expect(existsSync(calcSnap.screenshot.path)).toBe(true);
+            rmSync(calcSnap.screenshot.path, { force: true });
+          }
+          // windowAction: close without allowClose is always refused; move succeeds in background when display unlocked (or returns locked hint when screen locked)
+          await expect(provider.action("windowAction", { app: "Calculator", action: "close" })).rejects.toMatchObject({
+            code: "permission_denied",
+          });
+          try {
+            const moved = await provider.action("windowAction", { app: "Calculator", action: "move", x: 120, y: 120, noScreenshot: true });
+            expect(moved.delivery).toBe("background");
+          } catch (err) {
+            expect(err).toMatchObject({
+              code: "action_not_supported",
+              hint: expect.stringContaining("locked"),
+            });
+          }
           if (frontBefore && frontBefore !== "com.apple.calculator") {
             const appsAfter = await provider.listApps();
             expect(appsAfter.find((a) => a.active)?.bundleId).toBe(frontBefore);
@@ -410,6 +490,108 @@ describe("macOS live Swift helper integration", () => {
         stillAlive = false;
       }
       expect(stillAlive).toBe(false);
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it("launches a packaged .app helper via LaunchServices + UDS with PPID == 1 and disposes cleanly", { timeout: 90_000 }, async () => {
+    const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+    const buildScript = join(pkgRoot, "scripts", "build-macos-helper.mjs");
+    const bundleDir = makeTempDir("macos-app-bundle-live-");
+    const appPath = join(bundleDir, "Test Computer Use.app");
+
+    execFileSync(
+      process.execPath,
+      [
+        buildScript,
+        "--app-bundle", appPath,
+        "--bundle-id", "com.example.test-computer-use",
+        "--bundle-name", "Test Computer Use",
+        "--bundle-version", "0.1.0",
+      ],
+      { stdio: "pipe", timeout: 90_000 },
+    );
+
+    const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
+    expect(plist).toContain("com.example.test-computer-use");
+    expect(plist).toContain("<key>LSUIElement</key>");
+
+    const provider = createMacosComputerProvider({
+      helperPaths: { macos: appPath },
+      idleTimeoutMs: 30_000,
+    });
+    let udsPid: number | undefined;
+    try {
+      const perms = await provider.permissions();
+      expect(perms.map((p) => p.id)).toEqual(["accessibility", "screenshots"]);
+      const apps = await provider.listApps();
+      expect(apps.length).toBeGreaterThan(0);
+
+      // Find the running LaunchServices helper process and confirm PPID == 1 (launchd)
+      const psOut = execFileSync("ps", ["-ax", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
+      const helperLine = psOut
+        .split("\n")
+        .find((line) => line.includes("Test Computer Use.app/Contents/MacOS/Test Computer Use") && line.includes("--socket"));
+      expect(helperLine).toBeTruthy();
+      const parts = helperLine!.trim().split(/\s+/);
+      udsPid = Number.parseInt(parts[0]!, 10);
+      const ppid = Number.parseInt(parts[1]!, 10);
+      expect(udsPid).toBeGreaterThan(1);
+      expect(ppid).toBe(1);
+
+      // Confirm token file was unlinked immediately by Swift helper AND wrong token is rejected on UDS!
+      const tokenFlagIdx = parts.indexOf("--token-file");
+      if (tokenFlagIdx !== -1 && parts[tokenFlagIdx + 1]) {
+        expect(existsSync(parts[tokenFlagIdx + 1]!)).toBe(false);
+      }
+      const socketFlagIdx = parts.indexOf("--socket");
+      expect(socketFlagIdx).toBeGreaterThan(-1);
+      const liveSocketPath = parts[socketFlagIdx + 1]!;
+      expect(statSync(liveSocketPath).mode & 0o777).toBe(0o600);
+      const badTokenResp = await new Promise<string>((resolvePromise, rejectPromise) => {
+        const s = createConnection(liveSocketPath);
+        let out = "";
+        s.setTimeout(3_000, () => { s.destroy(); rejectPromise(new Error("timeout")); });
+        s.once("error", rejectPromise);
+        s.on("data", (chunk) => { out += chunk.toString("utf8"); });
+        s.once("close", () => resolvePromise(out.trim()));
+        s.once("connect", () => { s.write('{"auth":"wrong-token-1234567890"}\n'); });
+      });
+      expect(JSON.parse(badTokenResp)).toMatchObject({ ok: false, code: "permission_denied" });
+
+      await provider.dispose();
+      await new Promise((r) => setTimeout(r, 250));
+      let stillAlive = true;
+      try {
+        execFileSync("ps", ["-p", String(udsPid)], { stdio: "ignore" });
+      } catch {
+        stillAlive = false;
+      }
+      expect(stillAlive).toBe(false);
+
+      // Regression: standalone Node process (no Vitest handles keeping the event loop alive)
+      // must stay ref'd while waiting for LaunchServices UDS connect + dispose cleanly.
+      const distEntry = join(pkgRoot, "dist/index.js");
+      if (existsSync(distEntry)) {
+        const out = execFileSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import { createComputerDriver } from ${JSON.stringify(distEntry)};
+const d = createComputerDriver({ helperPaths: { macos: ${JSON.stringify(appPath)} } });
+try {
+  const s = await d.status();
+  console.log(JSON.stringify({ platform: s.platform, permissions: s.permissions.length }));
+} finally {
+  await d.dispose();
+}`,
+          ],
+          { encoding: "utf8", timeout: 15_000 },
+        ).trim();
+        expect(JSON.parse(out)).toEqual({ platform: "macos", permissions: 2 });
+      }
     } finally {
       await provider.dispose();
     }

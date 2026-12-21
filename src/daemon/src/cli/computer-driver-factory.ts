@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,48 @@ const ASSET_REL_CANDIDATES = [
   "./assets/computer-driver",
   "../../computer-driver/assets",
 ] as const;
+const MACOS_DESKTOP_HELPER_SUBPATH = join(
+  "Alook.app",
+  "Contents",
+  "Helpers",
+  "Alook Computer Use.app",
+  "Contents",
+  "MacOS",
+  "Alook Computer Use",
+);
+
+function isTrustedExecutableFile(filePath: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    if (!st.isFile() || st.isSymbolicLink()) return false;
+    accessSync(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveDaemonMacosHelperPath(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { platform?: NodeJS.Platform; searchRoots?: readonly string[] } = {},
+): string | undefined {
+  const explicit = env.ALOOK_COMPUTER_MACOS_HELPER?.trim();
+  if (explicit) return explicit;
+  if ((options.platform ?? process.platform) !== "darwin") return undefined;
+  const roots = options.searchRoots ?? (() => {
+    const list = ["/Applications"];
+    try {
+      const home = homedir();
+      if (home) list.push(join(home, "Applications"));
+    } catch { /* ignore */ }
+    return list;
+  })();
+  for (const root of roots) {
+    const candidate = join(root, MACOS_DESKTOP_HELPER_SUBPATH);
+    if (isTrustedExecutableFile(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 export function resolveDaemonComputerAssetsDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = env.ALOOK_COMPUTER_ASSETS_DIR?.trim();
@@ -36,8 +78,9 @@ export async function createDaemonComputerDriver(
   const { createComputerDriver } = await import("@alook/computer-driver");
   const assetsDir = overrides.assetsDir ?? resolveDaemonComputerAssetsDir(env);
   const cacheDir = overrides.cacheDir ?? resolveDaemonComputerCacheDir(env);
+  const macosHelper = resolveDaemonMacosHelperPath(env);
   const helperPaths = {
-    ...(env.ALOOK_COMPUTER_MACOS_HELPER?.trim() ? { macos: env.ALOOK_COMPUTER_MACOS_HELPER.trim() } : {}),
+    ...(macosHelper ? { macos: macosHelper } : {}),
     ...(env.ALOOK_COMPUTER_WINDOWS_HELPER?.trim() ? { windows: env.ALOOK_COMPUTER_WINDOWS_HELPER.trim() } : {}),
     ...(env.ALOOK_COMPUTER_LINUX_HELPER?.trim() ? { linux: env.ALOOK_COMPUTER_LINUX_HELPER.trim() } : {}),
     ...overrides.helperPaths,

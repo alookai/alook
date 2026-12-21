@@ -1,16 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync,
-  openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdtempSync,
+  openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { ComputerError, type ComputerCapabilities } from "../contract.js";
 import {
-  defaultCacheDir, ensureOwnedPrivateDir, resolveNativeAssetPath, resolvePrebuiltHelperPath,
-  sanitizeChildEnv, verifyOwnedRegularFile, type NdjsonProcessHost, type NdjsonProcessHostOptions,
+  createNdjsonProcessHost, defaultCacheDir, ensureOwnedPrivateDir, resolveNativeAssetPath,
+  resolvePrebuiltHelperPath, sanitizeChildEnv, verifyOwnedRegularFile,
+  type NdjsonProcessHostOptions,
 } from "../host-process.js";
-import { createNdjsonComputerProvider, makeCapabilities } from "./ndjson-provider.js";
+import { MacosUdsProcessHost } from "./macos-uds-host.js";
+import { createNdjsonComputerProvider, makeCapabilities, type NdjsonTransport } from "./ndjson-provider.js";
 import type { ComputerProvider, ComputerProviderOptions } from "./types.js";
 
 const MACOS_HELPER_ASSET_PATH = "macos/alook-computer-macos";
@@ -18,8 +20,22 @@ const MACOS_HELPER_SOURCE_PATH = "macos/main.swift";
 
 const SWIFT_FRAMEWORKS = [
   "AppKit", "ApplicationServices", "CoreGraphics", "CoreImage",
-  "CoreMedia", "ImageIO", "ScreenCaptureKit", "UniformTypeIdentifiers",
+  "CoreMedia", "CoreText", "ImageIO", "ScreenCaptureKit", "UniformTypeIdentifiers",
 ] as const;
+
+function collectSwiftSources(mainSourcePath: string): string[] {
+  const dir = dirname(mainSourcePath);
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => name.endsWith(".swift"))
+      .sort()
+      .map((name) => join(dir, name));
+    if (files.length > 0 && files.includes(mainSourcePath)) return files;
+  } catch {
+    // Fallback to single main source path when directory enumeration fails.
+  }
+  return [mainSourcePath];
+}
 
 interface MacosHelperDeps {
   isExecutable?: (filePath: string) => boolean;
@@ -27,7 +43,37 @@ interface MacosHelperDeps {
   compileSwift?: (swiftcPath: string, sourcePath: string, outPath: string) => void;
   resolvePrebuilt?: (relativePath: string, options: { explicitPath?: string; assetsDir?: string }) => string | undefined;
   resolveSource?: (relativePath: string, options: { assetsDir?: string }) => string;
-  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonProcessHost;
+  hostFactory?: (options: NdjsonProcessHostOptions) => NdjsonTransport;
+}
+
+export function resolveMacosAppBundle(
+  targetPath: string,
+  checkExec: (filePath: string) => boolean = isExecutableFile,
+): { bundlePath: string; executablePath: string } | null {
+  const resolved = resolve(targetPath);
+  const normalized = resolved.replaceAll("\\", "/");
+  const innerMatch = /^(.*\.app)\/Contents\/MacOS\/([^/]+)$/i.exec(normalized);
+  if (innerMatch) {
+    const bundlePath = innerMatch[1]!;
+    if (existsSync(join(bundlePath, "Contents", "Info.plist")) && checkExec(resolved)) {
+      return { bundlePath, executablePath: resolved };
+    }
+    return null;
+  }
+  if (/\.app$/i.test(normalized)) {
+    const macosDir = join(resolved, "Contents", "MacOS");
+    if (!existsSync(join(resolved, "Contents", "Info.plist")) || !existsSync(macosDir)) return null;
+    const defaultName = basename(resolved).replace(/\.app$/i, "");
+    const direct = join(macosDir, defaultName);
+    if (checkExec(direct)) return { bundlePath: resolved, executablePath: direct };
+    try {
+      const found = readdirSync(macosDir)
+        .map((entry) => join(macosDir, entry))
+        .find((candidate) => checkExec(candidate));
+      if (found) return { bundlePath: resolved, executablePath: found };
+    } catch { /* ignore */ }
+  }
+  return null;
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -83,7 +129,7 @@ function findMacosSdkPath(devDir: string | null): string | null {
 
 function compileSwiftSource(
   swiftcPath: string,
-  sourcePath: string,
+  sourcePaths: readonly string[],
   outPath: string,
   options: ComputerProviderOptions,
   devDir: string | null,
@@ -95,7 +141,7 @@ function compileSwiftSource(
     "-target", `${arch}-apple-macos13.4`,
     ...(sdkPath ? ["-sdk", sdkPath] : []),
     ...SWIFT_FRAMEWORKS.flatMap((fw) => ["-framework", fw]),
-    sourcePath,
+    ...sourcePaths,
     "-o",
     outPath,
   ];
@@ -178,11 +224,13 @@ export function resolveMacosHelperBinary(options: ComputerProviderOptions = {}, 
   const explicit = options.helperPaths?.macos?.trim();
   if (explicit) {
     const resolved = resolve(explicit);
+    const appBundle = resolveMacosAppBundle(resolved, checkExec);
+    if (appBundle) return appBundle.executablePath;
     if (!checkExec(resolved)) {
       throw new ComputerError(
         "helper_unavailable",
         `Configured macOS helper binary is missing or not executable: "${resolved}".`,
-        "Verify options.helperPaths.macos points to an executable binary.",
+        "Verify options.helperPaths.macos points to an executable binary or .app bundle.",
       );
     }
     return resolved;
@@ -225,11 +273,18 @@ export function resolveMacosHelperBinary(options: ComputerProviderOptions = {}, 
   const sourcePath = deps.resolveSource
     ? deps.resolveSource(MACOS_HELPER_SOURCE_PATH, { assetsDir: options.assetsDir })
     : resolveNativeAssetPath(MACOS_HELPER_SOURCE_PATH, { assetsDir: options.assetsDir });
-  const hash = sha256Hex(readFileSync(sourcePath)).slice(0, 16);
+  const sourcePaths = collectSwiftSources(sourcePath);
+  const hasher = createHash("sha256");
+  for (const file of sourcePaths) {
+    hasher.update(file.slice(file.lastIndexOf("/") + 1));
+    hasher.update("\0");
+    hasher.update(readFileSync(file));
+  }
+  const hash = hasher.digest("hex").slice(0, 16);
   const keyDirName = `swift-${process.arch}-${hash}`;
   return materializeCachedBinary(cacheRoot, keyDirName, null, checkExec, (stagePath) => {
     if (deps.compileSwift) deps.compileSwift(swiftcPath, sourcePath, stagePath);
-    else compileSwiftSource(swiftcPath, sourcePath, stagePath, options, devDir);
+    else compileSwiftSource(swiftcPath, sourcePaths, stagePath, options, devDir);
   });
 }
 
@@ -242,12 +297,26 @@ export function createMacosComputerProvider(
   deps: MacosHelperDeps = {},
 ): ComputerProvider {
   let resolvedBinary: string | undefined;
+  const checkExec = deps.isExecutable ?? isExecutableFile;
+  const defaultHostFactory = (hostOpts: NdjsonProcessHostOptions): NdjsonTransport => {
+    const appBundle = resolveMacosAppBundle(hostOpts.command, checkExec);
+    if (appBundle) {
+      return new MacosUdsProcessHost({
+        bundlePath: appBundle.bundlePath,
+        env: hostOpts.env,
+        redactEnvPatterns: hostOpts.redactEnvPatterns,
+        idleTimeoutMs: hostOpts.idleTimeoutMs,
+        requestTimeoutMs: hostOpts.requestTimeoutMs,
+      });
+    }
+    return createNdjsonProcessHost(hostOpts);
+  };
 
   return createNdjsonComputerProvider({
     platform: "macos",
     capabilities: macosCapabilities,
     options,
-    hostFactory: deps.hostFactory,
+    hostFactory: deps.hostFactory ?? defaultHostFactory,
     resolveSpawn: () => {
       const binary = resolvedBinary ?? resolveMacosHelperBinary(options, deps);
       resolvedBinary = binary;
@@ -255,9 +324,13 @@ export function createMacosComputerProvider(
     },
     peekHelperPath: () => {
       if (resolvedBinary) return resolvedBinary;
-      const checkExec = deps.isExecutable ?? isExecutableFile;
       const explicit = options.helperPaths?.macos?.trim();
-      if (explicit && checkExec(resolve(explicit))) return resolve(explicit);
+      if (explicit) {
+        const resolved = resolve(explicit);
+        const appBundle = resolveMacosAppBundle(resolved, checkExec);
+        if (appBundle) return appBundle.executablePath;
+        if (checkExec(resolved)) return resolved;
+      }
       const prebuilt = deps.resolvePrebuilt
         ? deps.resolvePrebuilt(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir })
         : resolvePrebuiltHelperPath(MACOS_HELPER_ASSET_PATH, { assetsDir: options.assetsDir });

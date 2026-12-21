@@ -17,7 +17,10 @@ export function isLinuxWaylandSession(env: ComputerEnv = process.env): boolean {
 export function linuxCapabilities(env: ComputerEnv = process.env): ComputerCapabilities {
   const x11 = !isLinuxWaylandSession(env);
   return makeCapabilities("linux", {
-    actions: { typeText: x11, pressKey: x11, hotkey: x11, scroll: x11, secondaryAction: x11 },
+    actions: {
+      typeText: x11, pressKey: x11, hotkey: x11, scroll: x11,
+      hover: x11, drag: x11, windowAction: x11, secondaryAction: x11,
+    },
   });
 }
 

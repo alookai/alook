@@ -16,7 +16,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 
-public static class AlookWinComputerHelper {
+public static partial class AlookWinComputerHelper {
   private const int MAX_DEPTH = 32;
   private const int DEFAULT_MAX_ELEMENTS = 400;
   private const int DEFAULT_MAX_EDGE = 1280;
@@ -95,33 +95,18 @@ public static class AlookWinComputerHelper {
   [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
   [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 
-  private static string Str(Hashtable p, string key, string fallback) {
-    return (p != null && p[key] != null) ? p[key].ToString() : fallback;
-  }
-  private static int Int(Hashtable p, string key, int fallback) {
-    return (p != null && p[key] != null) ? Convert.ToInt32(p[key]) : fallback;
-  }
-  private static bool Bool(Hashtable p, string key, bool fallback) {
-    return (p != null && p[key] != null) ? Convert.ToBoolean(p[key]) : fallback;
-  }
+  private static string Str(Hashtable p, string key, string fallback) { return (p != null && p[key] != null) ? p[key].ToString() : fallback; }
+  private static int Int(Hashtable p, string key, int fallback) { return (p != null && p[key] != null) ? Convert.ToInt32(p[key]) : fallback; }
+  private static bool Bool(Hashtable p, string key, bool fallback) { return (p != null && p[key] != null) ? Convert.ToBoolean(p[key]) : fallback; }
   private static Hashtable Map(params object[] kv) {
     Hashtable h = new Hashtable();
-    for (int i = 0; i + 1 < kv.Length; i += 2) {
-      if (kv[i + 1] != null) h[kv[i]] = kv[i + 1];
-    }
+    for (int i = 0; i + 1 < kv.Length; i += 2) { if (kv[i + 1] != null) h[kv[i]] = kv[i + 1]; }
     return h;
   }
   private static Hashtable Ok(object result) { return Map("ok", true, "result", result); }
-  private static Hashtable Fail(string code, string error, string hint) {
-    return Map("ok", false, "code", code, "error", error, "hint", string.IsNullOrEmpty(hint) ? null : hint);
-  }
-  private static Hashtable UipiFail() {
-    return Fail("permission_denied", "Windows UIPI or input restriction blocked synthetic input.", "Target window may be elevated (Administrator).");
-  }
-  private static string DeliveryAfter(IntPtr fgBefore, IntPtr hWnd) {
-    IntPtr fgAfter = GetForegroundWindow();
-    return (fgAfter != fgBefore && fgAfter == hWnd) ? "foreground" : "background";
-  }
+  private static Hashtable Fail(string code, string error, string hint) { return Map("ok", false, "code", code, "error", error, "hint", string.IsNullOrEmpty(hint) ? null : hint); }
+  private static Hashtable UipiFail() { return Fail("permission_denied", "Windows UIPI or input restriction blocked synthetic input.", "Target window may be elevated (Administrator)."); }
+  private static string DeliveryAfter(IntPtr fgBefore, IntPtr hWnd) { IntPtr fgAfter = GetForegroundWindow(); return (fgAfter != fgBefore && fgAfter == hWnd) ? "foreground" : "background"; }
   public static string NormalizeProcName(string name) {
     string s = (name ?? "").Trim().TrimEnd('/', '\\');
     int slash = Math.Max(s.LastIndexOf('\\'), s.LastIndexOf('/'));
@@ -288,7 +273,7 @@ public static class AlookWinComputerHelper {
     return s.Length > 160 ? s.Substring(0, 160) : s;
   }
 
-  private static void Walk(AutomationElement el, int depth, int maxEl, CacheRequest cr, Stopwatch sw, List<AutomationElement> list, List<string> lines, ref bool truncated) {
+  private static void Walk(AutomationElement el, int depth, int maxEl, CacheRequest cr, Stopwatch sw, List<AutomationElement> list, List<string> lines, List<SomBox> somBoxes, ref bool truncated) {
     if (el == null || depth > MAX_DEPTH) return;
     if (list.Count >= maxEl || sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; return; }
     int idx = list.Count;
@@ -318,6 +303,9 @@ public static class AlookWinComputerHelper {
     if (!enabled) sb.Append(" [disabled]");
     if (!rect.IsEmpty && !double.IsInfinity(rect.X) && !double.IsInfinity(rect.Width) && rect.Width > 0 && rect.Height > 0) {
       sb.Append(string.Format(" @({0},{1} {2}x{3})", (int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Width), (int)Math.Round(rect.Height)));
+      if (somBoxes != null && somBoxes.Count < 80 && depth > 0 && SOM_INTERACTIVE_ROLES.Contains(role)) {
+        somBoxes.Add(new SomBox { Index = idx, Bounds = rect });
+      }
     }
     lines.Add(sb.ToString());
     if (sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; return; }
@@ -329,7 +317,7 @@ public static class AlookWinComputerHelper {
     if (kids == null || kids.Count == 0) return;
     for (int i = 0; i < kids.Count; i++) {
       if (list.Count >= maxEl || sw.ElapsedMilliseconds >= WALK_DEADLINE_MS) { truncated = true; break; }
-      Walk(kids[i], depth + 1, maxEl, cr, sw, list, lines, ref truncated);
+      Walk(kids[i], depth + 1, maxEl, cr, sw, list, lines, somBoxes, ref truncated);
     }
   }
 
@@ -352,7 +340,7 @@ public static class AlookWinComputerHelper {
     return true;
   }
 
-  private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format) {
+  private static Hashtable CaptureShot(IntPtr hWnd, int maxEdge, string format, List<SomBox> somBoxes) {
     string fmt = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase) ? "jpeg" : "png";
     if (IsIconic(hWnd)) return Map("path", "", "format", fmt, "error", "Window is minimized.");
     RECT r;
@@ -383,16 +371,21 @@ public static class AlookWinComputerHelper {
         int tw = Math.Max(1, (int)Math.Round(w * ratio)), th = Math.Max(1, (int)Math.Round(h * ratio));
         string outPath = Path.Combine(Path.GetTempPath(), "computer-driver-" + Guid.NewGuid().ToString("N") + (fmt == "jpeg" ? ".jpg" : ".png"));
         ImageFormat imgFmt = fmt == "jpeg" ? ImageFormat.Jpeg : ImageFormat.Png;
+        bool annotated = somBoxes != null && somBoxes.Count > 0;
         if (tw != w || th != h) {
           using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format32bppArgb)) {
             using (Graphics sg = Graphics.FromImage(scaled)) {
               sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
               sg.DrawImage(raw, 0, 0, tw, th);
             }
+            if (annotated) DrawSomBoxes(scaled, somBoxes, r.Left, r.Top, w, h);
             scaled.Save(outPath, imgFmt);
           }
-        } else raw.Save(outPath, imgFmt);
-        return Map("path", outPath, "format", fmt, "width", tw, "height", th);
+        } else {
+          if (annotated) DrawSomBoxes(raw, somBoxes, r.Left, r.Top, w, h);
+          raw.Save(outPath, imgFmt);
+        }
+        return Map("path", outPath, "format", fmt, "width", tw, "height", th, "annotated", somBoxes != null ? (object)annotated : null);
       }
     } catch (Exception ex) {
       return Map("path", "", "format", fmt, "error", ex.Message);
@@ -410,21 +403,22 @@ public static class AlookWinComputerHelper {
     }
   }
 
-  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt) {
+  private static Hashtable Snapshot(IntPtr hWnd, int winIdx, int pid, string appName, int maxEl, bool noShot, int maxEdge, string fmt, bool annotate) {
     List<AutomationElement> list = new List<AutomationElement>();
     List<string> lines = new List<string>();
+    List<SomBox> somBoxes = (!noShot && annotate) ? new List<SomBox>() : null;
     bool truncated = false;
     Stopwatch sw = Stopwatch.StartNew();
     CacheRequest cr = MakeCacheRequest();
     using (cr.Activate()) {
       AutomationElement root = AutomationElement.FromHandle(hWnd);
-      if (root != null) Walk(root.GetUpdatedCache(cr), 0, maxEl > 0 ? maxEl : DEFAULT_MAX_ELEMENTS, cr, sw, list, lines, ref truncated);
+      if (root != null) Walk(root.GetUpdatedCache(cr), 0, maxEl > 0 ? maxEl : DEFAULT_MAX_ELEMENTS, cr, sw, list, lines, somBoxes, ref truncated);
     }
     CacheElements(pid + ":0x" + hWnd.ToInt64().ToString("x"), list);
     IntPtr fg;
     uint fgPid = ForegroundPid(out fg);
     string snapId = "win-" + Interlocked.Increment(ref _snapshotSeq);
-    Hashtable shot = noShot ? null : CaptureShot(hWnd, maxEdge, fmt);
+    Hashtable shot = noShot ? null : CaptureShot(hWnd, maxEdge, fmt, somBoxes);
     if (shot != null) shot["captureId"] = snapId;
     return Map(
       "id", snapId,
@@ -461,18 +455,10 @@ public static class AlookWinComputerHelper {
     POINT saved;
     bool hasSaved = GetCursorPos(out saved);
     try {
-      int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
-      int vw = Math.Max(1, GetSystemMetrics(78)), vh = Math.Max(1, GetSystemMetrics(79));
       uint down = 0x0002, up = 0x0004;
       if (string.Equals(btn, "right", StringComparison.OrdinalIgnoreCase)) { down = 0x0008; up = 0x0010; }
       else if (string.Equals(btn, "middle", StringComparison.OrdinalIgnoreCase)) { down = 0x0020; up = 0x0040; }
-      List<INPUT> seq = new List<INPUT>();
-      INPUT mv = new INPUT();
-      mv.type = 0;
-      mv.u.mi.dx = (int)Math.Round(((x - vx) * 65535.0) / Math.Max(1, vw - 1));
-      mv.u.mi.dy = (int)Math.Round(((y - vy) * 65535.0) / Math.Max(1, vh - 1));
-      mv.u.mi.dwFlags = 0xC001;
-      seq.Add(mv);
+      List<INPUT> seq = new List<INPUT> { MakeAbsMove(x, y) };
       for (int i = 0; i < Math.Max(1, clicks); i++) {
         INPUT d = new INPUT(); d.type = 0; d.u.mi.dwFlags = down; seq.Add(d);
         INPUT u = new INPUT(); u.type = 0; u.u.mi.dwFlags = up; seq.Add(u);
@@ -592,7 +578,7 @@ public static class AlookWinComputerHelper {
     string key = pid + ":0x" + hWnd.ToInt64().ToString("x");
     List<AutomationElement> list;
     if (!_elements.TryGetValue(key, out list) || idx >= list.Count) {
-      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png");
+      Snapshot(hWnd, winIdx, pid, appName, Math.Max(DEFAULT_MAX_ELEMENTS, idx + 1), true, DEFAULT_MAX_EDGE, "png", false);
       _elements.TryGetValue(key, out list);
     }
     if (list == null || idx < 0 || idx >= list.Count) { err = Fail("element_not_found", "Element " + idx + " not found.", null); return null; }
@@ -622,13 +608,15 @@ public static class AlookWinComputerHelper {
     IntPtr hWnd = ResolveTarget(p, out pid, out appName, out selIdx, out err);
     if (err != null) return err;
 
-    bool restore = Bool(p, "restoreWindow", false), noShot = Bool(p, "noScreenshot", false);
+    bool restore = Bool(p, "restoreWindow", false), noShot = Bool(p, "noScreenshot", false) || Bool(p, "textOnly", false);
     int elIdx = Int(p, "elementIndex", -1);
     IntPtr fgBefore = GetForegroundWindow();
     string effect = "confirmed", route = "accessibility", evidence = "", committed = null, delivery = "background";
     object pat;
 
-    if (kind == "click" && elIdx >= 0) {
+    if (kind == "windowAction") {
+      return ExecuteWindowAction(hWnd, selIdx, pid, appName, fgBefore, noShot, p);
+    } else if (kind == "click" && elIdx >= 0) {
       AutomationElement el = RequireElement(hWnd, selIdx, pid, appName, elIdx, true, out err);
       if (err != null) return err;
       string btn = Str(p, "button", "left");
@@ -725,10 +713,26 @@ public static class AlookWinComputerHelper {
         string dir = Str(p, "direction", "down");
         if (!SendWheel(cx, cy, dir, Int(p, "amount", 3))) return UipiFail();
         evidence = "SendInput:wheel:" + dir;
+      } else if (kind == "hover") {
+        int hx, hy;
+        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "elementIndex", "x", "y", cx, cy, out hx, out hy, out err)) return err;
+        int waitMs = Math.Max(0, Math.Min(3000, Int(p, "waitMs", 100)));
+        return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:hover:" + hx + "," + hy, false, () => {
+          if (!SendMove(hx, hy)) return false;
+          if (waitMs > 0) Thread.Sleep(waitMs);
+          return true;
+        });
+      } else if (kind == "drag") {
+        int fx, fy, tx, ty;
+        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "fromElementIndex", "fromX", "fromY", cx, cy, out fx, out fy, out err)) return err;
+        if (!ResolvePoint(hWnd, selIdx, pid, appName, p, "toElementIndex", "toX", "toY", cx, cy, out tx, out ty, out err)) return err;
+        string btn = Str(p, "button", "left");
+        int steps = Math.Max(2, Math.Min(30, Int(p, "steps", 10))), dur = Math.Max(50, Math.Min(3000, Int(p, "durationMs", 250)));
+        return RunPointerOp(hWnd, selIdx, pid, appName, fgBefore, restore, noShot, kind, "SendInput:drag:" + btn, true, () => SendDrag(fx, fy, tx, ty, btn, steps, dur));
       } else return Fail("action_not_supported", "Unsupported action: " + kind, null);
     }
 
-    Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png");
+    Hashtable snap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false);
     return Ok(Map(
       "action", kind, "effect", effect, "delivery", delivery, "route", route,
       "evidence", evidence, "committed", committed, "verified", effect == "confirmed", "snapshot", snap
@@ -791,8 +795,15 @@ public static class AlookWinComputerHelper {
           IntPtr hWnd = ResolveTarget(p, out pid, out name, out selIdx, out err);
           if (err != null) return err;
           bool noShot = Bool(p, "noScreenshot", false) || Bool(p, "textOnly", false);
-          return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png")));
+          bool annotate = Bool(p, "annotate", false);
+          return Ok(Snapshot(hWnd, selIdx, pid, name, Int(p, "maxElements", DEFAULT_MAX_ELEMENTS), noShot, Int(p, "screenshotMaxEdge", DEFAULT_MAX_EDGE), Str(p, "screenshotFormat", "png"), annotate));
         }
+        case "readClipboard":
+          return ReadClipboard(p);
+        case "writeClipboard":
+          return WriteClipboard(p);
+        case "captureDisplay":
+          return CaptureDisplay(p);
         case "action":
           return ExecuteAction(kind, p);
         default:
@@ -809,7 +820,8 @@ public static class AlookWinComputerHelper {
 }
 '@
 
-Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @(
+$primitivesSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "primitives.cs") -Raw -Encoding UTF8
+Add-Type -TypeDefinition ($csharpSource + "`n" + $primitivesSource) -ReferencedAssemblies @(
   "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Drawing", "System.Core"
 )
 

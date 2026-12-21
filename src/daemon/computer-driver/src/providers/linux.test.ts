@@ -49,11 +49,15 @@ describe("Linux native provider", () => {
     expect(waylandCaps.actions.pressKey).toBe(false);
     expect(waylandCaps.actions.hotkey).toBe(false);
     expect(waylandCaps.actions.scroll).toBe(false);
+    expect(waylandCaps.actions.hover).toBe(false);
+    expect(waylandCaps.actions.drag).toBe(false);
+    expect(waylandCaps.actions.windowAction).toBe(false);
+    expect(waylandCaps.actions.clipboard).toBe(true);
     expect(waylandCaps.actions.secondaryAction).toBe(false);
 
     const scriptPath = resolveLinuxHelperScriptPath();
     expect(scriptPath.replaceAll("\\", "/")).toMatch(/assets\/linux\/runtime\.py$/);
-    const source = readFileSync(scriptPath, "utf8");
+    const source = `${readFileSync(scriptPath, "utf8")}\n${readFileSync(join(scriptPath, "..", "primitives.py"), "utf8")}`;
     expect(source).toContain("PASSWORD_TEXT");
     expect(source).toContain("[REDACTED]");
     expect(source).toContain("hyprpolkitagent");
@@ -374,6 +378,122 @@ describe("Linux native provider", () => {
       expect(shotRes.shotPath).toMatch(/computer-driver-[0-9a-f]+\.png$/);
       expect(shotRes.fileMode).toBe(0o600);
       expect(shotRes.symlinkRejected).toBe(true);
+
+      // Verify new CUA primitives (hover, drag, windowAction, readClipboard/writeClipboard, captureDisplay),
+      // Wayland spectacle/gnome-screenshot fallbacks, 0o600 perms, and PIL-missing fail-open annotation.
+      const primOut = execFileSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          [
+            "import importlib.util, json, os, stat, sys, types",
+            "spec = importlib.util.spec_from_file_location('alook_linux_runtime', sys.argv[1])",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "class FakeState:",
+            "  def __init__(self, states): self.states = set(states)",
+            "  def contains(self, s): return s in self.states",
+            "class FakeComp:",
+            "  def __init__(self, bounds): self._bounds = bounds",
+            "  def get_extents(self, _): return types.SimpleNamespace(x=self._bounds[0], y=self._bounds[1], width=self._bounds[2], height=self._bounds[3])",
+            "class FakeNode:",
+            "  def __init__(self, name, pid=0, states=(), bounds=None, children=(), role='push_button'):",
+            "    self._name, self._pid, self._states, self._bounds, self._children, self._role = name, pid, states, bounds, children, role",
+            "  def get_name(self): return self._name",
+            "  def get_process_id(self): return self._pid",
+            "  def get_state_set(self): return FakeState(self._states)",
+            "  def get_component_iface(self): return FakeComp(self._bounds) if self._bounds else None",
+            "  def get_child_count(self): return len(self._children)",
+            "  def get_child_at_index(self, i): return self._children[i]",
+            "  def get_role(self): return self._role",
+            "  def get_role_name(self): return self._role",
+            "  def get_text_iface(self): return None",
+            "btnA = FakeNode('BtnA', states=(2,), bounds=(10, 20, 40, 20))",
+            "btnB = FakeNode('BtnB', states=(2,), bounds=(110, 120, 40, 20))",
+            "win = FakeNode('WorkWin', pid=888, states=(1, 2), bounds=(0, 0, 800, 600), children=(btnA, btnB))",
+            "app = FakeNode('Editor', pid=888, children=(win,))",
+            "desktop = FakeNode('desktop', children=(app,))",
+            "mod.Atspi = types.SimpleNamespace(StateType=types.SimpleNamespace(ACTIVE=1, ENABLED=2, ICONIFIED=3), CoordType=types.SimpleNamespace(SCREEN=0), Role=types.SimpleNamespace(PASSWORD_TEXT=99), get_desktop=lambda _: desktop)",
+            "calls = []",
+            "tools = {'xdotool': '/usr/bin/xdotool', 'wmctrl': '/usr/bin/wmctrl', 'xclip': '/usr/bin/xclip', 'import': '/usr/bin/import', 'xrandr': '/usr/bin/xrandr'}",
+            "which_fn = lambda name: tools.get(name)",
+            "mod.shutil.which = which_fn",
+            "mod.PRIMS.shutil.which = which_fn",
+            "mod.time.sleep = lambda _: None",
+            "def fake_run(cmd, **kwargs):",
+            "  calls.append(cmd)",
+            "  if len(cmd) > 1 and cmd[1] == 'getmouselocation': return types.SimpleNamespace(returncode=0, stdout='X=5\\nY=6\\n', stderr='')",
+            "  if len(cmd) > 1 and cmd[1] == 'search': return types.SimpleNamespace(returncode=0, stdout='555\\n', stderr='')",
+            "  if cmd[0].endswith('xclip') and '-o' in cmd: return types.SimpleNamespace(returncode=0, stdout='clip-payload', stderr='')",
+            "  if cmd[0].endswith('wl-paste'): return types.SimpleNamespace(returncode=0, stdout='wl-payload', stderr='')",
+            "  if cmd[0].endswith('xrandr'): return types.SimpleNamespace(returncode=0, stdout='HDMI-1 connected primary 1920x1080+0+0\\n', stderr='')",
+            "  if cmd[0].endswith(('import', 'spectacle', 'gnome-screenshot', 'grim')):",
+            "    out_p = cmd[-1]",
+            "    with open(out_p, 'wb') as f: f.write(b'PNG')",
+            "    return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
+            "  return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
+            "mod.subprocess.run = fake_run",
+            "mod.PRIMS.subprocess.run = fake_run",
+            "os.environ['DISPLAY'] = ':0'; os.environ.pop('WAYLAND_DISPLAY', None)",
+            "mod.dispatch({'op': 'getAppState', 'params': {'app': 'Editor', 'noScreenshot': True}})",
+            "hov = mod.dispatch({'op': 'action', 'kind': 'hover', 'params': {'app': 'Editor', 'elementIndex': 1, 'waitMs': 50, 'restoreWindow': True, 'noScreenshot': True}})",
+            "drg = mod.dispatch({'op': 'action', 'kind': 'drag', 'params': {'app': 'Editor', 'fromElementIndex': 1, 'toElementIndex': 2, 'steps': 3, 'durationMs': 60, 'restoreWindow': True, 'noScreenshot': True}})",
+            "wa_move = mod.dispatch({'op': 'action', 'kind': 'windowAction', 'params': {'app': 'Editor', 'action': 'move', 'x': 50, 'y': 60, 'noScreenshot': True}})",
+            "wa_close_denied = mod.dispatch({'op': 'action', 'kind': 'windowAction', 'params': {'app': 'Editor', 'action': 'close'}})",
+            "wa_close_ok = mod.dispatch({'op': 'action', 'kind': 'windowAction', 'params': {'app': 'Editor', 'action': 'close', 'allowClose': True}})",
+            "clip_r = mod.dispatch({'op': 'readClipboard', 'params': {'maxChars': 4}})",
+            "clip_w = mod.dispatch({'op': 'writeClipboard', 'params': {'text': 'hello'}})",
+            "disp = mod.dispatch({'op': 'captureDisplay', 'params': {'displayIndex': 0}})",
+            "disp_mode = oct(stat.S_IMODE(os.stat(disp['result']['screenshot']['path']).st_mode))",
+            "os.unlink(disp['result']['screenshot']['path'])",
+            "os.environ['WAYLAND_DISPLAY'] = 'wayland-0'",
+            "tools.clear(); tools['spectacle'] = '/usr/bin/spectacle'; tools['wl-paste'] = '/usr/bin/wl-paste'",
+            "wl_perms = mod.dispatch({'op': 'permissions'})",
+            "wl_disp_spec = mod.dispatch({'op': 'captureDisplay', 'params': {'displayIndex': 0}})",
+            "spec_mode = oct(stat.S_IMODE(os.stat(wl_disp_spec['result']['screenshot']['path']).st_mode))",
+            "os.unlink(wl_disp_spec['result']['screenshot']['path'])",
+            "tools.clear(); tools['gnome-screenshot'] = '/usr/bin/gnome-screenshot'",
+            "wl_disp_gnome = mod.dispatch({'op': 'captureDisplay', 'params': {'displayIndex': 0}})",
+            "os.unlink(wl_disp_gnome['result']['screenshot']['path'])",
+            "wl_hov = mod.dispatch({'op': 'action', 'kind': 'hover', 'params': {'app': 'Editor', 'x': 1, 'y': 2}})",
+            "wl_wa = mod.dispatch({'op': 'action', 'kind': 'windowAction', 'params': {'app': 'Editor', 'action': 'minimize'}})",
+            "pw_win = FakeNode('Vault', pid=999, states=(1, 2)); pw_app = FakeNode('1Password', pid=999, children=(pw_win,))",
+            "desktop._children = (app, pw_app)",
+            "blocked_disp = mod.dispatch({'op': 'captureDisplay', 'params': {'displayIndex': 0}})",
+            "blocked_clip = mod.dispatch({'op': 'readClipboard', 'params': {}})",
+            "sys.modules['PIL'] = None",
+            "ann_ok, ann_note = mod.PRIMS.annotate_screenshot_file(sys.argv[1], [{'index': 1, 'bounds': {'x': 0, 'y': 0, 'width': 10, 'height': 10}}], None)",
+            "print(json.dumps({'hovOk': hov['ok'], 'drgOk': drg['ok'], 'waMoveOk': wa_move['ok'], 'waCloseDenied': wa_close_denied['code'], 'waCloseOk': wa_close_ok['ok'], 'clipR': clip_r['result'], 'clipW': clip_w['result'], 'dispMode': disp_mode, 'wlPermsShot': wl_perms['result'][1]['granted'], 'specOk': wl_disp_spec['ok'], 'specMode': spec_mode, 'gnomeOk': wl_disp_gnome['ok'], 'wlHov': wl_hov['code'], 'wlWa': wl_wa['code'], 'blockedDisp': blocked_disp['code'], 'blockedClip': blocked_clip['code'], 'annOk': ann_ok, 'annNote': ann_note, 'hadSpectacle': any(c[0].endswith('spectacle') for c in calls), 'hadGnome': any(c[0].endswith('gnome-screenshot') for c in calls), 'hadMouseUp': any(len(c) > 1 and c[1] == 'mouseup' for c in calls)}))",
+          ].join("\n"),
+          scriptPath,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const pr = JSON.parse(primOut.trim()) as Record<string, unknown>;
+      expect(pr).toEqual({
+        hovOk: true,
+        drgOk: true,
+        waMoveOk: true,
+        waCloseDenied: "permission_denied",
+        waCloseOk: true,
+        clipR: { ok: true, text: "clip", length: 12, truncated: true, empty: false },
+        clipW: { ok: true, length: 5 },
+        dispMode: "0o600",
+        wlPermsShot: true,
+        specOk: true,
+        specMode: "0o600",
+        gnomeOk: true,
+        wlHov: "unsupported_capability",
+        wlWa: "unsupported_capability",
+        blockedDisp: "app_blocked",
+        blockedClip: "app_blocked",
+        annOk: false,
+        annNote: "Pillow (PIL) is not installed; saved unannotated screenshot.",
+        hadSpectacle: true,
+        hadGnome: true,
+        hadMouseUp: true,
+      });
     }
   });
 

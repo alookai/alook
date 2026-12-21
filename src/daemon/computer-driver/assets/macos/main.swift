@@ -46,7 +46,7 @@ private func matchesTokens(_ values: [String?], _ tokens: [String], exactNames: 
   return false
 }
 
-private func assertAppAllowed(name: String?, bundleId: String? = nil) throws {
+func assertAppAllowed(name: String?, bundleId: String? = nil) throws {
   let label = stripControlAndFormat(name ?? bundleId ?? "app").trimmingCharacters(in: .whitespacesAndNewlines)
   if matchesTokens([name, bundleId], securityPromptTokens) {
     throw HelperError("security_prompt_blocked", "Automation is blocked for OS security prompt \"\(label)\".",
@@ -58,7 +58,7 @@ private func assertAppAllowed(name: String?, bundleId: String? = nil) throws {
   }
 }
 
-private func assertNoActiveSecurityPrompt() throws {
+func assertNoActiveSecurityPrompt() throws {
   if let front = NSWorkspace.shared.frontmostApplication, matchesTokens([front.localizedName, front.bundleIdentifier], securityPromptTokens) {
     throw HelperError("security_prompt_blocked", "Synthetic input blocked while OS security prompt \"\(front.localizedName ?? "SecurityPrompt")\" is frontmost.",
                       hint: "Security and permission dialogs require direct user interaction.")
@@ -77,7 +77,7 @@ private func assertNoActiveSecurityPrompt() throws {
   }
 }
 
-private func axAttr(_ el: AXUIElement, _ attr: String) -> AnyObject? {
+func axAttr(_ el: AXUIElement, _ attr: String) -> AnyObject? {
   var value: AnyObject?
   return AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success ? value : nil
 }
@@ -90,13 +90,13 @@ private func asBool(_ raw: AnyObject?) -> Bool? {
   return (raw as? Bool) ?? (raw as? NSNumber)?.boolValue
 }
 private func axString(_ el: AXUIElement, _ attr: String) -> String? { asString(axAttr(el, attr)) }
-private func axBool(_ el: AXUIElement, _ attr: String) -> Bool? { asBool(axAttr(el, attr)) }
+func axBool(_ el: AXUIElement, _ attr: String) -> Bool? { asBool(axAttr(el, attr)) }
 
-private let nodeBatchAttrs: CFArray = [
+private let nodeBatchAttrNames: [String] = [
   kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
   kAXPlaceholderValueAttribute, kAXValueAttribute, kAXEnabledAttribute,
   kAXFocusedAttribute, kAXChildrenAttribute, kAXIdentifierAttribute,
-] as [CFString] as CFArray
+]
 
 private let passthroughContainerRoles: Set<String> = [
   "AXGroup", "AXGenericElement", "AXUnknown", "AXScrollArea",
@@ -114,7 +114,7 @@ private func hasInteractiveAction(_ el: AXUIElement) -> Bool {
 
 private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
   var values: CFArray?
-  guard AXUIElementCopyMultipleAttributeValues(el, nodeBatchAttrs, [], &values) == .success,
+  guard AXUIElementCopyMultipleAttributeValues(el, nodeBatchAttrNames as CFArray, [], &values) == .success,
         let arr = values as? [AnyObject] else { return Array(repeating: nil, count: 10) }
   return arr.map { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetType($0 as! AXValue) == .axError ? nil : $0 }
 }
@@ -149,7 +149,7 @@ private func quote(_ text: String) -> String {
 }
 
 private struct CGWinRecord { let windowId: CGWindowID; let pid: pid_t; let title: String; let bounds: CGRect }
-private struct ResolvedWindow { let axWindow: AXUIElement; let cgWindowId: CGWindowID?; let info: [String: Any]; let id: String; let bounds: CGRect? }
+struct ResolvedWindow { let axWindow: AXUIElement; let cgWindowId: CGWindowID?; let info: [String: Any]; let id: String; let bounds: CGRect? }
 
 private func queryCGWindows(onScreenOnly: Bool) -> [CGWinRecord] {
   let opts: CGWindowListOption = onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.excludeDesktopElements]
@@ -165,7 +165,7 @@ private func queryCGWindows(onScreenOnly: Bool) -> [CGWinRecord] {
   }
 }
 
-private func appInfoDict(_ app: NSRunningApplication) -> [String: Any] {
+func appInfoDict(_ app: NSRunningApplication) -> [String: Any] {
   let pid = Int(app.processIdentifier)
   var dict: [String: Any] = [
     "id": app.bundleIdentifier ?? "pid-\(pid)", "name": app.localizedName ?? app.bundleIdentifier ?? "pid-\(pid)",
@@ -248,7 +248,7 @@ private func enumerateWindows(for app: NSRunningApplication) throws -> [Resolved
   }
 }
 
-private func selectWindow(_ app: NSRunningApplication, params: [String: Any]) throws -> ResolvedWindow {
+func selectWindow(_ app: NSRunningApplication, params: [String: Any]) throws -> ResolvedWindow {
   let windows = try enumerateWindows(for: app)
   guard !windows.isEmpty else { throw HelperError("window_not_found", "No accessible windows found for \"\(app.localizedName ?? "app")\".") }
   if let wid = params["windowId"] as? String, !wid.isEmpty {
@@ -262,7 +262,7 @@ private func selectWindow(_ app: NSRunningApplication, params: [String: Any]) th
   return windows.first(where: { ($0.info["focused"] as? Bool) == true }) ?? windows[0]
 }
 
-private final class SingleFrameReceiver: NSObject, SCStreamOutput {
+final class SingleFrameReceiver: NSObject, SCStreamOutput {
   private let sema: DispatchSemaphore
   private let lock = NSLock()
   private let ciContext = CIContext()
@@ -284,7 +284,9 @@ private final class SingleFrameReceiver: NSObject, SCStreamOutput {
   }
 }
 
-private func captureWindowScreenshot(cgWindowId: CGWindowID?, captureId: String, params: [String: Any]) -> [String: Any] {
+private func captureWindowScreenshot(
+  cgWindowId: CGWindowID?, captureId: String, params: [String: Any], boxes: [AnnotatedBox] = [], windowBounds: CGRect? = nil
+) -> [String: Any] {
   let format = ((params["screenshotFormat"] as? String)?.lowercased() == "jpeg") ? "jpeg" : "png"
   let shotError: (String) -> [String: Any] = { ["path": "", "format": format, "error": $0] }
   guard CGPreflightScreenCaptureAccess() else { return shotError("Screen Recording permission not granted.") }
@@ -316,52 +318,22 @@ private func captureWindowScreenshot(cgWindowId: CGWindowID?, captureId: String,
   let filter = SCContentFilter(desktopIndependentWindow: targetWin)
   let config = SCStreamConfiguration()
   config.showsCursor = false; config.scalesToFit = true; config.width = outW; config.height = outH
+  let (captured, capErr) = captureWithScreenCaptureKit(filter: filter, config: config)
+  if let capErr { return shotError(capErr) }
+  guard var cgImage = captured else { return shotError("Failed to capture window image.") }
 
-  var capturedImage: CGImage?
-  var captureErr: Error?
-  if #available(macOS 14.0, *) {
-    let sema = DispatchSemaphore(value: 0)
-    SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { img, err in
-      lock.lock(); capturedImage = img; captureErr = err; lock.unlock()
-      sema.signal()
-    }
-    if sema.wait(timeout: .now() + 6.0) == .timedOut { return shotError("ScreenCaptureKit screenshot timed out.") }
-  } else {
-    let sema = DispatchSemaphore(value: 0)
-    let receiver = SingleFrameReceiver(sema)
-    let stream = SCStream(filter: filter, configuration: config, delegate: nil)
-    do {
-      try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: DispatchQueue(label: "computer-driver.sck"))
-      let startSema = DispatchSemaphore(value: 0)
-      stream.startCapture { err in lock.lock(); captureErr = err; lock.unlock(); startSema.signal() }
-      _ = startSema.wait(timeout: .now() + 4.0)
-      lock.lock(); let startFailed = captureErr != nil; lock.unlock()
-      if !startFailed { _ = sema.wait(timeout: .now() + 4.0) }
-      let stopSema = DispatchSemaphore(value: 0)
-      stream.stopCapture { _ in stopSema.signal() }
-      _ = stopSema.wait(timeout: .now() + 2.0)
-      lock.lock(); capturedImage = receiver.readImage(); lock.unlock()
-    } catch { lock.lock(); captureErr = error; lock.unlock() }
+  let wantsAnnotate = (params["annotate"] as? Bool) == true
+  var didAnnotate: Bool? = nil
+  if wantsAnnotate, let wb = windowBounds ?? Optional(targetWin.frame), let drawn = drawSomAnnotations(on: cgImage, boxes: boxes, windowBounds: wb) {
+    cgImage = drawn
+    didAnnotate = true
+  } else if wantsAnnotate {
+    didAnnotate = false
   }
-
-  lock.lock(); let finalImage = capturedImage; let finalErr = captureErr; lock.unlock()
-  if let err = finalErr { return shotError(err.localizedDescription) }
-  guard let cgImage = finalImage else { return shotError("Failed to capture window image.") }
-
-  let ext = format == "jpeg" ? "jpg" : "png"
-  let uti = (format == "jpeg" ? UTType.jpeg : UTType.png).identifier as CFString
-  let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("computer-driver-\(captureId).\(ext)")
-  guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, uti, 1, nil) else { return shotError("Failed creating screenshot output file.") }
-  CGImageDestinationAddImage(dest, cgImage, format == "jpeg" ? ([kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary) : nil)
-  guard CGImageDestinationFinalize(dest) else { return shotError("Failed writing screenshot image data.") }
-  return [
-    "captureId": captureId, "path": fileURL.path, "format": format,
-    "scale": (Double(outW) / Double(targetWin.frame.width) * 1000).rounded() / 1000,
-    "width": cgImage.width, "height": cgImage.height,
-  ]
+  return writeScreenshotImage(cgImage, captureId: captureId, format: format, scale: Double(outW) / Double(targetWin.frame.width), annotated: didAnnotate)
 }
 
-private final class HelperState {
+final class HelperState {
   static let maxNodes = 1200
   static let maxDepth = 64
   static let maxCachedWindows = 32
@@ -379,7 +351,7 @@ private final class HelperState {
   }
 }
 
-private func observeWindow(
+func observeWindow(
   app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], subtreeIndex: Int?, state: HelperState
 ) throws -> [String: Any] {
   let windowKey = "\(app.processIdentifier):\(win.id)"
@@ -390,63 +362,57 @@ private func observeWindow(
     }
     rootEl = found
   }
-
   let requestedMax = (params["maxElements"] as? NSNumber)?.intValue
   let nodeLimit = requestedMax != nil ? min(max(1, requestedMax!), HelperState.maxNodes) : HelperState.maxNodes
   let deadline = ProcessInfo.processInfo.systemUptime + 8.0
-  var lines: [String] = []
-  var elMap: [Int: AXUIElement] = [:]
-  var truncated = false
-  var nextIndex = 0
+  let wantsShot = (params["noScreenshot"] as? Bool) != true && (params["textOnly"] as? Bool) != true
+  let collectBoxes = wantsShot && (params["annotate"] as? Bool) == true
+  var lines: [String] = []; var elMap: [Int: AXUIElement] = [:]; var boxes: [AnnotatedBox] = []; var truncated = false; var nextIndex = 0
 
-  func walk(_ el: AXUIElement, depth: Int, traversalDepth: Int) {
+  func walkChildren(_ children: [AXUIElement]?, depth: Int, traversalDepth: Int, ancestors: [AXUIElement]) {
+    guard let children else { return }
+    for child in children {
+      if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
+      walk(child, depth: depth, traversalDepth: traversalDepth, ancestors: ancestors)
+    }
+  }
+  func walk(_ el: AXUIElement, depth: Int, traversalDepth: Int, ancestors: [AXUIElement]) {
     if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; return }
-    if traversalDepth > HelperState.maxDepth { return }
+    if traversalDepth > HelperState.maxDepth || ancestors.contains(where: { CFEqual($0, el) }) { return }
+    let nextAncestors = ancestors + [el]
     let b = axCopyBatch(el)
-    let rawRole = asString(b[0]) ?? "AXUnknown"
-    let subrole = asString(b[1]) ?? ""
+    let rawRole = asString(b[0]) ?? "AXUnknown"; let subrole = asString(b[1]) ?? ""
     let shortRole = rawRole.hasPrefix("AX") ? String(rawRole.dropFirst(2)) : rawRole
     let title = asString(b[2]) ?? ""; let desc = asString(b[3]) ?? ""; let placeholder = asString(b[4]) ?? ""
     let cleanLabel = sanitizeText(!title.isEmpty ? title : (!desc.isEmpty ? desc : placeholder))
     let cleanVal = isSecureRole(rawRole, subrole) ? "[REDACTED]" : sanitizeText(asString(b[5]) ?? "")
-    let cleanId = sanitizeText(asString(b[9]) ?? "")
-    let focused = asBool(b[7]) == true
+    let cleanId = sanitizeText(asString(b[9]) ?? ""); let focused = asBool(b[7]) == true
     let children = b[8] as? [AXUIElement]
-
     if traversalDepth > 0 && passthroughContainerRoles.contains(rawRole)
       && cleanLabel.isEmpty && cleanVal.isEmpty && cleanId.isEmpty && !focused && !hasInteractiveAction(el) {
-      if let children {
-        for child in children {
-          if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
-          walk(child, depth: depth, traversalDepth: traversalDepth + 1)
-        }
-      }
+      walkChildren(children, depth: depth, traversalDepth: traversalDepth + 1, ancestors: nextAncestors)
       return
     }
-
     let idx = nextIndex; nextIndex += 1; elMap[idx] = el
+    if collectBoxes && boxes.count < 80 && depth > 0 && (somInteractiveRoles.contains(rawRole) || hasInteractiveAction(el)) {
+      if let r = axBounds(el), r.width > 1, r.height > 1 { boxes.append(AnnotatedBox(index: idx, rect: r)) }
+    }
     var parts = ["\(String(repeating: "\t", count: depth))\(idx) \(shortRole)"]
     if !cleanLabel.isEmpty { parts.append(quote(cleanLabel)) }
     if !cleanVal.isEmpty && cleanVal != cleanLabel { parts.append("value=\(quote(cleanVal))") }
     if asBool(b[6]) == false { parts.append("[disabled]") }
     if focused && depth > 0 { parts.append("[focused]") }
     lines.append(parts.joined(separator: " "))
-
-    if let children {
-      for child in children {
-        if nextIndex >= nodeLimit || ProcessInfo.processInfo.systemUptime >= deadline { truncated = true; break }
-        walk(child, depth: depth + 1, traversalDepth: traversalDepth + 1)
-      }
-    }
+    walkChildren(children, depth: depth + 1, traversalDepth: traversalDepth + 1, ancestors: nextAncestors)
   }
 
-  walk(rootEl, depth: 0, traversalDepth: 0)
+  walk(rootEl, depth: 0, traversalDepth: 0, ancestors: [])
   if subtreeIndex == nil { state.storeElements(windowKey: windowKey, map: elMap) }
   let snapId = state.nextSnapshotId()
   var result: [String: Any] = ["id": snapId, "app": appInfoDict(app), "window": win.info, "treeText": lines.joined(separator: "\n"), "elementCount": nextIndex]
   if truncated { result["truncated"] = true }
-  if (params["noScreenshot"] as? Bool) != true && (params["textOnly"] as? Bool) != true {
-    result["screenshot"] = captureWindowScreenshot(cgWindowId: win.cgWindowId, captureId: snapId, params: params)
+  if wantsShot {
+    result["screenshot"] = captureWindowScreenshot(cgWindowId: win.cgWindowId, captureId: snapId, params: params, boxes: boxes, windowBounds: win.bounds)
   }
   return result
 }
@@ -463,6 +429,18 @@ private let keyCodeMap: [String: CGKeyCode] = [
   "delete": 117, "forwarddelete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
 ]
 
+func axSetBool(_ el: AXUIElement, _ attr: String, _ val: Bool) -> Bool {
+  AXUIElementSetAttributeValue(el, attr as CFString, val ? kCFBooleanTrue : kCFBooleanFalse) == .success
+}
+func pressAxButton(_ win: AXUIElement, _ attr: String) -> Bool {
+  guard let raw = axAttr(win, attr), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+  return AXUIElementPerformAction(raw as! AXUIElement, kAXPressAction as CFString) == .success
+}
+func activateApp(_ app: NSRunningApplication) {
+  _ = axSetBool(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute, true)
+  if #available(macOS 14.0, *) { app.activate() } else { app.activate(options: [.activateIgnoringOtherApps]) }
+}
+
 private func isTargetWindowFocused(_ app: NSRunningApplication, win: ResolvedWindow) -> Bool {
   let appEl = AXUIElementCreateApplication(app.processIdentifier)
   if !(app.isActive || axBool(appEl, kAXFrontmostAttribute) == true) || axBool(win.axWindow, kAXMinimizedAttribute) == true { return false }
@@ -477,13 +455,9 @@ private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, 
     throw HelperError("background_unavailable", "Target window in \"\(app.localizedName ?? "app")\" is not focused for synthetic input.",
                       hint: "Pass \"restoreWindow\": true to bring the target window forward for synthetic pointer/keyboard input.")
   }
-  if axBool(win.axWindow, kAXMinimizedAttribute) == true {
-    _ = AXUIElementSetAttributeValue(win.axWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-  }
-  let appEl = AXUIElementCreateApplication(app.processIdentifier)
-  _ = AXUIElementSetAttributeValue(appEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-  if #available(macOS 14.0, *) { app.activate() } else { app.activate(options: [.activateIgnoringOtherApps]) }
-  _ = AXUIElementSetAttributeValue(win.axWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
+  if axBool(win.axWindow, kAXMinimizedAttribute) == true { _ = axSetBool(win.axWindow, kAXMinimizedAttribute, false) }
+  activateApp(app)
+  _ = axSetBool(win.axWindow, kAXMainAttribute, true)
   _ = AXUIElementPerformAction(win.axWindow, kAXRaiseAction as CFString)
 
   let deadline = ProcessInfo.processInfo.systemUptime + 0.45
@@ -493,8 +467,10 @@ private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, 
   }
   try assertNoActiveSecurityPrompt()
   guard isTargetWindowFocused(app, win: win) else {
-    throw HelperError("window_not_focused", "Failed to focus target window in \"\(app.localizedName ?? "app")\".",
-                      hint: "Ensure the window is not blocked by another modal dialog.")
+    let lockHint = isScreenLocked()
+      ? "macOS screen is currently locked; unlock the display to allow window and UI actions."
+      : "Ensure the window is not blocked by another modal dialog."
+    throw HelperError("window_not_focused", "Failed to focus target window in \"\(app.localizedName ?? "app")\".", hint: lockHint)
   }
 }
 
@@ -621,6 +597,30 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     evidence = "cgevent:typeText"
   }
 
+  func withRestoredPointer(delayBeforeWarp: Bool, body: () throws -> [String: Any]) throws -> [String: Any] {
+    let prevApp = NSWorkspace.shared.frontmostApplication
+    let savedCursor = CGEvent(source: nil)?.location
+    try ensureForeground(app, win: win, restoreWindow: restoreWindow)
+    defer {
+      if let prev = savedCursor {
+        if delayBeforeWarp { usleep(20_000) }
+        CGWarpMouseCursorPosition(prev)
+      }
+      if restoreWindow { restorePreviousApp(prevApp, target: app) }
+    }
+    return try body()
+  }
+
+  func resolvePoint(_ idxKey: String, _ xKey: String, _ yKey: String, label: String) throws -> CGPoint {
+    if let idx = (params[idxKey] as? NSNumber)?.intValue {
+      let el = try lookupElement(idx, requireEnabled: false)
+      guard let r = axBounds(el) else { throw HelperError("element_not_clickable", "Element \(idx) has no screen bounds for \(label).") }
+      return CGPoint(x: r.midX, y: r.midY)
+    }
+    if let x = (params[xKey] as? NSNumber)?.doubleValue, let y = (params[yKey] as? NSNumber)?.doubleValue { return CGPoint(x: x, y: y) }
+    throw HelperError("invalid_argument", "\(label) requires elementIndex or x/y coordinates.")
+  }
+
   switch kind {
   case "click":
     let button = (params["button"] as? String) ?? "left"; let clicks = (params["clicks"] as? NSNumber)?.intValue ?? 1
@@ -707,6 +707,32 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     try postScroll(at: pt, direction: (params["direction"] as? String) ?? "down", amount: (params["amount"] as? NSNumber)?.intValue ?? 3)
     delivery = "foreground"; route = "cgevent"; effect = "unverifiable"
 
+  case "hover":
+    let pt = try resolvePoint("elementIndex", "x", "y", label: "hover")
+    return try withRestoredPointer(delayBeforeWarp: false) {
+      CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+      let waitMs = min(max(0, (params["waitMs"] as? NSNumber)?.intValue ?? 100), 3000)
+      if waitMs > 0 { usleep(UInt32(waitMs) * 1000) }
+      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
+      return ["action": kind, "effect": "unverifiable", "delivery": "foreground", "route": "cgevent", "evidence": "cgevent:hover(\(Int(pt.x)),\(Int(pt.y)))", "snapshot": snap]
+    }
+
+  case "drag":
+    let fromPt = try resolvePoint("fromElementIndex", "fromX", "fromY", label: "drag")
+    let toPt = try resolvePoint("toElementIndex", "toX", "toY", label: "drag")
+    let button = (params["button"] as? String) == "right" ? "right" : "left"
+    let steps = min(max(2, (params["steps"] as? NSNumber)?.intValue ?? 10), 30)
+    let durationMs = min(max(50, (params["durationMs"] as? NSNumber)?.intValue ?? 250), 3000)
+    return try withRestoredPointer(delayBeforeWarp: true) {
+      try postDrag(from: fromPt, to: toPt, button: button, steps: steps, durationMs: durationMs)
+      usleep(30_000)
+      let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state)
+      return ["action": kind, "effect": "unverifiable", "delivery": "foreground", "route": "cgevent", "evidence": "cgevent:drag(\(button),\(steps)steps)", "snapshot": snap]
+    }
+
+  case "windowAction":
+    return try performWindowAction(app: app, win: win, params: params, state: state)
+
   default: throw HelperError("action_not_supported", "Unsupported action kind \"\(kind)\".")
   }
 
@@ -760,18 +786,11 @@ private func launchApp(_ params: [String: Any]) throws -> [String: Any] {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     proc.arguments = ["-g", "-a", targetURL.path]
-    proc.standardOutput = FileHandle.nullDevice
-    proc.standardError = FileHandle.nullDevice
+    proc.standardOutput = FileHandle.nullDevice; proc.standardError = FileHandle.nullDevice
     if (try? proc.run()) != nil {
       let openDeadline = ProcessInfo.processInfo.systemUptime + 5.0
-      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline {
-        usleep(50_000)
-      }
-      if proc.isRunning {
-        proc.terminate()
-      } else {
-        usedOpenBg = proc.terminationStatus == 0
-      }
+      while proc.isRunning && ProcessInfo.processInfo.systemUptime < openDeadline { usleep(50_000) }
+      if proc.isRunning { proc.terminate() } else { usedOpenBg = proc.terminationStatus == 0 }
     }
   }
 
@@ -820,6 +839,9 @@ private func handleOp(_ op: String, params: [String: Any], state: HelperState) t
     guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
     let app = try resolveRunningApp(appName)
     return try observeWindow(app: app, win: try selectWindow(app, params: params), params: params, subtreeIndex: (params["elementIndex"] as? NSNumber)?.intValue, state: state)
+  case "readClipboard": return try readClipboard(params)
+  case "writeClipboard": return try writeClipboard(params)
+  case "captureDisplay": return try captureDisplay(params, state: state)
   case "action":
     guard let kind = params["kind"] as? String else { throw HelperError("invalid_argument", "\"kind\" is required.") }
     return try performAction(kind: kind, params: (params["params"] as? [String: Any]) ?? [:], state: state)
@@ -833,33 +855,50 @@ private func writeJSONLine(_ obj: [String: Any]) {
   }
 }
 
+func processRequestLine(_ trimmed: String, state: HelperState) -> [String: Any] {
+  do {
+    guard let data = trimmed.data(using: .utf8),
+          let req = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let op = req["op"] as? String else {
+      throw HelperError("invalid_argument", "Request must be a JSON object with an \"op\" string.")
+    }
+    var params = (req["params"] as? [String: Any]) ?? [:]
+    if op == "action", let kind = req["kind"] as? String { params = ["kind": kind, "params": params] }
+    return ["ok": true, "result": try handleOp(op, params: params, state: state)]
+  } catch let err as HelperError {
+    var errObj: [String: Any] = ["ok": false, "code": err.code, "error": err.message]
+    if let hint = err.hint { errObj["hint"] = hint }
+    return errObj
+  } catch {
+    return ["ok": false, "code": "accessibility_error", "error": error.localizedDescription]
+  }
+}
+
+private func parseArgValue(_ flag: String) -> String? {
+  let args = ProcessInfo.processInfo.arguments
+  guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
+  return args[idx + 1]
+}
+
 AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
 
-DispatchQueue.global(qos: .userInitiated).async {
-  let state = HelperState()
-  while let line = readLine(strippingNewline: true) {
-    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty { continue }
-    autoreleasepool {
-      do {
-        guard let data = trimmed.data(using: .utf8),
-              let req = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let op = req["op"] as? String else {
-          throw HelperError("invalid_argument", "Request must be a JSON object with an \"op\" string.")
-        }
-        var params = (req["params"] as? [String: Any]) ?? [:]
-        if op == "action", let kind = req["kind"] as? String { params = ["kind": kind, "params": params] }
-        writeJSONLine(["ok": true, "result": try handleOp(op, params: params, state: state)])
-      } catch let err as HelperError {
-        var errObj: [String: Any] = ["ok": false, "code": err.code, "error": err.message]
-        if let hint = err.hint { errObj["hint"] = hint }
-        writeJSONLine(errObj)
-      } catch {
-        writeJSONLine(["ok": false, "code": "accessibility_error", "error": error.localizedDescription])
+if let socketPath = parseArgValue("--socket"), let tokenFile = parseArgValue("--token-file") {
+  let idleMs = parseArgValue("--idle-timeout-ms").flatMap(Int.init) ?? 120_000
+  DispatchQueue.global(qos: .userInitiated).async {
+    runUdsServer(socketPath: socketPath, tokenFile: tokenFile, idleTimeoutMs: idleMs)
+  }
+} else {
+  DispatchQueue.global(qos: .userInitiated).async {
+    let state = HelperState()
+    while let line = readLine(strippingNewline: true) {
+      let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty { continue }
+      autoreleasepool {
+        writeJSONLine(processRequestLine(trimmed, state: state))
       }
     }
+    exit(0)
   }
-  exit(0)
 }
 
 RunLoop.main.run()

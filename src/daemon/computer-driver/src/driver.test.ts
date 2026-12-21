@@ -391,9 +391,18 @@ describe("ComputerDriver conformance", () => {
       expect(err).toMatchObject({ code: "unsupported_operation" });
     }
 
-    const readOps = ["capabilities", "permissions", "status", "listApps", "listWindows", "observe", "wait"];
-    const mutationOps = ["launchApp", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll"];
+    const readOps = [
+      "capabilities", "permissions", "status", "listApps", "listWindows", "observe", "wait",
+      "readClipboard", "captureDisplay",
+    ];
+    const mutationOps = [
+      "launchApp", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll",
+      "hover", "drag", "writeClipboard", "windowAction",
+    ];
     expect([...readOps, ...mutationOps].sort()).toEqual([...COMPUTER_COMMAND_OPS].sort());
+    const obsSchema = describeComputerSchema("observe");
+    expect(obsSchema.params.noScreenshot).not.toContain("post-action");
+    expect(obsSchema.params.annotate).toContain("Set-of-Mark");
     for (const op of readOps) {
       expect(isKnownComputerOp(op)).toBe(true);
       expect(isComputerMutationOp(op)).toBe(false);
@@ -452,5 +461,79 @@ describe("ComputerDriver conformance", () => {
       ]),
     ).rejects.toMatchObject({ code: "unsupported_operation" });
     expect(provider.calls).toHaveLength(callsBeforeInvalid);
+  });
+
+  it("validates and dispatches hover, drag, readClipboard, writeClipboard, windowAction, captureDisplay, and observe(annotate)", async () => {
+    const provider = createFakeComputerProvider({
+      initialClipboard: "hello world from clipboard",
+      snapshots: {
+        notes: {
+          id: "snap-1",
+          app: { id: "app-notes", name: "Notes", pid: 4201, active: true },
+          window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, focused: true },
+          treeText: '0 Window "Notes"\n\t1 Button "Item A"\n\t2 Button "Item B"',
+          elementCount: 3,
+          screenshot: { captureId: "cap-1", path: "/tmp/shot.png", format: "png", width: 800, height: 600, annotated: true },
+        },
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    // observe with annotate: true forwards flag cleanly
+    const obs = await driver.observe({ app: "Notes", annotate: true });
+    expect(obs.screenshot?.annotated).toBe(true);
+    expect(provider.calls.at(-1)).toMatchObject({ method: "getAppState", params: { annotate: true } });
+
+    // hover: clamps waitMs, forwards textOnly -> noScreenshot, validates captureId staleness
+    await expect(driver.hover({ app: "Notes" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.hover({ app: "Notes", x: 10, y: 20, captureId: "stale-cap" })).rejects.toMatchObject({ code: "window_stale" });
+    const hov = await driver.hover({ app: "Notes", elementToken: formatElementToken(obs.id, 1), waitMs: 9999, textOnly: true });
+    expect(hov.action).toBe("hover");
+    expect(provider.calls.at(-1)).toMatchObject({ method: "action:hover", params: { elementIndex: 1, waitMs: 3000, noScreenshot: true } });
+
+    // drag: requires captureId when coords used, clamps steps/durationMs, validates mixed element + coords
+    await expect(driver.drag({ app: "Notes", fromX: 10, fromY: 20, toX: 30, toY: 40 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.drag({ app: "Notes", fromX: 10, fromY: 20, toX: 30, toY: 40, captureId: "wrong-cap" })).rejects.toMatchObject({ code: "window_stale" });
+    const drg = await driver.drag({
+      app: "Notes",
+      fromElementToken: formatElementToken(obs.id, 1),
+      toX: 250,
+      toY: 300,
+      captureId: "cap-1",
+      steps: 99,
+      durationMs: 10,
+      button: "right",
+    });
+    expect(drg.action).toBe("drag");
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:drag",
+      params: { fromElementIndex: 1, toX: 250, toY: 300, steps: 30, durationMs: 50, button: "right" },
+    });
+
+    // readClipboard & writeClipboard
+    const clip1 = await driver.readClipboard({ maxChars: 5 });
+    expect(clip1).toEqual({ ok: true, text: "hello", length: 26, truncated: true, empty: false });
+    await expect(driver.writeClipboard({ text: "x".repeat(262_145) })).rejects.toMatchObject({ code: "invalid_argument" });
+    const clipW = await driver.writeClipboard({ text: "updated text" });
+    expect(clipW).toEqual({ ok: true, length: 12 });
+    const clip2 = await driver.execute({ op: "readClipboard" });
+    expect(clip2).toEqual({ ok: true, text: "updated text", length: 12, truncated: false, empty: false });
+
+    // windowAction: validates move/resize/close allowClose gate & blocked apps
+    await expect(driver.windowAction({ app: "1Password", action: "minimize" })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(driver.windowAction({ app: "Notes", action: "move", x: 10 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.windowAction({ app: "Notes", action: "resize", width: 20, height: 200 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.windowAction({ app: "Notes", action: "close" })).rejects.toMatchObject({ code: "permission_denied" });
+    const waResize = await driver.windowAction({ app: "Notes", action: "resize", width: 900, height: 600 });
+    expect(waResize.action).toBe("windowAction");
+    const waClose = await driver.windowAction({ app: "Notes", action: "close", allowClose: true });
+    expect(waClose.action).toBe("windowAction");
+    expect(provider.calls.at(-1)).toMatchObject({ method: "action:windowAction", params: { action: "close", allowClose: true, noScreenshot: true } });
+
+    // captureDisplay: validates displayIndex/format/maxEdge/scale and routes cleanly
+    await expect(driver.captureDisplay({ displayIndex: -1 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.captureDisplay({ format: "gif" as "png" })).rejects.toMatchObject({ code: "invalid_argument" });
+    const disp = await driver.execute({ op: "captureDisplay", params: { displayIndex: 0, format: "png", maxEdge: 1280 } });
+    expect(disp).toMatchObject({ ok: true, displayIndex: 0, screenshot: { format: "png" } });
   });
 });

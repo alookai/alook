@@ -116,6 +116,49 @@ jobs:
           while IFS= read -r keychain; do [[ -n "$keychain" ]] && existing_keychains+=("$keychain"); done < "$keychain_list"
           security list-keychains -d user -s "$keychain_path" "${existing_keychains[@]}"
 
+      - name: Build and sign macOS computer helper app
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          helper_dir="$RUNNER_TEMP/alook-macos-helpers"
+          helper_app="$helper_dir/Alook Computer Use.app"
+          tauri_helper_config="$RUNNER_TEMP/tauri.macos-helper.conf.json"
+          rm -rf "$helper_dir" "$tauri_helper_config"
+          node src/daemon/computer-driver/scripts/build-macos-helper.mjs \
+            --app-bundle "$helper_app" \
+            --bundle-id ai.alook.computer-use \
+            --bundle-name "Alook Computer Use" \
+            --bundle-version "$VERSION"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$helper_app"
+          codesign --verify --deep --strict --verbose=2 "$helper_app"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const root = process.argv[1];
+            const out = process.argv[2];
+            const files = {};
+            function walk(dir) {
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, ent.name);
+                if (ent.isDirectory()) walk(full);
+                else if (ent.isFile()) {
+                  const rel = path.relative(root, full).split(path.sep).join("/");
+                  files["Helpers/Alook Computer Use.app/" + rel] = full;
+                }
+              }
+            }
+            walk(root);
+            fs.writeFileSync(out, JSON.stringify({ bundle: { macOS: { files } } }, null, 2));
+          ' "$helper_app" "$tauri_helper_config"
+          {
+            echo "ALOOK_MACOS_HELPER_DIR=$helper_dir"
+            echo "ALOOK_MACOS_HELPER_TAURI_CONFIG=$tauri_helper_config"
+          } >> "$GITHUB_ENV"
+
       - name: Build signed and notarized macOS app
         if: runner.os == 'macOS'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
@@ -129,7 +172,7 @@ jobs:
           APPLE_API_KEY_PATH: ${{ env.APPLE_API_KEY_PATH }}
         with:
           projectPath: src/desktop
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} --config ${{ env.ALOOK_MACOS_HELPER_TAURI_CONFIG }}
 
       - name: Build Linux app
         if: runner.os == 'Linux'
@@ -222,7 +265,8 @@ jobs:
             security list-keychains -d user -s "${original_keychains[@]}"
           fi
           [[ -n "${ALOOK_MACOS_KEYCHAIN_PATH:-}" ]] && security delete-keychain "$ALOOK_MACOS_KEYCHAIN_PATH"
-          rm -f "${ALOOK_MACOS_P12_PATH:-}" "${APPLE_API_KEY_PATH:-}" "${ALOOK_MACOS_KEYCHAIN_LIST:-}"
+          rm -f "${ALOOK_MACOS_P12_PATH:-}" "${APPLE_API_KEY_PATH:-}" "${ALOOK_MACOS_KEYCHAIN_LIST:-}" "${ALOOK_MACOS_HELPER_TAURI_CONFIG:-}"
+          rm -rf "${ALOOK_MACOS_HELPER_DIR:-}"
 
   build-windows:
     runs-on: windows-latest

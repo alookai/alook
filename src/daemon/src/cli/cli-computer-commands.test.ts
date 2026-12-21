@@ -1,11 +1,12 @@
 import * as http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputerError, formatElementToken } from "@alook/computer-driver";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
+import { resolveDaemonMacosHelperPath } from "./computer-driver-factory.js";
 import { main, setComputerRuntimeForTesting, type CliInputStream } from "./index.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -331,5 +332,36 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     });
 
     expect(fallbackSpy).not.toHaveBeenCalled();
+  });
+
+  it("auto-discovers Alook Computer Use.app helper on darwin while rejecting symlinks and honoring env override", () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-helper-factory-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const helper = join(
+      root,
+      "Alook.app",
+      "Contents",
+      "Helpers",
+      "Alook Computer Use.app",
+      "Contents",
+      "MacOS",
+      "Alook Computer Use",
+    );
+    mkdirSync(dirname(helper), { recursive: true });
+    writeFileSync(helper, "#!/bin/sh\n", "utf8");
+    chmodSync(helper, 0o755);
+
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBe(helper);
+    expect(resolveDaemonMacosHelperPath({}, { platform: "linux", searchRoots: [root] })).toBeUndefined();
+    expect(
+      resolveDaemonMacosHelperPath({ ALOOK_COMPUTER_MACOS_HELPER: "/custom/helper" }, { platform: "darwin", searchRoots: [root] }),
+    ).toBe("/custom/helper");
+
+    const outside = join(root, "outside");
+    writeFileSync(outside, "#!/bin/sh\n", "utf8");
+    chmodSync(outside, 0o755);
+    rmSync(helper);
+    symlinkSync(outside, helper);
+    expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
   });
 });

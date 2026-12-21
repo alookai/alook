@@ -61,7 +61,8 @@ export interface ComputerPermissionState {
 export interface ComputerCapabilities {
   platform: ComputerPlatform;
   actions: Record<
-    "click" | "setValue" | "typeText" | "typeTextElement" | "pressKey" | "hotkey" | "scroll" | "launchApp" | "secondaryAction",
+    | "click" | "setValue" | "typeText" | "typeTextElement" | "pressKey" | "hotkey" | "scroll"
+    | "hover" | "drag" | "clipboard" | "windowAction" | "launchApp" | "secondaryAction",
     boolean
   >;
   observation: Record<"accessibilityTree" | "treeDiff" | "screenshots" | "disabledState", boolean>;
@@ -101,6 +102,8 @@ export interface ComputerScreenshotInfo {
   scale?: number;
   width?: number;
   height?: number;
+  annotated?: boolean;
+  annotationNote?: string;
   error?: string;
 }
 export interface ComputerSnapshot {
@@ -117,7 +120,9 @@ export interface ComputerSnapshot {
 export type ComputerDeliveryMode = "background" | "foreground" | "not_applicable";
 export type ComputerActionEffect = "confirmed" | "partial" | "unverifiable" | "suspected_noop";
 export type ComputerActionCommitment = "committed" | "not_committed" | "unproven";
-export type ComputerActionKind = "click" | "setValue" | "typeText" | "pressKey" | "hotkey" | "scroll";
+export type ComputerActionKind =
+  | "click" | "setValue" | "typeText" | "pressKey" | "hotkey" | "scroll" | "hover" | "drag" | "windowAction";
+export type ComputerWindowActionKind = "move" | "resize" | "minimize" | "maximize" | "restore" | "close";
 export interface ComputerActionResult {
   action: ComputerActionKind;
   effect: ComputerActionEffect;
@@ -143,6 +148,7 @@ export interface ObserveParams extends ActionCommonParams {
   screenshotScale?: number;
   screenshotMaxEdge?: number;
   screenshotFormat?: "png" | "jpeg";
+  annotate?: boolean;
   textOnly?: boolean;
   displayOnly?: boolean;
 }
@@ -168,6 +174,87 @@ export interface ScrollParams extends ActionCommonParams, ElementTargetParams {
   y?: number;
 }
 
+export interface HoverParams extends ActionCommonParams, ElementTargetParams {
+  captureId?: string;
+  x?: number;
+  y?: number;
+  waitMs?: number;
+  textOnly?: boolean;
+}
+
+export interface DragParams extends ActionCommonParams {
+  fromElementIndex?: number;
+  fromElementToken?: string;
+  fromSnapshotId?: string;
+  fromX?: number;
+  fromY?: number;
+  toElementIndex?: number;
+  toElementToken?: string;
+  toSnapshotId?: string;
+  toX?: number;
+  toY?: number;
+  snapshotId?: string;
+  captureId?: string;
+  button?: "left" | "right";
+  steps?: number;
+  durationMs?: number;
+  textOnly?: boolean;
+}
+
+export interface ReadClipboardParams {
+  maxChars?: number;
+}
+
+export interface ComputerClipboardReadResult {
+  ok: true;
+  text: string;
+  length: number;
+  truncated: boolean;
+  empty: boolean;
+}
+
+export interface WriteClipboardParams {
+  text: string;
+}
+
+export interface ComputerClipboardWriteResult {
+  ok: true;
+  length: number;
+}
+
+export interface CaptureDisplayParams {
+  displayIndex?: number;
+  format?: "png" | "jpeg";
+  maxEdge?: number;
+  scale?: number;
+}
+
+export interface ComputerDisplayInfo {
+  index: number;
+  id: string;
+  width: number;
+  height: number;
+  scale: number;
+  isPrimary: boolean;
+}
+
+export interface ComputerDisplayCaptureResult {
+  ok: true;
+  displays: ComputerDisplayInfo[];
+  displayIndex: number;
+  screenshot: ComputerScreenshotInfo;
+}
+
+export interface WindowActionParams extends ActionCommonParams {
+  action: ComputerWindowActionKind;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  allowClose?: boolean;
+  textOnly?: boolean;
+}
+
 export interface WaitParams extends AppSelector {
   text?: string;
   enabled?: number | string;
@@ -181,7 +268,8 @@ export interface ComputerHelperPaths { macos?: string; windows?: string; linux?:
 export type ComputerEnv = Readonly<Record<string, string | undefined>>;
 
 export type ComputerAuthorizationOperation =
-  | "launchApp" | "listWindows" | "observe" | "wait" | ComputerActionKind;
+  | "launchApp" | "listWindows" | "observe" | "wait" | "readClipboard" | "writeClipboard"
+  | "captureDisplay" | ComputerActionKind;
 
 export interface ComputerAuthorizationContext {
   readonly platform: ComputerPlatform;
@@ -229,6 +317,7 @@ export function parseElementToken(token: string): ParsedElementToken | null {
 export const COMPUTER_COMMAND_OPS = [
   "capabilities", "permissions", "status", "listApps", "launchApp", "listWindows",
   "observe", "wait", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll",
+  "hover", "drag", "readClipboard", "writeClipboard", "windowAction", "captureDisplay",
 ] as const;
 export type ComputerCommandOp = (typeof COMPUTER_COMMAND_OPS)[number];
 const COMPUTER_COMMAND_OP_SET = new Set<string>(COMPUTER_COMMAND_OPS);
@@ -247,10 +336,16 @@ export interface ComputerCommandParamsMap {
   pressKey: PressKeyParams;
   hotkey: HotkeyParams;
   scroll: ScrollParams;
+  hover: HoverParams;
+  drag: DragParams;
+  writeClipboard: WriteClipboardParams;
+  windowAction: WindowActionParams;
 }
 
 export type ComputerCommand =
   | { op: "capabilities" | "permissions" | "status" | "listApps" }
+  | { op: "readClipboard"; params?: ReadClipboardParams }
+  | { op: "captureDisplay"; params?: CaptureDisplayParams }
   | { [K in keyof ComputerCommandParamsMap]: { op: K; params: ComputerCommandParamsMap[K] } }[keyof ComputerCommandParamsMap];
 
 export type ComputerCommandResultMap = {
@@ -300,6 +395,12 @@ export interface ComputerDriver {
   pressKey(params: PressKeyParams): Promise<ComputerActionResult>;
   hotkey(params: HotkeyParams): Promise<ComputerActionResult>;
   scroll(params: ScrollParams): Promise<ComputerActionResult>;
+  hover(params: HoverParams): Promise<ComputerActionResult>;
+  drag(params: DragParams): Promise<ComputerActionResult>;
+  readClipboard(params?: ReadClipboardParams): Promise<ComputerClipboardReadResult>;
+  writeClipboard(params: WriteClipboardParams): Promise<ComputerClipboardWriteResult>;
+  windowAction(params: WindowActionParams): Promise<ComputerActionResult>;
+  captureDisplay(params?: CaptureDisplayParams): Promise<ComputerDisplayCaptureResult>;
   execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
   execute(command: { op: string; params?: unknown }): Promise<unknown>;
   executeBatch(
