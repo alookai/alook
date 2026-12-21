@@ -1,4 +1,8 @@
-import { createLogger, type MobilePushQueueTaskV1 } from "@alook/shared"
+import {
+  createLogger,
+  MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+  type MobilePushQueueTaskV1,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
 import {
@@ -18,6 +22,7 @@ import {
 } from "./providers/diagnostics"
 
 const log = createLogger({ service: "queue-worker-mobile-push" })
+const DESKTOP_ACTIVE_CHECK_TIMEOUT_MS = 1_500
 
 type MobilePushSkipReason =
   | "message_missing"
@@ -26,9 +31,11 @@ type MobilePushSkipReason =
   | "muted"
   | "mention_only"
   | "no_active_devices"
+  | "desktop_active"
 
 export type MobilePushResult =
   | { outcome: "skip"; reason: MobilePushSkipReason }
+  | { outcome: "deferred"; reason: "desktop_active"; delaySeconds: number }
   | { outcome: "queued"; devices: number }
   | {
       outcome: "processed"
@@ -71,10 +78,52 @@ function memoizeAsync<V>(load: (key: string) => Promise<V>): (key: string) => Pr
   }
 }
 
+async function fetchDesktopActiveUsers(
+  env: Env | undefined,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  const worker = env?.WS_DO_WORKER
+  if (!worker || typeof worker.fetch !== "function" || userIds.length === 0) return new Set()
+  const token = env.ALOOK_INTERNAL_TOKEN?.trim()
+  const signal = typeof AbortSignal?.timeout === "function"
+    ? AbortSignal.timeout(DESKTOP_ACTIVE_CHECK_TIMEOUT_MS)
+    : undefined
+  try {
+    const response = await worker.fetch("http://internal/presence/desktop-active", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ids: userIds }),
+      ...(signal ? { signal } : {}),
+    })
+    if (!response.ok) {
+      log.warn("mobile_push_desktop_active_check_failed", { reason: "non_ok", httpStatus: response.status, userCount: userIds.length })
+      void response.body?.cancel?.().catch?.(() => {})
+      return new Set()
+    }
+    const ids = ((await response.json()) as { activeUserIds?: unknown } | null)?.activeUserIds
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === "string")) {
+      log.warn("mobile_push_desktop_active_check_failed", { reason: "malformed_response", userCount: userIds.length })
+      return new Set()
+    }
+    return new Set(ids)
+  } catch (error) {
+    log.warn("mobile_push_desktop_active_check_failed", {
+      reason: "fetch_error",
+      errorName: error instanceof Error ? error.name : "unknown",
+      userCount: userIds.length,
+    })
+    return new Set()
+  }
+}
+
 export function createMobilePushBatchContext(
   db: Database,
   tasks: readonly MobilePushQueueTaskV1[],
   dependencies: Pick<MobilePushDependencies, "resolveEligibility" | "listDevicesForUsers" | "getTarget"> = defaultDependencies,
+  env?: Env,
 ) {
   const userIdsByMessage = new Map<string, Set<string>>()
   for (const task of tasks) {
@@ -97,6 +146,13 @@ export function createMobilePushBatchContext(
       ? new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
       : dependencies.listDevicesForUsers(db, eligibleUserIds)
   })
+  const loadDesktopActive = memoizeAsync(async (messageId) => {
+    const devicesByUser = await loadDevices(messageId)
+    const userIdsWithDevices = [...devicesByUser.entries()]
+      .filter(([, userDevices]) => userDevices.length > 0)
+      .map(([uid]) => uid)
+    return fetchDesktopActiveUsers(env, userIdsWithDevices)
+  })
   const loadTarget = memoizeAsync((messageId) => dependencies.getTarget(db, messageId))
   const loadCopy = memoizeAsync(async (messageId): Promise<PushNotificationCopy | null> => {
     const target = await loadTarget(messageId)
@@ -106,6 +162,7 @@ export function createMobilePushBatchContext(
   return {
     getEligibility: async (messageId: string, userId: string) => (await loadEligibility(messageId)).get(userId),
     getActiveDevices: async (messageId: string, userId: string) => (await loadDevices(messageId)).get(userId) ?? [],
+    isDesktopActive: async (messageId: string, userId: string) => (await loadDesktopActive(messageId)).has(userId),
     getTarget: (messageId: string) => loadTarget(messageId),
     getNotificationCopy: (messageId: string) => loadCopy(messageId),
   }
@@ -125,7 +182,7 @@ export async function processMobilePush(
   dependencies: MobilePushDependencies = defaultDependencies,
   batchContext?: MobilePushBatchContext,
 ): Promise<MobilePushResult> {
-  const ctx = batchContext ?? createMobilePushBatchContext(db, [task], dependencies)
+  const ctx = batchContext ?? createMobilePushBatchContext(db, [task], dependencies, env)
   const state = await ctx.getEligibility(task.messageId, task.userId)
   if (!state) return { outcome: "skip", reason: "message_missing" }
   if (!state.isReadable) return { outcome: "skip", reason: "forbidden" }
@@ -143,6 +200,23 @@ export async function processMobilePush(
   const activeDevices = await ctx.getActiveDevices(task.messageId, task.userId)
   const devices = activeDevices.filter((device) => !task.installationId || device.installationId === task.installationId)
   if (devices.length === 0) return { outcome: "skip", reason: "no_active_devices" }
+
+  if (await ctx.isDesktopActive(task.messageId, task.userId)) {
+    if (task.deferredAfterDesktopActive) {
+      return { outcome: "skip", reason: "desktop_active" }
+    }
+    if (env.TASK_QUEUE && typeof env.TASK_QUEUE.sendBatch === "function") {
+      await env.TASK_QUEUE.sendBatch([{
+        body: { ...task, deferredAfterDesktopActive: true },
+        delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+      }])
+      return {
+        outcome: "deferred",
+        reason: "desktop_active",
+        delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+      }
+    }
+  }
 
   if (!task.installationId && devices.length > 1) {
     for (let offset = 0; offset < devices.length; offset += 100) {

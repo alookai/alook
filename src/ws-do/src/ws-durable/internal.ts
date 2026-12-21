@@ -1,4 +1,4 @@
-import type { CommunityContract, Logger } from "@alook/shared"
+import type { CommunityContract, Logger, UserWsClientKind } from "@alook/shared"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
@@ -35,6 +35,8 @@ export type ConnectionState =
     focusedServerId?: string | null
     focusedChannelIds?: string[]
     focusRenewedAt?: number
+    clientKind?: UserWsClientKind
+    desktopActiveUntil?: number
   }
   | {
     type: "community-machine"

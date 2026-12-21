@@ -14,9 +14,8 @@ import {
   type CommunityBrowserEventFailureReason,
   type CommunityWsEvent,
 } from "@alook/shared"
-import {
-  type CommunityWsLifecycleRecoveryTrigger,
-} from "@/lib/community/ws/ws-connection-types"
+import { type CommunityWsLifecycleRecoveryTrigger } from "@/lib/community/ws/ws-connection-types"
+import { createDesktopWsActivityReporter, resolveUserWsClientKind, type DesktopWsActivityReporter } from "@/lib/desktop-ws-activity"
 import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
 import { authClient } from "@/lib/auth-client"
@@ -129,7 +128,6 @@ function reportDroppedFrame(
     ...(byteCount === undefined ? {} : { byteCount }),
   }
   console.warn("[ws] frame dropped", { event: "community_ws_frame_dropped", ...metadata })
-
 }
 
 export function useUserWs(
@@ -200,14 +198,12 @@ export function useUserWs(
     onForegroundRef.current = options?.onForeground
     onConnectionStateChangeRef.current = options?.onConnectionStateChange
   }, [
-    options?.onAuthenticated,
-    options?.onInitialAuthenticated,
-    options?.onForeground,
-    options?.onConnectionStateChange,
-    options?.onDisconnect,
+    options?.onAuthenticated, options?.onInitialAuthenticated, options?.onForeground,
+    options?.onConnectionStateChange, options?.onDisconnect,
   ])
 
   const connectRef = useRef<(() => Promise<void>) | null>(null)
+  const activityReporterRef = useRef<DesktopWsActivityReporter | null>(null)
 
   const publishConnectionPhase = useCallback((phase: UserWsConnectionPhase) => {
     if (lastConnectionPhaseRef.current === phase) return
@@ -231,7 +227,6 @@ export function useUserWs(
     const pending = connectionValidationRef.current
     connectionValidationRef.current = null
     if (pending) clearTimeout(pending.timeout)
-
   }, [])
 
   const abortPendingToken = useCallback(() => {
@@ -255,13 +250,12 @@ export function useUserWs(
     if (livenessIntervalRef.current) { clearInterval(livenessIntervalRef.current); livenessIntervalRef.current = null }
   }, [])
 
-  const retireSocket = useCallback((
-    reportDisconnect: boolean,
-  ) => {
+  const retireSocket = useCallback((reportDisconnect: boolean) => {
     const ws = wsRef.current
     const disconnected = reportDisconnect && authenticatedGenerationRef.current !== null
     wsRef.current = null
     clearConnectionValidation()
+    activityReporterRef.current?.onSocketClosed()
     if (disconnected) {
       authenticatedGenerationRef.current = null
       disconnectedAtRef.current ??= Date.now()
@@ -583,9 +577,13 @@ export function useUserWs(
       }
 
       try {
-        ws.send(JSON.stringify({ type: "auth", token: authToken, communityContract: requestedCommunityContract }))
+        ws.send(JSON.stringify({
+          type: "auth",
+          token: authToken,
+          communityContract: requestedCommunityContract,
+          clientKind: resolveUserWsClientKind(),
+        }))
       } catch {
-
         closeSocket(ws)
       }
     }
@@ -685,6 +683,7 @@ export function useUserWs(
         reconnectAttemptRef.current = 0
         lastRoomRenewPingAtRef.current = Date.now()
         startHeartbeat(ws, generation)
+        activityReporterRef.current?.onAuthenticated()
         return
       }
       if (authenticatedGenerationRef.current !== generation) {
@@ -748,6 +747,7 @@ export function useUserWs(
       wsRef.current = null
       if (wasAuthenticated) {
         authenticatedGenerationRef.current = null
+        activityReporterRef.current?.onSocketClosed()
         disconnectedAtRef.current ??= Date.now()
         runLifecycleCallback("disconnect", onDisconnectRef.current)
         if (generation !== connectionGenerationRef.current) return
@@ -776,20 +776,10 @@ export function useUserWs(
       }
     }
   }, [
-    clearConnectionValidation,
-    closeSocket,
-    isBackground,
-    isOffline,
-    ownsAuthenticatedConnection,
-    ownsConnection,
-    publishConnectionPhase,
-    retireSocket,
-    recoverTimedOutConnection,
-    scheduleReconnect,
-    startHeartbeat,
-    stopCredentialRetry,
-    stopHeartbeat,
-    viewerUserId,
+    clearConnectionValidation, closeSocket, isBackground, isOffline,
+    ownsAuthenticatedConnection, ownsConnection, publishConnectionPhase, retireSocket,
+    recoverTimedOutConnection, scheduleReconnect, startHeartbeat, stopCredentialRetry,
+    stopHeartbeat, viewerUserId,
   ])
 
   useEffect(() => {
@@ -814,9 +804,7 @@ export function useUserWs(
 
     connectionGenerationRef.current += 1
     abortPendingToken()
-    retireSocket(
-      retireAuthenticatedSocket,
-    )
+    retireSocket(retireAuthenticatedSocket)
   }, [abortPendingToken, clearConnectionValidation, publishConnectionPhase, retireSocket, stopHeartbeat])
 
   const suspendForOffline = useCallback(() => {
@@ -982,18 +970,30 @@ export function useUserWs(
     const mountedAt = Date.now()
     lastSentinelTickAtRef.current = mountedAt
     if (isPageHidden()) suspendedAtRef.current ??= mountedAt
+    const activityReporter = createDesktopWsActivityReporter({
+      clientKind: resolveUserWsClientKind(),
+      initialBackground: isBackground(),
+      getAuthenticatedSocket: () => {
+        const ws = wsRef.current
+        return ws && ownsAuthenticatedConnection(ws, connectionGenerationRef.current) && !isOffline() ? ws : null
+      },
+    })
+    activityReporterRef.current = activityReporter
     const unlistenNative = listenNativeWindowLifecycle({
       suspended: () => {
         nativeSuspendedRef.current = true
+        activityReporter.setBackground(true)
         suspendConnection(false)
       },
       resumed: () => {
         nativeSuspendedRef.current = false
+        activityReporter.setBackground(isBackground())
         requestForegroundRecovery("resume", true)
       },
     })
     void connect()
     const onVisibilityChange = () => {
+      activityReporter.setBackground(isBackground())
       if (isBackground()) {
         suspendConnection(false)
         return
@@ -1043,6 +1043,8 @@ export function useUserWs(
       requestForegroundRecovery("sentinel", true, elapsedMs)
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
     return () => {
+      activityReporter.dispose()
+      activityReporterRef.current = null
       unlistenNative()
       nativeSuspendedRef.current = false
       suspendedAtRef.current = null
@@ -1073,16 +1075,9 @@ export function useUserWs(
       retireSocket(false)
     }
   }, [
-    abortPendingToken,
-    clearConnectionValidation,
-    connect,
-    isBackground,
-    isOffline,
-    requestForegroundRecovery,
-    retireSocket,
-    stopHeartbeat,
-    suspendConnection,
-    suspendForOffline,
+    abortPendingToken, clearConnectionValidation, connect, isBackground, isOffline,
+    ownsAuthenticatedConnection, requestForegroundRecovery, retireSocket, stopHeartbeat,
+    suspendConnection, suspendForOffline,
   ])
 
   const send = useCallback((msg: object) => {

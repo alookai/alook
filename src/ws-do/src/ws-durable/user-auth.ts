@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, DESKTOP_ACTIVE_TTL_MS, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsClientActivityFrame, isUserWsClientKind, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import {
   createCommunityDeliveryReceipt,
@@ -239,6 +239,29 @@ export async function handleUserFetch(
     return Response.json({ online: hasAuthUser })
   }
 
+  if (url.pathname === "/check-desktop-active") {
+    const targetUserId = url.searchParams.get("userId")
+    const isDesktopActive = (state: ConnectionState, at: number) =>
+      state?.type === "user" && state.authenticated && state.userId === targetUserId
+      && state.clientKind === "desktop" && typeof state.desktopActiveUntil === "number" && state.desktopActiveUntil > at
+    const now = Date.now()
+    const candidates: WebSocket[] = []
+    for (const ws of context.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as ConnectionState
+      if (state?.type !== "user" || !state.authenticated) continue
+      if (!targetUserId || state.userId !== targetUserId) {
+        invalidateMismatchedUserSocket(context, ws, state, targetUserId, "online-check")
+      } else if (isDesktopActive(state, now)) {
+        candidates.push(ws)
+      }
+    }
+    if (candidates.length === 0) return Response.json({ active: false })
+    await refreshSockets(context, candidates, { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
+    const checkNow = Date.now()
+    const active = candidates.some((ws) => !unverifiedSockets.has(ws) && isDesktopActive(ws.deserializeAttachment() as ConnectionState, checkNow))
+    return Response.json({ active })
+  }
+
   return null
 }
 
@@ -402,6 +425,15 @@ export async function handleWebSocketMessage(
   }
 
   if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
+  if (originalState?.type === "user" && originalState.authenticated && isUserWsClientActivityFrame(parsed)) {
+    if (originalState.clientKind === "desktop") {
+      const nextState: ConnectionState = { ...originalState }
+      if (parsed.active) nextState.desktopActiveUntil = Date.now() + DESKTOP_ACTIVE_TTL_MS
+      else delete nextState.desktopActiveUntil
+      ws.serializeAttachment(nextState)
+    }
+    return
+  }
   const sessionRefresh = await refreshSockets(context, [ws], { isCurrentBusinessSocket, deactivateUserSocket })
 
   const state = ws.deserializeAttachment() as ConnectionState
@@ -434,6 +466,7 @@ export async function handleWebSocketMessage(
     type: string
     token?: string
     communityContract?: unknown
+    clientKind?: unknown
   }
 
   if (msg.type === "auth") {
@@ -473,6 +506,7 @@ export async function handleWebSocketMessage(
       return
     }
     const communityContract = BUSINESS_SCHEMA_VERSION
+    const clientKind = isUserWsClientKind(msg.clientKind) ? msg.clientKind : undefined
     ws.serializeAttachment({
       type: "user",
       userId,
@@ -484,6 +518,7 @@ export async function handleWebSocketMessage(
       discriminator,
       communityContract,
       focusRenewedAt: now,
+      ...(clientKind ? { clientKind } : {}),
       ...(state?.type === "user" && state.communityDeliveryProgress
         ? { communityDeliveryProgress: state.communityDeliveryProgress }
         : {}),

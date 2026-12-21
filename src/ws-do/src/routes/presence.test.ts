@@ -513,4 +513,102 @@ describe("ws-do router", () => {
       expect(bad.status).toBe(400)
     })
   })
+
+  describe("POST /presence/desktop-active", () => {
+    it("short-circuits empty ids with zero DO fetches", async () => {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [] }),
+      }), suite.env as any)
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ activeUserIds: [] })
+      expect(suite.doMock.idFromName).not.toHaveBeenCalled()
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("deduplicates ids, queries /check-desktop-active?userId=<id>, and returns sorted activeUserIds", async () => {
+      suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
+        const uid = new URL(request.url).searchParams.get("userId")
+        return Response.json({ active: uid === "u3" || uid === "u1" })
+      })
+
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: ["u3", "u2", "u1", "u3"] }),
+      }), suite.env as any)
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ activeUserIds: ["u1", "u3"] })
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(3)
+      const urls = suite.doMock.stubFetch.mock.calls.map(([r]) => (r as Request).url)
+      expect(urls).toContain("http://internal/check-desktop-active?userId=u1")
+      expect(urls).toContain("http://internal/check-desktop-active?userId=u2")
+      expect(urls).toContain("http://internal/check-desktop-active?userId=u3")
+    })
+
+    it.each([
+      ["invalid json", "not-json"],
+      ["missing ids", JSON.stringify({})],
+      ["non-array ids", JSON.stringify({ ids: "u1" })],
+      ["non-string entry", JSON.stringify({ ids: ["u1", 42] })],
+      ["empty userId", JSON.stringify({ ids: [""] })],
+      ["oversized userId target", JSON.stringify({ ids: ["u1", "u".repeat(300)] })],
+      ["too many ids", JSON.stringify({ ids: Array.from({ length: 201 }, (_, i) => `u${i}`) })],
+    ])("returns 400 on %s", async (_label, body) => {
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      }), suite.env as any)
+      expect(res.status).toBe(400)
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("fails open to inactive per target on throw, non-ok, invalid json, or invalid body", async () => {
+      suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
+        const uid = new URL(request.url).searchParams.get("userId")
+        if (uid === "u-active") return Response.json({ active: true })
+        if (uid === "u-throw") throw new Error("do down")
+        if (uid === "u-503") return new Response("unavailable", { status: 503 })
+        if (uid === "u-bad-json") return new Response("not-json", { status: 200 })
+        return Response.json({ active: "yes" })
+      })
+
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: ["u-active", "u-throw", "u-503", "u-bad-json", "u-bad-body"] }),
+      }), suite.env as any)
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ activeUserIds: ["u-active"] })
+      expect(loggerMocks.warn).toHaveBeenCalledTimes(4)
+    })
+
+    it("batches desktop-active checks in bounded waves of at most 40", async () => {
+      let active = 0
+      let maxActive = 0
+      suite.doMock.stubFetch.mockImplementation(async () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await Promise.resolve()
+        active -= 1
+        return Response.json({ active: false })
+      })
+
+      const ids = Array.from({ length: 85 }, (_, i) => `u${i}`)
+      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      }), suite.env as any)
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ activeUserIds: [] })
+      expect(maxActive).toBe(40)
+    })
+  })
 })

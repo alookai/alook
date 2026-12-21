@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { parseQueueTask, parseQueueTaskBatch } from "../../src/community/queue-task"
+import {
+  DESKTOP_ACTIVE_TTL_MS,
+  isUserWsClientActivityFrame,
+  isUserWsClientKind,
+  MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+  USER_WS_CLIENT_ACTIVITY_EVENT,
+} from "../../src/contracts/user-ws-validation"
 
 describe("parseQueueTask", () => {
   it.each([
@@ -118,4 +125,53 @@ it("preserves an installation-scoped mobile retry and rejects empty device ident
   const task = { version: 1, kind: "mobile-push", messageId: "m", userId: "u", installationId: "device" }
   expect(parseQueueTask(task)).toMatchObject({ ok: true, task })
   expect(parseQueueTask({ ...task, installationId: "" })).toMatchObject({ ok: false })
+})
+
+it("accepts optional deferredAfterDesktopActive: true on mobile-push tasks and rejects non-true values", () => {
+  const base = { version: 1, kind: "mobile-push", messageId: "m", userId: "u" }
+  expect(parseQueueTask({ ...base, deferredAfterDesktopActive: true })).toEqual({
+    ok: true,
+    source: "v1",
+    task: { ...base, deferredAfterDesktopActive: true },
+  })
+  expect(parseQueueTask({ ...base, installationId: "inst-1", deferredAfterDesktopActive: true })).toEqual({
+    ok: true,
+    source: "v1",
+    task: { ...base, installationId: "inst-1", deferredAfterDesktopActive: true },
+  })
+  for (const invalid of [false, 1, "true", null, undefined]) {
+    expect(parseQueueTask({ ...base, deferredAfterDesktopActive: invalid })).toEqual({
+      ok: false,
+      reason: "malformed",
+    })
+  }
+})
+
+describe("user WS client kind & activity contract", () => {
+  it("validates allowed clientKind values and rejects unknown values", () => {
+    expect(isUserWsClientKind("desktop")).toBe(true)
+    expect(isUserWsClientKind("web")).toBe(true)
+    expect(isUserWsClientKind("mobile")).toBe(true)
+    for (const invalid of ["", "ios", "android", "cli", null, undefined, 123]) {
+      expect(isUserWsClientKind(invalid)).toBe(false)
+    }
+  })
+
+  it("validates strict client.activity frames and exports TTL/defer constants", () => {
+    expect(USER_WS_CLIENT_ACTIVITY_EVENT).toBe("client.activity")
+    expect(DESKTOP_ACTIVE_TTL_MS).toBe(180_000)
+    expect(MOBILE_PUSH_DESKTOP_DEFER_SECONDS).toBe(120)
+    expect(isUserWsClientActivityFrame({ type: "client.activity", active: true })).toBe(true)
+    expect(isUserWsClientActivityFrame({ type: "client.activity", active: false })).toBe(true)
+    for (const invalid of [
+      null,
+      [],
+      { type: "client.activity" },
+      { type: "client.activity", active: "true" },
+      { type: "client.activity", active: true, extra: 1 },
+      { type: "other", active: true },
+    ]) {
+      expect(isUserWsClientActivityFrame(invalid)).toBe(false)
+    }
+  })
 })
