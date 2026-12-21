@@ -126,14 +126,26 @@ export function useMessageTimeline({
         ? prev
         : { width, height }
     ))
-    update(containerEl.clientWidth, containerEl.clientHeight)
-    if (typeof ResizeObserver === "undefined") return
+    if (typeof ResizeObserver === "undefined") {
+      update(containerEl.clientWidth, containerEl.clientHeight)
+      return
+    }
+    let rafId: number | null = null
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect
-      if (rect) update(rect.width, rect.height)
+      if (!rect) return
+      const { width, height } = rect
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        update(width, height)
+      })
     })
     ro.observe(containerEl)
-    return () => ro.disconnect()
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      ro.disconnect()
+    }
   }, [containerEl, enabled])
 
   const railEligible = enabled && size.width >= MIN_RAIL_WIDTH_PX
@@ -173,12 +185,11 @@ export function useMessageTimeline({
     if (!visible) return
     const root = scrollRef.current
     if (!root) return
-    let timerId: number | null = null
+    let timerId: number | null = window.setTimeout(() => { timerId = null; syncActive() }, SCROLL_DEBOUNCE_MS)
     const onScroll = () => {
       if (timerId !== null) window.clearTimeout(timerId)
       timerId = window.setTimeout(() => { timerId = null; syncActive() }, SCROLL_DEBOUNCE_MS)
     }
-    syncActive()
     root.addEventListener("scroll", onScroll, { passive: true })
     root.addEventListener("wheel", clearHold, { passive: true })
     root.addEventListener("pointerdown", clearHold, { passive: true })

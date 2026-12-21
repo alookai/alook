@@ -34,7 +34,9 @@ class FakeResizeObserver {
     this.cb = cb
     observedCallbacks.push(cb)
   }
-  observe() {}
+  observe(el: Element) {
+    this.cb([{ contentRect: { width: el.clientWidth, height: el.clientHeight } } as ResizeObserverEntry])
+  }
   unobserve() {}
   disconnect() {
     observedCallbacks = observedCallbacks.filter((item) => item !== this.cb)
@@ -45,6 +47,7 @@ function triggerContainerResize(width: number, height: number) {
   for (const cb of observedCallbacks) {
     cb([{ contentRect: { width, height } } as ResizeObserverEntry])
   }
+  vi.advanceTimersByTime(20)
 }
 
 const SAMPLE_MESSAGES: Msg[] = [
@@ -193,6 +196,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     mobile.unmount()
 
     const narrow = render(<Harness enabled initialWidth={460} />)
+    act(() => { vi.advanceTimersByTime(20) })
     expect(narrow.container.querySelector('[data-slot="message-timeline-rail"]')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
 
@@ -207,6 +211,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
 
   it("renders reused read-only Message, participant avatars, unified reply count, Thread icon, and omits empty footer", () => {
     const view = render(<Harness />)
+    act(() => { vi.advanceTimersByTime(20) })
     const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
     expect(ticks).toHaveLength(3)
 
@@ -245,12 +250,14 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const onJump = vi.fn()
     const firstVisibleIndexRef = { current: 2 } // descendant m3 of root m1
     const view = render(<Harness firstVisibleIndexRef={firstVisibleIndexRef} onJump={onJump} />)
+    act(() => { vi.advanceTimersByTime(20) })
 
     const toolbar = view.getByRole("toolbar", { name: "Conversation timeline" })
     expect(toolbar).toHaveAttribute("aria-orientation", "vertical")
     const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
 
-    // Descendant m3 maps active tick to root m1
+    // Descendant m3 maps active tick to root m1 after async debounced sync
+    act(() => { vi.advanceTimersByTime(150) })
     expect(ticks[0]).toHaveAttribute("data-active", "true")
     expect(ticks[0]).toHaveAttribute("tabindex", "0")
     expect(ticks[1]).toHaveAttribute("tabindex", "-1")

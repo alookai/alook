@@ -371,7 +371,7 @@ test("New reading near the tail survives peer and remote-self messages until the
   await expect(page.getByTestId(tid.scrollToMyLastMessage)).toBeVisible()
   await page.getByTestId(tid.scrollToMyLastMessage).click()
   await expect(divider).toBeInViewport()
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width: 1280, height: 920 })
   await expect(scroller.locator('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
   await expect(divider).toBeInViewport()
   await expect(page.getByTestId(tid.scrollToMyLastMessage)).toBeHidden()
@@ -740,17 +740,21 @@ test("Jump to my last message tracks viewport visibility in both directions acro
   const divider = page.getByTestId(tid.newDivider)
   const jumpToMyLast = page.getByTestId(tid.scrollToMyLastMessage)
 
-  const channelId = await seedChannel("alice", serverId, "jump-my-last")
-  for (let i = 0; i < 10; i++) {
-    await seedMessage("bob", channelId, `early context ${i}\n${Array.from({ length: 4 }, (_, l) => `early line ${l}`).join("\n")}`)
-  }
-  const myLastId = await seedMessage("alice", channelId, "My latest prompt before bots reply")
-  await setReadCheckpoint(actors, channelId, myLastId)
-  for (let i = 0; i < 14; i++) {
-    await seedMessage("bob", channelId, `reply ${i}\n${Array.from({ length: 5 }, (_, l) => `reply line ${l}`).join("\n")}`)
+  const seedCase = async (label: string) => {
+    const channelId = await seedChannel("alice", serverId, `jump-my-last-${label}`)
+    for (let i = 0; i < 10; i++) {
+      await seedMessage("bob", channelId, `early context ${i}\n${Array.from({ length: 4 }, (_, l) => `early line ${l}`).join("\n")}`)
+    }
+    const myLastId = await seedMessage("alice", channelId, "My latest prompt before bots reply")
+    await setReadCheckpoint(actors, channelId, myLastId)
+    for (let i = 0; i < 14; i++) {
+      await seedMessage("bob", channelId, `reply ${i}\n${Array.from({ length: 5 }, (_, l) => `reply line ${l}`).join("\n")}`)
+    }
+    return { channelId, myLastId }
   }
 
-  for (const viewport of [{ width: 1280, height: 600 }, { width: 375, height: 700 }] as const) {
+  for (const [label, viewport] of [["desktop", { width: 1280, height: 600 }], ["mobile", { width: 375, height: 700 }]] as const) {
+    const { channelId, myLastId } = await seedCase(label)
     await page.setViewportSize(viewport)
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
     await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true")

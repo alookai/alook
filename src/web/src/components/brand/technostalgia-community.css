@@ -2658,29 +2658,13 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
   }
 }
 
-/* Timeline Navigation: Technostalgia tick contrast, press suppression, and raised preview card */
+/* Timeline Navigation: Technostalgia press suppression and raised preview card */
 .alook-tn button[data-slot="timeline-tick"] {
   transition: none;
 }
 
 .alook-tn button[data-slot="timeline-tick"]:active {
   transform: none;
-}
-
-:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .timeline-tick-bar {
-  opacity: 0.26;
-}
-
-:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .timeline-tick-btn[data-active="true"] .timeline-tick-bar {
-  opacity: 0.6;
-}
-
-:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-bar {
-  opacity: 0.48;
-}
-
-:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-btn[data-highlighted="true"] .timeline-tick-bar {
-  opacity: 1;
 }
 
 .alook-tn [data-slot="timeline-preview-card"] {

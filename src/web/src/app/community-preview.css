@@ -440,7 +440,7 @@ html[data-preview-root] .chat-input-line-height {
   background-color: var(--foreground);
   transform-origin: right center;
   transform: scaleX(0.4);
-  opacity: 0.2;
+  opacity: 0.24;
   transition:
     transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -448,12 +448,12 @@ html[data-preview-root] .chat-input-line-height {
 
 .timeline-tick-btn[data-active="true"] .timeline-tick-bar {
   transform: scaleX(0.6);
-  opacity: 0.48;
+  opacity: 0.54;
 }
 
 [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-bar {
   transform: scaleX(0.6);
-  opacity: 0.42;
+  opacity: 0.44;
 }
 
 [data-slot="message-timeline-rail"][data-rail-engaged="true"] .timeline-tick-btn[data-highlighted="true"] .timeline-tick-bar {
@@ -465,7 +465,7 @@ html[data-preview-root] .chat-input-line-height {
 .timeline-tick-btn:focus-visible {
   border-radius: 4px;
   outline: 2px solid var(--ring);
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
 
 .timeline-preview-card {
