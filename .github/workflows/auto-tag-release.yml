@@ -9,9 +9,10 @@ jobs:
     name: Tag & Release
     if: "startsWith(github.event.head_commit.message, 'release: v')"
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     permissions:
       contents: write
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -40,6 +41,21 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Setup Node.js
+        if: steps.check.outputs.exists == 'false'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Verify release upgrade gate
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          node scripts/ci/runners/verify-release-upgrade-gate.mjs
+          --repo "$GITHUB_REPOSITORY"
+          --sha "$GITHUB_SHA"
 
       - name: Create and push tag
         if: steps.check.outputs.exists == 'false'

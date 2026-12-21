@@ -47,9 +47,10 @@ jobs:
     name: Build signed iOS IPA
     if: github.event_name == 'push' || inputs.ios == true
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions:
       contents: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -251,6 +252,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Verify release upgrade gate
+        if: github.event_name == 'push' || inputs.upload == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          node scripts/ci/runners/verify-release-upgrade-gate.mjs
+          --repo "$GITHUB_REPOSITORY"
+          --sha "$GITHUB_SHA"
+
       - name: Prepare App Store Connect API key
         if: github.event_name == 'push' || inputs.upload == true
         shell: bash
@@ -283,9 +293,10 @@ jobs:
     name: Build signed Android APK and AAB
     if: github.event_name == 'push' || inputs.android == true || inputs.play_upload == true
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions:
       contents: write
+      checks: read
       id-token: write
     env:
       ANDROID_RELEASE_CERTIFICATE_SHA256: 9DC6EDE94BA663EEC9EC98FF7BAFD55E248B6C4BC2157FCF042DF59B0E410806
@@ -536,6 +547,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Verify release upgrade gate
+        if: github.event_name == 'push' || inputs.publish_release == true || inputs.play_upload == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          node scripts/ci/runners/verify-release-upgrade-gate.mjs
+          --repo "$GITHUB_REPOSITORY"
+          --sha "$GITHUB_SHA"
+
       - name: Resolve GitHub release
         if: github.event_name == 'push' || inputs.publish_release == true
         id: release
@@ -553,9 +573,9 @@ jobs:
               exit 0
             fi
             echo "Waiting for ${TAG} release (${attempt}/30)..."
-            sleep 2
+            sleep 4
           done
-          echo "::error::Release ${TAG} was not created within 60 seconds"
+          echo "::error::Release ${TAG} was not created within 120 seconds"
           exit 1
 
       - name: Attach APK to GitHub release
