@@ -6,6 +6,7 @@ import {
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearWorkStateOnMachineOffline } from "./machine-work"
 import { clearPendingTunnels } from "./machine-control"
+import { clearLivePreviewsOnMachineOffline } from "./machine-live-preview"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
@@ -166,6 +167,7 @@ export async function clearLocalMachineLifecycle(
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
   clearPendingTunnels(context)
+  await clearLivePreviewsOnMachineOffline(context)
   await context.ctx.storage.delete(HANDLE_KEY)
   if (options?.deleteIdentity !== false) {
     await context.ctx.storage.delete(IDENTITY_KEY)
@@ -302,6 +304,9 @@ export async function handleCommunityMachineClose(
       return
     }
   } catch (err) {
+    if (!hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) {
+      await clearLivePreviewsOnMachineOffline(context)
+    }
     context.log.warn("session close transition failed", { err: String(err) })
     await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
   }
@@ -382,6 +387,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             }
             if (!hasLiveMachineSocket(context, machine.userId, machine.machineId, expiredSockets)) {
               clearPendingTunnels(context)
+              await clearLivePreviewsOnMachineOffline(context)
             }
             continue
           }
@@ -452,6 +458,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       context.log.warn("session expiry transition failed", { err: String(err) })
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         clearPendingTunnels(context)
+        await clearLivePreviewsOnMachineOffline(context)
       }
       await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
       return

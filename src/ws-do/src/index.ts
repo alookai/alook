@@ -23,6 +23,7 @@ import {
   handleMachineLifecycleCommand,
   handleMachineRuntimeUpdate,
   handleMachineTunnel,
+  handleMachineLivePreview,
 } from "./routes/community-machine-lifecycle"
 import {
   handleMachineModelSwitch,
@@ -117,6 +118,8 @@ export default {
     response = await handleMachineWork(context)
     if (response) return response
     response = await handleMachineTunnel(context)
+    if (response) return response
+    response = await handleMachineLivePreview(context)
     if (response) return response
     response = await handleMachinePush(context)
     if (response) return response

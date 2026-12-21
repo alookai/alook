@@ -25,6 +25,7 @@ import {
   handleLocalComputerRoute,
   type ComputerProxyController,
 } from "./proxy-local-computer.js";
+import { isLivePreviewError, type LivePreviewHost } from "../live-preview/live-preview-host.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   type LocalityPredicateContext,
@@ -51,6 +52,7 @@ export interface LocalOnlyRouteContext {
   selfMachineId?: string;
   remoteTunnel?: RemoteTunnelClient;
   computerController: ComputerProxyController;
+  livePreview?: LivePreviewHost;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
@@ -70,6 +72,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     selfMachineId,
     remoteTunnel,
     computerController,
+    livePreview,
   } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
@@ -174,6 +177,38 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     case "computerLocal":
       await handleLocalComputerRoute(req, res, localVerdict.reg, computerController);
       return;
+    case "livePreviewLocal": {
+      if (!livePreview) {
+        writeJson(res, 503, { error: "live preview service unavailable", code: "live_preview_unavailable" });
+        req.resume();
+        return;
+      }
+      const agentId = localVerdict.reg.agentId;
+      try {
+        if (method === "GET" || method === "DELETE") {
+          writeJson(res, 200, method === "GET" ? { previews: livePreview.list(agentId) } : livePreview.close(matched.params.previewId ?? "", agentId));
+          req.resume();
+          return;
+        }
+        const raw = await readBoundedJsonBody(req, 4096);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return writeJson(res, 400, { error: "invalid live preview payload", code: "invalid_request" });
+        const body = raw as { port?: unknown; host?: unknown; ttl?: unknown; title?: unknown };
+        writeJson(res, 201, livePreview.open({
+          port: Number(body.port),
+          agentId,
+          ...(typeof body.host === "string" ? { host: body.host } : {}),
+          ...(typeof body.ttl === "string" ? { ttl: body.ttl } : {}),
+          ...(typeof body.title === "string" ? { title: body.title } : {}),
+        }));
+      } catch (err) {
+        if (isLivePreviewError(err)) {
+          writeJson(res, err.status, { error: err.message, code: err.code });
+        } else {
+          writeJson(res, 400, { error: "invalid live preview request", code: "invalid_request" });
+        }
+      }
+      return;
+    }
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });
       req.resume();

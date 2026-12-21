@@ -1,6 +1,8 @@
 OA_SIGNING_KEYS=
 OA_OWNER_KEY=
 ALOOK_PAGE_SERVICE_KEY=
+ALOOK_INTERNAL_TOKEN=
+ALOOK_WS_DO_ORIGIN=http://localhost:8789
 OA_APP_ORIGIN=http://localhost:8795
 OA_CONTENT_ORIGIN=http://{id}.content.localhost:8795
 ALOOK_WEB_ORIGIN=http://localhost:3000

@@ -3,6 +3,7 @@ import { handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleWorkUplinkFrame } from "./machine-work"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
+import { handleLivePreviewUplinkFrame } from "./machine-live-preview"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { handleReadyFrame } from "./machine-ready"
@@ -102,6 +103,12 @@ export async function handleCommunityMachineMessage(
     case "machine:tunnel_req":
     case "machine:tunnel_res":
       await handleMachineTunnelUplinkFrame(context, parsed, identity, ws)
+      return
+    case "live_preview:register":
+    case "live_preview:close":
+    case "live_preview:http_res":
+    case "live_preview:http_res_chunk":
+      await handleLivePreviewUplinkFrame(context, parsed, identity)
       return
     case "ready":
       await handleReadyFrame(context, parsed, identity, ws)

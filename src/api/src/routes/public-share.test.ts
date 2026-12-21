@@ -67,6 +67,25 @@ describe("GET /p/:token public share route", () => {
     })
   })
 
+  it("hard-blocks live preview rows on public share with 404 without calling page-host", async () => {
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_live_1",
+      artifactId: "lp_0123456789abcdef01234567",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "live-preview",
+      title: "Local App",
+    })
+    const env = makeEnv()
+    const res = await app.request(
+      `https://alook.page/p/${validToken}`,
+      { headers: { "cf-connecting-ip": "203.0.113.1" } },
+      env,
+    )
+    expect(res.status).toBe(404)
+    expect(env.ALOOK_PAGE_HOST?.fetch).not.toHaveBeenCalled()
+  })
+
   it("renders a zero-SPA HTML document embedding the signed static Page with nonce CSP and no community contract header", async () => {
     const res = await app.request(
       `https://alook.page/p/${validToken}`,

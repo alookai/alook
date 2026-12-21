@@ -39,6 +39,8 @@ describe("safe redirect paths", () => {
     "/c/invite/abcdef",
     "/sign-in?redirect=%2Fc%2Fme",
     "/search?q=100%25",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/open",
+    "/api/community/machines/cm_TestMachine_01aB2c3D/live-previews/lp_0123456789abcdef01234567/open",
   ])("accepts a local path: %s", (path) => {
     expect(isSafeRedirectPath(path)).toBe(true);
     expect(safeRedirectPath(path)).toBe(path);
@@ -67,6 +69,12 @@ describe("safe redirect paths", () => {
     "/%63/preview/channels/c1/attachments/att_1?preview=html",
     "/api",
     "/api/auth/signout",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/open?next=/admin",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/open%3Fnext=/admin",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/open%23frag",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/%6fpen",
+    "/api/community/machines/cm_owner_1/foo/%2e%2e/live-previews/lp_0123456789abcdef01234567/open",
+    "/api/community/machines/cm_owner_1/live-previews/lp_0123456789abcdef01234567/ticket",
     "/auth/native",
     "/auth/native/start?attempt=1",
   ])("rejects an unsafe path: %s", (path) => {

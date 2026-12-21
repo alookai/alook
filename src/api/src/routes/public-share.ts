@@ -1,4 +1,4 @@
-import { AlookPagePublicTokenSchema } from "@alook/shared"
+import { AlookPagePublicTokenSchema, isLivePreviewPageRecord } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import {
   buildSlideCompositeEtag,
@@ -97,7 +97,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
 
   const db = getDb(c.env.DB)
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
-  if (!page || !page.publicShareToken) return renderPublicPageUnavailableResponse(404)
+  if (!page || !page.publicShareToken || isLivePreviewPageRecord(page)) return renderPublicPageUnavailableResponse(404)
 
   if (isMarkdownBackedPageType(page.type)) {
     if (!c.env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)

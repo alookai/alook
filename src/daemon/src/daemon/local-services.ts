@@ -12,6 +12,7 @@ import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
+import type { LivePreviewHost } from "../live-preview/live-preview-host.js";
 
 export interface LocalMemoryService {
   commit: (
@@ -53,6 +54,7 @@ export interface DaemonLocalServices {
   follow: LocalChannelFollowService;
   memory: LocalMemoryService;
   clones?: LocalCloneRuntime;
+  livePreview?: LivePreviewHost;
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;

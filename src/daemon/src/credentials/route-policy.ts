@@ -1,6 +1,7 @@
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
+  LOCAL_LIVE_PREVIEW_PATH,
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
 } from "./local-paths.js";
@@ -29,6 +30,7 @@ export type LocalHandlerId =
   | "clonesManage"
   | "clonesChat"
   | "computerLocal"
+  | "livePreviewLocal"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -142,6 +144,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: null,
     locality: { kind: "local_only", handler: "computerLocal" },
   },
+  { id: "local.livePreview.collection", methods: ["GET", "POST"], pattern: new RegExp(`^${escapeRegExp(LOCAL_LIVE_PREVIEW_PATH)}$`), capability: (method) => (method === "GET" ? "read" : "send"), auditOperation: null, locality: { kind: "local_only", handler: "livePreviewLocal" } },
+  { id: "local.livePreview.item", methods: ["DELETE"], pattern: new RegExp(`^${escapeRegExp(LOCAL_LIVE_PREVIEW_PATH)}/([^/]+)$`), params: (match) => ({ previewId: decodeSegment(match[1]!) }), capability: "send", auditOperation: null, locality: { kind: "local_only", handler: "livePreviewLocal" } },
   {
     id: "local.clones.messages",
     methods: ["GET", "POST"],

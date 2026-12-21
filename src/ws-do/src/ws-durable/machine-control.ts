@@ -1,6 +1,7 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
 import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
+import { clearLivePreviewsOnMachineOffline, handleMachineLivePreviewFetch } from "./machine-live-preview"
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
 import {
@@ -147,6 +148,11 @@ export async function handleMachineControlFetch(
     forwardToCommunityMachine(context, frame),
   )
   if (workResponse) return workResponse
+
+  const livePreviewResponse = await handleMachineLivePreviewFetch(context, request, url, (frames) =>
+    forwardToCommunityMachine(context, frames, "livePreview", true),
+  )
+  if (livePreviewResponse) return livePreviewResponse
 
   if (url.pathname === "/tunnel" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, REMOTE_TUNNEL_INTERNAL_MAX_BYTES)
@@ -445,6 +451,7 @@ async function forceCloseCommunityMachine(
     }
   }
   clearPendingTunnels(context)
+  await clearLivePreviewsOnMachineOffline(context)
   if (identity) {
     await clearWorkStateOnMachineOffline(context, identity)
   }
@@ -469,25 +476,41 @@ type MachineForwardCapability =
   | "pii"
   | "imConnector"
   | "remoteClones"
+  | "livePreview"
 
 function forwardToCommunityMachine(
   context: WsDurableContext,
-  message: string,
+  message: string | readonly string[],
   capability?: MachineForwardCapability,
-): { sent: number; unsupported: number } {
+  singleTarget = false,
+): { sent: number; unsupported: number; failed?: number; partial?: boolean } {
+  const frames = typeof message === "string" ? [message] : message
   let sent = 0
   let unsupported = 0
-  for (const ws of context.ctx.getWebSockets()) {
+  let failed = 0
+  let partial = false
+  const sockets = context.ctx.getWebSockets()
+  const ordered = singleTarget ? [...sockets].reverse() : sockets
+  for (const ws of ordered) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type === "community-machine" && state.authenticated) {
-      if (capability && !state[capability]) { unsupported++; continue }
+      if (capability && !state[capability]) {
+        unsupported++
+        continue
+      }
+      let idx = 0
       try {
-        ws.send(message)
+        for (; idx < frames.length; idx++) ws.send(frames[idx]!)
         sent++
-      } catch { /* ok */ }
+        if (singleTarget) break
+      } catch {
+        failed++
+        if (idx > 0) partial = true
+        if (singleTarget && idx > 0) break
+      }
     }
   }
-  return { sent, unsupported }
+  return singleTarget ? { sent, unsupported, failed, ...(partial ? { partial } : {}) } : { sent, unsupported }
 }
 
 function forwardBatchToCommunityMachine(context: WsDurableContext, frames: readonly string[]): { sent: number } {

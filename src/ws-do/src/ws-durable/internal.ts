@@ -6,6 +6,7 @@ import type { ScopeRoomState } from "./scope-room"
 import type { OwnedBotRuntimeStoreState } from "./owned-bot-runtime"
 import type { MachineTunnelResFrame } from "@alook/shared"
 import type { WorkMachineState } from "./machine-work"
+import type { LivePreviewMachineState } from "./machine-live-preview"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
 export const COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES = 12 * 1024
@@ -51,6 +52,7 @@ export type ConnectionState =
     machineRefresh?: boolean
     machineStop?: boolean
     remoteClones?: boolean
+    livePreview?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
@@ -111,6 +113,7 @@ export interface WsDurableContext {
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
+  readonly livePreviewState?: LivePreviewMachineState
   readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
   readonly machineIdentityCache?: MachineIdentityCache
   readonly userAuthAlarm?: UserAuthAlarmState

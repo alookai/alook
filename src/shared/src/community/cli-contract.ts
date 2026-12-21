@@ -5,6 +5,7 @@ import type {
 } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
 import { RemoteClonesHostCommandSchema, type RemoteClonesHostCommand } from "../contracts/remote-clones-contract";
+import { LivePreviewHostCommandSchema, type LivePreviewHostCommand, type LivePreviewServerApi } from "./live-preview";
 export * from "../contracts/remote-clones-contract";
 export * from "../contracts/machine-update-contract";
 import {
@@ -698,7 +699,7 @@ export interface FriendCard {
  * Channels are addressed by `ChannelRef` path strings (see `parseRef`/`formatRef`);
  * messages by channel + seq. No structured Target or message id crosses the wire.
  */
-export interface ServerApi {
+export interface ServerApi extends LivePreviewServerApi {
   platformMachine?(req: PlatformMachineRequest): Promise<Record<string, unknown>>;
   platformFeedback?(req: BotFeedbackInput): Promise<Record<string, unknown>>;
   platformBot?(req: PlatformBotRequest): Promise<Record<string, unknown>>;
@@ -992,7 +993,7 @@ export type HostCommand =
   // when a running bot's config changes.
   | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
-  | DiagnosticCollectCommand | RemoteClonesHostCommand;
+  | DiagnosticCollectCommand | RemoteClonesHostCommand | LivePreviewHostCommand;
 
 /**
  * Runtime descriptor carried by every `ready` frame. `status` defaults to
@@ -1173,13 +1174,9 @@ export interface AgentSessionReport {
 /* WebSocket transport shim (shared by the ws control channel/server)  */
 /* ------------------------------------------------------------------ */
 
-/**
- * The minimal subset of a WebSocket both ws transports use — a single canonical
- * shape so the channel (client) and server side don't each redeclare it. Matches
- * the `ws` package's socket. `open`/`pong`/`ping` are only used by the client
- * side; a server-accepted socket simply never emits/needs them.
- */
+/** Minimal WebSocket subset shared by control channel and server transports. */
 export interface WebSocketLike {
+  readonly bufferedAmount?: number;
   on(
     event: "open" | "close" | "error" | "message" | "pong" | "unexpected-response",
     cb: (...args: any[]) => void
@@ -1666,6 +1663,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   DiagnosticCollectCommandSchema,
   ...WorkHostCommandSchema.options,
   ...RemoteClonesHostCommandSchema.options,
+  ...LivePreviewHostCommandSchema.options,
 ]);
 
 // Z2 — type↔schema lockstep. The `[T] extends [U]` tuple-wrap defeats union

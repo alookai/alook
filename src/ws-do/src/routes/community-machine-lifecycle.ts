@@ -1,5 +1,6 @@
 import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
 import { relayTunnelToMachine } from "../ws-durable/machine-control"
+import { relayLivePreviewToMachine } from "../ws-durable/machine-live-preview"
 import {
   dispatchMachineCommandRoute,
   forwardMachineCommand,
@@ -148,4 +149,21 @@ export async function handleMachineTunnel({ request, env, url }: RouterContext):
     status: relayed.status,
     headers: { "content-type": "application/json" },
   })
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
+
+export async function handleMachineLivePreview({ request, env, url }: RouterContext): Promise<Response | null> {
+  const match = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)(\/live-preview\/[^/]+\/(?:exchange|proxy))$/)
+  if (!match) return null
+  const host = url.hostname.toLowerCase()
+  const isLoopbackDev = url.protocol === "http:" && (LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost"))
+  if (!env.ALOOK_INTERNAL_TOKEN?.trim() && !isLoopbackDev) {
+    return Response.json({ error: "Live Preview internal auth not configured" }, { status: 503 })
+  }
+  const machineId = decodePathSegment(match[1])
+  if (!machineId || !isValidLocalMachineId(machineId)) {
+    return Response.json({ error: "invalid machineId" }, { status: 400 })
+  }
+  return relayLivePreviewToMachine(env, machineId, match[2], request)
 }

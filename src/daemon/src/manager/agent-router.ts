@@ -1,7 +1,7 @@
 import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memory-review-prompt.js";
 
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
-import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
+import { IM_CONNECTOR_CAPABILITY, LIVE_PREVIEW_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
@@ -184,6 +184,7 @@ export class AgentRouter {
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
         RUNTIME_UPDATE_CAPABILITY,
         REMOTE_CLONES_CAPABILITY,
+        LIVE_PREVIEW_CAPABILITY,
       ],
       runningAgents: this.opts.runningAgents ? this.opts.runningAgents() : [...this.running],
       hostname: this.opts.hostname,

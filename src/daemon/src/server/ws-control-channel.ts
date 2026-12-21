@@ -1,5 +1,5 @@
 
-import { AgentWakeCommandSchema, type HostMachineTelemetry, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import { AgentWakeCommandSchema, type HostMachineTelemetry, type LivePreviewUplinkFrame, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
 import type { WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import type {
   HostControlChannel,
@@ -84,6 +84,7 @@ export interface WsControlChannelOpts {
    * before D1 is reachable, for instance) and reconnect with backoff.
    */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
+  onClose?: () => void;
   now?: () => number;
   /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
   logger?: Logger;
@@ -146,6 +147,7 @@ type OutboundFrame =
   | WorkUplinkFrame
   | MachineTunnelReqFrame
   | MachineTunnelResFrame
+  | LivePreviewUplinkFrame
   | SessionErrorFrame;
 
 type ResyncProvider = () => {
@@ -211,6 +213,7 @@ export class WsControlChannel implements HostControlChannel {
     this.closedByUser = true;
     this.pendingWorkTurnDone.length = 0;
     this.clearPendingTunnels();
+    try { this.opts.onClose?.(); } catch {}
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
@@ -465,6 +468,14 @@ export class WsControlChannel implements HostControlChannel {
 
   reportMachineTunnelRes(frame: MachineTunnelResFrame): boolean {
     return this.sendFrame(frame);
+  }
+
+  reportLivePreviewFrame(frame: LivePreviewUplinkFrame): boolean {
+    return this.sendFrame(frame);
+  }
+
+  getBufferedAmount(): number {
+    return this.ws?.bufferedAmount ?? 0;
   }
 
   sendMachineTunnelReq(
@@ -817,6 +828,7 @@ export class WsControlChannel implements HostControlChannel {
     if (this.ws !== socket) return;
     this.log.warn("control channel closed", { code, reason: reason ? String(reason) : "" });
     this.clearPendingTunnels();
+    try { this.opts.onClose?.(); } catch {}
     this.clearHeartbeat();
     this.clearAuditRetry();
     this.ws = null;

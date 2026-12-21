@@ -14,7 +14,11 @@ function isSafeCandidate(value: string): boolean {
     && !CONTROL_CHARACTERS.test(value);
 }
 
-function isDisallowedRedirectPathname(pathname: string): boolean {
+const LIVE_PREVIEW_OPEN_REDIRECT_PATH_RE =
+  /^\/api\/community\/machines\/cm_[A-Za-z0-9_-]{1,64}\/live-previews\/lp_[a-f0-9]{16,32}\/open$/;
+
+function isDisallowedRedirectPathname(pathname: string, hasQuery: boolean, rawValue: string): boolean {
+  if (!hasQuery && LIVE_PREVIEW_OPEN_REDIRECT_PATH_RE.test(rawValue) && LIVE_PREVIEW_OPEN_REDIRECT_PATH_RE.test(pathname)) return false;
   return isPreviewRoutePath(pathname)
     || matchesPathSegment(pathname, "/p")
     || matchesPathSegment(pathname, "/api")
@@ -58,7 +62,7 @@ export function isSafeRedirectPath(value: string): boolean {
   }
 
   const normalizedPathname = normalizeRedirectPathname(value);
-  return normalizedPathname !== null && !isDisallowedRedirectPathname(normalizedPathname);
+  return normalizedPathname !== null && !isDisallowedRedirectPathname(normalizedPathname, value.includes("?"), value);
 }
 
 export function normalizeRedirectPathname(pathWithQuery: string): string | null {

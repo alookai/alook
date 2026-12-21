@@ -33,6 +33,7 @@ import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
+import type { LivePreviewHost } from "../live-preview/live-preview-host.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
@@ -48,6 +49,7 @@ export interface DaemonLocalServicesDeps {
   ownerUserId?: string;
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
+  livePreview?: LivePreviewHost;
   localPiiStore: PiiStore;
   imConnectorManager: ImConnectorManager;
   localFollowService: LocalChannelFollowService;
@@ -74,6 +76,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.ownerUserId ? { ownerUserId: deps.ownerUserId } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
+    ...(deps.livePreview ? { livePreview: deps.livePreview } : {}),
     pii: {
       hasEnabledFilters: (botId) => deps.localPiiStore.hasEnabledFilters(botId),
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),

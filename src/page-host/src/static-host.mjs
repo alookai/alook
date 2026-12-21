@@ -7,6 +7,11 @@ import {
   renderPublicShareUnavailableResponse,
 } from "./public-shell.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
+import {
+  handleLivePreviewHostRequest,
+  handleLivePreviewTicketMint,
+  livePreviewIdFromHostname,
+} from "./live-preview-host.mjs";
 
 const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
 const PUBLIC_SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -212,31 +217,47 @@ function appOriginFromEnv(env) {
   return new URL(raw).origin;
 }
 
-function signAccessToken(secret, payload) {
+function signAccessToken(secret, payload, domain = "") {
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = createHmac("sha256", secret).update(encoded).digest("base64url");
+  const sig = createHmac("sha256", secret).update(`${domain}${encoded}`).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
-function verifyAccessToken(secret, token, expected, nowMs = Date.now()) {
+function verifySignedPayload(secret, token, maxLen = 2048, domain = "") {
   if (typeof secret !== "string" || Buffer.byteLength(secret) < 32) return null;
-  if (typeof token !== "string" || token.length < 20 || token.length > 1024) return null;
+  if (typeof token !== "string" || token.length < 20 || token.length > maxLen) return null;
   const dot = token.indexOf(".");
   if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
   const encoded = token.slice(0, dot);
-  const sigStr = token.slice(dot + 1);
   let givenSig;
-  try { givenSig = Buffer.from(sigStr, "base64url"); } catch { return null; }
-  const expectedSig = createHmac("sha256", secret).update(encoded).digest();
+  try { givenSig = Buffer.from(token.slice(dot + 1), "base64url"); } catch { return null; }
+  const expectedSig = createHmac("sha256", secret).update(`${domain}${encoded}`).digest();
   if (givenSig.length !== expectedSig.length || !timingSafeEqual(givenSig, expectedSig)) return null;
-  let payload;
-  try { payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); } catch { return null; }
-  if (!payload || typeof payload !== "object") return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    return payload && typeof payload === "object" ? payload : null;
+  } catch { return null; }
+}
+
+function verifyAccessToken(secret, token, expected, nowMs = Date.now()) {
+  const payload = verifySignedPayload(secret, token, 1024);
+  if (!payload) return null;
   if (payload.a !== expected.artifactId || payload.v !== expected.ver || payload.p !== expected.isPublic) return null;
   if (expected.isPublic && payload.h !== expected.tokenHash) return null;
   if (typeof payload.e !== "number" || !Number.isFinite(payload.e) || payload.e <= nowMs) return null;
   return payload;
 }
+
+const LIVE_PREVIEW_HELPERS = {
+  isLoopbackHost, json, readBodyBytes, readBodyJson, contentOriginForArtifact,
+  signToken(secret, payload, domain) {
+    return signAccessToken(secret, payload, `${domain}:`);
+  },
+  verifyToken(secret, token, domain, nowMs = Date.now()) {
+    const payload = verifySignedPayload(secret, token, 2048, `${domain}:`);
+    return payload && typeof payload.exp === "number" && payload.exp > nowMs ? payload : null;
+  },
+};
 
 function extractTitleFromHtml(htmlBytes) {
   try {
@@ -782,7 +803,16 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     }
 
     if (url.origin !== appOrigin) {
+      const livePreviewId = livePreviewIdFromHostname(url.hostname);
+      if (livePreviewId) {
+        return await handleLivePreviewHostRequest(request, url, env, livePreviewId, LIVE_PREVIEW_HELPERS);
+      }
       return await handleContentHost(request, url, env, ctx, origins);
+    }
+
+    if (url.pathname === "/alook/live-preview/ticket" && request.method === "POST") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      return await handleLivePreviewTicketMint(request, env, LIVE_PREVIEW_HELPERS);
     }
 
     const importMatch = /^\/alook\/import\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);

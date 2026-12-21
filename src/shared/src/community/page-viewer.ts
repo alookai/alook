@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "../db/exports"
+import { isLivePreviewPageRecord } from "./live-preview"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 
@@ -186,7 +187,7 @@ export async function issuePageViewer(
   if (!page && options?.fallbackDb && options.fallbackDb !== db) {
     page = await findPage(options.fallbackDb)
   }
-  if (!page) return null
+  if (!page || isLivePreviewPageRecord(page)) return null
   const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
     artifactId: page.artifactId,
     subject: userId,
@@ -223,7 +224,7 @@ export async function issuePublicPageViewer(
   const page = options?.page !== undefined
     ? options.page
     : await queries.communityPage.getPageByPublicShareToken(db, shareToken)
-  if (!page || !page.publicShareToken) return null
+  if (!page || !page.publicShareToken || isLivePreviewPageRecord(page)) return null
   const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
   const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
     artifactId: page.artifactId,

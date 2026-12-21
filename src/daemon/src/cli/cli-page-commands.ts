@@ -260,7 +260,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|list|delete)",
+    "preview, host live previews, upload, read, write, list, or delete Alook Pages and Markdown Docs (preview|preview-host|upload|read|write|list|delete)",
   ).addHelpText(
     "after",
     [
@@ -269,6 +269,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
       "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
+      "  - Live Preview Page (Owner-only, never public): `page preview-host --port <port> [--ttl 60m] [--title <title>]`; stop via `page preview-host --stop <previewId>`.",
     ].join("\n"),
   );
 
@@ -280,6 +281,40 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (!outPath) throw new CliError("page preview: --out <path> is required");
       const { writeLocalPagePreviewFile } = await import("./page-local-preview.js");
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
+    });
+
+  silentCommand(pageCommand, "preview-host", "expose a local loopback dev server (127.0.0.1:<port>) as an Owner-only Live Preview Page (never public, TTL auto-teardown)")
+    .option("--port <port>", "local loopback port on 127.0.0.1 to expose (1024..65535; sensitive & Alook ports blocked)")
+    .option("--ttl <duration>", "auto-teardown TTL (1m..4h, default 60m)")
+    .option("--title <title>", "optional display title")
+    .option("--list", "list active Live Preview Pages on this machine")
+    .option("--stop <previewId>", "immediately close an active Live Preview Page")
+    .action(async function (this: Command) {
+      const opts = this.opts();
+      const api = getApi();
+      if (!api.livePreviewOpen || !api.livePreviewList || !api.livePreviewClose) throw new CliError("page preview-host: not supported by current API client");
+      if (opts.list) return printEnvelope({ success: await api.livePreviewList() });
+      const { isLivePreviewId, parseLivePreviewTtlMs, validateLivePreviewTarget } = await import("@alook/shared");
+      if (opts.stop) {
+        const previewId = String(opts.stop).trim();
+        if (!isLivePreviewId(previewId)) throw new CliError(`page preview-host: invalid previewId "${previewId}"`);
+        return printEnvelope({ success: await api.livePreviewClose({ previewId }) });
+      }
+      if (opts.port === undefined) throw new CliError("page preview-host: pass --port <port>, --list, or --stop <previewId>");
+      const checked = validateLivePreviewTarget({ host: "127.0.0.1", port: Number(opts.port) });
+      if (!checked.ok) throw new CliError(`page preview-host: ${checked.error}`);
+      if (opts.ttl !== undefined) {
+        try { parseLivePreviewTtlMs(String(opts.ttl)); } catch (err) {
+          throw new CliError(`page preview-host: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      printEnvelope({
+        success: await api.livePreviewOpen({
+          port: checked.port,
+          ...(opts.ttl ? { ttl: String(opts.ttl) } : {}),
+          ...(opts.title ? { title: String(opts.title).trim() } : {}),
+        }),
+      });
     });
 
   silentCommand(pageCommand, "upload", "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page in place), a Markdown Doc (--file <doc.md>, max 512 KiB), or an Alook Slides deck (--slides <slides.md|dir>, optional theme.css <= 64 KiB + assets/*) and return its reusable Page id")

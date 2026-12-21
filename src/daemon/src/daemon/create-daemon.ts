@@ -18,6 +18,7 @@ import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { WorkThreadManager } from "../work-threads/index.js";
+import { collectDynamicBlockedPorts, LivePreviewHost } from "../live-preview/live-preview-host.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -125,6 +126,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
   let workThreadsRef: WorkThreadManager | null = null;
+  const dynamicBlockedPorts: number[] = [];
+  const livePreviewHost = new LivePreviewHost({
+    sendFrame: (frame) => channelRef?.reportLivePreviewFrame(frame) ?? false,
+    getBufferedAmount: () => channelRef?.getBufferedAmount() ?? 0,
+    getBlockedPorts: () => collectDynamicBlockedPorts(dynamicBlockedPorts),
+    machineId: opts.machineId,
+    openUrlOrigin: opts.serverUrl,
+  });
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
 
   const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
@@ -379,6 +388,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ownerUserId: opts.ownerUserId,
     localMachineService,
     localClones: localClones.runtime,
+    livePreview: livePreviewHost,
     localPiiStore,
     imConnectorManager,
     localFollowService: followSync.localFollowService,
@@ -416,6 +426,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }),
   );
   localClones.setProxyUrl(proxy.url);
+  dynamicBlockedPorts.push(proxy.port);
 
   const bridgePath = opts.machineId
     ? resolveLocalBridgePath({
@@ -437,6 +448,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     headers: { Authorization: `Bearer ${opts.machineKey}` },
     webSocketFactory: opts.webSocketFactory as never,
     onAuthRejected: opts.onAuthRejected,
+    onClose: () => livePreviewHost.closeAll(),
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),
@@ -591,6 +603,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     channel,
     imConnectorManager,
     workThreads,
+    livePreviewHost,
     runtimeUpdater,
     localPiiStore,
     inboxAckBeacons,
@@ -645,6 +658,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
+          try { livePreviewHost.closeAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
             Promise.resolve().then(() => workThreads.closeAll()),
             Promise.resolve().then(() => localClones.runtime.closeAll()),

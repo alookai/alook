@@ -65,6 +65,7 @@
     "./page-publish": "./src/community/page-publish.ts",
     "./page-zip": "./src/community/page-zip.ts",
     "./page-cover": "./src/community/page-cover.ts",
+    "./live-preview": "./src/community/live-preview.ts",
     "./auth-status-page": "./src/lib/auth-status-page.ts",
     "./child-env": "./src/lib/child-env.ts",
     "./attribution-validation": "./src/lib/attribution-validation.ts",

@@ -7,6 +7,7 @@ import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
 import { createWorkMachineState } from "./ws-durable/machine-work"
+import { createLivePreviewMachineState } from "./ws-durable/machine-live-preview"
 import {
   acceptUserWebSocket,
   handleUserAuthAlarm,
@@ -56,6 +57,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private ownedBotRuntime = createOwnedBotRuntimeState()
   private workState = createWorkMachineState()
+  private livePreviewState = createLivePreviewMachineState()
   private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
   private userAuthAlarm: UserAuthAlarmState = { isUserDo: false }
@@ -78,6 +80,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       scopeRoom: this.scopeRoom,
       ownedBotRuntime: this.ownedBotRuntime,
       workState: this.workState,
+      livePreviewState: this.livePreviewState,
       pendingTunnels: this.pendingTunnels,
       machineIdentityCache: this.machineIdentityCache,
       userAuthAlarm: this.userAuthAlarm,

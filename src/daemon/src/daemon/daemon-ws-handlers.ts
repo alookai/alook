@@ -17,6 +17,7 @@ import {
 } from "../server/contract.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
+import type { LivePreviewHost } from "../live-preview/live-preview-host.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
@@ -111,6 +112,7 @@ export interface RegisterDaemonWsHandlersDeps {
   channel: WsControlChannel;
   imConnectorManager: ImConnectorManager;
   workThreads: WorkThreadManager;
+  livePreviewHost?: LivePreviewHost;
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   localPiiStore: PiiStore;
   inboxAckBeacons: InboxAckBeaconStore;
@@ -165,6 +167,20 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     void workThreads.handleCommand(command).catch((err) => {
       log.warn("work thread command failed", {
         type: command.type,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
+    if (
+      command.type !== "live_preview:http_req"
+      && command.type !== "live_preview:http_req_chunk"
+      && command.type !== "live_preview:http_cancel"
+    ) return;
+    if (!deps.livePreviewHost) return WS_CONTROL_COMMAND_CONSUMED;
+    void deps.livePreviewHost.handleHostCommand(command).catch((err) => {
+      log.warn("live preview http proxy failed", {
         error: err instanceof Error ? err.message : String(err),
       });
     });

@@ -21,6 +21,7 @@ export function isCommunityMediaReadRequest(request: Request): boolean {
     || /^\/api\/community\/memes\/builtin\/[^/]+$/.test(path)
     || /\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/.test(path)
     || /^\/api\/community\/machines\/self\/local-clones\/attachments\/[^/]+$/.test(path)
+    || /^\/api\/community\/machines\/[^/]+\/live-previews\/[^/]+\/open$/.test(path)
   )
 }
 

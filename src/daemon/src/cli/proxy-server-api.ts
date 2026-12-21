@@ -1,4 +1,4 @@
-import { LOCAL_CLONES_PATH, LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
+import { LOCAL_CLONES_PATH, LOCAL_LIVE_PREVIEW_PATH, LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxy-env.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
@@ -781,6 +781,18 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       });
       return parseJsonResponse<{ path: string; name: string; contentType: string; size: number; url: string }>(response, "pageAssetUpload");
     },
+    livePreviewOpen: async (req) => parseJsonResponse(
+      await fetchImpl(`${base}${LOCAL_LIVE_PREVIEW_PATH}`, { method: "POST", headers: { authorization: `Bearer ${config.voucher}`, "content-type": "application/json" }, body: JSON.stringify(req) }),
+      "livePreviewOpen",
+    ),
+    livePreviewList: async () => parseJsonResponse(
+      await fetchImpl(`${base}${LOCAL_LIVE_PREVIEW_PATH}`, { method: "GET", headers: { authorization: `Bearer ${config.voucher}` } }),
+      "livePreviewList",
+    ),
+    livePreviewClose: async (req) => parseJsonResponse(
+      await fetchImpl(`${base}${LOCAL_LIVE_PREVIEW_PATH}/${encodeURIComponent(req.previewId)}`, { method: "DELETE", headers: { authorization: `Bearer ${config.voucher}` } }),
+      "livePreviewClose",
+    ),
     read: callRead,
     resolve: callResolve,
     listMembers: callListMembers,

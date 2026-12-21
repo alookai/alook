@@ -214,5 +214,61 @@ describe("ws-do router", () => {
       expect(new URL(forwarded.url).pathname).toBe("/ws")
       expect(new URL(forwarded.url).search).toBe("?userId=u1")
     })
+
+    it("requires Authorization: Bearer <ALOOK_INTERNAL_TOKEN> and fails closed when unset on non-loopback URLs", async () => {
+      type WsDoEnv = Parameters<RouterHandler["fetch"]>[1]
+      const authedEnv = { ...env, ALOOK_INTERNAL_TOKEN: "ws-do-secret" } as unknown as WsDoEnv
+      const noTokenEnv = { ...env, ALOOK_INTERNAL_TOKEN: undefined } as unknown as WsDoEnv
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["0123456789abcdef0123456789abcdef"])
+      doMock.stubFetch.mockResolvedValue(Response.json({ previewId: "lp_0123456789abcdef01234567" }))
+
+      const exchangeBody = JSON.stringify({ jti: "jti_12345678", exp: Date.now() + 60_000 })
+      const legacyHeader = await handler.fetch(
+        new Request("https://ws-do.internal/community-machine/by-id/cm_1/live-preview/lp_0123456789abcdef01234567/exchange", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-alook-internal-token": "ws-do-secret", "x-alook-owner-id": "owner_1" },
+          body: exchangeBody,
+        }),
+        authedEnv,
+      )
+      expect(legacyHeader.status).toBe(401)
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Unset ALOOK_INTERNAL_TOKEN fails closed on non-loopback https:// URL
+      const unsetNonLoopback = await handler.fetch(
+        new Request("https://ws-do.internal/community-machine/by-id/cm_1/live-preview/lp_0123456789abcdef01234567/exchange", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-alook-owner-id": "owner_1" },
+          body: exchangeBody,
+        }),
+        noTokenEnv,
+      )
+      expect([401, 503]).toContain(unsetNonLoopback.status)
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Loopback HTTP dev URL allowed without ALOOK_INTERNAL_TOKEN
+      const unsetLoopback = await handler.fetch(
+        new Request("http://localhost:8789/community-machine/by-id/cm_1/live-preview/lp_0123456789abcdef01234567/exchange", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-alook-owner-id": "owner_1" },
+          body: exchangeBody,
+        }),
+        noTokenEnv,
+      )
+      expect(unsetLoopback.status).toBe(200)
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+      doMock.stubFetch.mockClear()
+
+      const validBearer = await handler.fetch(
+        new Request("https://ws-do.internal/community-machine/by-id/cm_1/live-preview/lp_0123456789abcdef01234567/exchange", {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: "Bearer ws-do-secret", "x-alook-owner-id": "owner_1" },
+          body: exchangeBody,
+        }),
+        authedEnv,
+      )
+      expect(validBearer.status).toBe(200)
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+    })
   })
 })
