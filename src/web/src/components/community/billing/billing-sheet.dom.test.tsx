@@ -7,6 +7,7 @@ import type { BillingSummary } from "@alook/shared"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { BillingContent, BillingSheet } from "./billing-sheet"
+import { CapacityUpgradeStrip } from "./plan-upgrade-prompts"
 
 const analytics = vi.hoisted(() => ({ cta: vi.fn() }))
 vi.mock("@/lib/analytics", async (importOriginal) => {
@@ -171,24 +172,141 @@ describe("billing sheet", () => {
 })
 
 describe("upgrade prompt", () => {
-  it("explains the creation block before navigating to plans", () => {
+  const studioOffer: BillingSummary["offers"][number] = {
+    priceId: "price_studio",
+    plan: { id: "studio", displayName: "Studio" },
+    botLimit: 10,
+    machineLimit: 5,
+    unitAmount: 2000,
+    currency: "usd",
+    interval: "month",
+    intervalCount: 1,
+  }
+  const houseOffer: BillingSummary["offers"][number] = {
+    priceId: "price_house",
+    plan: { id: "house", displayName: "House" },
+    botLimit: 40,
+    machineLimit: 10,
+    unitAmount: 4000,
+    currency: "usd",
+    interval: "month",
+    intervalCount: 1,
+  }
+
+  it("shows Free-tier upgrade options with live pricing and navigates on Upgrade plan", () => {
     const close = vi.fn(), plans = vi.fn()
-    const ui = render(<BillingSheet open onOpenChange={close} limit={3} onViewPlan={plans} />)
-    expect(ui.getByText("Plan limit reached")).toBeInTheDocument()
-    expect(ui.getByText(/can’t create another bot/)).toBeInTheDocument()
+    const ui = render(
+      <BillingSheet
+        open
+        onOpenChange={close}
+        limit={3}
+        planId="free"
+        planName="Free"
+        offers={[studioOffer, houseOffer]}
+        onViewPlan={plans}
+      />,
+    )
+    expect(ui.getByText("Need more than 3 bots?")).toBeInTheDocument()
+    expect(ui.getByText(/You’re using all 3 bot slots on the Free plan/)).toBeInTheDocument()
+    expect(ui.getByText("Studio")).toBeInTheDocument()
+    expect(ui.getByText("$20/mo")).toBeInTheDocument()
+    expect(ui.getByText("10 bots · 5 machines")).toBeInTheDocument()
+    expect(ui.getByText("House")).toBeInTheDocument()
+    expect(ui.getByText("$40/mo")).toBeInTheDocument()
+    expect(ui.getByText("40 bots · 10 machines")).toBeInTheDocument()
     expect(plans).not.toHaveBeenCalled()
-    fireEvent.click(ui.getByRole("button", { name: "View plan" }))
+    fireEvent.click(ui.getByRole("button", { name: "Not now" }))
     expect(close).toHaveBeenCalledWith(false)
+    expect(plans).not.toHaveBeenCalled()
+    fireEvent.click(ui.getByRole("button", { name: "Upgrade plan" }))
     expect(plans).toHaveBeenCalledOnce()
   })
-})
 
-it("explains ownership limits without promising an upgrade", () => {
-  const ui = render(<BillingSheet open onOpenChange={vi.fn()} limit={40} onViewPlan={vi.fn()} />)
-  expect(ui.getByText(/Delete bots until you own fewer than 40/)).toBeInTheDocument()
-  expect(ui.getByRole("button", { name: "View plan" })).toBeInTheDocument()
-  expect(ui.queryByText(/upgrade your plan/i)).toBeNull()
-  expect(ui.getByRole("button", { name: "Got it" })).toBeInTheDocument()
+  it("shows only House for a Studio subscriber", () => {
+    const ui = render(
+      <BillingSheet
+        open
+        onOpenChange={vi.fn()}
+        limit={10}
+        planId="studio"
+        planName="Studio"
+        offers={[studioOffer, houseOffer]}
+        onViewPlan={vi.fn()}
+      />,
+    )
+    expect(ui.getByText("Need more than 10 bots?")).toBeInTheDocument()
+    expect(ui.queryByText("Studio")).toBeNull()
+    expect(ui.getByText("House")).toBeInTheDocument()
+    expect(ui.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument()
+  })
+
+  it("explains top-tier and Founder ownership limits without promising an upgrade, and never claims highest plan when offers are empty", () => {
+    const ui = render(<BillingSheet open onOpenChange={vi.fn()} limit={40} planId="house" planName="House" onViewPlan={vi.fn()} />)
+    expect(ui.getByText("All 40 bot slots in use")).toBeInTheDocument()
+    expect(ui.getByText(/You’re on House, our highest plan, with 40 bot slots/)).toBeInTheDocument()
+    expect(ui.getByRole("button", { name: "View plan" })).toBeInTheDocument()
+    expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
+    expect(ui.getByRole("button", { name: "Got it" })).toBeInTheDocument()
+
+    ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={10} planId="studio" planName="Studio" isFounder onViewPlan={vi.fn()} />)
+    expect(ui.getByText("All 10 bot slots in use")).toBeInTheDocument()
+    expect(ui.getByText(/You’re on the Founder plan with 10 bot slots/)).toBeInTheDocument()
+    expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
+
+    ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" offers={[]} onViewPlan={vi.fn()} />)
+    expect(ui.getByText("All 3 bot slots in use")).toBeInTheDocument()
+    expect(ui.getByText("You’re using all 3 bot slots on the Free plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
+    expect(ui.queryByText(/highest plan/i)).toBeNull()
+    expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
+
+    ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={10} planId="studio" planName="Studio" offers={[]} onViewPlan={vi.fn()} />)
+    expect(ui.getByText("You’re using all 10 bot slots on the Studio plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
+    expect(ui.queryByText(/highest plan/i)).toBeNull()
+  })
+
+  it("renders the compact dashed CapacityUpgradeStrip with secondary keycap CTA, deduped offers, and top-tier suppression", () => {
+    const onUpgrade = vi.fn()
+    const houseYearly = { ...houseOffer, priceId: "price_house_yr", unitAmount: 40000, interval: "year" as const }
+    const ui = render(
+      <CapacityUpgradeStrip
+        kind="bot"
+        summary={{ limit: 3, ownedCount: 3, plan: { id: "free", displayName: "Free" }, isFounder: false }}
+        onUpgrade={onUpgrade}
+        testId="strip"
+      />,
+    )
+    expect(ui.getByTestId("strip")).toHaveTextContent("3/3 bot slots full. Upgrade for up to 40 bots.")
+    const cta = ui.getByRole("button", { name: "Upgrade plan" })
+    expect(cta).toHaveAttribute("data-variant", "secondary")
+    fireEvent.click(cta)
+    expect(onUpgrade).toHaveBeenCalledOnce()
+
+    ui.rerender(
+      <CapacityUpgradeStrip
+        kind="bot"
+        summary={{ limit: 10, ownedCount: 10, plan: { id: "studio", displayName: "Studio" }, isFounder: false }}
+        offers={[houseYearly, houseOffer]}
+        onUpgrade={onUpgrade}
+        testId="strip"
+      />,
+    )
+    expect(ui.getByTestId("strip")).toHaveTextContent("10/10 bot slots full. Upgrade to House for 40 bots.")
+
+    ui.rerender(<CapacityUpgradeStrip kind="machine" summary={{ limit: 1, ownedCount: 1, plan: { id: "free", displayName: "Free" }, isFounder: false }} onUpgrade={onUpgrade} testId="strip" />)
+    expect(ui.getByTestId("strip")).toHaveTextContent("1/1 machine slot full. Upgrade for up to 10 machines.")
+
+    ui.rerender(<CapacityUpgradeStrip kind="machine" summary={{ limit: 5, ownedCount: 5, plan: { id: "studio", displayName: "Studio" }, isFounder: false }} onUpgrade={onUpgrade} testId="strip" />)
+    expect(ui.getByTestId("strip")).toHaveTextContent("5/5 machine slots full. Upgrade to House for 10 machines.")
+
+    ui.rerender(<CapacityUpgradeStrip kind="bot" summary={{ limit: 3, ownedCount: 2, plan: { id: "free", displayName: "Free" }, isFounder: false }} onUpgrade={onUpgrade} testId="strip" />)
+    expect(ui.queryByTestId("strip")).toBeNull()
+
+    ui.rerender(<CapacityUpgradeStrip kind="bot" summary={{ limit: 40, ownedCount: 40, plan: { id: "house", displayName: "House" }, isFounder: false }} onUpgrade={onUpgrade} testId="strip" />)
+    expect(ui.queryByTestId("strip")).toBeNull()
+
+    ui.rerender(<CapacityUpgradeStrip kind="bot" summary={{ limit: 3, ownedCount: 3, plan: { id: "free", displayName: "Free" }, isFounder: true }} onUpgrade={onUpgrade} testId="strip" />)
+    expect(ui.queryByTestId("strip")).toBeNull()
+  })
 })
 
 it("binds a billing CTA to the community owner that handled the click", async () => {

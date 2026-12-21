@@ -294,9 +294,29 @@ describe("renderBotListView", () => {
     expect(renderer.queryByRole("status")).not.toBeInTheDocument()
     const create = renderer.getByTestId(tid.createBot)
     expect(create).toBeDisabled()
-    expect(create).toHaveAttribute("title", "Bot limit reached. Delete a bot or change plan to create another.")
+    expect(create).toHaveAttribute("title", "Bot limit reached — click to upgrade or free a slot")
+    expect(renderer.getByTestId(tid.myBotsCapacityBanner)).toHaveTextContent("3/3 bot slots full. Upgrade for up to 40 bots.")
     fireEvent.click(create)
     expect(openCreate).not.toHaveBeenCalled()
+  })
+
+  it("hides the inline upgrade strip on House and Founder plans at capacity", () => {
+    const ui = render(renderBotListView({}, controller({
+      bots: [{ id: "b1" }] as BotListController["bots"],
+      planSummary: { isFounder: false, plan: { id: "house", displayName: "House" }, limit: 40, ownedCount: 40, activeCount: 40 },
+      isCreateDisabled: true,
+      canShowLimit: true,
+    })))
+    expect(ui.queryByTestId(tid.myBotsCapacityBanner)).toBeNull()
+    expect(ui.getByTestId(tid.createBot)).toHaveAttribute("title", "Bot limit reached — delete a bot to free a slot")
+
+    ui.rerender(renderBotListView({}, controller({
+      bots: [{ id: "b1" }] as BotListController["bots"],
+      planSummary: { isFounder: true, plan: { id: "free", displayName: "Free" }, limit: 3, ownedCount: 3, activeCount: 3 },
+      isCreateDisabled: true,
+      canShowLimit: true,
+    })))
+    expect(ui.queryByTestId(tid.myBotsCapacityBanner)).toBeNull()
   })
 
   it("preserves the create label at capacity for a non-Founder", () => {

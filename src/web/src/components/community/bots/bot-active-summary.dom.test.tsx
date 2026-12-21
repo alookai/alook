@@ -11,10 +11,12 @@ const summary = {
 }
 
 describe("BotActiveSummary", () => {
-  it("discloses counts and plan on click and keeps the default row compact", async () => {
+  it("shows inline quota and discloses counts and plan on click", async () => {
     const view = render(<BotActiveSummary summary={summary} />)
     expect(view.queryByRole("progressbar")).not.toBeInTheDocument()
-    await setupUser().click(view.getByRole("button", { name: "Active Bots: 2 of 3 allowed, 3 owned, Free plan" }))
+    const trigger = view.getByRole("button", { name: "Active Bots: 2 of 3 allowed, 3 owned, Free plan" })
+    expect(trigger).toHaveTextContent("3/3 bots· Free")
+    await setupUser().click(trigger)
     expect(view.getByLabelText("2 of 3 active bot slots used")).toBeInTheDocument()
     expect(view.getByText("Free")).toBeInTheDocument()
   })
@@ -28,7 +30,9 @@ describe("BotActiveSummary", () => {
 
   it("separates active allowance from retained bots after downgrade", async () => {
     const view = render(<BotActiveSummary summary={{ ...summary, activeCount: 3, ownedCount: 40 }} />)
-    await setupUser().click(view.getByRole("button", { name: "Active Bots: 3 of 3 allowed, 40 owned, Free plan" }))
+    const trigger = view.getByRole("button", { name: "Active Bots: 3 of 3 allowed, 40 owned, Free plan" })
+    expect(trigger).toHaveTextContent("40/3 bots· Free")
+    await setupUser().click(trigger)
     expect(view.getByLabelText("3 of 3 active bot slots used")).toBeInTheDocument()
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "100 100")
     expect(view.getByText("40 bots owned")).toBeInTheDocument()
@@ -45,9 +49,12 @@ describe("BotActiveSummary", () => {
     expect(view.queryByRole("button", { name: "View plan" })).not.toBeInTheDocument()
   })
 
-  it("uses plan capacity rather than owned total and handles zero bots", () => {
+  it("matches trigger ring progress to owned/limit quota and handles zero bots", () => {
     const view = render(<BotActiveSummary summary={{ ...summary, activeCount: 1, ownedCount: 2 }} />)
-    expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "33.33333333333333 100")
+    expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "66.66666666666666 100")
+    expect(view.getByRole("button", { name: /Active Bots:/ })).toHaveTextContent("2/3 bots· Free")
+    view.rerender(<BotActiveSummary summary={{ ...summary, activeCount: 0, ownedCount: 3 }} />)
+    expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "100 100")
     view.rerender(<BotActiveSummary summary={{ ...summary, activeCount: 0, ownedCount: 0 }} />)
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "0 100")
     expect(view.getByRole("button", { name: "Active Bots: 0 of 3 allowed, 0 owned, Free plan" })).toBeEnabled()

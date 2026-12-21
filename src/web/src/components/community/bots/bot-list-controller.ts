@@ -17,6 +17,8 @@ import { removeCommunityParam } from "@/lib/community/navigation/community-route
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useBilling } from "@/hooks/community/use-billing"
+import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
 import { botUsageOptions } from "@/lib/community/bots/bots"
 import {
   useBots,
@@ -50,6 +52,7 @@ export function useBotListController(): BotListController {
   const botsResolved = botsQuery.data !== undefined && botsQuery.profilesPending !== true
   const botsObserved = botsQuery.data?.observed !== false
   const [billingOpen, setBillingOpen] = useAtom(useCreateAtom(false))
+  const billing = useBilling(null, billingOpen)
   const viewPlan = () => {
     const next = new URL(routeCommitted ? window.location.href : `/c/me/bots?${searchParams.toString()}`, window.location.origin)
     next.searchParams.delete("billing")
@@ -197,7 +200,15 @@ export function useBotListController(): BotListController {
       const status = (error as { status?: number } | undefined)?.status
       const message = (error as { message?: string } | undefined)?.message ?? ""
       if (status === 409 && message === "BOT_ACTIVE_LIMIT_REACHED") {
-        toast.error("Plan limit reached — make another bot inactive or change plan.")
+        const upgradeable = canUpgradePlan("bot", planSummary, billing.data?.offers)
+        toast.error(
+          upgradeable
+            ? "Active bot limit reached — pause another bot or upgrade your plan."
+            : "Active bot limit reached — pause another bot to activate this one.",
+          upgradeable
+            ? { action: { label: "Upgrade plan", onClick: () => (canShowLimit ? setBillingOpen(true) : viewPlan()) } }
+            : undefined,
+        )
       } else {
         toastApiError(error, `Couldn't make ${bot.name} ${active ? "active" : "inactive"}`)
       }
@@ -406,6 +417,7 @@ export function useBotListController(): BotListController {
     viewPlan,
     billingOpen,
     setBillingOpen,
+    billingOffers: billing.data?.offers,
     canShowLimit,
     bots,
     planSummary,
