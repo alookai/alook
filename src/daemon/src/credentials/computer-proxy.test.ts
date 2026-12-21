@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
-import { ComputerError } from "@alook/computer-driver";
+import { COMPUTER_BATCH_MAX_STEPS, ComputerError } from "@alook/computer-driver";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
 import { LOCAL_COMPUTER_PATH } from "./local-paths.js";
 
@@ -82,7 +82,6 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, { method: "GET", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
     expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?foo=1`, { method: "POST", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
 
-    // Bot A initializes its own warm driver and gets treeDiff on repeat observe.
     const obsA1 = await postComputer(proxy.url, botA.voucher, { op: "observe", params: { app: "Notes" } });
     expect(obsA1.status).toBe(200);
     expect(factoryCalls).toBe(1);
@@ -91,7 +90,6 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(((await obsA2.json()) as { success: { treeDiff?: string } }).success.treeDiff).toContain("No change");
     expect(factoryCalls).toBe(1);
 
-    // Bot B gets an isolated driver instance (first observe has NO treeDiff from Bot A!).
     const obsB1 = await postComputer(proxy.url, botB.voucher, { op: "observe", params: { app: "Notes" } });
     expect(obsB1.status).toBe(200);
     expect(((await obsB1.json()) as { success: { treeDiff?: string } }).success.treeDiff).toBeUndefined();
@@ -102,22 +100,26 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("enforces read-vs-write capabilities, denies remoteLocalOnly clones and work threads, and sanitizes internal error codes", async () => {
+  it("enforces read-vs-write capabilities on single and batch payloads, denies remoteLocalOnly clones and work threads, and sanitizes internal error codes", async () => {
     const upstream = await startDummyUpstream();
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: join(voucherRoot, "vouchers") });
     const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
+    const rwReg = broker.mint("bot-rw", "launch-rw", ["read", "send"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
     const remoteCloneReg = broker.mintClone("bot-1", "Bot#0001#2222", "", undefined, { remoteLocalOnly: true });
     const workReg = broker.mintWorkThread("wt-1", "cmk_test_key");
 
+    const providerCalls: string[] = [];
     const proxy: RunningProxy = await startCredentialProxy(broker, {
       computerDriverFactory: () => {
-        const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+        const provider = createFakeComputerProvider({ platform: "macos" });
+        const driver = createComputerDriverWithProvider(provider);
         return {
           ...driver,
           execute: async (cmd: { op: string; params?: unknown }) => {
+            providerCalls.push(cmd.op);
             const app = (cmd.params as { app?: string } | undefined)?.app;
             if (cmd.op === "observe" && app === "StaleTest") {
               throw new ComputerError("window_stale", "Capture stale.", "Re-observe.", { latestCaptureId: "snap-9" });
@@ -127,14 +129,37 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
             }
             return driver.execute(cmd);
           },
+          executeBatch: async (commands, opts) => {
+            providerCalls.push(`batch:${commands.map((c) => c.op).join(",")}`);
+            return driver.executeBatch(commands, opts);
+          },
         };
       },
     });
     cleanups.push(() => proxy.close());
 
-    // Read-only voucher allowed on read ops, DENIED (403) on mutation ops!
+    // Read-only voucher allowed on single and batch read ops.
     expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "status" })).status).toBe(200);
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "observe", params: { app: "Notes" } })).status).toBe(200);
+    const batchRead = await postComputer(proxy.url, readOnlyReg.voucher, [
+      { op: "status" },
+      { op: "observe", params: { app: "Notes", noScreenshot: true } },
+    ]);
+    expect(batchRead.status).toBe(200);
+    expect(await batchRead.json()).toMatchObject({
+      success: { ok: true, completed: 2, total: 2 },
+    });
+
+    // Wrapper `{ steps: [...] }` also works.
+    const batchWrapped = await postComputer(proxy.url, readOnlyReg.voucher, {
+      steps: [{ op: "listApps" }],
+    });
+    expect(batchWrapped.status).toBe(200);
+    expect(await batchWrapped.json()).toMatchObject({
+      success: { ok: true, completed: 1, total: 1 },
+    });
+
+    // Read-only voucher DENIED (403) on single mutations AND read+mutation batch (step 0 NEVER runs!).
+    const callsBeforeDenied = providerCalls.length;
     for (const mut of [
       { op: "click", params: { app: "Notes", elementIndex: 2 } },
       { op: "launchApp", params: { app: "Notes" } },
@@ -144,6 +169,51 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       expect(res.status, mut.op).toBe(403);
       expect(await res.json()).toMatchObject({ code: "permission_denied" });
     }
+    const smuggledBatch = await postComputer(proxy.url, readOnlyReg.voucher, [
+      { op: "observe", params: { app: "Notes" } },
+      { op: "click", params: { app: "Notes", elementIndex: 2 } },
+    ]);
+    expect(smuggledBatch.status).toBe(403);
+    expect(await smuggledBatch.json()).toMatchObject({ code: "permission_denied" });
+    expect(providerCalls).toHaveLength(callsBeforeDenied);
+
+    // Unknown op in single or batch rejected UP FRONT (400 unsupported_operation) before running step 0.
+    const badSingle = await postComputer(proxy.url, rwReg.voucher, { op: "unknownOp" });
+    expect(badSingle.status).toBe(400);
+    expect(await badSingle.json()).toMatchObject({ code: "unsupported_operation" });
+    const badBatch = await postComputer(proxy.url, rwReg.voucher, [
+      { op: "status" },
+      { op: "unknownOp" },
+    ]);
+    expect(badBatch.status).toBe(400);
+    expect(await badBatch.json()).toMatchObject({ code: "unsupported_operation" });
+    expect(providerCalls).toHaveLength(callsBeforeDenied);
+
+    // Empty and > maxSteps batches rejected with 400 invalid_argument.
+    expect((await postComputer(proxy.url, rwReg.voucher, [])).status).toBe(400);
+    expect(
+      (await postComputer(proxy.url, rwReg.voucher, Array.from({ length: COMPUTER_BATCH_MAX_STEPS + 1 }, () => ({ op: "status" })))).status,
+    ).toBe(400);
+
+    // Batch stop-on-first-error returns structured non-2xx error with details.steps.
+    const partialRes = await postComputer(proxy.url, rwReg.voucher, [
+      { op: "observe", params: { app: "Notes", noScreenshot: true } },
+      { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
+      { op: "click", params: { app: "Notes", elementIndex: 2 } },
+    ]);
+    expect(partialRes.status).toBe(403);
+    expect(await partialRes.json()).toMatchObject({
+      code: "system_shortcut_blocked",
+      details: {
+        stoppedAt: 1,
+        completed: 1,
+        total: 3,
+        steps: [
+          { index: 0, op: "observe", ok: true },
+          { index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } },
+        ],
+      },
+    });
 
     // remoteLocalOnly clone is DENIED (403) even on read ops!
     const remoteRes = await postComputer(proxy.url, remoteCloneReg.voucher, { op: "status" });

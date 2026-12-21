@@ -167,12 +167,30 @@ describe("Linux native provider", () => {
     }
   });
 
-  it("builds python3 -u --serve spawn spec with optional PYTHON3_PATH override", () => {
+  it("builds python3 -E -u --serve spawn spec with optional PYTHON3_PATH override", async () => {
     const spec = buildLinuxHelperSpawnSpec();
     expect(spec.command).toBe("python3");
-    expect(spec.args[0]).toBe("-u");
-    expect(spec.args[2]).toBe("--serve");
+    expect(spec.args.slice(0, 2)).toEqual(["-E", "-u"]);
+    expect(spec.args[3]).toBe("--serve");
     expect(resolveLinuxPythonCommand({ PYTHON3_PATH: "/usr/bin/python3.12" })).toBe("/usr/bin/python3.12");
+
+    let capturedArgs: readonly string[] = [];
+    const provider = createLinuxComputerProviderWithHooks(
+      { env: { DISPLAY: ":0" } },
+      {
+        hostFactory: (opts) => {
+          capturedArgs = opts.args ?? [];
+          return {
+            call: async () => ({ ok: true, result: [] }),
+            dispose: async () => undefined,
+          } as never;
+        },
+      },
+    );
+    await provider.listApps();
+    expect(capturedArgs.slice(0, 2)).toEqual(["-E", "-u"]);
+    expect(capturedArgs[3]).toBe("--serve");
+    await provider.dispose();
   });
 
   it("handles NDJSON protocol, Wayland refusal, read-only replay, and non-replay on mutation crash", async () => {

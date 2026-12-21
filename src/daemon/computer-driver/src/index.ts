@@ -5,14 +5,15 @@ export {
 export type {
   ActionCommonParams, AppSelector, ClickParams, ComputerActionCommitment, ComputerActionEffect,
   ComputerActionKind, ComputerActionResult, ComputerAppInfo, ComputerAuthorizationContext,
-  ComputerAuthorizationHost, ComputerAuthorizationOperation, ComputerBounds, ComputerCapabilities,
+  ComputerAuthorizationHost, ComputerAuthorizationOperation, ComputerBatchResult,
+  ComputerBatchStepError, ComputerBatchStepResult, ComputerBounds, ComputerCapabilities,
   ComputerCommand, ComputerCommandOp, ComputerCommandParamsMap, ComputerCommandResultMap,
   ComputerDeliveryMode, ComputerDriver, ComputerDriverOptions, ComputerEnv, ComputerErrorCode,
   ComputerHelperPaths, ComputerPermissionId, ComputerPermissionState, ComputerPermissionStatus,
   ComputerPlatform, ComputerScreenshotInfo, ComputerSnapshot, ComputerStatusResult,
-  ComputerWaitResult, ComputerWindowInfo, ElementTargetParams, HotkeyParams, LaunchAppParams,
-  ListWindowsParams, ObserveParams, ParsedElementToken, PressKeyParams, ScrollParams,
-  SerializedComputerError, SetValueParams, TypeTextParams, WaitParams,
+  ComputerWaitResult, ComputerWindowInfo, ElementTargetParams, ExecuteBatchOptions, HotkeyParams,
+  LaunchAppParams, ListWindowsParams, ObserveParams, ParsedElementToken, PressKeyParams,
+  ScrollParams, SerializedComputerError, SetValueParams, TypeTextParams, WaitParams,
 } from "./contract.js";
 export {
   createComputerDriver,
@@ -20,6 +21,19 @@ export {
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
 } from "./driver.js";
+export {
+  COMPUTER_BATCH_MAX_STEPS,
+  COMPUTER_OPERATION_SCHEMAS,
+  describeComputerSchema,
+  isComputerMutationOp,
+  isKnownComputerOp,
+} from "./schema.js";
+export type {
+  ComputerOp,
+  ComputerOperationSchema,
+  ComputerOpKind,
+  ComputerSchemaDocument,
+} from "./schema.js";
 export {
   isBlockedApp,
   isBlockedSystemShortcut,

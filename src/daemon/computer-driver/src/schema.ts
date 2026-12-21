@@ -1,0 +1,217 @@
+import {
+  COMPUTER_COMMAND_OPS,
+  ComputerError,
+  isComputerCommandOp,
+  type ComputerCommandOp,
+} from "./contract.js";
+
+export type ComputerOp = ComputerCommandOp;
+export type ComputerOpKind = "read" | "mutation";
+
+export const COMPUTER_BATCH_MAX_STEPS = 10;
+
+export interface ComputerOperationSchema {
+  op: ComputerOp;
+  kind: ComputerOpKind;
+  summary: string;
+  params: Readonly<Record<string, string>>;
+  example?: Readonly<Record<string, unknown>>;
+}
+
+export interface ComputerSchemaDocument {
+  version: 1;
+  batch: { maxSteps: number; stopOnError: true };
+  operations: readonly ComputerOperationSchema[];
+}
+
+const APP_SELECTOR_PARAMS: Readonly<Record<string, string>> = {
+  app: "string (required) — app name, bundleId, or pid:<n>",
+  windowId: "string?",
+  windowIndex: "int >= 0?",
+};
+
+const ACTION_COMMON_PARAMS: Readonly<Record<string, string>> = {
+  ...APP_SELECTOR_PARAMS,
+  restoreWindow: "boolean? — focus/restore window for synthetic foreground input",
+  fullTree: "boolean? — return full tree instead of diff",
+  noScreenshot: "boolean? — skip post-action screenshot",
+};
+
+const ELEMENT_TARGET_PARAMS: Readonly<Record<string, string>> = {
+  elementToken: 'string? — "s<snapshotId>:<index>"',
+  elementIndex: "int >= 0?",
+  snapshotId: "string?",
+};
+
+const COORD_TARGET_PARAMS: Readonly<Record<string, string>> = {
+  x: "number?",
+  y: "number?",
+  captureId: "string?",
+};
+
+const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperationSchema, "op">>> = {
+  capabilities: {
+    kind: "read",
+    summary: "Return static platform action, observation, and background capabilities.",
+    params: {},
+  },
+  permissions: {
+    kind: "read",
+    summary: "Probe OS accessibility and screenshot permissions.",
+    params: {},
+  },
+  status: {
+    kind: "read",
+    summary: "Return platform availability, permissions, capabilities, and helper path.",
+    params: {},
+  },
+  listApps: {
+    kind: "read",
+    summary: "List running desktop applications (id, name, pid, active).",
+    params: {},
+  },
+  listWindows: {
+    kind: "read",
+    summary: "List windows belonging to a target application.",
+    params: { app: APP_SELECTOR_PARAMS.app! },
+    example: { app: "Notes" },
+  },
+  launchApp: {
+    kind: "mutation",
+    summary: "Launch a desktop application by name, executable, or bundleId.",
+    params: {
+      app: "string (required) — app name, executable, or bundleId",
+      activate: "boolean? (default true)",
+    },
+    example: { app: "Notes", activate: false },
+  },
+  observe: {
+    kind: "read",
+    summary: "Observe an application window's accessibility tree (with incremental diff) and optional screenshot.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      query: "string? — case-insensitive substring tree filter",
+      maxElements: "int >= 1?",
+      elementIndex: "int >= 0? — inspect single subtree without changing baseline",
+      textOnly: "boolean? — skip screenshot",
+      displayOnly: "boolean? — observe without updating diff baseline",
+      screenshotScale: "number > 0?",
+      screenshotMaxEdge: "int >= 1?",
+      screenshotFormat: '"png" | "jpeg"?',
+    },
+    example: { app: "Notes", noScreenshot: true, maxElements: 50 },
+  },
+  wait: {
+    kind: "read",
+    summary: "Poll until windowTitle, text, or enabled element condition holds for stableSamples.",
+    params: {
+      ...APP_SELECTOR_PARAMS,
+      text: "string? — substring in accessibility tree",
+      enabled: "int | string? — enabled element index or matching line text",
+      windowTitle: "string? — substring in window title",
+      timeoutMs: "number > 0? (default 10000, max 120000)",
+      pollIntervalMs: "number > 0? (default 200)",
+      stableSamples: "int 1..5? (default 1)",
+    },
+    example: { app: "Notes", text: "Saved", timeoutMs: 5000 },
+  },
+  click: {
+    kind: "mutation",
+    summary: "Click an accessibility element (background when possible) or screen coordinates.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      ...ELEMENT_TARGET_PARAMS,
+      ...COORD_TARGET_PARAMS,
+      button: '"left" | "right" | "middle"?',
+      clicks: "int >= 1?",
+    },
+    example: { app: "Notes", elementToken: "s1:4" },
+  },
+  setValue: {
+    kind: "mutation",
+    summary: "Set an accessibility element's value directly with readback verification.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      ...ELEMENT_TARGET_PARAMS,
+      value: "string (required)",
+    },
+    example: { app: "Notes", elementToken: "s1:2", value: "hello" },
+  },
+  typeText: {
+    kind: "mutation",
+    summary: "Type text into a target element or the focused window.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      ...ELEMENT_TARGET_PARAMS,
+      text: "string (required)",
+    },
+    example: { app: "Notes", elementToken: "s1:2", text: "hello" },
+  },
+  pressKey: {
+    kind: "mutation",
+    summary: "Press a single key or key chord in the target application.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      key: "string (required, e.g. Enter, Tab, cmd+s)",
+      allowSystemShortcut: "boolean? — allow blocked OS shortcuts",
+    },
+    example: { app: "Notes", key: "Enter" },
+  },
+  hotkey: {
+    kind: "mutation",
+    summary: "Send a keyboard shortcut chord to the target application.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      key: "string (required, e.g. cmd+s, ctrl+shift+p)",
+      allowSystemShortcut: "boolean? — allow blocked OS shortcuts",
+    },
+    example: { app: "Notes", key: "cmd+s" },
+  },
+  scroll: {
+    kind: "mutation",
+    summary: "Scroll a window or element directionally.",
+    params: {
+      ...ACTION_COMMON_PARAMS,
+      ...ELEMENT_TARGET_PARAMS,
+      ...COORD_TARGET_PARAMS,
+      direction: '"up" | "down" | "left" | "right" (required)',
+      amount: "number >= 1?",
+    },
+    example: { app: "Notes", direction: "down", amount: 3 },
+  },
+};
+
+export const COMPUTER_OPERATION_SCHEMAS: readonly ComputerOperationSchema[] = COMPUTER_COMMAND_OPS.map((op) => ({
+  op,
+  ...OPERATION_SCHEMA_TABLE[op],
+}));
+
+export function isKnownComputerOp(op: string): op is ComputerOp {
+  return isComputerCommandOp(op);
+}
+
+export function isComputerMutationOp(op: string): boolean {
+  return isKnownComputerOp(op) && OPERATION_SCHEMA_TABLE[op].kind === "mutation";
+}
+
+export function describeComputerSchema(): ComputerSchemaDocument;
+export function describeComputerSchema(op: string): ComputerOperationSchema;
+export function describeComputerSchema(op?: string): ComputerSchemaDocument | ComputerOperationSchema;
+export function describeComputerSchema(op?: string): ComputerSchemaDocument | ComputerOperationSchema {
+  if (op === undefined) {
+    return {
+      version: 1,
+      batch: { maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true },
+      operations: COMPUTER_OPERATION_SCHEMAS,
+    };
+  }
+  const key = op.trim();
+  if (!isKnownComputerOp(key)) {
+    throw new ComputerError(
+      "unsupported_operation",
+      `Unknown computer operation "${op}".`,
+      `Supported operations: ${COMPUTER_COMMAND_OPS.join(", ")}.`,
+    );
+  }
+  return { op: key, ...OPERATION_SCHEMA_TABLE[key] };
+}

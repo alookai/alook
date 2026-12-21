@@ -29,13 +29,16 @@ export function resolveLinuxHelperScriptPath(options: ComputerProviderOptions = 
   return resolveScriptHelperPath("linux", LINUX_RUNTIME_ASSET, options);
 }
 
-export function buildLinuxHelperSpawnSpec(options: ComputerProviderOptions = {}): HelperSpawnSpec {
-  const scriptPath = resolveLinuxHelperScriptPath(options);
+function buildLinuxSpawnForPath(scriptPath: string, env: ComputerEnv): HelperSpawnSpec {
   return {
-    command: resolveLinuxPythonCommand(options.env ?? process.env),
-    args: ["-u", scriptPath, "--serve"],
+    command: resolveLinuxPythonCommand(env),
+    args: ["-E", "-u", scriptPath, "--serve"],
     helperPath: scriptPath,
   };
+}
+
+export function buildLinuxHelperSpawnSpec(options: ComputerProviderOptions = {}): HelperSpawnSpec {
+  return buildLinuxSpawnForPath(resolveLinuxHelperScriptPath(options), options.env ?? process.env);
 }
 
 interface LinuxProviderTestHooks {
@@ -52,11 +55,7 @@ export function createLinuxComputerProviderWithHooks(
     platform: "linux",
     assetPath: LINUX_RUNTIME_ASSET,
     capabilities: () => linuxCapabilities(env),
-    buildSpawn: (scriptPath) => ({
-      command: resolveLinuxPythonCommand(env),
-      args: ["-u", scriptPath, "--serve"],
-      helperPath: scriptPath,
-    }),
+    buildSpawn: (scriptPath) => buildLinuxSpawnForPath(scriptPath, env),
     options,
     hooks,
   });

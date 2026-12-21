@@ -22,13 +22,16 @@ export function resolveWindowsHelperScriptPath(options: ComputerProviderOptions 
   return resolveScriptHelperPath("windows", WINDOWS_RUNTIME_ASSET, options);
 }
 
-export function buildWindowsHelperSpawnSpec(options: ComputerProviderOptions = {}): HelperSpawnSpec {
-  const scriptPath = resolveWindowsHelperScriptPath(options);
+function buildWindowsSpawnForPath(scriptPath: string, env: ComputerEnv): HelperSpawnSpec {
   return {
-    command: resolveWindowsPowerShellCommand(options.env ?? process.env),
+    command: resolveWindowsPowerShellCommand(env),
     args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
     helperPath: scriptPath,
   };
+}
+
+export function buildWindowsHelperSpawnSpec(options: ComputerProviderOptions = {}): HelperSpawnSpec {
+  return buildWindowsSpawnForPath(resolveWindowsHelperScriptPath(options), options.env ?? process.env);
 }
 
 interface WindowsProviderTestHooks {
@@ -40,15 +43,12 @@ export function createWindowsComputerProviderWithHooks(
   options: ComputerProviderOptions = {},
   hooks: WindowsProviderTestHooks = {},
 ): ComputerProvider {
+  const env = options.env ?? process.env;
   return createScriptedNdjsonProvider({
     platform: "windows",
     assetPath: WINDOWS_RUNTIME_ASSET,
     capabilities: windowsCapabilities,
-    buildSpawn: (scriptPath) => ({
-      command: resolveWindowsPowerShellCommand(options.env ?? process.env),
-      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
-      helperPath: scriptPath,
-    }),
+    buildSpawn: (scriptPath) => buildWindowsSpawnForPath(scriptPath, env),
     options,
     hooks,
   });

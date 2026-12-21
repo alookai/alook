@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  COMPUTER_COMMAND_OPS,
   ComputerError,
   formatElementToken,
   type ComputerAuthorizationContext,
   type ComputerSnapshot,
 } from "./contract.js";
 import { createComputerDriver } from "./driver.js";
+import {
+  COMPUTER_BATCH_MAX_STEPS,
+  COMPUTER_OPERATION_SCHEMAS,
+  describeComputerSchema,
+  isComputerMutationOp,
+  isKnownComputerOp,
+} from "./schema.js";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "./testing/index.js";
 import { NO_TREE_CHANGE_MESSAGE } from "./tree.js";
 
@@ -331,5 +339,87 @@ describe("ComputerDriver conformance", () => {
     expect(status.available).toBe(false);
     await expect(driver.listApps()).rejects.toMatchObject({ code: "helper_unavailable" });
     await driver.dispose();
+  });
+
+  it("describes static operation schemas and classifies read vs mutation ops exhaustively", () => {
+    const doc = describeComputerSchema();
+    expect(doc.version).toBe(1);
+    expect(doc.batch).toEqual({ maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true });
+    expect(doc.operations).toEqual(COMPUTER_OPERATION_SCHEMAS);
+    expect(doc.operations.map((entry) => entry.op)).toEqual([...COMPUTER_COMMAND_OPS]);
+
+    const clickSchema = describeComputerSchema("click");
+    expect(clickSchema.op).toBe("click");
+    expect(clickSchema.kind).toBe("mutation");
+    expect(clickSchema.params.elementToken).toBeTruthy();
+
+    expect(() => describeComputerSchema("bogusOp")).toThrow(ComputerError);
+    try {
+      describeComputerSchema("bogusOp");
+    } catch (err) {
+      expect(err).toMatchObject({ code: "unsupported_operation" });
+    }
+
+    const readOps = ["capabilities", "permissions", "status", "listApps", "listWindows", "observe", "wait"];
+    const mutationOps = ["launchApp", "click", "setValue", "typeText", "pressKey", "hotkey", "scroll"];
+    expect([...readOps, ...mutationOps].sort()).toEqual([...COMPUTER_COMMAND_OPS].sort());
+    for (const op of readOps) {
+      expect(isKnownComputerOp(op)).toBe(true);
+      expect(isComputerMutationOp(op)).toBe(false);
+    }
+    for (const op of mutationOps) {
+      expect(isKnownComputerOp(op)).toBe(true);
+      expect(isComputerMutationOp(op)).toBe(true);
+    }
+    expect(isKnownComputerOp("nonexistent")).toBe(false);
+    expect(isComputerMutationOp("nonexistent")).toBe(false);
+  });
+
+  it("executes multi-step batches sequentially, stops on first error, and validates batch shape up front", async () => {
+    const provider = createFakeComputerProvider();
+    const driver = createComputerDriverWithProvider(provider);
+
+    // Full multi-step success
+    const okBatch = await driver.executeBatch([
+      { op: "status" },
+      { op: "listApps" },
+      { op: "observe", params: { app: "Notes", noScreenshot: true } },
+    ]);
+    expect(okBatch).toMatchObject({ ok: true, completed: 3, total: 3 });
+    expect(okBatch.steps).toHaveLength(3);
+    expect(okBatch.steps.every((s) => s.ok)).toBe(true);
+
+    // Stop-on-first-error preserves prior completed steps and never runs subsequent steps
+    const callsBeforePartial = provider.calls.length;
+    const partial = await driver.executeBatch([
+      { op: "observe", params: { app: "Notes", noScreenshot: true } },
+      { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
+      { op: "click", params: { app: "Notes", elementIndex: 2 } },
+    ]);
+    expect(partial.ok).toBe(false);
+    if (!partial.ok) {
+      expect(partial.completed).toBe(1);
+      expect(partial.total).toBe(3);
+      expect(partial.stoppedAt).toBe(1);
+      expect(partial.error.code).toBe("system_shortcut_blocked");
+      expect(partial.steps).toHaveLength(2);
+      expect(partial.steps[0]).toMatchObject({ index: 0, op: "observe", ok: true });
+      expect(partial.steps[1]).toMatchObject({ index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } });
+    }
+    expect(provider.calls.slice(callsBeforePartial).map((c) => c.method)).toEqual(["getAppState"]);
+
+    // Up-front validation rejects empty array, > maxSteps, and unknown op in later step BEFORE running step 0!
+    const callsBeforeInvalid = provider.calls.length;
+    await expect(driver.executeBatch([])).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      driver.executeBatch(Array.from({ length: COMPUTER_BATCH_MAX_STEPS + 1 }, () => ({ op: "status" }))),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      driver.executeBatch([
+        { op: "observe", params: { app: "Notes" } },
+        { op: "notARealOp" },
+      ]),
+    ).rejects.toMatchObject({ code: "unsupported_operation" });
+    expect(provider.calls).toHaveLength(callsBeforeInvalid);
   });
 });

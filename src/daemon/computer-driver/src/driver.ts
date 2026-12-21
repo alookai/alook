@@ -2,16 +2,18 @@ import {
   ComputerError, isComputerCommandOp, isComputerError, parseElementToken,
   type AppSelector, type ClickParams, type ComputerActionKind, type ComputerActionResult,
   type ComputerAppInfo, type ComputerAuthorizationContext, type ComputerAuthorizationHost,
-  type ComputerCapabilities, type ComputerCommand, type ComputerCommandResultMap,
-  type ComputerDriver, type ComputerDriverOptions, type ComputerPermissionState,
+  type ComputerBatchResult, type ComputerBatchStepError, type ComputerBatchStepResult,
+  type ComputerCapabilities, type ComputerCommand, type ComputerCommandOp,
+  type ComputerCommandResultMap, type ComputerDriver, type ComputerDriverOptions, type ComputerPermissionState,
   type ComputerSnapshot, type ComputerStatusResult, type ComputerWaitResult,
-  type ComputerWindowInfo, type ElementTargetParams, type HotkeyParams, type LaunchAppParams,
-  type ListWindowsParams, type ObserveParams, type PressKeyParams, type ScrollParams,
-  type SetValueParams, type TypeTextParams, type WaitParams,
+  type ComputerWindowInfo, type ElementTargetParams, type ExecuteBatchOptions,
+  type HotkeyParams, type LaunchAppParams, type ListWindowsParams, type ObserveParams,
+  type PressKeyParams, type ScrollParams, type SetValueParams, type TypeTextParams, type WaitParams,
 } from "./contract.js";
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
 import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
+import { COMPUTER_BATCH_MAX_STEPS, isKnownComputerOp } from "./schema.js";
 import { ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, filterTreeText, parseTreeLines } from "./tree.js";
 
 export const DEFAULT_WAIT_TIMEOUT_MS = 10_000;
@@ -415,12 +417,75 @@ export function createComputerDriverWithProvider(
     return commandHandlers[command.op]!(command.params);
   }
 
+  async function executeBatch(
+    commands: readonly (ComputerCommand | { op: string; params?: unknown })[],
+    batchOptions: ExecuteBatchOptions = {},
+  ): Promise<ComputerBatchResult> {
+    const maxSteps = batchOptions.maxSteps ?? COMPUTER_BATCH_MAX_STEPS;
+    assertArg(Number.isInteger(maxSteps) && maxSteps >= 1, "maxSteps must be a positive integer.");
+    assertArg(Array.isArray(commands) && commands.length >= 1, "Batch commands must be a non-empty array.");
+    assertArg(commands.length <= maxSteps, `Batch exceeds maximum of ${maxSteps} steps (received ${commands.length}).`);
+
+    const normalized: Array<{ op: ComputerCommandOp; params?: unknown }> = [];
+    for (let i = 0; i < commands.length; i += 1) {
+      const step = commands[i] as unknown;
+      assertArg(Boolean(step) && typeof step === "object" && !Array.isArray(step), `Batch step ${i} must be an object with an "op" string.`);
+      const record = step as { op?: unknown; params?: unknown };
+      const op = typeof record.op === "string" ? record.op.trim() : "";
+      assertArg(op.length > 0, `Batch step ${i} requires a non-empty string "op".`);
+      if (!isKnownComputerOp(op)) {
+        throw new ComputerError(
+          "unsupported_operation",
+          `Unknown computer operation "${op}" at batch step ${i}.`,
+          "Run `alook computer schema` to list supported operations.",
+        );
+      }
+      normalized.push(record.params !== undefined ? { op, params: record.params } : { op });
+    }
+
+    const steps: ComputerBatchStepResult[] = [];
+    for (let i = 0; i < normalized.length; i += 1) {
+      const step = normalized[i]!;
+      try {
+        const result = await execute(step);
+        steps.push({ index: i, op: step.op, ok: true, result });
+      } catch (err) {
+        const stepError: ComputerBatchStepError = isComputerError(err)
+          ? {
+              code: err.code,
+              message: err.message,
+              ...omitUndefined({ hint: err.hint, details: err.details }),
+            }
+          : {
+              code: "accessibility_error",
+              message: err instanceof Error && err.message.trim() ? err.message : "Computer batch step failed.",
+            };
+        steps.push({ index: i, op: step.op, ok: false, error: stepError });
+        return {
+          ok: false,
+          completed: i,
+          total: normalized.length,
+          stoppedAt: i,
+          error: stepError,
+          steps,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      completed: normalized.length,
+      total: normalized.length,
+      steps,
+    };
+  }
+
   return {
     platform: provider.platform,
     capabilities, permissions, status, dispose,
     listApps, launchApp, listWindows, observe, wait,
     click, setValue, typeText, pressKey, hotkey, scroll,
-    execute,
+    execute, executeBatch,
   };
 }
 

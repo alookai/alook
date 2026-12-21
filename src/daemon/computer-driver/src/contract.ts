@@ -2,7 +2,7 @@ export const COMPUTER_PLATFORMS = ["macos", "windows", "linux"] as const;
 export type ComputerPlatform = (typeof COMPUTER_PLATFORMS)[number];
 
 export const COMPUTER_ERROR_CODES = [
-  "unsupported_platform", "unsupported_capability", "permission_denied",
+  "unsupported_platform", "unsupported_capability", "unsupported_operation", "permission_denied",
   "app_not_found", "app_blocked", "security_prompt_blocked",
   "window_not_found", "window_stale", "window_not_focused", "background_unavailable",
   "element_not_found", "element_not_clickable", "element_not_enabled",
@@ -257,6 +257,32 @@ export type ComputerCommandResultMap = {
   [K in ComputerCommandOp]: Awaited<ReturnType<ComputerDriver[K]>>;
 };
 
+export interface ComputerBatchStepError {
+  code: ComputerErrorCode;
+  message: string;
+  hint?: string;
+  details?: Readonly<Record<string, unknown>>;
+}
+
+export type ComputerBatchStepResult =
+  | { index: number; op: ComputerCommandOp; ok: true; result: unknown }
+  | { index: number; op: ComputerCommandOp; ok: false; error: ComputerBatchStepError };
+
+export type ComputerBatchResult =
+  | { ok: true; completed: number; total: number; steps: ComputerBatchStepResult[] }
+  | {
+      ok: false;
+      completed: number;
+      total: number;
+      stoppedAt: number;
+      error: ComputerBatchStepError;
+      steps: ComputerBatchStepResult[];
+    };
+
+export interface ExecuteBatchOptions {
+  maxSteps?: number;
+}
+
 export interface ComputerDriver {
   readonly platform: ComputerPlatform;
   capabilities(): ComputerCapabilities;
@@ -276,4 +302,8 @@ export interface ComputerDriver {
   scroll(params: ScrollParams): Promise<ComputerActionResult>;
   execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
   execute(command: { op: string; params?: unknown }): Promise<unknown>;
+  executeBatch(
+    commands: readonly (ComputerCommand | { op: string; params?: unknown })[],
+    options?: ExecuteBatchOptions,
+  ): Promise<ComputerBatchResult>;
 }
