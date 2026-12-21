@@ -15,12 +15,13 @@
 }
 
 :global(html[data-preview-root]) :global([data-community-rail] > nav) { width: 56px; }
-:global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] [aria-label^="Open profile"] > span) { width: 28px; height: 28px; }
+:global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] [aria-label^="Open profile"] > span) { width: 36px; height: 36px; }
 @media (min-width: 640px) {
-  :global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] button[aria-label="User settings"]) { width: 28px; height: 28px; }
+  :global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] [aria-label^="Open profile"] > span) { width: 34px; height: 34px; }
+  :global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] button[aria-label="User settings"]) { width: 34px; height: 34px; }
 }
 :global(html[data-preview-root]) :global([data-slot="inbox-action-icon"] > svg),
-:global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] button[aria-label="User settings"] > svg) { width: 16px; height: 16px; }
+:global(html[data-preview-root]) :global([data-slot="community-user-bar-overlay"] button[aria-label="User settings"] > svg) { width: 18px; height: 18px; }
 
 .botAnnotation {
   --bot-ink: var(--tn-blue, #4f7fc7);

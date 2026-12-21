@@ -177,9 +177,9 @@ test.describe("mobile Inbox deck and navigation", () => {
       expect(legacyBefore.userBarPaddingBottom).toBe("0.25rem")
       expect(Math.abs(legacyBefore.userBarBase!.bottom + 4 - legacyBefore.userBar!.bottom)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
       expect(Math.abs(legacyBefore.userBar!.bottom - 810)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
-      expect(Math.abs(legacyBefore.userBarBase!.bottom - legacyBefore.userBarBase!.top - 48)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+      expect(Math.abs(legacyBefore.userBarBase!.bottom - legacyBefore.userBarBase!.top - 56)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
       expect(Math.abs(legacyBefore.card!.bottom - (legacyBefore.userBarBase!.top - FLOATING_INBOX_GAP_PX))).toBeLessThanOrEqual(GEOMETRY_EPSILON)
-      expect(Math.abs(legacyBefore.userBar!.bottom - legacyBefore.userBarBase!.top - 52)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+      expect(Math.abs(legacyBefore.userBar!.bottom - legacyBefore.userBarBase!.top - 60)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
 
       // 1) Legacy inset bridge open -> floats cleanly 8px above 544px keyboard without overlap
       await replyInput.click()
@@ -205,13 +205,13 @@ test.describe("mobile Inbox deck and navigation", () => {
         contentType: "image/png",
       })
 
-      // 2) Legacy inset bridge close -> exact restore floating 8px above 52px User Bar (750px)
+      // 2) Legacy inset bridge close -> exact restore floating 8px above 60px User Bar (742px)
       await bob.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await keyboard.waitForState("closed")
       await expect.poll(async () => {
         const g = await readGeometry()
         return Math.abs(g.card!.bottom - (g.userBarBase!.top - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
-          && Math.abs(g.card!.bottom - (758 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (750 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
       }).toBe(true)
       await waitForElementMotion(bob.page.getByTestId(tid.inboxUnreadCard(unreadId)))
       const legacyClosed = await readGeometry()
@@ -219,7 +219,7 @@ test.describe("mobile Inbox deck and navigation", () => {
       expect(legacyClosed.unreadCard!.top).toBeGreaterThan(59 + 40)
 
       // 3) Native resize / constrained 390x480 viewport (no --alook-keyboard-progress):
-      //    52px User Bar + 8px floating gap keeps bottom at 420px and top >= 59px unclipped.
+      //    60px User Bar + 8px floating gap keeps bottom at 412px and top >= 59px unclipped.
       await bob.page.evaluate(() => {
         const root = document.documentElement
         root.dataset.alookNativeResize = "true"
@@ -234,10 +234,10 @@ test.describe("mobile Inbox deck and navigation", () => {
       await bob.page.evaluate(() => window.dispatchEvent(new Event("resize")))
       await expect.poll(async () => {
         const g = await readGeometry()
-        return g.card!.height <= 361 + GEOMETRY_EPSILON
+        return g.card!.height <= 353 + GEOMETRY_EPSILON
           && g.card!.top >= 59 - GEOMETRY_EPSILON
-          && Math.abs(g.card!.bottom - (428 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
-          && Math.abs(g.userBarBase!.top - 428) <= GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (420 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
+          && Math.abs(g.userBarBase!.top - 420) <= GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 480) <= GEOMETRY_EPSILON
           && g.composer!.top >= g.scroll!.top - GEOMETRY_EPSILON
           && g.composer!.bottom <= g.scroll!.bottom + GEOMETRY_EPSILON
@@ -247,13 +247,13 @@ test.describe("mobile Inbox deck and navigation", () => {
       const resizeOpen = await readGeometry()
       expect(resizeOpen.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
       expect(resizeOpen.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
-      expect(resizeOpen.unreadCard!.height).toBeGreaterThanOrEqual(245)
+      expect(resizeOpen.unreadCard!.height).toBeGreaterThanOrEqual(237)
       await testInfo.attach("native-iphone-52px-resize-open", {
         body: await bob.page.screenshot(),
         contentType: "image/png",
       })
 
-      // 4) Restore full height 390x844 -> exact restore floating 8px above 52px User Bar (764px, card height <= 75% of 844px)
+      // 4) Restore full height 390x844 -> exact restore floating 8px above 60px User Bar (756px, card height <= 75% of 844px)
       await bob.page.setViewportSize({ width: 390, height: 844 })
       await bob.page.evaluate(() => {
         document.documentElement.style.setProperty("--app-safe-area-bottom", "20px")
@@ -263,7 +263,7 @@ test.describe("mobile Inbox deck and navigation", () => {
         const g = await readGeometry()
         return g.card!.height <= 844 * 0.75 + GEOMETRY_EPSILON
           && g.card!.height > 560
-          && Math.abs(g.card!.bottom - (772 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (764 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 824) <= GEOMETRY_EPSILON
       }).toBe(true)
       const resizeClosed = await readGeometry()

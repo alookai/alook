@@ -83,10 +83,23 @@ describe("CommunitySessionPendingFrame", () => {
     )!
     expect(userBarUnderlay).toHaveAttribute("aria-hidden", "true")
     expect(userBarUnderlay.className).toContain("pointer-events-none")
-    expect(userBarUnderlay.style.height).toBe("60px")
+    expect(userBarUnderlay.className).toContain("h-17")
+    expect(userBarUnderlay.className).toContain("sm:h-15")
     expect(renderer.container.querySelectorAll('[data-testid="skeleton"]').length)
       .toBeGreaterThanOrEqual(2)
     expect(renderer.container.querySelectorAll("button, a")).toHaveLength(0)
+  })
+
+  it.each([
+    ["desktop", "60px"],
+    ["mobile", "68px"],
+  ] as const)("sets responsive UserBar underlay clearance for %s pending frames", (bp, expectedHeight) => {
+    viewport.value = bp
+    const renderer = renderFrame("/c/me")
+    const userBarUnderlay = renderer.container.querySelector<HTMLElement>(
+      '[data-slot="community-user-bar-underlay"]',
+    )!
+    expect(userBarUnderlay.style.height).toBe(expectedHeight)
   })
 
   it("keeps invalid routes neutral instead of guessing account or server ownership", () => {

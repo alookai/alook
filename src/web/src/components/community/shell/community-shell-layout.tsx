@@ -38,11 +38,12 @@ import {
   COMMUNITY_SIDEBAR_MAX_WIDTH,
   COMMUNITY_SIDEBAR_MIN_WIDTH,
   COMMUNITY_SEPARATOR_WIDTH,
-  COMMUNITY_USER_BAR_BASE_HEIGHT,
+  COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
   COMMUNITY_USER_BAR_HEIGHT_CSS,
   desktopSidebarRestoreTarget,
   desktopUserBarInitialOverlayCssWidth,
   desktopUserBarOverlayWidth,
+  resolveCommunityUserBarClearancePx,
 } from "./shell-frame-geometry"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { Shell } from "./shell"
@@ -124,7 +125,7 @@ export function CommunityShellLayout({
   sidebar,
   main,
   userBar,
-  userBarClearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT,
+  userBarClearancePx,
   overlays,
   busy,
   label,
@@ -731,6 +732,11 @@ export function CommunityShellLayout({
     ? `${desktopUserBarOverlayWidth(committedDesktopSidebarWidth)}px`
     : desktopUserBarInitialOverlayCssWidth(persistedSidebarPercentage)
 
+  const defaultUserBarClearancePx = resolveCommunityUserBarClearancePx(breakpoint)
+  const resolvedUserBarClearancePx = userBarClearancePx ?? defaultUserBarClearancePx
+  const hasCustomUserBarClearance = userBarClearancePx !== undefined
+    && userBarClearancePx !== defaultUserBarClearancePx
+
   const initialUserBarStyle = useMemo(() => ({
     "--community-desktop-user-bar-width": resolvedDesktopUserBarWidth,
     marginLeft: -COMMUNITY_RAIL_WIDTH,
@@ -833,13 +839,13 @@ export function CommunityShellLayout({
               data-mobile-hidden={sidebarMobileHidden || undefined}
               style={{
                 ...(!preview ? { overflow: "visible", isolation: "isolate" } : {}),
-                ...(userBarClearancePx !== COMMUNITY_USER_BAR_BASE_HEIGHT && (isDesktop || breakpoint === "mobile" || isInitial)
-                  ? { paddingBottom: `${userBarClearancePx}px` }
+                ...(hasCustomUserBarClearance && (isDesktop || breakpoint === "mobile" || isInitial)
+                  ? { paddingBottom: `${resolvedUserBarClearancePx}px` }
                   : {}),
               }}
               className={cn(
                 "relative flex flex-col bg-sidebar",
-                (isDesktop || breakpoint === "mobile" || isInitial) && "pb-15",
+                (isDesktop || breakpoint === "mobile" || isInitial) && "pb-17 sm:pb-15",
               )}
             >
               {!preview && <div aria-hidden data-slot="community-sidebar-background" className="community-pane-background community-sidebar-background" />}
@@ -957,11 +963,20 @@ export function CommunityShellLayout({
             <div
               data-slot="community-user-bar-underlay"
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 bottom-0 -z-10"
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-0 -z-10",
+                !hasCustomUserBarClearance && "h-17 sm:h-15",
+              )}
               style={{
-                height: userBarClearancePx === COMMUNITY_USER_BAR_BASE_HEIGHT
-                  ? COMMUNITY_USER_BAR_HEIGHT_CSS
-                  : `${userBarClearancePx}px`,
+                ...(hasCustomUserBarClearance
+                  ? { height: `${resolvedUserBarClearancePx}px` }
+                  : breakpoint !== "unknown"
+                    ? {
+                        height: isDesktop
+                          ? COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS
+                          : COMMUNITY_USER_BAR_HEIGHT_CSS,
+                      }
+                    : {}),
                 backgroundImage: "linear-gradient(to top, var(--app-frame), transparent), linear-gradient(to top, var(--shell-active-sidebar-bg, var(--sidebar)), transparent)",
                 backgroundSize: `${COMMUNITY_RAIL_WIDTH}px 100%, calc(100% - ${COMMUNITY_RAIL_WIDTH}px) 100%`,
                 backgroundPosition: "left bottom, right bottom",

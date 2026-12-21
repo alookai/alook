@@ -1,6 +1,6 @@
 .base {
   position: relative;
-  height: 48px;
+  height: 56px;
   transition:
     border-radius 240ms cubic-bezier(0.32, 0.72, 0, 1),
     border-color 240ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -22,13 +22,13 @@
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
 }
 
 .target::after {
   position: absolute;
-  inset: -8px;
+  inset: -4px;
   content: "";
 }
 
@@ -41,7 +41,12 @@
   content: none;
 }
 
-.visual { width: 28px; height: 28px; }
+.visual { width: 36px; height: 36px; }
+.visual :global([data-slot="avatar"]) {
+  width: 100% !important;
+  height: 100% !important;
+}
+.runningBotsGlow { filter: blur(5px); }
 .name { height: 44px; }
 
 /* The shared Button owns interaction; the compact face stays separate from its 44px touch target. */
@@ -53,8 +58,8 @@
   position: absolute;
   z-index: -1;
   inset: 0;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   margin: auto;
   border-radius: var(--radius);
   pointer-events: none;
@@ -64,7 +69,11 @@
 .inbox[aria-expanded="true"]::before { background: var(--accent); }
 
 @media (min-width: 640px) {
+  .base { height: 48px; }
+  .target { width: 34px; height: 34px; }
   .target::after { content: none; }
-  .actionTarget { width: 28px; height: 28px; }
-  .name { height: 28px; }
+  .visual { width: 34px; height: 34px; }
+  .actionTarget { width: 34px; height: 34px; }
+  .squareButton::before { width: 34px; height: 34px; }
+  .name { height: 34px; }
 }

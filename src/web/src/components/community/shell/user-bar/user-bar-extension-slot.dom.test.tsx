@@ -2,7 +2,10 @@ import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import { COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS } from "../shell-frame-geometry"
+import {
+  COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
+  COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
+} from "../shell-frame-geometry"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 
 describe("UserBarExtensionSlot", () => {
@@ -73,7 +76,7 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.style.height).toBe("")
     expect(slot.style.maxHeight).not.toContain("35rem")
     expect(slot.style.maxHeight).toContain("var(--app-native-window-height, 100lvh) * 0.75")
-    expect(slot.style.maxHeight).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
+    expect(slot.style.maxHeight).toContain("max(0px, calc(68px - var(--alook-keyboard-progress, 0px)))")
     expect(slot.style.getPropertyValue("--inbox-max-height")).toBe(slot.style.maxHeight)
     expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
     expect(renderer.getByTestId("inbox-content")).toBeInTheDocument()
@@ -87,6 +90,7 @@ describe("UserBarExtensionSlot", () => {
       profile: createElement("div", { "data-testid": "profile-content" }),
       onDismiss: vi.fn(),
       presentation: "popup",
+      userBarHeightCss: COMMUNITY_USER_BAR_DESKTOP_HEIGHT_CSS,
     }))
     expect(slot.style.height).toBe("")
     expect(slot.style.maxHeight).toContain("50rem")
@@ -105,10 +109,10 @@ describe("UserBarExtensionSlot", () => {
       userBarHeightCss: COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
     }))
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).toBe(
-      "max(0px, calc(52px - var(--app-popup-user-bar-covered, 0px)))",
+      "max(0px, calc(60px - var(--app-popup-user-bar-covered, 0px)))",
     )
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).not.toContain("3.75rem")
-    expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).not.toContain("60px")
+    expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).not.toContain("68px")
   })
 
   it("expands mobile Inbox to full safe height when a text input is focused and restores resting cap on blur", async () => {
@@ -382,10 +386,10 @@ it("reclaims covered compact native-mobile UserBar clearance when legacy keyboar
     inbox: createElement("div", null, "Inbox content"),
     onDismiss: vi.fn(),
     presentation: "slot",
-    userBarHeightCss: "52px",
+    userBarHeightCss: COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
   }))
   const slot = view.getByTestId(tid.userBarExtension)
-  expect(slot.style.maxHeight).toContain("max(0px, calc(52px - var(--alook-keyboard-progress, 0px)))")
+  expect(slot.style.maxHeight).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
 })
 
 it("sets data-inbox-keyboard-transitioning only while mobile keyboard expansion toggles and clears it afterward", () => {

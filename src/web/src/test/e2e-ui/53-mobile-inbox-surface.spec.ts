@@ -681,11 +681,10 @@ test.describe("mobile Inbox interactive user-bar base", () => {
 
       expect(Math.abs(userBarBox!.x - composerBox!.x)).toBeLessThanOrEqual(1)
       expect(Math.abs(userBarBox!.width - composerBox!.width)).toBeLessThanOrEqual(1)
-      expect(Math.abs(userBarBox!.height - composerBox!.height)).toBeLessThanOrEqual(1)
-      expect(Math.abs(userBarBox!.y - composerBox!.y)).toBeLessThanOrEqual(1)
+      expect(Math.abs((userBarBox!.y + userBarBox!.height) - (composerBox!.y + composerBox!.height))).toBeLessThanOrEqual(1)
       expect(userBarBox!.x).toBe(18 + 12)
       expect(userBarBox!.x + userBarBox!.width).toBe(width - 16 - 12)
-      expect(userBarBox!.height).toBe(48)
+      expect(userBarBox!.height).toBe(56)
       expect(Math.abs(844 - userBarBox!.y - userBarBox!.height)).toBe(34 + 12)
     }
   })

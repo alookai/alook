@@ -1,6 +1,6 @@
 .indicator {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
 }
 
 .motion {
@@ -19,7 +19,7 @@
   color: var(--inbox-unread-foreground);
   background: transparent;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -27,17 +27,17 @@
 
 .icon {
   position: absolute;
-  top: 6px;
-  left: 6px;
+  inset: 0;
+  margin: auto;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
 .countMotion {
   opacity: 0;
-  transform: translateY(-28px);
+  transform: translateY(-36px);
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
 }
 
@@ -55,8 +55,17 @@
 
 .motion[data-unread="true"] .iconMotion {
   opacity: 0;
-  transform: translateY(28px);
+  transform: translateY(36px);
   transition-duration: 360ms;
+}
+
+@media (min-width: 640px) {
+  .indicator {
+    width: 34px;
+    height: 34px;
+  }
+  .countMotion { transform: translateY(-34px); }
+  .motion[data-unread="true"] .iconMotion { transform: translateY(34px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
