@@ -306,8 +306,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify-upgrade-gate:
+    name: Verify release upgrade gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Verify release upgrade gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+
   publish:
-    needs: [build-unix, build-windows]
+    needs: [verify-upgrade-gate, build-unix, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -361,10 +381,10 @@ jobs:
               break
             fi
             echo "Waiting for $TAG release ($attempt/30)..."
-            sleep 2
+            sleep 4
           done
           [[ "$release_found" == true ]] || {
-            echo "::error::Release $TAG was not created within 60 seconds"
+            echo "::error::Release $TAG was not created within 120 seconds"
             exit 1
           }
 

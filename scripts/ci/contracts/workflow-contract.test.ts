@@ -12,6 +12,7 @@ import {
   buildCanonicalSubsetMap,
 } from "../runners/select-codeql-languages.mjs"
 import { parseBumpArgs } from "../../bump-version-lib.mjs"
+import { CI_CHECK_PREFIXES, REQUIRED_RELEASE_UPGRADE_CHECKS } from "../runners/verify-release-upgrade-gate.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -1785,7 +1786,7 @@ describe("Desktop updater release", () => {
     expect(desktopBeforeSync).not.toContain("id-token: write")
     expect(desktopReleaseWorkflow).toContain("group: desktop-release-${{ github.ref }}")
     expect(desktopReleaseWorkflow).toContain("cancel-in-progress: false")
-    expect(desktopReleaseWorkflow).toContain("needs: [build-unix, build-windows]")
+    expect(desktopReleaseWorkflow).toContain("needs: [verify-upgrade-gate, build-unix, build-windows]")
     expect(desktopReleaseWorkflow).toMatch(/uses: actions\/upload-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
     expect(desktopReleaseWorkflow).toMatch(/uses: actions\/download-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
     expect(desktopReleaseWorkflow).toContain("pattern: desktop-release-*")
@@ -2676,6 +2677,112 @@ describe("CodeQL Advanced Setup contract", () => {
       "src/desktop/src-tauri/src/startup_log_ios.c",
     ]) {
       expect(isIgnored(retained), `expected retained: ${retained}`).toBe(false)
+    }
+  })
+})
+
+describe("Release upgrade gate contract", () => {
+  const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+  const yaml = knipRequire("yaml") as {
+    parse(source: string): {
+      jobs: Record<string, {
+        name?: string
+        needs?: string | string[]
+        "timeout-minutes"?: number
+        permissions?: Record<string, string>
+        strategy?: { matrix?: { platform?: string[] } }
+        steps?: Array<{ name?: string; if?: string; run?: string; env?: Record<string, string> }>
+      }>
+    }
+  }
+
+  it("matches exact CI job check-run names in ci.yml", () => {
+    const ci = yaml.parse(ciWorkflow)
+    const expandedNames = new Set<string>()
+    for (const job of Object.values(ci.jobs)) {
+      if (!job.name) continue
+      if (job.name.includes("${{ matrix.platform }}") && Array.isArray(job.strategy?.matrix?.platform)) {
+        for (const platform of job.strategy.matrix.platform) {
+          expandedNames.add(job.name.replace("${{ matrix.platform }}", platform))
+        }
+      } else {
+        expandedNames.add(job.name)
+      }
+    }
+    for (const requiredCheck of REQUIRED_RELEASE_UPGRADE_CHECKS) {
+      expect(expandedNames.has(requiredCheck), `missing in ci.yml: ${requiredCheck}`).toBe(true)
+    }
+    const ciJobNames = Object.values(ci.jobs)
+      .map((job) => job.name)
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => name.replace(/\s*\(\$\{\{.*?\}\}\)\s*$/, "").trim())
+    const allKnownCiNames = [...expandedNames, ...ciJobNames]
+    for (const prefix of CI_CHECK_PREFIXES) {
+      expect(
+        allKnownCiNames.some((jobName) => jobName === prefix || jobName.startsWith(prefix)),
+        `stale CI_CHECK_PREFIXES entry not in ci.yml: ${prefix}`,
+      ).toBe(true)
+    }
+    for (const expandedName of expandedNames) {
+      const normalized = expandedName.replace(/\s*\(\$\{\{.*?\}\}\)\s*$/, "").trim()
+      expect(
+        CI_CHECK_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix} `) || normalized.startsWith(`${prefix}(`)),
+        `ci.yml job not covered by CI_CHECK_PREFIXES: ${expandedName}`,
+      ).toBe(true)
+    }
+  })
+
+  it("enforces fail-closed release upgrade verification with checks:read before every release publication", () => {
+    const gateCmd = "node scripts/ci/runners/verify-release-upgrade-gate.mjs"
+
+    const autoTag = yaml.parse(autoTagReleaseWorkflow).jobs["auto-tag-release"]
+    expect(autoTag.permissions?.checks).toBe("read")
+    expect(autoTag["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+    const autoTagSteps = autoTag.steps ?? []
+    const autoTagGateIdx = autoTagSteps.findIndex((step) => step.run?.includes(gateCmd))
+    const autoTagPushIdx = autoTagSteps.findIndex((step) => step.name === "Create and push tag")
+    expect(autoTagGateIdx).toBeGreaterThan(-1)
+    expect(autoTagGateIdx).toBeLessThan(autoTagPushIdx)
+    expect(autoTagSteps[autoTagGateIdx].if).toBe("steps.check.outputs.exists == 'false'")
+    expect(autoTagSteps[autoTagGateIdx].env?.GH_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}")
+
+    const desktop = yaml.parse(desktopReleaseWorkflow).jobs
+    expect(desktop["verify-upgrade-gate"].permissions).toEqual({ contents: "read", checks: "read" })
+    expect(desktop["verify-upgrade-gate"]["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+    expect(desktop["verify-upgrade-gate"].steps?.some((step) => step.run?.includes(gateCmd))).toBe(true)
+    expect(desktop.publish.needs).toEqual(["verify-upgrade-gate", "build-unix", "build-windows"])
+
+    const mobile = yaml.parse(mobileReleaseWorkflow).jobs
+    expect(mobile["build-ios"].permissions?.checks).toBe("read")
+    const iosSteps = mobile["build-ios"].steps ?? []
+    const iosGateIdx = iosSteps.findIndex((step) => step.run?.includes(gateCmd))
+    const iosUploadIdx = iosSteps.findIndex((step) => step.name === "Upload to App Store Connect")
+    expect(iosGateIdx).toBeGreaterThan(-1)
+    expect(iosGateIdx).toBeLessThan(iosUploadIdx)
+    expect(iosSteps[iosGateIdx].if).toBe("github.event_name == 'push' || inputs.upload == true")
+
+    expect(mobile["build-android"].permissions?.checks).toBe("read")
+    const androidSteps = mobile["build-android"].steps ?? []
+    const androidGateIdx = androidSteps.findIndex((step) => step.run?.includes(gateCmd))
+    const androidReleaseIdx = androidSteps.findIndex((step) => step.name === "Resolve GitHub release")
+    const androidPlayIdx = androidSteps.findIndex((step) => step.name === "Upload and confirm Google Play internal draft")
+    expect(androidGateIdx).toBeGreaterThan(-1)
+    expect(androidGateIdx).toBeLessThan(androidReleaseIdx)
+    expect(androidGateIdx).toBeLessThan(androidPlayIdx)
+    expect(androidSteps[androidGateIdx].if).toBe("github.event_name == 'push' || inputs.publish_release == true || inputs.play_upload == true")
+
+    for (const [name, source] of [
+      ["publish-app.yml", publishWorkflows[0]],
+      ["publish-daemon.yml", publishWorkflows[1]],
+    ] as const) {
+      const pub = yaml.parse(source).jobs.publish
+      expect(pub.permissions?.checks, name).toBe("read")
+      expect(pub["timeout-minutes"], name).toBeGreaterThanOrEqual(45)
+      const steps = pub.steps ?? []
+      const gateIdx = steps.findIndex((step) => step.run?.includes(gateCmd))
+      const npmIdx = steps.findIndex((step) => step.run?.includes("npm publish"))
+      expect(gateIdx, name).toBeGreaterThan(-1)
+      expect(gateIdx, name).toBeLessThan(npmIdx)
     }
   })
 })

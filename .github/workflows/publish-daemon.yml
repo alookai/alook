@@ -77,9 +77,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: [check, build-macos-helper]
     if: needs.check.outputs.skip == 'false'
-    timeout-minutes: 10
+    timeout-minutes: 45
     permissions:
       contents: read
+      checks: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -117,6 +118,11 @@ jobs:
 
       - name: Verify prebuilt macOS helper is packaged and executable
         run: test -x src/daemon/dist/assets/computer-driver/macos/alook-computer-macos
+
+      - name: Verify release upgrade gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
 
       - name: Publish to npm (OIDC)
         working-directory: src/daemon
