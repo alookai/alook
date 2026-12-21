@@ -130,12 +130,15 @@ function VirtualizedMessageRows({
     () => [activeSelectionMessageId, selectionQuoteMessageId, overlayPinnedMessageId],
     [activeSelectionMessageId, overlayPinnedMessageId, selectionQuoteMessageId],
   )
-  const hasInitialPositionTarget = Boolean(
+  const hasExplicitJumpTarget = Boolean(
     resolvedProps.initialPositionMessageId
     || resolvedProps.scrollToMessageId
-    || resolvedProps.newBoundary?.target
-    || resolvedProps.newDividerBefore
     || resolvedProps.hasMoreNewer,
+  )
+  const hasInitialPositionTarget = Boolean(
+    hasExplicitJumpTarget
+    || resolvedProps.newBoundary?.target
+    || resolvedProps.newDividerBefore,
   )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   // Keep item height cache scope stable across primary/secondary transitions
@@ -159,13 +162,14 @@ function VirtualizedMessageRows({
     pinnedMessageIds,
     transientPinKey,
     hasInitialPositionTarget,
+    hasExplicitJumpTarget,
     compactOverscan: Boolean(resolvedProps.compactOverscan),
     deferInitialRowRead: Boolean(resolvedProps.deferColdSwitchMount)
       && !resolvedProps.workAgentRuntime
       && !resolvedProps.alignTop
       && typeof window !== "undefined"
       && window.innerWidth >= 640,
-    deferWarmScrollAttach: !hasInitialPositionTarget
+    deferWarmScrollAttach: !hasExplicitJumpTarget
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",
   })
