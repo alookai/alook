@@ -1,0 +1,390 @@
+import {
+  ComputerError, isComputerCommandOp, isComputerError, parseElementToken,
+  type AppSelector, type ClickParams, type ComputerActionKind, type ComputerActionResult,
+  type ComputerAppInfo, type ComputerAuthorizationContext, type ComputerAuthorizationHost,
+  type ComputerCapabilities, type ComputerCommand, type ComputerCommandResultMap,
+  type ComputerDriver, type ComputerDriverOptions, type ComputerPermissionState,
+  type ComputerSnapshot, type ComputerStatusResult, type ComputerWaitResult,
+  type ComputerWindowInfo, type ElementTargetParams, type HotkeyParams, type LaunchAppParams,
+  type ListWindowsParams, type ObserveParams, type PressKeyParams, type ScrollParams,
+  type SetValueParams, type TypeTextParams, type WaitParams,
+} from "./contract.js";
+import { createBuiltinComputerProvider } from "./providers/registry.js";
+import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
+import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
+import { ComputerTreeBaselines, filterTreeText, parseTreeLines } from "./tree.js";
+
+export const DEFAULT_WAIT_TIMEOUT_MS = 10_000;
+export const MAX_WAIT_TIMEOUT_MS = 120_000;
+export const DEFAULT_WAIT_POLL_INTERVAL_MS = 200;
+
+const VALID_SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
+
+export interface CreateComputerDriverWithProviderOptions {
+  authorization?: ComputerAuthorizationHost;
+  maxBaselineWindows?: number;
+  baselineTtlMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+interface ResolvedElementTarget { elementIndex?: number; snapshotId?: string }
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms).unref();
+  });
+}
+
+function assertArg(condition: boolean, message: string, hint?: string): asserts condition {
+  if (!condition) throw new ComputerError("invalid_argument", message, hint);
+}
+
+function assertAppTarget(app: unknown): string {
+  assertArg(typeof app === "string" && app.trim().length > 0, '"app" must be a non-empty string.');
+  assertAppAllowed(app);
+  return app;
+}
+
+function assertPositiveFinite(value: unknown, field: string): number {
+  assertArg(typeof value === "number" && Number.isFinite(value) && value > 0, `${field} must be a positive finite number.`);
+  return value;
+}
+
+function stripReservedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripReservedKeys);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!key.startsWith("_")) out[key] = stripReservedKeys(entry);
+  }
+  return out;
+}
+
+function assertParamsObject<T>(value: unknown, op: string): T {
+  assertArg(Boolean(value) && typeof value === "object" && !Array.isArray(value), `Command "${op}" requires a params object.`);
+  return stripReservedKeys(value) as T;
+}
+
+function selectorKey(selector: AppSelector): string {
+  const appKey = selector.app.trim().toLowerCase();
+  if (selector.windowId !== undefined) return `${appKey}|id:${selector.windowId}`;
+  if (selector.windowIndex !== undefined) return `${appKey}|idx:${selector.windowIndex}`;
+  return `${appKey}|default`;
+}
+
+function resolveElementTarget(input: ElementTargetParams): ResolvedElementTarget {
+  let elementIndex = input.elementIndex;
+  let snapshotId = input.snapshotId?.trim() || undefined;
+  assertArg(input.snapshotId === undefined || Boolean(snapshotId), "snapshotId must be a non-empty string when provided.");
+  assertArg(elementIndex === undefined || (Number.isInteger(elementIndex) && elementIndex >= 0), "elementIndex must be a non-negative integer.");
+
+  if (input.elementToken !== undefined) {
+    const parsed = parseElementToken(input.elementToken);
+    assertArg(parsed !== null, `Invalid elementToken "${input.elementToken}".`, 'Expected format "s<snapshotId>:<elementIndex>".');
+    assertArg(elementIndex === undefined || elementIndex === parsed.elementIndex, `elementIndex (${elementIndex}) conflicts with elementToken index (${parsed.elementIndex}).`);
+    assertArg(snapshotId === undefined || snapshotId === parsed.snapshotId, `snapshotId ("${snapshotId}") conflicts with elementToken snapshot ("${parsed.snapshotId}").`);
+    elementIndex = parsed.elementIndex;
+    snapshotId = parsed.snapshotId;
+  }
+  return {
+    ...(elementIndex !== undefined ? { elementIndex } : {}),
+    ...(snapshotId !== undefined ? { snapshotId } : {}),
+  };
+}
+
+function matchesWaitPredicates(snapshot: ComputerSnapshot, params: WaitParams): boolean {
+  if (params.windowTitle !== undefined && !snapshot.window.title.toLowerCase().includes(params.windowTitle.toLowerCase())) return false;
+  if (params.text !== undefined && !snapshot.treeText.toLowerCase().includes(params.text.toLowerCase())) return false;
+  if (params.enabled !== undefined) {
+    const lines = parseTreeLines(snapshot.treeText);
+    if (typeof params.enabled === "number") {
+      const target = lines.find((line) => line.index === params.enabled);
+      if (!target || target.disabled) return false;
+    } else if (!lines.some((line) => line.raw.toLowerCase().includes(String(params.enabled).toLowerCase()) && !line.disabled)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function createComputerDriverWithProvider(
+  provider: ComputerProvider,
+  options: CreateComputerDriverWithProviderOptions = {},
+): ComputerDriver {
+  const now = options.now ?? (() => Date.now());
+  const sleep = options.sleep ?? defaultSleep;
+  const baselines = new ComputerTreeBaselines({
+    maxWindows: options.maxBaselineWindows,
+    ttlMs: options.baselineTtlMs,
+    now,
+  });
+  const windowKeyBySelector = new Map<string, string>();
+
+  let queue: Promise<void> = Promise.resolve();
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work);
+    queue = run.then(() => undefined, () => undefined);
+    return run;
+  };
+
+  const authorize = async (context: Omit<ComputerAuthorizationContext, "platform">): Promise<void> => {
+    if (!options.authorization?.authorizeAction) return;
+    try {
+      await options.authorization.authorizeAction({ platform: provider.platform, ...context });
+    } catch (err) {
+      if (isComputerError(err)) throw err;
+      throw new ComputerError(
+        "permission_denied",
+        `Action "${context.operation}" denied by authorization policy: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const assertFreshness = (selector: AppSelector, snapshotId?: string, captureId?: string): void => {
+    const windowKey = windowKeyBySelector.get(selectorKey(selector));
+    if (snapshotId !== undefined) {
+      const latestId = windowKey !== undefined ? baselines.getLatestSnapshotId(windowKey) : undefined;
+      if (latestId !== snapshotId) {
+        throw new ComputerError(
+          "element_not_found",
+          `Snapshot "${snapshotId}" is stale or unknown for "${selector.app}"${latestId ? ` (latest is "${latestId}")` : ""}.`,
+          "Re-observe the window to obtain a fresh snapshotId or elementToken before acting.",
+          latestId ? { latestSnapshotId: latestId } : undefined,
+        );
+      }
+    }
+    if (captureId !== undefined) {
+      const trimmed = captureId.trim();
+      assertArg(trimmed.length > 0, "captureId must be a non-empty string when provided.");
+      const latestCapture = windowKey !== undefined ? (baselines.getLatestCaptureId(windowKey) ?? baselines.getLatestSnapshotId(windowKey)) : undefined;
+      if (latestCapture !== trimmed) {
+        throw new ComputerError(
+          "window_stale",
+          `Capture "${trimmed}" is stale or unknown for "${selector.app}"${latestCapture ? ` (latest is "${latestCapture}")` : ""}.`,
+          "Re-observe with a fresh screenshot before acting on coordinates.",
+          latestCapture ? { latestCaptureId: latestCapture } : undefined,
+        );
+      }
+    }
+  };
+
+  const finalizeSnapshot = (
+    selector: AppSelector,
+    snapshot: ComputerSnapshot,
+    opts: { fullTree?: boolean; query?: string; maxElements?: number; displayOnly?: boolean } = {},
+  ): ComputerSnapshot => {
+    assertAppAllowed(snapshot.app);
+    const windowKey = `${snapshot.app.pid}:${snapshot.window.id}`;
+    const hasFilter = Boolean(opts.query?.trim()) || opts.maxElements !== undefined;
+    const hasValidShot = Boolean(snapshot.screenshot && !snapshot.screenshot.error);
+    const captureId = hasValidShot ? (snapshot.screenshot!.captureId ?? snapshot.id) : undefined;
+    const normalized: ComputerSnapshot = hasValidShot && snapshot.screenshot!.captureId === undefined
+      ? { ...snapshot, screenshot: { ...snapshot.screenshot!, captureId: snapshot.id } }
+      : snapshot;
+
+    let diff: string | undefined;
+    if (!opts.displayOnly) {
+      diff = baselines.update(windowKey, normalized.treeText, {
+        fullTree: opts.fullTree === true || hasFilter,
+        snapshotId: normalized.id,
+        captureId,
+      });
+      windowKeyBySelector.set(selectorKey(selector), windowKey);
+      for (const appName of new Set([selector.app, normalized.app.name, normalized.app.bundleId].filter((v): v is string => Boolean(v)))) {
+        windowKeyBySelector.set(selectorKey({ app: appName, windowId: normalized.window.id }), windowKey);
+        windowKeyBySelector.set(selectorKey({ app: appName, windowIndex: normalized.window.index }), windowKey);
+        if (selector.windowId === undefined && selector.windowIndex === undefined) {
+          windowKeyBySelector.set(selectorKey({ app: appName }), windowKey);
+        }
+      }
+    }
+
+    const { treeDiff: _ignored, ...rest } = normalized;
+    if (hasFilter) {
+      const filtered = filterTreeText(normalized.treeText, { query: opts.query, maxElements: opts.maxElements });
+      return { ...rest, treeText: filtered.treeText, elementCount: filtered.elementCount, truncated: normalized.truncated === true || filtered.truncated };
+    }
+    return diff !== undefined ? { ...rest, treeDiff: diff } : rest;
+  };
+
+  const runAction = <K extends ComputerActionKind>(
+    kind: K,
+    params: ComputerProviderActionMap[K],
+    target: ResolvedElementTarget = {},
+  ): Promise<ComputerActionResult> => {
+    const meta = params as AppSelector & { fullTree?: boolean; captureId?: string; key?: string; allowSystemShortcut?: boolean };
+    assertAppTarget(meta.app);
+    return enqueue(async () => {
+      assertFreshness(meta, target.snapshotId, meta.captureId);
+      await authorize({
+        operation: kind, app: meta.app, windowId: meta.windowId, windowIndex: meta.windowIndex,
+        ...(target.elementIndex !== undefined ? { elementIndex: target.elementIndex } : {}),
+        ...(target.snapshotId !== undefined ? { snapshotId: target.snapshotId } : {}),
+        ...(meta.captureId !== undefined ? { captureId: meta.captureId } : {}),
+        ...(meta.key !== undefined ? { key: meta.key } : {}),
+        ...(meta.allowSystemShortcut !== undefined ? { allowSystemShortcut: meta.allowSystemShortcut } : {}),
+      });
+      const result = await provider.action(kind, { ...params, ...target } as ComputerProviderActionMap[K]);
+      return { ...result, snapshot: finalizeSnapshot(meta, result.snapshot, { fullTree: meta.fullTree }) };
+    });
+  };
+
+  const capabilities = (): ComputerCapabilities => provider.capabilities();
+  const permissions = (): Promise<ComputerPermissionState[]> => enqueue(() => provider.permissions());
+  const listApps = (): Promise<ComputerAppInfo[]> => enqueue(() => provider.listApps());
+  const status = (): Promise<ComputerStatusResult> =>
+    enqueue(async () => {
+      const caps = provider.capabilities();
+      const perms = await provider.permissions();
+      const available = caps.observation.accessibilityTree && Boolean(perms.find((p) => p.id === "accessibility")?.granted);
+      const helperPath = provider.helperPath?.();
+      const hint = !available ? perms.find((p) => !p.granted && p.hint)?.hint : undefined;
+      return {
+        platform: provider.platform, available, permissions: perms, capabilities: caps,
+        ...(helperPath !== undefined ? { helperPath } : {}),
+        ...(hint !== undefined ? { hint } : {}),
+      };
+    });
+
+  const launchApp = async (params: LaunchAppParams): Promise<ComputerAppInfo> => {
+    assertAppTarget(params.app);
+    return enqueue(async () => {
+      await authorize({ operation: "launchApp", app: params.app });
+      const app = await provider.launchApp(params);
+      assertAppAllowed(app);
+      return app;
+    });
+  };
+  const listWindows = async (params: ListWindowsParams): Promise<ComputerWindowInfo[]> => {
+    assertAppTarget(params.app);
+    return enqueue(async () => {
+      await authorize({ operation: "listWindows", app: params.app });
+      return provider.listWindows(params);
+    });
+  };
+  const observe = async (params: ObserveParams): Promise<ComputerSnapshot> => {
+    assertAppTarget(params.app);
+    assertArg(params.maxElements === undefined || (Number.isInteger(params.maxElements) && params.maxElements >= 1), "maxElements must be a positive integer.");
+    const providerParams: ObserveParams = params.textOnly ? { ...params, noScreenshot: true } : params;
+    return enqueue(async () => {
+      await authorize({ operation: "observe", app: params.app, windowId: params.windowId, windowIndex: params.windowIndex, elementIndex: params.elementIndex });
+      const snapshot = await provider.getAppState(providerParams);
+      return finalizeSnapshot(params, snapshot, {
+        fullTree: params.fullTree, query: params.query, maxElements: params.maxElements, displayOnly: params.displayOnly,
+      });
+    });
+  };
+  const click = async (params: ClickParams): Promise<ComputerActionResult> => {
+    const target = resolveElementTarget(params);
+    const hasCoords = params.x !== undefined || params.y !== undefined;
+    assertArg(target.elementIndex !== undefined || hasCoords, "click requires elementIndex, elementToken, or both x and y coordinates.");
+    assertArg(!hasCoords || (typeof params.x === "number" && Number.isFinite(params.x) && typeof params.y === "number" && Number.isFinite(params.y)), "x and y coordinates must both be finite numbers.");
+    assertArg(params.clicks === undefined || (Number.isInteger(params.clicks) && params.clicks >= 1), "clicks must be a positive integer.");
+    return runAction("click", params, target);
+  };
+  const setValue = async (params: SetValueParams): Promise<ComputerActionResult> => {
+    const target = resolveElementTarget(params);
+    assertArg(target.elementIndex !== undefined, "setValue requires elementIndex or elementToken.");
+    assertArg(typeof params.value === "string", "value must be a string.");
+    return runAction("setValue", params, target);
+  };
+  const typeText = async (params: TypeTextParams): Promise<ComputerActionResult> => {
+    assertArg(typeof params.text === "string", "text must be a string.");
+    return runAction("typeText", params, resolveElementTarget(params));
+  };
+  const runKeyAction = (kind: "pressKey" | "hotkey") => async (params: PressKeyParams): Promise<ComputerActionResult> => {
+    assertArg(typeof params.key === "string" && params.key.trim().length > 0, '"key" must be a non-empty string.');
+    assertKeyComboAllowed(params.key, { platform: provider.platform, allowSystemShortcut: params.allowSystemShortcut });
+    return runAction(kind, params);
+  };
+  const pressKey = runKeyAction("pressKey");
+  const hotkey: (params: HotkeyParams) => Promise<ComputerActionResult> = runKeyAction("hotkey");
+  const scroll = async (params: ScrollParams): Promise<ComputerActionResult> => {
+    assertArg(VALID_SCROLL_DIRECTIONS.has(params.direction), `Invalid scroll direction "${String(params.direction)}".`);
+    return runAction("scroll", params, resolveElementTarget(params));
+  };
+
+  const wait = async (params: WaitParams): Promise<ComputerWaitResult> => {
+    assertAppTarget(params.app);
+    assertArg(params.text !== undefined || params.enabled !== undefined || params.windowTitle !== undefined, "wait requires at least one condition: text, enabled, or windowTitle.");
+    const timeoutMs = Math.min(assertPositiveFinite(params.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS, "timeoutMs"), MAX_WAIT_TIMEOUT_MS);
+    const pollIntervalMs = assertPositiveFinite(params.pollIntervalMs ?? DEFAULT_WAIT_POLL_INTERVAL_MS, "pollIntervalMs");
+    const stableSamples = params.stableSamples ?? 1;
+    assertArg(Number.isInteger(stableSamples) && stableSamples >= 1 && stableSamples <= 5, "stableSamples must be an integer between 1 and 5.");
+
+    return enqueue(async () => {
+      await authorize({ operation: "wait", app: params.app, windowId: params.windowId, windowIndex: params.windowIndex });
+      const startedAt = now();
+      const deadline = startedAt + timeoutMs;
+      let consecutiveMatches = 0;
+
+      while (true) {
+        const snapshot = await provider.getAppState({ app: params.app, windowId: params.windowId, windowIndex: params.windowIndex, noScreenshot: true });
+        assertAppAllowed(snapshot.app);
+        if (matchesWaitPredicates(snapshot, params)) {
+          consecutiveMatches += 1;
+          if (consecutiveMatches >= stableSamples) {
+            return { matched: true, elapsedMs: Math.max(0, now() - startedAt), snapshot: finalizeSnapshot(params, snapshot) };
+          }
+        } else {
+          consecutiveMatches = 0;
+        }
+        const remaining = deadline - now();
+        if (remaining <= 0) {
+          const detail = [
+            params.windowTitle !== undefined ? `windowTitle="${params.windowTitle}"` : "",
+            params.text !== undefined ? `text="${params.text}"` : "",
+            params.enabled !== undefined ? `enabled=${JSON.stringify(params.enabled)}` : "",
+          ].filter(Boolean).join(", ");
+          throw new ComputerError("wait_timeout", `Timed out after ${timeoutMs}ms waiting for ${detail} in "${params.app}".`);
+        }
+        await sleep(Math.min(pollIntervalMs, remaining));
+      }
+    });
+  };
+
+  const dispose = (): Promise<void> => {
+    baselines.clear();
+    windowKeyBySelector.clear();
+    return enqueue(() => provider.dispose());
+  };
+
+  const commandHandlers: Readonly<Record<string, (params: unknown) => unknown>> = {
+    capabilities: () => capabilities(),
+    permissions: () => permissions(),
+    status: () => status(),
+    listApps: () => listApps(),
+    launchApp: (p) => launchApp(assertParamsObject<LaunchAppParams>(p, "launchApp")),
+    listWindows: (p) => listWindows(assertParamsObject<ListWindowsParams>(p, "listWindows")),
+    observe: (p) => observe(assertParamsObject<ObserveParams>(p, "observe")),
+    wait: (p) => wait(assertParamsObject<WaitParams>(p, "wait")),
+    click: (p) => click(assertParamsObject<ClickParams>(p, "click")),
+    setValue: (p) => setValue(assertParamsObject<SetValueParams>(p, "setValue")),
+    typeText: (p) => typeText(assertParamsObject<TypeTextParams>(p, "typeText")),
+    pressKey: (p) => pressKey(assertParamsObject<PressKeyParams>(p, "pressKey")),
+    hotkey: (p) => hotkey(assertParamsObject<HotkeyParams>(p, "hotkey")),
+    scroll: (p) => scroll(assertParamsObject<ScrollParams>(p, "scroll")),
+  };
+
+  function execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
+  function execute(command: { op: string; params?: unknown }): Promise<unknown>;
+  async function execute(command: { op: string; params?: unknown }): Promise<unknown> {
+    assertArg(Boolean(command) && typeof command === "object" && isComputerCommandOp(command.op), `Unknown computer command op "${String((command as { op?: unknown } | undefined)?.op)}".`);
+    return commandHandlers[command.op]!(command.params);
+  }
+
+  return {
+    platform: provider.platform,
+    capabilities, permissions, status, dispose,
+    listApps, launchApp, listWindows, observe, wait,
+    click, setValue, typeText, pressKey, hotkey, scroll,
+    execute,
+  };
+}
+
+export function createComputerDriver(options: ComputerDriverOptions = {}): ComputerDriver {
+  return createComputerDriverWithProvider(createBuiltinComputerProvider(options), {
+    authorization: options.authorization,
+  });
+}

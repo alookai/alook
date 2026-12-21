@@ -1,0 +1,265 @@
+import { describe, expect, it } from "vitest";
+import {
+  ComputerError,
+  formatElementToken,
+  type ComputerAuthorizationContext,
+  type ComputerSnapshot,
+} from "./contract.js";
+import { createComputerDriver } from "./driver.js";
+import { createComputerDriverWithProvider, createFakeComputerProvider } from "./testing/index.js";
+import { NO_TREE_CHANGE_MESSAGE } from "./tree.js";
+
+function makeSnapshot(id: string, treeText: string, overrides: Partial<ComputerSnapshot> = {}): ComputerSnapshot {
+  return {
+    id,
+    app: { id: "app-notes", name: "Notes", pid: 4201, bundleId: "com.example.notes", active: true },
+    window: { id: "win-1", index: 0, title: "Notes — Inbox", appPid: 4201, focused: true },
+    treeText,
+    elementCount: treeText.split("\n").length,
+    ...overrides,
+  };
+}
+
+describe("ComputerDriver conformance", () => {
+  it("hard-blocks OS security prompts, password managers, and system shortcuts before provider calls", async () => {
+    const provider = createFakeComputerProvider();
+    const driver = createComputerDriverWithProvider(provider);
+
+    await expect(driver.observe({ app: "SecurityAgent" })).rejects.toMatchObject({ code: "security_prompt_blocked" });
+    await expect(driver.observe({ app: "CredentialUIBroker" })).rejects.toMatchObject({ code: "security_prompt_blocked" });
+    await expect(driver.observe({ app: "polkit-gnome-authentication-agent" })).rejects.toMatchObject({ code: "security_prompt_blocked" });
+    await expect(driver.observe({ app: "1Password" })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(driver.hotkey({ app: "Notes", key: "Cmd+Q" })).rejects.toMatchObject({ code: "system_shortcut_blocked" });
+    await expect(driver.pressKey({ app: "Notes", key: "Shift+Cmd+Q" })).rejects.toMatchObject({ code: "system_shortcut_blocked" });
+    expect(provider.calls).toHaveLength(0);
+
+    const allowed = await driver.hotkey({ app: "Notes", key: "Cmd+Q", allowSystemShortcut: true });
+    expect(allowed.effect).toBe("confirmed");
+    expect(allowed.committed).toBeUndefined();
+    expect(provider.calls.some((c) => c.method === "action:hotkey")).toBe(true);
+  });
+
+  it("blocks resolved credential manager and security prompt metadata returned by provider", async () => {
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        secretalias: makeSnapshot("s-1", '0 Window "Vault"', {
+          app: { id: "app-kp", name: "KeePassXC", pid: 9999, bundleId: "org.keepassxc.keepassxc" },
+        }),
+        authalias: makeSnapshot("s-2", '0 Window "Authenticate"', {
+          app: { id: "app-sa", name: "CoreServicesUIAgent", pid: 9998, bundleId: "com.apple.CoreServicesUIAgent" },
+        }),
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+    await expect(driver.observe({ app: "secretalias" })).rejects.toMatchObject({ code: "app_blocked" });
+    await expect(driver.observe({ app: "authalias" })).rejects.toMatchObject({ code: "security_prompt_blocked" });
+  });
+
+  it("computes treeDiff, forwards textOnly as noScreenshot, and keeps displayOnly off the active baseline", async () => {
+    let step = 0;
+    const trees = [
+      '0 Window "Notes"\n\t1 Group "Toolbar"\n\t\t2 Button "New"\n\t\t3 TextField "Search" value=""',
+      '0 Window "Notes"\n\t1 Group "Toolbar"\n\t\t2 Button "New"\n\t\t3 TextField "Search" value="preview-only"',
+      '0 Window "Notes"\n\t1 Group "Toolbar"\n\t\t2 Button "New"\n\t\t3 TextField "Search" value=""',
+      '0 Window "Notes"\n\t1 Group "Toolbar"\n\t\t2 Button "New"\n\t\t3 TextField "Search" value="abc"',
+    ];
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: () => makeSnapshot(`snap-${++step}`, trees[Math.min(step - 1, trees.length - 1)]!),
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    const first = await driver.observe({ app: "Notes", textOnly: true });
+    expect(first.treeDiff).toBeUndefined();
+    expect(provider.calls[0]?.params).toMatchObject({ noScreenshot: true });
+
+    // displayOnly preview must NOT mutate active baseline or invalidate snap-1 token!
+    const preview = await driver.observe({ app: "Notes", displayOnly: true });
+    expect(preview.id).toBe("snap-2");
+    expect(preview.treeDiff).toBeUndefined();
+
+    // snap-1 token is STILL fresh after displayOnly preview
+    const clickAfterPreview = await driver.click({ app: "Notes", elementToken: formatElementToken(first.id, 2) });
+    expect(clickAfterPreview.effect).toBe("confirmed");
+    expect(clickAfterPreview.snapshot.treeDiff).toBe(NO_TREE_CHANGE_MESSAGE);
+
+    const fourth = await driver.observe({ app: "Notes" });
+    expect(fourth.treeDiff).toBe('~ \t\t3 TextField "Search" value="abc"');
+
+    const filtered = await driver.observe({ app: "Notes", query: "search", maxElements: 2 });
+    expect(filtered.treeDiff).toBeUndefined();
+    expect(filtered.truncated).toBe(true);
+    expect(filtered.elementCount).toBe(2);
+  });
+
+  it("enforces stale-snapshot & stale-capture guards with recovery details before invoking provider", async () => {
+    let snapSeq = 0;
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: () => {
+          snapSeq += 1;
+          return makeSnapshot(`snap-${snapSeq}`, '0 Window "Notes"\n\t1 Button "Save"', {
+            screenshot: { path: `/tmp/shot-${snapSeq}.png`, format: "png" },
+          });
+        },
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+
+    const snap1 = await driver.observe({ app: "Notes" });
+    expect(snap1.screenshot?.captureId).toBe("snap-1");
+
+    const clickOk = await driver.click({ app: "Notes", elementToken: formatElementToken(snap1.id, 1) });
+    expect(clickOk.effect).toBe("confirmed");
+    expect(clickOk.snapshot.id).toBe("snap-2");
+
+    const callsBeforeStale = provider.calls.length;
+    await expect(
+      driver.click({ app: "Notes", elementToken: formatElementToken("snap-1", 1) }),
+    ).rejects.toMatchObject({ code: "element_not_found", details: { latestSnapshotId: "snap-2" } });
+
+    await expect(
+      driver.setValue({ app: "Notes", elementIndex: 1, snapshotId: "snap-1", value: "x" }),
+    ).rejects.toMatchObject({ code: "element_not_found", details: { latestSnapshotId: "snap-2" } });
+
+    await expect(
+      driver.click({ app: "Notes", x: 10, y: 20, captureId: "snap-1" }),
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-2" } });
+
+    await expect(
+      driver.scroll({ app: "Notes", direction: "down", x: 10, y: 20, captureId: "snap-1" }),
+    ).rejects.toMatchObject({ code: "window_stale", details: { latestCaptureId: "snap-2" } });
+
+    expect(provider.calls).toHaveLength(callsBeforeStale);
+
+    const coordClick = await driver.click({ app: "Notes", x: 10, y: 20, captureId: "snap-2" });
+    expect(coordClick.effect).toBe("confirmed");
+  });
+
+  it("invokes host-injected ComputerAuthorizationHost before provider calls and propagates denials", async () => {
+    const seen: ComputerAuthorizationContext[] = [];
+    const provider = createFakeComputerProvider();
+    const driver = createComputerDriverWithProvider(provider, {
+      authorization: {
+        authorizeAction(context) {
+          seen.push(context);
+          if (context.operation === "click") {
+            throw new ComputerError("permission_denied", "Blocked by host policy.");
+          }
+        },
+      },
+    });
+
+    await driver.observe({ app: "Notes" });
+    await expect(driver.click({ app: "Notes", elementIndex: 2 })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(seen.map((c) => c.operation)).toEqual(["observe", "click"]);
+    expect(provider.calls.some((c) => c.method === "action:click")).toBe(false);
+  });
+
+  it("emits effect/route/evidence receipts with optional committed only on write actions", async () => {
+    const provider = createFakeComputerProvider({
+      onAction(kind, _params, snapshot) {
+        return {
+          action: kind,
+          effect: kind === "typeText" ? "unverifiable" : "confirmed",
+          delivery: "foreground",
+          route: "cg_event",
+          evidence: "post-action readback",
+          ...(kind === "typeText" ? { committed: "unproven" as const } : {}),
+          verified: kind !== "typeText",
+          snapshot,
+        };
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider);
+    const typed = await driver.typeText({ app: "Notes", text: "hello" });
+    expect(typed).toMatchObject({
+      effect: "unverifiable",
+      delivery: "foreground",
+      route: "cg_event",
+      evidence: "post-action readback",
+      committed: "unproven",
+      verified: false,
+    });
+
+    const clicked = await driver.click({ app: "Notes", elementIndex: 2 });
+    expect(clicked.effect).toBe("confirmed");
+    expect(clicked.committed).toBeUndefined();
+  });
+
+  it("polls wait conditions including stableSamples: 2 and times out cleanly", async () => {
+    let clock = 0;
+    let poll = 0;
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        notes: () => {
+          poll += 1;
+          // Flicker: poll 1 false, poll 2 true, poll 3 false, poll 4 true, poll 5 true
+          const ready = poll === 2 || poll >= 4;
+          return ready
+            ? makeSnapshot(`w-${poll}`, '0 Window "Ready"\n\t1 Button "Submit"\n\t2 StaticText "Saved!"', {
+                window: { id: "win-1", index: 0, title: "Ready", appPid: 4201 },
+              })
+            : makeSnapshot(`w-${poll}`, '0 Window "Loading..."\n\t1 Button "Submit" [disabled]', {
+                window: { id: "win-1", index: 0, title: "Loading...", appPid: 4201 },
+              });
+        },
+      },
+    });
+    const driver = createComputerDriverWithProvider(provider, {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
+
+    const waited = await driver.wait({
+      app: "Notes",
+      text: "Saved!",
+      enabled: 1,
+      windowTitle: "Ready",
+      stableSamples: 2,
+      timeoutMs: 1_000,
+      pollIntervalMs: 100,
+    });
+    expect(waited.matched).toBe(true);
+    expect(poll).toBe(5);
+    expect(waited.elapsedMs).toBe(400);
+
+    await expect(
+      driver.wait({ app: "Notes", text: "NeverAppears", timeoutMs: 250, pollIntervalMs: 100 }),
+    ).rejects.toMatchObject({ code: "wait_timeout" });
+  });
+
+  it("strips reserved _-prefixed keys in execute(), routes all ops, and cleans up on dispose()", async () => {
+    const provider = createFakeComputerProvider({ helperPath: "/opt/fake-helper" });
+    const driver = createComputerDriverWithProvider(provider);
+
+    const status = await driver.execute({ op: "status" });
+    expect(status.available).toBe(true);
+    expect(status.helperPath).toBe("/opt/fake-helper");
+
+    await driver.execute({
+      op: "observe",
+      params: { app: "Notes", _internal: "strip-me", _nested: { _secret: 1 } },
+    });
+    const observeCall = provider.calls.find((c) => c.method === "getAppState");
+    expect(observeCall?.params).toEqual({ app: "Notes" });
+
+    await expect(driver.execute({ op: "nonexistent" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(driver.execute({ op: "observe" })).rejects.toMatchObject({ code: "invalid_argument" });
+
+    await driver.dispose();
+    expect(provider.disposed).toBe(true);
+  });
+
+  it("creates stub builtin driver cleanly for explicit platform options", async () => {
+    const driver = createComputerDriver({ platform: "linux" });
+    expect(driver.platform).toBe("linux");
+    const status = await driver.status();
+    expect(status.available).toBe(false);
+    await expect(driver.listApps()).rejects.toMatchObject({ code: "helper_unavailable" });
+    await driver.dispose();
+  });
+});

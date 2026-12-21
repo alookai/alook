@@ -1,0 +1,52 @@
+{
+  "name": "@alook/computer-driver",
+  "version": "0.1.109",
+  "private": true,
+  "description": "Standalone desktop accessibility observation and actuation driver across macOS, Windows, and Linux.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
+    "./provider-author": {
+      "types": "./dist/provider-author.d.ts",
+      "import": "./dist/provider-author.js"
+    }
+  },
+  "files": [
+    "dist",
+    "assets",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alookai/alook.git",
+    "directory": "src/daemon/computer-driver"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/prune-dist.mjs && node scripts/prepare-dist.mjs",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "node ../../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json .",
+    "knip": "knip"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "knip": "^5.85.0",
+    "typescript": "^6.0.3",
+    "vitest": "5.1.2"
+  }
+}
