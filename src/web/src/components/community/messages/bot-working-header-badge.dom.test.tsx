@@ -115,7 +115,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
   })
 
-  it("renders on DmHeader with live statusText, opens a Following-style Parallel tasks Popover (Running/Idle, no model names), and syncs live WS updates", () => {
+  it("renders on DmHeader with live statusText, opens a Parallel tasks Popover (omitting redundant Running label while keeping Idle/model/elapsed cleanly), and syncs live WS updates", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
@@ -174,7 +174,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
     expect(popover).toHaveTextContent("Parallel tasks")
     expect(popover).toHaveTextContent("Audit Following-style Popover")
-    expect(popover).toHaveTextContent("Running")
+    expect(popover).not.toHaveTextContent("Running")
     expect(popover).toHaveTextContent("Idle background clone")
     expect(popover).toHaveTextContent("Idle")
     // Full-width 2-line truncated descriptions without per-item card borders, unified leading spinner/dot + line-2 model icon/label, elapsed duration and start timestamp metadata
@@ -186,6 +186,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const secondRow = popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_fedcba9876543210")}"]`)
     expect(firstRow?.className).not.toContain("border")
     expect(firstRow?.querySelector('[data-slot="parallel-task-spinner"]')).not.toBeNull()
+    expect(firstRow?.textContent).not.toContain("Running")
     expect(secondRow?.querySelector('[data-slot="parallel-task-idle-dot"]')).not.toBeNull()
     expect(firstRow?.querySelector('[data-slot="parallel-task-model-label"]')).toHaveTextContent("gpt-5.4")
     expect(firstRow?.querySelector('[data-slot="parallel-task-model"]')).toHaveAttribute("title", "gpt-5.4")
@@ -199,14 +200,14 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(popover.textContent).not.toContain("Open logs")
     expect(popover.textContent).not.toContain("Local clones")
 
-    // Live WS update (clones 1 -> 2, statusText Thinking -> Cooking) updates badge & open Popover immediately
+    // Live WS update (clones 1 -> 2, statusText Thinking -> Cooking, second task without model metadata has no leading middot)
     act(() => {
       registry.runtime.ws.actions.setBotActivity("bot_evan", "🛠️", "Cooking")
       registry.runtime.ws.actions.applyBotRuntimeUpdate([{
         botId: "bot_evan", machineId: "m_1", online: true, state: "working",
         clones: [
           { id: "c_0123456789abcdef", purpose: "Audit Following-style Popover", status: "working", createdAt: "2026-12-13T10:00:00.000Z" },
-          { id: "c_2222222222222222", purpose: "Polish Bot log layout", status: "working", createdAt: "2026-12-13T10:02:00.000Z" },
+          { id: "c_2222222222222222", purpose: "Polish Bot log layout", status: "working", createdAt: "2026-12-13T10:02:00.000Z", model: null },
         ],
       }])
     })
@@ -215,7 +216,12 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badge).toHaveTextContent("2")
     expect(badge.textContent).not.toContain("·")
     expect(badge.getAttribute("aria-label")).not.toContain("·")
-    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
+    const updatedPopover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
+    expect(updatedPopover).toHaveTextContent("Polish Bot log layout")
+    expect(updatedPopover.textContent).not.toContain("Running")
+    const noModelMeta = updatedPopover
+      .querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_2222222222222222")}"] [data-slot="parallel-task-meta"]`)
+    expect(noModelMeta?.textContent?.trim()).not.toMatch(/^·/)
 
     // Live WS transition to idle hides badge
     act(() => {
@@ -433,6 +439,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(initialRows).toHaveLength(5)
     expect(initialRows[0]).toHaveAttribute("data-task-status", "working")
     expect(initialRows[0]!.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(initialRows[0]!.textContent).not.toContain("Running")
     expect(initialRows[3]).toHaveAttribute("data-task-status", "idle")
     expect(initialRows[3]!.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
 

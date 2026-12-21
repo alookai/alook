@@ -72,6 +72,8 @@ export function BotParallelTasksList({
                   fallbackModelLabel,
                 )
                 const hasModel = Boolean(modelProvider || displayModelLabel)
+                const showIdleLabel = !isWorking
+                const showElapsedSep = Boolean(elapsed) && (hasModel || showIdleLabel)
 
                 return (
                   <li
@@ -122,7 +124,7 @@ export function BotParallelTasksList({
                         {task.purpose}
                       </p>
                       <div className="flex min-w-0 items-center justify-between gap-2 text-xs leading-tight text-muted-foreground">
-                        <span className="flex min-w-0 items-center gap-1">
+                        <span data-slot="parallel-task-meta" className="flex min-w-0 items-center gap-1">
                           {hasModel && (
                             <span
                               data-slot="parallel-task-model"
@@ -149,15 +151,19 @@ export function BotParallelTasksList({
                               )}
                             </span>
                           )}
-                          {hasModel && (
-                            <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                          {showIdleLabel && (
+                            <>
+                              {hasModel && (
+                                <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                              )}
+                              <span className="shrink-0 text-muted-foreground/80">Idle</span>
+                            </>
                           )}
-                          <span className={cn("shrink-0", isWorking ? "font-medium text-foreground/80" : "text-muted-foreground/80")}>
-                            {isWorking ? "Running" : "Idle"}
-                          </span>
                           {elapsed && (
                             <>
-                              <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                              {showElapsedSep && (
+                                <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+                              )}
                               <time
                                 dateTime={timestamp}
                                 data-slot="parallel-task-elapsed"
