@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   emit: undefined as undefined | ((view: NativeOauthView) => void),
 }))
 
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.capture }))
+vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.capture, markAuthSignInStart: vi.fn() }))
 vi.mock("@alook/shared/mode", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@alook/shared/mode")>()),
   isTauri: () => mocks.tauri,

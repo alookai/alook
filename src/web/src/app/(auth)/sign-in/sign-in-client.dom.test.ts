@@ -44,6 +44,7 @@ vi.mock("@/lib/native-oauth-client", () => ({
 vi.mock("@/lib/product-analytics", () => ({
   captureProductAnalytics: mocks.capture,
   clearUnboundFirstHumanMessageActivation: vi.fn(),
+  markAuthSignInStart: vi.fn(),
 }))
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mocks.searchParams,
