@@ -13588,6 +13588,18 @@
       "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
     },
     {
+      "id": "web-business-personal-thread-pins--thread-hover-following-bots-light",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Thread Hover Following Bots Light",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--thread-hover-following-bots-dark",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Thread Hover Following Bots Dark",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
       "id": "web-business-plan-token-capacity--usage-tab-light",
       "title": "Web/Business/Plan token capacity",
       "name": "Usage Tab Light",
