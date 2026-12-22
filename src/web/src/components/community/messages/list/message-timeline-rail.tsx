@@ -7,12 +7,20 @@ import { useMessageTimeline, type MessageTimelineState } from "@/hooks/community
 import type { VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll-geometry"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import { formatTimelineReplyCount, type TimelineAnchor, type TimelineParticipant } from "@/lib/community/messages/message-timeline"
+import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg, RenderMsg } from "@/lib/community/models/message"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
+import { TASK_STATUS_META, TASK_TIMELINE_BLOCKED_DOT_CLASS, TaskStatusBadge } from "@/components/community/tasks/task-status-indicator"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
 import { Message } from "../message"
+
+const TASK_TICK_DOT_CLASS: Record<BotTaskStatus, string> = {
+  blocked: `left-0 size-2 ${TASK_TIMELINE_BLOCKED_DOT_CLASS}`,
+  running: "left-0.5 size-1.5 bg-(--status-online)",
+  done: "left-0.5 size-1.5 bg-muted-foreground/45",
+}
 
 const HEAVY_SYNTAX = /(?:`{3,}|~{3,})|\$\$|\\\(|\\\[|!\[|\/c\/invite\/|https?:\/\/\S+/i
 
@@ -61,7 +69,7 @@ function TimelinePreviewCard({
   const summaryLabel = formatTimelineReplyCount(anchor.replyCount)
   const replySnippet = messageFallbackSnippet(anchor.secondaryMessage)
   const threadTitle = !anchor.secondaryMessage ? anchor.threadName : undefined
-  const hasFooter = Boolean(summaryLabel || anchor.participants.length > 0 || replySnippet || threadTitle)
+  const hasFooter = Boolean(anchor.botTask || summaryLabel || anchor.participants.length > 0 || replySnippet || threadTitle)
 
   return (
     <div
@@ -80,6 +88,14 @@ function TimelinePreviewCard({
       </div>
       {hasFooter && (
         <div className="mt-2.5 border-t border-border/50 pt-2">
+          {anchor.botTask && (
+            <div data-slot="timeline-preview-task" className="mb-1.5 flex min-w-0 items-center gap-1.5">
+              <TaskStatusBadge status={anchor.botTask.status} />
+              {anchor.botTask.latestNote && (
+                <span className="min-w-0 truncate text-xs text-muted-foreground">{anchor.botTask.latestNote}</span>
+              )}
+            </div>
+          )}
           {(anchor.participants.length > 0 || summaryLabel) && (
             <div data-slot="timeline-preview-participants" className="flex items-center gap-2">
               {anchor.participants.length > 0 && (
@@ -149,23 +165,34 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
         {anchors.map((anchor, index) => {
           const isActive = anchor.id === activeId
           const summary = formatTimelineReplyCount(anchor.replyCount)
+          const taskLabel = anchor.botTask ? `${TASK_STATUS_META[anchor.botTask.status].label} task` : undefined
+          const detailParts = [taskLabel, summary].filter(Boolean).join(", ")
           return (
             <button
               key={anchor.id}
               type="button"
               data-slot="timeline-tick"
               data-timeline-anchor-id={anchor.id}
+              data-task-status={anchor.botTask?.status}
               data-active={isActive ? "true" : undefined}
               data-highlighted={anchor.id === highlightedId ? "true" : undefined}
               tabIndex={anchor.id === rovingId ? 0 : -1}
               aria-current={isActive ? "true" : undefined}
-              aria-label={`Timeline ${index + 1} of ${anchors.length}: ${anchor.author}${summary ? `, ${summary}` : ""}`}
+              aria-label={`Timeline ${index + 1} of ${anchors.length}: ${anchor.author}${detailParts ? `, ${detailParts}` : ""}`}
               onPointerEnter={(e) => { if (e.pointerType !== "touch") onPreview({ id: anchor.id, kind: "hover" }) }}
               onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview({ id: anchor.id, kind: "focus" }) }}
               onClick={() => onSelectAnchor(anchor)}
-              className="timeline-tick-btn flex w-full shrink-0 cursor-pointer items-center justify-end pr-2 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+              className="timeline-tick-btn relative flex w-full shrink-0 cursor-pointer items-center justify-end pr-2 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
             >
-              <span aria-hidden="true" data-slot="timeline-tick-bar" className="timeline-tick-bar block h-0.5 w-5 rounded-full" />
+              {anchor.botTask && (
+                <span
+                  aria-hidden="true"
+                  data-slot="timeline-tick-task-dot"
+                  data-task-status={anchor.botTask.status}
+                  className={`absolute shrink-0 rounded-full ${TASK_TICK_DOT_CLASS[anchor.botTask.status]}`}
+                />
+              )}
+              <span aria-hidden="true" data-slot="timeline-tick-bar" className={`timeline-tick-bar block h-0.5 rounded-full ${anchor.botTask ? "w-2.5" : "w-5"}`} />
             </button>
           )
         })}
@@ -178,13 +205,14 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
 })
 
 export const MessageTimelineSlot = memo(function MessageTimelineSlot({
-  messages, items, viewerUserId, resolveUserName, scrollRef, containerRef, virtualizerBridge,
+  messages, items, viewerUserId, resolveUserName, botTasksByMessageId, scrollRef, containerRef, virtualizerBridge,
   capsuleHeight, scopeKey, embedded, ready, defaultWide, onJump,
 }: {
   messages: readonly Msg[]
   items: readonly FlatItem[]
   viewerUserId?: string
   resolveUserName?: (userId: string) => string
+  botTasksByMessageId?: ReadonlyMap<string, BotTask>
   scrollRef: RefObject<HTMLDivElement | null>
   containerRef: RefObject<HTMLDivElement | null>
   virtualizerBridge?: VirtualizerScrollBridge
@@ -201,6 +229,7 @@ export const MessageTimelineSlot = memo(function MessageTimelineSlot({
     items,
     viewerUserId,
     resolveUserName,
+    botTasksByMessageId,
     scrollRef,
     containerRef,
     virtualizerBridge,

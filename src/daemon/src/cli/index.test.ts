@@ -416,18 +416,19 @@ describe("message send without follow flags & mark-based follow hints", () => {
     const env = await runStdin(args, "hi", { send });
     expect(env.error).toContain(removedFlag);
     expect(env.hint).toContain("message property set");
-    expect(env.hint).toContain('"follow":false');
+    expect(env.hint).toContain('"blocked":true');
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("omits --follow, --unfollow, and --remind-after from message send help and documents mark follow in property set help", async () => {
+  it("omits --follow, --unfollow, and --remind-after from message send help and documents blocked-driven reminders in property set help", async () => {
     const { out: sendHelp } = await runHelp(["message", "send", "-h"]);
     expect(sendHelp).not.toContain("--follow");
     expect(sendHelp).not.toContain("--unfollow");
     expect(sendHelp).not.toContain("--remind-after");
 
     const { out: propHelp } = await runHelp(["message", "property", "set", "-h"]);
-    expect(propHelp).toContain('"follow":true|false');
+    expect(propHelp).not.toContain('"follow":true|false');
+    expect(propHelp).toContain('"blocked":true|false');
     expect(propHelp).toContain("pause reminders");
     expect(propHelp).toContain("resume reminders");
   });

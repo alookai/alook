@@ -10,7 +10,7 @@ import type { BlockQuotePayload } from "@/lib/community/messages/message-selecti
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import type { BotTask } from "../tasks/task-types"
+import type { BotTask } from "@/lib/community/models/bot-task"
 
 // A thin, memoized per-row wrapper between the virtualized list and `Message`.
 //
@@ -64,8 +64,7 @@ export interface MessageRowProps {
   // plumbing (Cecilia #511).
   onShareSingleId?: (id: string) => void
   workAgentRuntime?: string | null
-  tasks?: readonly BotTask[]
-  activeTaskId?: string | null
+  botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
 }
 
@@ -76,7 +75,7 @@ function MessageRowImpl(props: MessageRowProps) {
     onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId,
     resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId, workAgentRuntime,
-    tasks, activeTaskId, onOpenTask,
+    botTask, onOpenTask,
   } = props
   const id = m.id
   const replyToId = m.replyTo?.id
@@ -154,8 +153,7 @@ function MessageRowImpl(props: MessageRowProps) {
         onEnterSelect={onEnterSelectId ? onEnterSelect : undefined}
         onShareSingle={onShareSingleId ? onShareSingle : undefined}
         workAgentRuntime={workAgentRuntime}
-        tasks={tasks}
-        activeTaskId={activeTaskId}
+        botTask={botTask}
         onOpenTask={onOpenTask}
       />
     </MessageBlockActionsContext>

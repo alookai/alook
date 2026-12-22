@@ -284,7 +284,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     .requiredOption("--target <ref>", "full message ref (e.g. /demo#1234/general#42 or /demo#1234/general/#10#4)")
     .requiredOption(
       "--json <json>",
-      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","blocked":true|false,"follow":true|false} (shared across bots; open mark = running by default, pass blocked:true when waiting on input/blocker — auto-pauses follow if omitted — and blocked:false to resume, omit to keep current blocked state; follow defaults to true on create, pass false to pause reminders, pass true to resume reminders and reset backoff, omit to keep; note <= 10 KiB UTF-8, each change appends a progress entry, omit to keep, null to clear; to clear/finish a mark use `message property remove --json \'{"type":"mark","value":true}\'`)',
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","blocked":true|false} (shared across bots; open mark = running by default; note <= 10 KiB UTF-8 is visible on the task board, never notifies, each change appends a progress entry, omit to keep, null to clear; pass blocked:true when waiting on input/blockers to pause reminders and blocked:false to resume reminders and reset backoff, omit to keep current state; remove mark with `message property remove --json \'{"type":"mark","value":true}\'`)',
     )
     .action(jsonAction(cmdMessagePropertySet));
 

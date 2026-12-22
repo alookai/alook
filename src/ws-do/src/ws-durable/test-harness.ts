@@ -178,6 +178,7 @@ export const mockD1WithSession = vi.fn().mockReturnValue({})
 export const mockD1Batch = vi.fn(async (statements: unknown[]) =>
   statements.map(() => ({ success: true, meta: { changes: 1 } })))
 export const mockListRunningWorkThreadsForOwner = vi.fn<(db: unknown, ownerUserId: string) => Promise<Array<{ channelId: string; title: string; projectId: string | null; projectName: string | null; updatedAt: string; lastMessageAt: string | null }>>>().mockResolvedValue([])
+export const mockHasOwnerBotTasks = vi.fn<(db: unknown, ownerUserId: string, botIds: readonly string[], doneSinceIso: string) => Promise<boolean>>().mockResolvedValue(false)
 export const mockGetUserInternal = vi.fn<(db: unknown, id: string) => Promise<{ isBot: boolean; ownerUserId: string | null } | null>>().mockResolvedValue(null)
 // mockToSummary now returns row.status verbatim — status is the source of
 // truth on the column, not a derivation from lastSeenAt.
@@ -402,6 +403,9 @@ vi.mock("@alook/shared/db", async () => {
         insertBotAuditModelChanged: (...a: any[]) => mockInsertBotAuditModelChanged(...a),
         insertBotAuditProviderChanged: (...a: any[]) => mockInsertBotAuditProviderChanged(...a),
       },
+      communityBotTask: {
+        hasOwnerBotTasks: (...a: [unknown, string, readonly string[], string]) => mockHasOwnerBotTasks(...a),
+      },
       communityWorkThread: {
         listRunningWorkThreadsForOwner: (...a: [unknown, string]) => mockListRunningWorkThreadsForOwner(...a),
       },
@@ -491,6 +495,7 @@ export function resetHarness() {
     mockListServerBotPresenceAndStatuses.mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
     mockClearBotActivityPresetsOnDisconnect.mockResolvedValue([])
     mockListRunningWorkThreadsForOwner.mockReset().mockResolvedValue([])
+    mockHasOwnerBotTasks.mockReset().mockResolvedValue(false)
     mockGetUserInternal.mockResolvedValue(null)
     mockGetMessageByAuthorAndNonce.mockReset().mockResolvedValue(null)
     // Non-thread default so typing uses the shared resolver path; the

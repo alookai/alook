@@ -712,7 +712,7 @@ export const communityMessageMark = sqliteTable(
 export const communityBotTaskEvent = sqliteTable(
   "community_bot_task_event",
   {
-    id: text("id").primaryKey().$defaultFn(() => nanoid()),
+    id: text("id").primaryKey(),
     ownerUserId: text("owner_user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -727,11 +727,11 @@ export const communityBotTaskEvent = sqliteTable(
       .references(() => communityMessage.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
     note: text("note"),
-    createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+    createdAt: text("created_at").notNull(),
   },
   (t) => [
     index("idx_bot_task_event_owner_kind_created").on(t.ownerUserId, t.kind, desc(t.createdAt)),
-    index("idx_bot_task_event_message_owner_created").on(t.messageId, t.ownerUserId, t.createdAt),
+    index("idx_bot_task_event_message_created").on(t.messageId, desc(t.createdAt), desc(t.id)),
     index("idx_bot_task_event_bot_message_created").on(t.botId, t.messageId, desc(t.createdAt), desc(t.id)),
     index("idx_bot_task_event_channel_id").on(t.channelId),
   ]

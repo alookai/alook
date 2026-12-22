@@ -27,8 +27,8 @@ import {
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
-import { MessageTaskPillStack } from "../tasks/message-task-pill"
-import type { BotTask } from "../tasks/task-types"
+import { MessageTaskPill } from "../tasks/message-task-pill"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
@@ -304,8 +304,7 @@ type MessageProps = {
   workspaceCwd?: string | null
   workAgentRuntime?: string | null
   defaultExpandMemoryUpdate?: boolean
-  tasks?: readonly BotTask[]
-  activeTaskId?: string | null
+  botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
 }
 
@@ -325,7 +324,7 @@ function useMessageRowView({
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
     disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
-    tasks, activeTaskId, onOpenTask,
+    botTask, onOpenTask,
   } = props
 
   const preview = useCommunityPreviewNavigation()
@@ -715,14 +714,6 @@ function useMessageRowView({
               </div>
             )}
 
-            {tasks && tasks.length > 0 && !compact && (
-              <MessageTaskPillStack
-                tasks={tasks}
-                activeTaskId={activeTaskId}
-                onOpenTask={onOpenTask}
-              />
-            )}
-
             {m.thread && !compact && onOpenThread && (
               <div className="-mt-0.5 flex w-full min-w-0 items-start gap-1">
                 <span
@@ -780,6 +771,10 @@ function useMessageRowView({
                   />
                 </button>
               </div>
+            )}
+
+            {botTask && !compact && (
+              <MessageTaskPill task={botTask} onOpen={onOpenTask} />
             )}
 
             {m.failed && (

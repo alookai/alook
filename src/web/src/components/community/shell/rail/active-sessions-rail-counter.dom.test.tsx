@@ -1033,14 +1033,14 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       )
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
-    expect(mocks.apiFetchSpy.mock.calls.filter(([path]) => String(path).startsWith("/api/work/threads"))).toHaveLength(0)
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
     // Live work_thread update updates counter immediately on empty query cache
     await act(async () => {
       mocks.registry!.runtime.ws.actions.upsertActiveWorkThread({ channelId: "wt-2", title: "Second running thread", projectId: null, projectName: null, updatedAt: "2026-12-18T01:01:00.000Z", lastMessageAt: "2026-12-18T01:01:00.000Z" })
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
-    expect(mocks.apiFetchSpy.mock.calls.filter(([path]) => String(path).startsWith("/api/work/threads"))).toHaveLength(0)
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
     // Transient WS disconnect preserves last-known count; reconnect snapshot replaces cleanly
     await act(async () => {

@@ -179,6 +179,16 @@ export function handleMessageCreate(
 
   clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
 
+  const replyParentId = event.message.replyToId
+    ?? projected.replyTo?.id
+    ?? getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)?.parentMessageId
+  if (replyParentId) {
+    const detailKey = communityKeys.botTaskDetail(replyParentId)
+    if (queryClient.getQueryState(detailKey)) {
+      void queryClient.invalidateQueries({ queryKey: detailKey, exact: true, refetchType: "active" })
+    }
+  }
+
   if (
     event.serverId &&
     event.parentChannelId &&
@@ -252,8 +262,8 @@ export function handleMessageDelete(
   }
   const cachedBotTasks = context.queryClient.getQueryData<{ tasks?: Array<{ messageId: string }> }>(communityKeys.botTasks())
   if (cachedBotTasks?.tasks?.some((t) => t.messageId === event.messageId)) {
-    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), refetchType: "active" })
-    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTaskDetail(event.messageId), refetchType: "active" })
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTaskDetail(event.messageId), exact: true, refetchType: "active" })
   }
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (

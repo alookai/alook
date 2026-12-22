@@ -32,6 +32,13 @@ export function LazyTaskDetailSheet() {
     key: `task:${messageId}`,
     title: cachedTask?.title ?? "Task",
     icon: "tasks",
+    ...(cachedTask ? {
+      scope: {
+        serverId: cachedTask.serverId ?? null,
+        channelId: cachedTask.channelId,
+        ...(cachedTask.parentChannelId ? { parentChannelId: cachedTask.parentChannelId } : {}),
+      },
+    } : {}),
     body: (dismiss) => <TaskDetailPaneBody messageId={messageId!} close={dismiss} />,
   }), close)
 

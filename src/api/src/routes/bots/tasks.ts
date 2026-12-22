@@ -1,13 +1,14 @@
 import { canonicalCommunityUserImage } from "@alook/shared"
-import { queries, withD1Retry } from "@alook/shared/db"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
-import { getDb } from "../../services/db"
+import { getPrimaryDb } from "../../services/db"
 import { avatarInitial } from "../../services/misc-domain"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
 
 const DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_OVERVIEW_TASKS = 200
 const STATUS_RANK = { blocked: 0, running: 1, done: 2 } as const
 
 type ApiBotTaskStatus = keyof typeof STATUS_RANK
@@ -24,52 +25,47 @@ type TaskTargetMeta = {
 
 function clip(text: string | null | undefined, max: number): string | null {
   const t = text?.trim()
-  if (!t) return null
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+  return !t ? null : t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
 
 function extractTitle(content: string | null | undefined): string {
-  const line = (content ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)
-  return clip(line, 120) ?? "Untitled task"
+  return clip((content ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean), 120) ?? "Untitled task"
 }
 
 function formatAvatar(u: { id: string; name: string; image?: string | null; avatarVersion?: number | null }) {
   return canonicalCommunityUserImage(u.id, u.image ?? null, u.avatarVersion ?? 0) ?? avatarInitial(u.name)
 }
 
+function buildBotMap(bots: ReadonlyArray<{ id: string; name: string; image?: string | null; avatarVersion?: number | null }>) {
+  return new Map<string, BotMeta>(bots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
+}
+
 function formatMessage(
   m: { id: string; channelId: string; authorId: string; content: string; type: string; seq: number; replyToId: string | null; createdAt: string },
-  author: { id: string; name: string; image?: string | null; avatarVersion?: number | null; isBot?: boolean | null },
+  author: { id: string; name: string; image?: string | null; avatarVersion?: number | null },
 ) {
   return {
     id: m.id, channelId: m.channelId, authorId: author.id, authorName: author.name,
-    authorAvatar: formatAvatar(author), authorIsBot: Boolean(author.isBot),
-    content: m.content, type: m.type, seq: m.seq, replyToId: m.replyToId, createdAt: m.createdAt,
+    authorAvatar: formatAvatar(author), content: m.content, type: m.type, seq: m.seq,
+    replyToId: m.replyToId, createdAt: m.createdAt,
   }
 }
 
-function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskParticipant>) {
-  const participants = [...byBot.values()].sort(
-    (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt),
-  )
-  const status: ApiBotTaskStatus = participants.some((p) => p.status === "blocked")
-    ? "blocked"
-    : participants.some((p) => p.status === "running")
-      ? "running"
-      : "done"
-  const notePool = (status === "blocked" ? participants.filter((p) => p.status === "blocked" && p.latestNote) : [])
-  const pool = notePool.length > 0 ? notePool : participants.filter((p) => p.latestNote)
-  const latestNote = pool.length > 0 ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote : null
-  const updatedAt = participants.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), meta.createdAt)
-  return { id: meta.messageId, ...meta, status, latestNote, updatedAt, participants }
-}
-
-function upsertDoneParticipant(
+function applyActiveMark(
   byBot: Map<string, ApiBotTaskParticipant>,
   bot: BotMeta,
-  note: string | null,
-  createdAt: string,
+  m: { blocked: number; note: string | null; createdAt: string; updatedAt: string | null },
+  noteMax?: number,
 ) {
+  byBot.set(bot.id, {
+    botId: bot.id, botName: bot.name, botAvatar: bot.avatar,
+    status: m.blocked !== 0 ? "blocked" : "running",
+    latestNote: noteMax ? clip(m.note, noteMax) : (m.note ?? null),
+    updatedAt: m.updatedAt ?? m.createdAt, createdAt: m.createdAt,
+  })
+}
+
+function upsertDoneParticipant(byBot: Map<string, ApiBotTaskParticipant>, bot: BotMeta, note: string | null, createdAt: string) {
   const prev = byBot.get(bot.id)
   if (prev && (prev.status !== "done" || prev.updatedAt >= createdAt)) return
   byBot.set(bot.id, {
@@ -78,10 +74,56 @@ function upsertDoneParticipant(
   })
 }
 
+// Fail-closed Hide-My-Bots gate: collaborating non-owned bots are ONLY visible when
+// explicitly verified as active bots AND not hidden for the viewer in the channel's scope.
+async function resolveVisiblePeerBotsByScope(
+  db: Database,
+  viewerId: string,
+  ownedBotMap: ReadonlyMap<string, BotMeta>,
+  peerBotIdsByScope: ReadonlyMap<string | null, Set<string>>,
+): Promise<Map<string | null, Map<string, BotMeta>>> {
+  const allForeignIds = [...new Set([...peerBotIdsByScope.values()].flatMap((set) => [...set]))]
+    .filter((id) => !ownedBotMap.has(id))
+  const out = new Map<string | null, Map<string, BotMeta>>()
+  if (allForeignIds.length === 0) return out
+  const users = await withD1Retry(() => queries.user.getUsersByIdsInternal(db, allForeignIds), { route: "community/bots/tasks:peer-users" })
+  const foreignUserById = new Map(users.filter((u) => u.isBot === true).map((u) => [u.id, u]))
+  const resolveHidden = queries.communityUserProfile?.resolveHiddenBotIdsForViewer
+  if (!resolveHidden) return out
+
+  await Promise.all([...peerBotIdsByScope.entries()].map(async ([serverId, ids]) => {
+    const candidates = [...ids].map((id) => foreignUserById.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u))
+    if (candidates.length === 0) return
+    const hidden = await withD1Retry(
+      () => resolveHidden(db, viewerId, candidates, serverId ? { serverId, revealToOwner: true } : { alwaysHideNonFriends: true }),
+      { route: "community/bots/tasks:peer-mask" },
+    )
+    const visible = new Map<string, BotMeta>()
+    for (const u of candidates) {
+      if (!hidden.has(u.id)) visible.set(u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) })
+    }
+    out.set(serverId, visible)
+  }))
+  return out
+}
+
+function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskParticipant>) {
+  const participants = [...byBot.values()].sort(
+    (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt),
+  )
+  const status: ApiBotTaskStatus = participants.some((p) => p.status === "blocked")
+    ? "blocked" : participants.some((p) => p.status === "running") ? "running" : "done"
+  const blockedNotes = status === "blocked" ? participants.filter((p) => p.status === "blocked" && p.latestNote) : []
+  const pool = blockedNotes.length > 0 ? blockedNotes : participants.filter((p) => p.latestNote)
+  const latestNote = pool.length > 0 ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote : null
+  const updatedAt = participants.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), meta.createdAt)
+  return { id: meta.messageId, ...meta, status, latestNote, updatedAt, participants }
+}
+
 export const botsTasksRoutes = new Hono<AppEnv>()
   .get("/tasks", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    const db = getDb(c.env.DB)
+    const db = getPrimaryDb(c.env.DB)
 
     const [ownedBots, anchorScope] = await withD1Retry(
       () => Promise.all([
@@ -92,14 +134,13 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     )
     if (ownedBots.length === 0 || anchorScope.anchorChannelIds.length === 0) return c.json({ tasks: [] }, 200)
 
-    const botById = new Map<string, BotMeta>(ownedBots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
-    const doneSinceIso = new Date(Date.now() - DONE_WINDOW_MS).toISOString()
-    const { activeMarks, recentDoneEvents, activeDoneParticipants } = await withD1Retry(
+    const botById = buildBotMap(ownedBots)
+    const { activeMarks, activePeerMarks = [], recentDoneEvents, activeDoneParticipants } = await withD1Retry(
       () => queries.communityBotTask.listOwnerBotTaskData(db, {
         ownerUserId: authUser.userId,
         botIds: [...botById.keys()],
         visibleAnchorChannelIds: anchorScope.anchorChannelIds,
-        doneSinceIso,
+        doneSinceIso: new Date(Date.now() - DONE_WINDOW_MS).toISOString(),
       }),
       { route: "community/bots/tasks:list" },
     )
@@ -127,18 +168,34 @@ export const botsTasksRoutes = new Hono<AppEnv>()
 
     for (const m of activeMarks) {
       const bot = botById.get(m.botId)
-      if (!bot) continue
-      ensureBucket(m).byBot.set(bot.id, {
-        botId: bot.id, botName: bot.name, botAvatar: bot.avatar,
-        status: m.blocked !== 0 ? "blocked" : "running",
-        latestNote: clip(m.note, 280), updatedAt: m.updatedAt ?? m.createdAt, createdAt: m.createdAt,
-      })
+      if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, 280)
     }
     const activeIds = new Set(buckets.keys())
+
+    // Resolve collaborating non-owned bots strictly through Hide-My-Bots per channel scope
+    const peerIdsByScope = new Map<string | null, Set<string>>()
+    const recordPeer = (messageId: string, botId: string) => {
+      if (botById.has(botId)) return
+      const b = buckets.get(messageId)
+      if (!b) return
+      let set = peerIdsByScope.get(b.meta.serverId)
+      if (!set) { set = new Set(); peerIdsByScope.set(b.meta.serverId, set) }
+      set.add(botId)
+    }
+    for (const m of activePeerMarks) recordPeer(m.messageId, m.botId)
+    for (const d of activeDoneParticipants) recordPeer(d.messageId, d.botId)
+    const visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerIdsByScope)
+    const resolveBot = (serverId: string | null, botId: string) => botById.get(botId) ?? visiblePeersByScope.get(serverId)?.get(botId)
+
+    for (const m of activePeerMarks) {
+      const b = buckets.get(m.messageId)
+      const bot = b ? resolveBot(b.meta.serverId, m.botId) : undefined
+      if (b && bot && !b.byBot.has(bot.id)) applyActiveMark(b.byBot, bot, m, 280)
+    }
     for (const d of activeDoneParticipants) {
-      const bot = botById.get(d.botId)
       const b = buckets.get(d.messageId)
-      if (bot && b) upsertDoneParticipant(b.byBot, bot, clip(d.note, 280), d.createdAt)
+      const bot = b ? resolveBot(b.meta.serverId, d.botId) : undefined
+      if (b && bot) upsertDoneParticipant(b.byBot, bot, clip(d.note, 280), d.createdAt)
     }
     for (const d of recentDoneEvents) {
       if (activeIds.has(d.messageId)) continue
@@ -150,12 +207,13 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       .filter((b) => b.byBot.size > 0)
       .map((b) => buildSummary(b.meta, b.byBot))
       .sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, MAX_OVERVIEW_TASKS)
     return c.json({ tasks }, 200)
   })
   .get("/tasks/:messageId", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
     const messageId = c.req.param("messageId")
-    const db = getDb(c.env.DB)
+    const db = getPrimaryDb(c.env.DB)
 
     const [ownedBots, sourceMessage] = await withD1Retry(
       () => Promise.all([
@@ -168,60 +226,63 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       return c.json({ error: "task not found" }, 404)
     }
     const access = await withD1Retry(
-      () => requireMessageSurfaceAccess(db, sourceMessage.channelId, authUser.userId),
+      () => requireMessageSurfaceAccess(db, sourceMessage.channelId, authUser.userId, { computeCanSend: true }),
       { route: "community/bots/tasks/[messageId]:access" },
     )
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    if (!access.ok) return c.json({ error: "task not found" }, 404)
 
-    const botById = new Map<string, BotMeta>(ownedBots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
-    const [detailData, authors, channel, canWrite] = await withD1Retry(
+    const botById = buildBotMap(ownedBots)
+    const [detailData, authors] = await withD1Retry(
       () => Promise.all([
         queries.communityBotTask.getOwnerBotTaskDetailData(db, {
           ownerUserId: authUser.userId, botIds: [...botById.keys()], messageId, channelId: sourceMessage.channelId,
         }),
         queries.user.getUsersByIdsInternal(db, [sourceMessage.authorId]),
-        queries.communityChannel.getChannel(db, sourceMessage.channelId),
-        queries.communityChannel.canUserWriteChannel(db, sourceMessage.channelId, authUser.userId),
       ]),
       { route: "community/bots/tasks/[messageId]:hydrate" },
     )
-    if (detailData.activeMarks.length === 0 && detailData.events.length === 0) {
-      return c.json({ error: "task not found" }, 404)
-    }
+
+    // Viewer's OWN bot must have participated (active mark or terminal 'done' event)
+    const ownerParticipated =
+      detailData.activeMarks.some((m) => botById.has(m.botId))
+      || detailData.events.some((ev) => ev.kind === "done" && botById.has(ev.botId))
+    if (!ownerParticipated) return c.json({ error: "task not found" }, 404)
+
+    const channel = access.value.channel
+    const peerIds = new Set<string>()
+    for (const m of detailData.activeMarks) if (!botById.has(m.botId)) peerIds.add(m.botId)
+    for (const ev of detailData.events) if (!botById.has(ev.botId)) peerIds.add(ev.botId)
+    const visiblePeers = peerIds.size > 0
+      ? (await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, new Map([[channel.serverId ?? null, peerIds]]))).get(channel.serverId ?? null)
+      : undefined
+    const resolveBot = (botId: string) => botById.get(botId) ?? visiblePeers?.get(botId)
 
     const byBot = new Map<string, ApiBotTaskParticipant>()
     for (const m of detailData.activeMarks) {
-      const bot = botById.get(m.botId)
-      if (!bot) continue
-      byBot.set(bot.id, {
-        botId: bot.id, botName: bot.name, botAvatar: bot.avatar,
-        status: m.blocked !== 0 ? "blocked" : "running",
-        latestNote: m.note ?? null, updatedAt: m.updatedAt ?? m.createdAt, createdAt: m.createdAt,
-      })
+      const bot = resolveBot(m.botId)
+      if (bot) applyActiveMark(byBot, bot, m)
     }
     for (const ev of detailData.events) {
-      const bot = botById.get(ev.botId)
+      if (ev.kind !== "done") continue
+      const bot = resolveBot(ev.botId)
       if (bot) upsertDoneParticipant(byBot, bot, ev.note, ev.createdAt)
     }
+    if (byBot.size === 0) return c.json({ error: "task not found" }, 404)
 
     const task = buildSummary({
       messageId: sourceMessage.id, channelId: sourceMessage.channelId,
-      channelName: channel?.name ?? null, channelType: channel?.type ?? null,
-      serverId: channel?.serverId ?? null, parentChannelId: channel?.parentChannelId ?? null,
+      channelName: channel.name ?? null, channelType: channel.type ?? null,
+      serverId: channel.serverId ?? null, parentChannelId: channel.parentChannelId ?? null,
       messageSeq: sourceMessage.seq, title: extractTitle(sourceMessage.content), createdAt: sourceMessage.createdAt,
     }, byBot)
 
-    const sourceAuthor = authors[0] ?? { id: sourceMessage.authorId, name: "Unknown", image: null, avatarVersion: 0, isBot: false }
-    const replyMap = new Map<string, ReturnType<typeof formatMessage>>()
-    for (const r of [...detailData.directReplies, ...detailData.threadReplies]) {
-      if (r.id === sourceMessage.id) continue
-      replyMap.set(r.id, formatMessage(r, {
-        id: r.authorId, name: r.authorName, image: r.authorImage, avatarVersion: r.authorAvatarVersion, isBot: r.authorIsBot,
-      }))
-    }
-    const replies = [...replyMap.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const sourceAuthor = authors[0] ?? { id: sourceMessage.authorId, name: "Unknown", image: null, avatarVersion: 0 }
+    const replies = [...detailData.directReplies, ...detailData.threadReplies]
+      .filter((r) => r.id !== sourceMessage.id)
+      .map((r) => formatMessage(r, { id: r.authorId, name: r.authorName, image: r.authorImage, avatarVersion: r.authorAvatarVersion }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     const events = detailData.events.flatMap((ev) => {
-      const bot = botById.get(ev.botId)
+      const bot = resolveBot(ev.botId)
       return bot ? [{ id: ev.id, botId: bot.id, botName: bot.name, botAvatar: bot.avatar, kind: ev.kind, note: ev.note, createdAt: ev.createdAt }] : []
     })
 
@@ -230,6 +291,6 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       sourceMessage: formatMessage(sourceMessage, sourceAuthor),
       replies,
       events,
-      canReply: Boolean(canWrite && !channel?.archived),
+      canReply: Boolean(access.value.canSend !== false && !channel.archived && !detailData.threadArchived),
     }, 200)
   })

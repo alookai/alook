@@ -46,7 +46,7 @@ import { MessageUpdateMotionContext, useMessageArrivalMotion } from "./message-u
 import { ConversationPresentationContext, useConversationActivity } from "@/contexts/view-activity"
 import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import type { BotTask } from "@/components/community/tasks"
+import type { BotTask } from "@/lib/community/models/bot-task"
 
 export function MessageList({
   variant = "channel",
@@ -314,6 +314,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
       items={controller.items}
       viewerUserId={props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined}
       resolveUserName={resolveUserName}
+      botTasksByMessageId={tasksByMessageId}
       scrollRef={controller.scrollRef}
       containerRef={streamRowRef}
       virtualizerBridge={virtualizerBridgeProxy}

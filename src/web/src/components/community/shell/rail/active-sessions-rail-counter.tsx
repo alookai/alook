@@ -2,8 +2,8 @@
 
 import { useCallback, useId, type CSSProperties } from "react"
 import { ClipboardCheck } from "@/components/icons/lucide"
-import { countOpenBotTasks, type BotTask, type TaskOverviewGroupBy } from "@/components/community/tasks"
-import type { ActiveSessionsComboCard } from "./active-sessions-popover-content"
+import { countOpenBotTasks, type BotTask } from "@/lib/community/models/bot-task"
+import type { ActiveSessionsComboCard } from "../../tasks/combo-card-deck"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -220,12 +220,11 @@ function DotMatrixNumeral({ text, total, tier, band, ascent, sparkSpec, transiti
 
 export function ActiveSessionsRailCounterView({
   snapshot, initialOpen = false, live = false, onOpenBot, onOpenThread,
-  tasks, initialCard, initialGroupBy, initialFilterOpen = false, selectedTaskId, onSelectTask,
+  tasks, initialCard, onSelectTask,
 }: {
   snapshot: ActiveSessionsSnapshot; initialOpen?: boolean; live?: boolean
   onOpenBot?: (botId: string) => void; onOpenThread?: (channelId: string) => void
-  tasks?: readonly BotTask[]; initialCard?: ActiveSessionsComboCard; initialGroupBy?: TaskOverviewGroupBy
-  initialFilterOpen?: boolean; selectedTaskId?: string | null; onSelectTask?: (task: BotTask) => void
+  tasks?: readonly BotTask[]; initialCard?: ActiveSessionsComboCard; onSelectTask?: (task: BotTask) => void
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
@@ -233,8 +232,8 @@ export function ActiveSessionsRailCounterView({
     total: snapshot.total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen,
   })
 
-  const hasTasks = Boolean(tasks && tasks.length > 0)
-  const openTasksCount = hasTasks ? countOpenBotTasks(tasks) : 0
+  const openTasksCount = countOpenBotTasks(tasks)
+  const hasTasks = openTasksCount > 0
   const hasRunning = snapshot.total > 0
   const isStacked = hasRunning && hasTasks
 
@@ -319,8 +318,7 @@ export function ActiveSessionsRailCounterView({
           <LazyPopoverBody.Component
             loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile}
             onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} tasks={tasks}
-            initialCard={initialCard} initialGroupBy={initialGroupBy} initialFilterOpen={initialFilterOpen}
-            selectedTaskId={selectedTaskId} onSelectTask={onSelectTask}
+            initialCard={initialCard} onSelectTask={onSelectTask}
           />
         )}
       </PopoverContent>

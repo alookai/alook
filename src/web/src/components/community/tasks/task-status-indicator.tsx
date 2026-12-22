@@ -4,15 +4,17 @@ import { CircleAlert, CircleCheck } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import type { BotTaskParticipant, BotTaskStatus } from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
-import type { BotTaskParticipant, BotTaskStatus } from "./task-types"
-import styles from "./tasks.module.css"
+import styles from "./message-task-pill.module.css"
 
 export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass: string }> = {
-  blocked: { label: "Blocked", toneClass: "text-(--warning)" },
+  blocked: { label: "Blocked", toneClass: styles.taskGlyphBlocked },
   running: { label: "Running", toneClass: "text-(--status-online)" },
-  done: { label: "Done", toneClass: "text-(--approval-pass)" },
+  done: { label: "Done", toneClass: "text-muted-foreground" },
 }
+
+export const TASK_TIMELINE_BLOCKED_DOT_CLASS = styles.taskTimelineDotBlocked
 
 export function TaskStatusGlyph({ status, size = "sm", className }: { status: BotTaskStatus; size?: "sm" | "md"; className?: string }) {
   const iconSize = size === "sm" ? "size-3" : "size-3.5"
@@ -24,8 +26,8 @@ export function TaskStatusGlyph({ status, size = "sm", className }: { status: Bo
     )
   }
   return status === "blocked"
-    ? <CircleAlert isAnimated={false} aria-hidden="true" data-task-status-glyph="blocked" className={cn(iconSize, "shrink-0 text-(--warning)", className)} />
-    : <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0 text-(--approval-pass)", className)} />
+    ? <CircleAlert isAnimated={false} strokeWidth={2.25} aria-hidden="true" data-task-status-glyph="blocked" className={cn(iconSize, "shrink-0", styles.taskGlyphBlocked, className)} />
+    : <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0 text-(--approval-pass)/80", className)} />
 }
 
 export function TaskStatusBadge({ status, className }: { status: BotTaskStatus; className?: string }) {

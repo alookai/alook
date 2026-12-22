@@ -1,5 +1,5 @@
-import { isStoredChannelType, MAX_MARK_NOTE_BYTES, messagePropertyCapabilities, WS_EVENTS, type ChannelFollowSyncDelta, type MessagePropertyMutation } from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import { isStoredChannelType, MAX_MARK_NOTE_BYTES, messagePropertyCapabilities, WS_EVENTS, type BotTaskEventKind, type ChannelFollowSyncDelta, type MessagePropertyMutation } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
@@ -71,40 +71,63 @@ function normalizeMarkNote(note: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function scheduleBotTaskUpdate(
+function extractReturnedMark(row: unknown) {
+  if (!row || typeof row !== "object" || !("following" in row) || !("updatedAt" in row)) return null
+  return {
+    following: Number(row.following) !== 0,
+    blocked: "blocked" in row ? Number(row.blocked) !== 0 : false,
+    note: "note" in row && typeof row.note === "string" ? row.note : null,
+    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : null,
+  }
+}
+
+function deriveBotTaskMutation(
+  prevMark: { blocked?: boolean; note?: string | null } | null,
+  hasBlocked: boolean,
+  blockedArg: boolean,
+  hasNote: boolean,
+  normalizedNoteArg: string | null | undefined,
+): { kind: BotTaskEventKind | null; broadcast: boolean; state: "running" | "blocked"; note: string | null } {
+  const prevBlocked = Boolean(prevMark?.blocked)
+  const nextBlocked = hasBlocked ? blockedArg : prevBlocked
+  const prevNote = normalizeMarkNote(prevMark?.note)
+  const nextNote = hasNote ? normalizeMarkNote(normalizedNoteArg) : prevNote
+  const noteChanged = hasNote && nextNote !== prevNote
+  const kind: BotTaskEventKind | null = !prevMark
+    ? (nextBlocked ? "blocked" : "marked")
+    : !prevBlocked && nextBlocked
+      ? "blocked"
+      : prevBlocked && !nextBlocked
+        ? "resumed"
+        : noteChanged && nextNote !== null
+          ? "progress"
+          : null
+  return { kind, broadcast: kind !== null || noteChanged, state: nextBlocked ? "blocked" : "running", note: nextNote }
+}
+
+async function persistAndBroadcastBotTaskUpdate(
   c: Context<AppEnv>,
   db: Database,
   fanoutDeps: ApiFanoutDeps,
   input: {
-    ownerUserId: string
-    botId: string
-    channelId: string
-    messageId: string
-    kind: "marked" | "progress" | "blocked" | "resumed" | "done"
-    state: "running" | "blocked" | "done"
-    note: string | null
-    at: string
+    ownerUserId: string; botId: string; channelId: string; messageId: string
+    kind: BotTaskEventKind | null; state: "running" | "blocked" | "done"; note: string | null; at: string
   },
-): Promise<unknown> {
+): Promise<void> {
+  if (input.kind && typeof queries.communityBotTask?.appendBotTaskEvent === "function") {
+    await withD1Retry(
+      () => queries.communityBotTask.appendBotTaskEvent(db, {
+        ownerUserId: input.ownerUserId, botId: input.botId, channelId: input.channelId,
+        messageId: input.messageId, kind: input.kind!, note: input.note, createdAt: input.at,
+      }),
+      { route: "community/messages/properties:bot-task-event" },
+    )
+  }
   const wsWork = broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
-    type: WS_EVENTS.BOT_TASK_UPDATE,
-    botId: input.botId,
-    channelId: input.channelId,
-    messageId: input.messageId,
-    state: input.state,
-    updatedAt: input.at,
+    type: WS_EVENTS.BOT_TASK_UPDATE, botId: input.botId, channelId: input.channelId,
+    messageId: input.messageId, state: input.state, updatedAt: input.at,
   }).catch(() => undefined)
   tryGetExecutionCtx(c)?.waitUntil(wsWork)
-  if (typeof queries.communityBotTask?.appendBotTaskEvent !== "function") return Promise.resolve(null)
-  return queries.communityBotTask.appendBotTaskEvent(db, {
-    ownerUserId: input.ownerUserId,
-    botId: input.botId,
-    channelId: input.channelId,
-    messageId: input.messageId,
-    kind: input.kind,
-    note: input.note,
-    createdAt: input.at,
-  })
 }
 
 function hasExactMutationKeys(raw: unknown): raw is {
@@ -490,11 +513,10 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       )
     }
 
-    const effectiveFollow = hasFollow
-      ? (parsed.property.follow as boolean)
-      : hasBlocked
-        ? !(parsed.property.blocked as boolean)
-        : undefined
+    // Legacy `follow` is silently tolerated for N -> N+1 daemon rollout, but bots
+    // no longer toggle `follow` directly: `blocked` is the single source of truth
+    // (`blocked: true` pauses follow; `blocked: false` resumes follow & resets backoff).
+    const effectiveFollow = hasBlocked ? !(parsed.property.blocked as boolean) : undefined
     const normalizedNoteArg = hasNote
       ? (parsed.property.note === null ? null : (parsed.property.note as string).trim() || null)
       : undefined
@@ -540,17 +562,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           loadBotProfile,
         }),
         changed && agentActor.ownerUserId
-          ? scheduleBotTaskUpdate(c, db, fanoutDeps, {
-              ownerUserId: agentActor.ownerUserId,
-              botId: agentActor.userId,
-              channelId: target.channelId,
-              messageId: target.messageId,
-              kind: "done",
-              state: "done",
-              note: finalNote,
-              at: new Date().toISOString(),
+          ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
+              ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
+              messageId: target.messageId, kind: "done", state: "done", note: finalNote, at: new Date().toISOString(),
             })
-          : Promise.resolve(null),
+          : Promise.resolve(),
       ])
       syncProjectedSideThreadFollow(fanoutDeps, c, {
         botId: agentActor.userId,
@@ -570,44 +586,16 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       return c.json({ type: "mark", value: true, changed, follow })
     }
 
-    const returnedMark =
-      changedRow
-      && typeof changedRow === "object"
-      && "following" in changedRow
-      && "updatedAt" in changedRow
-        ? {
-            following: Number(changedRow.following) !== 0,
-            blocked: "blocked" in changedRow ? Number(changedRow.blocked) !== 0 : false,
-            note: "note" in changedRow && typeof changedRow.note === "string" ? changedRow.note : null,
-            updatedAt: typeof changedRow.updatedAt === "string" ? changedRow.updatedAt : null,
-          }
-        : null
+    const returnedMark = extractReturnedMark(changedRow)
     const knownMark = returnedMark ?? (changed ? null : prevMark)
-    const prevBlocked = Boolean(prevMark?.blocked)
-    const nextBlocked = hasBlocked ? (parsed.property.blocked as boolean) : prevBlocked
-    const prevNote = normalizeMarkNote(prevMark?.note)
-    const nextNote = hasNote ? normalizeMarkNote(normalizedNoteArg) : prevNote
-    const taskEventKind = !prevMark
-      ? (nextBlocked ? "blocked" : "marked")
-      : !prevBlocked && nextBlocked
-        ? "blocked"
-        : prevBlocked && !nextBlocked
-          ? "resumed"
-          : hasNote && nextNote !== null && nextNote !== prevNote
-            ? "progress"
-            : null
-    const appendTaskEventPromise = changed && taskEventKind && agentActor.ownerUserId
-      ? scheduleBotTaskUpdate(c, db, fanoutDeps, {
-          ownerUserId: agentActor.ownerUserId,
-          botId: agentActor.userId,
-          channelId: target.channelId,
-          messageId: target.messageId,
-          kind: taskEventKind,
-          state: nextBlocked ? "blocked" : "running",
-          note: nextNote,
-          at: knownMark?.updatedAt ?? new Date().toISOString(),
+    const taskMutation = deriveBotTaskMutation(prevMark, hasBlocked, Boolean(parsed.property.blocked), hasNote, normalizedNoteArg)
+    const appendTaskEventPromise = changed && taskMutation.broadcast && agentActor.ownerUserId
+      ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
+          ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
+          messageId: target.messageId, kind: taskMutation.kind, state: taskMutation.state,
+          note: taskMutation.note, at: knownMark?.updatedAt ?? new Date().toISOString(),
         })
-      : Promise.resolve(null)
+      : Promise.resolve()
     const [peers, resolvedMark, follow] = knownMark
       ? await Promise.all([
           queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),

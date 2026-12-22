@@ -138,6 +138,7 @@ function Harness({
   capsuleHeight = 40,
   firstVisibleIndexRef = { current: items.length - 1 },
   onJump = vi.fn(),
+  botTasksByMessageId,
 }: {
   messages?: readonly Msg[]
   items?: readonly FlatItem[]
@@ -148,6 +149,7 @@ function Harness({
   capsuleHeight?: number
   firstVisibleIndexRef?: { current: number }
   onJump?: (id: string, seq?: number) => void
+  botTasksByMessageId?: ReadonlyMap<string, import("@/lib/community/models/bot-task").BotTask>
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
@@ -156,6 +158,7 @@ function Harness({
     messages,
     items,
     viewerUserId: "u-me",
+    botTasksByMessageId,
     scrollRef,
     virtualizerBridge: bridge,
     capsuleHeight,
@@ -515,5 +518,27 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const embeddedView = renderCommunity(<SlotHarness embedded />)
     expect(embeddedView.container.querySelector('[data-slot="message-timeline-slot"]')).toBeNull()
     embeddedView.unmount()
+  })
+
+  it("renders Bot Task semantic status dot and preview status badge on timeline ticks", () => {
+    const botTasksByMessageId = new Map([
+      ["m4", {
+        id: "m4", messageId: "m4", channelId: "ch1", title: "Ship phase 2", status: "blocked" as const,
+        latestNote: "Waiting on Gus", createdAt: "2026-12-21T10:03:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z", participants: [],
+      }],
+    ])
+    const view = renderCommunity(<Harness botTasksByMessageId={botTasksByMessageId} />)
+    const tick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="m4"]')
+    expect(tick).not.toBeNull()
+    expect(tick?.getAttribute("data-task-status")).toBe("blocked")
+    expect(tick?.getAttribute("aria-label")).toContain("Blocked task")
+    const dot = tick?.querySelector('[data-slot="timeline-tick-task-dot"]')
+    expect(dot?.getAttribute("data-task-status")).toBe("blocked")
+
+    fireEvent.pointerEnter(tick!, { pointerType: "mouse" })
+    const previewTask = view.container.querySelector('[data-slot="timeline-preview-task"]')
+    expect(previewTask?.textContent).toContain("Blocked")
+    expect(previewTask?.textContent).toContain("Waiting on Gus")
+    view.unmount()
   })
 })

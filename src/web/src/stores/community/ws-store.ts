@@ -96,6 +96,7 @@ export type CommunityWsStoreState = {
   botActivityById: Map<string, LiveBotActivity | null>
   botRuntimeById: Map<string, OwnedBotRuntimeEntry>
   botRuntimeHydrated: boolean
+  hasBotTasks: boolean
   activeWorkThreadsById: Map<string, ActiveWorkThreadSnapshot>
   seenMessageIds: Set<string>
   seenDeliveryOperations: Map<string, DeliveryOperationState>
@@ -121,6 +122,7 @@ export type CommunityWsStoreState = {
     bots: readonly OwnedBotRuntimeEntry[],
     removedBotIds?: readonly string[],
   ) => void
+  setHasBotTasks: (hasBotTasks: boolean) => void
   upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot, options?: { serverUpdatedAt?: string }) => void
   removeActiveWorkThread: (channelId: string, options?: { serverUpdatedAt?: string; deleted?: boolean }) => void
   applyBotActivitySnapshot: (
@@ -149,7 +151,7 @@ const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
   | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
-  | "botRuntimeHydrated" | "activeWorkThreadsById"
+  | "botRuntimeHydrated" | "hasBotTasks" | "activeWorkThreadsById"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -169,6 +171,7 @@ const initialState = (): Pick<
   botActivityById: new Map(),
   botRuntimeById: new Map(),
   botRuntimeHydrated: false,
+  hasBotTasks: false,
   activeWorkThreadsById: new Map(),
   seenMessageIds: new Set(),
   seenDeliveryOperations: new Map(),
@@ -594,6 +597,11 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   setConnectionStatus: (connectionStatus) => {
     if (get().connectionStatus === connectionStatus) return
     setState((state) => ({ ...state, ...{ connectionStatus } }))
+  },
+
+  setHasBotTasks: (hasBotTasks) => {
+    if (get().hasBotTasks === hasBotTasks) return
+    setState((state) => ({ ...state, hasBotTasks }))
   },
 
   bindReconnectNow: (reconnectNow) => setState((state) => ({ ...state, ...{ reconnectNow } })),

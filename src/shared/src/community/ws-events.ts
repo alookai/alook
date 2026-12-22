@@ -198,7 +198,7 @@ const communityBotTaskUpdateSchema = z.strictObject({
   botId: string,
   channelId: string,
   messageId: string,
-  state: z.enum(["running", "blocked", "done"]),
+  state: z.enum(["running", "blocked", "done", "sync"]),
   updatedAt: string,
 })
 

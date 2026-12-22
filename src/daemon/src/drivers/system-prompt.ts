@@ -119,7 +119,7 @@ function workProgressSection(): string {
     "",
     "### Work lifecycle & marks",
     "",
-    "Marks (`message property set`) are your shared, durable task queue — never mirror them locally; check `message property list` for others' progress. Short replies need no mark. For ongoing work, the lead acks once in-channel, marks the source message, advances what it can, and keeps the mark `note` user-readable as a live progress log (set `\"blocked\": true` only when waiting on input/blockers). Notes do not notify, so message outcomes, blockers, and handoffs where they belong, and clear the mark with a closing message once done, cancelled, or superseded. Reply first when your owner steers work you lead; resolve open marks unless blocked (`message mark list` recovers details).",
+    "Marks (`message property set`) are your shared, durable task queue — never mirror them locally; check `message property list` for others' progress. Short replies need no mark. For ongoing work, the lead acks once in-channel, marks the source message, advances what it can, keeps each mark `note` clear like a task-board comment (visible on the board, never notifies; set `\"blocked\": true` only when waiting on input/blockers), and still messages outcomes, blockers, and handoffs where they belong — clearing the mark with a closing message once done, cancelled, or superseded. Reply first when your owner steers work you lead; resolve open marks unless blocked (`message mark list` recovers details).",
     "",
     "### Local clones",
     "",

@@ -129,8 +129,8 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
     header,
     lines.join("\n"),
     "",
-    "If marked work is still progressing, follow up to ask for results or move it forward — do not cancel follow.",
-    "Only pause follow (`alook message property set -h`, `\"follow\":false`) after the blocker explicitly confirms to pause.",
+    "If marked work is still progressing, follow up to ask for results or move it forward — keep the mark open and running.",
+    "Only set `\"blocked\": true` (`alook message property set -h`) when waiting on external input/blockers (pauses reminders automatically).",
     "If finished, remove the mark (`alook message property remove -h`).",
   ].join("\n");
 }

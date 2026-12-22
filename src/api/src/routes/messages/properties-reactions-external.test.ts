@@ -628,7 +628,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       expect(followEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(true)
     })
 
-    // Parent follow=false WITH direct thread follow -> suppresses thr_1 unfollowed.
+    // Parent blocked=true (pausing follow) WITH direct thread follow -> suppresses thr_1 unfollowed.
     const countBefore = followEvents().length
     mockResolveMessageRefForBot.mockResolvedValueOnce({
       ok: true,
@@ -637,14 +637,14 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, updatedAt: "2026-12-21T10:01:00.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, updatedAt: "2026-12-21T10:01:00.000Z" })
     q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
     q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_1", serverId: "srv_1", archived: 0 })
     expect(
       (await req.bot("PUT", "/api/community/messages/resolve/properties", {
         env,
-        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, follow: false } },
+        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, blocked: true } },
       })).status,
     ).toBe(200)
     await new Promise((resolve) => setTimeout(resolve, 10))

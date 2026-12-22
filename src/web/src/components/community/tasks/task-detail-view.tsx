@@ -8,10 +8,10 @@ import { Message } from "@/components/community/messages/message"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { buildTaskDetailTimeline, type BotTask, type BotTaskEvent, type BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
-import { buildTaskDetailTimeline, type BotTask, type BotTaskEvent, type BotTaskStatus } from "./task-types"
 
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
   blocked: "blocked", marked: "running", resumed: "running", done: "done",
@@ -19,15 +19,17 @@ const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
 
 function channelPillMeta(task: BotTask) {
   if (task.channelName) return { showIcon: true, serverPrefix: undefined, label: task.channelName }
+  if (task.channelType === "work") return { showIcon: false, serverPrefix: "Workbench", label: "Work thread" }
   if (task.channelType === "group_dm") return { showIcon: false, serverPrefix: "Group", label: "Group chat" }
-  return { showIcon: false, serverPrefix: "DM", label: `@${task.participants[0]?.botName ?? "Bot"}` }
+  if (task.channelType === "dm") return { showIcon: false, serverPrefix: "DM", label: `@${task.participants[0]?.botName ?? "Bot"}` }
+  return { showIcon: true, serverPrefix: undefined, label: "channel" }
 }
 
 export function TaskDetailView({
   task, sourceMessage = null, replies = [], events = [], canReply = true, onJumpToMessage, onSendReply, className,
 }: {
   task: BotTask; sourceMessage?: Msg | null; replies?: readonly Msg[]; events?: readonly BotTaskEvent[]
-  canReply?: boolean; onJumpToMessage?: (task: BotTask) => void; onSendReply?: (task: BotTask, text: string) => void; className?: string
+  canReply?: boolean; onJumpToMessage?: (task: BotTask) => void; onSendReply?: (task: BotTask, text: string) => void | Promise<void>; className?: string
 }) {
   const timeline = useMemo(() => buildTaskDetailTimeline(sourceMessage, replies, events), [sourceMessage, replies, events])
   const pill = channelPillMeta(task)
@@ -105,9 +107,9 @@ export function TaskDetailView({
       {canReply && onSendReply && (
         <div data-slot="task-detail-composer" className="shrink-0">
           <Composer
-            channel={pill.label} context="channel" members={[]} sendContract="accepted" autoFocus={false}
+            channel={pill.label} context="channel" members={[]} hideAttach sendContract="deferred" autoFocus={false}
             placeholder={`Reply to ${primaryBot?.botName ?? "bot"}…`}
-            onAcceptSend={(content) => { const t = content.trim(); if (!t) return false; onSendReply(task, t); return true }}
+            onDeferredSubmit={async (content) => { const t = content.trim(); if (!t) return; await onSendReply(task, t) }}
           />
         </div>
       )}

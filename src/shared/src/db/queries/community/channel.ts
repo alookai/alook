@@ -1,5 +1,6 @@
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedPermissionState, filterAndMergeRemovedBotFollows, type ProjectedRemovedBotFollowRow, type RemovedBotFollowRow } from "./channel-permission-cleanup";
+import { buildDeleteBotTaskEventsForUsersInChannelTree } from "./bot-task";
 import {
   buildDeleteChannelPinForUserStatement,
   buildDeleteChannelPinsForChannelStatement,
@@ -1441,30 +1442,10 @@ export async function deleteChannelMemberAndChildParticipants(
   const removedTargetIds = extraBotUserIds.length > 0 ? removedUserIds : [userId];
   const selectProjectedBotFollows = buildSelectProjectedSideThreadsForBotsInChannel(db, channelId, removedTargetIds);
   const removeThreadPins = buildDeleteChannelPinsForUsersInChannelsStatement(db, removedTargetIds, childIds, cascadeGuards);
+  const removeChannelBotTaskEvents = buildDeleteBotTaskEventsForUsersInChannelTree(db, channelId, childIds, userId, removedUserIds, cascadeGuards);
   const batch: any[] = removeBotAccess
-    ? [
-        selectProjectedBotFollows,
-        removeChildParticipants,
-        removeChannelMarks,
-        removeChannelBotFollows,
-        removePosterGrants,
-        removeBotAccess,
-        handoffCreators,
-        removeUserAccess,
-        ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
-        removeThreadPins,
-      ]
-    : [
-        selectProjectedBotFollows,
-        handoffCreators,
-        removeUserAccess,
-        removeChildParticipants,
-        removeChannelMarks,
-        removeChannelBotFollows,
-        removePosterGrants,
-        ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
-        removeThreadPins,
-      ];
+    ? [selectProjectedBotFollows, removeChildParticipants, removeChannelMarks, removeChannelBotFollows, removePosterGrants, removeBotAccess, handoffCreators, removeUserAccess, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins, removeChannelBotTaskEvents]
+    : [selectProjectedBotFollows, handoffCreators, removeUserAccess, removeChildParticipants, removeChannelMarks, removeChannelBotFollows, removePosterGrants, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins, removeChannelBotTaskEvents];
   const results = (await db.batch(batch as any)) as any[];
   const followsIdx = removeBotAccess ? 3 : 5;
   const botAccessIdx = removeBotAccess ? 5 : -1;

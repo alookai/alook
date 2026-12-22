@@ -7145,7 +7145,6 @@
         "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
         "ActiveSessionsPopoverBodyView",
-        "DeckCardSlot",
         "InlineModelIcon",
         "SectionHeading"
       ],
@@ -7966,11 +7965,27 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-task-board--desktop-combo-tasks-to-pane-light",
+          "story": "web-business-task-board--desktop-idle-tasks-light",
           "region": "Active Sessions Combo Tasks card with 3-state Option B groups and on-demand filter popover"
         }
       ],
       "reason": "Mounted inside ActiveSessionsRailCounterView Combo deck and single-card idle Tasks popover in authored task-board stories."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/combo-card-deck.tsx",
+      "application": "Web",
+      "candidates": [
+        "ComboCardDeck",
+        "DeckCardSlot"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+          "region": "Fanned 2-card Live + Tasks Combo deck with GPU-only swap motion"
+        }
+      ],
+      "reason": "Mounted inside ActiveSessionsPopoverBody when both Live sessions and open Bot Tasks are present."
     },
     {
       "source": "src/web/src/components/community/tasks/lazy-task-detail-sheet.tsx",
@@ -7982,12 +7997,12 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-task-board--desktop-side-panel-tab-light",
-          "region": "DesktopChatPane right side-panel tab hosting TaskDetailView"
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+          "region": "DesktopChatPane right side-panel tab hosting TaskDetailSheet"
         },
         {
-          "story": "web-business-task-board--mobile-task-sheet-light",
-          "region": "Mobile CommunitySheet hosting TaskDetailView"
+          "story": "web-business-task-board--mobile-task-sheet-dark",
+          "region": "Mobile CommunitySheet hosting TaskDetailSheet"
         }
       ],
       "reason": "Lazy overlay wrapper exported via shell-overlays-bundle that mounts TaskDetailSheet into DesktopChatPane on wide viewports and CommunitySheet on narrow viewports."
@@ -7996,13 +8011,12 @@
       "source": "src/web/src/components/community/tasks/message-task-pill.tsx",
       "application": "Web",
       "candidates": [
-        "MessageTaskPill",
-        "MessageTaskPillStack"
+        "MessageTaskPill"
       ],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-task-board--desktop-side-panel-tab-light",
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
           "region": "In-channel non-Thread message task status chip rendered below marked messages"
         }
       ],
@@ -8014,18 +8028,18 @@
       "candidates": [
         "TaskDetailSheet"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-task-board--mobile-task-sheet-light",
-          "region": "CommunitySheet wrapper displaying TaskDetailView on mobile viewports"
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+          "region": "Embedded TaskDetailSheet inside DesktopChatPane side-panel tab"
         },
         {
           "story": "web-business-task-board--mobile-task-sheet-dark",
-          "region": "Dark mode CommunitySheet displaying TaskDetailView"
+          "region": "Mobile CommunitySheet with bodyScrollable=false wrapping TaskDetailView"
         }
       ],
-      "reason": "Sheet/pane adapter wrapping TaskDetailView inside CommunitySheet with query hydration and jump/reply wiring."
+      "reason": "Authored task-board stories mount real TaskDetailSheet directly in desktop side-panel tabs and mobile CommunitySheet."
     },
     {
       "source": "src/web/src/components/community/tasks/task-detail-view.tsx",
@@ -8033,18 +8047,14 @@
       "candidates": [
         "TaskDetailView"
       ],
-      "kind": "direct",
+      "kind": "composition",
       "examples": [
         {
-          "story": "web-business-task-board--desktop-side-panel-tab-light",
-          "region": "Native Alook TaskDetailView with status badge, ChannelPill jump, Message stream, progress rows, and Composer"
-        },
-        {
           "story": "web-business-task-board--desktop-side-panel-tab-dark",
-          "region": "Dark mode TaskDetailView inside DesktopChatPane"
+          "region": "Native Alook TaskDetailView with status badge, ChannelPill jump, Message stream, progress rows, and Composer"
         }
       ],
-      "reason": "Authored task-board stories mount TaskDetailView directly in desktop side-panel tabs and mobile CommunitySheet across light and dark modes."
+      "reason": "Mounted inside TaskDetailSheet across desktop side-panel tabs and mobile CommunitySheet."
     },
     {
       "source": "src/web/src/components/community/tasks/task-status-indicator.tsx",
@@ -8057,11 +8067,11 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-task-board--desktop-side-panel-tab-light",
-          "region": "TaskStatusBadge, TaskStatusGlyph, and BotAvatarStack in TaskDetailView and MessageTaskPill"
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+          "region": "TaskStatusBadge, TaskStatusGlyph, and BotAvatarStack in TaskDetailView, MessageTaskPill, and Timeline rail"
         }
       ],
-      "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, and TaskDetailView."
+      "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, Timeline rail, and TaskDetailView."
     },
     {
       "source": "src/web/src/components/community/work/add-work-project-dialog.tsx",
@@ -14555,15 +14565,9 @@
       "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
     },
     {
-      "id": "web-business-task-board--desktop-live-card-clean-light",
+      "id": "web-business-task-board--desktop-combo-and-side-panel-light",
       "title": "Web/Business/Task board",
-      "name": "Desktop Live Card Clean Light",
-      "source": "src/storybook/stories/business/task-board.stories.tsx"
-    },
-    {
-      "id": "web-business-task-board--desktop-side-panel-tab-light",
-      "title": "Web/Business/Task board",
-      "name": "Desktop Side Panel Tab Light",
+      "name": "Desktop Combo And Side Panel Light",
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
@@ -14573,27 +14577,15 @@
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
-      "id": "web-business-task-board--desktop-combo-tasks-to-pane-light",
+      "id": "web-business-task-board--desktop-idle-tasks-light",
       "title": "Web/Business/Task board",
-      "name": "Desktop Combo Tasks To Pane Light",
-      "source": "src/storybook/stories/business/task-board.stories.tsx"
-    },
-    {
-      "id": "web-business-task-board--mobile-task-sheet-light",
-      "title": "Web/Business/Task board",
-      "name": "Mobile Task Sheet Light",
+      "name": "Desktop Idle Tasks Light",
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
       "id": "web-business-task-board--mobile-task-sheet-dark",
       "title": "Web/Business/Task board",
       "name": "Mobile Task Sheet Dark",
-      "source": "src/storybook/stories/business/task-board.stories.tsx"
-    },
-    {
-      "id": "web-business-task-board--mobile-combo-to-sheet-light",
-      "title": "Web/Business/Task board",
-      "name": "Mobile Combo To Sheet Light",
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {

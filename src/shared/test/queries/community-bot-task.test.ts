@@ -5,9 +5,8 @@ import {
   appendBotTaskEvent,
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
   getOwnerBotTaskDetailData,
+  hasOwnerBotTasks,
   listOwnerBotTaskData,
-  pruneBotTaskEvents,
-  resetBotTaskPruneCadenceForTests,
 } from "../../src/db/queries/community/bot-task"
 import { getMessageMark, listOtherBotMarks, markMessage, unmarkMessage } from "../../src/db/queries/community/mark"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
@@ -17,7 +16,6 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
   const handles: Array<ReturnType<typeof createMigratedDb>> = []
 
   afterEach(() => {
-    resetBotTaskPruneCadenceForTests()
     for (const h of handles.splice(0)) h.sqlite.close()
   })
 
@@ -60,15 +58,20 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
   }
 
   it("handles empty scopes, blocked mark transitions, other-bot blocked visibility, multi-bot partial completion, and thread inheritance", async () => {
-    const { db } = seedFixture()
+    const { sqlite, db } = seedFixture()
 
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli", "b_sam"], "2026-12-15T00:00:00.000Z")).toBe(false)
     expect(await listOwnerBotTaskData(db, { ownerUserId: "u_owner", botIds: [], visibleAnchorChannelIds: ["ch_pub"], doneSinceIso: "2026-12-15T00:00:00.000Z" }))
       .toEqual({ activeMarks: [], recentDoneEvents: [], activeDoneParticipants: [] })
     expect(await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: [], messageId: "m_pub", channelId: "ch_pub" }))
-      .toEqual({ activeMarks: [], events: [], directReplies: [], threadReplies: [] })
+      .toEqual({ activeMarks: [], events: [], directReplies: [], threadReplies: [], threadArchived: false })
 
-    // Running -> blocked -> idempotent re-set -> resumed
+    // Mark -> unmark -> re-mark (re-open) + side-thread mark inheritance (th_pub inherits anchor ch_pub)
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "First pass" })
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli"], "2026-12-15T00:00:00.000Z")).toBe(true)
+    await unmarkMessage(db, { userId: "b_alli", messageId: "m_pub" })
     await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Investigating" })
+    await markMessage(db, { userId: "b_alli", channelId: "th_pub", messageId: "m_thread_msg", note: "Thread task" })
     expect((await getMessageMark(db, "b_alli", "m_pub"))?.blocked).toBe(false)
     await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Blocked on decision", blocked: true, following: false })
     expect((await getMessageMark(db, "b_alli", "m_pub"))).toMatchObject({ blocked: true, following: false, note: "Blocked on decision" })
@@ -93,11 +96,24 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const overview = await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner", botIds: ["b_alli", "b_sam"], visibleAnchorChannelIds: ["ch_pub"], doneSinceIso: "2026-12-15T00:00:00.000Z",
     })
-    expect(overview.activeMarks.map((r) => [r.botId, r.messageId, r.blocked])).toEqual([["b_alli", "m_pub", 1]])
+    expect(overview.activeMarks.map((r) => [r.botId, r.messageId, r.blocked]).sort()).toEqual([["b_alli", "m_pub", 1], ["b_alli", "m_thread_msg", 0]])
     expect(overview.activeDoneParticipants.map((r) => [r.botId, r.messageId])).toEqual([["b_sam", "m_pub"]])
     expect(overview.recentDoneEvents.map((r) => r.messageId)).toEqual(["m_done", "m_pub"])
     expect(overview.activeMarks.some((r) => r.messageId === "m_priv")).toBe(false)
     expect(overview.recentDoneEvents.some((r) => r.messageId === "m_priv")).toBe(false)
+
+    // P1-1 EQP: activeDoneParticipants drives from json_each -> idx_bot_task_event_message_created (0 full scan / 0 TEMP B-TREE)
+    const eqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT community_bot_task_event.bot_id, community_bot_task_event.message_id, community_bot_task_event.note, community_bot_task_event.created_at
+      FROM json_each('["m_pub"]') AS active_msg
+      CROSS JOIN community_bot_task_event
+      WHERE community_bot_task_event.message_id = CAST(active_msg.value AS TEXT)
+        AND community_bot_task_event.kind = 'done'
+    `).all() as Array<{ detail: string }>
+    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
+    expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
     // Detail with thread replies (m_pub) and without thread (m_done)
     const detail = await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
@@ -110,16 +126,36 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(doneDetail.threadReplies).toEqual([])
   })
 
-  it("caps per-(bot, message) events at 50 rows and cleans up on softDeleteMessage and softDeleteBot", async () => {
+  it("returns the 100 most recent events chronologically (P1-3), automatically caps at 50/bot, and cleans up on soft-deletes", async () => {
     const { sqlite, db } = seedFixture()
-    for (let i = 0; i < BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE + 5; i++) {
+    sqlite.prepare("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("b_alex", "alex@bot.dev", "Alex", "6013", 1, "u_owner")
+
+    // Seed 110 total events across 3 bots on m_pub so newest 100 (10..109) must be returned in ascending order
+    const bots = ["b_alli", "b_sam", "b_alex"] as const
+    for (let i = 0; i < 110; i++) {
       await appendBotTaskEvent(db, {
-        ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub", kind: "progress",
-        note: `Step ${i}`, createdAt: `2026-12-20T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+        ownerUserId: "u_owner", botId: bots[i % 3]!, channelId: "ch_pub", messageId: "m_pub", kind: "progress",
+        note: `Step ${i}`,
+        createdAt: `2026-12-20T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
       })
     }
-    await pruneBotTaskEvents(db, "b_alli", "m_pub")
-    expect((sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE bot_id = 'b_alli' AND message_id = 'm_pub'").get() as { c: number }).c).toBe(BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE)
+    const recentDetail = await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: [...bots], messageId: "m_pub", channelId: "ch_pub" })
+    expect(recentDetail.events).toHaveLength(100)
+    expect(recentDetail.events[0]!.note).toBe("Step 10")
+    expect(recentDetail.events[99]!.note).toBe("Step 109")
+
+    // Exceed 50 events for a single bot (b_alli) -> terminal 'done' AUTOMATICALLY prunes to newest 50 (zero manual pruneBotTaskEvents call)
+    for (let i = 0; i < BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE + 10; i++) {
+      await appendBotTaskEvent(db, {
+        ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub",
+        kind: i === BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE + 9 ? "done" : "progress",
+        note: `Extra ${i}`, createdAt: `2026-12-20T01:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+      })
+    }
+    const kept = sqlite.prepare("SELECT note FROM community_bot_task_event WHERE bot_id = 'b_alli' AND message_id = 'm_pub' ORDER BY created_at ASC").all() as Array<{ note: string }>
+    expect(kept).toHaveLength(BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE)
+    expect(kept[kept.length - 1]!.note).toBe(`Extra ${BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE + 9}`)
 
     // softDeleteMessage clears events for m_pub
     await softDeleteMessage(db, { messageId: "m_pub", channelId: "ch_pub" })
@@ -131,5 +167,10 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(await softDeleteBot(db, "b_sam", "u_owner")).toBe(true)
     expect((sqlite.prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE user_id = 'b_sam'").get() as { c: number }).c).toBe(0)
     expect((sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE bot_id = 'b_sam'").get() as { c: number }).c).toBe(0)
+
+    // Hard-delete FK cascade on community_message cleans community_bot_task_event
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_done", kind: "done", note: "Cascade test" })
+    sqlite.prepare("DELETE FROM community_message WHERE id = 'm_done'").run()
+    expect((sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE message_id = 'm_done'").get() as { c: number }).c).toBe(0)
   })
 })

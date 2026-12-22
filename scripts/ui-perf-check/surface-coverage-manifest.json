@@ -78,8 +78,8 @@
       "member_profile_card"
     ],
     "overlay:src/web/src/components/community/tasks/task-detail-sheet.tsx": [
-      "offline_machine_alert",
-      "docs_sheet"
+      "channel_message_list",
+      "mobile_viewport"
     ],
     "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
       "work_threads"

@@ -12,31 +12,39 @@ import { useBotTaskDetail, useBotTasks, useChannelBotTasksMap } from "@/hooks/co
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
+import type { BotTask, BotTaskEvent } from "@/lib/community/models/bot-task"
 import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { handleBotRuntimeUpdate, handleBotTaskUpdate } from "@/lib/community/ws/presence-machine-events"
-import { handleMessageDelete } from "@/lib/community/ws/message-events"
+import { handleMessageCreate, handleMessageDelete } from "@/lib/community/ws/message-events"
 import { communityKeys } from "@/lib/query-keys"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { BotTasksOverview } from "./bot-tasks-overview"
 import { LazyTaskDetailSheet } from "./lazy-task-detail-sheet"
-import { MessageTaskPillStack } from "./message-task-pill"
+import { MessageTaskPill } from "./message-task-pill"
 import { TaskDetailSheet } from "./task-detail-sheet"
 import { TaskDetailView } from "./task-detail-view"
-import type { BotTask, BotTaskEvent } from "./task-types"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
+const toastApiErrorMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client")
-  return { ...actual, apiFetch: (...args: unknown[]) => apiFetchMock(...args) }
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => apiFetchMock(...args),
+    toastApiError: (...args: unknown[]) => toastApiErrorMock(...args),
+  }
 })
 vi.mock("@/components/community/messages/composer/composer", () => ({
-  Composer: ({ placeholder, onAcceptSend }: { placeholder?: string; onAcceptSend: (text: string) => boolean }) => (
+  Composer: ({ placeholder, hideAttach, onDeferredSubmit }: { placeholder?: string; hideAttach?: boolean; onDeferredSubmit?: (text: string) => void | Promise<void> }) => (
     <form
       data-testid="mock-composer"
+      data-hide-attach={hideAttach ? "true" : "false"}
       onSubmit={(e) => {
         e.preventDefault()
         const input = e.currentTarget.querySelector("input") as HTMLInputElement
-        if (onAcceptSend(input.value)) input.value = ""
+        void Promise.resolve(onDeferredSubmit?.(input.value))
+          .then(() => { input.value = "" })
+          .catch(() => { /* preserve draft on send failure */ })
       }}
     >
       <input aria-label={placeholder ?? "Reply"} placeholder={placeholder} />
@@ -95,9 +103,9 @@ function makeWrapper(client: QueryClient, registry: ReturnType<typeof createComm
 }
 
 describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", () => {
-  beforeEach(() => { apiFetchMock.mockReset() })
+  beforeEach(() => { apiFetchMock.mockReset(); toastApiErrorMock.mockReset() })
 
-  it("renders 3-state groups, >5 Show more, Bot filter, By bot + Done toggle, empty state, and clean labels", () => {
+  it("renders 3-state groups, >5 Show more, Escape/outside-click filter menu, stale-filter release, unique By bot testids, and empty state", () => {
     const onSelect = vi.fn()
     const onClose = vi.fn()
     const view = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} showClose onClose={onClose} />)
@@ -111,6 +119,15 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     fireEvent.click(view.getByTestId("overview-show-more-running"))
     expect(view.getByTestId("overview-task-row-r0")).toBeTruthy()
 
+    // Filter menu dismisses on Escape and outside pointerdown (P1-8)
+    fireEvent.click(view.getByTestId("tasks-filter-trigger"))
+    expect(view.getByTestId("tasks-filter-menu")).toBeTruthy()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(view.queryByTestId("tasks-filter-menu")).toBeNull()
+    fireEvent.click(view.getByTestId("tasks-filter-trigger"))
+    fireEvent.pointerDown(document.body)
+    expect(view.queryByTestId("tasks-filter-menu")).toBeNull()
+
     // Filter -> specific bot, then clear to All bots, then Blocked only
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-bot-filter-b1"))
@@ -122,14 +139,20 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(view.getByTestId("overview-task-row-m1")).toBeTruthy()
     expect(view.queryByTestId("overview-task-row-r5")).toBeNull()
 
-    // Switch to By bot & toggle bot Done section
+    // P1-8: when all blocked tasks resolve via WS while Blocked-only is active, auto-releases filter (zero dead-end empty trap!)
+    const resolvedTasks = MULTI_BOT_TASKS.map((t) => (t.status === "blocked" ? { ...t, status: "running" as const } : t))
+    view.rerender(<BotTasksOverview tasks={resolvedTasks} onSelectTask={onSelect} showClose onClose={onClose} />)
+    expect(view.getByTestId("overview-task-row-r5")).toBeTruthy()
+
+    // Restore blocked tasks, switch to By bot -> unique testids per (task, bot)
+    view.rerender(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} showClose onClose={onClose} />)
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-filter-blocked"))
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-groupby-bot"))
     expect(view.getByTestId("bot-tasks-overview").getAttribute("data-group-by")).toBe("bot")
     fireEvent.click(view.getByTestId("overview-bot-done-toggle-b1"))
-    fireEvent.click(view.getAllByTestId("overview-task-row-m1")[0]!)
+    fireEvent.click(view.getByTestId("overview-task-row-m1-b1"))
     expect(onSelect).toHaveBeenCalled()
 
     // Empty state
@@ -137,20 +160,19 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(empty.getByText(/When a bot takes something on/i)).toBeTruthy()
   })
 
-  it("renders Option B stacked-avatar MessageTaskPillStack and TaskDetailView across DM/Group/Channel + Composer + all 5 event kinds", () => {
+  it("renders Option B stacked-avatar MessageTaskPill and TaskDetailView across DM/Group/Work/Channel + hideAttach Composer + all 5 event kinds", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const registry = createCommunityDbRegistry(client, "owner_1")
     registerCommunityDbRegistry(registry)
     const wrapper = makeWrapper(client, registry)
 
     const onOpen = vi.fn()
-    const stack = render(<MessageTaskPillStack tasks={[MULTI_BOT_TASKS[0]!, MULTI_BOT_TASKS[1]!]} activeTaskId="m1" onOpenTask={onOpen} />)
-    expect(stack.getByTestId("message-task-pill-m1").textContent).toContain("Alli +3")
-    expect(stack.getByTestId("message-task-pill-m1").textContent).toContain("+1")
-    expect(stack.getByTestId("message-task-pill-r0").textContent).toContain("Alex")
-    fireEvent.click(stack.getByTestId("message-task-pill-m1"))
+    const pill = render(<MessageTaskPill task={MULTI_BOT_TASKS[0]!} onOpen={onOpen} />)
+    expect(pill.getByTestId("message-task-pill-m1").textContent).toContain("Alli +3")
+    expect(pill.getByTestId("message-task-pill-m1").textContent).toContain("+1")
+    fireEvent.click(pill.getByTestId("message-task-pill-m1"))
     expect(onOpen).toHaveBeenCalledWith(MULTI_BOT_TASKS[0])
-    expect(render(<MessageTaskPillStack tasks={[]} />).container.firstChild).toBeNull()
+    pill.unmount()
 
     const events: BotTaskEvent[] = [
       { id: "e0", botId: "b1", botName: "Alli", kind: "marked", note: "Started", createdAt: "2026-12-22T01:00:00.000Z" },
@@ -173,6 +195,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
       />,
       { wrapper },
     )
+    expect(detail.getByTestId("mock-composer").getAttribute("data-hide-attach")).toBe("true")
     expect(detail.getByTestId("task-event-e4").textContent).toContain("finished")
     expect(detail.getByTestId("task-event-e4").textContent).not.toContain("marked done")
     fireEvent.click(detail.getByTestId("task-detail-jump"))
@@ -188,28 +211,44 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(onSend).toHaveBeenCalledWith(MULTI_BOT_TASKS[0], "Go with 85%")
     detail.unmount()
 
-    // Group DM & 1:1 DM pill labels + canReply=false hides composer
+    // Group DM, 1:1 DM, Work thread, and unnamed channel pill labels + canReply=false hides composer
     const groupView = render(<TaskDetailView task={MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!} canReply={false} onSendReply={onSend} />, { wrapper })
     expect(groupView.getByTestId("task-detail-jump").textContent).toContain("Group chat")
     expect(groupView.queryByTestId("mock-composer")).toBeNull()
     groupView.unmount()
-    const dmTask: BotTask = { ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "dm1", channelType: "dm" }
-    const dmView = render(<TaskDetailView task={dmTask} canReply={false} />, { wrapper })
+
+    const dmView = render(<TaskDetailView task={{ ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "dm1", channelType: "dm" }} canReply={false} />, { wrapper })
     expect(dmView.getByTestId("task-detail-jump").textContent).toContain("@Alli")
+    dmView.unmount()
+
+    const workView = render(<TaskDetailView task={{ ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "wk1", channelType: "work" }} canReply={false} />, { wrapper })
+    expect(workView.getByTestId("task-detail-jump").textContent).toContain("Work thread")
+    workView.unmount()
+
+    const fallbackView = render(<TaskDetailView task={{ ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "chx", channelType: "text" }} canReply={false} />, { wrapper })
+    expect(fallbackView.getByTestId("task-detail-jump").textContent).toContain("channel")
   })
 
-  it("supports Combo 2-card deck swap (click & keyboard) and calm idle static trigger when running === 0", async () => {
+  it("supports Combo 2-card deck swap (click, keyboard, touch), back-card inert/aria-hidden (P1-9), done-only non-stacking (P2-9), and idle trigger", async () => {
     const onSelect = vi.fn()
     const stacked = render(
       <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} />,
     )
     await waitFor(() => expect(stacked.getByTestId("combo-card-deck")).toBeTruthy())
     expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
+    // Back card inner wrapper is aria-hidden + inert (P1-9)
+    const tasksBackContent = stacked.getByTestId("combo-card-tasks").firstElementChild as HTMLElement
+    expect(tasksBackContent.getAttribute("aria-hidden")).toBe("true")
+    expect(tasksBackContent.hasAttribute("inert")).toBe(true)
+
     fireEvent.click(stacked.getByTestId("combo-deck-peek-tasks"))
     expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("tasks")
+    expect(tasksBackContent.getAttribute("aria-hidden")).toBeNull()
+    expect(tasksBackContent.hasAttribute("inert")).toBe(false)
+
     fireEvent.keyDown(stacked.getByTestId("combo-card-deck"), { key: "ArrowRight" })
     expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
-    // Touch swipe on viewport: horizontal swipe flips deck, small drag settles, vertical scroll ignores
+
     const deck = stacked.getByTestId("combo-card-deck")
     const viewport = deck.querySelector("[data-slot='combo-card-deck-viewport']") as HTMLElement
     fireEvent.pointerDown(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 200, clientY: 100 })
@@ -226,6 +265,13 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(deck.getAttribute("data-front-card")).toBe("tasks")
     stacked.unmount()
 
+    // P2-9: when only old done tasks exist alongside running sessions, do NOT stack a 2-card deck
+    const doneOnly = render(
+      <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />,
+    )
+    await waitFor(() => expect(doneOnly.queryByTestId("combo-card-deck")).toBeNull())
+    doneOnly.unmount()
+
     // Idle trigger (running === 0 && openTasks > 0): single Tasks card, zero phantom deck
     const idle = render(
       <ActiveSessionsRailCounterView snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialOpen tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} />,
@@ -234,28 +280,17 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(idle.queryByTestId("combo-card-deck")).toBeNull()
   })
 
-  it("gates useBotTasks on owned active bots + botRuntimeHydrated, serves O(1) channel map, and invalidates on WS updates", async () => {
+  it("gates useBotTasks on owned active bots + botRuntimeHydrated + WS hasBotTasks (P0-3), preserves stable channel map ref (P2-6), and invalidates exact keys on WS events", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const registry = createCommunityDbRegistry(client, "owner_1")
     registerCommunityDbRegistry(registry)
     const wrapper = makeWrapper(client, registry)
 
-    // 0 active bots -> 0 fetches even after botRuntimeHydrated
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
-    const noBots = renderHook(() => useBotTasks({ enabled: true }), { wrapper })
-    expect(apiFetchMock).not.toHaveBeenCalled()
-    expect(noBots.result.current.tasks).toEqual([])
-    noBots.unmount()
-
-    // Active bot -> fetches once & populates useChannelBotTasksMap strictly by channelId
-    const client2 = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    const registry2 = createCommunityDbRegistry(client2, "owner_1")
-    registerCommunityDbRegistry(registry2)
-    registry2.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
-    client2.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+    // Active bot with 0 tasks -> 0 HTTP fetches until WS sends BOT_TASK_UPDATE(state: "sync") (P0-3)
+    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
       bots: [{ id: "b1", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
     })
+    registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks") return { tasks: MULTI_BOT_TASKS }
       if (url === "/api/community/bots/tasks/m1") return { task: MULTI_BOT_TASKS[0], sourceMessage: null, replies: [], events: [], canReply: true }
@@ -263,33 +298,79 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
         bots: [{ id: "b1", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
       }
     })
-    const wrapper2 = makeWrapper(client2, registry2)
-    const withBots = renderHook(() => ({ list: useBotTasks({ enabled: true }), ch1: useChannelBotTasksMap("ch1"), ch2: useChannelBotTasksMap("ch2"), none: useChannelBotTasksMap(null) }), { wrapper: wrapper2 })
-    await waitFor(() => expect(withBots.result.current.list.tasks).toHaveLength(MULTI_BOT_TASKS.length))
-    expect(withBots.result.current.ch1?.has("m1")).toBe(true)
-    expect(withBots.result.current.ch1?.has("m3")).toBe(false)
-    expect(withBots.result.current.ch2?.has("m3")).toBe(true)
-    expect(withBots.result.current.none).toBeUndefined()
+    const hook = renderHook(() => ({ list: useBotTasks({ enabled: true }), ch1: useChannelBotTasksMap("ch1"), ch2: useChannelBotTasksMap("ch2"), none: useChannelBotTasksMap(null) }), { wrapper })
+    expect(apiFetchMock).not.toHaveBeenCalled()
+    expect(hook.result.current.list.tasks).toEqual([])
+
+    // WS sync wakes useBotTasks once and populates channel maps
+    act(() => {
+      handleBotTaskUpdate({ type: "community:bot_task.update", botId: "*", channelId: "*", messageId: "*", state: "sync", updatedAt: "2026-12-22T01:00:00.000Z" }, { queryClient: client } as never)
+    })
+    await waitFor(() => expect(hook.result.current.list.tasks).toHaveLength(MULTI_BOT_TASKS.length))
+    const ch1MapBefore = hook.result.current.ch1
+    expect(ch1MapBefore?.get("m1")?.id).toBe("m1")
+    expect(ch1MapBefore?.has("m3")).toBe(false)
+    expect(hook.result.current.ch2?.get("m3")?.id).toBe("m3")
+    expect(hook.result.current.none).toBeUndefined()
+
+    // P2-6: updating an unrelated channel (ch2) preserves exact ch1 Map reference
+    act(() => {
+      client.setQueryData(communityKeys.botTasks(), {
+        tasks: MULTI_BOT_TASKS.map((t) => (t.channelId === "ch2" ? { ...t, updatedAt: "2026-12-22T02:00:00.000Z" } : t)),
+      })
+    })
+    expect(hook.result.current.ch1).toBe(ch1MapBefore)
 
     // useBotTaskDetail fetches /api/community/bots/tasks/:messageId
-    const detailHook = renderHook(() => useBotTaskDetail("m1"), { wrapper: wrapper2 })
+    const detailHook = renderHook(() => useBotTaskDetail("m1"), { wrapper })
     await waitFor(() => expect(detailHook.result.current.data?.task.id).toBe("m1"))
 
-    // WS invalidations on BOT_TASK_UPDATE and BOT_RUNTIME_UPDATE(removedBotIds)
-    const invSpy = vi.spyOn(client2, "invalidateQueries")
-    handleBotTaskUpdate({ type: "community:bot_task.update", botId: "b1", channelId: "ch1", messageId: "m1", state: "blocked", updatedAt: "2026-12-22T01:10:00.000Z" }, { queryClient: client2 } as never)
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks() }))
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1") }))
+    // P2-5 & P0-4: WS invalidations pass exact: true, and handleMessageCreate invalidates open botTaskDetail(replyTo.id)
+    const invSpy = vi.spyOn(client, "invalidateQueries")
+    handleBotTaskUpdate({ type: "community:bot_task.update", botId: "b1", channelId: "ch1", messageId: "m1", state: "blocked", updatedAt: "2026-12-22T01:10:00.000Z" }, { queryClient: client } as never)
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1"), exact: true }))
     invSpy.mockClear()
-    handleBotRuntimeUpdate({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["b1"] }, { queryClient: client2 } as never)
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks() }))
+    handleBotRuntimeUpdate({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["b1"] }, { queryClient: client } as never)
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
     invSpy.mockClear()
-    handleMessageDelete({ type: "community:message.delete", channelId: "ch1", messageId: "m1", seq: 41, deletedAt: "2026-12-22T01:12:00.000Z", lastMessageAt: null }, { queryClient: client2 } as never)
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks() }))
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1") }))
+    handleMessageDelete({ type: "community:message.delete", channelId: "ch1", messageId: "m1", seq: 41, deletedAt: "2026-12-22T01:12:00.000Z", lastMessageAt: null }, { queryClient: client } as never)
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1"), exact: true }))
+    invSpy.mockClear()
+    handleMessageCreate(
+      {
+        type: "community:message.create",
+        channelId: "ch1",
+        serverId: "srv1",
+        profiles: [{ id: "b1", name: "Alli", discriminator: "6011", avatar: null, avatarVersion: 0, kind: "bot" }],
+        message: {
+          id: "reply_live",
+          channelId: "ch1",
+          authorId: "b1",
+          content: "Live update",
+          type: "chat",
+          seq: 45,
+          replyToId: "m1",
+          clientNonce: "nonce_1",
+          attachments: [],
+          createdAt: "2026-12-22T01:13:00.000Z",
+        },
+      } as never,
+      {
+        queryClient: client,
+        wsStore: registry.runtime.ws,
+        sub: { channelId: "ch1", secondaryChannelId: null, dmConversationId: null },
+        viewerUserIdRef: { current: "owner_1" },
+        matchesFocus: () => false,
+        projection: {} as never,
+        contract: 26,
+      } as never,
+    )
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1"), exact: true }))
   })
 
-  it("renders TaskDetailSheet (jump ?seq= + reply POST + error/skeleton) and LazyTaskDetailSheet (wide pane & narrow sheet)", async () => {
+  it("renders TaskDetailSheet (jump ?seq=/work, reply + draft preservation, isError over stale cache P1-7) and LazyTaskDetailSheet (scoped pane P1-6)", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const registry = createCommunityDbRegistry(client, "owner_1")
     registerCommunityDbRegistry(registry)
@@ -305,25 +386,29 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     })
 
     const onOpenChange = vi.fn()
-    const sheet = render(
-      <TaskDetailSheet messageId="m1" open onOpenChange={onOpenChange} />,
-      { wrapper: makeWrapper(client, registry) },
-    )
+    const sheet = render(<TaskDetailSheet messageId="m1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
     await waitFor(() => expect(sheet.getByTestId("task-detail-m1")).toBeTruthy())
     fireEvent.click(sheet.getByTestId("task-detail-jump"))
     expect(navigate).toHaveBeenCalledWith("srv1", "ch1", { seq: 41 })
 
-    // Same-channel jump uses jumpToSeq; Composer send posts reply to /channels/:id/messages
     act(() => { registry.runtime.ui.actions.setCurrentChannelId("ch1") })
     fireEvent.click(sheet.getByTestId("task-detail-jump"))
     expect(jumpToSeq).toHaveBeenCalledWith(41)
-    const input = sheet.getByPlaceholderText(/Reply to Alli/i)
+    const input = sheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
     fireEvent.change(input, { target: { value: "Ship it" } })
     fireEvent.submit(sheet.getByTestId("mock-composer"))
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith("/api/community/channels/ch1/messages", expect.objectContaining({ method: "POST" })))
+    await waitFor(() => expect(input.value).toBe(""))
+
+    // P0-4 / P1-4: send failure surfaces toastApiError AND preserves draft text intact
+    apiFetchMock.mockRejectedValueOnce(new Error("network down"))
+    fireEvent.change(input, { target: { value: "Keep this draft" } })
+    fireEvent.submit(sheet.getByTestId("mock-composer"))
+    await waitFor(() => expect(toastApiErrorMock).toHaveBeenCalledWith(expect.any(Error), "Failed to send reply"))
+    expect(input.value).toBe("Keep this draft")
     sheet.unmount()
 
-    // DM jump uses canonical ?seq=
+    // DM & Work thread jumps use canonical routes (?seq=)
     apiFetchMock.mockResolvedValueOnce({ task: MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1], sourceMessage: null, replies: [], events: [], canReply: false })
     const dmSheet = render(<TaskDetailSheet messageId="m3" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
     await waitFor(() => expect(dmSheet.getByTestId("task-detail-m3")).toBeTruthy())
@@ -331,10 +416,23 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(navigatePath).toHaveBeenCalledWith("/c/me/ch2?seq=39")
     dmSheet.unmount()
 
-    // Error state when uncached task fetch fails
+    const workTask: BotTask = { ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "w1", messageId: "w1", channelId: "wt_1", channelType: "work", messageSeq: 7 }
+    apiFetchMock.mockResolvedValueOnce({ task: workTask, sourceMessage: null, replies: [], events: [], canReply: false })
+    const workSheet = render(<TaskDetailSheet messageId="w1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
+    await waitFor(() => expect(workSheet.getByTestId("task-detail-w1")).toBeTruthy())
+    fireEvent.click(workSheet.getByTestId("task-detail-jump"))
+    expect(navigatePath).toHaveBeenCalledWith("/c/me/threads/wt_1?seq=7")
+    workSheet.unmount()
+
+    // P1-7: detail.isError wins over cached task so deleted/revoked task never stays stuck with a live Composer
     apiFetchMock.mockRejectedValueOnce(new Error("404"))
-    const errSheet = render(<TaskDetailSheet messageId="missing" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
+    const revokedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    revokedClient.setQueryData(communityKeys.botTasks(), { tasks: MULTI_BOT_TASKS })
+    const revokedReg = createCommunityDbRegistry(revokedClient, "owner_1")
+    registerCommunityDbRegistry(revokedReg)
+    const errSheet = render(<TaskDetailSheet messageId="m1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(revokedClient, revokedReg) })
     await waitFor(() => expect(errSheet.getByText(/Task unavailable/i)).toBeTruthy())
+    expect(errSheet.queryByTestId("mock-composer")).toBeNull()
     errSheet.unmount()
 
     // Loading skeleton when uncached & pending
@@ -343,7 +441,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(loadingSheet.getByLabelText("Loading task")).toBeTruthy()
     loadingSheet.unmount()
 
-    // LazyTaskDetailSheet inside narrow fallback (no DesktopChatPane) AND wide DesktopChatPane
+    // LazyTaskDetailSheet inside narrow fallback AND wide DesktopChatPane with access-revocation scope (P1-6)
     apiFetchMock.mockResolvedValue({ task: MULTI_BOT_TASKS[0], sourceMessage: null, replies: [], events: [], canReply: false })
     const narrow = render(<LazyTaskDetailSheet />, { wrapper: makeWrapper(client, registry) })
     act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("m1") })
@@ -371,16 +469,21 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     await waitFor(() => expect(wide.getByTestId("task-detail-m1")).toBeTruthy())
     expect(paneHost.active?.icon).toBe("tasks")
     expect(paneHost.active?.key).toBe("task:m1")
+    expect(paneHost.active?.scope).toEqual({ serverId: "srv1", channelId: "ch1" })
     await act(async () => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
   })
 
-  it("keeps Combo deck animations strictly GPU-composited (transform + opacity only)", () => {
-    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "tasks.module.css"), "utf8")
-    const keyframes = css.match(/@keyframes[\s\S]*?\n\}/g) ?? []
+  it("keeps Combo deck animations strictly GPU-composited and isolated from public pill CSS (P1-10)", () => {
+    const dir = dirname(fileURLToPath(import.meta.url))
+    const deckCss = readFileSync(resolve(dir, "combo-deck.module.css"), "utf8")
+    const keyframes = deckCss.match(/@keyframes[\s\S]*?\}/g) ?? []
     expect(keyframes.length).toBeGreaterThanOrEqual(4)
     for (const block of keyframes) {
       expect(block).not.toMatch(/\b(width|height|top|left|right|bottom|inset|box-shadow|filter)\s*:/i)
       expect(block).not.toMatch(/var\(--/)
     }
+    const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
+    expect(pillCss).not.toContain("comboDeck")
+    expect(pillCss).not.toContain("@keyframes")
   })
 })

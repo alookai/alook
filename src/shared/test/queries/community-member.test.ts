@@ -97,6 +97,8 @@ describe("removeMemberAndOwnerBots", () => {
     targetStatement.returning = vi.fn(() => targetStatement);
     const botsStatement: any = {};
     botsStatement.where = vi.fn(() => botsStatement);
+    const taskEventsStatement: any = {};
+    taskEventsStatement.where = vi.fn(() => taskEventsStatement);
     const db: any = {
       select: vi.fn(() => createSelectMock([])),
       update: vi
@@ -110,6 +112,7 @@ describe("removeMemberAndOwnerBots", () => {
         .mockReturnValueOnce(botFollowsStatement)
         .mockReturnValueOnce(channelMembershipStatement)
         .mockReturnValueOnce(messageMarkStatement)
+        .mockReturnValueOnce(taskEventsStatement)
         .mockReturnValueOnce(channelPinStatement)
         .mockReturnValueOnce(botsStatement)
         .mockReturnValueOnce(targetStatement),
@@ -123,6 +126,7 @@ describe("removeMemberAndOwnerBots", () => {
         { rowsAffected: 5 },
         [{ id: "mem_1" }],
         { rowsAffected: 2 },
+        { rowsAffected: 0 },
         { rowsAffected: 0 },
       ]),
     };
@@ -146,6 +150,7 @@ describe("removeMemberAndOwnerBots", () => {
       targetStatement,
       botsStatement,
       channelPinStatement,
+      taskEventsStatement,
     ]);
   });
 
