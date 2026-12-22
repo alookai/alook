@@ -61,6 +61,73 @@ import {
 const ELIGIBLE_UNREAD_CHANNEL_CHUNK_SIZE = 80;
 export const DEFAULT_UNREAD_FORUM_OPENERS_LIMIT = 100;
 
+function createUnreadLevelBuckets(includePassive: boolean) {
+  const allIds: string[] = [];
+  const mentionsIds: string[] = [];
+  const passiveIds: string[] = [];
+  const push = (id: string, level: NotificationLevelValue) => {
+    if (level === "all") allIds.push(id);
+    else if (level === "mentions") {
+      mentionsIds.push(id);
+      if (includePassive) passiveIds.push(id);
+    } else if (includePassive && level === "nothing") {
+      passiveIds.push(id);
+    }
+  };
+  return {
+    allIds,
+    mentionsIds,
+    passiveIds,
+    push,
+    isEmpty: () => allIds.length === 0 && mentionsIds.length === 0 && passiveIds.length === 0,
+  };
+}
+
+function serverAllUnreadMessageConditions() {
+  return [
+    isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    isNull(archivedForumOpenerTag.messageId),
+    or(
+      and(
+        isNotNull(communityReadState.id),
+        eq(communityMessage.channelId, communityChannel.id),
+        gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+      ),
+      and(
+        isNull(communityReadState.id),
+        eq(communityMessage.channelId, communityChannel.id),
+        gt(communityMessage.createdAt, communityServerMember.joinedAt),
+      ),
+    ),
+  ];
+}
+
+function sortOpenerRowsDesc(
+  rows: Array<{ createdAt: string; openerSeq: number; openerMessageId: string }>,
+) {
+  rows.sort(
+    (a, b) =>
+      b.createdAt.localeCompare(a.createdAt) ||
+      b.openerSeq - a.openerSeq ||
+      b.openerMessageId.localeCompare(a.openerMessageId),
+  );
+}
+
+function resolveOpenerTitle(openerContent: string, childName: string | null): string {
+  return openerContent.trim().length > 0 ? openerContent : childName?.trim() || "Thread";
+}
+
+function dedupeByKey<T>(rows: readonly T[], getKey: (row: T) => string): T[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const key = getKey(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export interface UnreadChannelRow {
   channelId: string;
   channelName: string;
@@ -143,18 +210,7 @@ export async function listEligibleUnreadChannels(
   }
 ): Promise<EligibleUnreadChannelRow[]> {
   const includePassive = opts?.includePassive === true;
-  const allLevelIds: string[] = [];
-  const mentionsLevelIds: string[] = [];
-  const passiveLevelIds: string[] = [];
-  const pushLevel = (id: string, level: NotificationLevelValue) => {
-    if (level === "all") allLevelIds.push(id);
-    else if (level === "mentions") {
-      mentionsLevelIds.push(id);
-      if (includePassive) passiveLevelIds.push(id);
-    } else if (includePassive && level === "nothing") {
-      passiveLevelIds.push(id);
-    }
-  };
+  const buckets = createUnreadLevelBuckets(includePassive);
 
   if (opts?.visibleTopLevelChannels) {
     const topLevel = opts.visibleTopLevelChannels;
@@ -175,11 +231,11 @@ export async function listEligibleUnreadChannels(
     );
     for (const id of candidateTopLevelIds) {
       const level = topLevelLevelById.get(id);
-      if (level) pushLevel(id, level);
+      if (level) buckets.push(id, level);
     }
     for (const ch of candidateThreads) {
       if (!reachIsParticipantSet(ch.type)) continue;
-      pushLevel(ch.id, resolveEffectiveNotificationLevel(settings, ch));
+      buckets.push(ch.id, resolveEffectiveNotificationLevel(settings, ch));
     }
   } else {
     const uniqueVisibleIds = [...new Set(visibleChannelIds)];
@@ -214,10 +270,10 @@ export async function listEligibleUnreadChannels(
 
     for (const ch of channelMeta) {
       if (reachIsParticipantSet(ch.type) && !participatingIds.has(ch.id)) continue;
-      pushLevel(ch.id, resolveEffectiveNotificationLevel(settings, ch));
+      buckets.push(ch.id, resolveEffectiveNotificationLevel(settings, ch));
     }
   }
-  if (allLevelIds.length === 0 && mentionsLevelIds.length === 0 && passiveLevelIds.length === 0) return [];
+  if (buckets.isEmpty()) return [];
 
   const runAggregation = (ids: string[], mentionsOnly: boolean) => {
     const base = db
@@ -254,21 +310,15 @@ export async function listEligibleUnreadChannels(
       .where(and(
         inArray(communityChannel.id, jsonTextSet(db, ids)),
         eq(communityChannel.archived, 0),
-        isNull(communityMessage.deletedAt),
-        sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-        isNull(archivedForumOpenerTag.messageId),
         ne(communityMessage.authorId, userId),
-        or(
-          and(isNotNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
-          and(isNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.createdAt, communityServerMember.joinedAt)),
-        ),
+        ...serverAllUnreadMessageConditions(),
       ))
       .groupBy(communityChannel.id);
   };
 
   return runBatchedActiveAndPassiveQueries<EligibleUnreadChannelRow, Awaited<ReturnType<typeof buildProbePassiveServerUnreadChannelsQuery>>[number]>(
     db,
-    { allIds: allLevelIds, mentionsIds: mentionsLevelIds, passiveIds: passiveLevelIds },
+    buckets,
     runAggregation,
     (ids) => buildProbePassiveServerUnreadChannelsQuery(db, userId, ids),
     mapPassiveServerUnreadRows,
@@ -348,13 +398,7 @@ export async function listUnreadForumOpeners(
       .where(and(
         eq(communityChannel.id, forumIds.value),
         ...forumChannelConds,
-        isNull(communityMessage.deletedAt),
-        sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-        isNull(archivedForumOpenerTag.messageId),
-        or(
-          and(isNotNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
-          and(isNull(communityReadState.id), eq(communityMessage.channelId, communityChannel.id), gt(communityMessage.createdAt, communityServerMember.joinedAt)),
-        ),
+        ...serverAllUnreadMessageConditions(),
       ))
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.seq), desc(communityMessage.id))
       .limit(limit);
@@ -366,21 +410,13 @@ export async function listUnreadForumOpeners(
   ];
   const rows = ((await runBatchDynamic(db, forumQueries)) as Array<Awaited<ReturnType<typeof runForumQuery>>>).flat();
 
-  rows.sort(
-    (a, b) =>
-      b.createdAt.localeCompare(a.createdAt) ||
-      b.openerSeq - a.openerSeq ||
-      b.openerMessageId.localeCompare(a.openerMessageId)
-  );
+  sortOpenerRowsDesc(rows);
 
   return rows.slice(0, limit).map((row) => ({
     forumChannelId: row.forumChannelId,
     openerMessageId: row.openerMessageId,
     childChannelId: row.childChannelId,
-    title:
-      row.openerContent.trim().length > 0
-        ? row.openerContent
-        : row.childName?.trim() || "Thread",
+    title: resolveOpenerTitle(row.openerContent, row.childName),
     createdAt: row.createdAt,
     openerSeq: row.openerSeq,
   }));
@@ -462,12 +498,7 @@ export async function listThreadOpenersByChildIds(
     opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
   ]);
 
-  rows.sort(
-    (a, b) =>
-      b.createdAt.localeCompare(a.createdAt) ||
-      b.openerSeq - a.openerSeq ||
-      b.openerMessageId.localeCompare(a.openerMessageId)
-  );
+  sortOpenerRowsDesc(rows);
 
   return rows.map((row) => {
     const level = resolveEffectiveNotificationLevel(settings, {
@@ -481,10 +512,7 @@ export async function listThreadOpenersByChildIds(
       parentType: row.parentType,
       openerMessageId: row.openerMessageId,
       childChannelId: row.childChannelId,
-      title:
-        row.openerContent.trim().length > 0
-          ? row.openerContent
-          : row.childName?.trim() || "Thread",
+      title: resolveOpenerTitle(row.openerContent, row.childName),
       createdAt: row.createdAt,
       openerSeq: row.openerSeq,
       openerUnread: Boolean(row.rawUnread) && policyOk,
@@ -606,12 +634,7 @@ export async function listReadableDmSummariesByChannelIds(
     )
   ).flat();
 
-  const seen = new Set<string>();
-  return rows.filter((row) => {
-    if (seen.has(row.channelId)) return false;
-    seen.add(row.channelId);
-    return true;
-  });
+  return dedupeByKey(rows, (row) => row.channelId);
 }
 
 export async function listEligibleUnreadDms(
@@ -653,12 +676,7 @@ export async function listEligibleUnreadDms(
     mapPassiveUnreadDmRows,
   );
 
-  const seen = new Set<string>();
-  return rows.filter((row) => {
-    if (seen.has(row.channelId)) return false;
-    seen.add(row.channelId);
-    return true;
-  });
+  return dedupeByKey(rows, (row) => row.channelId);
 }
 
 export interface EligibleUnreadGroupDmRow {
@@ -718,9 +736,7 @@ export async function listEligibleUnreadGroupDmThreads(
   });
   if (candidates.length === 0) return [];
 
-  const allIds: string[] = [];
-  const mentionsIds: string[] = [];
-  const passiveIds: string[] = [];
+  const buckets = createUnreadLevelBuckets(includePassive);
   const parentByThreadId = new Map<string, string>();
   for (const ch of candidates) {
     if (ch.serverId !== null || ch.type !== "thread" || !ch.parentChannelId) continue;
@@ -731,22 +747,16 @@ export async function listEligibleUnreadGroupDmThreads(
     });
     if (level === "nothing" && !includePassive) continue;
     parentByThreadId.set(ch.id, ch.parentChannelId);
-    if (level === "all") allIds.push(ch.id);
-    else if (level === "mentions") {
-      mentionsIds.push(ch.id);
-      if (includePassive) passiveIds.push(ch.id);
-    } else if (level === "nothing") {
-      passiveIds.push(ch.id);
-    }
+    buckets.push(ch.id, level);
   }
-  if (allIds.length === 0 && mentionsIds.length === 0 && passiveIds.length === 0) return [];
+  if (buckets.isEmpty()) return [];
 
   const runBatchQuery = (ids: string[], mentionsOnly: boolean) =>
     buildHomeUnreadGroupQuery(db, userId, ids, mentionsOnly, { unarchivedOnly: true });
 
   const merged = await runBatchedActiveAndPassiveQueries<EligibleUnreadGroupDmRow, Awaited<ReturnType<typeof buildProbePassiveHomeUnreadChannelsQuery>>[number]>(
     db,
-    { allIds, mentionsIds, passiveIds },
+    buckets,
     runBatchQuery,
     (ids) => buildProbePassiveHomeUnreadChannelsQuery(db, userId, ids, { unarchivedOnly: true }),
     mapPassiveHomeUnreadRows,
@@ -820,7 +830,17 @@ export function listPendingQuestionMessages(
     clientNonce: communityMessage.clientNonce, friendshipId: communityMessage.friendshipId,
     authorOwnerUserId: user.ownerUserId,
   };
-  if (opts?.anchorScoped) {
+  const channelFilters = opts?.anchorScoped
+    ? [
+        inArray(
+          sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+          jsonTextSet(db, allChannelIds),
+        ),
+      ]
+    : chunk(allChannelIds, ELIGIBLE_UNREAD_CHANNEL_CHUNK_SIZE).map((ids) =>
+        inArray(communityQuestionTodo.channelId, ids),
+      );
+  const queries = channelFilters.map((channelFilter) => {
     const query = db
       .select(selection)
       .from(communityQuestionTodo)
@@ -831,10 +851,7 @@ export function listPendingQuestionMessages(
         and(
           eq(communityQuestionTodo.userId, userId),
           isNull(communityQuestionTodo.dismissedAt),
-          inArray(
-            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
-            jsonTextSet(db, allChannelIds),
-          ),
+          channelFilter,
           eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
           isNull(communityMessage.deletedAt),
           ne(communityMessage.authorId, userId),
@@ -843,59 +860,21 @@ export function listPendingQuestionMessages(
         ),
       )
       .orderBy(desc(communityQuestionTodo.createdAt), desc(communityQuestionTodo.messageId));
-    const bounded = perChunkLimit !== undefined ? query.limit(perChunkLimit) : query;
+    return perChunkLimit !== undefined ? query.limit(perChunkLimit) : query;
+  });
+  if (opts?.anchorScoped) {
+    const bounded = queries[0]!;
     return opts.asBatchItem ? bounded : (bounded as unknown as Promise<PendingQuestionRow[]>);
   }
   return (async () => {
-
-  const rows = (
-    await Promise.all(
-      chunk(allChannelIds, ELIGIBLE_UNREAD_CHANNEL_CHUNK_SIZE).map((ids) => {
-        const query = db
-          .select(selection)
-          .from(communityQuestionTodo)
-          .innerJoin(
-            communityMessage,
-            eq(communityMessage.id, communityQuestionTodo.messageId),
-          )
-          .innerJoin(
-            communityChannel,
-            eq(communityChannel.id, communityQuestionTodo.channelId),
-          )
-          .innerJoin(user, eq(user.id, communityMessage.authorId))
-          .where(
-            and(
-              eq(communityQuestionTodo.userId, userId),
-              isNull(communityQuestionTodo.dismissedAt),
-              inArray(communityQuestionTodo.channelId, ids),
-              eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
-          isNull(communityMessage.deletedAt),
-              ne(communityMessage.authorId, userId),
-              eq(communityChannel.archived, 0),
-              notAnsweredByViewer,
-            ),
-          )
-          .orderBy(
-            desc(communityQuestionTodo.createdAt),
-            desc(communityQuestionTodo.messageId),
-          );
-        return perChunkLimit !== undefined ? query.limit(perChunkLimit) : query;
-      }),
-    )
-  ).flat();
-
-  const seen = new Set<string>();
-  const unique = rows.filter((row) => {
-    if (seen.has(row.id)) return false;
-    seen.add(row.id);
-    return true;
-  });
-  unique.sort(
-    (a, b) =>
-      b.createdAt.localeCompare(a.createdAt) ||
-      b.id.localeCompare(a.id),
-  );
-  return perChunkLimit !== undefined ? unique.slice(0, perChunkLimit) : unique;
+    const rows = (await Promise.all(queries)).flat();
+    const unique = dedupeByKey(rows, (row) => row.id);
+    unique.sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.id.localeCompare(a.id),
+    );
+    return perChunkLimit !== undefined ? unique.slice(0, perChunkLimit) : unique;
   })();
 }
 

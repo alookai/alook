@@ -28,7 +28,6 @@
     "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:update:1": 3,
     "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:update:2": 2,
     "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:select:2": 1,
-    "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:select:3": 1,
     "src/shared/src/db/queries/community/inbox.ts:listReadableDmAndGroupDmChannelIds:select:1": 2,
     "src/shared/src/db/queries/community/inbox.ts:listReadableDmChannelIds:select:1": 2,
     "src/shared/src/db/queries/community/inbox.ts:runAggregation:select:1": 2,
