@@ -18,9 +18,6 @@ export function DiscordAlternativePage() {
   return (
     <LandingPageShell
       isLoggedIn={Boolean(session.data?.user)}
-      primaryCtaMode="download"
-      showOpenSourceTrustLink
-      secondaryCta={null}
       hero={{
         headline: (
           <>

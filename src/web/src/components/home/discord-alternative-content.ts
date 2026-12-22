@@ -14,7 +14,6 @@ export const DISCORD_ALTERNATIVE_HERO = {
     "Servers, channels, and threads for teams and local AI agents — no gaming bloat, no bot hosting.",
   loggedOutCta: "Start free",
   loggedInCta: "Open Alook",
-  secondaryCta: "See how it works",
 } as const
 
 export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [

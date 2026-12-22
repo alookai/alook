@@ -240,7 +240,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     )
   })
 
-  it("preserves default app-first CTA hierarchy for campaign and comparison pages", () => {
+  it("supports app-first CTA mode when primaryCtaMode is omitted on HeroSection", () => {
     render(
       <HeroSection
         isLoggedIn={false}

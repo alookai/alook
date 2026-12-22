@@ -30,28 +30,23 @@ export function assertSublineWithinWordLimit(subline: string, maxWords = 20) {
 }
 
 export function assertStandardHeroLinks(hero: Element, isLoggedIn: boolean) {
-  const heroLinks = Array.from(hero.querySelectorAll("a"))
-  expect(
-    heroLinks.some(
-      (link) =>
-        link.getAttribute("data-testid") === "hero-download-cta"
-        && link.getAttribute("href") === "/download",
-    ),
-  ).toBe(true)
-  expect(
-    heroLinks.some(
-      (link) =>
-        link.getAttribute("data-testid") === "hero-web-cta"
-        && link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"),
-    ),
-  ).toBe(true)
-  expect(
-    heroLinks.some(
-      (link) =>
-        link.getAttribute("data-testid") === "hero-open-source-link"
-        && link.getAttribute("href") === "https://github.com/alookai/alook",
-    ),
-  ).toBe(true)
+  const downloadCta = hero.querySelector('a[data-testid="hero-download-cta"]')
+  expect(downloadCta?.getAttribute("href")).toBe("/download")
+  expect(downloadCta?.textContent).toContain("Download Desktop")
+
+  const webCta = hero.querySelector('a[data-testid="hero-web-cta"]')
+  expect(webCta?.getAttribute("href")).toBe(isLoggedIn ? "/c/me" : "/sign-in")
+  expect(webCta?.textContent).toContain(isLoggedIn ? "Open Web App" : "Use Web")
+
+  const openSourceLink = hero.querySelector('a[data-testid="hero-open-source-link"]')
+  expect(openSourceLink?.getAttribute("href")).toBe("https://github.com/alookai/alook")
+  expect(openSourceLink?.getAttribute("target")).toBe("_blank")
+  expect(openSourceLink?.getAttribute("rel")).toBe("noopener noreferrer")
+  expect(openSourceLink?.textContent).toContain("100% Open Source")
+
+  const workspaceLinks = Array.from(hero.querySelectorAll('a[href="#workspace"]'))
+  expect(workspaceLinks.every((link) => link.getAttribute("aria-label") === "Explore what\u2019s below")).toBe(true)
+  expect(hero.textContent).not.toContain("See how it works")
 }
 
 export function extractTestimonialHandles(doc: Document): string[] {

@@ -46,10 +46,25 @@ describe("DiscordAlternativePage render", () => {
         }
 
         assertStandardHeroLinks(hero!, isLoggedIn)
+        const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(
+          (li) => li.textContent?.trim(),
+        )
+        expect(trustItems).toEqual([...LANDING_HERO.trustPoints, "100% Open Source↗"])
 
         expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Feels like Discord")
         expect(doc.querySelector("#use-cases")).toBeNull()
-        expect(doc.querySelector('[data-testid="landing-release-section"]')).not.toBeNull()
+
+        const valueEl = doc.querySelector("#value")
+        const testimonialsEl = doc.querySelector("#testimonials")
+        const releaseEl = doc.querySelector('[data-testid="landing-release-section"]')
+        const productEl = doc.querySelector("#product")
+        expect(valueEl).not.toBeNull()
+        expect(testimonialsEl).not.toBeNull()
+        expect(releaseEl).not.toBeNull()
+        expect(productEl).not.toBeNull()
+        expect(valueEl!.compareDocumentPosition(testimonialsEl!) & 4).toBe(4)
+        expect(testimonialsEl!.compareDocumentPosition(releaseEl!) & 4).toBe(4)
+        expect(releaseEl!.compareDocumentPosition(productEl!) & 4).toBe(4)
 
         const valueTitles = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2')).map(h => h.textContent)
         expect(valueTitles).toEqual(DISCORD_ALTERNATIVE_VALUES.map(v => v.title))

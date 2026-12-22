@@ -9,7 +9,6 @@ import {
 import { CampaignLandingPage } from "./campaign-landing-page"
 import { CAMPAIGN_PILLAR_CONTENT } from "./campaign-pillar-content"
 import { CampaignPillarSections } from "./campaign-pillar-sections"
-import { LandingFaqSection } from "./homepage-faq"
 
 export function buildCampaignPageMetadata(variant: CampaignLandingVariant): Metadata {
   const page = CAMPAIGN_LANDING_PAGES[variant]
@@ -38,19 +37,17 @@ export function CampaignPillarRoute({ variant }: { variant: CampaignLandingVaria
       <CampaignLandingPage
         variant={variant}
         pillarSlot={<CampaignPillarSections pillar={pillar} />}
-        faqSlot={(
-          <LandingFaqSection
-            faqs={pillar.faq.items}
-            kicker={pillar.faq.kicker}
-            heading={(
-              <>
-                {pillar.faq.headingLead}{" "}
-                <HandAccent>{pillar.faq.headingAccent}</HandAccent>
-              </>
-            )}
-            description={pillar.faq.description}
-          />
-        )}
+        faq={{
+          faqs: pillar.faq.items,
+          kicker: pillar.faq.kicker,
+          heading: (
+            <>
+              {pillar.faq.headingLead}{" "}
+              <HandAccent>{pillar.faq.headingAccent}</HandAccent>
+            </>
+          ),
+          description: pillar.faq.description,
+        }}
       />
     </>
   )

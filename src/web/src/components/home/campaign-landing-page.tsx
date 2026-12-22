@@ -7,17 +7,17 @@ import {
   CAMPAIGN_LANDING_PAGES,
   type CampaignLandingVariant,
 } from "./campaign-landing-content"
-import { LandingPageShell } from "./landing-page"
+import { LandingPageShell, type LandingPageFaq } from "./landing-page"
 import styles from "./landing-page.module.css"
 
 export function CampaignLandingPage({
   variant,
   pillarSlot,
-  faqSlot,
+  faq,
 }: {
   variant: CampaignLandingVariant
   pillarSlot?: ReactNode
-  faqSlot?: ReactNode
+  faq?: LandingPageFaq
 }) {
   const session = useSession()
   const content = CAMPAIGN_LANDING_PAGES[variant]
@@ -25,9 +25,6 @@ export function CampaignLandingPage({
   return (
     <LandingPageShell
       isLoggedIn={Boolean(session.data?.user)}
-      primaryCtaMode="download"
-      showOpenSourceTrustLink
-      secondaryCta={null}
       hero={{
         headline: (
           <>
@@ -60,7 +57,7 @@ export function CampaignLandingPage({
       showTestimonialsAndGallery={false}
       values={content.values}
       bodySlot={pillarSlot}
-      faqSlot={faqSlot}
+      faq={faq}
       closing={{
         kicker: content.closing.kicker,
         heading: (
