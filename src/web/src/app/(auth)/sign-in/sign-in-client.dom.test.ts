@@ -123,6 +123,9 @@ const TEST_TURNSTILE_SITE_KEY = "1x00000000000000000000AA"
 
 type TurnstileCallbacks = {
   callback?: (token: string) => void
+  "before-interactive-callback"?: () => void
+  "after-interactive-callback"?: () => void
+  "expired-callback"?: () => void
   "error-callback"?: () => void
   "timeout-callback"?: () => void
 }
@@ -193,7 +196,15 @@ function installTurnstileHarness() {
         await Promise.resolve()
       })
     },
-    emitCallback: async (testId: string, key: "error-callback" | "timeout-callback") => {
+    emitCallback: async (
+      testId: string,
+      key:
+        | "error-callback"
+        | "timeout-callback"
+        | "before-interactive-callback"
+        | "after-interactive-callback"
+        | "expired-callback",
+    ) => {
       await act(async () => {
         callbacksByTestId.get(testId)?.[key]?.()
       })
@@ -218,8 +229,8 @@ async function enterOtpStepWithTurnstile(
     }),
   )
   await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-  await flushMicrotask()
   await user.type(screen.getByRole("textbox", { name: "Email" }), email)
+  await flushMicrotask()
   await ts.emitToken("sign-in-turnstile", token)
   await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
   mocks.send.mockClear()
@@ -1055,7 +1066,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     )
   })
 
-  it("gates Email OTP submit on Turnstile token, sends X-Turnstile-Token, resets after send, and keeps OAuth untouched", async () => {
+  it("lazily activates interaction-only Turnstile on focus/input, keeps Submit enabled, sends X-Turnstile-Token, resets after error, and leaves OAuth untouched", async () => {
     const ts = installTurnstileHarness()
     try {
       const user = setupUser()
@@ -1068,18 +1079,39 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       )
       expect(screen.getByTestId("social-sign-in-props")).toBeVisible()
       expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+      expect(ts.renderWidget).not.toHaveBeenCalled()
 
       await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      expect(screen.getByTestId("sign-in-turnstile")).toBeVisible()
       await flushMicrotask()
-      expect(ts.renderWidget).toHaveBeenCalledWith(
-        expect.any(HTMLElement),
-        expect.objectContaining({ sitekey: TEST_TURNSTILE_SITE_KEY, size: "flexible" }),
-      )
+      // Initial email step must NOT eagerly load Turnstile or disable Continue
+      expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+      expect(ts.renderWidget).not.toHaveBeenCalled()
 
       const submitBtn = screen.getByRole("button", { name: "Continue", exact: true })
-      expect(submitBtn).toBeDisabled()
-      await user.type(screen.getByRole("textbox", { name: "Email" }), "alice@gmail.com")
+      expect(submitBtn).toBeEnabled()
+
+      // Empty/invalid submit triggers native validation without activating Turnstile
+      await user.click(submitBtn)
+      expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+      expect(ts.renderWidget).not.toHaveBeenCalled()
+
+      // Focusing/typing email activates Turnstile lazily with interaction-only + auto-refresh + action binding + 0px slot
+      const emailInput = screen.getByRole("textbox", { name: "Email" })
+      await user.type(emailInput, "alice@gmail.com")
+      await flushMicrotask()
+      const slot = screen.getByTestId("sign-in-turnstile")
+      expect(slot).not.toHaveClass("min-h-16.25")
+      expect(ts.renderWidget).toHaveBeenCalledWith(
+        expect.any(HTMLElement),
+        expect.objectContaining({
+          sitekey: TEST_TURNSTILE_SITE_KEY,
+          size: "flexible",
+          appearance: "interaction-only",
+          "refresh-expired": "auto",
+          action: "email-otp-send",
+        }),
+      )
+      expect(submitBtn).toBeEnabled()
       expect(mocks.send).not.toHaveBeenCalled()
 
       await ts.emitToken("sign-in-turnstile", "ts-tok-fail")
@@ -1109,6 +1141,83 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     }
   })
 
+  it("auto-submits once when Submit is clicked before token arrives, and cancels pending submit on edit, Back, or failure", async () => {
+    const ts = installTurnstileHarness()
+    try {
+      const user = setupUser()
+      render(
+        createElement(SignInPageClient, {
+          isProd: true,
+          appleEnabled: false,
+          turnstileSiteKey: TEST_TURNSTILE_SITE_KEY,
+        }),
+      )
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      const emailInput = screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement
+
+      // 1) Simulate DOM autofill without focus -> valid submit activates Turnstile, shows Verifying..., and auto-submits once on token
+      fireEvent.change(emailInput, { target: { value: "auto@example.com" } })
+      await flushMicrotask()
+      fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
+      expect(mocks.send).not.toHaveBeenCalled()
+
+      // Editing email mid-verify cancels pending auto-submit cleanly
+      fireEvent.change(emailInput, { target: { value: "edited@example.com" } })
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+      await ts.emitToken("sign-in-turnstile", "ts-tok-edited-ignored")
+      expect(mocks.send).not.toHaveBeenCalled()
+
+      // Expired token clears stale token without disabling Continue; clicking Continue waits & auto-submits on refreshed token
+      await ts.emitCallback("sign-in-turnstile", "expired-callback")
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
+
+      // Interactive challenge expands slot with min-h-16.25; after-interactive collapses it
+      await ts.emitCallback("sign-in-turnstile", "before-interactive-callback")
+      expect(screen.getByTestId("sign-in-turnstile")).toHaveClass("min-h-16.25")
+      await ts.emitCallback("sign-in-turnstile", "after-interactive-callback")
+      expect(screen.getByTestId("sign-in-turnstile")).not.toHaveClass("min-h-16.25")
+
+      // Clicking Back mid-verify aborts pending submit and unmounts Turnstile
+      await user.click(screen.getByRole("button", { name: "Back", exact: true }))
+      expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
+      await ts.emitToken("sign-in-turnstile", "ts-tok-late-after-back")
+      expect(mocks.send).not.toHaveBeenCalled()
+
+      // Re-entering email pane with existing email activates Turnstile lazily; submit before token auto-submits ONCE
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      await flushMicrotask()
+      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
+
+      // Failure mid-verify clears Verifying... to inline Retry without a 65px blank slot
+      await ts.emitCallback("sign-in-turnstile", "error-callback")
+      expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+      expect(screen.getByTestId("sign-in-turnstile")).not.toHaveClass("min-h-16.25")
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
+
+      // Retry re-enables Continue; submitting enters Verifying... and auto-submits once on token (duplicate ignored)
+      await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
+      await flushMicrotask()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
+      await ts.emitToken("sign-in-turnstile", "ts-tok-once")
+      await ts.emitToken("sign-in-turnstile", "ts-tok-once")
+      expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
+        email: "edited@example.com",
+        type: "sign-in",
+        fetchOptions: expect.objectContaining({
+          headers: { "X-Turnstile-Token": "ts-tok-once" },
+        }),
+      })
+    } finally {
+      ts.restore()
+    }
+  })
+
   it("shows inline Retry on Turnstile failure and re-renders on click, while skipping Turnstile when unconfigured", async () => {
     const ts = installTurnstileHarness()
     try {
@@ -1121,11 +1230,13 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       )
       await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      fireEvent.focus(screen.getByRole("textbox", { name: "Email" }))
       await flushMicrotask()
       expect(ts.renderWidget).toHaveBeenCalledTimes(1)
 
       await ts.emitCallback("sign-in-turnstile", "error-callback")
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
+      expect(screen.getByTestId("sign-in-turnstile")).not.toHaveClass("min-h-16.25")
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled()
 
       await user.click(screen.getByRole("button", { name: "Retry", exact: true }))
@@ -1145,6 +1256,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       )
       await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      fireEvent.focus(screen.getByRole("textbox", { name: "Email" }))
       expect(screen.queryByTestId("sign-in-turnstile")).toBeNull()
       expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
     } finally {
@@ -1176,6 +1288,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         exact: true,
       })
       await user.click(emailMethodButton)
+      fireEvent.focus(screen.getByRole("textbox", { name: "Email" }))
       await flushMicrotask()
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/auth/config",
@@ -1184,7 +1297,12 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(screen.getByTestId("sign-in-turnstile")).toBeInTheDocument()
       expect(ts.renderWidget).toHaveBeenCalledWith(
         expect.any(HTMLElement),
-        expect.objectContaining({ sitekey: TEST_TURNSTILE_SITE_KEY }),
+        expect.objectContaining({
+          sitekey: TEST_TURNSTILE_SITE_KEY,
+          appearance: "interaction-only",
+          "refresh-expired": "auto",
+          action: "email-otp-send",
+        }),
       )
     } finally {
       vi.unstubAllGlobals()
@@ -1210,6 +1328,8 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       )
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      expect(document.querySelector(scriptSelector)).toBeNull()
+      fireEvent.focus(screen.getByRole("textbox", { name: "Email" }))
       const firstScript = document.querySelector<HTMLScriptElement>(scriptSelector)
       expect(firstScript).not.toBeNull()
 
@@ -1253,6 +1373,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         }),
       )
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      fireEvent.focus(screen.getByRole("textbox", { name: "Email" }))
       await flushMicrotask()
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
       expect(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
@@ -1278,10 +1399,10 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       )
 
       fireEvent.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
-      await flushMicrotask()
       fireEvent.change(screen.getByRole("textbox", { name: "Email" }), {
         target: { value: "alice@example.com" },
       })
+      await flushMicrotask()
       await ts.emitToken("sign-in-turnstile", "ts-email-1")
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }))
@@ -1298,8 +1419,19 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       fireEvent.click(resendBtn)
       await flushMicrotask()
 
-      expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
+      const resendSlot = screen.getByTestId("sign-in-resend-turnstile")
+      expect(resendSlot).toBeInTheDocument()
+      expect(resendSlot).not.toHaveClass("min-h-16.25")
       expect(ts.renderWidget).toHaveBeenCalledTimes(2)
+      expect(ts.renderWidget).toHaveBeenLastCalledWith(
+        expect.any(HTMLElement),
+        expect.objectContaining({
+          sitekey: TEST_TURNSTILE_SITE_KEY,
+          appearance: "interaction-only",
+          "refresh-expired": "auto",
+          action: "email-otp-resend",
+        }),
+      )
       expect(screen.getByRole("button", { name: "Verifying...", exact: true })).toBeDisabled()
       expect(mocks.send).not.toHaveBeenCalled()
 

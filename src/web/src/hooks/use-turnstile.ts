@@ -11,9 +11,14 @@ type TurnstileApi = {
     container: HTMLElement,
     options: {
       sitekey: string
+      action?: string
       theme?: "light" | "dark" | "auto"
       size?: "normal" | "flexible" | "compact"
+      appearance?: "always" | "execute" | "interaction-only"
+      "refresh-expired"?: "auto" | "manual" | "never"
       callback?: (token: string) => void
+      "before-interactive-callback"?: () => void
+      "after-interactive-callback"?: () => void
       "expired-callback"?: () => void
       "timeout-callback"?: () => void
       "error-callback"?: () => void
@@ -88,16 +93,21 @@ function loadTurnstileApi(): Promise<TurnstileApi> {
 export function useTurnstile({
   siteKey,
   enabled,
+  action,
   onToken,
+  onFailed,
 }: {
   siteKey: string
   enabled: boolean
+  action?: string
   onToken?: (token: string) => void
+  onFailed?: () => void
 }) {
   const { effectiveMode } = useThemePack()
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | null>(null)
   const onTokenRef = useRef(onToken)
+  const onFailedRef = useRef(onFailed)
   const [attempt, setAttempt] = useState(0)
   const [prevEnabled, setPrevEnabled] = useState(enabled)
   let currentAttempt = attempt
@@ -108,16 +118,21 @@ export function useTurnstile({
       setAttempt(currentAttempt)
     }
   }
-  const renderKey = enabled && siteKey ? `${siteKey}:${effectiveMode}:${currentAttempt}` : ""
+  const renderKey = enabled && siteKey ? `${siteKey}:${action ?? ""}:${effectiveMode}:${currentAttempt}` : ""
   const [widgetState, setWidgetState] = useState<{
     key: string
     token: string | null
     failed: boolean
-  }>({ key: "", token: null, failed: false })
+    interactive: boolean
+  }>({ key: "", token: null, failed: false, interactive: false })
 
   useEffect(() => {
     onTokenRef.current = onToken
   }, [onToken])
+
+  useEffect(() => {
+    onFailedRef.current = onFailed
+  }, [onFailed])
 
   useEffect(() => {
     if (!renderKey) return
@@ -125,41 +140,66 @@ export function useTurnstile({
     if (!container) return
 
     let cancelled = false
+    const markFailed = () => {
+      setWidgetState({ key: renderKey, token: null, failed: true, interactive: false })
+      onFailedRef.current?.()
+    }
 
     void loadTurnstileApi()
       .then((api) => {
         if (cancelled || !containerRef.current) return
         const widgetId = api.render(containerRef.current, {
           sitekey: siteKey,
+          ...(action ? { action } : {}),
           theme: effectiveMode,
           size: "flexible",
+          appearance: "interaction-only",
+          "refresh-expired": "auto",
           callback: (nextToken) => {
             if (cancelled) return
-            setWidgetState({ key: renderKey, token: nextToken, failed: false })
+            setWidgetState({ key: renderKey, token: nextToken, failed: false, interactive: false })
             onTokenRef.current?.(nextToken)
+          },
+          "before-interactive-callback": () => {
+            if (cancelled) return
+            setWidgetState((prev) => ({
+              key: renderKey,
+              token: prev.key === renderKey ? prev.token : null,
+              failed: false,
+              interactive: true,
+            }))
+          },
+          "after-interactive-callback": () => {
+            if (cancelled) return
+            setWidgetState((prev) => ({
+              key: renderKey,
+              token: prev.key === renderKey ? prev.token : null,
+              failed: prev.key === renderKey ? prev.failed : false,
+              interactive: false,
+            }))
           },
           "expired-callback": () => {
             if (cancelled) return
-            setWidgetState({ key: renderKey, token: null, failed: false })
+            setWidgetState({ key: renderKey, token: null, failed: false, interactive: false })
           },
           "timeout-callback": () => {
             if (cancelled) return
-            setWidgetState({ key: renderKey, token: null, failed: true })
+            markFailed()
           },
           "error-callback": () => {
             if (cancelled) return
-            setWidgetState({ key: renderKey, token: null, failed: true })
+            markFailed()
           },
         })
         if (!widgetId) {
-          setWidgetState({ key: renderKey, token: null, failed: true })
+          markFailed()
           return
         }
         widgetIdRef.current = widgetId
       })
       .catch(() => {
         if (cancelled) return
-        setWidgetState({ key: renderKey, token: null, failed: true })
+        markFailed()
       })
 
     return () => {
@@ -174,10 +214,10 @@ export function useTurnstile({
         }
       }
     }
-  }, [effectiveMode, renderKey, siteKey])
+  }, [action, effectiveMode, renderKey, siteKey])
 
   const reset = useCallback(() => {
-    setWidgetState({ key: renderKey, token: null, failed: false })
+    setWidgetState({ key: renderKey, token: null, failed: false, interactive: false })
     const widgetId = widgetIdRef.current
     if (widgetId && typeof window !== "undefined" && window.turnstile) {
       try {
@@ -199,6 +239,7 @@ export function useTurnstile({
     containerRef,
     token: isCurrent ? widgetState.token : null,
     failed: isCurrent ? widgetState.failed : false,
+    interactive: isCurrent ? widgetState.interactive : false,
     reset,
     retry,
   }

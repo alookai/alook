@@ -120,35 +120,26 @@ function normalizeOauthProvider(value: string | null): NativeOauthProvider | nul
 }
 
 function TurnstileSlot({
-  containerRef,
-  failed,
-  onRetry,
-  testId,
-  className,
+  containerRef, interactive, failed, onRetry, testId, className,
 }: {
   containerRef: RefObject<HTMLDivElement | null>
+  interactive: boolean
   failed: boolean
   onRetry: () => void
   testId: string
   className: string
 }) {
   return (
-    <div className={className}>
+    <div className={interactive || failed ? className : undefined}>
       <div
         ref={containerRef}
         data-testid={testId}
-        className="min-h-16.25 w-full"
+        className={cn("w-full", interactive && "min-h-16.25")}
       />
       {failed ? (
-        <div className="mt-1 flex items-center justify-between gap-2">
+        <div className={cn("flex items-center justify-between gap-2", interactive && "mt-1")}>
           <FieldError>Verification check failed to load.</FieldError>
-          <Button
-            variant="ghost"
-            size="sm"
-            type="button"
-            className="h-7 shrink-0 px-2 text-xs"
-            onClick={onRetry}
-          >
+          <Button variant="ghost" size="sm" type="button" className="h-7 shrink-0 px-2 text-xs" onClick={onRetry}>
             Retry
           </Button>
         </div>
@@ -223,11 +214,9 @@ function SignInForm({
   const trackRef = useRef<HTMLDivElement>(null)
   const codePaneRef = useRef<HTMLDivElement>(null)
   const handledOauthErrorRef = useRef<string | null>(null)
-  const resendStateRef = useRef({
-    autoSubmit: false,
-    inFlight: false,
-    consumedToken: null as string | null,
-    session: 0,
+  const turnstileFlowRef = useRef({
+    email: { pendingEmail: null as string | null, inFlight: false, consumedToken: null as string | null, session: 0 },
+    resend: { autoSubmit: false, inFlight: false, consumedToken: null as string | null, session: 0 },
   })
   const [oauthCallbackError, setOauthCallbackError] = useAtom(useCreateAtom(""))
   const [email, setEmail] = useAtom(useCreateAtom(""))
@@ -235,6 +224,8 @@ function SignInForm({
   const [emailError, setEmailError] = useAtom(useCreateAtom(""))
   const [otpError, setOtpError] = useAtom(useCreateAtom(""))
   const [loading, setLoading] = useAtom(useCreateAtom(false))
+  const [emailTurnstileActivated, setEmailTurnstileActivated] = useAtom(useCreateAtom(false))
+  const [emailVerifying, setEmailVerifying] = useAtom(useCreateAtom(false))
   const [resending, setResending] = useAtom(useCreateAtom(false))
   const [resendChallengeOpen, setResendChallengeOpen] = useAtom(useCreateAtom(false))
   const [code, setCode] = useAtom(useCreateAtom(""))
@@ -245,50 +236,52 @@ function SignInForm({
   }, [emailOnlySelfHosted, setViewState, viewState])
   const [retryAfter, setRetryAfter] = useAtom(useCreateAtom<number | null>(null))
   const [resendCooldown, setResendCooldown] = useAtom(useCreateAtom<number | null>(null))
-  const [lastUsedMethod, setLastUsedMethod] = useAtom(
-    useCreateAtom<LoginMethod | null>(initialLastUsedMethod),
-  )
+  const [lastUsedMethod, setLastUsedMethod] = useAtom(useCreateAtom<LoginMethod | null>(initialLastUsedMethod))
   const nativeOauth = useNativeOauth(isTauri())
 
-  const finishSlide = useCallback(
-    (target: "methods" | "email" | "code") => {
-      setViewState(target)
-    },
-    [setViewState],
-  )
+  const finishSlide = useCallback((target: "methods" | "email" | "code") => setViewState(target), [setViewState])
 
   const shouldAnimateSlide = () =>
-    typeof window !== "undefined"
-    && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+  const slideTo = (target: "methods" | "email" | "code", prepare: StepViewState) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setViewState(shouldAnimateSlide() ? prepare : target)
+  }
+
+  const clearPendingEmailSubmit = () => {
+    turnstileFlowRef.current.email.pendingEmail = null
+    setEmailVerifying(false)
+  }
+
+  const resetEmailTurnstile = () => {
+    const flow = turnstileFlowRef.current.email
+    flow.session += 1
+    flow.pendingEmail = null
+    flow.consumedToken = null
+    setEmailVerifying(false)
+    setEmailTurnstileActivated(false)
+  }
+
+  const resetResendChallenge = () => {
+    const flow = turnstileFlowRef.current.resend
+    flow.session += 1
+    flow.autoSubmit = false
+    flow.consumedToken = null
+    setResendChallengeOpen(false)
+  }
 
   const switchMethodsStep = (target: "methods" | "email") => {
     if (isTransitioning) return
     if (target === "email") setOauthCallbackError("")
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    if (!shouldAnimateSlide()) {
-      setViewState(target)
-      return
-    }
-    setViewState(target === "email" ? "prepare-from-methods" : "prepare-to-methods")
-  }
-
-  const resetResendChallenge = () => {
-    resendStateRef.current.session += 1
-    resendStateRef.current.autoSubmit = false
-    resendStateRef.current.consumedToken = null
-    setResendChallengeOpen(false)
+    else resetEmailTurnstile()
+    slideTo(target, target === "email" ? "prepare-from-methods" : "prepare-to-methods")
   }
 
   const enterCodeStep = () => {
+    resetEmailTurnstile()
     resetResendChallenge()
-    if (!shouldAnimateSlide()) {
-      setViewState("code")
-      return
-    }
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur()
-    }
-    setViewState("prepare-to-code")
+    slideTo("code", "prepare-to-code")
   }
 
   const returnToEmailStep = () => {
@@ -297,14 +290,7 @@ function SignInForm({
     setOtpError("")
     setEmailError("")
     setResendCooldown(null)
-    if (!shouldAnimateSlide()) {
-      setViewState("email")
-      return
-    }
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur()
-    }
-    setViewState("prepare-to-email")
+    slideTo("email", "prepare-to-email")
   }
 
   useEffect(() => {
@@ -333,11 +319,7 @@ function SignInForm({
       url.searchParams.delete("error")
       url.searchParams.delete("error_description")
       url.searchParams.delete("oauth_provider")
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${url.pathname}${url.search}${url.hash}`,
-      )
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
     }
   }, [oauthError, oauthProvider, setOauthCallbackError])
 
@@ -348,9 +330,7 @@ function SignInForm({
     if (!viewState.startsWith("prepare-")) return
     void trackRef.current?.getBoundingClientRect()
     const rafId = window.requestAnimationFrame(() => {
-      setViewState(
-        viewState.replace("prepare-", "sliding-") as StepViewState,
-      )
+      setViewState(viewState.replace("prepare-", "sliding-") as StepViewState)
     })
     return () => window.cancelAnimationFrame(rafId)
   }, [setViewState, viewState])
@@ -358,21 +338,15 @@ function SignInForm({
   useEffect(() => {
     if (!viewState.startsWith("sliding-")) return
     const target = viewState === "sliding-to-code" ? "code" : viewState === "sliding-to-methods" ? "methods" : "email"
-    const timerId = window.setTimeout(() => {
-      finishSlide(target)
-    }, STEP_SLIDE_FALLBACK_MS)
+    const timerId = window.setTimeout(() => finishSlide(target), STEP_SLIDE_FALLBACK_MS)
     return () => window.clearTimeout(timerId)
   }, [finishSlide, viewState])
 
   useEffect(() => {
     if (!isProd || viewState !== "code" || loading) return
     const focusOtp = () => {
-      const otpInput = codePaneRef.current?.querySelector<HTMLInputElement>(
-        'input[aria-label="Verification code"]',
-      )
-      if (otpInput && document.activeElement !== otpInput) {
-        otpInput.focus()
-      }
+      const otpInput = codePaneRef.current?.querySelector<HTMLInputElement>('input[aria-label="Verification code"]')
+      if (otpInput && document.activeElement !== otpInput) otpInput.focus()
     }
     focusOtp()
     const rafId = window.requestAnimationFrame(focusOtp)
@@ -381,13 +355,35 @@ function SignInForm({
 
   function handleEmailSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
+    const emailFlow = turnstileFlowRef.current.email
+    if (loading || emailVerifying || emailFlow.inFlight || isTransitioning) return
     const form = e.currentTarget
     if (!form.reportValidity()) return
     const emailInput = form.elements.namedItem("email")
     if (!(emailInput instanceof HTMLInputElement)) return
-    if (isProd) void sendCode(emailInput.value)
-    else if (localPasswordRequired) void localPasswordSignIn(emailInput.value, password)
-    else void devSignIn(emailInput.value)
+    const targetEmail = emailInput.value
+    if (!isProd) {
+      void (localPasswordRequired ? localPasswordSignIn(targetEmail, password) : devSignIn(targetEmail))
+      return
+    }
+    if (retryAfter != null) return
+    if (!turnstileEnabled) {
+      void sendCode(targetEmail)
+      return
+    }
+    const readyToken = emailTurnstile.token && emailTurnstile.token !== emailFlow.consumedToken
+      ? emailTurnstile.token
+      : null
+    if (readyToken) {
+      void sendCode(targetEmail, { turnstileToken: readyToken })
+      return
+    }
+    if (emailTurnstileActive && emailTurnstile.failed) return
+    setEmail(targetEmail)
+    setEmailError("")
+    emailFlow.pendingEmail = targetEmail
+    setEmailVerifying(true)
+    setEmailTurnstileActivated(true)
   }
 
   async function sendCode(
@@ -395,24 +391,20 @@ function SignInForm({
     options?: { resend?: boolean; turnstileToken?: string },
   ) {
     const isResend = options?.resend === true
-    if (retryAfter != null || (isResend && (resendCooldown != null || resendStateRef.current.inFlight))) return
+    const flow = isResend ? turnstileFlowRef.current.resend : turnstileFlowRef.current.email
+    if (retryAfter != null || flow.inFlight || (isResend && resendCooldown != null)) return
     const activeTurnstile = isResend ? resendTurnstile : emailTurnstile
-    const turnstileToken = turnstileEnabled
-      ? (options?.turnstileToken ?? activeTurnstile.token)
-      : null
-    if (turnstileEnabled && (!turnstileToken || (isResend && resendStateRef.current.consumedToken === turnstileToken))) {
-      return
-    }
-    const resendSession = resendStateRef.current.session
+    const turnstileToken = turnstileEnabled ? (options?.turnstileToken ?? activeTurnstile.token) : null
+    if (turnstileEnabled && (!turnstileToken || flow.consumedToken === turnstileToken)) return
+
+    const flowSession = flow.session
     const setStageError = (message: string) => {
       if (!isResend) setEmailError(message)
-      else if (resendStateRef.current.session === resendSession) setOtpError(message)
+      else if (flow.session === flowSession) setOtpError(message)
     }
-    if (isResend) {
-      resendStateRef.current.inFlight = true
-      if (turnstileToken) resendStateRef.current.consumedToken = turnstileToken
-      setResending(true)
-    }
+    flow.inFlight = true
+    if (turnstileToken) flow.consumedToken = turnstileToken
+    if (isResend) setResending(true)
     setStageError("")
     setRetryAfter(null)
     setLoading(true)
@@ -439,15 +431,12 @@ function SignInForm({
       })
       if (error) {
         failed("send_code", error)
-        if (error.status !== 429) {
-          setStageError(error.message ?? "Failed to send code")
-        } else if (parsedRetryAfter == null) {
-          setStageError(error.message ?? "Too many requests. Please try again shortly.")
-        }
+        if (error.status !== 429) setStageError(error.message ?? "Failed to send code")
+        else if (parsedRetryAfter == null) setStageError(error.message ?? "Too many requests. Please try again shortly.")
       } else {
         succeeded = true
         if (isResend) {
-          if (resendStateRef.current.session === resendSession) {
+          if (flow.session === flowSession) {
             setOtpError("")
             setResendCooldown(30)
           }
@@ -462,16 +451,12 @@ function SignInForm({
       failed("send_code", error)
       setStageError("Failed to send code")
     } finally {
-      if (isResend) {
-        resendStateRef.current.inFlight = false
-        setResending(false)
-        if (succeeded || parsedRetryAfter != null) {
-          setResendChallengeOpen(false)
-        } else if (turnstileEnabled && resendStateRef.current.session === resendSession) {
-          resendTurnstile.reset()
-        }
-      } else if (turnstileEnabled && !succeeded) {
-        emailTurnstile.reset()
+      flow.inFlight = false
+      if (isResend) setResending(false)
+      if (isResend && (succeeded || parsedRetryAfter != null)) {
+        setResendChallengeOpen(false)
+      } else if (turnstileEnabled && !succeeded && flow.session === flowSession) {
+        activeTurnstile.reset()
       }
     }
     setLoading(false)
@@ -489,10 +474,7 @@ function SignInForm({
     markAuthSignInStart()
     setLoading(true)
     try {
-      const { error } = await authClient.signIn.emailOtp({
-        email,
-        otp: value,
-      })
+      const { error } = await authClient.signIn.emailOtp({ email, otp: value })
       if (error) {
         failed("verify_code", error)
         setOtpError(error.message ?? "Invalid code")
@@ -548,14 +530,8 @@ function SignInForm({
     })
 
   const isCoolingDown = retryAfter != null
-  const emailFeedback = isCoolingDown
-    ? `Too many requests. Try again in ${retryAfter}s.`
-    : emailError
-  const sendLabel = loading
-    ? "Sending..."
-    : isCoolingDown
-    ? `Wait ${retryAfter}s`
-    : "Continue"
+  const emailFeedback = isCoolingDown ? `Too many requests. Try again in ${retryAfter}s.` : emailError
+  const sendLabel = loading ? "Sending..." : emailVerifying ? "Verifying..." : isCoolingDown ? `Wait ${retryAfter}s` : "Continue"
   const isEmailLastUsed = lastUsedMethod === "email"
   const methodsTransition = viewState.endsWith("methods") && viewState !== "methods"
   const isTransitioning = viewState.startsWith("prepare-") || viewState.startsWith("sliding-")
@@ -563,35 +539,44 @@ function SignInForm({
   const showEmailPane = viewState === "email" || isTransitioning
   const showCodePane = isProd && (viewState === "code" || (isTransitioning && !methodsTransition))
   const turnstileEnabled = isProd && Boolean(turnstileSiteKey)
+  const emailTurnstileActive =
+    turnstileEnabled && showEmailPane && (emailTurnstileActivated || Boolean(email.trim()))
   const resendTurnstileActive = turnstileEnabled && resendChallengeOpen
+  const handleEmailTurnstileToken = (nextToken: string) => {
+    const flow = turnstileFlowRef.current.email
+    const pendingEmail = flow.pendingEmail
+    if (!pendingEmail || loading || flow.inFlight || flow.consumedToken === nextToken) return
+    flow.pendingEmail = null
+    setEmailVerifying(false)
+    void sendCode(pendingEmail, { turnstileToken: nextToken })
+  }
   const emailTurnstile = useTurnstile({
     siteKey: turnstileSiteKey,
-    enabled: turnstileEnabled && showEmailPane,
+    enabled: emailTurnstileActive,
+    action: "email-otp-send",
+    onToken: handleEmailTurnstileToken,
+    onFailed: clearPendingEmailSubmit,
   })
   const handleResendTurnstileToken = (nextToken: string) => {
-    if (loading || !resendStateRef.current.autoSubmit || resendStateRef.current.inFlight) return
-    if (resendStateRef.current.consumedToken === nextToken) return
-    resendStateRef.current.autoSubmit = false
+    const flow = turnstileFlowRef.current.resend
+    if (loading || !flow.autoSubmit || flow.inFlight || flow.consumedToken === nextToken) return
+    flow.autoSubmit = false
     void sendCode(email, { resend: true, turnstileToken: nextToken })
   }
   const resendTurnstile = useTurnstile({
     siteKey: turnstileSiteKey,
     enabled: resendTurnstileActive && showCodePane,
+    action: "email-otp-resend",
     onToken: handleResendTurnstileToken,
   })
   const hasResendToken = Boolean(resendTurnstile.token)
   const resendButtonDisabled =
-    loading
-    || isTransitioning
-    || retryAfter != null
-    || resendCooldown != null
+    loading || isTransitioning || retryAfter != null || resendCooldown != null
     || (resendTurnstileActive && !hasResendToken)
   const resendButtonLabel = (retryAfter ?? resendCooldown) != null
     ? `Resend code (${retryAfter ?? resendCooldown}s)`
-    : resending
-    ? "Sending..."
-    : resendTurnstileActive && !resendTurnstile.failed && !hasResendToken
-    ? "Verifying..."
+    : resending ? "Sending..."
+    : resendTurnstileActive && !resendTurnstile.failed && !hasResendToken ? "Verifying..."
     : "Resend code"
   const handleResendClick = () => {
     if (loading || isTransitioning || retryAfter != null || resendCooldown != null) return
@@ -600,7 +585,7 @@ function SignInForm({
       return
     }
     setOtpError("")
-    resendStateRef.current.autoSubmit = true
+    turnstileFlowRef.current.resend.autoSubmit = true
     setResendChallengeOpen(true)
   }
   const isSliding = viewState.startsWith("sliding-")
@@ -616,16 +601,10 @@ function SignInForm({
     : undefined
 
   const handleTrackTransitionEnd = (event: React.TransitionEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || event.propertyName !== "transform") {
-      return
-    }
-    if (viewState === "sliding-to-code") {
-      finishSlide("code")
-    } else if (viewState === "sliding-to-methods") {
-      finishSlide("methods")
-    } else if (viewState === "sliding-to-email" || viewState === "sliding-from-methods") {
-      finishSlide("email")
-    }
+    if (event.target !== event.currentTarget || event.propertyName !== "transform") return
+    if (viewState === "sliding-to-code") finishSlide("code")
+    else if (viewState === "sliding-to-methods") finishSlide("methods")
+    else if (viewState === "sliding-to-email" || viewState === "sliding-from-methods") finishSlide("email")
   }
 
   return (
@@ -757,9 +736,13 @@ function SignInForm({
                       <SignInEmailField
                         email={email}
                         error={isProd ? emailFeedback : emailError}
+                        onFocus={() => { if (turnstileEnabled) setEmailTurnstileActivated(true) }}
                         onChange={(event) => {
-                          setEmail(event.target.value)
+                          const nextValue = event.target.value
+                          setEmail(nextValue)
                           setEmailError("")
+                          clearPendingEmailSubmit()
+                          if (turnstileEnabled && nextValue.trim()) setEmailTurnstileActivated(true)
                         }}
                       />
                       {!isProd && localPasswordRequired ? (
@@ -784,31 +767,31 @@ function SignInForm({
                           />
                         </Field>
                       ) : null}
-                      {turnstileEnabled ? (
-                        <TurnstileSlot
-                          containerRef={emailTurnstile.containerRef}
-                          failed={emailTurnstile.failed}
-                          onRetry={emailTurnstile.retry}
-                          testId="sign-in-turnstile"
-                          className="pt-1"
-                        />
-                      ) : null}
-                      <div className="relative">
-                        <Button
-                          variant="default"
-                          size="lg"
-                          type="submit"
-                          disabled={
-                            loading
-                            || isTransitioning
-                            || (isProd && isCoolingDown)
-                            || (turnstileEnabled && !emailTurnstile.token)
-                          }
-                          className="h-11 w-full justify-center px-4 text-sm font-medium"
-                        >
-                          {isProd ? sendLabel : loading ? "Signing in..." : "Sign in"}
-                        </Button>
-
+                      <div className="flex flex-col">
+                        {emailTurnstileActive ? (
+                          <TurnstileSlot
+                            containerRef={emailTurnstile.containerRef}
+                            interactive={emailTurnstile.interactive}
+                            failed={emailTurnstile.failed}
+                            onRetry={emailTurnstile.retry}
+                            testId="sign-in-turnstile"
+                            className="pt-1 pb-2"
+                          />
+                        ) : null}
+                        <div className="relative">
+                          <Button
+                            variant="default"
+                            size="lg"
+                            type="submit"
+                            disabled={
+                              loading || emailVerifying || isTransitioning
+                              || (isProd && isCoolingDown) || (emailTurnstileActive && emailTurnstile.failed)
+                            }
+                            className="h-11 w-full justify-center px-4 text-sm font-medium"
+                          >
+                            {isProd ? sendLabel : loading ? "Signing in..." : "Sign in"}
+                          </Button>
+                        </div>
                       </div>
                     </fieldset>
                   </form>
@@ -849,24 +832,27 @@ function SignInForm({
                   Didn&apos;t get it? Check your spam folder or resend.
                 </p>
                 <div className="flex flex-col gap-1.5">
-                  {resendTurnstileActive ? (
-                    <TurnstileSlot
-                      containerRef={resendTurnstile.containerRef}
-                      failed={resendTurnstile.failed}
-                      onRetry={resendTurnstile.retry}
-                      testId="sign-in-resend-turnstile"
-                      className="pb-1"
-                    />
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    type="button"
-                    className="h-11 w-full sm:h-9"
-                    disabled={resendButtonDisabled}
-                    onClick={handleResendClick}
-                  >
-                    {resendButtonLabel}
-                  </Button>
+                  <div className="flex flex-col">
+                    {resendTurnstileActive ? (
+                      <TurnstileSlot
+                        containerRef={resendTurnstile.containerRef}
+                        interactive={resendTurnstile.interactive}
+                        failed={resendTurnstile.failed}
+                        onRetry={resendTurnstile.retry}
+                        testId="sign-in-resend-turnstile"
+                        className="pb-2.5"
+                      />
+                    ) : null}
+                    <Button
+                      variant="outline"
+                      type="button"
+                      className="h-11 w-full sm:h-9"
+                      disabled={resendButtonDisabled}
+                      onClick={handleResendClick}
+                    >
+                      {resendButtonLabel}
+                    </Button>
+                  </div>
                   <Button
                     variant="ghost"
                     type="button"

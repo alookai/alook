@@ -982,6 +982,70 @@ describe("auth, native OAuth, and ws/token routes", () => {
     }
   })
 
+  it("enforces Turnstile action allowlist for OTP send while tolerating missing/empty action during rollout", async () => {
+    const handler = vi.fn(async () => Response.json({ ok: true }))
+    mockGetAuth.mockReturnValue({ handler })
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+
+    try {
+      const turnstileEnv: ApiEnv = {
+        ...testEnv,
+        NODE_ENV: "production",
+        TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+        TURNSTILE_SECRET_KEY: "test-turnstile-secret-never-logged",
+      }
+
+      for (const allowedAction of ["email-otp-send", "email-otp-resend", "", undefined]) {
+        fetchSpy.mockResolvedValueOnce(
+          Response.json({
+            success: true,
+            hostname: "alook.ai",
+            ...(allowedAction !== undefined ? { action: allowedAction } : {}),
+          }),
+        )
+        const res = await app.request(
+          "https://alook.ai/api/auth/email-otp/send-verification-otp",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "CF-Connecting-IP": "198.51.100.22",
+              "X-Turnstile-Token": `tok-action-${allowedAction ?? "missing"}`,
+            },
+            body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+          },
+          turnstileEnv,
+        )
+        expect(res.status, `allowedAction=${String(allowedAction)}`).toBe(200)
+      }
+      expect(handler).toHaveBeenCalledTimes(4)
+
+      for (const badAction of ["other-form", 123]) {
+        fetchSpy.mockResolvedValueOnce(
+          Response.json({ success: true, hostname: "alook.ai", action: badAction }),
+        )
+        const res = await app.request(
+          "https://alook.ai/api/auth/email-otp/send-verification-otp",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "CF-Connecting-IP": "198.51.100.22",
+              "X-Turnstile-Token": `tok-bad-action-${String(badAction)}`,
+            },
+            body: JSON.stringify({ email: "alice@gmail.com", type: "sign-in" }),
+          },
+          turnstileEnv,
+        )
+        expect(res.status, `badAction=${String(badAction)}`).toBe(403)
+        await expect(res.json()).resolves.toMatchObject({ code: "TURNSTILE_FAILED" })
+      }
+      expect(handler).toHaveBeenCalledTimes(4)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
   it("blocks /api/auth/update-user, exposes localPasswordRequired on /api/auth/config, and rejects bot/deleted WS tokens", async () => {
     const updateRes = await app.request(
       "https://alook.ai/api/auth/update-user",
