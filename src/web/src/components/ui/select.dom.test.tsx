@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import rawPopover from "./popover.tsx?raw"
 import rawSelect from "./select.tsx?raw"
 import rawTooltip from "./tooltip.tsx?raw"
 import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
@@ -103,6 +104,7 @@ describe("Select scroll buttons", () => {
   })
 
   it("layers the select positioner at z-70 (above z-60 popovers and below z-80 tooltips)", () => {
+    expect(rawPopover).toContain("zIndex: 60")
     expect(rawSelect).toContain('className="isolate z-70"')
     expect(rawSelect).not.toContain('className="isolate z-50"')
     expect(rawTooltip).toContain('className="pointer-events-none isolate z-80"')

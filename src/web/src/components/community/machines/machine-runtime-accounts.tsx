@@ -406,7 +406,7 @@ export function MachineRuntimeAccountsSection({
                 if (Number.isFinite(pct) && pct > 0) void actions?.onSetAutoSwitch?.(true, pct)
               }}
             >
-              <SelectTrigger size="sm" aria-label={`Auto-switch threshold: Below ${pool.switchThresholdPercent}%`} className="h-11 min-w-28 shrink-0 text-xs font-medium tabular-nums sm:h-8">
+              <SelectTrigger size="sm" aria-label={`Auto-switch threshold: Below ${pool.switchThresholdPercent}%`} className="min-w-28 shrink-0 text-xs font-medium tabular-nums data-[size=sm]:h-11 sm:data-[size=sm]:h-8">
                 <SelectValue>{`Below ${pool.switchThresholdPercent}%`}</SelectValue>
               </SelectTrigger>
               <SelectContent align="end" sideOffset={4} alignItemWithTrigger={false} className="min-w-36">
@@ -472,7 +472,7 @@ function MachineAccountsDialogBody({
               ref={providerScrollerRef}
               aria-label="AI agents"
               onKeyDown={onProviderRailKeyDown}
-              className="w-fit flex-nowrap overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3"
+              className="w-fit flex-nowrap overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 group-data-horizontal/tabs:h-auto"
             >
               {supportedRuntimeIds.map((runtimeId) => {
                 const count = getPool?.(runtimeId)?.accounts.length ?? 1

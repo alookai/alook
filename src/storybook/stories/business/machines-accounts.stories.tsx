@@ -273,11 +273,28 @@ export const PowerUserDarkMenuAndLowQuota: Story = {
 }
 
 export const MobileLightManageAccountsSheet: Story = {
+  globals: { viewport: { value: "mobile2" } },
   render: () => <MachinesAccountsSurface mobile preset="multi" />,
   play: async ({ canvasElement }) => {
     await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
     await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
-    await waitFor(async () => { await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull() })
+    const sheet = await waitFor(async () => {
+      const node = document.querySelector<HTMLElement>(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(node).not.toBeNull()
+      return node!
+    })
+    // Verify real Chromium mobile (< 640px) touch-target heights: SelectTrigger >= 44px and TabsList does not clip 44px TabsTrigger.
+    await expect(window.innerWidth).toBeLessThan(640)
+    const selectTrigger = sheet.querySelector<HTMLElement>('[role="combobox"]')
+    const tabList = sheet.querySelector<HTMLElement>('[role="tablist"]')
+    const firstTab = sheet.querySelector<HTMLElement>('[role="tab"]')
+    await expect(selectTrigger).not.toBeNull()
+    await expect(tabList).not.toBeNull()
+    await expect(firstTab).not.toBeNull()
+    await expect(selectTrigger!.getBoundingClientRect().height).toBeGreaterThanOrEqual(44)
+    const tabHeight = firstTab!.getBoundingClientRect().height
+    await expect(tabHeight).toBeGreaterThanOrEqual(44)
+    await expect(tabList!.getBoundingClientRect().height).toBeGreaterThanOrEqual(tabHeight)
   },
 }
 

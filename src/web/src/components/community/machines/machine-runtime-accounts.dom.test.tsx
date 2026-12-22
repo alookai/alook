@@ -323,7 +323,9 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(view.getByTestId(tid.machineRuntimeAutoSwitch("m1", "claude")))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: false, switchThresholdPercent: 5, expectedRevision: 4 }))
 
-    await user.click(screen.getByRole("combobox", { name: "Auto-switch threshold: Below 5%" }))
+    const thresholdTrigger = screen.getByRole("combobox", { name: "Auto-switch threshold: Below 5%" })
+    expect(thresholdTrigger).toHaveClass("data-[size=sm]:h-11", "sm:data-[size=sm]:h-8")
+    await user.click(thresholdTrigger)
     await user.click(await screen.findByRole("option", { name: "Below 10%" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 4 }))
     // Selecting an option from the Select popup must keep the outer runtime Popover open.
@@ -494,6 +496,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     expect(tabList.className).toContain("flex-nowrap")
     expect(tabList.className).toContain("overflow-x-auto")
     expect(tabList.className).toContain("scroll-fade-x")
+    expect(tabList.className).toContain("group-data-horizontal/tabs:h-auto")
     expect(screen.getAllByRole("tab")).toHaveLength(5)
     // TabsCount renders for multi-account pools (Claude=6, Devin=2) and omits single-account pools (Codex/Antigravity/OpenCode).
     const tabCounts = Array.from(tabList.querySelectorAll('[data-slot="tabs-count"]')).map((el) => el.textContent)
