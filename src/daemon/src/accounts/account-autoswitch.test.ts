@@ -552,4 +552,104 @@ describe("AccountAutoSwitchCoordinator", () => {
     await expect(rateLimitTask).resolves.toBe(true);
     expect(store.getState("codex").activeAccountId).toBe("acc_unknown");
   });
+
+  it("keeps reactive-only devin and opencode pools free of proactive quota polling while auto-switching on rate limits with parsed resetsAt", async () => {
+    const root = makeTmp();
+    const fixedNow = Date.UTC(2026, 11, 22, 10, 0, 0);
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => fixedNow });
+    store.addOrUpdateAccount("devin", { id: "acc_d1", label: "Devin Alt" });
+    store.setPolicy("devin", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+    store.addOrUpdateAccount("opencode", { id: "acc_o1", label: "OpenCode Alt" });
+    store.setPolicy("opencode", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const probeQuota = vi.fn(async () => quotaWithRemaining(80));
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota,
+      now: () => fixedNow,
+      onAccountSwitched,
+    });
+
+    // Reactive-only pools NEVER trigger quota polling
+    expect(coordinator.resolveActiveQuotaReadTarget("devin")).toEqual({ kind: "unmanaged" });
+    expect(coordinator.resolveActiveQuotaReadTarget("opencode")).toEqual({ kind: "unmanaged" });
+    await coordinator.probeAccount("devin", null, { force: true });
+    await coordinator.refreshPoolQuotas("devin", { force: true });
+    await coordinator.refreshPoolQuotas("opencode", { force: true });
+    await coordinator.notifyManualSwitch("devin", null, "acc_d1");
+    await coordinator.notifyManualSwitch("devin", "acc_d1", null);
+    expect(probeQuota).not.toHaveBeenCalled();
+
+    // Devin quota_exhausted parses exact UTC reset time into cooldownUntil and switches to acc_d1
+    await expect(coordinator.handleRuntimeError({
+      backendId: "devin",
+      code: "devin.quota_exhausted",
+      message: "Your daily usage quota has been exhausted. Resets at 14:15 UTC.",
+      accountId: null,
+    })).resolves.toBe(true);
+    expect(store.getState("devin").activeAccountId).toBe("acc_d1");
+    expect(store.getState("devin").defaultCooldownUntil).toBe("2026-12-22T14:16:00.000Z");
+
+    // Second Devin rate limit parses relative wait ("in 10 minutes") and refuses switching back to cooling default
+    await expect(coordinator.handleRuntimeError({
+      backendId: "devin",
+      code: "devin.rate_limited",
+      message: "Reached free model rate limit. Try again in 10 minutes.",
+      accountId: "acc_d1",
+    })).resolves.toBe(false);
+    expect(store.getState("devin").accounts[0]?.cooldownUntil).toBe("2026-12-22T10:10:00.000Z");
+
+    // OpenCode 429 triggers reactive auto-switch with default cooldown
+    await expect(coordinator.handleRuntimeError({
+      backendId: "opencode",
+      code: "opencode.turn_failed",
+      message: "HTTP 429 Too Many Requests",
+      accountId: null,
+    })).resolves.toBe(true);
+    expect(store.getState("opencode").activeAccountId).toBe("acc_o1");
+    expect(store.getState("opencode").defaultCooldownUntil).toBeTruthy();
+
+    // Extreme Devin relative wait (300 days) is clamped to 14 days max so state.json is never poisoned
+    await coordinator.handleRuntimeError({
+      backendId: "devin",
+      code: "devin.rate_limited",
+      message: "Reached free model rate limit. Try again in 300 days.",
+      accountId: "acc_d1",
+    });
+    expect(store.getState("devin").accounts[0]?.cooldownUntil).toBe(
+      new Date(fixedNow + 14 * 24 * 60 * 60_000).toISOString(),
+    );
+    expect(probeQuota).not.toHaveBeenCalled();
+
+    // Local clone turn_failed forwards onRuntimeError with backendId + accountId into auto-switch
+    const { handleCloneSessionEvent } = await import("../clones/runtime-events.js");
+    const cloneStore = new AccountStore({ alookHome: join(makeTmp(), ".alook"), hostHomeDir: root, now: () => fixedNow });
+    cloneStore.addOrUpdateAccount("devin", { id: "acc_d2", label: "Devin Clone Alt" });
+    cloneStore.setPolicy("devin", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+    const cloneCoord = new AccountAutoSwitchCoordinator({ store: cloneStore, now: () => fixedNow });
+    const runtimeErrors: Array<Parameters<typeof cloneCoord.handleRuntimeError>[0]> = [];
+    handleCloneSessionEvent(
+      {
+        store: {} as never, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10, maxConsecutiveSendFailures: 3,
+        isClosing: () => true, resolveMainHandle: () => null, setCloneWorking: vi.fn(), wakeMainBot: vi.fn(),
+        hibernateEntry: vi.fn(async () => {}), onCloneIdle: vi.fn(), fallbackFromStaleResume: vi.fn(),
+        terminateCloneWithNotice: vi.fn(async () => {}), postCloneNoticeAndWake: vi.fn(async () => {}),
+        onRuntimeError: (info) => { runtimeErrors.push(info); },
+      },
+      {
+        agentId: "bot_1", handle: "Elwira#8700#1", pinned: false, voucher: "v", session: {} as never,
+        backendId: "devin", accountId: null, configuredModel: null, observedModel: null, ephemeralWorkDir: root,
+        resumedFromSessionId: null, sessionEstablished: true, unsubscribe: vi.fn(), busy: true,
+        steeringInFlight: false, steerReturnedWhileInFlight: false, committedSteerReverts: [],
+        workingReported: true, workingSince: null, turnStartedForCurrentSend: true, dirty: false,
+        stopping: false, flushGen: 0, consecutiveSendFailures: 0, retryTimer: null, idleTimer: null,
+        stuckTurnTimer: null, pendingCommit: null,
+      },
+      { type: "turn_failed", code: "devin.rate_limited", reason: "Reached free model rate limit. Try again in 10 minutes." },
+    );
+    expect(runtimeErrors).toHaveLength(1);
+    await expect(cloneCoord.handleRuntimeError(runtimeErrors[0]!)).resolves.toBe(true);
+    expect(cloneStore.getState("devin").activeAccountId).toBe("acc_d2");
+  });
 });

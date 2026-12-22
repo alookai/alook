@@ -55,6 +55,7 @@ import {
   type CloneActivityChangeEvent,
   type CloneProviderQuotaEvent,
   type CloneTokenUsageEvent,
+  type LocalCloneRuntimeOptions,
 } from "./runtime.js";
 import { DEFAULT_SOFT_DELETE_GC_INTERVAL_MS } from "./soft-delete.js";
 import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
@@ -93,6 +94,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
+  onRuntimeError?: LocalCloneRuntimeOptions["onRuntimeError"];
   idleTimeoutMs?: number;
   inactivityDeleteMs?: number;
   maxLifetimeMs?: number;
@@ -484,6 +486,7 @@ export function createDaemonLocalCloneRuntime(
     activeAccountIdFor: deps.activeAccountIdFor,
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,
+    onRuntimeError: deps.onRuntimeError,
     onError: (agentId, cloneHandle, error) => {
       deps.log.warn("local clone error", {
         agentId,

@@ -261,6 +261,8 @@ describe("POST /api/community/machines/:id/accounts", () => {
       { type: "login_start", poolId: "claude", accountId: "acct_1", label: "Backup" },
       { type: "login_submit_code", poolId: "claude", flowId: "flow_1", code: "SENSITIVE_OAUTH_CODE_9876" },
       { type: "login_cancel", poolId: "claude", flowId: "flow_1" },
+      { type: "login_start", poolId: "devin", label: "Devin Work" },
+      { type: "login_submit_code", poolId: "opencode", flowId: "flow_oc", code: "SENSITIVE_OAUTH_CODE_9876" },
     ] as const
 
     try {

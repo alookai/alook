@@ -46,6 +46,7 @@ export type ConnectionState =
     connectedAt?: number
     pii?: boolean
     accounts?: boolean
+    accountsReactive?: boolean
     imConnector?: boolean
     emailConnector?: boolean
     modelDiscovery?: boolean

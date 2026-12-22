@@ -3,6 +3,13 @@ import { encodeCommunityBrowserEvent, MachineAccountsResultFrameSchema, WS_EVENT
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 
+const COMPACT_LABEL_MAX_CHARS = 24
+
+function truncateLabel(label: string, maxChars: number): string {
+  const chars = [...label]
+  return chars.length <= maxChars ? label : chars.slice(0, maxChars).join("")
+}
+
 function stripSnapshotQuotas(event: CommunityMachineAccounts): CommunityMachineAccounts {
   return {
     ...event,
@@ -14,6 +21,42 @@ function stripSnapshotQuotas(event: CommunityMachineAccounts): CommunityMachineA
       })),
     },
   }
+}
+
+function compactSnapshotStage2(event: CommunityMachineAccounts): CommunityMachineAccounts {
+  return {
+    ...event,
+    snapshot: {
+      ...event.snapshot,
+      pools: event.snapshot.pools.map(({ loginFlow: _loginFlow, ...pool }) => ({
+        ...pool,
+        accounts: pool.accounts.map((summary) => ({
+          ...summary,
+          label: truncateLabel(summary.label, COMPACT_LABEL_MAX_CHARS),
+        })),
+      })),
+    },
+  }
+}
+
+function boundAccountsEvent(baseEvent: CommunityMachineAccounts): { event: CommunityMachineAccounts; stage: 0 | 1 | 2 | 3 } {
+  if (encodeCommunityBrowserEvent(baseEvent).ok) return { event: baseEvent, stage: 0 }
+  const stage1 = stripSnapshotQuotas(baseEvent)
+  if (encodeCommunityBrowserEvent(stage1).ok) return { event: stage1, stage: 1 }
+  const stage2 = compactSnapshotStage2(stage1)
+  if (encodeCommunityBrowserEvent(stage2).ok) return { event: stage2, stage: 2 }
+  // Stage 3 fallback: keep only default and active accounts per pool (guaranteed << 64 KiB).
+  const stage3: CommunityMachineAccounts = {
+    ...stage2,
+    snapshot: {
+      ...stage2.snapshot,
+      pools: stage2.snapshot.pools.map((pool) => ({
+        ...pool,
+        accounts: pool.accounts.filter((a) => a.isDefault || a.id === pool.activeAccountId),
+      })),
+    },
+  }
+  return { event: stage3, stage: 3 }
 }
 
 export async function handleAccountsResultFrame(
@@ -30,9 +73,11 @@ export async function handleAccountsResultFrame(
     if (epoch.type === "stale_epoch") return true
     const { type: _frameType, ...payload } = input.data
     const baseEvent: CommunityMachineAccounts = { ...payload, type: WS_EVENTS.MACHINE_ACCOUNTS, machineId: identity.machineId }
-    const encoded = encodeCommunityBrowserEvent(baseEvent)
-    if (!encoded.ok) context.log.warn("machine accounts event oversized; stripped quota details", { machineId: identity.machineId })
-    await notifyUserDO(context, identity.userId, encoded.ok ? baseEvent : stripSnapshotQuotas(baseEvent))
+    const bounded = boundAccountsEvent(baseEvent)
+    if (bounded.stage > 0) {
+      context.log.warn("machine accounts event oversized; degraded snapshot", { machineId: identity.machineId, stage: bounded.stage })
+    }
+    await notifyUserDO(context, identity.userId, bounded.event)
   } catch {
     context.log.warn("machine accounts result unavailable", { machineId: identity.machineId })
   }

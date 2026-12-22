@@ -369,6 +369,7 @@ function MachineCardBody({
           busy={accounts.busy}
           error={accounts.error}
           unavailableNotice={accounts.unavailableNotice}
+          getPoolUnavailableNotice={accounts.getPoolUnavailableNotice}
           onRefresh={() => accounts.refresh(true)}
         />
       )}

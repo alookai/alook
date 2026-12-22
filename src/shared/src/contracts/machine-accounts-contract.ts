@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProviderQuotaObservationSchema } from "../models/provider-telemetry";
 
 export const MACHINE_ACCOUNTS_CAPABILITY = "accounts-v1";
+export const MACHINE_ACCOUNTS_REACTIVE_CAPABILITY = "accounts-v1-reactive";
 export const MACHINE_ACCOUNTS_REQUEST_MAX_BYTES = 8 * 1024;
 export const MACHINE_ACCOUNTS_MAX_PER_POOL = 32;
 
@@ -15,11 +16,17 @@ export const MACHINE_ACCOUNTS_ERROR_CODES = [
 export const MachineAccountsErrorCodeSchema = z.enum(MACHINE_ACCOUNTS_ERROR_CODES);
 export type MachineAccountsErrorCode = z.infer<typeof MachineAccountsErrorCodeSchema>;
 
-export const MachineAccountPoolIdSchema = z.enum(["claude", "codex", "agy"]);
+export const MachineAccountPoolIdSchema = z.enum(["claude", "codex", "agy", "devin", "opencode"]);
 export type MachineAccountPoolId = z.infer<typeof MachineAccountPoolIdSchema>;
 
+const REACTIVE_ONLY_ACCOUNT_POOLS: ReadonlySet<MachineAccountPoolId> = new Set(["devin", "opencode"]);
+
+export function isReactiveOnlyAccountPool(poolId: MachineAccountPoolId): boolean {
+  return REACTIVE_ONLY_ACCOUNT_POOLS.has(poolId);
+}
+
 export function resolveMachineAccountPoolId(backendId: string): MachineAccountPoolId | null {
-  if (backendId === "claude" || backendId === "agy") return backendId;
+  if (backendId === "claude" || backendId === "agy" || backendId === "devin" || backendId === "opencode") return backendId;
   return backendId === "codex-cli" || backendId === "codex-app" ? "codex" : null;
 }
 
@@ -58,7 +65,7 @@ export const MachineAccountPoolStateSchema = z.object({
 });
 export const MachineAccountsSnapshotSchema = z.object({
   revision: expectedRevision,
-  pools: z.array(MachineAccountPoolStateSchema).max(3).refine((items) => uniqueBy(items, (p) => p.poolId), { error: "duplicate poolId" }),
+  pools: z.array(MachineAccountPoolStateSchema).max(5).refine((items) => uniqueBy(items, (p) => p.poolId), { error: "duplicate poolId" }),
 });
 
 const poolOp = z.strictObject({ poolId: MachineAccountPoolIdSchema });

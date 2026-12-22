@@ -1,11 +1,12 @@
 import { EventEmitter } from "node:events";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineAccountLoginFlowSchema } from "@alook/shared";
+import { validateOpenCodeAuthJson, writePrivateAtomic } from "./account-credentials.js";
 import { AccountLoginManager, type LoginChildProcess } from "./account-login.js";
-import { AccountStore } from "./account-store.js";
+import { AccountStore, MAX_ACCOUNTS, type AccountPool } from "./account-store.js";
 
 const tmpDirs: string[] = [];
 function makeTmp(): string {
@@ -582,8 +583,230 @@ setInterval(() => {}, 1000);
     });
     expect(await defaultResolveMgr.startLogin("claude")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
     expect(await defaultResolveMgr.startLogin("codex")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+    expect(await defaultResolveMgr.startLogin("devin")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+    expect(await defaultResolveMgr.startLogin("opencode")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
     const agyRes = await defaultResolveMgr.startLogin("agy");
     expect(agyRes.ok).toBe(true);
     await defaultResolveMgr.cancelAll();
   }, 25_000);
+
+  it("runs Devin manual-token login, rejects parent/file symlinks, enforces 0600, and promotes staging dir", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const runDevinCase = async (
+      platform: NodeJS.Platform,
+      onStarted: (ctx: { child: ReturnType<typeof fakeChild>; args: string[]; env: NodeJS.ProcessEnv; flowId: string; accountId: string; mgr: AccountLoginManager }) => void,
+    ) => {
+      const child = fakeChild();
+      let capturedArgs: string[] = [];
+      let capturedEnv: NodeJS.ProcessEnv = {};
+      const mgr = new AccountLoginManager({
+        store,
+        hostHomeDir: root,
+        platform,
+        resolveCommand: () => (platform === "win32" ? "C:\\devin\\devin.exe" : "/usr/local/bin/devin"),
+        spawn: (_cmd, args, opts) => { capturedArgs = args; capturedEnv = opts.env; return child; },
+        terminateProcess: vi.fn(),
+      });
+      const started = await mgr.startLogin("devin", { label: "Devin Work" });
+      expect(started.ok).toBe(true);
+      if (!started.ok) throw new Error("expected start");
+      const done = mgr.awaitLogin("devin")!;
+      onStarted({ child, args: capturedArgs, env: capturedEnv, flowId: started.flow.flowId, accountId: started.accountId, mgr });
+      child.closeWith(0);
+      return { flow: await done, accountId: started.accountId };
+    };
+
+    const ok = await runDevinCase("darwin", ({ child, args, env, flowId, mgr }) => {
+      expect(args).toEqual(["auth", "login", "--force-manual-token-flow"]);
+      expect(env.WINDSURF_API_KEY).toBeUndefined();
+      expect(env.DEVIN_HOME).toBeUndefined();
+      child.emitStdout("Open https://app.devin.ai/cli-login\nPaste your API key: ");
+      expect(MachineAccountLoginFlowSchema.parse(mgr.getLoginFlow("devin"))).toMatchObject({
+        status: "awaiting_code",
+        verificationUrl: "https://app.devin.ai/cli-login",
+      });
+      expect(mgr.submitLoginCode("devin", "sk-devin-token", flowId)).toEqual({ ok: true });
+      expect(child.writes).toEqual(["sk-devin-token\n"]);
+      const credDir = join(env.XDG_DATA_HOME!, "devin");
+      mkdirSync(credDir, { recursive: true });
+      writeFileSync(join(credDir, "credentials.toml"), 'windsurf_api_key = "sk-devin-token"\n', { mode: 0o644 });
+    });
+    expect(ok.flow.status).toBe("completed");
+    const promotedCred = join(store.accountHomeDir("devin", ok.accountId), "data", "devin", "credentials.toml");
+    expect(existsSync(promotedCred)).toBe(true);
+    if (process.platform !== "win32") expect(lstatSync(promotedCred).mode & 0o777).toBe(0o600);
+
+    // Missing credentials.toml fails
+    expect((await runDevinCase("darwin", () => {})).flow.status).toBe("failed");
+
+    // Whitespace windsurf_api_key on Windows APPDATA fails
+    expect((await runDevinCase("win32", ({ env }) => {
+      expect(env.APPDATA).toBeTruthy();
+      mkdirSync(join(env.APPDATA!, "devin"), { recursive: true });
+      writeFileSync(join(env.APPDATA!, "devin", "credentials.toml"), 'windsurf_api_key = "   "\n');
+    })).flow.status).toBe("failed");
+
+    // Parent-dir symlink and file symlink are both rejected
+    if (process.platform !== "win32") {
+      const outside = join(root, "outside-devin");
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, "credentials.toml"), 'windsurf_api_key = "escaped"\n');
+
+      expect((await runDevinCase("darwin", ({ env }) => {
+        const devinDir = join(env.XDG_DATA_HOME!, "devin");
+        rmSync(devinDir, { recursive: true, force: true });
+        symlinkSync(outside, devinDir);
+      })).flow.status).toBe("failed");
+
+      expect((await runDevinCase("darwin", ({ env }) => {
+        symlinkSync(join(outside, "credentials.toml"), join(env.XDG_DATA_HOME!, "devin", "credentials.toml"));
+      })).flow.status).toBe("failed");
+    }
+  });
+
+  it("runs non-hanging guided OpenCode API-key login, rejects malformed/reserved inputs, rolls back on cap/persist failure, and blocks symlinks", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const spawnSpy = vi.fn();
+    const mgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: (p: AccountPool) => (p === "opencode" ? "/usr/local/bin/opencode" : undefined),
+      spawn: spawnSpy,
+      terminateProcess: vi.fn(),
+    });
+
+    // 1. Bare API key -> default provider "opencode", zero subprocesses spawned, 0600 auth.json
+    const s1 = await mgr.startLogin("opencode", { label: "OC Bare" });
+    expect(s1.ok).toBe(true);
+    if (!s1.ok) return;
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(s1.flow).toMatchObject({ status: "awaiting_code", verificationUrl: "https://opencode.ai/auth" });
+
+    // Reject empty, URLs, malformed/empty prefixes, reserved prototype keys, whitespace in keys, control chars, >512 chars
+    for (const bad of [
+      "   ",
+      "anthropic:",
+      ":sk-123",
+      "https://opencode.ai/auth",
+      "http://example.com/key",
+      "../evil:sk-123",
+      "bad provider:sk-123",
+      "__proto__:sk-123",
+      "constructor:sk-123",
+      "prototype:sk-123",
+      "toString:sk-123",
+      "valueOf:sk-123",
+      "sk-123 456",
+      "anthropic:sk-123 456",
+      "sk-ctrl\u0007key",
+      "k".repeat(513),
+    ]) {
+      expect(mgr.submitLoginCode("opencode", bad, s1.flow.flowId)).toMatchObject({ ok: false, code: "LOGIN_CODE_INVALID" });
+    }
+    expect(mgr.isLoginActive("opencode")).toBe(true);
+
+    const done1 = mgr.awaitLogin("opencode")!;
+    expect(mgr.submitLoginCode("opencode", "sk-oc-bare-123", s1.flow.flowId)).toEqual({ ok: true });
+    expect((await done1).status).toBe("completed");
+    const auth1 = join(store.accountHomeDir("opencode", s1.accountId), "data", "opencode", "auth.json");
+    expect(JSON.parse(readFileSync(auth1, "utf8"))).toEqual({ opencode: { type: "api", key: "sk-oc-bare-123" } });
+    if (process.platform !== "win32") expect(lstatSync(auth1).mode & 0o777).toBe(0o600);
+
+    // 2. Explicit <provider>:<apiKey> + cancel cleanup
+    const s2 = await mgr.startLogin("opencode", { label: "OC Anthropic" });
+    expect(s2.ok).toBe(true);
+    if (!s2.ok) return;
+    expect(mgr.submitLoginCode("opencode", "Anthropic:sk-ant-999", s2.flow.flowId)).toEqual({ ok: true });
+    const auth2 = join(store.accountHomeDir("opencode", s2.accountId), "data", "opencode", "auth.json");
+    expect(JSON.parse(readFileSync(auth2, "utf8"))).toEqual({ anthropic: { type: "api", key: "sk-ant-999" } });
+
+    const s3 = await mgr.startLogin("opencode");
+    expect(s3.ok).toBe(true);
+    if (!s3.ok) return;
+    expect(await mgr.cancelLogin("opencode", s3.flow.flowId)).toEqual({ ok: true });
+    expect(mgr.isLoginActive("opencode")).toBe(false);
+
+    // 3. Account-cap (32 accounts): pre-check rejects cleanly, settles flow without wedging, orphans zero files
+    const capRoot = makeTmp();
+    const capStore = new AccountStore({ alookHome: join(capRoot, ".alook"), hostHomeDir: capRoot });
+    for (let i = 1; i < MAX_ACCOUNTS; i += 1) {
+      capStore.addOrUpdateAccount("opencode", { id: `oc_${i}`, label: `OC ${i}` });
+    }
+    const capMgr = new AccountLoginManager({
+      store: capStore,
+      hostHomeDir: capRoot,
+      resolveCommand: () => "/usr/local/bin/opencode",
+      spawn: spawnSpy,
+      terminateProcess: vi.fn(),
+    });
+    const capStart = await capMgr.startLogin("opencode");
+    expect(capStart.ok).toBe(true);
+    if (!capStart.ok) return;
+    const capDone = capMgr.awaitLogin("opencode")!;
+    expect(capMgr.submitLoginCode("opencode", "sk-over-cap", capStart.flow.flowId)).toMatchObject({
+      ok: false,
+      code: "ACCOUNT_LIMIT_REACHED",
+    });
+    expect((await capDone).status).toBe("failed");
+    expect(capMgr.isLoginActive("opencode")).toBe(false);
+    expect(existsSync(capStore.accountDir("opencode", capStart.accountId))).toBe(false);
+
+    // 4. Post-promote rollback when addOrUpdateAccount throws: cleans promoted dir and settles flow
+    const rbRoot = makeTmp();
+    const rbStore = new AccountStore({ alookHome: join(rbRoot, ".alook"), hostHomeDir: rbRoot });
+    const rbMgr = new AccountLoginManager({
+      store: rbStore,
+      hostHomeDir: rbRoot,
+      resolveCommand: () => "/usr/local/bin/opencode",
+      spawn: spawnSpy,
+      terminateProcess: vi.fn(),
+    });
+    const rbStart = await rbMgr.startLogin("opencode");
+    expect(rbStart.ok).toBe(true);
+    if (!rbStart.ok) return;
+    const addSpy = vi.spyOn(rbStore, "addOrUpdateAccount").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const rbDone = rbMgr.awaitLogin("opencode")!;
+    expect(rbMgr.submitLoginCode("opencode", "sk-rollback", rbStart.flow.flowId)).toMatchObject({
+      ok: false,
+      code: "LOGIN_CODE_FAILED",
+    });
+    addSpy.mockRestore();
+    expect((await rbDone).status).toBe("failed");
+    expect(rbMgr.isLoginActive("opencode")).toBe(false);
+    expect(existsSync(rbStore.accountDir("opencode", rbStart.accountId))).toBe(false);
+
+    // 5. Rejects invalid auth.json and symlinks on parent dir or auth.json
+    const badStage = join(root, "oc-bad");
+    const badDir = join(badStage, "data", "opencode");
+    mkdirSync(badDir, { recursive: true });
+    expect(validateOpenCodeAuthJson(badStage, process.platform)).toBe(false);
+    writeFileSync(join(badDir, "auth.json"), JSON.stringify({ openai: { type: "api", key: "   " } }));
+    expect(validateOpenCodeAuthJson(badStage, process.platform)).toBe(false);
+    writeFileSync(join(badDir, "auth.json"), JSON.stringify({ openai: { type: "oauth", access: "tok" } }));
+    expect(validateOpenCodeAuthJson(badStage, process.platform)).toBe(true);
+    writeFileSync(join(badDir, "auth.json"), JSON.stringify({ openai: { type: "wellknown", key: "k", token: "t" } }));
+    expect(validateOpenCodeAuthJson(badStage, process.platform)).toBe(true);
+
+    if (process.platform !== "win32") {
+      const outside = join(root, "outside-oc");
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, "auth.json"), JSON.stringify({ opencode: { type: "api", key: "escaped" } }));
+
+      const symFileStage = join(root, "oc-sym-file");
+      mkdirSync(join(symFileStage, "data", "opencode"), { recursive: true });
+      symlinkSync(join(outside, "auth.json"), join(symFileStage, "data", "opencode", "auth.json"));
+      expect(validateOpenCodeAuthJson(symFileStage, process.platform)).toBe(false);
+      expect(() => writePrivateAtomic(symFileStage, join(symFileStage, "data", "opencode", "auth.json"), "{}", process.platform)).toThrow("Unsafe staging path");
+
+      const symParentStage = join(root, "oc-sym-parent");
+      mkdirSync(join(symParentStage, "data"), { recursive: true });
+      symlinkSync(outside, join(symParentStage, "data", "opencode"));
+      expect(validateOpenCodeAuthJson(symParentStage, process.platform)).toBe(false);
+      expect(() => writePrivateAtomic(symParentStage, join(symParentStage, "data", "opencode", "auth.json"), "{}", process.platform)).toThrow("Unsafe staging path");
+    }
+  });
 });

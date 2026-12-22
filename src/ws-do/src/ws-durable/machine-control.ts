@@ -13,6 +13,7 @@ import {
   ImCommandSchema,
   isSamePhysicalHost,
   isValidCommunityUserTarget,
+  isReactiveOnlyAccountPool,
   MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
   MachineAccountsManageCommandSchema,
   MachineRefreshCommandSchema,
@@ -154,7 +155,9 @@ export async function handleMachineControlFetch(
     const input = await readBoundedJsonRequest(request, MACHINE_ACCOUNTS_REQUEST_MAX_BYTES)
     const command = MachineAccountsManageCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
-    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "accounts", true))
+    const op = command.data.operation
+    const capability = "poolId" in op && isReactiveOnlyAccountPool(op.poolId) ? "accountsReactive" : "accounts"
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), capability, true))
   }
 
   const workResponse = await handleMachineWorkFetch(context, request, url, (frame) =>
@@ -496,6 +499,7 @@ type MachineForwardCapability =
   | "machineRefresh"
   | "pii"
   | "accounts"
+  | "accountsReactive"
   | "imConnector"
   | "emailConnector"
   | "remoteClones"

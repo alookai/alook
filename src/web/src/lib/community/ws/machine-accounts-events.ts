@@ -1,4 +1,5 @@
 import {
+  isReactiveOnlyAccountPool,
   MachineAccountsErrorCodeSchema,
   type CommunityMachineAccounts,
   type MachineAccountPoolState,
@@ -10,6 +11,7 @@ import {
 } from "@alook/shared"
 import {
   remainingPercent,
+  resetLabel,
   selectMostConstrainedLimit,
   selectPrimaryPoolLimits,
 } from "@/lib/community/bots/quota-helpers"
@@ -23,6 +25,7 @@ export interface MachineAccountsCacheEntry {
   readonly lastEvent?: MachineAccountsEvent
   readonly error?: string
   readonly errorCode?: string
+  readonly reactiveUpdateRequired?: boolean
 }
 
 export interface MachineAccountPoolActions {
@@ -94,6 +97,12 @@ export function isAccountInCooldown(account: MachineAccountSummary, nowMs = Date
   return Number.isFinite(parsed) && parsed > nowMs
 }
 
+export function formatCooldownReset(cooldownUntil: string | undefined, nowMs = Date.now()): string | null {
+  if (!cooldownUntil) return null
+  const label = resetLabel({ resetsAt: cooldownUntil }, nowMs)
+  return label === "Reset unavailable" ? null : label.replace(/^Resets/, "resets")
+}
+
 export function hasPoolAttention(pool: MachineAccountPoolState | undefined): boolean {
   if (!pool || pool.accounts.length === 0) return false
   const active = pool.accounts.find((a) => a.id === resolveActiveAccountId(pool))
@@ -120,6 +129,7 @@ export function handleMachineAccounts(
       || allowRewind
     const snapshot = isFreshSnapshot ? event.snapshot : prev.snapshot
     const applyEventError = Boolean(event.error) && (!event.requestId || matchesPending)
+    const hasReactivePool = Boolean(snapshot?.pools.some((pool) => isReactiveOnlyAccountPool(pool.poolId)))
 
     return {
       snapshot,
@@ -130,6 +140,7 @@ export function handleMachineAccounts(
           }
         : {}),
       lastEvent: event.event ?? prev?.lastEvent,
+      ...(!hasReactivePool && prev?.reactiveUpdateRequired ? { reactiveUpdateRequired: true } : {}),
       ...(applyEventError && event.error
         ? {
             error: formatMachineAccountsError(event.error.code),

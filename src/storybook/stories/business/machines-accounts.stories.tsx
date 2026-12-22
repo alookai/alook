@@ -32,6 +32,8 @@ const WORK_MACBOOK: MachineSummary = {
     { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
     { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
     { id: "agy", version: "1.5.18", status: "healthy", installMethod: "native", updateCapability: "manual" },
+    { id: "devin", version: "0.16.0", status: "healthy", installMethod: "native", updateCapability: "manual" },
+    { id: "opencode", version: "2.0.28", status: "healthy", installMethod: "native", updateCapability: "manual" },
   ],
 }
 
@@ -83,6 +85,8 @@ function buildSnapshots(kind: "single" | "single-signin" | "multi-signin" | "mul
           { poolId: "claude", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74, 121) }], ...(kind === "single-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
           { poolId: "codex", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(86, 181) }] },
           { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
+          { poolId: "devin", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }] },
+          { poolId: "opencode", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }] },
         ],
       },
       [STUDIO_LINUX.id]: studio,
@@ -107,6 +111,20 @@ function buildSnapshots(kind: "single" | "single-signin" | "multi-signin" | "mul
         { poolId: "claude", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 5, accounts: claudeAccounts, ...(kind === "multi-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
         { poolId: "codex", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 10, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(61, 181) }, { id: "team", label: "Team", isDefault: false, order: 1, status: "ready", quota: quota(88, 271) }] },
         { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
+        {
+          poolId: "devin", activeAccountId: "devin-work", autoSwitchEnabled: true, switchThresholdPercent: 5,
+          accounts: [
+            { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", cooldownUntil: minsFromNow(15) },
+            { id: "devin-work", label: "Work", isDefault: false, order: 1, status: "ready" },
+          ],
+        },
+        {
+          poolId: "opencode", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 5,
+          accounts: [
+            { id: "default", label: "Default", isDefault: true, order: 0, status: "ready" },
+            { id: "oc-team", label: "Team", isDefault: false, order: 1, status: "ready" },
+          ],
+        },
       ],
     },
     [STUDIO_LINUX.id]: studio,
@@ -260,6 +278,32 @@ export const MobileLightManageAccountsSheet: Story = {
     await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
     await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
     await waitFor(async () => { await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull() })
+  },
+}
+
+export const ReactivePoolsDevinAndOpenCode: Story = {
+  render: () => <MachinesAccountsSurface preset="multi" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(dialog?.textContent).toContain("Claude")
+      await expect(dialog?.textContent).toContain("Codex")
+      await expect(dialog?.textContent).toContain("Antigravity")
+      await expect(dialog?.textContent).toContain("Devin")
+      await expect(dialog?.textContent).toContain("OpenCode")
+    })
+    const devinTab = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) => el.textContent?.includes("Devin"))
+    await expect(devinTab).toBeDefined()
+    await userEvent.click(devinTab!)
+    await waitFor(async () => {
+      const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(dialog?.textContent).toContain("Rate limited")
+      await expect(dialog?.textContent).toContain("Ready")
+      await expect(dialog?.textContent).toContain("Auto-switch on rate limit")
+      await expect(dialog?.textContent).not.toContain("Below 5%")
+    })
   },
 }
 

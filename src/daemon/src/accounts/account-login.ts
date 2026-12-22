@@ -1,20 +1,26 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import {
-  agySpawnSpec, claudeKeychainServiceName, isAgyVersionAtLeast, killProcessTree,
-  resolveClaudeCommand, resolveCodexCommand, resolveSpawnSpec, scrubbedProbeEnv, spawnAgentProcess,
+  agySpawnSpec, isAgyVersionAtLeast, killProcessTree,
+  resolveClaudeCommand, resolveCliBinary, resolveCodexCommand,
+  resolveSpawnSpec, scrubbedProbeEnv, spawnAgentProcess,
 } from "@alook/agent-driver/host";
 import type { MachineAccountLoginFlow, MachineAccountsErrorCode } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import {
+  parseOpenCodeCredentialInput, validateAgyCreds, validateClaudeAuth,
+  validateCodexAuth, validateDevinAuth, validateOpenCodeAuthJson,
+  writePrivateAtomic,
+} from "./account-credentials.js";
+import {
   applyAccountEnvToBase, buildPoolIsolationEnv, linkClaudeUserExtras,
   MIN_AGY_ACCOUNT_VERSION, mirrorCodexConfigToml, seedAgyNonSecretConfig,
 } from "./account-env.js";
-import { DEFAULT_ACCOUNT_ID, lstatIfExists, type AccountPool, type AccountStore } from "./account-store.js";
+import { AccountStoreError, DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, type AccountPool, type AccountStore } from "./account-store.js";
 
 const execFileAsync = promisify(execFile);
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -22,10 +28,9 @@ const URL_RE = /https?:\/\/[^\s"'<>]+/i;
 const SENSITIVE_URL_PARAM_RE = /(?:^|[?&#])(?:code|access_token|id_token|refresh_token|token)=/i;
 const LOCALHOST_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const DEVICE_CODE_RE = /(?<![A-Za-z0-9-])(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]{4,5}(?![A-Za-z0-9-])/;
-const NEEDS_CODE_RE = /(?:paste|enter|input|submit).{0,40}(?:code|token|url|callback)|authorization code/i;
+const NEEDS_CODE_RE = /(?:paste|enter|input|submit).{0,40}(?:code|token|api[ _-]?key|url|callback)|authorization code/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
-const AGY_SEEDED_FILES = new Set(["settings.json", "AGENTS.md"]);
-const AGY_CRED_KEY_RE = /^(?:access_token|refresh_token|id_token|token|oauth|credentials|accounts)$/i;
+const OPENCODE_AUTH_URL = "https://opencode.ai/auth";
 
 export interface LoginChildProcess extends EventEmitter {
   pid?: number;
@@ -41,81 +46,12 @@ export interface LoginChildProcess extends EventEmitter {
 
 type LoginSpawnFn = (command: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv; shell?: boolean }) => LoginChildProcess;
 type LoginErr = { ok: false; code: MachineAccountsErrorCode; error: string };
-type CredCheck = { ok: true; email?: string } | { ok: false; error: string };
 
 interface ActiveLogin {
-  pool: AccountPool; accountId: string; isReauth: boolean; flow: MachineAccountLoginFlow; child: LoginChildProcess;
+  pool: AccountPool; accountId: string; isReauth: boolean; flow: MachineAccountLoginFlow; child: LoginChildProcess | null;
   stagingDir?: string; accountDir?: string; homeDir?: string; label?: string;
   timer: ReturnType<typeof setTimeout>; done: Promise<MachineAccountLoginFlow>;
   resolveDone: (flow: MachineAccountLoginFlow) => void; settled: boolean;
-}
-
-const tryParseObj = (raw: string | null | undefined): Record<string, unknown> | null => {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw) as unknown;
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch { return null; }
-};
-const parseJwtEmail = (jwt: unknown): string | undefined => {
-  const part = typeof jwt === "string" ? jwt.split(".")[1] : undefined;
-  const email = part ? tryParseObj(Buffer.from(part, "base64url").toString("utf8"))?.email : undefined;
-  return typeof email === "string" && email.includes("@") ? email.trim() : undefined;
-};
-const hasClaudeToken = (raw: string | null | undefined): boolean => {
-  const oauth = tryParseObj(raw)?.claudeAiOauth as { accessToken?: unknown } | undefined;
-  return typeof oauth?.accessToken === "string" && oauth.accessToken.trim().length > 0;
-};
-
-async function validateClaudeAuth(homeDir: string, platform: NodeJS.Platform, readKeychain: (s: string) => Promise<string | null> | string | null): Promise<CredCheck> {
-  if (platform === "darwin") {
-    try { if (hasClaudeToken(await readKeychain(claudeKeychainServiceName(homeDir)))) return { ok: true }; } catch {}
-  }
-  const credPath = join(homeDir, ".credentials.json");
-  if (existsSync(credPath)) {
-    try { if (hasClaudeToken(readFileSync(credPath, "utf8"))) return { ok: true }; } catch {}
-  }
-  return { ok: false, error: "Claude login finished without storing OAuth credentials" };
-}
-
-function validateCodexAuth(dir: string): CredCheck {
-  const authPath = join(dir, "auth.json");
-  if (!existsSync(authPath)) return { ok: false, error: "Codex login finished without creating auth.json" };
-  let p: Record<string, unknown> | null = null;
-  try { p = tryParseObj(readFileSync(authPath, "utf8")); } catch {}
-  if (!p) return { ok: false, error: "Codex auth.json is unreadable or malformed" };
-  const t = p.tokens && typeof p.tokens === "object" ? (p.tokens as Record<string, unknown>) : undefined;
-  if (![t?.access_token, t?.id_token, p.access_token].some((v) => typeof v === "string" && v.trim())) {
-    return { ok: false, error: "Codex auth.json does not contain OAuth tokens" };
-  }
-  const email = parseJwtEmail(t?.id_token) ?? (typeof p.email === "string" && p.email.includes("@") ? p.email.trim() : undefined);
-  return { ok: true, ...(email ? { email } : {}) };
-}
-
-function validateAgyCreds(dir: string): CredCheck {
-  let found = false;
-  let email: string | undefined;
-  for (const rel of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-    if (AGY_SEEDED_FILES.has(rel)) continue;
-    const fullPath = join(dir, rel);
-    try {
-      const st = lstatIfExists(fullPath);
-      if (!st || st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
-    } catch { continue; }
-    let parsed: Record<string, unknown> | null = null;
-    if (rel.endsWith(".json")) {
-      try { parsed = tryParseObj(readFileSync(fullPath, "utf8")); } catch {}
-      if (!parsed || !Object.keys(parsed).some((k) => AGY_CRED_KEY_RE.test(k))) continue;
-    } else if (!/(?:token|auth|cred|account)/i.test(rel)) {
-      continue;
-    }
-    found = true;
-    if (parsed && !email) {
-      const raw = typeof parsed.email === "string" ? parsed.email : typeof parsed.active === "string" ? parsed.active : undefined;
-      email = raw?.includes("@") ? raw.trim() : parseJwtEmail(parsed.id_token);
-    }
-  }
-  return found ? { ok: true, ...(email ? { email } : {}) } : { ok: false, error: "Antigravity login finished without creating isolated token file" };
 }
 
 function sanitizeOAuthUrl(raw: string): string | undefined {
@@ -193,7 +129,9 @@ export class AccountLoginManager {
     }
     const cmd = pool === "claude"
       ? resolveClaudeCommand(deps)
-      : (resolveCodexCommand(undefined, deps, this.platform, "codex-cli") ?? resolveCodexCommand(undefined, deps, this.platform, "codex-app"));
+      : pool === "codex"
+        ? (resolveCodexCommand(undefined, deps, this.platform, "codex-cli") ?? resolveCodexCommand(undefined, deps, this.platform, "codex-app"))
+        : resolveCliBinary(pool, deps, this.platform);
     return cmd ? resolveSpawnSpec(pool, args, cmd, deps, this.platform) : null;
   }
 
@@ -219,7 +157,11 @@ export class AccountLoginManager {
     }
     const stagingDir = this.opts.store.createStagingDir(pool);
     if (pool === "agy") seedAgyNonSecretConfig(this.hostHomeDir, stagingDir, this.platform);
-    return { env: applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv(pool, stagingDir, { mode: "login" })), stagingDir };
+    else if (pool === "devin" || pool === "opencode") {
+      mkdirSync(join(stagingDir, "data", pool), { recursive: true, mode: 0o700 });
+      mkdirSync(join(stagingDir, "state"), { recursive: true, mode: 0o700 });
+    }
+    return { env: applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv(pool, stagingDir, { mode: "login", platform: this.platform })), stagingDir };
   }
 
   async startLogin(pool: AccountPool, opts: { accountId?: string; label?: string } = {}): Promise<{ ok: true; flow: MachineAccountLoginFlow; accountId: string } | LoginErr> {
@@ -230,7 +172,11 @@ export class AccountLoginManager {
 
     this.startingPools.add(pool);
     try {
-      const baseArgs = pool === "claude" ? ["auth", "login"] : pool === "codex" ? ["login", "--device-auth"] : ["login", "--no-browser"];
+      const baseArgs = pool === "claude" ? ["auth", "login"]
+        : pool === "codex" ? ["login", "--device-auth"]
+        : pool === "agy" ? ["login", "--no-browser"]
+        : pool === "devin" ? ["auth", "login", "--force-manual-token-flow"]
+        : ["auth", "list"];
       const spawnSpec = this.resolvePoolSpawn(pool, baseArgs);
       if (!spawnSpec) return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
       if (pool === "agy") {
@@ -243,6 +189,28 @@ export class AccountLoginManager {
 
       const accountId = opts.accountId ?? this.opts.store.generateAccountId();
       const prep = this.preparePoolEnv(pool, accountId);
+
+      // OpenCode's CLI login uses an interactive TUI picker that hangs under piped stdio;
+      // use a guided API-key submission flow that writes an isolated 0600 auth.json directly.
+      if (pool === "opencode") {
+        const flow: MachineAccountLoginFlow = {
+          flowId: `flow_${randomBytes(6).toString("hex")}`,
+          status: "awaiting_code",
+          verificationUrl: OPENCODE_AUTH_URL,
+        };
+        let resolveDone!: (result: MachineAccountLoginFlow) => void;
+        const done = new Promise<MachineAccountLoginFlow>((r) => { resolveDone = r; });
+        const active: ActiveLogin = {
+          pool, accountId, isReauth, flow, child: null, label: opts.label, done, resolveDone, settled: false,
+          stagingDir: prep.stagingDir,
+          timer: setTimeout(() => { void this.abortAndSettle(active, "failed", "LOGIN_TIMEOUT", false); }, this.timeoutMs),
+        };
+        active.timer.unref?.();
+        this.activeLogins.set(pool, active);
+        this.opts.onUpdate?.(pool, { ...flow });
+        return { ok: true, flow: { ...flow }, accountId };
+      }
+
       let child: LoginChildProcess;
       try {
         child = this.spawn(spawnSpec.command, spawnSpec.args, { env: prep.env, shell: spawnSpec.shell });
@@ -313,11 +281,14 @@ export class AccountLoginManager {
     try {
       const check = active.pool === "claude"
         ? await validateClaudeAuth(active.homeDir!, this.platform, this.readClaudeKeychain)
-        : active.pool === "codex" ? validateCodexAuth(active.stagingDir!) : validateAgyCreds(active.stagingDir!);
+        : active.pool === "codex" ? validateCodexAuth(active.stagingDir!)
+        : active.pool === "agy" ? validateAgyCreds(active.stagingDir!)
+        : validateDevinAuth(active.stagingDir!, this.platform);
       if (!check.ok) return void (await this.abortAndSettle(active, "failed", check.error, false));
       if (active.stagingDir) {
         const promoted = this.opts.store.promoteStagingDir(active.pool, active.stagingDir, active.accountId);
         active.stagingDir = undefined;
+        active.accountDir = this.opts.store.accountDir(active.pool, active.accountId);
         if (active.pool === "codex") mirrorCodexConfigToml(this.hostHomeDir, promoted, this.platform);
       }
       this.opts.store.addOrUpdateAccount(active.pool, { id: active.accountId, ...(active.label ? { label: active.label } : {}), ...(check.email ? { email: check.email } : {}) });
@@ -329,9 +300,40 @@ export class AccountLoginManager {
   submitLoginCode(pool: AccountPool, code: string, flowId?: string): { ok: true } | LoginErr {
     const active = this.findActive(pool, flowId);
     if (!active) return { ok: false, code: "LOGIN_NOT_FOUND", error: `No active login in progress for ${pool}` };
+    if (pool === "opencode" && !active.child) {
+      const parsed = parseOpenCodeCredentialInput(code);
+      if (!parsed) return { ok: false, code: "LOGIN_CODE_INVALID", error: "Invalid OpenCode API key" };
+      const stagingDir = active.stagingDir;
+      if (!stagingDir) return { ok: false, code: "LOGIN_CODE_FAILED", error: "OpenCode staging directory unavailable" };
+      if (!active.isReauth && this.opts.store.getState("opencode").accounts.length + 1 >= MAX_ACCOUNTS) {
+        void this.abortAndSettle(active, "failed", "ACCOUNT_LIMIT_REACHED", false);
+        return { ok: false, code: "ACCOUNT_LIMIT_REACHED", error: `Maximum ${MAX_ACCOUNTS} accounts reached` };
+      }
+      try {
+        const authPath = join(stagingDir, "data", "opencode", "auth.json");
+        writePrivateAtomic(stagingDir, authPath, JSON.stringify({ [parsed.provider]: { type: "api", key: parsed.key } }, null, 2) + "\n", this.platform);
+        if (!validateOpenCodeAuthJson(stagingDir, this.platform)) {
+          void this.abortAndSettle(active, "failed", "LOGIN_CODE_FAILED", false);
+          return { ok: false, code: "LOGIN_CODE_FAILED", error: "Failed to validate OpenCode credentials" };
+        }
+        this.opts.store.promoteStagingDir("opencode", stagingDir, active.accountId);
+        active.stagingDir = undefined;
+        active.accountDir = this.opts.store.accountDir("opencode", active.accountId);
+        this.opts.store.addOrUpdateAccount("opencode", { id: active.accountId, ...(active.label ? { label: active.label } : {}) });
+        this.finishSettled(active, "completed");
+        this.opts.onCompleted?.("opencode", active.accountId);
+        return { ok: true };
+      } catch (err) {
+        const errCode: MachineAccountsErrorCode = err instanceof AccountStoreError && err.code === "ACCOUNT_LIMIT_REACHED"
+          ? "ACCOUNT_LIMIT_REACHED"
+          : "LOGIN_CODE_FAILED";
+        void this.abortAndSettle(active, "failed", errCode, false);
+        return { ok: false, code: errCode, error: "Failed to save OpenCode credentials" };
+      }
+    }
     const cleaned = code.trim();
     if (!cleaned || CONTROL_CHAR_RE.test(cleaned)) return { ok: false, code: "LOGIN_CODE_INVALID", error: "Invalid authorization code" };
-    const stdin = active.child.stdin;
+    const stdin = active.child?.stdin;
     if (!stdin || stdin.destroyed || stdin.writable === false || stdin.writableEnded) return { ok: false, code: "LOGIN_CODE_FAILED", error: `Login process for ${pool} is not accepting code input` };
     try {
       stdin.write(`${cleaned}\n`);
@@ -342,7 +344,7 @@ export class AccountLoginManager {
   async cancelLogin(pool: AccountPool, flowId?: string): Promise<{ ok: true } | LoginErr> {
     const active = this.findActive(pool, flowId);
     if (!active) return { ok: false, code: "LOGIN_NOT_FOUND", error: `No active login in progress for ${pool}` };
-    await this.abortAndSettle(active, "cancelled", undefined, true);
+    await this.abortAndSettle(active, "cancelled", undefined, Boolean(active.child));
     return { ok: true };
   }
 
@@ -365,7 +367,7 @@ export class AccountLoginManager {
     if (active.settled) return;
     active.settled = true;
     clearTimeout(active.timer);
-    if (shouldTerminate) await this.terminate(active.child).catch(() => {});
+    if (shouldTerminate && active.child) await this.terminate(active.child).catch(() => {});
     if (active.stagingDir && existsSync(active.stagingDir)) {
       try { rmSync(active.stagingDir, { recursive: true, force: true }); } catch {}
       active.stagingDir = undefined;

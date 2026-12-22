@@ -390,8 +390,16 @@ export function resolveSpawnSpec(
   return { command: resolved, args, shell: needsWindowsShimShell(resolved, platform) };
 }
 
+export function resolveCliBinary(
+  binary: string,
+  deps: ProbeDeps = {},
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  return resolveCommandOnPath(binary, deps) ?? resolveUserLocalCliFallback(binary, deps, platform);
+}
+
 export function resolveClaudeCommand(deps: ProbeDeps = {}): string | null {
-  return resolveCommandOnPath("claude", deps) ?? resolveUserLocalCliFallback("claude", deps, process.platform);
+  return resolveCliBinary("claude", deps, process.platform);
 }
 
 export function probeClaude(deps: ProbeDeps = {}): ProbeResult {

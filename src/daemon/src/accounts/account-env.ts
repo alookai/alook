@@ -15,7 +15,7 @@ function isRegularFile(p: string): boolean {
   return Boolean(st && st.isFile() && !st.isSymbolicLink());
 }
 
-function writePrivateFileAtomic(dst: string, content: string | Buffer, platform: NodeJS.Platform): void {
+export function writePrivateFileAtomic(dst: string, content: string | Buffer, platform: NodeJS.Platform): void {
   if (lstatIfExists(dst)?.isSymbolicLink()) return;
   const tmp = join(dirname(dst), `.${randomBytes(6).toString("hex")}.tmp`);
   try {
@@ -44,9 +44,10 @@ export function assertAgyIsolationSupported(getAgyVersion?: () => string | null)
 export function buildPoolIsolationEnv(
   pool: AccountPool,
   homeDir: string,
-  opts: { mode?: "launch" | "probe" | "login" } = {},
+  opts: { mode?: "launch" | "probe" | "login"; platform?: NodeJS.Platform } = {},
 ): { env: Record<string, string>; stripKeys: string[] } {
   const mode = opts.mode ?? "launch";
+  const platform = opts.platform ?? process.platform;
   if (pool === "claude") {
     return {
       env: { CLAUDE_CONFIG_DIR: homeDir },
@@ -54,6 +55,37 @@ export function buildPoolIsolationEnv(
     };
   }
   if (pool === "codex") return { env: { CODEX_HOME: homeDir }, stripKeys: ["OPENAI_API_KEY"] };
+  if (pool === "devin") {
+    const dataDir = join(homeDir, "data");
+    const stateDir = join(homeDir, "state");
+    return {
+      env: {
+        ...(platform === "win32" ? { APPDATA: dataDir } : {}),
+        XDG_DATA_HOME: dataDir,
+        XDG_STATE_HOME: stateDir,
+        ...(mode === "login" ? { XDG_CONFIG_HOME: join(homeDir, "config"), XDG_CACHE_HOME: join(homeDir, "cache") } : {}),
+      },
+      stripKeys: ["WINDSURF_API_KEY", "DEVIN_HOME"],
+    };
+  }
+  if (pool === "opencode") {
+    const dataDir = join(homeDir, "data");
+    const stateDir = join(homeDir, "state");
+    return {
+      env: {
+        XDG_DATA_HOME: dataDir,
+        XDG_STATE_HOME: stateDir,
+        OPENCODE_DB: "opencode.db",
+        OPENCODE_AUTH_CONTENT: "",
+        ...(mode === "login" ? {
+          XDG_CONFIG_HOME: join(homeDir, "config"),
+          XDG_CACHE_HOME: join(homeDir, "cache"),
+          OPENCODE_CONFIG_DIR: join(homeDir, "config", "opencode"),
+        } : {}),
+      },
+      stripKeys: ["OPENCODE_API_KEY"],
+    };
+  }
   return {
     env: { GEMINI_HOME: homeDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", ...(mode === "login" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}) },
     stripKeys: ["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
@@ -126,9 +158,15 @@ export function resolveAccountEnvPatch(
   if (pool === "claude") {
     mkdirSync(active.homeDir, { recursive: true, mode: 0o700 });
     linkClaudeUserExtras(hostHome, active.homeDir, platform);
-  } else if (pool === "codex") mirrorCodexConfigToml(hostHome, active.homeDir, platform);
-  else assertAgyIsolationSupported(options.getAgyVersion);
-  return { pool, accountId: active.accountId, ...buildPoolIsolationEnv(pool, active.homeDir, { mode: "launch" }) };
+  } else if (pool === "codex") {
+    mirrorCodexConfigToml(hostHome, active.homeDir, platform);
+  } else if (pool === "agy") {
+    assertAgyIsolationSupported(options.getAgyVersion);
+  } else {
+    mkdirSync(join(active.homeDir, "data"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(active.homeDir, "state"), { recursive: true, mode: 0o700 });
+  }
+  return { pool, accountId: active.accountId, ...buildPoolIsolationEnv(pool, active.homeDir, { mode: "launch", platform }) };
 }
 
 export const createAccountEnvResolver = (
