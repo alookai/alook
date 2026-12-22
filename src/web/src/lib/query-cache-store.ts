@@ -4,7 +4,6 @@ const CACHE_DB_NAME = "keyval-store"
 const CACHE_STORE_NAME = "keyval"
 
 const RECOVERABLE_IDB_ERROR_NAMES = new Set([
-  "UnknownError",
   "InvalidStateError",
   "TransactionInactiveError",
   "AbortError",
@@ -14,6 +13,8 @@ const RECOVERABLE_IDB_MESSAGE_PATTERNS = [
   /without an in-progress transaction/i,
   /connection to indexed database server lost/i,
   /database connection is closing/i,
+  /database has been closed/i,
+  /backing store.*closed|connection.*closed/i,
 ]
 
 export function isRecoverableIdbConnectionError(error: unknown): boolean {
@@ -31,18 +32,10 @@ function isDocumentHidden(): boolean {
 function createManagedIdbStore(dbName: string, storeName: string) {
   let dbPromise: Promise<IDBDatabase> | undefined
 
-  const resetDb = (expected?: IDBDatabase) => {
-    if (!dbPromise) return
-    if (!expected) {
+  const clearIfCurrent = (expected: Promise<IDBDatabase>) => {
+    if (dbPromise === expected) {
       dbPromise = undefined
-      return
     }
-    const current = dbPromise
-    void current.then((db) => {
-      if (db === expected && dbPromise === current) {
-        dbPromise = undefined
-      }
-    }).catch(() => undefined)
   }
 
   const getDb = (): Promise<IDBDatabase> => {
@@ -63,27 +56,27 @@ function createManagedIdbStore(dbName: string, storeName: string) {
     void opened.then(
       (db) => {
         db.onclose = () => {
-          resetDb(db)
+          clearIfCurrent(opened)
         }
         db.onversionchange = () => {
-          resetDb(db)
+          clearIfCurrent(opened)
           try {
             db.close()
           } catch {}
         }
       },
       () => {
-        if (dbPromise === opened) dbPromise = undefined
+        clearIfCurrent(opened)
       },
     )
     return opened
   }
 
-  const runOnce = async <T>(
+  const runOnDb = async <T>(
+    db: IDBDatabase,
     txMode: IDBTransactionMode,
     callback: (store: IDBObjectStore) => T | PromiseLike<T>,
   ): Promise<T> => {
-    const db = await getDb()
     const store = db.transaction(storeName, txMode).objectStore(storeName)
     return await callback(store)
   }
@@ -92,13 +85,17 @@ function createManagedIdbStore(dbName: string, storeName: string) {
     txMode: IDBTransactionMode,
     callback: (store: IDBObjectStore) => T | PromiseLike<T>,
   ): Promise<T> => {
+    const opened = getDb()
+    const db = await opened
     try {
-      return await runOnce(txMode, callback)
+      return await runOnDb(db, txMode, callback)
     } catch (error) {
-      if (!isRecoverableIdbConnectionError(error)) throw error
-      resetDb()
+      const handleInvalidated = dbPromise !== opened
+      if (!handleInvalidated && !isRecoverableIdbConnectionError(error)) throw error
+      clearIfCurrent(opened)
       if (isDocumentHidden()) throw error
-      return await runOnce(txMode, callback)
+      const freshDb = await getDb()
+      return await runOnDb(freshDb, txMode, callback)
     }
   }
 

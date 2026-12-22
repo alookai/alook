@@ -71,6 +71,8 @@ describe("query-cache-store WebKit background IDB recovery", () => {
     expect(isRecoverableIdbConnectionError(new DOMException("Inactive", "TransactionInactiveError"))).toBe(true)
     expect(isRecoverableIdbConnectionError(new DOMException("Aborted", "AbortError"))).toBe(true)
     expect(isRecoverableIdbConnectionError(new Error("Connection to Indexed Database server lost"))).toBe(true)
+    expect(isRecoverableIdbConnectionError(new DOMException("Optional read qualification unavailable", "UnknownError"))).toBe(false)
+    expect(isRecoverableIdbConnectionError(new DOMException("Account capture unavailable", "UnknownError"))).toBe(false)
     expect(isRecoverableIdbConnectionError(new DOMException("Full", "QuotaExceededError"))).toBe(false)
     expect(isRecoverableIdbConnectionError(new TypeError("bad arg"))).toBe(false)
     expect(isRecoverableIdbConnectionError(null)).toBe(false)
@@ -207,6 +209,64 @@ describe("query-cache-store WebKit background IDB recovery", () => {
 
     expect(await get("event-key", cacheStore)).toBe("v1")
     expect(openedDbs).toHaveLength(3)
+  })
+
+  it("retries once when db.onclose invalidates the active handle mid-operation even for an unclassified error", async () => {
+    const openedDbs: IDBDatabase[] = []
+    const realOpen = indexedDB.open.bind(indexedDB)
+    vi.spyOn(indexedDB, "open").mockImplementation((...args) => {
+      const req = realOpen(...args)
+      req.addEventListener("success", () => {
+        openedDbs.push(req.result)
+      })
+      return req
+    })
+
+    await set("mid-close-key", "alive", cacheStore)
+    expect(openedDbs).toHaveLength(1)
+
+    let failedOnce = false
+    const originalTx = IDBDatabase.prototype.transaction
+    vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (this: IDBDatabase, ...args) {
+      if (!failedOnce) {
+        failedOnce = true
+        this.onclose?.(new Event("close"))
+        throw new DOMException("Generic mid-close fault", "UnknownError")
+      }
+      return originalTx.apply(this, args)
+    })
+
+    expect(await get("mid-close-key", cacheStore)).toBe("alive")
+    expect(openedDbs).toHaveLength(2)
+  })
+
+  it("does not silently retry generic UnknownError faults on a healthy handle or fresh indexedDB.open failures", async () => {
+    await set("healthy-key", "value", cacheStore)
+    let txCalls = 0
+    const originalTx = IDBDatabase.prototype.transaction
+    vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (this: IDBDatabase, ...args) {
+      if (txCalls++ === 0) {
+        throw new DOMException("Optional read qualification unavailable", "UnknownError")
+      }
+      return originalTx.apply(this, args)
+    })
+
+    await expect(get("healthy-key", cacheStore)).rejects.toThrow("Optional read qualification unavailable")
+    expect(txCalls).toBe(1)
+
+    vi.restoreAllMocks()
+    resetCacheStoreConnectionForTests()
+    const openSpy = vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+      const request = new IDBOpenDBRequest()
+      Object.defineProperty(request, "error", {
+        value: new DOMException("Account capture unavailable", "UnknownError"),
+      })
+      queueMicrotask(() => request.onerror?.call(request, new Event("error")))
+      return request
+    })
+
+    await expect(get("healthy-key", cacheStore)).rejects.toThrow("Account capture unavailable")
+    expect(openSpy).toHaveBeenCalledTimes(1)
   })
 
   it("defers completedVersion until commit succeeds so an aborted background persist re-persists on foreground", async () => {
