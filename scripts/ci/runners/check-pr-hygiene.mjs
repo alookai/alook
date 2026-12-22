@@ -67,7 +67,7 @@ const NON_SOURCE_FILE_PATTERN = /\.(?:d\.[cm]?ts|min\.[cm]?js)$/
 const GENERATED_PREFIX_PATTERN =
   /^(?:src\/desktop\/src-tauri\/(?:gen|target)\/|src\/web\/public\/(?:community-shell\/|sw\.js$)|src\/benchmark\/)/
 const GENERATED_DIR_PATTERN =
-  /(?:^|\/)(?:node_modules|dist|bundled|\.cache|\.next|\.open-next|\.turbo|\.wrangler|\.render-deps|storybook-static|coverage|out)(?:\/|$)/
+  /(?:^|\/)(?:node_modules|dist|bundled|\.cache|\.next|\.turbo|\.wrangler|\.render-deps|storybook-static|coverage|out)(?:\/|$)/
 const NON_PROD_TEST_FILE_PATTERN = /\.(?:test|spec|harness|stories)\.[cm]?[jt]sx?$/
 const NON_PROD_TEST_DIR_PATTERN =
   /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)|^(?:tests\/|src\/(?:[^/]+|daemon\/agent-driver|web\/blog|web\/auth)\/(?:src\/)?tests?\/)/

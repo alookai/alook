@@ -1,7 +1,7 @@
 import rawContractInput0 from "./render-og-image.tsx?raw"
 import { inflateSync } from "node:zlib"
 import { readFileSync } from "node:fs"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   normalizeOgTitle,
   OG_TITLE_FONT_SIZE,
@@ -12,41 +12,8 @@ import {
 } from "./og-title"
 import { renderOgImage } from "./render-og-image"
 
-const {
-  mockAssetFetch,
-  mockGetCloudflareContext,
-  mockHeaders,
-} = vi.hoisted(() => ({
-  mockAssetFetch: vi.fn(),
-  mockGetCloudflareContext: vi.fn(),
-  mockHeaders: vi.fn(),
-}))
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: mockGetCloudflareContext,
-}))
-
-vi.mock("next/headers", () => ({
-  headers: mockHeaders,
-}))
-
-const LOGO_ASSET_URL = "https://assets.local/icon-192.png"
-const FONT_ASSET_URL = "https://assets.local/fonts/dm-sans-600.ttf"
 const officialLogo = readFileSync(new URL("../../../public/icon-192.png", import.meta.url))
 const officialFont = readFileSync(new URL("../../../public/fonts/dm-sans-600.ttf", import.meta.url))
-
-beforeEach(() => {
-  mockHeaders.mockReset().mockResolvedValue(new Headers())
-  mockAssetFetch.mockReset().mockImplementation(async (input: string | URL | Request) => {
-    const url = String(input)
-    if (url === LOGO_ASSET_URL) return new Response(Uint8Array.from(officialLogo))
-    if (url === FONT_ASSET_URL) return new Response(Uint8Array.from(officialFont))
-    return new Response(null, { status: 404 })
-  })
-  mockGetCloudflareContext.mockReset().mockResolvedValue({
-    env: { ASSETS: { fetch: mockAssetFetch } },
-  })
-})
 
 type DecodedPng = {
   width: number
@@ -258,55 +225,36 @@ function countSmallColorComponents(
 }
 
 describe("OG image", () => {
-  it("loads the canonical public assets through the request-scoped ASSETS binding", async () => {
+  it("loads the canonical public assets from disk without OpenNext or request-time headers", async () => {
     const rendererSource = rawContractInput0
 
     expect(officialLogo.byteLength).toBeGreaterThan(1_000)
     expect(officialFont.byteLength).toBeGreaterThan(30_000)
-    expect(rendererSource).toContain(`"${LOGO_ASSET_URL}"`)
-    expect(rendererSource).toContain(`"${FONT_ASSET_URL}"`)
-    expect(rendererSource).not.toContain("node:fs")
-    expect(rendererSource).not.toContain("node:path")
+    expect(rendererSource).toContain("../../../public/icon-192.png")
+    expect(rendererSource).toContain("../../../public/fonts/dm-sans-600.ttf")
+    expect(rendererSource).not.toContain("@opennextjs/cloudflare")
+    expect(rendererSource).not.toContain("next/headers")
     expect(rendererSource).not.toContain("process.cwd()")
-    expect(rendererSource).not.toContain("file://")
     expect(rendererSource).not.toContain("iVBORw0KGgo")
     expect(rendererSource).not.toContain("alook.svg")
 
-    await renderOgImage("OG asset binding regression")
-
-    expect(mockHeaders).toHaveBeenCalledOnce()
-    expect(mockGetCloudflareContext).toHaveBeenCalledWith({ async: true })
-    expect(mockAssetFetch.mock.calls.map(([input]) => input)).toEqual([
-      LOGO_ASSET_URL,
-      FONT_ASSET_URL,
-    ])
-    expect(mockHeaders.mock.invocationCallOrder[0]).toBeLessThan(
-      mockGetCloudflareContext.mock.invocationCallOrder[0],
-    )
-    expect(mockGetCloudflareContext.mock.invocationCallOrder[0]).toBeLessThan(
-      mockAssetFetch.mock.invocationCallOrder[0],
-    )
+    const response = await renderOgImage("OG build-time asset check")
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toBe("image/png")
   })
 
-  it("fails explicitly when the ASSETS binding is unavailable", async () => {
-    mockGetCloudflareContext.mockResolvedValueOnce({ env: {} })
+  it("fails explicitly when a required OG asset cannot be read", async () => {
+    await expect(
+      renderOgImage("missing font", {
+        fontPath: new URL("../../../public/fonts/does-not-exist.ttf", import.meta.url),
+      }),
+    ).rejects.toThrow("OG asset /fonts/dm-sans-600.ttf could not be read")
 
-    await expect(renderOgImage("missing binding")).rejects.toThrow(
-      "Cloudflare ASSETS binding is unavailable",
-    )
-    expect(mockAssetFetch).not.toHaveBeenCalled()
-  })
-
-  it("fails explicitly when a required OG asset is unavailable", async () => {
-    mockAssetFetch.mockImplementation(async (input: string | URL | Request) => {
-      const url = String(input)
-      if (url === LOGO_ASSET_URL) return new Response(Uint8Array.from(officialLogo))
-      return new Response(null, { status: 404 })
-    })
-
-    await expect(renderOgImage("missing font")).rejects.toThrow(
-      "OG asset /fonts/dm-sans-600.ttf returned 404",
-    )
+    await expect(
+      renderOgImage("missing logo", {
+        logoPath: new URL("../../../public/does-not-exist.png", import.meta.url),
+      }),
+    ).rejects.toThrow("OG asset /icon-192.png could not be read")
   })
 
   it("renders the official brand colors into the logo crop", async () => {

@@ -129,7 +129,7 @@ describe("UI E2E service definitions", () => {
         { path: "src/web/blog/wrangler.toml", body: 'name = "alook-blog"\n' },
         { path: "src/web/custom-worker.ts", body: "export default {}\n" },
         { path: "src/web/blog/custom-worker.ts", body: "export default {}\n" },
-        { path: "src/web/blog/.open-next/worker.js", body: "export default {}\n" },
+        { path: "src/web/blog/out/blog.html", body: "<!doctype html>\n" },
         { path: "src/web/out/index.html", body: "<!doctype html>\n" },
         { path: "src/web/out/sw.js", body: swBody },
         ...(["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const).flatMap((helper) => [
@@ -140,7 +140,7 @@ describe("UI E2E service definitions", () => {
             zone: "main" as const,
           },
           {
-            path: `src/web/blog/.open-next/assets/blog-static/_next/static/${buildId}/${helper}`,
+            path: `src/web/blog/out/blog-static/_next/static/${buildId}/${helper}`,
             body: `// blog ${helper}`,
             url: `/blog-static/_next/static/${buildId}/${helper}`,
             zone: "blog" as const,
@@ -213,7 +213,7 @@ describe("UI E2E service definitions", () => {
     expect(serviceBuildCommands(true, true, root)).toEqual([])
     rmSync(resolve(root, E2E_PREBUILT_ENTRYPOINTS[1]))
     expect(() => serviceBuildCommands(true, true, root))
-      .toThrow("prebuilt OpenNext worker entrypoint is missing")
+      .toThrow("prebuilt static export entrypoint is missing")
     expect(serviceBuildCommands(true, false, root)).toHaveLength(2)
     expect(serviceBuildCommands(false, true, root)).toEqual([])
   })

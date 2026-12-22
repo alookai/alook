@@ -1,9 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { lockedDependency, parsePnpmLock, projectDependencies } from "../../../scripts/ci/runners/pnpm-lock.mjs"
+import { parsePnpmLock } from "../../../scripts/ci/runners/pnpm-lock.mjs"
 import { matchesWorkerFirst, parseRunWorkerFirstRules } from "./verify-blog-dry-run"
 
 type PackageJson = {
@@ -31,7 +29,7 @@ function bindingNames(toml: string): string[] {
   return [...toml.matchAll(/^binding\s*=\s*"([^"]+)"$/gm)].map((match) => match[1])
 }
 
-describe("OpenNext and Wrangler refresh", () => {
+describe("Wrangler and Workers configuration", () => {
   it("uses one exact Wrangler dependency identity across the workspace", () => {
     const manifests = [
       "package.json",
@@ -50,22 +48,12 @@ describe("OpenNext and Wrangler refresh", () => {
     expect(dependency("src/web/package.json", "wrangler-e2e")).toBeUndefined()
   })
 
-  it("tracks OpenNext resolutions without adapter patches and keeps one Workers types range", () => {
+  it("keeps @opennextjs/cloudflare removed, validates patches, and keeps one Workers types range", () => {
     const lock = parsePnpmLock(readRepositoryFile("pnpm-lock.yaml"))
-    const selected = lockedDependency(lock, "src/web", "@opennextjs/cloudflare")
-    expect(selected.specifier).toBe(dependency("src/web/package.json", "@opennextjs/cloudflare"))
-    const requireFromWeb = createRequire(new URL("src/web/package.json", repositoryRoot))
-    const cloudflareRoot = join(dirname(requireFromWeb.resolve("@opennextjs/cloudflare")), "../..")
-    const installed = JSON.parse(readFileSync(join(cloudflareRoot, "package.json"), "utf8")) as { version: string; dependencies: Record<string, string> }
-    expect(selected.version.split("(")[0]).toBe(installed.version)
-    const requireFromCloudflare = createRequire(join(cloudflareRoot, "package.json"))
-    const aws = JSON.parse(readFileSync(join(dirname(requireFromCloudflare.resolve("@opennextjs/aws/index.js")), "../package.json"), "utf8")) as { version: string }
-    const projection = projectDependencies(lock, [{ importer: "src/web", name: "@opennextjs/cloudflare" }])
-    expect(Object.keys(projection)).toContain(`package:@opennextjs/aws@${aws.version}`)
-    expect(installed.dependencies["@opennextjs/aws"]).toBeTruthy()
+    expect(dependency("src/web/package.json", "@opennextjs/cloudflare")).toBeUndefined()
     const rootManifest = readPackage("package.json")
     const patches = rootManifest.pnpm?.patchedDependencies ?? {}
-    expect(Object.keys(patches).filter((identity) => identity.startsWith("@opennextjs/cloudflare@"))).toEqual([])
+    expect(Object.keys(patches).filter((identity) => identity.startsWith("@opennextjs/"))).toEqual([])
     for (const [identity, path] of Object.entries(patches)) {
       expect(lock.packages.has(identity), identity).toBe(true)
       expect(lock.patches.get(identity), identity).toContain(`path: ${path}`)
@@ -85,7 +73,6 @@ describe("OpenNext and Wrangler refresh", () => {
       expect(dependency(manifest, "@cloudflare/workers-types"), manifest)
         .toBe(workersTypesRange)
     }
-
   })
 
   it("minifies the Web Worker with keep_names disabled and bundling enabled", () => {
@@ -154,6 +141,7 @@ describe("OpenNext and Wrangler refresh", () => {
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(bindingNames(blogToml)).toEqual(["ASSETS"])
+    expect(blogToml).toContain('directory = "out"')
     for (const path of ["blog", "guides", "tutorials", "usecases", "og/blog"]) {
       expect(blogToml).toContain(`pattern = "alook.ai/${path}*"`)
     }

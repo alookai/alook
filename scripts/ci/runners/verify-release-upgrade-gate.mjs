@@ -12,7 +12,7 @@ export const REQUIRED_RELEASE_UPGRADE_CHECKS = [
 ]
 
 export const CI_CHECK_PREFIXES = [
-  "PR Hygiene", "Change Scope", "Desktop Web Upgrade Bundles", "Web static export and Blog OpenNext artifacts",
+  "PR Hygiene", "Change Scope", "Desktop Web Upgrade Bundles", "Web and Blog static export artifacts",
   "Static checks", "Tests & Coverage", "DB Query Check", "Windows Tests", "App Packed Artifact",
   "E2E Tests", "Desktop Android", "Blog build", "Auth Worker build", "Storybook Browser Audit",
   "UI Playwright E2E", "UI Performance Budget", ...REQUIRED_RELEASE_UPGRADE_CHECKS,

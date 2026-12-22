@@ -17,9 +17,7 @@ import { BlogPostByline, buildBlogPostMetadata } from "./article-meta";
 import { getBlogOgImage } from "@blog/lib/blog/metadata";
 import { getBlogImageSrcSet } from "@blog/lib/blog/post-cards";
 
-// The ASSETS-only Worker intentionally has no incremental-cache binding, so a
-// prerender cache miss must be allowed to render the canonical slug at runtime.
-export const dynamicParams = true;
+export const dynamicParams = false;
 
 export async function generateStaticParams(): Promise<{ slug: string }[]> {
   const posts = await getAllPosts();

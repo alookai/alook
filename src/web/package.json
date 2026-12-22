@@ -9,8 +9,7 @@
     "dev:auth": "wrangler dev --config auth/wrangler.toml",
     "dev:zones:worker": "node scripts/dev-zones.mjs --worker --with-api",
     "build": "tsx scripts/build-web.ts",
-    "build:blog:next": "pnpm validate:blog && tsx blog/scripts/stage-shared-assets.ts && next build blog && tsx blog/scripts/validate-rendered.ts && tsx blog/scripts/prepare-open-next-standalone.ts",
-    "build:blog": "opennextjs-cloudflare build --config blog/wrangler.toml --openNextConfigPath blog/open-next.config.ts && tsx blog/scripts/stage-cache-assets.ts",
+    "build:blog": "tsx blog/scripts/build-blog.ts",
     "build:auth": "wrangler deploy --dry-run --config auth/wrangler.toml --outdir dist",
     "validate:blog": "tsx blog/scripts/validate-blog-assets.ts",
     "verify:blog-dry-run": "tsx scripts/verify-blog-dry-run.ts",
@@ -21,10 +20,10 @@
     "start": "next start",
     "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src scripts readme-capture app-store-capture && node ../../scripts/ci/runners/local-resource-guard.mjs --eslint node_modules/eslint/bin/eslint.js --max-warnings=0 src/ scripts/ readme-capture/ app-store-capture/",
     "deploy": "pnpm build && wrangler deploy",
-    "deploy:blog": "pnpm build:blog && opennextjs-cloudflare deploy --config blog/wrangler.toml",
+    "deploy:blog": "pnpm build:blog && wrangler deploy --config blog/wrangler.toml",
     "deploy:auth": "wrangler deploy --config auth/wrangler.toml",
     "upload": "pnpm build && wrangler versions upload",
-    "upload:blog": "pnpm build:blog && opennextjs-cloudflare upload --config blog/wrangler.toml",
+    "upload:blog": "pnpm build:blog && wrangler versions upload --config blog/wrangler.toml",
     "upload:auth": "wrangler versions upload --config auth/wrangler.toml",
     "preview": "pnpm build && wrangler dev",
     "cf-typegen": "wrangler types --config=wrangler.toml --env-interface=CloudflareEnv cloudflare-env.d.ts",
@@ -45,6 +44,7 @@
     "lint:blog": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json blog && node node_modules/eslint/bin/eslint.js --max-warnings=0 blog/",
     "lint:auth": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json auth && node node_modules/eslint/bin/eslint.js --max-warnings=0 auth/",
     "test:runtime": "vitest run --config vitest.runtime.config.mts && vitest run --config vitest.db-runtime.config.mts",
+    "test:blog:runtime": "vitest run --config blog/vitest.runtime.config.mts",
     "test:auth:runtime": "vitest run --config auth/vitest.runtime.config.mts",
     "test:contracts": "vitest run --config vitest.contracts.config.mts",
     "test:tooling": "vitest run --config vitest.tooling.config.mts",
@@ -62,7 +62,6 @@
     "@mdx-js/react": "^3.1.1",
     "@next/mdx": "^16.5.1",
     "@next/third-parties": "^16.5.1",
-    "@opennextjs/cloudflare": "^1.21.0",
     "@shikijs/core": "4.6.0",
     "@shikijs/engine-oniguruma": "4.6.0",
     "@shikijs/langs": "4.6.0",
@@ -174,13 +173,17 @@
     "wrangler": "4.169.0"
   },
   "imports": {
-    "#blog-open-next-worker": {
-      "types": "./blog/open-next-worker.d.ts",
-      "default": "./blog/.open-next/worker.js"
-    },
     "#blog-build-id": {
       "types": "./blog/blog-build-id.d.ts",
-      "default": "./blog/.open-next/blog-build-id.js"
+      "default": "./blog/out/_internal/blog-build-id.js"
+    },
+    "#blog-discovery-manifest": {
+      "types": "./blog/blog-discovery-manifest.d.ts",
+      "default": "./blog/out/_internal/blog-discovery-manifest.js"
+    },
+    "#blog-og-routes": {
+      "types": "./blog/blog-og-routes.d.ts",
+      "default": "./blog/out/_internal/blog-og-routes.js"
     }
   }
 }

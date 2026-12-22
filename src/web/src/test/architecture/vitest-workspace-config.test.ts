@@ -38,7 +38,7 @@ describe("service test project ownership", () => {
       { project: "blog-dom", file: "src/web/blog/src/app/tutorials/page.dom.test.tsx" },
       { project: "auth-node", file: "src/web/auth/index.test.ts" },
     ]))
-    for (const project of ["web-runtime", "auth-runtime"]) {
+    for (const project of ["web-runtime", "blog-runtime", "auth-runtime"]) {
       expect(files.some(file => file.project === project && file.file.includes("/test-runtime/"))).toBe(true)
     }
     for (const project of projects.filter(entry => entry.name.endsWith("-runtime"))) {

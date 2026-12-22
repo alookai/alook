@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ openNextFetch: vi.fn(), buildId: "build-v1" }));
+const mocks = vi.hoisted(() => ({
+	assetsFetch: vi.fn(),
+	buildId: "build-v1",
+	discoveryManifestJson: JSON.stringify({ version: 1, posts: [] }),
+	ogRoutes: {
+		openGraphPath: "/blog/opengraph-image-dynhash",
+		twitterPath: "/blog/twitter-image-dynhash",
+	},
+}));
 
 vi.mock("cloudflare:workers", () => ({
 	WorkerEntrypoint: class<Env> {
@@ -16,12 +24,16 @@ vi.mock("cloudflare:workers", () => ({
 	},
 }));
 
-vi.mock("#blog-open-next-worker", () => ({
-	default: { fetch: mocks.openNextFetch },
-}));
-
 vi.mock("#blog-build-id", () => ({
 	getBlogBuildId: () => mocks.buildId,
+}));
+
+vi.mock("#blog-discovery-manifest", () => ({
+	getBlogDiscoveryManifestJson: () => mocks.discoveryManifestJson,
+}));
+
+vi.mock("#blog-og-routes", () => ({
+	getBlogIndexOgRoutes: () => mocks.ogRoutes,
 }));
 
 import BlogWorker from "./custom-worker";
@@ -44,14 +56,12 @@ function expectAllSecurityHeaders(response: Response): void {
 	}
 }
 
-function createOpenNextHtmlResponse(body = "<html><body>blog-html</body></html>", extraHeaders: Record<string, string> = {}): Response {
+function createStaticHtmlResponse(body = "<html><body>blog-html</body></html>", extraHeaders: Record<string, string> = {}): Response {
 	return new Response(body, {
 		status: 200,
 		headers: {
 			"Content-Type": "text/html; charset=utf-8",
-			"Cache-Control": "s-maxage=31536000, stale-while-revalidate",
-			"Vary": "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Url",
-			"x-opennext-cache": "HIT",
+			"Cache-Control": "public, max-age=0, must-revalidate",
 			...extraHeaders,
 		},
 	});
@@ -130,12 +140,34 @@ describe("Blog Worker entrypoint", () => {
 	}
 
 	beforeEach(() => {
-		mocks.openNextFetch.mockReset();
-		mocks.openNextFetch.mockImplementation(async (request: Request) => {
-			if (new URL(request.url).pathname === "/internal/blog-discovery") {
-				return Response.json({ version: 1, posts: [] });
+		mocks.buildId = "build-v1";
+		mocks.discoveryManifestJson = JSON.stringify({ version: 1, posts: [] });
+		mocks.assetsFetch.mockReset();
+		mocks.assetsFetch.mockImplementation(async (request: Request) => {
+			const pathname = new URL(request.url).pathname;
+			if (pathname === "/404.html") {
+				return new Response("<html><body>404 page</body></html>", {
+					status: 200,
+					headers: { "Content-Type": "text/html; charset=utf-8" },
+				});
 			}
-			return createOpenNextHtmlResponse();
+			if (pathname.endsWith(".html")) {
+				return createStaticHtmlResponse();
+			}
+			if (pathname === "/blog/feed.xml") {
+				return new Response("<rss />", {
+					status: 200,
+					headers: { "Content-Type": "application/xml" },
+				});
+			}
+			if (
+				pathname.startsWith("/og/blog/")
+				|| pathname === mocks.ogRoutes.openGraphPath
+				|| pathname === mocks.ogRoutes.twitterPath
+			) {
+				return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
+			}
+			return new Response("Not Found", { status: 404 });
 		});
 		fakeCache = createFakeCloudflareDefaultCache();
 		vi.stubGlobal("caches", { default: fakeCache });
@@ -145,7 +177,7 @@ describe("Blog Worker entrypoint", () => {
 		});
 		worker = new BlogWorker(
 			{ waitUntil } as unknown as ExecutionContext,
-			{ ASSETS: {} as Fetcher },
+			{ ASSETS: { fetch: mocks.assetsFetch } as unknown as Fetcher },
 		);
 	});
 
@@ -155,15 +187,12 @@ describe("Blog Worker entrypoint", () => {
 
 	it.each([
 		"/blog",
-		"/blog/",
 		"/blog/introducing-alook",
 		"/tutorials",
-		"/tutorials/",
 		"/tutorials/codex-and-claude-code",
-		"/tutorials/codex-and-claude-code/",
 		"/usecases",
 		"/usecases/ask-teammates-seo-bot",
-	])("caches public HTML GET for %s on MISS and serves HIT with 0 origin calls", async (pathname) => {
+	])("caches public HTML GET for %s on MISS and serves HIT with 0 ASSETS calls", async (pathname) => {
 		const url = `https://alook.ai${pathname}`;
 		const first = await worker.fetch(new Request(url));
 		await flushWaitUntil();
@@ -174,7 +203,8 @@ describe("Blog Worker entrypoint", () => {
 		expect(first.headers.get("Vary")).toBe("Accept-Encoding");
 		expect(first.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
 		expectAllSecurityHeaders(first);
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
+		expect(new URL((mocks.assetsFetch.mock.calls[0]?.[0] as Request).url).pathname).toBe(`${pathname}.html`);
 		expect(waitUntil).toHaveBeenCalledTimes(1);
 		expect(fakeCache.put).toHaveBeenCalledTimes(1);
 		const expectedCacheKey = `${url}?__alook_blog_build=build-v1`;
@@ -191,7 +221,62 @@ describe("Blog Worker entrypoint", () => {
 		expect(second.headers.get("Vary")).toBe("Accept-Encoding");
 		expect(second.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
 		expectAllSecurityHeaders(second);
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["/blog/", "/blog"],
+		["/blog/introducing-alook/?utm_source=x", "/blog/introducing-alook?utm_source=x"],
+		["/tutorials/", "/tutorials"],
+		["/tutorials/codex-and-claude-code/", "/tutorials/codex-and-claude-code"],
+		["/usecases/", "/usecases"],
+		["/usecases/ask-teammates-seo-bot/", "/usecases/ask-teammates-seo-bot"],
+	])("returns 308 Permanent Redirect for trailing-slash HTML route %s -> %s", async (input, expectedLocation) => {
+		for (const method of ["GET", "HEAD"]) {
+			const response = await worker.fetch(new Request(`https://alook.ai${input}`, { method }));
+			expect(response.status).toBe(308);
+			expect(response.headers.get("Location")).toBe(expectedLocation);
+			expect(response.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+			expect(await response.text()).toBe("");
+			expectAllSecurityHeaders(response);
+		}
+		expect(mocks.assetsFetch).not.toHaveBeenCalled();
+	});
+
+	it("returns 301 Permanent Redirect for redirects.json entries (including trailing-slash, query, and .md mirrors) before 308", async () => {
+		const cases = [
+			["/guides", "/blog/prevent-coding-agents-duplicating-work"],
+			["/guides/", "/blog/prevent-coding-agents-duplicating-work"],
+			["/guides/?ref=nav", "/blog/prevent-coding-agents-duplicating-work?ref=nav"],
+			["/blog/ai-agent-team", "/blog/personal-ai-company"],
+			["/blog/ai-agent-team/", "/blog/personal-ai-company"],
+			["/blog/ai-agent-team.md", "/blog/personal-ai-company.md"],
+			["/blog/claude-code-slack-integration", "/blog/connect-claude-code-and-codex-to-slack"],
+		] as const;
+
+		for (const [source, destination] of cases) {
+			for (const method of ["GET", "HEAD"]) {
+				const response = await worker.fetch(new Request(`https://alook.ai${source}`, { method }));
+				expect(response.status, `${method} ${source}`).toBe(301);
+				expect(response.headers.get("Location")).toBe(destination);
+				expect(response.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+				expect(await response.text()).toBe("");
+				expectAllSecurityHeaders(response);
+			}
+		}
+		expect(mocks.assetsFetch).not.toHaveBeenCalled();
+	});
+
+	it("rejects non-GET/HEAD methods with 405 Method Not Allowed and Allow header", async () => {
+		for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+			const response = await worker.fetch(new Request("https://alook.ai/blog", { method }));
+			expect(response.status).toBe(405);
+			expect(response.headers.get("Allow")).toBe("GET, HEAD");
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
+			expect(response.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+			expectAllSecurityHeaders(response);
+		}
+		expect(mocks.assetsFetch).not.toHaveBeenCalled();
 	});
 
 	it("serves HEAD HIT with empty body after GET and never pollutes caches.default on HEAD MISS", async () => {
@@ -206,13 +291,12 @@ describe("Blog Worker entrypoint", () => {
 		expect(headMiss.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
 		expectAllSecurityHeaders(headMiss);
 		expect(fakeCache.put).not.toHaveBeenCalled();
-		expect(fakeCache.store.has(coldUrl)).toBe(false);
 
 		const getAfterHead = await worker.fetch(new Request(coldUrl, { method: "GET" }));
 		await flushWaitUntil();
 		expect(await getAfterHead.text()).toBe("<html><body>blog-html</body></html>");
 		expect(getAfterHead.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(2);
 		expect(fakeCache.put).toHaveBeenCalledTimes(1);
 
 		const headHit = await worker.fetch(new Request(coldUrl, { method: "HEAD" }));
@@ -222,7 +306,7 @@ describe("Blog Worker entrypoint", () => {
 		expect(headHit.headers.get("Vary")).toBe("Accept-Encoding");
 		expect(headHit.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
 		expectAllSecurityHeaders(headHit);
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(2);
 	});
 
 	it.each([
@@ -237,7 +321,6 @@ describe("Blog Worker entrypoint", () => {
 		{ label: "Authorization header", url: "https://alook.ai/blog", init: { headers: { Authorization: "Bearer secret" } } },
 		{ label: "preview query param", url: "https://alook.ai/blog?preview=1", init: {} },
 		{ label: "draft query param", url: "https://alook.ai/blog?draft=1", init: {} },
-		{ label: "POST method", url: "https://alook.ai/blog", init: { method: "POST" } },
 	])("strictly bypasses caches.default for $label while preserving all security headers", async ({ url, init }) => {
 		const response = await worker.fetch(new Request(url, init));
 		await flushWaitUntil();
@@ -247,45 +330,33 @@ describe("Blog Worker entrypoint", () => {
 		expectAllSecurityHeaders(response);
 		expect(fakeCache.match).not.toHaveBeenCalled();
 		expect(fakeCache.put).not.toHaveBeenCalled();
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([
 		{
 			label: "Set-Cookie response",
-			makeResponse: () => createOpenNextHtmlResponse("<html>private</html>", { "Set-Cookie": "sid=abc; HttpOnly" }),
+			makeResponse: () => createStaticHtmlResponse("<html>private</html>", { "Set-Cookie": "sid=abc; HttpOnly" }),
 		},
 		{
 			label: "Cache-Control private, no-store",
-			makeResponse: () => createOpenNextHtmlResponse("<html>private</html>", { "Cache-Control": "private, no-store" }),
+			makeResponse: () => createStaticHtmlResponse("<html>private</html>", { "Cache-Control": "private, no-store" }),
 		},
 		{
 			label: "Cache-Control no-cache",
-			makeResponse: () => createOpenNextHtmlResponse("<html>nocache</html>", { "Cache-Control": "no-cache" }),
+			makeResponse: () => createStaticHtmlResponse("<html>nocache</html>", { "Cache-Control": "no-cache" }),
 		},
 		{
 			label: "Vary *",
-			makeResponse: () => createOpenNextHtmlResponse("<html>vary-star</html>", { Vary: "*" }),
+			makeResponse: () => createStaticHtmlResponse("<html>vary-star</html>", { Vary: "*" }),
 		},
 		{
 			label: "Vary Cookie",
-			makeResponse: () => createOpenNextHtmlResponse("<html>vary-cookie</html>", { Vary: "Cookie, Accept-Encoding" }),
+			makeResponse: () => createStaticHtmlResponse("<html>vary-cookie</html>", { Vary: "Cookie, Accept-Encoding" }),
 		},
 		{
 			label: "Content-Encoding pre-compressed response",
-			makeResponse: () => createOpenNextHtmlResponse("<html>compressed</html>", { "Content-Encoding": "br" }),
-		},
-		{
-			label: "404 Not Found HTML",
-			makeResponse: () => new Response("<html>not found</html>", { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } }),
-		},
-		{
-			label: "301 Redirect",
-			makeResponse: () => new Response(null, { status: 301, headers: { Location: "/blog/new-slug" } }),
-		},
-		{
-			label: "308 Redirect",
-			makeResponse: () => new Response(null, { status: 308, headers: { Location: "/blog/new-slug" } }),
+			makeResponse: () => createStaticHtmlResponse("<html>compressed</html>", { "Content-Encoding": "br" }),
 		},
 		{
 			label: "non-HTML application/json",
@@ -295,7 +366,7 @@ describe("Blog Worker entrypoint", () => {
 		const upstream = makeResponse();
 		const expectedStatus = upstream.status;
 		const expectedCacheControl = upstream.headers.get("Cache-Control");
-		mocks.openNextFetch.mockResolvedValueOnce(upstream);
+		mocks.assetsFetch.mockResolvedValueOnce(upstream);
 
 		const response = await worker.fetch(new Request("https://alook.ai/blog/uncacheable"));
 		await flushWaitUntil();
@@ -307,7 +378,34 @@ describe("Blog Worker entrypoint", () => {
 		expect(fakeCache.put).not.toHaveBeenCalled();
 	});
 
-	it("falls back gracefully to origin without 500 when caches.default throws on match or put", async () => {
+	it("serves 404.html with 404 status, noindex, and no-store on missing HTML routes and cancels stream on HEAD", async () => {
+		mocks.assetsFetch.mockImplementationOnce(async () => new Response("missing", { status: 404 }));
+		const getRes = await worker.fetch(new Request("https://alook.ai/blog/no-such-article"));
+		expect(getRes.status).toBe(404);
+		expect(await getRes.text()).toBe("<html><body>404 page</body></html>");
+		expect(getRes.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+		expect(getRes.headers.get("X-Robots-Tag")).toBe("noindex");
+		expect(getRes.headers.get("Cache-Control")).toBe("no-store");
+		expect(getRes.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+		expectAllSecurityHeaders(getRes);
+		expect(fakeCache.put).not.toHaveBeenCalled();
+
+		const notFoundUpstream = new Response("<html><body>404 page</body></html>", {
+			status: 200,
+			headers: { "Content-Type": "text/html; charset=utf-8" },
+		});
+		const cancelSpy = vi.spyOn(notFoundUpstream.body!, "cancel");
+		mocks.assetsFetch
+			.mockResolvedValueOnce(new Response("missing", { status: 404 }))
+			.mockResolvedValueOnce(notFoundUpstream);
+		const headRes = await worker.fetch(new Request("https://alook.ai/blog/no-such-article", { method: "HEAD" }));
+		expect(headRes.status).toBe(404);
+		expect(await headRes.text()).toBe("");
+		expect(cancelSpy).toHaveBeenCalledTimes(1);
+		expectAllSecurityHeaders(headRes);
+	});
+
+	it("falls back gracefully to ASSETS without 500 when caches.default throws on match or put", async () => {
 		fakeCache.match.mockRejectedValueOnce(new Error("cache match failure"));
 		fakeCache.put.mockRejectedValueOnce(new Error("cache put failure"));
 
@@ -328,10 +426,18 @@ describe("Blog Worker entrypoint", () => {
 		expectAllSecurityHeaders(second);
 	});
 
-	it("denies the internal manifest over HTTP with all security headers", async () => {
-		const response = await worker.fetch(new Request("https://alook.ai/internal/blog-discovery"));
-		expect(response.status).toBe(404);
-		expectAllSecurityHeaders(response);
+	it("denies /internal/* over HTTP with all security headers", async () => {
+		for (const pathname of ["/internal/blog-discovery", "/internal/blog-discovery/", "/internal/other"]) {
+			for (const method of ["GET", "HEAD"]) {
+				const response = await worker.fetch(new Request(`https://alook.ai${pathname}`, { method }));
+				expect(response.status).toBe(404);
+				expect(response.headers.get("X-Robots-Tag")).toBe("noindex");
+				expect(response.headers.get("Cache-Control")).toBe("no-store");
+				if (method === "HEAD") expect(await response.text()).toBe("");
+				expectAllSecurityHeaders(response);
+			}
+		}
+		expect(mocks.assetsFetch).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -353,60 +459,111 @@ describe("Blog Worker entrypoint", () => {
 				else expect(body).toContain("This article has been removed.");
 			}
 		}
-		expect(mocks.openNextFetch).not.toHaveBeenCalled();
+		expect(mocks.assetsFetch).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		"/blog/claude-code-and-codex-same-team",
-		"/guides",
-		"/blog/prevent-claude-code-codex-duplicating-work",
-		"/blog/prevent-codex-opencode-duplicating-work",
-		"/blog/prevent-claude-code-opencode-duplicating-work",
-		"/blog/ai-team-vs-ai-tools-extra",
-		"/blog/ai-team-vs-ai-tools/hero.webp",
-		"/blog/no-such-article",
-		"/blog/ai-agent-team",
-	])("delegates nonretired path %s and applies all security headers", async (pathname) => {
-		const request = new Request(`https://alook.ai${pathname}`);
-		const response = await worker.fetch(request);
-		expect(response.status).toBe(200);
-		expectAllSecurityHeaders(response);
-		expect(mocks.openNextFetch).toHaveBeenCalledWith(request, expect.anything(), expect.anything());
-	});
+	it("serves pregenerated OG/Twitter PNGs (discovered hashed + unhashed aliases + /og/blog/[slug]) with image/png and cancels HEAD bodies", async () => {
+		const paths = [
+			["/og/blog/ai-agent-identity", "/og/blog/ai-agent-identity"],
+			[mocks.ogRoutes.openGraphPath, mocks.ogRoutes.openGraphPath],
+			["/blog/opengraph-image", mocks.ogRoutes.openGraphPath],
+			[mocks.ogRoutes.twitterPath, mocks.ogRoutes.twitterPath],
+			["/blog/twitter-image", mocks.ogRoutes.twitterPath],
+		] as const;
 
-	it.each(["/_next/static/chunks/app.js", "/blog-static/_next/static/chunks/app.js", "/blog/post/hero.webp", "/og/blog/post", "/blog/opengraph-image-omdrk", "/blog/twitter-image-omdrk", "/blog/feed.xml", "/unknown"])("does not edge-cache non-document path %s and still applies all security headers", async (pathname) => {
-		const upstream = new Response("asset", { headers: { "Cache-Control": "public, max-age=31536000, immutable", "Content-Type": "image/webp" } });
-		mocks.openNextFetch.mockResolvedValueOnce(upstream);
-		const response = await worker.fetch(new Request(`https://alook.ai${pathname}`));
-		await flushWaitUntil();
-		expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
-		expect(response.headers.get("CDN-Cache-Control")).toBeNull();
-		expectAllSecurityHeaders(response);
+		for (const [requestPath, expectedAssetPath] of paths) {
+			mocks.assetsFetch.mockClear();
+			const getRes = await worker.fetch(new Request(`https://alook.ai${requestPath}`));
+			expect(getRes.status, requestPath).toBe(200);
+			expect(getRes.headers.get("Content-Type")).toBe("image/png");
+			expect(getRes.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+			expectAllSecurityHeaders(getRes);
+			expect(new URL((mocks.assetsFetch.mock.calls[0]?.[0] as Request).url).pathname).toBe(expectedAssetPath);
+
+			const upstream = new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
+			const cancelSpy = vi.spyOn(upstream.body!, "cancel");
+			mocks.assetsFetch.mockResolvedValueOnce(upstream);
+			const headRes = await worker.fetch(new Request(`https://alook.ai${requestPath}`, { method: "HEAD" }));
+			expect(headRes.status, `HEAD ${requestPath}`).toBe(200);
+			expect(headRes.headers.get("Content-Type")).toBe("image/png");
+			expect(await headRes.text()).toBe("");
+			expect(cancelSpy).toHaveBeenCalledTimes(1);
+			expectAllSecurityHeaders(headRes);
+		}
+
+		mocks.assetsFetch.mockResolvedValueOnce(new Response("missing", { status: 404 }));
+		const missingOg = await worker.fetch(new Request("https://alook.ai/og/blog/nonexistent"));
+		expect(missingOg.status).toBe(404);
+		expect(missingOg.headers.get("X-Robots-Tag")).toBe("noindex");
+		expectAllSecurityHeaders(missingOg);
 		expect(fakeCache.match).not.toHaveBeenCalled();
-		expect(fakeCache.put).not.toHaveBeenCalled();
+	});
+
+	it("serves /blog/feed.xml with application/rss+xml and cancels HEAD upstream body", async () => {
+		const getRes = await worker.fetch(new Request("https://alook.ai/blog/feed.xml"));
+		expect(getRes.status).toBe(200);
+		expect(getRes.headers.get("Content-Type")).toBe("application/rss+xml");
+		expect(getRes.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+		expect(await getRes.text()).toBe("<rss />");
+		expectAllSecurityHeaders(getRes);
+
+		const upstream = new Response("<rss />", { status: 200, headers: { "Content-Type": "application/xml" } });
+		const cancelSpy = vi.spyOn(upstream.body!, "cancel");
+		mocks.assetsFetch.mockResolvedValueOnce(upstream);
+		const headRes = await worker.fetch(new Request("https://alook.ai/blog/feed.xml", { method: "HEAD" }));
+		expect(headRes.status).toBe(200);
+		expect(headRes.headers.get("Content-Type")).toBe("application/rss+xml");
+		expect(await headRes.text()).toBe("");
+		expect(cancelSpy).toHaveBeenCalledTimes(1);
+		expectAllSecurityHeaders(headRes);
+	});
+
+	it("scopes canonical Link and X-Robots-Tag noindex strictly to top-level /blog/:slug.md, preserving nested .md files", async () => {
+		mocks.assetsFetch.mockResolvedValueOnce(new Response("# top-level", { status: 200 }));
+		const topLevel = await worker.fetch(new Request("https://alook.ai/blog/introducing-alook.md"));
+		expect(topLevel.status).toBe(200);
+		expect(topLevel.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+		expect(topLevel.headers.get("X-Robots-Tag")).toBe("noindex");
+		expect(topLevel.headers.get("Link")).toBe('<https://alook.ai/blog/introducing-alook>; rel="canonical"');
+		expectAllSecurityHeaders(topLevel);
+
+		const nestedUpstream = new Response("# nested record", { status: 200 });
+		const cancelSpy = vi.spyOn(nestedUpstream.body!, "cancel");
+		mocks.assetsFetch
+			.mockResolvedValueOnce(new Response("# nested record", { status: 200 }))
+			.mockResolvedValueOnce(nestedUpstream);
+		const nested = await worker.fetch(new Request("https://alook.ai/blog/claude-code-memory/test-record.md"));
+		expect(nested.status).toBe(200);
+		expect(nested.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+		expect(nested.headers.get("X-Robots-Tag")).toBeNull();
+		expect(nested.headers.get("Link")).toBeNull();
+		expectAllSecurityHeaders(nested);
+
+		const nestedHead = await worker.fetch(new Request("https://alook.ai/blog/claude-code-memory/test-record.md", { method: "HEAD" }));
+		expect(nestedHead.status).toBe(200);
+		expect(await nestedHead.text()).toBe("");
+		expect(cancelSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it.each(["/blog-static/_next/static/chunks/app.js", "/_next/static/chunks/app.js"])("applies immutable Cache-Control fallback and security headers to 200 %s responses missing Cache-Control", async (pathname) => {
-		mocks.openNextFetch.mockResolvedValueOnce(new Response("chunk", { status: 200, headers: { "Content-Type": "application/javascript" } }));
+		mocks.assetsFetch.mockResolvedValueOnce(new Response("chunk", { status: 200, headers: { "Content-Type": "application/javascript" } }));
 		const response = await worker.fetch(new Request(`https://alook.ai${pathname}`));
 		expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
 		expect(response.headers.get("CDN-Cache-Control")).toBeNull();
 		expectAllSecurityHeaders(response);
 
-		mocks.openNextFetch.mockResolvedValueOnce(new Response("missing", { status: 404 }));
+		mocks.assetsFetch.mockResolvedValueOnce(new Response("missing", { status: 404 }));
 		const missing = await worker.fetch(new Request(`https://alook.ai${pathname}`));
-		expect(missing.headers.get("Cache-Control")).toBeNull();
+		expect(missing.status).toBe(404);
+		expect(missing.headers.get("Cache-Control")).toBe("no-store");
 		expectAllSecurityHeaders(missing);
 	});
 
-	it("returns the active static manifest over RPC", async () => {
+	it("returns the validated build-time manifest over RPC and rejects invalid payloads", async () => {
 		await expect(worker.getDiscoveryManifest()).resolves.toEqual({ version: 1, posts: [] });
-	});
 
-	it("fails when the internal discovery route is unavailable", async () => {
-		mocks.openNextFetch.mockResolvedValueOnce(new Response("missing", { status: 503 }));
-
-		await expect(worker.getDiscoveryManifest()).rejects.toThrow("returned 503");
+		mocks.discoveryManifestJson = JSON.stringify({ version: 99, posts: [] });
+		await expect(worker.getDiscoveryManifest()).rejects.toThrow("Unsupported Blog discovery manifest version");
 	});
 
 	it("declares all 7 security headers in blog/public/_headers without duplicating X-Content-Type-Options or adding wildcard Cache-Control", () => {
@@ -430,68 +587,61 @@ describe("Blog Worker entrypoint", () => {
 
 	it("versions caches.default keys by BUILD_ID so deploys immediately invalidate stale HTML without leaking internal key", async () => {
 		mocks.buildId = "build-v1";
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>v1-chunks</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>v1-chunks</html>"));
 		const first = await worker.fetch(new Request("https://alook.ai/blog"));
 		await flushWaitUntil();
 		expect(first.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
 		expect(await first.text()).toBe("<html>v1-chunks</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
-		const passedReq = mocks.openNextFetch.mock.calls[0]?.[0] as Request;
-		expect(passedReq.url).toBe("https://alook.ai/blog");
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
 		expect(first.headers.get("Link")).toBeNull();
 
 		const warm = await worker.fetch(new Request("https://alook.ai/blog"));
 		expect(warm.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
 		expect(await warm.text()).toBe("<html>v1-chunks</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
 
-		// Simulate a new Blog deploy with a fresh Next BUILD_ID
 		mocks.buildId = "build-v2";
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>v2-chunks</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>v2-chunks</html>"));
 		const afterDeploy = await worker.fetch(new Request("https://alook.ai/blog"));
 		await flushWaitUntil();
 		expect(afterDeploy.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
 		expect(await afterDeploy.text()).toBe("<html>v2-chunks</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(2);
 
-		// Client spoofing ?__alook_blog_build=build-v1 cannot read stale v1 cache under build-v2
 		const spoofed = await worker.fetch(new Request("https://alook.ai/blog?__alook_blog_build=build-v1"));
 		expect(spoofed.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
 		expect(await spoofed.text()).toBe("<html>v2-chunks</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(2);
 
-		// Fail-closed BYPASS if buildId is empty
 		mocks.buildId = "   ";
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>no-build-id</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>no-build-id</html>"));
 		const unversioned = await worker.fetch(new Request("https://alook.ai/blog"));
 		expect(unversioned.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
 		expect(await unversioned.text()).toBe("<html>no-build-id</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(3);
-		mocks.buildId = "build-v1";
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(3);
 	});
 
 	it("strips ad/attribution query params after bypass checks so campaign traffic hits warm edge cache", async () => {
 		mocks.buildId = "build-v1";
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>cached-article</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>cached-article</html>"));
 		const miss = await worker.fetch(new Request("https://alook.ai/blog/introducing-alook"));
 		await flushWaitUntil();
 		expect(miss.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
 
 		const adClick = await worker.fetch(
 			new Request("https://alook.ai/blog/introducing-alook?utm_source=twitter&utm_campaign=launch&gclid=abc123&fbclid=def456"),
 		);
 		expect(adClick.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
 		expect(await adClick.text()).toBe("<html>cached-article</html>");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(1);
 
-		// Bypass params like preview/draft/_rsc must still bypass even when combined with utm_*
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>preview-html</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>preview-html</html>"));
 		const preview = await worker.fetch(
 			new Request("https://alook.ai/blog/introducing-alook?preview=1&utm_source=twitter"),
 		);
 		expect(preview.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
-		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+		expect(mocks.assetsFetch).toHaveBeenCalledTimes(2);
 	});
 
 	it("cancels cloned response body when caches.default.put rejects asynchronously", async () => {
@@ -503,7 +653,7 @@ describe("Blog Worker entrypoint", () => {
 			}
 			return Promise.reject(new Error("async cache write failure"));
 		});
-		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>async-put-fail</html>"));
+		mocks.assetsFetch.mockResolvedValueOnce(createStaticHtmlResponse("<html>async-put-fail</html>"));
 
 		const response = await worker.fetch(new Request("https://alook.ai/blog"));
 		await flushWaitUntil();

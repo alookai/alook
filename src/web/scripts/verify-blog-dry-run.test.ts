@@ -2,9 +2,16 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { matchesWorkerFirst, parseRunWorkerFirstRules, parseWranglerBindings, verifyBlogDryRunEvidence } from "./verify-blog-dry-run"
+import {
+  blogDryRunWranglerArgs,
+  matchesWorkerFirst,
+  parseRunWorkerFirstRules,
+  parseWranglerBindings,
+  verifyBlogDryRunEvidence,
+} from "./verify-blog-dry-run"
 
 const validBlogWranglerToml = `[assets]
+directory = "out"
 binding = "ASSETS"
 html_handling = "none"
 not_found_handling = "none"
@@ -23,11 +30,18 @@ run_worker_first = [
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "alook-blog-dry-run-test-"))
   const outdir = join(root, "dry-run")
-  const openNextDir = join(root, ".open-next")
-  mkdirSync(join(openNextDir, "server-functions/default"), { recursive: true })
+  const blogOutDir = join(root, "out")
+  mkdirSync(join(blogOutDir, "_internal"), { recursive: true })
   mkdirSync(outdir)
   writeFileSync(join(outdir, "custom-worker.js"), "export default {}")
-  return { outdir, openNextDir }
+  writeFileSync(join(blogOutDir, "blog.html"), "<html></html>")
+  writeFileSync(join(blogOutDir, "404.html"), "<html></html>")
+  writeFileSync(join(blogOutDir, "BUILD_ID"), "build-1\n")
+  writeFileSync(join(blogOutDir, ".assetsignore"), "_internal/\nBUILD_ID\n")
+  writeFileSync(join(blogOutDir, "_internal/blog-build-id.js"), 'export function getBlogBuildId() { return "build-1" }\n')
+  writeFileSync(join(blogOutDir, "_internal/blog-discovery-manifest.js"), 'export function getBlogDiscoveryManifestJson() { return "{}" }\n')
+  writeFileSync(join(blogOutDir, "_internal/blog-og-routes.js"), 'export function getBlogIndexOgRoutes() { return { openGraphPath: "/blog/opengraph-image-a", twitterPath: "/blog/twitter-image-a" } }\n')
+  return { outdir, blogOutDir }
 }
 
 const successfulOutput = `Your Worker has access to the following bindings:
@@ -37,6 +51,21 @@ env.ASSETS         Assets
 --dry-run: exiting now.`
 
 describe("Blog Wrangler dry-run verifier", () => {
+  it("passes --keep-vars and --strict to match Cloudflare Workers Builds deploy flags", () => {
+    expect(blogDryRunWranglerArgs("/tmp/blog-dry-run")).toEqual([
+      "exec",
+      "wrangler",
+      "deploy",
+      "--dry-run",
+      "--config",
+      "blog/wrangler.toml",
+      "--keep-vars",
+      "--strict",
+      "--outdir",
+      "/tmp/blog-dry-run",
+    ])
+  })
+
   it("parses and accepts the assets-only inventory with narrowed run_worker_first", () => {
     expect(parseWranglerBindings(successfulOutput)).toEqual(["ASSETS"])
     const rules = parseRunWorkerFirstRules(validBlogWranglerToml)
@@ -65,12 +94,12 @@ describe("Blog Wrangler dry-run verifier", () => {
     expect(() => verifyBlogDryRunEvidence({
       ...fixture(),
       output: successfulOutput,
-      wranglerToml: '[assets]\nbinding = "ASSETS"\nhtml_handling = "none"\nnot_found_handling = "none"',
+      wranglerToml: '[assets]\ndirectory = "out"\nbinding = "ASSETS"\nhtml_handling = "none"\nnot_found_handling = "none"',
     })).toThrow("narrowed run_worker_first")
     expect(() => verifyBlogDryRunEvidence({
       ...fixture(),
       output: successfulOutput,
-      wranglerToml: '[assets]\nbinding = "ASSETS"\nhtml_handling = "none"\nnot_found_handling = "none"\nrun_worker_first = true',
+      wranglerToml: '[assets]\ndirectory = "out"\nbinding = "ASSETS"\nhtml_handling = "none"\nnot_found_handling = "none"\nrun_worker_first = true',
     })).toThrow("narrowed run_worker_first")
   })
 
@@ -92,7 +121,7 @@ describe("Blog Wrangler dry-run verifier", () => {
       ...fixture(),
       output: successfulOutput,
       wranglerToml: validBlogWranglerToml.replace('html_handling = "none"\n', ""),
-    })).toThrow("disable HTML redirects")
+    })).toThrow('html_handling = "none"')
     expect(() => verifyBlogDryRunEvidence({
       ...fixture(),
       output: successfulOutput,

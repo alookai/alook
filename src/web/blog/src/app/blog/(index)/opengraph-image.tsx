@@ -4,6 +4,7 @@ import {
   renderOgImage,
 } from "@/app/_og/render-og-image";
 
+export const dynamic = "force-static";
 export const alt = "Multi-Agent Collaboration & AI Team — Alook";
 export const size = OG_IMAGE_SIZE;
 export const contentType = OG_IMAGE_CONTENT_TYPE;

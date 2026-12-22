@@ -16,8 +16,8 @@
   "exclude": [
     "node_modules",
     "out/**",
+    "blog/out/**",
     "**/.next/**",
-    "**/.open-next/**",
     "**/.wrangler/**"
   ],
   "files": [

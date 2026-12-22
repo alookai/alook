@@ -37,7 +37,6 @@
     "blog/**",
     "auth/**",
     ".next/**",
-    ".open-next/**",
     "out/**"
   ]
 }

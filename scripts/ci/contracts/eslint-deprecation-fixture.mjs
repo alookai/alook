@@ -13,7 +13,7 @@ const webInputs = [
 const extraInputs = {
   "src/web": [
     ...webInputs, "scripts/tsconfig.json", "auth/index.ts", "auth/tsconfig.json", "auth/tsconfig.lint-extra.json",
-    "blog/tsconfig.json", "blog/cloudflare-env.d.ts", "blog/blog-build-id.d.ts", "blog/open-next-worker.d.ts",
+    "blog/tsconfig.json", "blog/cloudflare-env.d.ts", "blog/blog-build-id.d.ts", "blog/blog-discovery-manifest.d.ts", "blog/blog-og-routes.d.ts",
   ],
   "src/daemon": ["src/cli/omggif.d.ts"],
   "src/ws-do": ["src/env.d.ts"],

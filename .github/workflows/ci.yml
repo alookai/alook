@@ -1063,13 +1063,13 @@ jobs:
       - name: Write UI fixture env for build artifact verification
         if: needs.scope.outputs.run_worker_build == 'true' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
         run: node scripts/ci/runners/write-ui-fixture-env.mjs
-      - name: Download exact-head Web OpenNext artifact
+      - name: Download exact-head Web build artifact
         if: needs.scope.outputs.run_worker_build == 'true' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.ui-e2e-build.outputs.artifact_name }}
           path: .ci/ui-e2e-build
-      - name: Verify exact-head Web OpenNext artifact
+      - name: Verify exact-head Web build artifact
         if: needs.scope.outputs.run_worker_build == 'true' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
         run: |
           zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
@@ -1605,7 +1605,7 @@ jobs:
           PY
 
   ui-e2e-build:
-    name: Web static export and Blog OpenNext artifacts
+    name: Web and Blog static export artifacts
     needs: scope
     outputs:
       artifact_name: ${{ steps.artifact_identity.outputs.artifact_name }}

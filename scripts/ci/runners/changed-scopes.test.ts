@@ -1134,9 +1134,9 @@ describe("coverage name-status contract", () => {
       .toEqual(["scripts/ci/runners/changed-scopes.mjs"])
   })
 
-  it("excludes only the OpenNext config, not config-lookalike runtime files", () => {
+  it("excludes vitest config files while keeping config-lookalike runtime files in coverage", () => {
     const result = plan([
-      "src/web/open-next.config.ts",
+      "src/web/vitest.config.mts",
       "src/web/src/lib/runtime-lookalike.config.ts",
     ])
 
@@ -1979,21 +1979,6 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts")
     expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/queue-migration.test.ts")
     expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/workspace-version-cohort.test.ts")
-  })
-
-  it.each([
-    "src/web/package.json",
-    "src/web/blog/open-next.config.ts",
-    "src/web/next.config.ts",
-    "src/web/blog/next.config.ts",
-  ])("selects OpenNext contracts in affected mode for %s", (path) => {
-    const result = plan([path])
-    expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toEqual(expect.arrayContaining([
-      "scripts/ci/contracts/open-next-composable-cache.test.ts",
-      "scripts/ci/contracts/open-next-preview-props.test.ts",
-      "scripts/ci/contracts/open-next-query-encoding.test.ts",
-    ]))
   })
 
   it.each([

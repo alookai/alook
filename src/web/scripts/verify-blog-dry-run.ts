@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -75,7 +75,7 @@ export function parseWranglerBindings(output: string): string[] {
 export function verifyBlogDryRunEvidence(args: {
   output: string
   outdir: string
-  openNextDir: string
+  blogOutDir: string
   wranglerToml: string
 }): void {
   const output = stripAnsi(args.output)
@@ -83,6 +83,9 @@ export function verifyBlogDryRunEvidence(args: {
     throw new Error("Wrangler did not complete a dry-run")
   }
   expectExactBindings(parseWranglerBindings(output))
+  if (!/^directory\s*=\s*"out"\s*$/m.test(args.wranglerToml)) {
+    throw new Error('Blog assets must point directory = "out" at the static export')
+  }
   const runWorkerFirstRules = parseRunWorkerFirstRules(args.wranglerToml)
   if (!runWorkerFirstRules || !runWorkerFirstRules.includes("/*") || !runWorkerFirstRules.some((rule) => rule.startsWith("!/"))) {
     throw new Error("Blog assets must configure narrowed run_worker_first rules with static asset exclusions")
@@ -98,7 +101,7 @@ export function verifyBlogDryRunEvidence(args: {
     }
   }
   if (!/^html_handling\s*=\s*"none"\s*$/m.test(args.wranglerToml)) {
-    throw new Error("Blog assets must disable HTML redirects so OpenNext owns /blog routes")
+    throw new Error('Blog assets must set html_handling = "none" so BlogWorker owns /blog routes')
   }
   if (!/^not_found_handling\s*=\s*"none"\s*$/m.test(args.wranglerToml)) {
     throw new Error('Blog assets must set not_found_handling = "none" alongside run_worker_first')
@@ -116,14 +119,21 @@ export function verifyBlogDryRunEvidence(args: {
     throw new Error("Wrangler dry-run did not emit the Blog Worker bundle")
   }
 
-  const serverFunctions = readdirSync(join(args.openNextDir, "server-functions"))
-  if (serverFunctions.length !== 1 || serverFunctions[0] !== "default") {
-    throw new Error(`Unexpected Blog server functions: ${serverFunctions.join(", ")}`)
-  }
-  for (const forbidden of ["revalidation-function", "tag-cache", "cache-purge"]) {
-    if (serverFunctions.some((entry) => entry.includes(forbidden))) {
-      throw new Error(`Blog OpenNext output contains ${forbidden}`)
+  for (const requiredFile of [
+    "blog.html",
+    "404.html",
+    "BUILD_ID",
+    ".assetsignore",
+    "_internal/blog-build-id.js",
+    "_internal/blog-discovery-manifest.js",
+    "_internal/blog-og-routes.js",
+  ]) {
+    if (!existsSync(join(args.blogOutDir, requiredFile))) {
+      throw new Error(`Blog static export output is missing ${requiredFile}`)
     }
+  }
+  if (existsSync(join(args.blogOutDir, "internal"))) {
+    throw new Error("Blog static export must remove public out/internal/ after extracting discovery manifest")
   }
 }
 
@@ -133,12 +143,27 @@ function expectExactBindings(bindings: string[]): void {
   }
 }
 
+export function blogDryRunWranglerArgs(outdir: string): string[] {
+  return [
+    "exec",
+    "wrangler",
+    "deploy",
+    "--dry-run",
+    "--config",
+    "blog/wrangler.toml",
+    "--keep-vars",
+    "--strict",
+    "--outdir",
+    outdir,
+  ]
+}
+
 export function verifyBlogDryRun(webRoot: string): void {
   const packageManagerCli = process.env.npm_execpath
   if (!packageManagerCli) throw new Error("npm_execpath is required")
 
-  const openNextDir = resolve(webRoot, "blog/.open-next")
-  if (!existsSync(join(openNextDir, "worker.js"))) {
+  const blogOutDir = resolve(webRoot, "blog/out")
+  if (!existsSync(join(blogOutDir, "blog.html"))) {
     throw new Error("Run pnpm build:blog before verify:blog-dry-run")
   }
 
@@ -146,13 +171,13 @@ export function verifyBlogDryRun(webRoot: string): void {
   try {
     const output = execFileSync(
       packageManagerCli,
-      ["exec", "wrangler", "deploy", "--dry-run", "--config", "blog/wrangler.toml", "--outdir", outdir],
+      blogDryRunWranglerArgs(outdir),
       { cwd: webRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     )
     verifyBlogDryRunEvidence({
       output,
       outdir,
-      openNextDir,
+      blogOutDir,
       wranglerToml: readFileSync(join(webRoot, "blog/wrangler.toml"), "utf8"),
     })
   } finally {

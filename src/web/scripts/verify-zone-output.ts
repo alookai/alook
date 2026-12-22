@@ -100,8 +100,8 @@ export function verifyZoneOutput(webRoot: string): void {
   const mainNext = join(webRoot, ".next")
   const mainOut = join(webRoot, "out")
   const blogNext = join(webRoot, "blog/.next")
-  const blogOpenNext = join(webRoot, "blog/.open-next")
-  for (const path of [mainNext, mainOut, blogNext, blogOpenNext]) {
+  const blogOut = join(webRoot, "blog/out")
+  for (const path of [mainNext, mainOut, blogNext, blogOut]) {
     assert(existsSync(path), `Required build output is missing: ${path}`)
   }
 
@@ -141,16 +141,29 @@ export function verifyZoneOutput(webRoot: string): void {
     "Main static export version.json does not match BUSINESS_SCHEMA_VERSION, .next/BUILD_ID, or daemon package version",
   )
   assert(existsSync(join(mainOut, "community-shell")), "Main static export is missing community-shell")
-  assert(existsSync(join(blogOpenNext, "assets/_next/static")), "Blog static chunks are missing")
-  assert(existsSync(join(blogOpenNext, "assets/blog-static/_next/static")), "Blog prefixed static chunks are missing")
-  assert(existsSync(join(blogOpenNext, "assets/blog")), "Blog post assets are missing")
+  assert(existsSync(join(blogOut, "blog.html")), "Blog static export is missing blog.html")
+  assert(existsSync(join(blogOut, "404.html")), "Blog static export is missing 404.html")
+  assert(existsSync(join(blogOut, "blog/feed.xml")), "Blog static export is missing blog/feed.xml")
+  assert(existsSync(join(blogOut, "BUILD_ID")), "Blog static export is missing BUILD_ID")
+  assert(existsSync(join(blogOut, ".assetsignore")), "Blog static export is missing .assetsignore")
+  assert(!existsSync(join(blogOut, "internal")), "Blog static export must not retain public out/internal/")
+  assert(existsSync(join(blogOut, "_internal/blog-build-id.js")), "Blog static export is missing _internal/blog-build-id.js")
+  assert(existsSync(join(blogOut, "_internal/blog-discovery-manifest.js")), "Blog static export is missing _internal/blog-discovery-manifest.js")
+  assert(existsSync(join(blogOut, "_internal/blog-og-routes.js")), "Blog static export is missing _internal/blog-og-routes.js")
+  assert(existsSync(join(blogOut, "_next/static")), "Blog static chunks are missing")
+  assert(existsSync(join(blogOut, "blog-static/_next/static")), "Blog prefixed static chunks are missing")
+  assert(existsSync(join(blogOut, "blog")), "Blog post assets are missing")
+  assert(existsSync(join(blogOut, "og/blog")), "Blog pregenerated OG images are missing")
+  for (const slug of postSlugs) {
+    assert(existsSync(join(blogOut, "og/blog", slug)), `Blog pregenerated OG image is missing: ${slug}`)
+  }
   for (const asset of ["alook.svg", "apple-touch-icon.png", "favicon.ico", "icon-192.png", "fonts/dm-sans-600.ttf"]) {
-    assert(existsSync(join(blogOpenNext, "assets", asset)), `Staged Blog asset is missing: ${asset}`)
+    assert(existsSync(join(blogOut, asset)), `Staged Blog asset is missing: ${asset}`)
   }
 
   assertIngressAbsent([
     join(webRoot, "custom-worker.ts"),
-    join(webRoot, "blog/.open-next/worker.js"),
+    join(webRoot, "blog/custom-worker.ts"),
     resolve(webRoot, "../app/bundled/web/custom-worker.ts"),
   ])
 }

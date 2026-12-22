@@ -82,9 +82,8 @@ function forwardedHeaders(request, publicPort, extraHeaders) {
   headers.host = publicHost
   headers["x-forwarded-host"] = publicHost
   headers["x-forwarded-port"] = String(publicPort)
-  // The local ingress emulates Cloudflare's HTTPS edge. OpenNext treats an
-  // explicit HTTP forwarding protocol as a canonical HTTPS redirect, which
-  // would otherwise loop back to the same local URL.
+  // The local ingress emulates Cloudflare's HTTPS edge so downstream Workers
+  // do not issue canonical HTTPS redirects that loop back to the local URL.
   headers["x-forwarded-proto"] = "https"
 
   if (extraHeaders) {

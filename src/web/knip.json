@@ -8,17 +8,20 @@
     "src/app/**/error.tsx",
     "src/app/**/not-found.tsx",
     "src/app/globals.css",
-    "src/test-runtime/open-next-node-stub.ts",
     "src/test-runtime/blog-build-id-stub.ts",
+    "src/test-runtime/blog-discovery-manifest-stub.ts",
+    "src/test-runtime/blog-og-routes-stub.ts",
+    "blog/next.config.ts",
     "blog/src/app/**/page.tsx",
     "blog/src/app/**/layout.tsx",
-    "blog/src/app/**/route.ts",
+    "blog/src/app/**/route.{ts,tsx}",
+    "blog/src/app/**/opengraph-image.tsx",
+    "blog/src/app/**/twitter-image.tsx",
     "blog/src/app/**/error.tsx",
     "blog/src/app/**/not-found.tsx",
     "blog/src/app/globals.css",
     "blog/custom-worker.ts",
     "blog/mdx-components.tsx",
-    "blog/open-next.config.ts",
     "blog/scripts/**/*.ts",
     "blog/src/content/**/*.mdx",
     "blog/src/usecases/**/*.mdx",
@@ -59,8 +62,9 @@
     "src/components/ui/**"
   ],
   "paths": {
-    "#blog-open-next-worker": ["./blog/open-next-worker.d.ts"],
-    "#blog-build-id": ["./blog/blog-build-id.d.ts"]
+    "#blog-build-id": ["./blog/blog-build-id.d.ts"],
+    "#blog-discovery-manifest": ["./blog/blog-discovery-manifest.d.ts"],
+    "#blog-og-routes": ["./blog/blog-og-routes.d.ts"]
   },
   "vitest": {
     "entry": [

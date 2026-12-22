@@ -34,7 +34,6 @@ const SKIPPED_DIRS = new Set([
   "node_modules",
   "dist",
   ".next",
-  ".open-next",
   "out",
   ".turbo",
   ".wrangler",

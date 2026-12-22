@@ -23,17 +23,17 @@ export const BUILD_ARCHIVE_NAME = "ui-e2e-build.tar.zst"
 export const BUILD_MANIFEST_NAME = "ui-e2e-build-manifest.json"
 export const BUILD_OUTPUT_ROOTS = [
   "src/web/out",
-  "src/web/blog/.open-next",
+  "src/web/blog/out",
 ]
 export const BUILD_ENTRYPOINTS = [
   "src/web/out/index.html",
-  "src/web/blog/.open-next/worker.js",
+  "src/web/blog/out/blog.html",
 ]
 
 export function buildOutputRoots(zones = ["web", "blog"]) {
   if (!Array.isArray(zones) || !zones.length || new Set(zones).size !== zones.length
     || zones.some(zone => !["web", "blog"].includes(zone))) throw new Error("invalid build zones")
-  return ["web", "blog"].filter(zone => zones.includes(zone)).map(zone => zone === "web" ? "src/web/out" : "src/web/blog/.open-next")
+  return ["web", "blog"].filter(zone => zones.includes(zone)).map(zone => zone === "web" ? "src/web/out" : "src/web/blog/out")
 }
 
 function nativeBuildHashes(root, outputRoots, nodeVersion) {
@@ -109,7 +109,7 @@ function assertRegularFile(path, label) {
 }
 
 export function entrypointForRoot(root) {
-  return root === "src/web/out" ? "src/web/out/index.html" : `${root}/worker.js`
+  return root === "src/web/out" ? "src/web/out/index.html" : `${root}/blog.html`
 }
 
 export function assertBuildOutputs(root, roots = BUILD_OUTPUT_ROOTS) {

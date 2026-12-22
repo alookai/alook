@@ -12,7 +12,6 @@ const LINT_EXTENSIONS = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/
 const IGNORED_DIRS = new Set([
   "node_modules",
   ".next",
-  ".open-next",
   ".wrangler",
   "out",
   "build",

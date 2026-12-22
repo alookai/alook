@@ -374,7 +374,7 @@ export function stageBlogMarkdownMirrors(
   if (!existsSync(contentDir)) {
     throw new Error(`Blog content directory not found: ${contentDir}`);
   }
-  const targetDir = resolve(outputDir, "assets/blog");
+  const targetDir = resolve(outputDir, "blog");
   mkdirSync(targetDir, { recursive: true });
 
   for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
@@ -401,6 +401,6 @@ const scriptPath = fileURLToPath(import.meta.url);
 /* istanbul ignore if */
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const blogDir = resolve(dirname(scriptPath), "..");
-  const count = stageBlogMarkdownMirrors(blogDir, resolve(blogDir, ".open-next"));
+  const count = stageBlogMarkdownMirrors(blogDir, resolve(blogDir, "out"));
   console.log(`Generated ${count} Blog Markdown mirror files.`);
 }

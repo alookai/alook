@@ -137,12 +137,12 @@ function createPublicStaticManifestFixture(): string {
     const base = [
       ["src/web/wrangler.toml", 'name = "alook-web"\n'], ["src/web/blog/wrangler.toml", 'name = "alook-blog"\n'],
       ["src/web/custom-worker.ts", "export default {}\n"], ["src/web/blog/custom-worker.ts", "export default {}\n"],
-      ["src/web/blog/.open-next/worker.js", "export default {}\n"], ["src/web/out/index.html", "<!doctype html>\n"],
+      ["src/web/blog/out/blog.html", "<!doctype html>\n"], ["src/web/out/index.html", "<!doctype html>\n"],
       ["src/web/out/sw.js", swBody],
     ] as const
     const assets = (["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const).flatMap((helper) => [
       { url: `/_next/static/${buildId}/${helper}`, zone: "main" as const, path: `src/web/out/_next/static/${buildId}/${helper}`, body: `// main ${helper}` },
-      { url: `/blog-static/_next/static/${buildId}/${helper}`, zone: "blog" as const, path: `src/web/blog/.open-next/assets/blog-static/_next/static/${buildId}/${helper}`, body: `// blog ${helper}` },
+      { url: `/blog-static/_next/static/${buildId}/${helper}`, zone: "blog" as const, path: `src/web/blog/out/blog-static/_next/static/${buildId}/${helper}`, body: `// blog ${helper}` },
     ])
     const entry = (path: string, body: string) => ({ path, sha256: sha(body), bytes: Buffer.byteLength(body) })
     return {

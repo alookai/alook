@@ -8,6 +8,7 @@ import { parseBlogDiscoveryManifest } from "../../src/lib/blog-discovery-manifes
 import { isDraftBlogPost, readBlogMetadata, type BlogMetadata } from "../src/lib/blog/validate-assets";
 
 import { stepGuides } from "../../src/lib/step-guides";
+import { assertValidOgPng } from "./stage-blog-output";
 import { validateStepGuide } from "./validate-step-guides";
 
 const origin = "https://alook.ai";
@@ -83,47 +84,51 @@ export function validateRenderedPosts(
 
 export function validateBlogBuild(blogRoot: string): void {
   const content = resolve(blogRoot, "src/content");
-  const output = resolve(blogRoot, ".next/server/app/blog");
+  const outRoot = resolve(blogRoot, "out");
+  const output = resolve(outRoot, "blog");
   const posts: RenderedPost[] = [];
   for (const file of readdirSync(content).filter((file) => file.endsWith(".mdx"))) {
     const source = readFileSync(resolve(content, file), "utf8");
     const { metadata, errors } = readBlogMetadata(source, file.slice(0, -4));
     if (errors.length) throw new Error(errors.join("\n"));
     const builtFile = resolve(output, `${metadata.slug}.html`);
+    const builtOgFile = resolve(outRoot, "og/blog", metadata.slug);
     if (isDraftBlogPost(source)) {
       if (existsSync(builtFile)) throw new Error(`Draft was prerendered: ${metadata.slug}`);
+      if (existsSync(builtOgFile)) throw new Error(`Draft OG image was prerendered: ${metadata.slug}`);
       continue;
     }
     posts.push({ metadata, html: readFileSync(builtFile, "utf8") });
+    assertValidOgPng(builtOgFile);
   }
   const expected = posts.map(({ metadata }) => metadata.slug).sort();
   const samePosts = (label: string, slugs: string[], expectedSlugs = expected) => {
     if (JSON.stringify([...slugs].sort()) !== JSON.stringify([...expectedSlugs].sort())) throw new Error(`${label} differs from published articles`);
   };
   samePosts("Topics", blogTopics.flatMap((topic) => topic.entries.map((entry) => entry.slug)));
-  const serverRoot = resolve(blogRoot, ".next/server/app");
-  const discovery = parseBlogDiscoveryManifest(JSON.parse(readFileSync(resolve(serverRoot, "internal/blog-discovery.body"), "utf8")));
+  const discovery = parseBlogDiscoveryManifest(JSON.parse(readFileSync(resolve(outRoot, "internal/blog-discovery"), "utf8")));
   samePosts("Discovery manifest", discovery.posts.map((post) => post.slug));
-  const feed = new JSDOM(readFileSync(resolve(serverRoot, "blog/feed.xml.body"), "utf8"), { contentType: "application/xml" });
+  const feed = new JSDOM(readFileSync(resolve(outRoot, "blog/feed.xml"), "utf8"), { contentType: "application/xml" });
   samePosts("RSS", [...feed.window.document.querySelectorAll("item > link")].map((link) => link.textContent?.split("/blog/")[1] ?? ""));
   const articleLinks = (html: string) => [...new Set([...new JSDOM(html).window.document.querySelectorAll<HTMLAnchorElement>('a[href^="/blog/"]')]
     .map((link) => link.getAttribute("href")!.slice(6))
     .filter((slug) => !slug.includes("/") && slug !== "feed.xml"))];
-  const mainIndex = readFileSync(resolve(serverRoot, "blog.html"), "utf8");
+  const mainIndex = readFileSync(resolve(outRoot, "blog.html"), "utf8");
   samePosts("Blog index", articleLinks(mainIndex));
-  const guideDocument = new JSDOM(readFileSync(resolve(serverRoot, "tutorials.html"), "utf8")).window.document;
+  const guideDocument = new JSDOM(readFileSync(resolve(outRoot, "tutorials.html"), "utf8")).window.document;
   const stepLinks = [...new Set([...guideDocument.querySelectorAll('a[href^="/tutorials/"]')].map((link) => link.getAttribute("href")!.slice(11)))];
   samePosts("Step guides index", stepLinks, stepGuides.map((guide) => guide.slug));
   for (const guide of stepGuides) {
-    const html = readFileSync(resolve(serverRoot, `tutorials/${guide.slug}.html`), "utf8");
+    const html = readFileSync(resolve(outRoot, `tutorials/${guide.slug}.html`), "utf8");
     const failures = validateStepGuide(html, guide);
     if (failures.length) throw new Error(failures.join("\n"));
   }
+  if (!existsSync(resolve(outRoot, "404.html"))) throw new Error("Blog static export is missing 404.html");
   const imageAssets = JSON.parse(readFileSync(resolve(blogRoot, "src/lib/blog/image-assets.json"), "utf8"));
   const redirects = JSON.parse(readFileSync(resolve(blogRoot, "src/lib/blog/redirects.json"), "utf8")) as { source: string; destination: string }[];
   const errors = validateRenderedPosts(posts, (pathname) => { const file = resolve(blogRoot, "public", `.${pathname}`); return existsSync(file) && statSync(file).isFile(); }, imageAssets, Object.fromEntries(redirects.map(({ source, destination }) => [source, destination])));
   if (errors.length) throw new Error(errors.join("\n"));
-  console.log(`Validated rendered HTML for ${posts.length} Blog articles.`);
+  console.log(`Validated exported HTML and OG PNGs for ${posts.length} Blog articles.`);
 }
 
 /* istanbul ignore if */

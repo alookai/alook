@@ -24,12 +24,11 @@ updates:
       resizable-panels:
         patterns:
           - "react-resizable-panels"
-      nextjs-opennext:
+      nextjs:
         patterns:
           - "next"
           - "@next/*"
           - "eslint-config-next"
-          - "@opennextjs/*"
       tauri-js:
         patterns:
           - "@tauri-apps/*"
@@ -49,7 +48,6 @@ updates:
           - "next"
           - "@next/*"
           - "eslint-config-next"
-          - "@opennextjs/*"
           - "@tauri-apps/*"
     ignore:
       - dependency-name: "*"

@@ -96,10 +96,12 @@ describe("verifyZoneOutput version.json contract", () => {
       join(webRoot, "out/community-shell"),
       join(webRoot, "blog/.next/server"),
       join(webRoot, "blog/src/content"),
-      join(webRoot, "blog/.open-next/assets/_next/static"),
-      join(webRoot, "blog/.open-next/assets/blog-static/_next/static"),
-      join(webRoot, "blog/.open-next/assets/blog"),
-      join(webRoot, "blog/.open-next/assets/fonts"),
+      join(webRoot, "blog/out/_internal"),
+      join(webRoot, "blog/out/_next/static"),
+      join(webRoot, "blog/out/blog-static/_next/static"),
+      join(webRoot, "blog/out/blog"),
+      join(webRoot, "blog/out/og/blog"),
+      join(webRoot, "blog/out/fonts"),
     ]) mkdirSync(dir, { recursive: true })
 
     writeFileSync(join(workspace, "daemon/package.json"), JSON.stringify({ name: "@alook/daemon", version: daemonVersion }))
@@ -115,8 +117,17 @@ describe("verifyZoneOutput version.json contract", () => {
     writeFileSync(join(webRoot, "blog/.next/server/app-paths-manifest.json"), JSON.stringify(blogAppPaths))
     writeFileSync(join(webRoot, "blog/.next/routes-manifest.json"), JSON.stringify(blogRoutes))
     writeFileSync(join(webRoot, "blog/.next/prerender-manifest.json"), JSON.stringify({ routes: blogPrerenderRoutes }))
+    writeFileSync(join(webRoot, "blog/out/blog.html"), "<html></html>")
+    writeFileSync(join(webRoot, "blog/out/404.html"), "<html></html>")
+    writeFileSync(join(webRoot, "blog/out/blog/feed.xml"), "<rss />")
+    writeFileSync(join(webRoot, "blog/out/BUILD_ID"), "blog-build-105\n")
+    writeFileSync(join(webRoot, "blog/out/.assetsignore"), "_internal/\nBUILD_ID\n")
+    writeFileSync(join(webRoot, "blog/out/_internal/blog-build-id.js"), 'export function getBlogBuildId() { return "blog-build-105" }\n')
+    writeFileSync(join(webRoot, "blog/out/_internal/blog-discovery-manifest.js"), 'export function getBlogDiscoveryManifestJson() { return "{}" }\n')
+    writeFileSync(join(webRoot, "blog/out/_internal/blog-og-routes.js"), 'export function getBlogIndexOgRoutes() { return { openGraphPath: "/blog/opengraph-image-a", twitterPath: "/blog/twitter-image-a" } }\n')
+    writeFileSync(join(webRoot, "blog/out/og/blog/post-one"), "png")
     for (const asset of ["alook.svg", "apple-touch-icon.png", "favicon.ico", "icon-192.png", "fonts/dm-sans-600.ttf"]) {
-      writeFileSync(join(webRoot, "blog/.open-next/assets", asset), "asset")
+      writeFileSync(join(webRoot, "blog/out", asset), "asset")
     }
     return webRoot
   }

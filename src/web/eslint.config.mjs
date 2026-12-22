@@ -1306,7 +1306,7 @@ const eslintConfig = defineConfig([
     "blog/.next/**",
     "app-store-capture/.next/**",
     "app-store-capture/next-env.d.ts",
-    "blog/.open-next/**",
+    "blog/out/**",
     "**/.wrangler/**",
     "out/**",
     "build/**",

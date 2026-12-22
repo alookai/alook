@@ -5,7 +5,7 @@ import ts from "typescript"
 export const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 
 export const DEFAULT_SCAN_SKIP_DIRS = new Set([
-  "node_modules", "dist", "bundled", ".next", ".open-next", ".turbo", ".wrangler",
+  "node_modules", "dist", "bundled", ".next", ".turbo", ".wrangler",
   ".render-deps", "storybook-static", "coverage", ".git", "gen", "target", "out",
 ])
 
