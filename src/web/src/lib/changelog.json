@@ -1,5 +1,16 @@
 [
   {
+    "version": "v0.1.113",
+    "date": "2026-12-22",
+    "summary": "Windows-Signed Desktop Release, Interleaved Bot Chain Folding, and Tauri 2.13",
+    "highlights": [
+      "Shipped the v0.1.113 Desktop release (macOS, Windows with verified Microsoft Azure code signing, Linux) upgraded to Tauri 2.13.1 and Android Gradle Plugin 9.5.2, fixing Windows signature verification on CRLF signtool output.",
+      "Restored cross-topic interleaved replyTo bot message chain folding across channels and Inbox cards with single-open accordion behavior, while allowing external link embeds and reactions to fold cleanly and keeping multi-human sub-threads strictly isolated.",
+      "Guarded non-message cache entries during anchored conversation jumps and added Cloudflare Workers cutover readiness gates with safe-read rollout skew retries."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.113"
+  },
+  {
     "version": "v0.1.112",
     "date": "2026-12-22",
     "summary": "Desktop Release, Faster Cold Start, and Windows Code Signing",
