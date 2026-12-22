@@ -273,7 +273,7 @@ describe("community WebSocket registry", () => {
     expect(ambiguousContext.unreadBumpEvidence?.get(bump)).toBeUndefined()
   })
 
-  it("triggers discoverDocumentUpdate({ reloadIfClean: true }) only when lazy ./work-events chunk loading fails with a ChunkLoadError", async () => {
+  it("triggers discoverDocumentUpdate({ reloadIfClean: true, force: true }) only when lazy ./work-events chunk loading fails with a ChunkLoadError", async () => {
     const workEvent = communityWsEventFixtures["community:work_thread.updated"]
     for (const [err, shouldDiscover] of [
       [Object.assign(new Error("Loading chunk work-events failed"), { name: "ChunkLoadError" }), true],
@@ -298,7 +298,7 @@ describe("community WebSocket registry", () => {
             wsStore: db.runtime.ws,
             messageStreamStore: db.runtime.messageStream,
           })
-          if (shouldDiscover) expect(discover).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true })
+          if (shouldDiscover) expect(discover).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true, force: true })
           else expect(discover).not.toHaveBeenCalled()
         } finally {
           discover.mockRestore()

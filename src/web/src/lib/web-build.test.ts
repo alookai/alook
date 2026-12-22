@@ -112,7 +112,7 @@ describe("buildPreHydrationBootGuardScript (Layer-1 inline HTML boot guard)", ()
 
   it("stays compact (<= 2.5 KiB raw) and skips non-business and preview routes completely", async () => {
     vi.useFakeTimers()
-    const script = buildPreHydrationBootGuardScript("build-old", BUSINESS_SCHEMA_VERSION)
+    const script = buildPreHydrationBootGuardScript("0123456789abcdef0123456789abcdef01234567", BUSINESS_SCHEMA_VERSION)
     expect(Buffer.byteLength(script, "utf8")).toBeLessThanOrEqual(2_560)
 
     for (const href of ["https://alook.test/", "https://alook.test/pricing", "https://alook.test/c/preview/doc-1"]) {
@@ -217,7 +217,17 @@ describe("buildPreHydrationBootGuardScript (Layer-1 inline HTML boot guard)", ()
     expect(sameBuild.fetchSpy).toHaveBeenCalledOnce()
     expect(sameBuild.replace).not.toHaveBeenCalled()
 
-    // 4. Exhausted cross-build budget via URL param when sessionStorage throws
+    // 4. Server behind client schema (downgrade guard) even with a different buildId
+    const olderSchema = mountBootGuard({
+      href: "https://alook.test/c/me",
+      ownBuild: "build-newer",
+      fetchImpl: () => jsonResponse({ schemaVersion: BUSINESS_SCHEMA_VERSION - 1, buildId: "build-older-schema" }),
+    })
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(olderSchema.fetchSpy).toHaveBeenCalledOnce()
+    expect(olderSchema.replace).not.toHaveBeenCalled()
+
+    // 5. Exhausted cross-build budget via URL param when sessionStorage throws
     const exhausted = mountBootGuard({
       href: `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}:build-other&__alook_update_budget=5`,
       storageThrows: true,
