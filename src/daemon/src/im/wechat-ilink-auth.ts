@@ -144,9 +144,10 @@ async function pollWeChatQrStatus(
         if (signal.aborted || ctx.isStopped()) return;
 
         const status = data?.status ?? "wait";
-        if (status === "scaned_but_redirect" || status === "scaned") {
-          if (status === "scaned_but_redirect" && typeof data?.redirect_host === "string") {
-            const redirected = sanitizeRedirectBaseUrl(data.redirect_host);
+        const isRedirectedScan = status === "scaned_but_redirect" && typeof data?.redirect_host === "string";
+        if (isRedirectedScan || status === "scaned") {
+          if (isRedirectedScan) {
+            const redirected = sanitizeRedirectBaseUrl(data.redirect_host!);
             if (redirected) {
               currentBaseUrl = redirected;
               ctx.logger?.info("wechat qr redirected to regional host", {

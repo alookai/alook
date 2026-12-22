@@ -43,6 +43,7 @@ function startOwnedPrefetch<T>({
   flightKey,
   extractFresh,
   fetchFn,
+  onFreshResult,
 }: {
   owner: ReturnType<typeof useApplicationOwner>
   queryKey: ReturnType<typeof applicationKey>
@@ -50,6 +51,7 @@ function startOwnedPrefetch<T>({
   flightKey: string
   extractFresh: (data: T | undefined, updatedAt: number | undefined) => T | undefined
   fetchFn: (signal: AbortSignal | undefined) => Promise<T>
+  onFreshResult?: (result: T) => void
 }) {
   const inFlightMap = getClientInFlightMap(inFlightStore, owner.queryClient)
   if (inFlightMap.has(flightKey)) return
@@ -65,6 +67,7 @@ function startOwnedPrefetch<T>({
       assertApplicationOwner(token, signal)
       const result = await fetchFn(signal)
       assertApplicationOwner(token, signal)
+      onFreshResult?.(result)
       return result
     },
   })
@@ -173,11 +176,10 @@ export function usePageViewerPrefetchAction(
       inFlightStore: inFlightByClient,
       flightKey,
       extractFresh: extractFreshDirectViewer,
-      fetchFn: async (signal) => {
-        const result = await fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
+      fetchFn: (signal) => fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId }),
+      onFreshResult: (result) => {
         const contentOrigin = result.contentOrigin ? normalizeAllowedOrigin(result.contentOrigin) : null
         if (contentOrigin) preconnect(contentOrigin)
-        return result
       },
     })
   }, [owner, pageId, pageType, trimmedSourceMessageId])
