@@ -1,7 +1,7 @@
 import { parseArgs as parseDesktopReleaseArgs } from "./cli-args.mjs"
 import { spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -364,6 +364,83 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     })
     expect(missingEnv.status).not.toBe(0)
     expect(missingEnv.output).toContain("Required Windows signing environment variable is missing")
+  })
+
+  it("allows NTFS hard-linked release binaries and signing dependencies while still rejecting symlinks and directories", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-win-sign-links-"))
+    temporaryDirectories.push(dir)
+    const releaseRoot = join(dir, "release")
+    const depsDir = join(releaseRoot, "deps")
+    const tempRoot = join(dir, "temp")
+    mkdirSync(depsDir, { recursive: true })
+    mkdirSync(tempRoot, { recursive: true })
+
+    const depsExe = join(depsDir, "alook_desktop-abc123.exe")
+    const hardlinkedExe = join(releaseRoot, "alook-desktop.exe")
+    writeFileSync(depsExe, "MZ-release-binary")
+    linkSync(depsExe, hardlinkedExe)
+
+    const fakeDlib = join(dir, "Azure.CodeSigning.Dlib.dll")
+    const origMeta = join(dir, "metadata-orig.json")
+    const hardlinkedMeta = join(dir, "metadata.json")
+    const symlinkedMeta = join(dir, "metadata-link.json")
+    writeFileSync(fakeDlib, "dlib")
+    writeFileSync(origMeta, "{}")
+    linkSync(origMeta, hardlinkedMeta)
+    symlinkSync(origMeta, symlinkedMeta)
+
+    const helperCheck = runPwsh(`
+      . '${helpersPath}'
+      if (-not (Test-RegularNonReparseFile -Path '${depsExe}')) { throw 'regular file rejected' }
+      if (-not (Test-RegularNonReparseFile -Path '${hardlinkedExe}')) { throw 'hardlink exe rejected' }
+      if (-not (Test-RegularNonReparseFile -Path '${hardlinkedMeta}')) { throw 'hardlink dependency rejected' }
+      if (Test-RegularNonReparseFile -Path '${symlinkedMeta}') { throw 'symlink dependency accepted' }
+      if (Test-RegularNonReparseFile -Path '${releaseRoot}') { throw 'directory accepted' }
+    `)
+    expect(helperCheck.status, helperCheck.output).toBe(0)
+
+    const psQuote = (value: string) => `'${value.replaceAll("'", "''")}'`
+    const callLog = join(dir, "signtool-hardlink.log")
+    const fakeSignTool = join(dir, "signtool.ps1")
+    writeFileSync(
+      fakeSignTool,
+      `Add-Content -LiteralPath ${psQuote(callLog)} -Value ($args -join ' ')\nexit 0\n`,
+    )
+
+    const env = {
+      ALOOK_WINDOWS_SIGNTOOL_PATH: fakeSignTool,
+      ALOOK_ARTIFACT_SIGNING_DLIB_PATH: fakeDlib,
+      ALOOK_ARTIFACT_SIGNING_METADATA_PATH: hardlinkedMeta,
+      ALOOK_WINDOWS_SIGNING_ROOT: releaseRoot,
+      ALOOK_WINDOWS_SIGNING_TEMP: tempRoot,
+    }
+
+    const hardlinkSign = runPwsh(`& '${signPath}' '${hardlinkedExe}'`, env)
+    expect(hardlinkSign.status).not.toBe(0)
+    expect(hardlinkSign.output).toMatch(/valid Authenticode signature|Get-AuthenticodeSignature/i)
+    expect(existsSync(callLog)).toBe(true)
+    expect(readFileSync(callLog, "utf8")).toContain("alook-desktop.exe")
+
+    rmSync(callLog, { force: true })
+    const symlinkDepSign = runPwsh(`& '${signPath}' '${hardlinkedExe}'`, {
+      ...env,
+      ALOOK_ARTIFACT_SIGNING_METADATA_PATH: symlinkedMeta,
+    })
+    expect(symlinkDepSign.status).not.toBe(0)
+    expect(symlinkDepSign.output).toContain("Signing dependency must be a regular non-symlink file")
+    expect(existsSync(callLog)).toBe(false)
+
+    rmSync(hardlinkedExe, { force: true })
+    symlinkSync(depsExe, hardlinkedExe)
+    const symlinkTargetSign = runPwsh(`& '${signPath}' '${hardlinkedExe}'`, env)
+    expect(symlinkTargetSign.status).not.toBe(0)
+    expect(symlinkTargetSign.output).toContain("Tauri signCommand accepts exactly one regular non-symlink file")
+    expect(existsSync(callLog)).toBe(false)
+
+    const dirTargetSign = runPwsh(`& '${signPath}' '${releaseRoot}'`, env)
+    expect(dirTargetSign.status).not.toBe(0)
+    expect(dirTargetSign.output).toContain("Tauri signCommand accepts exactly one regular non-symlink file")
+    expect(existsSync(callLog)).toBe(false)
   })
 })
 
