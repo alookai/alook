@@ -96,6 +96,18 @@ const desktopWindowsVerifier = readFileSync(
   resolve(repositoryRoot, "scripts/ci/release/verify-desktop-windows.ps1"),
   "utf8",
 )
+const desktopWindowsPrepare = readFileSync(
+  resolve(repositoryRoot, "scripts/ci/release/prepare-desktop-windows-signing.ps1"),
+  "utf8",
+)
+const desktopWindowsSigner = readFileSync(
+  resolve(repositoryRoot, "scripts/ci/release/sign-desktop-windows.ps1"),
+  "utf8",
+)
+const desktopWindowsHelpers = readFileSync(
+  resolve(repositoryRoot, "scripts/ci/release/windows-signing-helpers.ps1"),
+  "utf8",
+)
 const mobileReleaseWorkflowPath = resolve(workflowRoot, "mobile-release.yml")
 const mobileReleaseWorkflow = normalizeWorkflow(readFileSync(mobileReleaseWorkflowPath, "utf8"))
 const desktopConfig = JSON.parse(
@@ -106,7 +118,7 @@ const desktopConfig = JSON.parse(
     windows?: Array<{ label?: string; dragDropEnabled?: boolean }>
     security?: { capabilities?: Array<string | Record<string, unknown>> }
   }
-  bundle?: { createUpdaterArtifacts?: boolean | string }
+  bundle?: { createUpdaterArtifacts?: boolean | string; windows?: Record<string, unknown> }
   plugins?: { updater?: { endpoints?: string[] } }
 }
 type ExternalLinksCapability = {
@@ -1809,14 +1821,35 @@ describe("Desktop window contract", () => {
 })
 
 describe("Desktop updater release", () => {
+  const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+  const yaml = knipRequire("yaml") as {
+    parse(source: string): {
+      on?: Record<string, unknown>
+      jobs: Record<string, {
+        environment?: string
+        permissions?: Record<string, string>
+        steps?: Array<{
+          name?: string
+          uses?: string
+          if?: string
+          with?: Record<string, unknown>
+          env?: Record<string, string>
+          run?: string
+        }>
+      }>
+    }
+  }
+
   it("keeps every build private until one publisher revalidates all four stages", () => {
+    const parsedDesktop = yaml.parse(desktopReleaseWorkflow)
     expect(autoTagReleaseWorkflow).toContain('--title "$TAG"')
     expect(desktopReleaseWorkflow.match(/contents: write/g)).toHaveLength(1)
-    const desktopBeforeSync = desktopReleaseWorkflow.slice(
-      0,
-      desktopReleaseWorkflow.indexOf("\n  sync-release-manifest:\n"),
-    )
-    expect(desktopBeforeSync).not.toContain("id-token: write")
+    expect(parsedDesktop.jobs["build-unix"].permissions).toEqual({ contents: "read" })
+    expect(parsedDesktop.jobs["build-windows"].environment).toBe("windows-signing")
+    expect(parsedDesktop.jobs["build-windows"].permissions).toEqual({ contents: "read", "id-token": "write" })
+    expect(parsedDesktop.jobs["verify-upgrade-gate"].permissions).toEqual({ contents: "read", checks: "read" })
+    expect(parsedDesktop.jobs.publish.permissions).toEqual({ contents: "write" })
+    expect(parsedDesktop.jobs["sync-release-manifest"].permissions).toEqual({ contents: "read", "id-token": "write" })
     expect(desktopReleaseWorkflow).toContain("group: desktop-release-${{ github.ref }}")
     expect(desktopReleaseWorkflow).toContain("cancel-in-progress: false")
     expect(desktopReleaseWorkflow).toContain("needs: [verify-upgrade-gate, build-unix, build-windows]")
@@ -1924,29 +1957,132 @@ describe("Desktop updater release", () => {
     expect(desktopReleaseWorkflow).not.toContain("Privacy & Security")
   })
 
-  it("publishes Windows without Azure while retaining exact-byte updater verification", () => {
-    expect(desktopReleaseWorkflow).not.toContain("AZURE_")
-    expect(desktopReleaseWorkflow).not.toContain("ALOOK_ARTIFACT_SIGNING")
-    expect(desktopReleaseWorkflow).not.toContain("azure/login@")
-    expect(desktopReleaseWorkflow).not.toContain("tauri.windows.signing.conf.json")
-    expect(desktopReleaseWorkflow).not.toContain("EXPECTED_PUBLISHER")
-    expect(desktopReleaseWorkflow).toContain("args: --target x86_64-pc-windows-msvc")
-    expect(desktopReleaseWorkflow).toContain("not Authenticode code-signed")
-    expect(desktopReleaseWorkflow).not.toContain("Authenticode signed with SHA-256")
-    expect(desktopWindowsVerifier).toContain("desktop-release-artifacts.mjs")
-    expect(desktopWindowsVerifier).toContain("verify-minisign.mjs")
-    expect(desktopWindowsVerifier).toContain('foreach ($installer in @($msi, $nsis))')
-    expect(desktopWindowsVerifier).not.toContain("ExpectedPublisher")
-    expect(desktopWindowsVerifier).not.toContain("Assert-Authenticode")
-    expect(desktopWindowsVerifier).not.toContain("signtool.exe")
-    for (const removed of [
+  it("signs Windows releases via Azure Artifact Signing OIDC and verifies embedded executables fail-closed", () => {
+    const parsedDesktop = yaml.parse(desktopReleaseWorkflow)
+    expect(parsedDesktop.on).toEqual({
+      push: {
+        branches: ["main"],
+        paths: ["src/desktop/.deploy-version"],
+      },
+    })
+
+    const buildWindows = parsedDesktop.jobs["build-windows"]
+    expect(buildWindows.environment).toBe("windows-signing")
+    expect(buildWindows.permissions).toEqual({ contents: "read", "id-token": "write" })
+
+    const steps = buildWindows.steps ?? []
+    const stepIndex = (name: string) => steps.findIndex((step) => step.name === name)
+    const preflightIdx = stepIndex("Preflight Windows release inputs")
+    const loginIdx = stepIndex("Login to Azure with GitHub OIDC")
+    const prepareIdx = stepIndex("Prepare Windows Azure Artifact Signing")
+    const buildIdx = stepIndex("Build signed Windows app")
+    const stageIdx = stepIndex("Stage exact Windows release bytes")
+    const verifyIdx = stepIndex("Verify staged Windows bytes")
+    const uploadIdx = stepIndex("Upload private verified Windows stage")
+    const cleanupIdx = stepIndex("Clean temporary Windows signing state")
+
+    expect(preflightIdx).toBeGreaterThan(-1)
+    expect(preflightIdx).toBeLessThan(loginIdx)
+    expect(loginIdx).toBeLessThan(prepareIdx)
+    expect(prepareIdx).toBeLessThan(buildIdx)
+    expect(buildIdx).toBeLessThan(stageIdx)
+    expect(stageIdx).toBeLessThan(verifyIdx)
+    expect(verifyIdx).toBeLessThan(uploadIdx)
+    expect(uploadIdx).toBeLessThan(cleanupIdx)
+
+    const preflightStep = steps[preflightIdx]!
+    expect(preflightStep.env).toEqual({
+      AZURE_CLIENT_ID: "${{ secrets.AZURE_CLIENT_ID }}",
+      AZURE_TENANT_ID: "${{ secrets.AZURE_TENANT_ID }}",
+      AZURE_SUBSCRIPTION_ID: "${{ secrets.AZURE_SUBSCRIPTION_ID }}",
+      TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}",
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}",
+    })
+    expect(preflightStep.run).not.toContain("AZURE_CLIENT_SECRET")
+
+    const loginStep = steps[loginIdx]!
+    expect(loginStep.uses).toMatch(/^azure\/login@[a-f0-9]{40}$/)
+    expect(loginStep.with).toEqual({
+      "client-id": "${{ secrets.AZURE_CLIENT_ID }}",
+      "tenant-id": "${{ secrets.AZURE_TENANT_ID }}",
+      "subscription-id": "${{ secrets.AZURE_SUBSCRIPTION_ID }}",
+      "enable-AzPSSession": false,
+    })
+
+    const prepareStep = steps[prepareIdx]!
+    expect(prepareStep.run).toContain("./scripts/ci/release/prepare-desktop-windows-signing.ps1")
+
+    const buildStep = steps[buildIdx]!
+    expect(buildStep.uses).toMatch(/^tauri-apps\/tauri-action@[a-f0-9]{40}$/)
+    expect(buildStep.with?.args).toBe(
+      '--target x86_64-pc-windows-msvc --config "${{ env.ALOOK_WINDOWS_SIGNING_TAURI_CONFIG }}"',
+    )
+    expect(buildStep.env?.TEMP).toBe("${{ env.ALOOK_WINDOWS_SIGNING_TEMP }}")
+    expect(buildStep.env?.TMP).toBe("${{ env.ALOOK_WINDOWS_SIGNING_TEMP }}")
+
+    const verifyStep = steps[verifyIdx]!
+    expect(verifyStep.run).toContain("./scripts/ci/release/verify-desktop-windows.ps1")
+    expect(verifyStep.run).toContain("-SignToolPath $env:ALOOK_WINDOWS_SIGNTOOL_PATH")
+
+    const cleanupStep = steps[cleanupIdx]!
+    expect(cleanupStep.if).toBe("always()")
+    expect(cleanupStep.run).toContain("az logout")
+    expect(cleanupStep.run).toContain("az account clear")
+    expect(cleanupStep.run).toContain("ALOOK_WINDOWS_SIGNING_WORK_DIR")
+
+    expect(desktopReleaseWorkflow).not.toContain("AZURE_CLIENT_SECRET")
+    expect(desktopReleaseWorkflow).not.toContain("vars.AZURE_")
+    expect(desktopReleaseWorkflow).not.toContain("not Authenticode code-signed")
+    expect(desktopReleaseWorkflow).toContain("Authenticode signed (MEMODB PTE. LTD.) with SHA-256 and an RFC 3161 timestamp")
+
+    expect(desktopConfig.bundle?.windows).toBeUndefined()
+    expect(existsSync(resolve(repositoryRoot, "src/desktop/src-tauri/tauri.windows.signing.conf.json"))).toBe(false)
+    for (const retired of [
       "scripts/ci/desktop-signing-dependencies.json",
       "scripts/ci/prepare-desktop-windows-signing.ps1",
       "scripts/ci/sign-desktop-windows.ps1",
-      "src/desktop/src-tauri/tauri.windows.signing.conf.json",
     ]) {
-      expect(existsSync(resolve(repositoryRoot, removed))).toBe(false)
+      expect(existsSync(resolve(repositoryRoot, retired))).toBe(false)
     }
+
+    expect(desktopWindowsPrepare).toContain("microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg")
+    expect(desktopWindowsPrepare).toContain("BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ==")
+    expect(desktopWindowsPrepare).toContain("Get-FileHash -LiteralPath $archive -Algorithm SHA512")
+    expect(desktopWindowsPrepare).toContain("https://eus.codesigning.azure.net/")
+    expect(desktopWindowsPrepare).toContain("alook-signing")
+    expect(desktopWindowsPrepare).toContain("alook-public-trust")
+    expect(desktopWindowsPrepare).toContain("ExcludeCredentials")
+    expect(desktopWindowsPrepare).toContain("ManagedIdentityCredential")
+    expect(desktopWindowsPrepare).not.toContain('"AzureCliCredential"')
+    expect(desktopWindowsPrepare).toContain("bin\\x64\\Azure.CodeSigning.Dlib.dll")
+
+    expect(desktopWindowsPrepare).toContain("$PSNativeCommandUseErrorActionPreference = $false")
+    expect(desktopWindowsSigner).toContain("$PSNativeCommandUseErrorActionPreference = $false")
+    expect(desktopWindowsSigner).toContain("http://timestamp.acs.microsoft.com")
+    expect(desktopWindowsSigner).toContain("/fd SHA256")
+    expect(desktopWindowsSigner).toContain("/td SHA256")
+    expect(desktopWindowsSigner).toContain("/dlib $dlibPath")
+    expect(desktopWindowsSigner).toContain("/dmdf $metadataPath")
+    expect(desktopWindowsSigner).toContain("Get-AuthenticodeSignature -LiteralPath $signTarget")
+    expect(desktopWindowsSigner).toContain("TimeStamperCertificate")
+    expect(desktopWindowsSigner).toContain("verify /pa /all /v")
+
+    expect(desktopWindowsVerifier).toContain("$PSNativeCommandUseErrorActionPreference = $false")
+    expect(desktopWindowsVerifier).toContain("desktop-release-artifacts.mjs")
+    expect(desktopWindowsVerifier).toContain("verify-minisign.mjs")
+    expect(desktopWindowsVerifier).toContain("Get-AuthenticodeSignature -LiteralPath $Path")
+    expect(desktopWindowsVerifier).toContain("verify /pa /all /v")
+    expect(desktopWindowsVerifier).toContain("MEMODB PTE. LTD.")
+    expect(desktopWindowsVerifier).toContain("alook-desktop.exe")
+    expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $msi")
+    expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $nsis")
+    expect(desktopWindowsVerifier).toContain("if ($executables.Count -ne 1)")
+    expect(desktopWindowsVerifier).not.toContain("not Authenticode code-signed")
+
+    expect(desktopWindowsHelpers).toContain("SubjectName.Format($true)")
+    expect(desktopWindowsHelpers).toContain('10.0.22621.0')
+    expect(desktopWindowsHelpers).toContain("TimeStamperCertificate")
+    expect(desktopWindowsHelpers).toContain("^nst[0-9A-Fa-f]{1,4}\\.tmp$")
   })
 })
 
