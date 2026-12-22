@@ -836,6 +836,48 @@ describe("community DB sync", () => {
     expect(db.collections.profiles.get("peer")).toMatchObject({ name: "Peer" })
   })
 
+  it("drops publishCommunityDmSummary writes when lifecycle is inactive, viewer switched, or registry has no account", async () => {
+    const dm = {
+      id: "dm-guarded",
+      userId: "peer",
+      name: "Peer",
+      discriminator: "0001",
+      avatar: "P",
+      status: "offline" as const,
+      preview: "stale-preview",
+      unread: false,
+    }
+
+    expect(publishCommunityDmSummary(new QueryClient(), dm)).toBe("no-registry")
+
+    const anon = createCommunityDbRegistry(new QueryClient(), null)
+    registries.push(anon)
+    await anon.preload()
+    unregisters.push(registerCommunityDbRegistry(anon))
+    expect(publishCommunityDmSummary(anon.queryClient, dm)).toBe("no-registry")
+
+    for (const mode of ["inactive", "viewer-mismatch"] as const) {
+      const db = await registry(true, "viewer")
+      const channel = channelResourceFixture({ id: dm.id, type: "dm", serverId: null, name: null })
+      await publishConversationEntry(
+        db.queryClient,
+        { channelId: dm.id, serverId: null },
+        conversationEntryFromChannel(channel),
+        { token: captureCommunityLiveSnapshotToken(db.queryClient, dm.id) },
+      )
+      expect(db.collections.channels.get(dm.id)?.preview).toBeUndefined()
+
+      if (mode === "inactive") {
+        db.runtime.lifecycle.setState((state) => ({ ...state, active: false }))
+      } else {
+        db.runtime.ws.actions.activateProfileAccount("other-viewer")
+      }
+
+      expect(publishCommunityDmSummary(db.queryClient, dm)).toBe("no-registry")
+      expect(db.collections.channels.get(dm.id)?.preview).toBeUndefined()
+    }
+  })
+
   it.each(["alice", "bob"])("derives shared reply target reaction selection for each receiving account when %s reacted", async reactorId => {
     const alice = await registry(true, "alice"), bob = await registry(true, "bob")
     const target = messageResourceFixture({ id: "older-target", channelId: "c1", authorId: "alice", seq: 1, content: "Older target",

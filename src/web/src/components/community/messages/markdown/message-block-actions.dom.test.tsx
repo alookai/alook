@@ -1511,6 +1511,21 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(canvas).not.toHaveAttribute("data-dragging")
     expect(svgLayer).toHaveClass("transition-transform")
 
+    // Direct lostpointercapture ends drag while bubbled child lostpointercapture is ignored.
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 2, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 130, clientY: 120 })
+    expect(canvas).toHaveAttribute("data-dragging", "true")
+
+    const bubbledLost = new Event("lostpointercapture", { bubbles: true })
+    Object.defineProperty(bubbledLost, "pointerId", { value: 2 })
+    fireEvent(svgLayer, bubbledLost)
+    expect(canvas).toHaveAttribute("data-dragging", "true")
+
+    const directLost = new Event("lostpointercapture", { bubbles: true })
+    Object.defineProperty(directLost, "pointerId", { value: 2 })
+    fireEvent(canvas, directLost)
+    expect(canvas).not.toHaveAttribute("data-dragging")
+
     fireEvent.click(view.getByRole("button", { name: "Expand to full screen" }))
     await waitFor(() => {
       expect(document.querySelector('[data-streamdown="mermaid-fullscreen"]')).not.toBeNull()

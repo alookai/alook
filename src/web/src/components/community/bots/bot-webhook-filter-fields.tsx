@@ -64,6 +64,7 @@ const EVENT_HINTS: Partial<Record<BotWebhookProvider, string>> = {
 }
 
 const MONO_FIELD_PROPS = { autoComplete: "off", spellCheck: false } as const
+const RULE_SELECT_CONTROL_CLASS = "data-[size=default]:h-11 sm:data-[size=default]:h-8"
 
 let nextRuleDraftId = 1
 
@@ -289,7 +290,7 @@ function PayloadRuleRow({
         <RuleSelect
           items={OPERATOR_ITEMS} value={rule.op} disabled={disabled}
           testId={tid.botWebhookPayloadFilterOp(index)} ariaLabel={`Rule ${index + 1} operator`}
-          className={`${control} w-full shrink-0 text-xs sm:w-38`}
+          className={`${RULE_SELECT_CONTROL_CLASS} w-full shrink-0 text-xs sm:w-38`}
           onChange={(op) => onUpdate({ op })}
         />
         <div className="min-w-0 flex-1">
@@ -297,7 +298,7 @@ function PayloadRuleRow({
             <RuleSelect
               items={EXISTS_ITEMS} value={rule.existsValue ? "true" : "false"} disabled={disabled}
               testId={tid.botWebhookPayloadFilterValue(index)} ariaLabel={`Rule ${index + 1} existence`}
-              className={`${control} w-full text-xs`}
+              className={`${RULE_SELECT_CONTROL_CLASS} w-full text-xs`}
               onChange={(next) => onUpdate({ existsValue: next === "true" })}
             />
           ) : isListOp ? (

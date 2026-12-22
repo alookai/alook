@@ -390,11 +390,17 @@ export function useHtmlPreviewViewport({
       armScrollIdleHide()
     }
 
+    const onLostCapture = (lostEvent: PointerEvent) => {
+      if (lostEvent.target !== target) return
+      endDrag(lostEvent)
+    }
+
     const endDrag = (endEvent?: PointerEvent) => {
       if (endEvent && endEvent.pointerId !== pointerId) return
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerup", endDrag)
       window.removeEventListener("pointercancel", endDrag)
+      target.removeEventListener("lostpointercapture", onLostCapture)
       dragCleanupRef.current = null
       try {
         if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
@@ -409,6 +415,7 @@ export function useHtmlPreviewViewport({
     window.addEventListener("pointermove", onMove)
     window.addEventListener("pointerup", endDrag)
     window.addEventListener("pointercancel", endDrag)
+    target.addEventListener("lostpointercapture", onLostCapture)
   }, [armScrollIdleHide, maxScrollTop, maxThumbOffset, scrollIframeTo])
 
   const handleTrackPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {

@@ -74,6 +74,10 @@
   background: var(--log-surface);
 }
 
+.tabList {
+  height: 1.75rem;
+}
+
 .bodySurface {
   background: var(--log-surface);
 }

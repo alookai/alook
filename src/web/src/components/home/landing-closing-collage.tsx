@@ -32,12 +32,16 @@ function CollagePiece({ className, children }: { className: string; children: Re
     drag.current = null
     delete event.currentTarget.dataset.dragging
   }
+  const lostCapture = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    up(event)
+  }
 
   const reset = () => { offset.current = { x: 0, y: 0 }; apply() }
 
   return (
     <div ref={ref} className={`${styles.collagePiece} ${className}`} style={{ "--drag-x": "0px", "--drag-y": "0px" } as CSSProperties}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={reset}>
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={lostCapture} onDoubleClick={reset}>
       {children}
     </div>
   )

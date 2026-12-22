@@ -47,7 +47,8 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   const section = useRef<HTMLDivElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ left: false, right: false })
-  const drag = useRef<{ x: number; scroll: number; moved: boolean } | null>(null)
+  const drag = useRef<{ id: number; x: number; scroll: number; moved: boolean } | null>(null)
+  const suppressClick = useRef(false)
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
   const keyboardMove = useRef(false)
   const hasSelectedChanged = useRef(false)
@@ -161,24 +162,45 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
           onPointerDown={event => {
             setNearViewport(true)
             keyboardMove.current = false
+            suppressClick.current = false
             if (event.pointerType !== "mouse" || event.button !== 0 || event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) { drag.current = null; return }
-            drag.current = { x: event.clientX, scroll: event.currentTarget.scrollLeft, moved: false }
+            drag.current = { id: event.pointerId, x: event.clientX, scroll: event.currentTarget.scrollLeft, moved: false }
           }}
           onPointerMove={event => {
             const start = drag.current
-            if (event.pointerType !== "mouse" || !start || !event.buttons) return
+            if (event.pointerType !== "mouse" || !start || start.id !== event.pointerId || !event.buttons) return
             const distance = event.clientX - start.x
             if (!start.moved && Math.abs(distance) < 6) return
-            start.moved = true
-            event.currentTarget.setPointerCapture(event.pointerId)
+            if (!start.moved) {
+              start.moved = true
+              event.currentTarget.setPointerCapture?.(event.pointerId)
+            }
             event.currentTarget.scrollLeft = start.scroll - distance
           }}
-          onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId) }}
-          onPointerCancel={() => { drag.current = null }}
+          onPointerUp={event => {
+            const active = drag.current
+            if (!active || active.id !== event.pointerId) return
+            if (active.moved) suppressClick.current = true
+            drag.current = null
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId)
+          }}
+          onPointerCancel={event => {
+            if (drag.current?.id === event.pointerId) drag.current = null
+          }}
+          onLostPointerCapture={event => {
+            if (event.target !== event.currentTarget || drag.current?.id !== event.pointerId) return
+            drag.current = null
+          }}
           // Arrow keys, Home and End select the tab they move focus to (DESIGN.md). Not
           // activateOnFocus: a mouse press that starts a tray drag must not change the tab.
           onKeyDown={event => { keyboardMove.current = ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) }}
-          onClickCapture={event => { if (event.detail > 0 && drag.current?.moved) { event.preventDefault(); event.stopPropagation(); drag.current = null } }}>
+          onClickCapture={event => {
+            if (event.detail > 0 && suppressClick.current) {
+              event.preventDefault()
+              event.stopPropagation()
+              suppressClick.current = false
+            }
+          }}>
           {features.map((feature, index) => <TabsTrigger key={feature.id} value={feature.id} ref={element => { tabs.current[index] = element }}
             id={`feature-tab-${feature.id}`} aria-controls="feature-panel"
             onFocus={() => { if (keyboardMove.current) { keyboardMove.current = false; select(index) } }}>{feature.tab}</TabsTrigger>)}

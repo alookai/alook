@@ -153,7 +153,7 @@ export function BotTokenUsagePanel({
               if (value === "7" || value === "30") onWindowDaysChange(Number(value) as UsageWindowDays)
             }}
           >
-            <TabsList className="h-auto shrink-0 p-0.5">
+            <TabsList className="shrink-0 p-0.5 group-data-horizontal/tabs:h-auto">
               {([7, 30] as const).map((days) => (
                 <TabsTrigger
                   key={days}
@@ -201,7 +201,7 @@ export function BotTokenUsagePanel({
             }}
             className="w-full sm:w-auto"
           >
-            <TabsList className="grid h-auto w-full shrink-0 grid-cols-4 p-0.5 sm:inline-flex sm:w-auto">
+            <TabsList className="grid w-full shrink-0 grid-cols-4 p-0.5 group-data-horizontal/tabs:h-auto sm:inline-flex sm:w-auto">
               {BOARD_TABS.map(({ value, label, icon: Icon }) => (
                 <TabsTrigger key={value} value={value} className="min-h-10 gap-1.5 px-1.5 text-xs sm:min-h-8 sm:px-2.5">
                   <Icon aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
