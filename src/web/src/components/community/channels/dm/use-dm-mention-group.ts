@@ -153,10 +153,13 @@ export function useDmMentionGroup({
       try {
         const memberIds = [snapshot.peer.userId, ...snapshot.mentionedOthers.map((m) => m.userId)]
         const conversation = await createGroupDm.mutateAsync({ memberIds, name: null })
-        assertView()
-        if (communityRuntime.ws.actions.isChannelAccessRevoked(conversation.id, null)) {
-          throw new DOMException("Channel access revoked", "AbortError")
+        const assertGroupAccess = () => {
+          assertView()
+          if (communityRuntime.ws.actions.isChannelAccessRevoked(conversation.id, null)) {
+            throw new DOMException("Channel access revoked", "AbortError")
+          }
         }
+        assertGroupAccess()
         const receipt = acceptDmMessage({
           assertActive: assertView,
           dmId: conversation.id,
@@ -169,7 +172,7 @@ export function useDmMentionGroup({
           const commit = await receipt.committed
           if (!commit.ok && isAbortError(commit.error)) throw commit.error
         }
-        assertView()
+        assertGroupAccess()
         onEndTyping()
         composerRef.current?.resetAfterSubmit({ transferFiles: receipt.accepted })
         clearReplyTo()

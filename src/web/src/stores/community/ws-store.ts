@@ -14,6 +14,7 @@ export const SEEN_MESSAGE_MAX = 500
 export const SEEN_MESSAGE_TRIM_TO = 400
 export const SEEN_DELIVERY_OPERATION_MAX = 500
 export const SEEN_DELIVERY_OPERATION_TRIM_TO = 400
+const SELF_CREATE_GRANT_TTL_MS = 30_000
 
 type DeliveryOperationObservationResult = "new" | "retryable" | "duplicate" | "conflict"
 type DeliveryOperationState = {
@@ -71,7 +72,7 @@ type ChannelAccessScope = {
   generation: number
   revoked: boolean
   denialCode?: CommunityApiError["code"]
-  pendingSelfCreateGrant?: boolean
+  pendingSelfCreateGrantUntil?: number
 }
 
 export type CommunityWsStoreState = {
@@ -527,14 +528,20 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   beginChannelMembershipChange: (serverId, channelId, options) => {
     const scopes = new Map(get().channelAccessScopes)
     const previous = scopes.get(channelId)
-    if (!options?.preserveRevocation && previous?.pendingSelfCreateGrant && !previous.revoked && previous.serverId === serverId) {
-      const { pendingSelfCreateGrant: _consumed, ...rest } = previous
+    if (
+      !options?.preserveRevocation
+      && typeof previous?.pendingSelfCreateGrantUntil === "number"
+      && Date.now() <= previous.pendingSelfCreateGrantUntil
+      && !previous.revoked
+      && previous.serverId === serverId
+    ) {
+      const { pendingSelfCreateGrantUntil: _consumed, ...rest } = previous
       scopes.set(channelId, rest)
       setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
       return rest.generation
     }
     const generation = (previous?.generation ?? 0) + 1
-    const { denialCode, pendingSelfCreateGrant: _drop, ...prior } = previous ?? {}
+    const { denialCode, pendingSelfCreateGrantUntil: _drop, ...prior } = previous ?? {}
     scopes.set(channelId, { ...prior, serverId, revoked: !!options?.preserveRevocation && !!previous?.revoked, generation,
       ...(options?.preserveRevocation && previous?.revoked && denialCode ? { denialCode } : {}) })
     setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
@@ -552,11 +559,17 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   rememberChannelAccess: (serverId, channelId, parentChannelId, options) => {
     const scopes = new Map(get().channelAccessScopes)
     const previous = scopes.get(channelId)
-    const pendingSelfCreateGrant = !previous?.revoked && (
-      previous?.pendingSelfCreateGrant || (!!options?.expectGrantEcho && (previous?.generation ?? 0) === 0)
-    )
+    const now = Date.now()
+    let pendingSelfCreateGrantUntil: number | undefined
+    if (!previous?.revoked) {
+      if (typeof previous?.pendingSelfCreateGrantUntil === "number" && now <= previous.pendingSelfCreateGrantUntil) {
+        pendingSelfCreateGrantUntil = previous.pendingSelfCreateGrantUntil
+      } else if (options?.expectGrantEcho && (previous?.generation ?? 0) === 0) {
+        pendingSelfCreateGrantUntil = now + SELF_CREATE_GRANT_TTL_MS
+      }
+    }
     scopes.set(channelId, { serverId, parentChannelId, generation: previous?.generation ?? 0, revoked: false,
-      ...(pendingSelfCreateGrant ? { pendingSelfCreateGrant: true } : {}) })
+      ...(pendingSelfCreateGrantUntil !== undefined ? { pendingSelfCreateGrantUntil } : {}) })
     if (parentChannelId && scopes.get(parentChannelId)?.revoked) {
       const parent = scopes.get(parentChannelId)!
       scopes.set(parentChannelId, { serverId: parent.serverId, parentChannelId: parent.parentChannelId, generation: parent.generation, revoked: false })
@@ -572,7 +585,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     }
     for (const id of affected) {
       const previous = scopes.get(id)
-      const { pendingSelfCreateGrant: _drop, ...prior } = previous ?? {}
+      const { pendingSelfCreateGrantUntil: _drop, ...prior } = previous ?? {}
       scopes.set(id, { serverId, ...prior, generation: (previous?.generation ?? 0) + (previous?.revoked ? 0 : 1), revoked: true,
         ...(denialCode ? { denialCode } : {}) })
     }
@@ -597,10 +610,18 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     !communityScopeAllowsAccess(get(), { channelId, serverId, parentChannelId }),
 
   markAccessDisconnected: () => {
-    if (!get().accessConnected) return
+    const current = get()
+    let nextScopes: Map<string, ChannelAccessScope> | null = null
+    for (const [id, scope] of current.channelAccessScopes) {
+      if (scope.pendingSelfCreateGrantUntil === undefined) continue
+      const { pendingSelfCreateGrantUntil: _drop, ...rest } = scope
+      ;(nextScopes ??= new Map(current.channelAccessScopes)).set(id, rest)
+    }
+    if (!current.accessConnected && !nextScopes) return
     setState((state) => ({
       ...state,
       accessConnected: false,
+      ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
     }))
   },
 

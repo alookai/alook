@@ -220,7 +220,12 @@ export function publishCommunityGroupDmCreated(
 ) {
   const registry = getCommunityDbRegistry(queryClient)
   const viewerId = registry?.accountId
-  if (!registry || !viewerId) return "no-registry" as const
+  if (
+    !registry
+    || !viewerId
+    || !registry.runtime.lifecycle.get().active
+    || registry.runtime.ws.get().profileViewerId !== viewerId
+  ) return "no-registry" as const
   const channel = CommunityChannelResourceSchema.parse(conversation.channel)
   const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {

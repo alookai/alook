@@ -992,6 +992,17 @@ describe("community DB projections", () => {
       })
     })
     await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 4 }))
+
+    // 5. Inactive lifecycle or mismatched ws profileViewerId must not mutate collections or channelAccessScopes
+    const staleItem = makeGroupDmItem(2, [pViewer], "2026-12-03T10:07:00.000Z")
+    for (const mode of ["inactive", "viewer-mismatch"] as const) {
+      const stale = await createProjectionHarness("viewer")
+      if (mode === "inactive") stale.registry.runtime.lifecycle.setState((s) => ({ ...s, active: false }))
+      else stale.registry.runtime.ws.actions.activateProfileAccount("other-viewer")
+      expect(publishCommunityGroupDmCreated(stale.client, staleItem)).toBe("no-registry")
+      expect(stale.registry.collections.channels.get("grp-1")).toBeUndefined()
+      expect(stale.registry.runtime.ws.get().channelAccessScopes.size).toBe(0)
+    }
   })
 
   it("keeps projected canonical message and thread references stable across remounts and preserves thread fields", async () => {

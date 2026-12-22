@@ -634,113 +634,73 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
     mutedView.unmount()
   })
 
-  it("commits the initial group message and navigates across both WS-before-HTTP and WS-after-HTTP membership races", async () => {
-    const dispatchMembership = (owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>, present: boolean) =>
+  it("handles WS-before-HTTP & WS-after-HTTP races and preserves revocation, unmount, and account-switch aborts", async () => {
+    const dispatchAccess = (owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>, present: boolean) =>
       dispatchCommunityWsEvent(
         { type: "community:channel.membership.change", relation: "access", present, serverId: null, channelId: "grp_created_1", userId: "u_me" },
         { deliveryMode: "single", queryClient: owner.client, communityStore: owner.runtime.ui, wsStore: owner.runtime.ws, sub: {}, viewerUserIdRef: { current: "u_me" }, matchesFocus: () => false },
       )
-    const postedMessage = (id: string, content: string, nonce: string) => {
-      const msg = messageResourceFixture({ id, seq: 2, channelId: "grp_created_1", content, authorId: "u_me", authorName: "Gus", authorAvatar: "G", authorAvatarVersion: 0, clientNonce: nonce, createdAt: "2026-12-22T12:00:00.000Z", embeds: [] })
+    const postedMsg = (id: string, body: { content: string; nonce: string }) => {
+      const msg = messageResourceFixture({ id, seq: 2, channelId: "grp_created_1", content: body.content, authorId: "u_me", authorName: "Gus", authorAvatar: "G", authorAvatarVersion: 0, clientNonce: body.nonce, createdAt: "2026-12-22T12:00:00.000Z", embeds: [] })
       return { message: msg, profiles: messageProfilesFixture([msg]) }
     }
-
-    // Repro 1: WS CHANNEL_MEMBERSHIP_CHANGE (present: true) arrives BEFORE createGroupDm resolves
-    let resolveCreate!: (value: unknown) => void
-    mocks.api.mockImplementation((url: string, options?: { method?: string; body?: string }) => {
-      if (url.includes("/users/me/group-dms") && options?.method === "POST") return new Promise((resolve) => { resolveCreate = resolve })
-      if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") {
-        const body = JSON.parse(options.body ?? "{}") as { content: string; nonce: string }
-        return Promise.resolve(postedMessage("m_ws_before", body.content, body.nonce))
-      }
-      return Promise.resolve({})
-    })
-    const first = await renderDmView()
-    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
-    await waitFor(() => expect(resolveCreate).toBeTypeOf("function"))
-    await act(async () => { await dispatchMembership(first.owner, true) })
-    await act(async () => { resolveCreate(createdGroupPayload(["u_alli", "u_evan", "u_cecilia"])) })
-    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1"))
-    expect(first.owner.registry.collections.messages.get("m_ws_before")).toMatchObject({ channelId: "grp_created_1", content: "Loop in @Evan You#6524 and @Cecilia#7971" })
-    expect(mocks.toastApiError).not.toHaveBeenCalled()
-    expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
-    first.view.unmount()
-
-    // Repro 2: WS observeChannelScope + CHANNEL_MEMBERSHIP_CHANGE (present: true) arrive AFTER HTTP 201 while send is in-flight
-    mocks.navigatePath.mockReset()
-    mocks.resetAfterSubmit.mockReset()
-    mocks.toastApiError.mockReset()
-    let resolvePost!: (value: unknown) => void
-    let postBody!: { content: string; nonce: string }
-    mocks.api.mockImplementation((url: string, options?: { method?: string; body?: string }) => {
-      if (url.includes("/users/me/group-dms") && options?.method === "POST") {
-        return Promise.resolve(createdGroupPayload((JSON.parse(options.body ?? "{}") as { memberIds: string[] }).memberIds))
-      }
-      if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") {
-        postBody = JSON.parse(options.body ?? "{}") as { content: string; nonce: string }
-        return new Promise((resolve) => { resolvePost = resolve })
-      }
-      return Promise.resolve({})
-    })
-    const second = await renderDmView()
-    second.owner.runtime.ws.actions.observeChannelScope(null, "grp_created_1")
-    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
-    await waitFor(() => expect(resolvePost).toBeTypeOf("function"))
-    await act(async () => { await dispatchMembership(second.owner, true) })
-    await act(async () => { resolvePost(postedMessage("m_ws_after", postBody.content, postBody.nonce)) })
-    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1"))
-    expect(second.owner.registry.collections.messages.get("m_ws_after")).toMatchObject({ channelId: "grp_created_1", content: "Loop in @Evan You#6524 and @Cecilia#7971" })
-    expect(mocks.toastApiError).not.toHaveBeenCalled()
-    expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
-    second.view.unmount()
-  })
-
-  it("still aborts cleanly without sending or navigating on channel revocation, unmount, or account switch", async () => {
-    const dispatchRevoke = (owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>) =>
-      dispatchCommunityWsEvent(
-        { type: "community:channel.membership.change", relation: "access", present: false, serverId: null, channelId: "grp_created_1", userId: "u_me" },
-        { deliveryMode: "single", queryClient: owner.client, communityStore: owner.runtime.ui, wsStore: owner.runtime.ws, sub: {}, viewerUserIdRef: { current: "u_me" }, matchesFocus: () => false },
-      )
-    const postedToGroup = () => mocks.api.mock.calls.some((call) => String(call[0]).includes("/channels/grp_created_1/messages") && call[1]?.method === "POST")
-
-    // 1. Revocation mid-send aborts without navigating or clearing draft
-    let resolvePost!: (value: unknown) => void
-    mocks.api.mockImplementation((url: string, options?: { method?: string }) => {
-      if (url.includes("/users/me/group-dms") && options?.method === "POST") return Promise.resolve(createdGroupPayload(["u_alli", "u_evan", "u_cecilia"]))
-      if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") return new Promise((resolve) => { resolvePost = resolve })
-      return Promise.resolve({})
-    })
-    const midSend = await renderDmView()
-    fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
-    fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
-    await waitFor(() => expect(resolvePost).toBeTypeOf("function"))
-    await act(async () => { await dispatchRevoke(midSend.owner) })
-    await act(async () => { resolvePost({ message: messageResourceFixture({ id: "m_revoked", seq: 2, channelId: "grp_created_1" }), profiles: [] }) })
-    await waitFor(() => expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument())
-    expect(mocks.navigatePath).not.toHaveBeenCalled()
-    expect(mocks.resetAfterSubmit).not.toHaveBeenCalled()
-    midSend.view.unmount()
-
-    // 2. Revocation, unmount, or account switch mid-create aborts before sending or navigating
-    for (const mode of ["revoke", "unmount", "account-switch"] as const) {
-      mocks.api.mockClear()
-      let resolveCreate!: (value: unknown) => void
-      mocks.api.mockImplementation((url: string, options?: { method?: string }) =>
-        url.includes("/users/me/group-dms") && options?.method === "POST"
-          ? new Promise((resolve) => { resolveCreate = resolve })
-          : Promise.resolve({}),
-      )
-      const { view, owner } = await renderDmView()
+    const acceptPrompt = () => {
       fireEvent.click(screen.getByRole("button", { name: "SendWithMentions" }))
       fireEvent.click(screen.getByTestId(tid.dmMentionGroupAccept))
-      await waitFor(() => expect(resolveCreate).toBeTypeOf("function"))
-      if (mode === "revoke") await act(async () => { await dispatchRevoke(owner) })
+    }
+
+    // Repro 1 (WS-before-HTTP) & Repro 2 (observeChannelScope + WS-after-HTTP mid-send)
+    for (const order of ["ws-before-http", "ws-after-http"] as const) {
+      mocks.navigatePath.mockReset(); mocks.resetAfterSubmit.mockReset(); mocks.toastApiError.mockReset()
+      let release!: (value: unknown) => void
+      let postBody!: { content: string; nonce: string }
+      mocks.api.mockImplementation((url: string, options?: { method?: string; body?: string }) => {
+        if (url.includes("/users/me/group-dms") && options?.method === "POST") {
+          return order === "ws-before-http"
+            ? new Promise((r) => { release = r })
+            : Promise.resolve(createdGroupPayload(["u_alli", "u_evan", "u_cecilia"]))
+        }
+        if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") {
+          postBody = JSON.parse(options.body ?? "{}") as { content: string; nonce: string }
+          return order === "ws-after-http"
+            ? new Promise((r) => { release = r })
+            : Promise.resolve(postedMsg(order, postBody))
+        }
+        return Promise.resolve({})
+      })
+      const { view, owner } = await renderDmView()
+      if (order === "ws-after-http") owner.runtime.ws.actions.observeChannelScope(null, "grp_created_1")
+      acceptPrompt()
+      await waitFor(() => expect(release).toBeTypeOf("function"))
+      await act(async () => { await dispatchAccess(owner, true) })
+      await act(async () => { release(order === "ws-before-http" ? createdGroupPayload(["u_alli", "u_evan", "u_cecilia"]) : postedMsg(order, postBody)) })
+      await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1"))
+      expect(owner.registry.collections.messages.get(order)).toMatchObject({ channelId: "grp_created_1", content: "Loop in @Evan You#6524 and @Cecilia#7971" })
+      expect(mocks.toastApiError).not.toHaveBeenCalled()
+      expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
+      view.unmount()
+    }
+
+    // Guardrails: mid-send revocation, mid-create revocation, unmount, and account switch abort cleanly
+    for (const mode of ["revoke-mid-send", "revoke", "unmount", "account-switch"] as const) {
+      mocks.api.mockClear(); mocks.navigatePath.mockReset(); mocks.resetAfterSubmit.mockReset()
+      let release!: (value: unknown) => void
+      mocks.api.mockImplementation((url: string, options?: { method?: string }) => {
+        if (url.includes("/users/me/group-dms") && options?.method === "POST") {
+          return mode === "revoke-mid-send" ? Promise.resolve(createdGroupPayload(["u_alli", "u_evan", "u_cecilia"])) : new Promise((r) => { release = r })
+        }
+        if (url.includes("/channels/grp_created_1/messages") && options?.method === "POST") return new Promise((r) => { release = r })
+        return Promise.resolve({})
+      })
+      const { view, owner } = await renderDmView()
+      acceptPrompt()
+      await waitFor(() => expect(release).toBeTypeOf("function"))
+      if (mode === "revoke-mid-send" || mode === "revoke") await act(async () => { await dispatchAccess(owner, false) })
       else if (mode === "unmount") view.unmount()
       else await act(async () => { owner.runtime.ws.actions.activateProfileAccount("u_other") })
-      await act(async () => { resolveCreate(createdGroupPayload(["u_alli", "u_evan", "u_cecilia"])) })
-      expect(postedToGroup()).toBe(false)
+      await act(async () => { release(mode === "revoke-mid-send" ? { message: messageResourceFixture({ id: "m_revoked", seq: 2, channelId: "grp_created_1" }), profiles: [] } : createdGroupPayload(["u_alli", "u_evan", "u_cecilia"])) })
+      if (mode !== "unmount") await waitFor(() => expect(screen.queryByTestId(tid.dmMentionGroupDialog)).not.toBeInTheDocument())
+      if (mode !== "revoke-mid-send") expect(mocks.api.mock.calls.some((c) => String(c[0]).includes("/channels/grp_created_1/messages") && c[1]?.method === "POST")).toBe(false)
       expect(mocks.navigatePath).not.toHaveBeenCalled()
       expect(mocks.resetAfterSubmit).not.toHaveBeenCalled()
       if (mode !== "unmount") view.unmount()
